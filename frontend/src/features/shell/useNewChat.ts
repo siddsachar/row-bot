@@ -1,46 +1,53 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { clientError } from '../../api/errors';
+import { clientError, rejectedBeforeRunning } from '../../api/errors';
+import type { CommandReceipt } from '../../api/types';
 import { useClientSelector, useRuntime } from '../../runtime';
 import { useOverlay } from '../../ui/overlays';
 import { commandReceipts, ReceiptStorageError } from './command-receipts';
 import {
+  homeDraft,
+  leaveHome,
+  neverUsed,
+  openHomeDraft,
   startVoiceOnOpen,
   takeHomeDraft,
   unusedChat,
   type HomeVoice,
 } from './new-chat';
+import { pointChatAt } from '../knowledge/ChatDocuments';
 import { primeVoicePlayback } from '../voice/voice-audio';
 
-// Refusals at the door, before any command runs: this window isn't signed in, its address isn't allowed,
-// or it has no session.
-const REFUSED_UNRUN = new Set([
-  'sign_in_required',
-  'origin_rejected',
-  'authentication_required',
-]);
+type NewChatOptions = {
+  send?: boolean;
+  incognito?: boolean;
+  voice?: HomeVoice;
+  project?: string;
+  coordinator?: boolean;
+  documents?: string[];
+  home?: boolean;
+};
+type Press = [
+  firstMessage?: string,
+  profile?: { id: string; display_name: string },
+  options?: NewChatOptions,
+];
 
 /** Mount once in the persistent shell. Every New chat entry shares this owner. */
 export default function useNewChat() {
-  const state = { handshake: useClientSelector((value) => value.handshake) };
+  const handshake = useClientSelector((value) => value.handshake);
   const { controller } = useRuntime();
-  const overlay = useOverlay();
+  const { notify } = useOverlay();
   const navigate = useNavigate();
-  const location = useLocation();
-  const routeKey = useRef(location.key);
+  const { pathname, search } = useLocation();
+  const place = useRef('');
   useLayoutEffect(() => {
-    routeKey.current = location.key;
-  }, [location.key]);
-  const key = state.handshake
-    ? `row-bot.new-chat.${state.handshake.instance_id}`
-    : '';
-  const [pending, setPending] = useState<string | null>(null);
+    place.current = `${pathname}${search}`;
+  }, [pathname, search]);
+  const instance = handshake?.instance_id ?? '';
+  const key = instance ? commandReceipts.scope(instance) : '';
   const [creatingChat, setCreatingChat] = useState(false);
   const [error, setError] = useState('');
-  const [missing, setMissing] = useState<{
-    key: string;
-    commandId: string;
-  } | null>(null);
   const [focusConversationId, setFocusConversationId] = useState<string | null>(
     null,
   );
@@ -49,6 +56,7 @@ export default function useNewChat() {
     text: string;
   } | null>(null);
   const operation = useRef(false);
+  const lastPress = useRef<Press>([]);
   const alive = useRef(true);
   // The chats New chat made here; one never used opens again (one server).
   const started = useRef(new Set<string>());
@@ -59,60 +67,151 @@ export default function useNewChat() {
     };
   }, []);
   useEffect(() => {
-    setPending(null);
-    setMissing(null);
+    openHomeDraft(instance);
     setError('');
     setFocusConversationId(null);
     setFirstPrompt(null);
     started.current = new Set();
-    if (!key) return;
+  }, [instance]);
+
+  /**
+   * Whether nobody has used this chat, as Row-Bot has it now. A phone's own
+   * list can be behind: a chat at work, or one written in on another device,
+   * still looked new there and took the next message from Home.
+   */
+  async function stillUnused(id: string, project: string): Promise<boolean> {
+    if (controller.getDraft(id).text.trim()) return false;
     try {
-      setPending(commandReceipts.read(key)?.commandId ?? null);
-    } catch (cause) {
-      setError(
-        cause instanceof ReceiptStorageError
-          ? cause.message
-          : clientError(cause).message,
+      const { conversation, history, draft } =
+        await controller.readConversation(id);
+      return (
+        neverUsed(conversation) &&
+        !conversation.incognito &&
+        (conversation.project_id ?? '') === project &&
+        !history.rows.length &&
+        !draft.text.trim() &&
+        !draft.attachments.length
       );
+    } catch {
+      return false;
     }
-  }, [key]);
+  }
+
+  /**
+   * An earlier press whose answer never came: the chat it made, if it made
+   * one, and the command to use now. One Row-Bot never got runs under its own
+   * id, so however late it still arrives, it can't make a second chat.
+   */
+  async function settle(
+    saved: string,
+  ): Promise<{ commandId: string; made: string | null }> {
+    let receipt: CommandReceipt;
+    try {
+      receipt = await controller.receipt(saved);
+    } catch (cause) {
+      if (clientError(cause).code !== 'not_found') throw cause;
+      return { commandId: saved, made: null };
+    }
+    if (receipt.command_id !== saved) throw { code: 'operation_uncertain' };
+    commandReceipts.clear(key, saved);
+    return {
+      commandId: crypto.randomUUID(),
+      made:
+        receipt.status === 'completed'
+          ? (receipt.conversation_id ?? null)
+          : null,
+    };
+  }
+
+  /** Sends a first message to its new chat while the person is elsewhere; what can't go there waits in it. */
+  async function sendFromAfar(
+    id: string,
+    text: string,
+  ): Promise<'sent' | 'waits' | 'unsure'> {
+    const chat = await controller.readConversation(id).catch(() => null);
+    const model = chat?.workspace.controls.model_selection;
+    if (
+      !chat ||
+      !model ||
+      // A command, or a folder to choose, is for the chat's own composer.
+      text.startsWith('/') ||
+      chat.workspace.resources.length ||
+      !chat.workspace.actions.find((action) => action.action === 'send')?.ready
+    )
+      return 'waits';
+    const scope = commandReceipts.scope(instance, id, 'submit');
+    const claim = {
+      commandId: crypto.randomUUID(),
+      steeringId: crypto.randomUUID(),
+    };
+    try {
+      commandReceipts.reserve(scope, claim);
+      const receipt = await controller.intent(
+        id,
+        'conversation.submit',
+        {
+          submission_id: claim.steeringId,
+          text,
+          attachment_refs: [],
+          model_selection: model,
+          write_targets: [],
+        },
+        chat.conversation.revision,
+        claim.commandId,
+      );
+      if (receipt.status !== 'accepted' && receipt.status !== 'completed')
+        throw { code: receipt.code };
+    } catch (cause) {
+      if (cause instanceof ReceiptStorageError) return 'waits';
+      // The chat itself says whether it arrived.
+      if (!rejectedBeforeRunning(clientError(cause))) return 'unsure';
+      commandReceipts.clear(scope, claim.commandId);
+      return 'waits';
+    }
+    commandReceipts.clear(scope, claim.commandId);
+    return 'sent';
+  }
 
   /**
    * Starts a chat. `firstMessage` is sent once the chat is ready unless
-   * `send` is false, when it only waits in the composer as a draft.
+   * `send` is false, when it only waits in the composer as a draft. It never
+   * goes to a chat anyone has used, and one from Home's box (`home`) stays in
+   * the box until its own chat has it.
    * `incognito` starts one that nothing is read from for memory (N11).
    * `voice` starts dictation or Talk in it once it opens (Home's mic and Talk, D3).
    * `project` starts it in that project (5.6); `coordinator` makes it the
-   * project's coordinator, or opens the one it has (P9).
+   * project's coordinator, or opens the one it has (P9). `documents` points it
+   * at those documents in Knowledge (H3).
    */
-  async function newChat(
-    firstMessage = '',
-    profile?: { id: string; display_name: string },
-    {
-      send = true,
-      incognito = false,
-      voice,
-      project = '',
-      coordinator = false,
-    }: {
-      send?: boolean;
-      incognito?: boolean;
-      voice?: HomeVoice;
-      project?: string;
-      coordinator?: boolean;
-    } = {},
-  ) {
-    if (
-      operation.current ||
-      !key ||
-      controller.getSnapshot().status !== 'ready'
-    )
-      return;
+  async function newChat(...press: Press) {
+    const [
+      firstMessage = '',
+      profile,
+      {
+        send = true,
+        incognito = false,
+        voice,
+        project = '',
+        coordinator = false,
+        documents = [],
+        home = false,
+      } = {},
+    ] = press;
+    if (operation.current) return;
+    lastPress.current = press;
+    const message = firstMessage.trim();
+    const say = (problem: string) =>
+      setError(
+        home && message ? `${problem} Your message is kept on Home.` : problem,
+      );
+    if (!key || controller.getSnapshot().status !== 'ready')
+      return say("Row-Bot isn't connected right now.");
     operation.current = true;
     // Talk from Home: its playback starts in this tap (Safari and iPhone need one).
     if (voice === 'talk') primeVoicePlayback();
     setFirstPrompt(null);
     setCreatingChat(true);
+    setError('');
     // Typed in the open chat while this one is on its way: it moves to the new
     // chat's composer, and the open chat keeps the draft it had (F17). Only
     // what was written here moves: a draft the open chat read back from the
@@ -120,32 +219,25 @@ export default function useNewChat() {
     const from = controller.getSnapshot().selectedConversationId;
     const before = from ? controller.getDraft(from) : null;
     const editsBefore = from ? controller.draftEdits(from) : 0;
-    const selection = controller.getSelectionVersion();
-    const instance = state.handshake?.instance_id;
-    const session = state.handshake?.client_session_id;
-    const route = routeKey.current;
-    const current = () =>
+    const pressedAt = place.current;
+    const connected = () =>
       alive.current &&
-      controller.getSelectionVersion() === selection &&
-      routeKey.current === route &&
-      controller.getSnapshot().handshake?.instance_id === instance &&
-      controller.getSnapshot().handshake?.client_session_id === session;
-    let reserved: string | null = null;
-    // The receipt this press saved, never one an earlier press left.
-    let fresh: string | null = null;
+      controller.getSnapshot().handshake?.instance_id === instance;
+    /** Still where New chat was pressed: the chat may open over it. */
+    const here = () =>
+      controller.getSnapshot().selectedConversationId === from &&
+      place.current === pressedAt;
     const opened = (conversationId: string) => {
       setFocusConversationId(conversationId);
       if (voice) startVoiceOnOpen(conversationId, voice);
       // Typed on Home while the chat was on its way: it waits in the new chat's composer (M12). A message
       // asked from Home is that text, already on its way.
-      const typed = takeHomeDraft();
-      if (
-        typed.trim() &&
-        !firstMessage.trim() &&
-        !controller.getDraft(conversationId).text.trim()
-      )
-        controller.setDraft(conversationId, { text: typed, attachments: [] });
-      if (from && before && from !== conversationId && !firstMessage.trim()) {
+      if (!message) {
+        const typed = takeHomeDraft();
+        if (typed.trim())
+          controller.setDraft(conversationId, { text: typed, attachments: [] });
+      }
+      if (from && before && from !== conversationId && !message) {
         const now = controller.getDraft(from);
         if (
           controller.draftEdits(from) !== editsBefore &&
@@ -157,38 +249,60 @@ export default function useNewChat() {
           controller.setDraft(from, before);
         }
       }
-      if (firstMessage.trim() && !send) {
+      if (message) {
         controller.setDraft(conversationId, {
-          text: firstMessage,
+          text: send ? message : firstMessage,
           attachments: [],
         });
-      } else if (firstMessage.trim()) {
-        controller.setDraft(conversationId, {
-          text: firstMessage.trim(),
-          attachments: [],
-        });
-        setFirstPrompt({ conversationId, text: firstMessage.trim() });
+        if (send) setFirstPrompt({ conversationId, text: message });
+        if (home) leaveHome(message);
       }
       if (controller.getSnapshot().selectedConversationId !== conversationId)
         void controller.selectConversation(conversationId);
       navigate(`/conversations/${conversationId}`);
-      setError('');
     };
+    /** The person went elsewhere meanwhile: they stay there, and their message still goes. */
+    const madeFromAfar = async (conversationId: string) => {
+      if (!message) return;
+      const outcome = send
+        ? await sendFromAfar(conversationId, message)
+        : 'waits';
+      // Not sent, or not confirmed: in its chat's composer, as after any send that didn't go through.
+      if (outcome !== 'sent')
+        controller.setDraft(conversationId, { text: message, attachments: [] });
+      if (home) leaveHome(message);
+      if (connected())
+        notify(
+          {
+            sent: 'Row-Bot is answering in a new chat',
+            waits: 'Your message is waiting in a new chat',
+            unsure: "Row-Bot couldn't confirm your message arrived",
+          }[outcome],
+          outcome === 'sent' ? undefined : 'warning',
+          {
+            label: 'Open',
+            onAction: () => navigate(`/conversations/${conversationId}`),
+          },
+        );
+    };
+    let creating = false;
     try {
-      const saved = commandReceipts.read(key);
+      const saved = commandReceipts.read(key)?.commandId;
+      const { commandId, made } = saved
+        ? await settle(saved)
+        : { commandId: crypto.randomUUID(), made: null };
+      if (!connected()) return;
+      if (made) started.current.add(made);
       // A chat New chat made here and nobody used opens again instead of
-      // another empty one; the open chat's messages count before its name
-      // changes in the list.
+      // another empty one. It is never reused as an incognito one, nor the
+      // other way round, nor in another project than the one asked for (5.6).
       const snapshot = controller.getSnapshot();
-      const shown = snapshot.projection?.rows.length
-        ? snapshot.selectedConversationId
-        : null;
-      // An unused chat is never reused as an incognito one, nor the other way round,
-      // nor in another project than the one asked for (5.6).
+      const shown = snapshot.projection?.rows.length ? from : null;
       const unused =
-        saved || profile || incognito || coordinator
+        profile || incognito || coordinator
           ? null
-          : unusedChat(
+          : (made ??
+            unusedChat(
               snapshot.conversations.filter(
                 (row) =>
                   started.current.has(row.id) &&
@@ -197,142 +311,100 @@ export default function useNewChat() {
                   (row.project_id ?? '') === project,
               ),
               (id) => controller.getDraft(id),
-            );
-      if (unused) {
-        opened(unused);
-        return;
-      }
-      const identity = saved?.commandId ?? crypto.randomUUID();
-      // A window that can only look is refused before anything runs, so it keeps nothing to check after
-      // signing in (RM2).
-      if (saved || snapshot.handshake?.may_act !== false) {
-        if (!saved) {
-          commandReceipts.reserve(key, {
-            commandId: identity,
-            steeringId: null,
-          });
-          fresh = identity;
-        }
-        reserved = identity;
-        setPending(identity);
-      }
-      const result = saved
-        ? await controller.receipt(identity)
-        : await controller.intent(
-            null,
-            'conversation.create',
-            {
-              ...(profile
-                ? {
-                    title: `${profile.display_name} chat`,
-                    agent_profile_id: profile.id,
-                  }
-                : incognito
-                  ? { incognito: true }
-                  : {}),
-              ...(project ? { project_id: project } : {}),
-              ...(coordinator ? { coordinator: true } : {}),
-            },
-            '0',
-            identity,
-          );
-      if (result.command_id !== identity) throw { code: 'operation_uncertain' };
-      if (
-        result.status === 'completed' &&
-        result.conversation_id &&
-        current()
-      ) {
-        commandReceipts.clear(key, identity);
-        setPending(null);
-        setMissing(null);
-        if (saved && incognito)
-          // The new chat confirmed here was started as an everyday one: it is unused, so it turns incognito
-          // before it opens, never the other way round.
-          await controller.intent(
-            result.conversation_id,
-            'conversation.incognito',
-            { incognito: true },
-            result.revision ?? '0',
-          );
+            ));
+      let conversationId =
+        unused && (await stillUnused(unused, project)) ? unused : null;
+      if (!conversationId) {
+        // A window that can only look is refused before anything runs, so it keeps nothing to check after
+        // signing in (RM2).
+        const mayAct = snapshot.handshake?.may_act !== false;
+        if (mayAct && !commandReceipts.read(key))
+          commandReceipts.reserve(key, { commandId, steeringId: null });
+        creating = true;
+        const result = await controller.intent(
+          null,
+          'conversation.create',
+          {
+            ...(profile
+              ? {
+                  title: `${profile.display_name} chat`,
+                  agent_profile_id: profile.id,
+                }
+              : incognito
+                ? { incognito: true }
+                : {}),
+            ...(project ? { project_id: project } : {}),
+            ...(coordinator ? { coordinator: true } : {}),
+          },
+          '0',
+          commandId,
+        );
+        if (
+          result.command_id !== commandId ||
+          result.status !== 'completed' ||
+          !result.conversation_id
+        )
+          throw { code: result.code ?? 'operation_uncertain' };
+        conversationId = result.conversation_id;
+        // The chat is known from here on, wherever the person is by now: a
+        // receipt left behind opened it again for a later message.
+        commandReceipts.clear(key, commandId);
+        creating = false;
         // A coordinator is never reused as an unused new chat.
         if (!profile && !incognito && !coordinator)
-          started.current.add(result.conversation_id);
-        opened(result.conversation_id);
-      } else if (current()) {
-        if (result.status === 'rejected')
-          setMissing({ key, commandId: identity });
-        setError(
-          "Row-Bot couldn't confirm the new chat was created. Check it before starting another.",
+          started.current.add(conversationId);
+      }
+      let problem = '';
+      if (documents.length) {
+        // It is no blank chat any more: the next New chat starts another.
+        started.current.delete(conversationId);
+        await pointChatAt(controller, conversationId, documents).catch(
+          (cause) => {
+            problem = clientError(cause).message;
+          },
         );
       }
+      if (!connected()) return;
+      if (here()) opened(conversationId);
+      else await madeFromAfar(conversationId);
+      if (problem) setError(problem);
     } catch (cause) {
-      // Refused at the door (signed out, not allowed): the create never ran, so nothing is left to check.
-      if (fresh && REFUSED_UNRUN.has(clientError(cause).code)) {
+      // Refused before anything ran: there is no chat to look for.
+      if (creating && rejectedBeforeRunning(clientError(cause)))
         try {
-          commandReceipts.clear(key, fresh);
-          reserved = null;
-          if (alive.current) setPending(null);
+          const claim = commandReceipts.read(key);
+          if (claim) commandReceipts.clear(key, claim.commandId);
         } catch {
-          // Storage refused the clear: the receipt stays checkable, as before.
+          // Storage refused the clear: the next press checks it.
         }
-      }
-      if (current()) {
-        if (clientError(cause).code === 'not_found' && reserved)
-          setMissing({ key, commandId: reserved });
-        setError(
-          cause instanceof ReceiptStorageError
-            ? cause.message
-            : clientError(cause).message,
-        );
-      }
+      if (!connected()) return;
+      const problem = clientError(cause);
+      say(
+        cause instanceof ReceiptStorageError
+          ? cause.message
+          : rejectedBeforeRunning(problem) ||
+              problem.recovery === 'authenticate'
+            ? problem.message
+            : "Row-Bot couldn't confirm the new chat was made.",
+      );
     } finally {
       operation.current = false;
       if (alive.current) setCreatingChat(false);
     }
   }
-  function reviewMissingReceipt() {
-    if (!missing || missing.key !== key) return;
-    const saved = missing;
-    const selection = controller.getSelectionVersion();
-    const instance = state.handshake?.instance_id;
-    const session = state.handshake?.client_session_id;
-    overlay.open({
-      kind: 'alert',
-      title: 'Stop checking this new chat?',
-      description:
-        "Row-Bot can't find what happened to it, so it may still appear. Look at your conversations first: starting another could make two. Nothing is created now.",
-      confirmLabel: 'Stop checking',
-      onConfirm: () => {
-        if (
-          !alive.current ||
-          controller.getSelectionVersion() !== selection ||
-          controller.getSnapshot().handshake?.instance_id !== instance ||
-          controller.getSnapshot().handshake?.client_session_id !== session
-        )
-          return;
-        try {
-          commandReceipts.clear(saved.key, saved.commandId);
-          setPending(null);
-          setMissing(null);
-          setError('');
-          overlay.close();
-        } catch (cause) {
-          setError(
-            cause instanceof ReceiptStorageError
-              ? cause.message
-              : clientError(cause).message,
-          );
-        }
-      },
-    });
-  }
   return {
     newChat,
     creatingChat,
-    pending,
     error,
-    reviewMissingReceipt,
-    canReview: missing?.key === key,
+    /** The last press again, with what Home's box says now; it never makes a second chat for the same one. */
+    tryAgain: () => {
+      const [text, profile, options] = lastPress.current;
+      return newChat(
+        (options?.home && homeDraft().trim()) || text,
+        profile,
+        options,
+      );
+    },
     focusConversationId,
     firstPrompt,
     onFirstPromptConsumed: (conversationId: string) =>

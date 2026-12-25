@@ -312,19 +312,22 @@ def get_current_goal(thread_id: str, *, include_terminal: bool = False) -> dict[
 
 
 def _get_current_goal_for_statuses(thread_id: str, statuses: tuple[str, ...]) -> dict[str, Any] | None:
-    if not statuses:
-        return None
-    placeholders = ", ".join("?" for _ in statuses)
+    """The thread's newest goal, when it has one of these statuses. An older one never stands in for it: after
+    Stop, the run that finished before it would read as this one's result."""
     conn = _get_conn()
     try:
-        row = conn.execute(
-            f"SELECT * FROM thread_goals WHERE thread_id = ? AND status IN ({placeholders}) "
-            "ORDER BY updated_at DESC LIMIT 1",
-            (str(thread_id or ""), *statuses),
-        ).fetchone()
-        return _goal_from_row(row)
+        goal = _newest_goal(conn, thread_id)
     finally:
         conn.close()
+    return goal if goal and goal["status"] in statuses else None
+
+
+def _newest_goal(conn: sqlite3.Connection, thread_id: str) -> dict[str, Any] | None:
+    """The goal started last, in the order they were saved: the times are local, so a clock change can swap them."""
+    return _goal_from_row(conn.execute(
+        "SELECT * FROM thread_goals WHERE thread_id = ? ORDER BY rowid DESC LIMIT 1",
+        (str(thread_id or ""),),
+    ).fetchone())
 
 
 def list_goals(
@@ -393,9 +396,7 @@ def start_goal(
     goal_id = uuid.uuid4().hex[:12]
     done_means = str(done_means or "").strip()
     check_command = str((check or {}).get("command") or "").strip()
-    approval = ({"level": str(check.get("level") or ""), "classification": dict(check.get("classification") or {}),
-                 "runs_in": str(check.get("runs_in") or ""), "approved_by": "person", "at": now}
-                if check and check_command else {})
+    approval = _approved_check(check, now) if check and check_command else {}
     if replace:
         conn = _get_conn()
         try:
@@ -490,6 +491,7 @@ def resume_goal_for_answer(thread_id: str) -> dict[str, Any] | None:
     """The person wrote in a conversation whose newest goal waits on them: that message is their answer, so the
     goal is active again for the turn and the verifier judges it as usual (B318). A goal the person paused
     stays paused."""
+    _ensure_goal_schema()
     newest = _get_current_goal_for_statuses(thread_id, _GOAL_STATUS_ORDER)
     if not newest or newest.get("status") != "blocked":
         return None
@@ -1166,6 +1168,35 @@ def set_done_means(goal_id: str, done_means: str, *, expected_revision: int | No
     return get_goal(goal_id) if changed else None
 
 
+def _approved_check(check: Mapping[str, Any], at: str) -> dict[str, Any]:
+    """What the person approved when they confirmed a reviewed check (``goal_checks.review_check``)."""
+    return {"level": str(check.get("level") or ""), "classification": dict(check.get("classification") or {}),
+            "runs_in": str(check.get("runs_in") or ""), "approved_by": "person", "at": at}
+
+
+def set_check(goal_id: str, check: Mapping[str, Any], *, expected_revision: int | None = None) -> dict[str, Any] | None:
+    """The check the person confirmed for a run that is going on (B3); ``None`` when the goal changed meanwhile.
+
+    It decides when the goal is done from now on. A check that runs now finishes first: it is never swapped."""
+    _ensure_goal_schema()
+    now = _now()
+    conn = _get_conn()
+    try:
+        changed = conn.execute(
+            "UPDATE thread_goals SET check_command = ?, check_workspace_id = ?, check_approval = ?, check_state = '', "
+            "check_result_json = '', updated_at = ?, revision = revision + 1 "
+            "WHERE id = ? AND (? IS NULL OR revision = ?) "
+            "AND COALESCE(check_state, '') NOT IN ('pending', 'running')",
+            (str(check["command"]), str(check.get("workspace_id") or ""),
+             json.dumps(_approved_check(check, now), sort_keys=True), now, str(goal_id), expected_revision,
+             expected_revision),
+        ).rowcount
+        conn.commit()
+    finally:
+        conn.close()
+    return get_goal(goal_id) if changed else None
+
+
 def drop_goal_limits() -> int:
     """Keep going has no turn or time limit (5.6 K1): a goal from an earlier build that is not finished loses
     its limits, and its row says so once. 0 already means "no limit" to 5.5.x, so a rollback reads it the same."""
@@ -1587,14 +1618,8 @@ def _claim_turn(thread_id: str, turn_id: str, ended_at: str = "") -> dict[str, A
     conn = _get_conn()
     try:
         conn.execute("BEGIN IMMEDIATE")
-        row = conn.execute(
-            "SELECT * FROM thread_goals WHERE thread_id = ? "
-            "AND status IN ('active', 'waiting_approval', 'paused', 'completed', 'blocked') "
-            "ORDER BY updated_at DESC LIMIT 1",
-            (str(thread_id),),
-        ).fetchone()
-        goal = _goal_from_row(row)
-        if not goal or (ended_at and str(goal["created_at"]) > ended_at):
+        goal = _newest_goal(conn, thread_id)
+        if not goal or goal["status"] not in GOAL_VISIBLE_STATUSES or (ended_at and str(goal["created_at"]) > ended_at):
             return None
         if conn.execute("INSERT OR IGNORE INTO goal_turn_claims(goal_id,turn_id) VALUES(?,?)",
                         (goal["id"], str(turn_id))).rowcount != 1:

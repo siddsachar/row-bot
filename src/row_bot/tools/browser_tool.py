@@ -658,12 +658,14 @@ def _payments_on(consequence: Consequence) -> bool:
 
 
 def _payment_origin() -> str:
-    """Whose request this payment answers, for allowances: only the person's own chat counts as theirs."""
+    """Whose request this payment answers, for allowances: only the person's own message counts as theirs, never a
+    turn Row-Bot started itself in their chat (a watch, a wait, a goal's next step, another chat's message)."""
 
     from row_bot import agent
 
-    if agent.is_background_workflow():
-        return "workflow"
+    kind = agent.current_turn_kind()
+    if kind:
+        return "workflow" if kind == "workflow" else "background"
     surface = str(agent.get_current_runtime_surface() or "")
     if surface in {"normal_chat", "live_voice", "remote_client"}:
         return "person"

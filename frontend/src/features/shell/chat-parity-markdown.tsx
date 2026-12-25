@@ -3,6 +3,8 @@ import { KeyRound, Settings } from 'lucide-react';
 import { AppLink } from '../../ui/app-link';
 import { Hint } from '../../ui/primitives';
 import { settingsLink, type SettingsLink } from '../settings/model';
+import { ChatLink } from './ChatLink';
+import { chatLinkId } from './chat-links';
 import { CodeBlock } from './CodeBlock';
 import { GuideLink } from './GuideSheet';
 import MathTex from './MathTex';
@@ -96,8 +98,8 @@ function SettingsChip({ to, label }: SettingsLink) {
 }
 
 /**
- * A link to a place in Row-Bot: a Settings chip, a guide, or a Home tab, all
- * opened in place. A Settings link to a page or row that isn't there reads
+ * A link to a place in Row-Bot: a Settings chip, a guide, a Home tab or
+ * another chat, all opened in place. A Settings link to a page or row that isn't there reads
  * as its words. Null for any other link.
  */
 function inAppLink(words: string, target: string, key: number): ReactNode {
@@ -124,6 +126,9 @@ function inAppLink(words: string, target: string, key: number): ReactNode {
       <Fragment key={key}>{label}</Fragment>
     );
   }
+  const chat = chatLinkId(target);
+  if (chat) return <ChatLink key={key} id={chat} label={label} />;
+  if (chat === null) return <Fragment key={key}>{label}</Fragment>;
   if (/^\/docs\/[A-Za-z0-9/_#-]*$/.test(target))
     return <GuideLink key={key} route={target} label={label} />;
   if (/^\/\?tab=[a-z-]+(&[A-Za-z0-9=&_-]*)?$/.test(target))

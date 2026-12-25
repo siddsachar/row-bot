@@ -107,7 +107,7 @@ def test_ask_shows_the_change_in_words_with_its_row_then_saves_it_with_its_undo(
 
     [card] = person["cards"]
     assert card["label"] == "Change the Dream Cycle hours"
-    assert card["change"] == {"label": "Dream Cycle", "where": "Settings › Memory › Dream Cycle",
+    assert card["change"] == {"label": "Dream Cycle", "where": "Settings › Memory & documents › Dream Cycle",
                               "href": "/settings/knowledge#dream-cycle", "before": "1:00–5:00",
                               "after": "2:00–6:00", "tier": "preference"}
     assert card["args"] == {"setting": "dream_window", "value": "2-6"}
@@ -115,7 +115,7 @@ def test_ask_shows_the_change_in_words_with_its_row_then_saves_it_with_its_undo(
     assert answer.splitlines()[0] == "Dream cycle window set to 2:00–6:00."
     assert self_settings.parse_undo(answer) == {
         "setting": "dream_window", "value": "1-5", "now": "2-6", "label": "Dream Cycle",
-        "where": "Settings › Memory › Dream Cycle", "href": "/settings/knowledge#dream-cycle",
+        "where": "Settings › Memory & documents › Dream Cycle", "href": "/settings/knowledge#dream-cycle",
         "before": "1:00–5:00", "after": "2:00–6:00"}
 
 
@@ -383,7 +383,7 @@ def test_a_setting_change_carries_no_action(profile, level, person):
 def test_settings_lists_what_row_bot_can_change_and_what_it_never_does(profile):
     text = self_settings.describe()
 
-    assert "- dream_window: Dream Cycle [Memory › Dream Cycle](/settings/knowledge#dream-cycle). Now: 1:00–5:00." in text
+    assert "- dream_window: Dream Cycle [Memory & documents › Dream Cycle](/settings/knowledge#dream-cycle). Now: 1:00–5:00." in text
     assert "- log_detail: Log detail [System › Log detail](/settings/system#logging.level)." in text
     assert "never changes these" in text and "approval levels" in text and "Learning" in text
 
@@ -416,8 +416,9 @@ def test_ask_shows_what_setting_up_voice_downloads_then_downloads_it_without_an_
 
     [card] = person["cards"]
     assert card["label"] == "Set up voice"
-    assert card["question"] == ("Set up voice? Row-Bot downloads the Whisper small speech model (about 486 MB) "
-                                "and the Kokoro voice (about 337 MB).")
+    assert card["question"] == ("To set up voice, Row-Bot needs two one-time downloads: a speech model (about 486 MB) "
+                                "and a voice (about 337 MB).")
+    assert card["approve_verb"] == "Download"
     assert "Whisper small speech model (about 486 MB, from Hugging Face) for Talk and Dictate" in card["description"]
     assert "Kokoro voice (about 337 MB, from GitHub)" in card["description"]
     assert "change" not in card and card["args"] == {"setting": "voice_setup", "value": "now"}
@@ -521,7 +522,8 @@ def test_the_search_model_is_downloaded_on_the_persons_ok(profile, level, person
 
     [card] = person["cards"]
     assert "about 671 MB" in card["description"]
-    assert card["question"] == "Download the search model (Mixedbread Embed Large v1, about 671 MB) now?"
+    assert card["question"] == "To search your documents and memory, Row-Bot needs a one-time 671 MB download."
+    assert "Mixedbread Embed Large v1" in card["description"] and card["approve_verb"] == "Download"
     assert downloads == ["mxbai-large-v1"]
     assert answer == "The search model (Mixedbread Embed Large v1) is downloaded."
 
@@ -550,7 +552,7 @@ def test_every_search_model_card_says_how_big_the_download_is(profile, level, pe
     self_settings.change("search_model", "now")
 
     [card] = person["cards"]
-    assert re.search(r"about [0-9.]+ (MB|GB)\) now\?$", card["question"])
+    assert re.search(r"a one-time [0-9.]+ (MB|GB) download\.$", card["question"])
 
 
 # ── Choices Row-Bot can change for the person (5.5.1): voice, Learning, the window, updates ──
@@ -656,7 +658,7 @@ def test_memory_is_turned_off_from_its_own_page(profile, level, person, monkeypa
     self_settings.change("tool_toggle", "memory:off")
 
     [card] = person["cards"]
-    assert card["change"]["where"] == "Settings › Memory" and card["change"]["href"] == "/settings/knowledge"
+    assert card["change"]["where"] == "Settings › Memory & documents" and card["change"]["href"] == "/settings/knowledge"
 
 
 def test_turning_memory_off_says_what_that_means_on_its_card(profile, level, person, monkeypatch):
@@ -669,8 +671,9 @@ def test_turning_memory_off_says_what_that_means_on_its_card(profile, level, per
     self_settings.change("tool_toggle", "memory:off")
 
     [card] = person["cards"]
-    assert card["description"] == ("Memory: On → Off. Row-Bot stops remembering what it learns and recalling it; "
-                                   "what it remembers now is kept.")
+    assert card["description"] == ("Memory: On → Off. Row-Bot stops recalling memories and saving new ones; "
+                                   "what it remembers now is kept. What you say while it's off is never read for "
+                                   "memories later.")
 
 
 def test_dark_mode_from_a_chat_is_saved_and_every_open_window_reads_it_again(profile, level, person):
@@ -792,7 +795,7 @@ def test_a_model_to_run_here_is_downloaded_in_the_background_on_the_persons_ok(p
 
     [card] = person["cards"]
     assert card["label"] == "Download Qwen3.5 9B"
-    assert card["question"].startswith("Download Qwen3.5 9B (") and card["question"].endswith("to run on this computer?")
+    assert card["question"] == "To run Qwen3.5 9B on this computer, Row-Bot needs a one-time 6.0 GB download."
     assert "Hugging Face" in card["description"] and "GitHub" in card["description"]
     assert local_models["started"] == [("qwen-9b", 6_000_000_000)]
     assert "downloading in the background" in answer and "default_model model:llamacpp:qwen-9b" in answer
@@ -866,7 +869,7 @@ def test_talks_speech_model_is_downloaded_in_the_background_on_the_persons_ok(pr
     answer = self_settings.change("speech_model", "recommended")
 
     [card] = person["cards"]  # Hands-off still asks: only the person approves a download.
-    assert card["question"].startswith("Download Moonshine Base (") and card["question"].endswith("for Talk?")
+    assert card["question"] == "To use Moonshine Base for Talk, Row-Bot needs a one-time 250 MB download."
     assert "Hugging Face" in card["description"] and "MIT" in card["description"]
     assert speech_models["started"] == [("moonshine-base-en", 250_000_000)]
     assert "Talk listens with it" in answer and self_settings.parse_undo(answer) is None

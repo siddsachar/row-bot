@@ -7,7 +7,7 @@ import {
   writeEvidence,
 } from './evidence';
 import { onPhoneWidth, openHomeTab, phoneSettingLink } from './phone-helpers';
-import { blockFixtureServiceWorkers } from './unified-helpers';
+import { blockFixtureServiceWorkers, composer } from './unified-helpers';
 import { installDesktopFolderBridge } from './surface-helpers';
 import type { Locator, Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
@@ -236,12 +236,20 @@ async function openAdvancedSettings(page: Page, name: string) {
   await expect(page).toHaveURL(/[?&]edit=1$/);
 }
 
+/** Knowledge › Documents (C1), reached as a person does from Settings › Memory & documents. */
+const KNOWLEDGE_DOCUMENTS = '/app-v2/?tab=knowledge&view=documents';
+
 async function openDocumentsFromHome(page: Page) {
   await openSettingsRouteFromHome(page, {
-    linkName: 'Documents',
-    path: '/app-v2/settings/documents',
-    headingName: 'Documents',
+    linkName: 'Memory & documents',
+    path: '/app-v2/settings/knowledge',
+    headingName: 'Memory & documents',
   });
+  await page.getByRole('link', { name: 'Your memories and documents' }).click();
+  await page
+    .getByRole('radiogroup', { name: 'Knowledge view' })
+    .getByRole('radio', { name: 'Documents' })
+    .click();
   await expect(
     page.getByRole('region', { name: 'Document uploads', exact: true }),
   ).toBeVisible();
@@ -276,7 +284,6 @@ test('Owner-review Settings shell keeps every routed owner in one grouped respon
     'models',
     'voice',
     'knowledge',
-    'documents',
     'tracker',
     'tools',
     'skills',
@@ -289,7 +296,7 @@ test('Owner-review Settings shell keeps every routed owner in one grouped respon
     'data',
   ] as const;
   const labels: Record<string, string> = {
-    knowledge: 'Memory',
+    knowledge: 'Memory & documents',
     access: 'Devices & remote access',
   };
   const label = (id: string) => labels[id] ?? id[0].toUpperCase() + id.slice(1);
@@ -357,10 +364,10 @@ test('Owner-review Settings shell keeps every routed owner in one grouped respon
   expect((await back.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await back.click();
   await expect(page).toHaveURL(/\/app-v2\/settings$/);
-  await (await phoneSettingLink(page, 'Memory')).click();
+  await (await phoneSettingLink(page, 'Memory & documents')).click();
   await expect(page).toHaveURL(/\/app-v2\/settings\/knowledge$/);
   const phoneHeading = page.getByRole('heading', { level: 1 });
-  await expect(phoneHeading).toHaveText('Memory');
+  await expect(phoneHeading).toHaveText('Memory & documents');
   await expect(phoneHeading).toBeFocused();
   await assertNoOverflow(page);
   await screenshot(page, info, 'settings-shell-narrow-knowledge');
@@ -402,11 +409,15 @@ test('Owner-review phone Settings reach representative owners from one list of p
     name: 'Settings',
     exact: true,
   });
-  // Its name is the header row (D7); Documents and Preferences are in More
-  // settings, and go back there.
+  // Its name is the header row (D7); Preferences is in More settings, and
+  // goes back there.
   const heading = settings.getByRole('heading', { level: 1 });
-  for (const id of ['models', 'documents', 'apps', 'preferences'] as const) {
-    const label = id[0].toUpperCase() + id.slice(1);
+  for (const [id, label] of [
+    ['models', 'Models'],
+    ['knowledge', 'Memory & documents'],
+    ['apps', 'Apps'],
+    ['preferences', 'Preferences'],
+  ] as const) {
     const link = await phoneSettingLink(page, label);
     expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     await link.click();
@@ -415,7 +426,7 @@ test('Owner-review phone Settings reach representative owners from one list of p
     await assertNoOverflow(page);
     await screenshot(page, info, `settings-shell-phone-${id}`);
     await accessibility(page, info, `settings-shell-phone-${id}`);
-    const more = ['documents', 'preferences'].includes(id);
+    const more = id === 'preferences';
     await page
       .getByRole('link', {
         name: more ? 'Back to More settings' : 'Back to Settings',
@@ -619,16 +630,19 @@ test('Wiki uses an authorized vault and imports only the explicitly reviewed ext
   await installDesktopFolderBridge(page);
   await page.goto('/app-v2/');
   await openSettingsRouteFromHome(page, {
-    linkName: 'Memory',
+    linkName: 'Memory & documents',
     path: '/app-v2/settings/knowledge',
-    headingName: 'Memory',
+    headingName: 'Memory & documents',
   });
-  const wiki = page.getByRole('region', { name: 'Wiki vault', exact: true });
+  const wiki = page.getByRole('region', {
+    name: 'Markdown copy (Obsidian)',
+    exact: true,
+  });
   // The folder row's status line says what to do.
   await expect(wiki.getByText(/^Choose (this|a) folder/)).toBeVisible();
   await wiki.getByRole('button', { name: /^(Choose|Change)…$/ }).click();
   await expect(wiki.getByText(/Folder chosen/)).toBeVisible();
-  const enabled = wiki.getByRole('switch', { name: 'Publish to a wiki vault' });
+  const enabled = wiki.getByRole('switch', { name: 'Keep a Markdown copy' });
   if (!(await enabled.isChecked())) await enabled.check();
   // "Use selected vault" is reviewed by the server and applied in one step.
   await wiki
@@ -683,7 +697,7 @@ test('Wiki uses an authorized vault and imports only the explicitly reviewed ext
   });
 });
 
-test('Document processing reviews the selected conversation and runs the admitted canonical worker', async ({
+test('A chat file is kept in Knowledge from its tile, only searchable, and its page opens', async ({
   page,
 }, info) => {
   const headers = {
@@ -694,6 +708,104 @@ test('Document processing reviews the selected conversation and runs the admitte
     headers,
   });
   expect(setup.ok()).toBe(true);
+  const { conversation_id } = await setup.json();
+  await page.goto(`/app-v2/conversations/${conversation_id}`);
+  const name = `Boiler manual ${info.project.name} ${info.repeatEachIndex}.${info.retry}.txt`;
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Add files and more' }).click();
+  await page.getByRole('menuitem', { name: /^(Attach file|Files)$/ }).click();
+  await (
+    await chooser
+  ).setFiles({
+    name,
+    mimeType: 'text/plain',
+    buffer: Buffer.from(`The boiler resets with the red button. ${name}`),
+  });
+  const tile = page.locator('.attachment-tile').filter({
+    has: page.getByRole('button', { name: `Preview ${name}`, exact: true }),
+  });
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await screenshot(page, info, `keep-in-knowledge-at-rest-${appearance}`);
+  }
+  await tile.hover();
+  const keep = tile.getByRole('button', {
+    name: `Keep ${name} in Knowledge`,
+    exact: true,
+  });
+  // A press meant for Keep never lands on Remove, which overhangs the corner.
+  const [keepBox, removeBox] = await Promise.all([
+    keep.boundingBox(),
+    tile
+      .getByRole('button', { name: `Remove ${name}`, exact: true })
+      .boundingBox(),
+  ]);
+  expect(keepBox!.x + keepBox!.width).toBeLessThanOrEqual(removeBox!.x + 0.5);
+  await keep.click();
+  const dialog = page.getByRole('dialog', {
+    name: `Keep ${name} in Knowledge?`,
+    exact: true,
+  });
+  await expect(dialog).toContainText('About 3 reads with gpt-4o in the cloud.');
+  await expect(dialog).toContainText(
+    'Either way, its text goes to OpenAI to make it searchable.',
+  );
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await assertNoOverflow(page);
+    await screenshot(page, info, `keep-in-knowledge-${appearance}`);
+    await accessibility(page, info, `keep-in-knowledge-${appearance}`);
+  }
+  // Looking, then Cancel, keeps nothing.
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await tile.hover();
+    await screenshot(page, info, `keep-in-knowledge-tile-${appearance}`);
+  }
+  await keep.click();
+  const kept = page.waitForResponse(
+    (response) =>
+      response.url().endsWith('/documents/keep/commands') &&
+      response.request().method() === 'POST',
+  );
+  await dialog
+    .getByRole('button', { name: 'Only make it searchable', exact: true })
+    .click();
+  const receipt = await (await kept).json();
+  expect(receipt).toMatchObject({
+    status: 'completed',
+    processing: 'admitted',
+  });
+  await expect(dialog.getByRole('status')).toContainText(
+    'Row-Bot is making it searchable.',
+  );
+  const run = await page.request.post(
+    `/__p4_fixture/document-processing/${receipt.batch_id}/run`,
+    { headers },
+  );
+  // Its text was indexed, and the chat model was never called.
+  expect(await run.json()).toMatchObject({ jobs: ['completed'], chats: 0 });
+  await dialog
+    .getByRole('link', { name: 'Open it in Knowledge', exact: true })
+    .click();
+  const documentPage = page.getByRole('region', { name, exact: true });
+  await expect(documentPage).toContainText('Searchable');
+  await expect(documentPage).not.toContainText('Read in full');
+});
+
+test('Document processing reviews the selected conversation and runs the admitted canonical worker', async ({
+  page,
+}, info) => {
+  const headers = {
+    'X-Fixture-Token': process.env.ROW_BOT_BROWSER_CONTROL_TOKEN!,
+    Origin: new URL(process.env.ROW_BOT_BROWSER_BASE_URL!).origin,
+  };
+  const setup = await page.request.post('/__p4_fixture/document-processing', {
+    headers,
+  });
+  expect(setup.ok(), await setup.text()).toBe(true);
   const { conversation_id, pending_knowledge_embeddings, person_saved } =
     await setup.json();
   expect(Number.isSafeInteger(pending_knowledge_embeddings)).toBe(true);
@@ -749,7 +861,7 @@ test('Document processing reviews the selected conversation and runs the admitte
   );
   // Where the content goes shows before anything starts.
   await expect(
-    processing.getByText(/sends the content of these documents to the cloud/),
+    processing.getByText(/Reading them sends their content to OpenAI\./),
   ).toBeVisible();
   // Selecting a batch never starts provider work on its own.
   expect(
@@ -830,7 +942,9 @@ test('Document processing reviews the selected conversation and runs the admitte
   await page
     .getByRole('button', { name: 'Refresh queue', exact: true })
     .click();
-  // The row states the batch status in words beside its actions.
+  // A finished upload folds away under Finished (C1); its row states the
+  // batch status in words beside its actions.
+  await page.getByText(/^Finished · \d+$/).click();
   await expect(
     page
       .locator('.document-batch-row')
@@ -868,6 +982,131 @@ test('Document processing reviews the selected conversation and runs the admitte
   });
 });
 
+test('A chat is pointed at a document from + and @, and its chip lets go', async ({
+  page,
+}, info) => {
+  test.setTimeout(120_000);
+  const headers = {
+    'X-Fixture-Token': process.env.ROW_BOT_BROWSER_CONTROL_TOKEN!,
+    Origin: new URL(process.env.ROW_BOT_BROWSER_BASE_URL!).origin,
+  };
+  const processing = await page.request.post(
+    '/__p4_fixture/document-processing',
+    { headers },
+  );
+  expect(processing.ok()).toBe(true);
+  const { conversation_id } = await processing.json();
+  const seed = async () => {
+    const seeded = await page.request.post('/__p4_fixture/document-removal', {
+      headers,
+    });
+    expect(seeded.ok()).toBe(true);
+    return seeded.json();
+  };
+  const target = await seed();
+  const other = await seed();
+  await page.goto(`/app-v2/conversations/${conversation_id}`);
+  // A phone's + has a row for it; elsewhere it is one of the resources.
+  const phoneRow = page.getByRole('menuitem', {
+    name: /^Ask about a document/,
+  });
+  const addResource = page.getByRole('menuitem', {
+    name: 'Add resource…',
+    exact: true,
+  });
+  const dialog = page.getByRole('dialog', { name: 'Add resource' });
+  const openPicker = async () => {
+    await page.getByRole('button', { name: 'Add files and more' }).click();
+    await expect(phoneRow.or(addResource)).toBeVisible();
+    if (await phoneRow.isVisible()) await phoneRow.click();
+    else {
+      await addResource.click();
+      await dialog
+        .getByRole('radio', { name: 'Document', exact: true })
+        .click();
+    }
+  };
+  await openPicker();
+  await dialog.getByLabel('Find a document').fill(target.name);
+  const choice = dialog.getByRole('checkbox', {
+    name: target.name,
+    exact: true,
+  });
+  await choice.check();
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await assertNoOverflow(page);
+    await screenshot(page, info, `chat-document-pick-${appearance}`);
+    await accessibility(page, info, `chat-document-pick-${appearance}`);
+  }
+  await dialog.getByRole('button', { name: 'Add 1', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  const letGo = page.getByRole('button', {
+    name: `Stop asking about ${target.name}`,
+    exact: true,
+  });
+  await expect(letGo).toBeVisible();
+  // Saved on the chat: it is there after a reload.
+  await page.reload();
+  await expect(letGo).toBeVisible();
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await assertNoOverflow(page);
+    await screenshot(page, info, `chat-document-chip-${appearance}`);
+    await accessibility(page, info, `chat-document-chip-${appearance}`);
+  }
+  await letGo.click();
+  await expect(letGo).toHaveCount(0);
+  // "@" and part of its name.
+  const box = composer(page);
+  await box.fill(`@${target.name.split(' ')[0]}`);
+  const option = page
+    .getByRole('listbox', { name: 'Mentions' })
+    .getByRole('option', { name: new RegExp(target.name) });
+  await expect(option).toBeVisible();
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await screenshot(page, info, `chat-document-mention-${appearance}`);
+  }
+  await option.click();
+  await expect(letGo).toBeVisible();
+  await expect(box).toHaveValue('');
+  // At its limit (one here, instead of 20) the picker says so and takes no more ticks, and "@" says the same.
+  await page.route(
+    `**/api/v1/conversations/${conversation_id}/documents`,
+    async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        json: { ...(await response.json()), limit: 1 },
+      });
+    },
+  );
+  await page.reload();
+  await expect(letGo).toBeVisible();
+  await openPicker();
+  const words = 'A chat can be about up to 1 documents.';
+  await expect(dialog.getByText(words)).toBeVisible();
+  await expect(
+    dialog.getByRole('checkbox', { name: other.name, exact: true }),
+  ).toBeDisabled();
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await assertNoOverflow(page);
+    await screenshot(page, info, `chat-document-limit-${appearance}`);
+    await accessibility(page, info, `chat-document-limit-${appearance}`);
+  }
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await box.fill(`@${other.name.split(' ')[0]}`);
+  await page
+    .getByRole('listbox', { name: 'Mentions' })
+    .getByRole('option', { name: new RegExp(other.name) })
+    .click();
+  await expect(page.getByText(words)).toBeVisible();
+  await screenshot(page, info, 'chat-document-limit-mention');
+});
+
 test('Document upload retains selected files and stages exact streamed bytes paused without processing', async ({
   page,
 }, info) => {
@@ -875,7 +1114,7 @@ test('Document upload retains selected files and stages exact streamed bytes pau
     'X-Fixture-Token': process.env.ROW_BOT_BROWSER_CONTROL_TOKEN!,
     Origin: new URL(process.env.ROW_BOT_BROWSER_BASE_URL!).origin,
   };
-  await page.goto('/app-v2/settings/documents');
+  await page.goto(KNOWLEDGE_DOCUMENTS);
   const upload = page.getByRole('region', {
     name: 'Document uploads',
     exact: true,
@@ -974,7 +1213,7 @@ test('Document queue reviews pause resume cancellation and clearing while preser
     expect(response.ok()).toBe(true);
     return response.json();
   };
-  await page.goto('/app-v2/settings/documents');
+  await page.goto(KNOWLEDGE_DOCUMENTS);
   const queue = page.getByRole('region', {
     name: 'Document ingestion queue',
     exact: true,
@@ -1030,6 +1269,9 @@ test('Document queue reviews pause resume cancellation and clearing while preser
   await queue
     .getByRole('button', { name: 'Refresh queue', exact: true })
     .click();
+  // A finished upload waits under Finished (C1), where it can be cleared.
+  await expect(queue.getByText('Nothing being added')).toHaveCount(0);
+  await queue.getByText(/^Finished · \d+$/).click();
   await queue.getByLabel('Select Synthetic queue.txt', { exact: true }).check();
   await queue
     .getByRole('button', { name: 'Clear selected finished', exact: true })
@@ -1130,7 +1372,7 @@ async function openKnowledgeMemory(page: Page, subject: string) {
   return inspector;
 }
 
-// B264: memories are browsed and edited in Knowledge; Settings › Memory keeps
+// B264: memories are browsed and edited in Knowledge; Settings keeps
 // the settings and leads there.
 test('Knowledge adds memory, searches the library, retains editor drafts, and confirms lifecycle changes', async ({
   page,
@@ -1150,7 +1392,7 @@ test('Knowledge adds memory, searches the library, retains editor drafts, and co
   ).toBe(true);
   await page.goto('/app-v2/settings/knowledge');
   await expect(page.getByRole('searchbox')).toHaveCount(0);
-  await page.getByRole('link', { name: 'Your memories', exact: true }).click();
+  await page.getByRole('link', { name: 'Your memories and documents' }).click();
   // `/?tab=knowledge` under the /app-v2 base: with or without its slash.
   await expect(page).toHaveURL(/\/app-v2\/?\?tab=knowledge$/);
   // Phase 13: + Add › Memory opens a blank editor (closing it keeps nothing).
@@ -1171,11 +1413,14 @@ test('Knowledge adds memory, searches the library, retains editor drafts, and co
     );
   });
   await page
-    .getByRole('combobox', { name: 'Search memories', exact: true })
+    .getByRole('combobox', {
+      name: 'Search memories and documents',
+      exact: true,
+    })
     .fill('Phase 4 knowledge 002');
   expect((await searched).ok()).toBe(true);
   await page
-    .getByRole('listbox', { name: 'Matching memories', exact: true })
+    .getByRole('listbox', { name: 'Matches', exact: true })
     .getByRole('option', { name: /^Phase 4 knowledge 002/ })
     .click();
   let inspector = page.getByRole('dialog', {
@@ -1195,11 +1440,11 @@ test('Knowledge adds memory, searches the library, retains editor drafts, and co
   await dialog.getByRole('button', { name: 'Close knowledge editor' }).click();
   await expect(dialog).toHaveCount(0);
   await openSettingsRouteFromHome(page, {
-    linkName: 'Memory',
+    linkName: 'Memory & documents',
     path: '/app-v2/settings/knowledge',
-    headingName: 'Memory',
+    headingName: 'Memory & documents',
   });
-  await page.getByRole('link', { name: 'Your memories', exact: true }).click();
+  await page.getByRole('link', { name: 'Your memories and documents' }).click();
   inspector = await openKnowledgeMemory(page, 'Phase 4 knowledge 002');
   await inspector
     .getByRole('button', { name: 'Edit memory', exact: true })
@@ -1408,7 +1653,10 @@ test('Buddy keeps appearance edits through navigation and serves bundled media w
       .getByRole('button', { name: 'Toggle navigation', exact: true })
       .click();
   // Buddy's avatar opens its peek; Settings is there on every device.
-  await navigation.getByRole('button', { name: /^Open / }).click();
+  await navigation
+    .getByLabel('Buddy companion', { exact: true })
+    .getByRole('button', { name: /^Open / })
+    .click();
   await activateRoute(
     page,
     page.getByRole('dialog').getByRole('button', {
@@ -1834,7 +2082,7 @@ test('MCP saved permissions preserve mandatory approval and apply explicit revie
   }
   await sheet
     .getByRole('combobox', { name: 'What Delete record may do', exact: true })
-    .selectOption({ label: 'Ask first' });
+    .selectOption({ label: 'Needs approval' });
   for (const appearance of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: appearance });
     await assertNoOverflow(page);
@@ -1876,7 +2124,7 @@ test('MCP tested tools retain their review and accept the saved catalog without 
   let access = await continueSetup(page);
   const reviewTools = async () => {
     await expect(
-      access.locator('summary', { hasText: 'Always asks first' }),
+      access.locator('summary', { hasText: 'Always needs approval' }),
     ).toBeVisible();
     await access.locator('summary', { hasText: 'Customise' }).click();
     await expect(
@@ -1888,7 +2136,7 @@ test('MCP tested tools retain their review and accept the saved catalog without 
       exact: true,
     });
     await expect(
-      destructive.getByRole('option', { name: 'Ask first', exact: true }),
+      destructive.getByRole('option', { name: 'Needs approval', exact: true }),
     ).toHaveCount(1);
     await expect(
       destructive.getByRole('option', {
@@ -1991,6 +2239,193 @@ test('MCP connection setup survives navigation and turns the owned fake session 
   await turnOff(page);
 });
 
+test('A document from before 4.6.0 is removed from its row, and says where its vault copy stays', async ({
+  page,
+}, info) => {
+  const headers = {
+    'X-Fixture-Token': process.env.ROW_BOT_BROWSER_CONTROL_TOKEN!,
+    Origin: new URL(process.env.ROW_BOT_BROWSER_BASE_URL!).origin,
+  };
+  const seeded = await page.request.post('/__p4_fixture/old-document', {
+    headers,
+  });
+  expect(seeded.ok()).toBe(true);
+  const target = await seeded.json();
+  const both = async (name: string) => {
+    for (const appearance of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: appearance });
+      await assertNoOverflow(page);
+      await screenshot(page, info, `${name}-${appearance}`);
+      await accessibility(page, info, `${name}-${appearance}`);
+    }
+  };
+  await page.goto(KNOWLEDGE_DOCUMENTS);
+  const row = await findDocumentRow(page, target);
+  await expect(page.getByText('1 match', { exact: true })).toBeVisible();
+  await expect(row).toContainText('Added before 4.6.0');
+  await both('old-document-row');
+  await page
+    .getByRole('button', { name: 'Remove all documents…', exact: true })
+    .click();
+  const askAll = page.getByRole('alertdialog', {
+    name: /^Remove (your only document|all \d+ documents)\?$/,
+  });
+  await expect(askAll).toContainText('from before version 4.6.0');
+  await both('old-document-remove-all-ask');
+  await askAll.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await row
+    .getByRole('button', { name: `Remove ${target.name}`, exact: true })
+    .click();
+  const ask = page.getByRole('alertdialog', {
+    name: `Remove ${target.name}?`,
+    exact: true,
+  });
+  await expect(ask).toContainText('where it stays until you delete it');
+  await both('old-document-ask');
+  await ask.getByRole('button', { name: 'Remove', exact: true }).click();
+  await expect(
+    page.getByText(
+      `Removed ${target.name} and 1 memory from it. Its wiki vault copy is in the vault's raw/.row-bot-retired folder until you delete it.`,
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await screenshot(page, info, 'old-document-removed-dark');
+  await expect(row).toHaveCount(0);
+  const copies = await page.request.get(
+    `/__p4_fixture/old-document/${encodeURIComponent(target.name)}`,
+    { headers },
+  );
+  expect(await copies.json()).toEqual({ in_raw: false, set_aside: 1 });
+});
+
+test('Remove all documents shows only for Everything, which is where Settings opens Knowledge', async ({
+  page,
+}, info) => {
+  const headers = {
+    'X-Fixture-Token': process.env.ROW_BOT_BROWSER_CONTROL_TOKEN!,
+    Origin: new URL(process.env.ROW_BOT_BROWSER_BASE_URL!).origin,
+  };
+  // Garden club, a project; the list is a stand-in, so no document stays.
+  const seeded = await page.request.post('/__kb2_fixture/knowledge/seeded', {
+    headers,
+  });
+  expect(seeded.ok(), await seeded.text()).toBe(true);
+  const { project_id } = await seeded.json();
+  await page.route('**/api/v1/knowledge/documents?*', (route) => {
+    const project = new URL(route.request().url()).searchParams.get('project');
+    const items = [
+      { id: 'doc-1', name: 'Allotment handbook.pdf', project: project_id },
+      { id: 'doc-2', name: 'Boiler manual.pdf', project: 'general' },
+    ]
+      .filter((item) => !project || item.project === project)
+      .map(({ id, name }) => ({
+        id,
+        name,
+        status: 'completed',
+        stage: 'finalize',
+        record_state: 'saved',
+        index_current: null,
+        index_total: null,
+        extraction_current: null,
+        extraction_total: null,
+        updated_at: '2026-01-01T09:00:00+00:00',
+        truncated: false,
+        searchability: 'unknown',
+        projects: [],
+      }));
+    return route.fulfill({
+      json: {
+        schema_version: 1,
+        revision: 'a'.repeat(64),
+        items,
+        total: items.length,
+        next_cursor: null,
+        availability: 'available',
+      },
+    });
+  });
+  try {
+    const removeAll = page.getByRole('button', {
+      name: 'Remove all documents…',
+      exact: true,
+    });
+    const phone = onPhoneWidth(page);
+    const choose = async (name: string) => {
+      if (phone) {
+        await page.getByRole('button', { name: /^Scope: / }).click();
+        // A project's row says how many memories it taught, too.
+        const row = { name: new RegExp(`^${name}`) };
+        await page
+          .getByRole('menuitem', row)
+          .or(page.getByRole('menuitemradio', row))
+          .click();
+        return;
+      }
+      const scope = page.getByRole('combobox', { name: 'Scope' });
+      const label = await scope
+        .getByRole('option', { name: new RegExp(`^${name}`) })
+        .textContent();
+      await scope.selectOption({ label: label! });
+    };
+    await page.goto(KNOWLEDGE_DOCUMENTS);
+    await expect(removeAll).toBeVisible();
+    for (const [scope, title, held, other] of [
+      [
+        'General, no project',
+        'general memory',
+        'Boiler manual.pdf',
+        'Allotment handbook.pdf',
+      ],
+      [
+        'Garden club',
+        'Garden club',
+        'Allotment handbook.pdf',
+        'Boiler manual.pdf',
+      ],
+    ]) {
+      await choose(scope);
+      await expect(
+        page.getByText(`Documents in ${title}`, { exact: true }),
+      ).toBeVisible();
+      await expect(page.getByText(held, { exact: true })).toBeVisible();
+      await expect(page.getByText(other, { exact: true })).toHaveCount(0);
+      await expect(removeAll).toHaveCount(0);
+    }
+    for (const appearance of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: appearance });
+      await assertNoOverflow(page);
+      await screenshot(page, info, `documents-in-project-${appearance}`);
+    }
+    // With the project still chosen, to Settings and its link, without a reload.
+    await page
+      .getByRole('button', {
+        name: phone ? 'More' : 'More Knowledge actions',
+        exact: true,
+      })
+      .click();
+    await page
+      .getByRole('menuitem', { name: 'Memory & documents settings' })
+      .click();
+    await expect(page).toHaveURL(/\/settings\/knowledge/);
+    await page.locator('.settings-danger-zone summary').click();
+    await page
+      .getByRole('link', { name: 'Open Documents', exact: true })
+      .click();
+    await expect(page).toHaveURL(/tab=knowledge&view=documents$/);
+    for (const name of ['Allotment handbook.pdf', 'Boiler manual.pdf'])
+      await expect(page.getByText(name, { exact: true })).toBeVisible();
+    await expect(removeAll).toBeVisible();
+    await removeAll.scrollIntoViewIfNeeded();
+    for (const appearance of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: appearance });
+      await assertNoOverflow(page);
+      await screenshot(page, info, `documents-everything-${appearance}`);
+    }
+  } finally {
+    await page.request.post('/__kb2_fixture/knowledge/removed', { headers });
+  }
+});
+
 test('A document is removed from its row, and one that stopped part way is finished there', async ({
   page,
 }, info) => {
@@ -2002,13 +2437,32 @@ test('A document is removed from its row, and one that stopped part way is finis
   });
   expect(seeded.ok()).toBe(true);
   const target = await seeded.json();
-  await page.goto('/app-v2/settings/documents');
+  await page.goto(KNOWLEDGE_DOCUMENTS);
   let row = await findDocumentRow(page, target);
-  await expect(row).toContainText('Completed');
+  await expect(row).toContainText('Read in full');
+  // Its own page (C2) opens from the row, in the address, and goes back.
+  await row.getByRole('link', { name: target.name, exact: true }).click();
+  await expect(page).toHaveURL(/[?&]doc=/);
+  const documentPage = page.getByRole('region', {
+    name: target.name,
+    exact: true,
+  });
+  await expect(
+    documentPage.getByRole('heading', { name: target.name, exact: true }),
+  ).toBeVisible();
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await assertNoOverflow(page);
+    await screenshot(page, info, `document-page-${appearance}`);
+    await accessibility(page, info, `document-page-${appearance}`);
+  }
+  // One way back: the page's own on a computer, Home's bar on a phone.
+  await page.getByRole('button', { name: 'Documents', exact: true }).click();
+  await expect(page).not.toHaveURL(/[?&]doc=/);
+  row = await findDocumentRow(page, target);
   // Removing every document says how many, and can still be called off.
-  await page.getByText('Danger zone', { exact: true }).click();
   await page
-    .getByRole('button', { name: 'Remove all documents', exact: true })
+    .getByRole('button', { name: 'Remove all documents…', exact: true })
     .click();
   const askAll = page.getByRole('alertdialog', {
     name: /^Remove (your only document|all \d+ documents)\?$/,
@@ -2065,7 +2519,7 @@ test('A document is removed from its row, and one that stopped part way is finis
   // The open page says so at once: Removed, with nothing left to remove (S5).
   row = await findDocumentRow(page, target, { removed: true });
   await expect(row).toContainText('Removed');
-  await expect(row).not.toContainText('Completed');
+  await expect(row).not.toContainText('Read in full');
   for (const appearance of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: appearance });
     await expect(row).toContainText('Removed');
@@ -2255,9 +2709,9 @@ test.describe('Knowledge settings', () => {
   test.use({ nativeNetwork: true });
 
   // B264: the library's filters, search, record, activity and bulk deletion
-  // live in Knowledge; Settings › Memory keeps the switch, the wiki vault and
+  // live in Knowledge; Settings keeps the switch, the Markdown copy and
   // Delete all.
-  test('Knowledge keeps the library flows and Settings keeps memory, the wiki vault and Delete all', async ({
+  test('Knowledge keeps the library flows and Settings keeps memory, the Markdown copy and Delete all', async ({
     page,
   }, info) => {
     test.skip(
@@ -2284,7 +2738,7 @@ test.describe('Knowledge settings', () => {
         .getByRole('group', { name: 'Phase 4 knowledge 000', exact: true }),
     ).toBeVisible();
 
-    // Status and memory type filters.
+    // Status and Kept as filters.
     await page.getByRole('radio', { name: 'Memories', exact: true }).click();
     await page.getByRole('radio', { name: 'List', exact: true }).click();
     const list = page.getByRole('table', {
@@ -2309,7 +2763,7 @@ test.describe('Knowledge settings', () => {
       .getByRole('combobox', { name: 'Status', exact: true })
       .selectOption('');
     await filters
-      .getByRole('combobox', { name: 'Memory type', exact: true })
+      .getByRole('combobox', { name: 'Kept as', exact: true })
       .selectOption('core');
     await expect(
       list.getByRole('button', { name: 'Phase 4 knowledge 000', exact: true }),
@@ -2330,10 +2784,13 @@ test.describe('Knowledge settings', () => {
     // Search reads the whole library: these words sit past the part of the
     // description the map loads.
     await page
-      .getByRole('combobox', { name: 'Search memories', exact: true })
+      .getByRole('combobox', {
+        name: 'Search memories and documents',
+        exact: true,
+      })
       .fill('tail needle');
     await page
-      .getByRole('listbox', { name: 'Matching memories', exact: true })
+      .getByRole('listbox', { name: 'Matches', exact: true })
       .getByRole('option', { name: /^Phase 4 knowledge 104/ })
       .click();
     const inspector = page.getByRole('dialog', {
@@ -2381,7 +2838,7 @@ test.describe('Knowledge settings', () => {
     await expect(
       page
         .getByRole('region', { name: 'Memory changes', exact: true })
-        .getByText('Mark needs review', { exact: true }),
+        .getByText('Waiting for your review', { exact: true }),
     ).toBeVisible();
     for (const appearance of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme: appearance });
@@ -2425,23 +2882,28 @@ test.describe('Knowledge settings', () => {
       page.getByText('Phase 4 knowledge 104 deleted.', { exact: true }),
     ).toBeVisible();
 
-    // Settings › Memory: settings only.
+    // Settings › Memory & documents: settings only.
     await page.goto('/app-v2/settings/knowledge');
     await expect(page.getByRole('searchbox')).toHaveCount(0);
-    const wiki = page.getByRole('region', { name: 'Wiki vault', exact: true });
+    const wiki = page.getByRole('region', {
+      name: 'Markdown copy (Obsidian)',
+      exact: true,
+    });
     await expect(
       wiki.getByRole('button', { name: /^(Choose|Change)…$/ }),
     ).toBeVisible();
     await expect(
       wiki.getByRole('button', { name: 'More vault actions' }),
     ).toBeVisible();
-    const memory = page.getByRole('switch', { name: 'Enable Memory' });
+    const memory = page.getByRole('switch', { name: 'Remember and recall' });
     const wasEnabled = await memory.isChecked();
     // The memory setting is reviewed by the server and applied in one step.
     await memory.click();
     await expect(memory).toBeChecked({ checked: !wasEnabled });
     await expect(
-      page.getByText(wasEnabled ? 'Memory off' : 'Memory on', { exact: true }),
+      page.getByText(wasEnabled ? 'Memory paused' : 'Memory on', {
+        exact: true,
+      }),
     ).toBeVisible();
     // Later specs share this fixture: put the setting back.
     await memory.click();

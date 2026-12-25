@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime
 import hashlib
 import json
+import sqlite3
 import re
 from uuid import UUID
 
@@ -195,8 +196,12 @@ def _review(kind, payload):
         status = _public(entity)['status']
         if (kind == 'knowledge.restore' and status != 'archived') or (kind == 'knowledge.resolve' and status != 'needs_review'):
             raise _error('knowledge_changed')
-        if kind == 'knowledge.make_general' and not project_memory.memory_project(entity):
-            raise _error('knowledge_changed')
+        if kind == 'knowledge.make_general':
+            projects = project_memory.Scopes().of(entity)
+            if projects is None:
+                raise _error()
+            if not projects:
+                raise _error('knowledge_changed')
     review = {'schema_version': 1, 'action': kind, 'entity_id': identifier,
               'revision': _digest(entity), 'fields_digest': _digest(fields),
               'reuse_entity_id': entity['id'] if kind == 'knowledge.create' and entity else None}
@@ -289,7 +294,8 @@ def execute_knowledge_command(command: dict, *, owner_id: str, authority_id: str
             entity = kg.update_entity(original['id'], **fields, properties=props, expected_entity=original, validate=authority)
         elif kind == 'knowledge.make_general':
             entity = kg.update_entity(original['id'], original.get('description') or '',
-                                      properties=project_memory.keep_scope(json.loads(original.get('properties') or '{}'), {}),
+                                      properties=project_memory.make_general(json.loads(original.get('properties') or '{}'),
+                                                                             original.get('source') or ''),
                                       expected_entity=original, validate=authority)
         elif kind == 'knowledge.archive':
             entity = evolution.set_status(original['id'], 'archived', reason='Archived from Knowledge UI', actor='manual',
@@ -376,11 +382,17 @@ def read_knowledge_maintenance_review(kind: str, payload: dict, *, validate: Cal
             detail = knowledge_views.read_saved_entity_detail(target['entity_id'])
             if detail.availability != 'available' or detail.revision != target['revision']:
                 raise _error('knowledge_changed')
+    from row_bot import wiki_vault
+
     review = {
         'schema_version': 1,
         'action': kind,
         **intent,
         'entity_count': page.total or 0 if kind == 'knowledge.delete_all' else len(intent['targets']),
+        'vault': _vault_leaves(
+            wiki_vault.saved_entities_read_only() if kind == 'knowledge.delete_all'
+            else [row for row in wiki_vault.saved_entities_read_only()
+                  if row['id'] in {target['entity_id'] for target in intent['targets']}]),
         'side_effects': (
             ['entities', 'relations', 'lexical_index', 'vector_index', 'managed_wiki_files']
             if kind == 'knowledge.delete_all'
@@ -390,6 +402,27 @@ def read_knowledge_maintenance_review(kind: str, payload: dict, *, validate: Cal
     review['action_digest'] = _digest(review)
     validate()
     return review
+
+
+def _vault_leaves(entities, *, forgotten: bool = False) -> dict | None:
+    """What of the wiki vault stays when these memories go, for the dialog to say; None when nothing does. For
+    memories already *forgotten*, what stays when their copies are deleted now, as that deletion itself tells."""
+    from row_bot import wiki_vault
+
+    failed: list[str] = []
+    try:
+        leaves = wiki_vault.deletion_leaves(entities)
+        if forgotten:
+            left = wiki_vault.copies_left([str(row['id']) for row in entities])
+            leaves, failed = {**leaves, 'unsynced': left.edited, 'whole': left.stay, 'away': left.away}, left.failed
+    except (OSError, ValueError, sqlite3.Error):
+        raise _error() from None  # Never a dialog that says everything goes when it can't be told.
+    if failed:  # In use now: it couldn't be deleted, so nothing is asked.
+        raise _error('knowledge_copy_not_deleted')
+    if not any(leaves.values()):
+        return None
+    return {'folder': wiki_vault.NOTES_FOLDER, **{name: [item[:512] for item in items[:5]] for name, items in leaves.items()},
+            **{f'{name}_count': len(items) for name, items in leaves.items()}}
 
 
 def _forget_review(intent: dict) -> dict:
@@ -417,6 +450,7 @@ def _forget_review(intent: dict) -> dict:
         'kept_elsewhere_count': selection.kept_elsewhere,
         'unrecorded_count': selection.unrecorded,
         'subjects': [str(row.get('subject') or '')[:256] for row in selection.entities[:5]],
+        'vault': _vault_leaves(dict(row) for row in selection.entities),
         'side_effects': ['entities', 'relations', 'lexical_index', 'vector_index', 'managed_wiki_files'],
     }
     review['action_digest'] = _digest(review)
@@ -581,9 +615,26 @@ def read_forget_copies(*, kind: str, source_id: str, validate: Callable[[], None
     return {'schema_version': 1, 'copies': copies}
 
 
+def read_forget_copy(*, command_id: str, validate: Callable[[], None]) -> dict:
+    """What stays in the wiki vault when a forget's kept copy is deleted now, for the dialog that asks first."""
+    validate()
+    command_id = _uuid(command_id)
+    from row_bot import knowledge_graph as kg
+
+    try:
+        entities = kg.forgotten_copy_entities(UUID(command_id).hex)
+    except (OSError, ValueError):
+        raise _error() from None
+    if entities is None:
+        raise _error('knowledge_undo_expired')
+    vault = _vault_leaves(entities, forgotten=True)
+    validate()
+    return {'command_id': command_id, 'vault': vault}
+
+
 def delete_forget_copy(*, command_id: str, validate: Callable[[], None]) -> dict:
-    """Delete a forget's kept copy now, so what was forgotten is gone today rather than in 30 days. Twice is
-    once; Undo of it is then refused (``knowledge_undo_expired``)."""
+    """Delete a forget's kept copy now, in the wiki vault too, so what was forgotten is gone today rather than in 30
+    days. Twice is once; Undo of it is then refused (``knowledge_undo_expired``)."""
     validate()
     command_id = _uuid(command_id)
     from row_bot import knowledge_graph as kg
@@ -593,4 +644,6 @@ def delete_forget_copy(*, command_id: str, validate: Callable[[], None]) -> dict
     except ValueError as error:  # Still there (a file held open, say): never reported as deleted.
         code = str(error)
         raise _error(code if code == 'knowledge_copy_not_deleted' else 'knowledge_operation_unavailable') from None
-    return {'command_id': command_id, **result}
+    return {'command_id': command_id, 'status': result['status'],
+            **{name: [item[:512] for item in result[name][:5]] for name in ('stays', 'away')},
+            **{f'{name}_count': len(result[name]) for name in ('stays', 'away')}}

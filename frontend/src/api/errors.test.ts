@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import contract from '../../../contracts/client-platform/v1/error-codes.json';
+import { KNOWLEDGE_DOCUMENTS_HREF } from '../features/knowledge/document-words';
 import { settingsLeaves } from '../features/settings/model';
 import {
   catalogCodes,
@@ -46,12 +47,14 @@ it('offers fixes that lead somewhere real', () => {
     if (!action) continue;
     kinds.add(action.kind);
     if (action.kind === 'open_setting') {
+      expect(action.label, code).toMatch(/^Open [A-Z]/);
+      // The documents are in Knowledge.
+      if (action.href === KNOWLEDGE_DOCUMENTS_HREF) continue;
       // An app's own page (Apps › GitHub) is a real place too.
       const leaf = new URL(action.href, 'https://local.invalid').pathname
         .replace(/^\/settings\//, '')
         .replace(/^apps\/[a-z0-9-]+$/, 'apps');
       expect(leaves.has(leaf as never), `${code} → ${action.href}`).toBe(true);
-      expect(action.label, code).toMatch(/^Open [A-Z]/);
     }
   }
   expect([...kinds].sort()).toEqual([

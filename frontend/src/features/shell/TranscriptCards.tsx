@@ -34,8 +34,14 @@ import ChatConnect from '../apps/ChatConnect';
 import { ComputerUseSetupCard } from '../settings/ComputerUseSetupLater';
 import AppViewFrame from '../apps/AppViewFrame';
 import { ProcessCard } from './BackgroundProcess';
+import { DeletedFileCard } from './DeletedFile';
 import { RecordingCard } from './RecordingCard';
-import { RecordingIoContext, recordingLive, useRecordings } from './recordings';
+import {
+  RecordingIoContext,
+  recordingKept,
+  recordingLive,
+  useRecordings,
+} from './recordings';
 import { VideoEditIoContext, editLive, useVideoEdits } from './video-edits';
 import { VideoEditCard } from './VideoEditCard';
 import { DeliveryCard } from './DeliveryCard';
@@ -102,6 +108,8 @@ export type TranscriptCard =
   | { kind: 'row_bot_sandbox'; sandboxId: string }
   /** What a sandbox said back to a send or answer, quoted under its name (§5). */
   | { kind: 'sandbox_reply'; callId: string; name: string; reply: string }
+  /** A chat's file a step deleted, with Undo for ten minutes (5.6). */
+  | { kind: 'deleted_file'; holdId: string; title: string }
   /** A page a step made or changed, with Open (N5). */
   | { kind: 'page'; pageId: string }
   /** An interface pinned to Home that board_show named: shown live, as on Home (generative UI). */
@@ -198,6 +206,12 @@ export function cardOf(
       kind: 'process',
       processId: value.process_id,
     } satisfies TranscriptCard;
+  if (value.kind === 'file_deleted' && value.hold_id)
+    return {
+      kind: 'deleted_file',
+      holdId: value.hold_id,
+      title: value.display_name ?? '',
+    } satisfies TranscriptCard;
   if (value.kind === 'recording' && value.recording_id)
     return {
       kind: 'recording',
@@ -272,6 +286,7 @@ export function cardOf(
 export function cardKey(card: TranscriptCard) {
   if (card.kind === 'setting') return `setting:${card.callId}`;
   if (card.kind === 'memory') return `memory:${card.callId}`;
+  if (card.kind === 'deleted_file') return `deleted_file:${card.holdId}`;
   if (card.kind === 'computer_use') return `computer_use:${card.callId}`;
   return card.kind === 'resource'
     ? `resource:${card.bindingId}`
@@ -551,7 +566,7 @@ function SettingCard({
   const runtime = useOptionalRuntime();
   const [state, setState] = useState<UndoState>('idle');
   const [note, setNote] = useState('');
-  const { label, before, after, href } = card.change;
+  const { label, before, after, href, action } = card.change;
   const turnedOn = before === 'Off' && after === 'On';
   async function undo() {
     if (!runtime || !conversation || !card.messageId || state === 'busy')
@@ -578,12 +593,25 @@ function SettingCard({
       className="transcript-card"
       data-kind="setting"
       role="group"
-      aria-label={state === 'undone' ? `Undone: ${label}` : `Changed ${label}`}
+      aria-label={
+        state === 'undone'
+          ? `Undone: ${action ? before : label}`
+          : action
+            ? after
+            : `Changed ${label}`
+      }
     >
       <Settings2 className="transcript-card-icon" aria-hidden />
       <div className="transcript-card-text">
         <span>
-          {state === 'undone' ? (
+          {action ? (
+            // An action says what it did, and what undoing it did.
+            state === 'undone' ? (
+              `Undone: ${before}`
+            ) : (
+              after
+            )
+          ) : state === 'undone' ? (
             <>
               Undone: <strong>{label}</strong> is back to {before}
             </>
@@ -607,7 +635,9 @@ function SettingCard({
                 ? 'Changed since: open Settings to change it'
                 : turnedOn
                   ? 'Turn it off again'
-                  : `Undo: back to ${before}`
+                  : action
+                    ? 'Undo'
+                    : `Undo: back to ${before}`
             }
             disabled={
               state === 'busy' ||
@@ -836,7 +866,8 @@ function workingKey(
 const UNLISTED_AFTER_SECONDS = 5;
 
 /**
- * A chat's recordings still running that no card in the transcript shows
+ * A chat's recordings still running, or whose video couldn't be saved and is
+ * kept, that no card in the transcript shows
  * (the reply that started one isn't loaded, or left no step to show it
  * under), each with Stop: a recording is never running out of sight in its
  * chat. `shown` holds the cards the transcript has (`recording:rec-…`).
@@ -872,10 +903,11 @@ export function UnlistedRecordings({
   }, [refresh, turn, running]);
   const live = recordings.items.filter(
     (view) =>
-      recordingLive(view) &&
       !shown.has(`recording:${view.recording_id}`) &&
-      // One just started is on its way into the transcript with its step.
-      view.seconds >= UNLISTED_AFTER_SECONDS,
+      (recordingLive(view)
+        ? // One just started is on its way into the transcript with its step.
+          view.seconds >= UNLISTED_AFTER_SECONDS
+        : recordingKept(view) && !running),
   );
   if (!conversation || !live.length) return null;
   return (
@@ -895,7 +927,8 @@ export function UnlistedRecordings({
  * What a reply made on the way (finals first): recordings, edits, frames,
  * contact sheets and screenshots, as one quiet row under its steps,
  * "12 working files". They load only when it is opened. A recording or an
- * edit still running shows above it, with Stop, until it ends.
+ * edit still running shows above it, with Stop, until it ends; so does a
+ * recording whose video couldn't be saved, until it is.
  */
 export function WorkingFilesRow({
   working,
@@ -927,7 +960,7 @@ export function WorkingFilesRow({
   }, [wantRecording, wantEdit, wanted]);
   const running = new Set([
     ...recordings.items
-      .filter(recordingLive)
+      .filter((view) => recordingLive(view) || recordingKept(view))
       .map((view) => `recording:${view.recording_id}`),
     ...edits.items.filter(editLive).map((view) => `video_edit:${view.edit_id}`),
   ]);
@@ -1012,6 +1045,8 @@ function CardView({
       recordingId={card.recordingId}
       conversationId={conversation}
     />
+  ) : card.kind === 'deleted_file' ? (
+    <DeletedFileCard holdId={card.holdId} title={card.title} live={live} />
   ) : card.kind === 'delivery' ? (
     <DeliveryCard deliveryId={card.deliveryId} />
   ) : card.kind === 'sandbox_job' ? (

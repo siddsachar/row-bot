@@ -52,7 +52,7 @@ def test_the_dream_cycle_check_opens_its_own_row_on_memory(monkeypatch):
     monkeypatch.setattr(dream_cycle, "get_dream_status", lambda: {"enabled": False})
     result = status_checks.check_dream_cycle()
 
-    assert result.settings_tab == "Memory"
+    assert result.settings_tab == "Memory & documents"
     assert client_diagnosis.settings_href("dream-cycle", result.settings_tab) == "/settings/knowledge#dream-cycle"
     rows = {(row["page_id"], row["anchor"]): row for row in collect_settings_controls()}
     assert rows[("knowledge", "dream-cycle")]["label"] == "Dream Cycle"

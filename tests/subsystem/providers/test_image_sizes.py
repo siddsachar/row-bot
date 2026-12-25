@@ -64,9 +64,9 @@ def test_qwen_gets_the_size_asked(media):
 @pytest.mark.parametrize(("model", "sent"), [("gpt-image-2", "2560x1440"), ("gpt-image-1.5", "1536x1024")])
 def test_openai_gets_the_size_asked_or_a_fixed_size_models_nearest(media, monkeypatch, model, sent):
     requests = []
-    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(OpenAI=lambda **kwargs: SimpleNamespace(
+    monkeypatch.setattr("openai.OpenAI", lambda **kwargs: SimpleNamespace(
         images=SimpleNamespace(generate=lambda **request: requests.append(request) or SimpleNamespace(
-            data=[SimpleNamespace(b64_json=_png(160, 90))])))))
+            data=[SimpleNamespace(b64_json=_png(160, 90))]))))
     media.image = f"openai/{model}"
 
     media.image_tool._generate_image("a lighthouse", size="2560x1440")
@@ -74,28 +74,21 @@ def test_openai_gets_the_size_asked_or_a_fixed_size_models_nearest(media, monkey
     assert requests[0]["size"] == sent
 
 
-@pytest.mark.parametrize(("model", "aspect"), [("gemini-3.1-flash-image-preview", "21:9"),
-                                               ("imagen-5.0-generate-001", "16:9")])
-def test_google_gets_its_nearest_aspect_ratio(media, monkeypatch, model, aspect):
+def test_google_gets_its_nearest_aspect_ratio(media, monkeypatch):
     sent = []
-
-    def generate_images(**request):
-        sent.append(request["config"].aspect_ratio)
-        return SimpleNamespace(generated_images=[SimpleNamespace(image=SimpleNamespace(
-            image_bytes=base64.b64decode(_png(160, 90))))])
 
     def generate_content(**request):
         sent.append(request["config"].image_config.aspect_ratio)
         part = SimpleNamespace(inline_data=SimpleNamespace(data=base64.b64decode(_png(210, 90))))
         return SimpleNamespace(parts=[part])
 
-    client = SimpleNamespace(models=SimpleNamespace(generate_images=generate_images, generate_content=generate_content))
+    client = SimpleNamespace(models=SimpleNamespace(generate_content=generate_content))
     monkeypatch.setattr(media.image_tool, "_get_client", lambda: (client, "Google", "google"))
-    media.image = f"google/{model}"
+    media.image = "google/gemini-3.1-flash-image"
 
     result = media.image_tool._generate_image("a lighthouse", size="2520x1080")
 
-    assert sent == [aspect] and f"Aspect ratio: {aspect}" in result
+    assert sent == ["21:9"] and "Aspect ratio: 21:9" in result
 
 
 def test_xai_gets_its_nearest_aspect_ratio(media, monkeypatch):

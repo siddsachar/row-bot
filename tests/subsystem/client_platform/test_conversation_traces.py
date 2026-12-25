@@ -254,6 +254,7 @@ def test_skill_specialization_exposes_only_reviewed_bounded_metadata():
         "apps": (),
         "process_id": "",
         "recording_id": "",
+        "hold_id": "",
         "edit_id": "",
         "delivery_id": "",
         "job_id": "",

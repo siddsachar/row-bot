@@ -159,6 +159,113 @@ for (const appearance of ['light', 'dark'] as const) {
   });
 }
 
+// The search pill (A2) in that header: + Add and ⋯ keep their place whatever it says, and its action opens the
+// setting that fixes search.
+const HEALTH = [
+  {
+    name: 'ready',
+    state: 'ready',
+    line: 'Search ready · on this computer',
+    detail: '',
+    action: null,
+  },
+  {
+    name: 'model-missing',
+    state: 'needs_model',
+    line: 'Search needs its model (671 MB).',
+    detail:
+      "Row-Bot's memory search model isn't downloaded yet. Download it in Settings › Models. Memories are still saved and found by their words.",
+    action: {
+      kind: 'download',
+      label: 'Download',
+      href: '/settings/models#search-model-files',
+    },
+  },
+  {
+    name: 'indexing',
+    state: 'catching_up',
+    line: '12 new memories are waiting to be added to search.',
+    detail:
+      'New memories are waiting to be added to search; Row-Bot will add them when its search model is free.',
+    action: null,
+  },
+  {
+    // The longest line there is.
+    name: 'rebuild',
+    state: 'needs_rebuild',
+    line: 'Search model changed: rebuild 1,312 memories and 114 documents.',
+    detail:
+      'Built with a different search model. Rebuild to search by meaning with the current one.',
+    action: {
+      kind: 'rebuild',
+      label: 'Rebuild',
+      href: '/settings/models#search-index',
+    },
+  },
+] as const;
+
+test('Knowledge says whether search works beside + Add (A2)', async ({
+  page,
+}, info) => {
+  test.skip(phone(info), 'The phone has its own Knowledge header (track E)');
+  await knowledge(page, 'seeded');
+  let health: (typeof HEALTH)[number] = HEALTH[0];
+  await page.route('**/api/v1/knowledge/search-health', (route) =>
+    route.fulfill({
+      json: {
+        schema_version: 1,
+        state: health.state,
+        line: health.line,
+        detail: health.detail,
+        percent: null,
+        action: health.action,
+      },
+    }),
+  );
+  const header = page.locator('.knowledge-header');
+  const add = header.getByRole('button', { name: 'Add', exact: true });
+  const scope = header.getByRole('combobox', { name: 'Scope' });
+  for (const width of [1440, 1024]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (health of HEALTH) {
+      await page.goto('/app-v2/?tab=knowledge&view=list');
+      await expect(header).toContainText(health.line);
+      // + Add stays on the header's first line, at its end.
+      const [first, added, row] = await Promise.all([
+        scope.boundingBox(),
+        add.boundingBox(),
+        header.boundingBox(),
+      ]);
+      expect(Math.abs(added!.y - first!.y)).toBeLessThan(24);
+      expect(added!.x + added!.width).toBeGreaterThan(row!.x + row!.width - 90);
+      // Two lines at most, beside the widest Scope there is.
+      const pill = header.locator('.search-health');
+      const widen = (width: string) =>
+        scope.evaluate((node, to) => {
+          (node as HTMLElement).style.width = to;
+        }, width);
+      await widen('240px');
+      expect((await pill.boundingBox())!.height).toBeLessThan(52);
+      await widen('');
+      await assertNoOverflow(page);
+      for (const appearance of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme: appearance });
+        await screenshot(
+          page,
+          info,
+          `knowledge-search-${health.name}-${width}-${appearance}`,
+        );
+      }
+    }
+  }
+  health = HEALTH[1];
+  await page.goto('/app-v2/?tab=knowledge');
+  await header.getByRole('link', { name: 'Download', exact: true }).click();
+  await expect(page).toHaveURL(
+    /\/app-v2\/settings\/models#search-model-files$/,
+  );
+});
+
 for (const appearance of ['light', 'dark'] as const) {
   test(`Activity says what a Dream Cycle run and each change did (${appearance})`, async ({
     page,
@@ -205,3 +312,217 @@ for (const appearance of ['light', 'dark'] as const) {
     await screenshot(page, info, `knowledge-activity-details-${appearance}`);
   });
 }
+
+test('Documents joins the header’s views, under the longest search line (C1)', async ({
+  page,
+}, info) => {
+  await knowledge(page, 'seeded');
+  const longest = HEALTH.at(-1)!;
+  await page.route('**/api/v1/knowledge/search-health', (route) =>
+    route.fulfill({
+      json: {
+        schema_version: 1,
+        state: longest.state,
+        line: longest.line,
+        detail: longest.detail,
+        percent: null,
+        action: longest.action,
+      },
+    }),
+  );
+  for (const width of phone(info) ? [390] : [1280, 768]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto('/app-v2/?tab=knowledge&view=documents');
+    const views = page.getByRole('radiogroup', { name: 'Knowledge view' });
+    await expect(views.getByRole('radio', { name: 'Documents' })).toBeChecked();
+    if (!phone(info))
+      for (const name of ['Memories', 'Documents', 'Review', 'Activity'])
+        await expect(
+          views.getByRole('radio', { name: new RegExp(`^${name}`) }),
+        ).toBeInViewport({ ratio: 1 });
+    // Said once, with its fix, whichever part of the page says it.
+    await expect(page.getByText(longest.line)).toHaveCount(1);
+    await expect(
+      page.getByRole('link', { name: 'Rebuild', exact: true }),
+    ).toBeInViewport({ ratio: 1 });
+    await expect(page.getByText('Choose files…')).toBeVisible();
+    // This profile has no library yet: it says what documents are for.
+    await expect(
+      page.getByRole('list', { name: 'Ways to use documents' }),
+    ).toBeVisible();
+    await assertNoOverflow(page);
+    for (const appearance of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: appearance });
+      await screenshot(
+        page,
+        info,
+        `knowledge-documents-header-${width}-${appearance}`,
+      );
+    }
+  }
+});
+
+test('A document’s row keeps its buttons beside it, and its projects outside its own control', async ({
+  page,
+}, info) => {
+  const row = (id: string, name: string, more = {}) => ({
+    id,
+    name,
+    status: 'completed',
+    stage: 'finalize',
+    record_state: 'saved',
+    index_current: null,
+    index_total: null,
+    extraction_current: null,
+    extraction_total: null,
+    updated_at: '2026-01-02T10:00:00+00:00',
+    truncated: false,
+    searchability: 'unknown',
+    error_code: null,
+    waiting: false,
+    projects: [],
+    ...more,
+  });
+  await page.route('**/api/v1/knowledge/documents?**', (route) =>
+    route.fulfill({
+      json: {
+        schema_version: 1,
+        revision: 'a'.repeat(64),
+        availability: 'available',
+        total: 3,
+        next_cursor: null,
+        items: [
+          row('shared', 'Garden notes for the whole year.pdf', {
+            projects: [
+              { id: 'garden', name: 'Garden club' },
+              { id: 'shed', name: 'Shed' },
+            ],
+          }),
+          row('failed', 'Boiler manual.pdf', {
+            status: 'failed',
+            error_code: 'document_unreadable',
+            projects: [{ id: 'shed', name: 'Shed' }],
+          }),
+          row('model', 'Lease.pdf', {
+            status: 'failed',
+            error_code: 'search_model_missing',
+          }),
+        ],
+      },
+    }),
+  );
+  await page.goto('/app-v2/?tab=knowledge&view=documents');
+  // The sidebar links the project too.
+  await expect(
+    page
+      .locator('[data-document-id="shared"]')
+      .getByRole('link', { name: 'Garden club' }),
+  ).toBeVisible();
+  for (const id of ['shared', 'failed', 'model']) {
+    const item = page.locator(`[data-document-id="${id}"]`);
+    const buttons = item.getByRole('button');
+    const boxes = [];
+    for (const button of await buttons.all())
+      boxes.push((await button.boundingBox())!);
+    const name = (await item.locator('summary').boundingBox())!;
+    // Its name leads to its page, and is easy to press on a phone.
+    const link = item.getByRole('link', { name: /\.pdf$/ });
+    await expect(link).toHaveAttribute('href', new RegExp(`[?&]doc=${id}$`));
+    if (phone(info))
+      expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    // One line of buttons, right of where the name starts.
+    expect(boxes.length).toBeGreaterThan(0);
+    const middles = boxes.map((box) => box.y + box.height / 2);
+    expect(Math.max(...middles) - Math.min(...middles)).toBeLessThan(4);
+    expect(Math.min(...boxes.map((box) => box.x))).toBeGreaterThan(name.x);
+  }
+  // A link in the row's text, not a card of its own.
+  const model = page.getByRole('link', { name: 'Get the search model' });
+  expect((await model.boundingBox())!.width).toBeLessThan(200);
+  await page.setViewportSize({
+    width: page.viewportSize()!.width,
+    height: 1200,
+  });
+  await assertNoOverflow(page);
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await screenshot(page, info, `knowledge-document-rows-${appearance}`);
+    await accessibility(page, info, `knowledge-document-rows-${appearance}`);
+  }
+});
+
+test('The uploads line waits until there is something to say, and Refresh sits beside Finished', async ({
+  page,
+}, info) => {
+  let release = () => {};
+  const loaded = new Promise<void>((resolve) => (release = resolve));
+  await page.route('**/api/v1/documents/queue?**', async (route) => {
+    await loaded;
+    await route.fulfill({
+      json: {
+        schema_version: 1,
+        revision: 'b'.repeat(64),
+        availability: 'available',
+        total: 1,
+        next_cursor: null,
+        items: [
+          {
+            id: 'client_done',
+            batch_id: null,
+            name: 'Garden notes.pdf',
+            status: 'completed',
+            stage: null,
+            pause_requested: false,
+            cancel_requested: false,
+            attempt: null,
+            index_current: null,
+            index_total: null,
+            extraction_current: null,
+            extraction_total: null,
+            error_code: null,
+            revision: 'c'.repeat(64),
+            document_count: 1,
+            failed_count: 0,
+          },
+        ],
+      },
+    });
+  });
+  const asked = page.waitForRequest('**/api/v1/documents/queue?**');
+  await page.goto('/app-v2/?tab=knowledge&view=documents');
+  await asked;
+  const queue = page.getByRole('region', { name: 'Document ingestion queue' });
+  await expect(page.locator('.document-dropzone-input')).toBeAttached();
+  await expect(queue).toHaveCount(0);
+  release();
+  const finished = queue.getByText('Finished · 1');
+  await expect(finished).toBeVisible();
+  await expect(queue.getByText(/being added/i)).toHaveCount(0);
+  const refresh = queue.getByRole('button', { name: 'Refresh queue' });
+  // Measured together: the page above it may still be settling.
+  const offset = () =>
+    queue.evaluate((region) => {
+      const middle = (box: DOMRect) => box.y + box.height / 2;
+      // The words themselves: the line's box can be taller than they are.
+      const words = document.createRange();
+      words.selectNodeContents(region.querySelector('summary')!);
+      const button = region.querySelector('[aria-label="Refresh queue"]')!;
+      return Math.abs(
+        middle(words.getBoundingClientRect()) -
+          middle(button.getBoundingClientRect()),
+      );
+    });
+  await expect(refresh).toBeVisible();
+  expect(await offset()).toBeLessThan(3);
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await assertNoOverflow(page);
+    await screenshot(page, info, `knowledge-uploads-finished-${appearance}`);
+    await accessibility(page, info, `knowledge-uploads-finished-${appearance}`);
+  }
+  // Opened, its own buttons stand clear of Refresh.
+  await finished.click();
+  await expect(queue.getByText('Garden notes.pdf')).toBeVisible();
+  expect(await offset()).toBeLessThan(3);
+  await screenshot(page, info, 'knowledge-uploads-finished-open');
+});

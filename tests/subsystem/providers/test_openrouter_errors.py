@@ -36,6 +36,7 @@ def openrouter_api(monkeypatch) -> dict[str, Any]:
 
     def handler(request: httpx.Request) -> httpx.Response:
         state["requests"] += 1
+        state["may_be_silent_for"] = request.extensions["timeout"]["read"]
         status, body = state["answers"].pop(0)
         if isinstance(body, str):
             return httpx.Response(status, text=body, headers={"content-type": "text/event-stream"})
@@ -55,6 +56,18 @@ def _model(model_name: str = GEMMA) -> CancellableChatOpenRouter:
 def _logged(caplog) -> str:
     return "\n".join(record.getMessage() for record in caplog.records
                      if record.name.endswith("openrouter_errors"))
+
+
+def test_a_model_may_think_for_minutes_before_it_answers(openrouter_api):
+    # A request that goes over its limit is sent, and paid for, again.
+    openrouter_api["answers"] = [(200, {"id": "g1", "object": "chat.completion", "created": 1, "model": "m",
+                                        "system_fingerprint": None, "choices": [{
+                                            "index": 0, "finish_reason": "stop",
+                                            "message": {"role": "assistant", "content": "4"}}]})]
+
+    assert _model().invoke([HumanMessage(content=PROMPT)]).content == "4"
+
+    assert openrouter_api["may_be_silent_for"] >= 300
 
 
 def test_a_rate_limited_free_model_fails_in_plain_words_and_logs_openrouters_reason(openrouter_api, caplog):

@@ -590,6 +590,7 @@ export function ModalTask({
               iconOnly
               variant="ghost"
               aria-label="Close dialog"
+              data-sheet-close=""
               disabled={!dismissible}
               onClick={close}
             >

@@ -24,6 +24,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from row_bot.application.live_updates import publishes as _publishes_live
+from row_bot.log_redaction import what_failed
 
 logger = logging.getLogger(__name__)
 
@@ -194,6 +195,17 @@ def project_of(conversation_id: str) -> str:
     return str(row[0]) if row else ""
 
 
+def open_project_of(conversation_id: str) -> str:
+    """The project a workflow made from this chat joins (5.6 P7): the chat's, or ``""`` when that is archived."""
+    project_id = project_of(conversation_id)
+    if project_id:
+        try:
+            require_open_project(project_id)
+        except ChatProjectError:
+            return ""
+    return project_id
+
+
 def coordinated_by(conversation_id: str) -> str:
     """The project *conversation_id* coordinates (P9), or ``""``."""
     project_id = project_of(conversation_id)
@@ -229,6 +241,13 @@ def chats_in(project_id: str, *, limit: int = 50) -> list[str]:
             "SELECT thread_id FROM thread_meta WHERE chat_project_id = ? AND COALESCE(deleted_at, '') = '' "
             "AND COALESCE(thread_type, '') <> 'proactive' ORDER BY updated_at DESC LIMIT ?",
             (str(project_id or ""), int(limit)))]
+
+
+def projects_of_chats() -> dict[str, str]:
+    """The project each chat is in, by chat id, projects held for Undo included; chats in none are left out."""
+    with closing(_connect()) as conn:
+        return {str(row[0]): str(row[1]) for row in conn.execute(
+            "SELECT thread_id, chat_project_id FROM thread_meta WHERE COALESCE(chat_project_id, '') <> ''")}
 
 
 def memberships() -> dict[str, str]:
@@ -344,6 +363,17 @@ def join_project_of(conversation_id: str, source_id: str) -> str:
     return project_id
 
 
+def follow_project_of(thread_id: str, conversation_id: str) -> None:
+    """Put a chat's hidden thread (a watch's check) in the project the chat is in now, or in none, in one write.
+    Raises when that can't be read or saved: the thread's work must not start then, as it could read more than
+    the chat does. No list shows such a thread, so nothing is published."""
+    with closing(_connect()) as conn, conn:
+        conn.execute(
+            "UPDATE thread_meta SET chat_project_id = COALESCE((SELECT c.chat_project_id FROM thread_meta c "
+            "JOIN chat_projects p ON p.id = c.chat_project_id AND p.deleted_at = '' WHERE c.thread_id = ?), '') "
+            "WHERE thread_id = ?", (str(conversation_id or ""), str(thread_id or "")))
+
+
 @_publishes_live("projects", "conversations")
 def hold_deletion(project_id: str) -> list[str]:
     """Delete a project with Undo on offer; returns its chats' ids, for a caller that deletes them too."""
@@ -356,8 +386,8 @@ def hold_deletion(project_id: str) -> list[str]:
         if not held:
             raise ChatProjectError("not_found")
         chats = [row[0] for row in conn.execute(
-            "SELECT thread_id FROM thread_meta WHERE chat_project_id = ? AND COALESCE(deleted_at, '') = ''",
-            (project_id,))]
+            "SELECT thread_id FROM thread_meta WHERE chat_project_id = ? AND COALESCE(deleted_at, '') = '' "
+            "AND COALESCE(thread_type, '') <> 'proactive'", (project_id,))]
     start_purge_timer()
     return chats
 
@@ -397,23 +427,30 @@ def finish_held_deletions(*, now: datetime | None = None) -> int:
     from row_bot.thread_cleanup import UNDO_DELETE_SECONDS
 
     cutoff = ((now or datetime.now(timezone.utc)) - timedelta(seconds=UNDO_DELETE_SECONDS)).isoformat()
+    ended = "SELECT id FROM chat_projects WHERE deleted_at <> '' AND deleted_at <= ?"
+    with closing(_connect()) as conn:
+        gone = [row[0] for row in conn.execute(ended, (cutoff,))]
+    if not gone:
+        return 0
+    # What its chats taught Row-Bot stays, as general memory (P5); its documents' memories leave with their links.
+    # First, so that a project whose memories can't be changed now is still there to finish next time: once it is
+    # gone, nothing would say its memories are general.
+    from row_bot import project_memory
+
+    try:
+        project_memory.release(gone)
+    except Exception as error:
+        logger.warning("Could not make a deleted project's memories general; trying again later (%s)", what_failed(error))
+        return 0
     with closing(_connect()) as conn, conn:
         conn.execute("BEGIN IMMEDIATE")
-        gone = [row[0] for row in conn.execute(
-            "SELECT id FROM chat_projects WHERE deleted_at <> '' AND deleted_at <= ?", (cutoff,))]
+        still = {row[0] for row in conn.execute(ended, (cutoff,))}
+        gone = [project_id for project_id in gone if project_id in still]
         for project_id in gone:
             # Its chats already show no project while it is held, so their revision needn't move.
             conn.execute("UPDATE thread_meta SET chat_project_id = '' WHERE chat_project_id = ?", (project_id,))
             conn.execute("DELETE FROM chat_project_documents WHERE project_id = ?", (project_id,))
             conn.execute("DELETE FROM chat_projects WHERE id = ?", (project_id,))
-    if gone:
-        # What its chats taught Row-Bot stays, as general memory (P5).
-        from row_bot import project_memory
-
-        try:
-            project_memory.release(gone)
-        except Exception:
-            logger.warning("Could not make a deleted project's memories general", exc_info=True)
     return len(gone)
 
 
@@ -432,12 +469,28 @@ def document_links(project_id: str) -> list[dict[str, Any]]:
             "ORDER BY rowid", (str(project_id or ""),))]
 
 
-PROJECTS_SHOWN = 20
+def document_projects() -> dict[str, frozenset[str]]:
+    """The projects each linked document is in, archived ones and ones held for Undo included.
+
+    Read only, so a view may ask: it makes no database, and a profile without projects has no links.
+    """
+    from row_bot.data_paths import get_threads_db_path
+
+    path = get_threads_db_path(create_parent=False)
+    if not path.is_file():
+        return {}
+    found: dict[str, set[str]] = {}
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as conn:
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' "
+                        "AND name = 'chat_project_documents'").fetchone() is None:
+            return {}
+        for document_id, project_id in conn.execute("SELECT document_id, project_id FROM chat_project_documents"):
+            found.setdefault(str(document_id), set()).add(str(project_id))
+    return {document_id: frozenset(projects) for document_id, projects in found.items()}
 
 
 def projects_using(document_ids: Iterable[str]) -> dict[str, list[dict[str, str]]]:
-    """The open projects each of *document_ids* is in, by name (at most ``PROJECTS_SHOWN`` each), for
-    Knowledge's documents list; documents in no open project are left out."""
+    """The open projects each of *document_ids* is in, by name, for Knowledge's documents list; documents in no open project are left out."""
     ids = list(dict.fromkeys(str(value or "") for value in document_ids if value))[:DOCUMENTS_MAX]
     if not ids:
         return {}
@@ -448,9 +501,7 @@ def projects_using(document_ids: Iterable[str]) -> dict[str, list[dict[str, str]
             f"ON p.id = d.project_id WHERE d.document_id IN ({','.join('?' for _ in ids)}) "
             "AND p.deleted_at = '' AND p.archived_at = '' ORDER BY p.name COLLATE NOCASE, p.id", ids).fetchall()
     for row in rows:
-        listed = found.setdefault(row["document_id"], [])
-        if len(listed) < PROJECTS_SHOWN:
-            listed.append({"id": row["id"], "name": row["name"]})
+        found.setdefault(row["document_id"], []).append({"id": row["id"], "name": row["name"]})
     return found
 
 

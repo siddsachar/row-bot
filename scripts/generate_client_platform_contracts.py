@@ -47,7 +47,7 @@ MODELS = {name: getattr(schemas, name) for name in (
     "DelegatedRun", "DelegatedActivityView",
     "ContextUsageView", "ConversationOpenView", "ProviderStatusSnapshot", "ProviderLiveSnapshot", "ProviderCatalogRefresh", "ProviderRuntimeProbe", "ClaudeCodeInstallRequest", "ClaudeCodeInstallState", "ClaudeSignInOpenRequest", "ClaudeSignInView", "ClaudeSignInOutput", "CachedModelPage", "ModelsSettingsState", "ModelSurfaceMutation", "ModelContextMutation", "LocalModelContextChoice", "LocalModelContextSettings", "LocalModelThinkingSettings", "LocalModelReplyLimitSettings", "LocalModelSamplingValues", "LocalModelSamplingCard", "LocalModelSamplingSettings", "LocalModelSettingsView", "LocalModelSettingsMutation", "LocalModelReloadRequest", "ModelVisibilityMutation", "ModelVisibilityState", "AgentRuntimeSettingsState", "ModelCatalogSummary", "ModelCameraList", "TaskSummaryPage", "TaskDeliverySnapshot", "ToolCatalogPage",
     "SettingsSnapshot", "SettingsMutationRequest", "SettingsMutationReview", "SettingsMutationCommand", "SettingsMutationReceipt", "TrackerEntryPage", "GitHubAccessSnapshot", "GitHubAccessCommand", "GitHubAccessReceipt", "AccountAuthSnapshot", "AccountAuthCommand", "AccountAuthReceipt",
-    "EntitySummaryPage", "KnowledgeEntityDetail", "KnowledgeMemoryProvenance", "KnowledgeRecallPage", "KnowledgeMemoryChangePage", "DocumentSummaryPage", "TaskEditableFields", "TaskEditorSnapshot", "TaskSaveResult",
+    "EntitySummaryPage", "KnowledgeEntityDetail", "KnowledgeMemoryProvenance", "KnowledgeRecallPage", "KnowledgeMemoryChangePage", "DocumentSummaryPage", "DocumentDetail", "TaskEditableFields", "TaskEditorSnapshot", "TaskSaveResult",
     "TaskSettingsFields", "TaskSettingsSnapshot", "ProviderSettingsSnapshot",
     "ProviderCredentialState", "ProviderSettingsReviewRequest", "ProviderSettingsReview", "ProviderSettingsReceipt",
     "ProviderEndpointFields", "ProviderEndpointSnapshot", "ProviderConfigurationPage",
@@ -64,7 +64,9 @@ MODELS = {name: getattr(schemas, name) for name in (
     "DocumentQueuePage", "DocumentControlReviewRequest", "DocumentControlReview", "DocumentControlReceipt",
     "DocumentUploadReviewRequest", "DocumentUploadReview", "DocumentUploadReceipt",
     "DocumentProcessingReviewRequest", "DocumentProcessingReview", "DocumentProcessingReceipt",
-    "WikiStatus", "WikiArticlePage", "WikiArticle", "WikiReviewRequest", "WikiReview", "WikiReceipt", "WikiOpenFolderResult",
+    "DocumentKeepReviewRequest", "DocumentKeepReview", "DocumentKeepReceipt",
+    "WikiStatus", "WikiArticlePage", "WikiArticle", "WikiReviewRequest", "WikiReview", "WikiReceipt", "WikiOpenFolderResult", "WikiCopies",
+    "WikiKeptNoteDeleted",
     "ChannelPage", "ChannelActionRequest", "ChannelActionReview", "ChannelReceipt", "ChannelLink",
     "PluginCatalogPage", "PluginDetail", "PluginReviewRequest", "PluginReview", "PluginReceipt",
     "SkillPage", "SkillDetail", "SkillProposalPage", "SkillReviewRequest", "SkillReview", "SkillReceipt",
@@ -76,7 +78,8 @@ MODELS = {name: getattr(schemas, name) for name in (
     "DataBackupState", "DataBackupCommand", "DataBackupReceipt", "DataRestoreReview",
     "DataBackupUploadRequest", "DataBackupUploadView",
     "DownloadsMoveView", "ProjectsPythonView", "DownloadsLocationView", "DownloadsMoveRequest", "DownloadsMovePlan",
-    "StorageAreaView", "StorageView", "StorageFreeUpItem", "StorageHeldItem", "StorageFreeUp", "StorageFreeUpRequest",
+    "StorageAreaView", "StorageView", "StorageFreeUpItem", "StorageHeldItem", "StorageRemovedCopy", "StorageFreeUp",
+    "StorageRemovedRequest",
     "StorageHeldRequest", "StorageOpenResult",
     "MemoryImportModel", "MemoryImportSource", "MemoryImportReceipt", "MemoryImportWaiting", "MemoryImportSources",
     "MemoryImportRequest",
@@ -88,8 +91,8 @@ MODELS = {name: getattr(schemas, name) for name in (
     "InsightsSnapshot", "InsightCommand", "InsightReceipt",
     "LearningSnapshot", "LearningTraining", "LearningDownload", "LearningHardware", "LearningModelSearch", "LearningConversation", "LearningLessonPage", "LearningCommand", "LearningReceipt", "LearningVersionDetails",
     "KnowledgeEditorState", "KnowledgeReviewRequest", "KnowledgeReview", "KnowledgeReceipt",
-    "KnowledgeGraphSnapshot", "BackgroundProcessView", "BackgroundProcessPage", "BackgroundProcessOutput", "RecordingView", "RecordingPage", "VideoEditView", "VideoEditPage", "VideoScene", "VideoSceneWrite", "VideoVersionView", "VideoBrand", "AppearancePreference", "VideoExportView", "RowBotSandboxView", "RowBotSandboxPage", "WatchWorkflowDraft", "WatchView", "WaitView", "WaitPage", "WatchCreate", "WatchControl", "ProactiveAction", "ProactiveMomentView", "ProactiveMomentPage", "ProactiveEvidence", "ProactiveActivityEntry", "ProactiveMomentDetail", "ProactiveFeedback", "ProactiveActivityPage", "ProactiveLevelView", "ProactiveSourceView", "ProactiveKindView", "ProactiveRuleView", "ProactiveSettingsView", "ProactiveSettingsChange", "ProactiveRuleWrite", "ProactiveDraftView", "ProactiveDraftPage", "ProactiveBoundary", "ProactiveBoundaryNoted", "ProactiveKindCounts", "ProactiveDraftSendCard", "ProactiveDraftEdit", "ProactiveDraftSendAnswer", "ProactiveDraftSendOutcome", "ProactivePreviewItem", "ProactivePreviewLevel", "ProactivePreview", "RowBotSandboxCreate", "RowBotSandboxLink", "RowBotSandboxDiagnostics", "RowBotSandboxItem", "RowBotSandboxItems", "RowBotSandboxBring", "RowBotSandboxBrought", "RowBotSandboxKeepRequest", "RowBotSandboxKeepView", "VideoProjectExport", "VideoProjectView", "VideoProjectChange", "VideoProjectRestore", "VideoSceneApproval", "DeliveryView", "DeliveryPage", "PageDecisionView", "PageView", "PagePage", "MediaItem", "MediaPage", "MediaTagsWrite", "MediaTags", "OutputVersionView", "OutputView", "OutputCounts", "OutputPage", "PageTheme", "PageFrameRequest", "PageFrame", "AttachmentFrame", "PageStateWrite", "PageDecisionWrite", "WorkspaceFolderPage", "SandboxJobView", "SandboxJobPage", "SandboxStatusView", "SandboxStartPayload", "LocalAddressGrantView", "LocalAddressPage", "MonitorSnapshot", "MonitorLogs", "SystemDiagnosis", "SystemDiagnosisSettings", "DiagnosticsCopy", "InstallCountSnapshot", "InstallCountChoice", "InstallCountDeletion", "UpdateRelease", "UpdateEngineView", "UpdateHostRequest", "UpdateHostView", "UpdateHeldBack", "UpdateSnapshot", "UpdateCommand", "UpdateReceipt", "MigrationScanRequest", "MigrationSource", "MigrationSources", "MigrationPreviewSummary", "MigrationPreviewItem", "MigrationPreview", "MigrationApplyReviewRequest", "MigrationApplyReview", "MigrationApplyCommand", "MigrationFailedItem", "MigrationReplacedKey", "MigrationKeyRestoreRequest", "MigrationApplyReceipt", "OnboardingSnapshot", "OnboardingCommand", "OnboardingReceipt", "LocalRuntimeSnapshot", "LocalModelRuntimeView", "LocalModelInstallRequest", "LocalModelRemoveRequest", "SettingsDownloadsView", "SearchHealthView", "SpeechModelsView", "SpeechModelInstallRequest", "SpeechModelRemoveRequest", "LocalServersSnapshot", "LocalServerConnectRequest", "LocalServerConnection", "ModelTestResult", "ProviderKeyCheckRequest", "ProviderKeyCheck", "DreamRunRequest", "DreamRunReview", "DreamRunCommand", "DreamRunReceipt", "PaymentsLinkView", "PaymentsAllowanceView", "PaymentsRecordView", "PaymentsView", "PaymentsSettingsChange", "PaymentsPause", "PaymentsAllowanceWrite", "PaymentsLinkSignIn",
-    "KnowledgeMaintenanceRequest", "KnowledgeMaintenanceReview", "KnowledgeMaintenanceCommand", "KnowledgeMaintenanceReceipt", "KnowledgeForgetUndoReceipt", "KnowledgeForgetCopies", "KnowledgeForgetCopyDeleted",
+    "KnowledgeGraphSnapshot", "BackgroundProcessView", "BackgroundProcessPage", "BackgroundProcessOutput", "RecordingView", "RecordingPage", "VideoEditView", "VideoEditPage", "VideoScene", "VideoSceneWrite", "VideoVersionView", "VideoBrand", "AppearancePreference", "VideoExportView", "RowBotSandboxView", "RowBotSandboxPage", "WatchWorkflowDraft", "WatchView", "WaitView", "WaitPage", "WatchCreate", "WatchControl", "ProactiveAction", "ProactiveMomentView", "ProactiveMomentPage", "ProactiveEvidence", "ProactiveActivityEntry", "ProactiveMomentDetail", "ProactiveFeedback", "ProactiveActivityPage", "ProactiveLevelView", "ProactiveSourceView", "ProactiveKindView", "ProactiveRuleView", "ProactiveSettingsView", "ProactiveSettingsChange", "ProactiveRuleWrite", "ProactiveDraftView", "ProactiveDraftPage", "ProactiveBoundary", "ProactiveBoundaryNoted", "ProactiveKindCounts", "ProactiveDraftSendCard", "ProactiveDraftEdit", "ProactiveDraftSendAnswer", "ProactiveDraftSendOutcome", "ProactivePreviewItem", "ProactivePreviewLevel", "ProactivePreview", "RowBotSandboxCreate", "RowBotSandboxLink", "RowBotSandboxDiagnostics", "RowBotSandboxItem", "RowBotSandboxItems", "RowBotSandboxBring", "RowBotSandboxBrought", "RowBotSandboxKeepRequest", "RowBotSandboxKeepView", "VideoProjectExport", "VideoProjectView", "VideoProjectChange", "VideoProjectRestore", "VideoProjectStop", "VideoProjectMake", "VideoSceneApproval", "DeliveryView", "DeliveryPage", "PageDecisionView", "PageView", "PagePage", "MediaItem", "MediaPage", "MediaTagsWrite", "MediaTags", "OutputVersionView", "OutputView", "OutputCounts", "OutputPage", "ChatFileRef", "ChatFileDeletePlan", "DeletedChatFile", "ChatFileUndo", "ChatFileDeleteResult", "PageTheme", "PageFrameRequest", "PageFrame", "AttachmentFrame", "PageStateWrite", "PageDecisionWrite", "WorkspaceFolderPage", "SandboxJobView", "SandboxJobPage", "SandboxStatusView", "SandboxStartPayload", "LocalAddressGrantView", "LocalAddressPage", "MonitorSnapshot", "MonitorLogs", "SystemDiagnosis", "SystemDiagnosisSettings", "DiagnosticsCopy", "InstallCountSnapshot", "InstallCountChoice", "InstallCountDeletion", "UpdateRelease", "UpdateEngineView", "UpdateHostRequest", "UpdateHostView", "UpdateHeldBack", "UpdateSnapshot", "UpdateCommand", "UpdateReceipt", "MigrationScanRequest", "MigrationSource", "MigrationSources", "MigrationPreviewSummary", "MigrationPreviewItem", "MigrationPreview", "MigrationApplyReviewRequest", "MigrationApplyReview", "MigrationApplyCommand", "MigrationFailedItem", "MigrationReplacedKey", "MigrationKeyRestoreRequest", "MigrationApplyReceipt", "OnboardingSnapshot", "OnboardingCommand", "OnboardingReceipt", "LocalRuntimeSnapshot", "LocalModelRuntimeView", "LocalModelInstallRequest", "LocalModelRemoveRequest", "SettingsDownloadsView", "SearchHealthView", "SpeechModelsView", "SpeechModelInstallRequest", "SpeechModelRemoveRequest", "LocalServersSnapshot", "LocalServerConnectRequest", "LocalServerConnection", "ModelTestResult", "ProviderKeyCheckRequest", "ProviderKeyCheck", "DreamRunRequest", "DreamRunReview", "DreamRunCommand", "DreamRunReceipt", "PaymentsLinkView", "PaymentsAllowanceView", "PaymentsRecordView", "PaymentsView", "PaymentsSettingsChange", "PaymentsPause", "PaymentsAllowanceWrite", "PaymentsLinkSignIn",
+    "KnowledgeMaintenanceRequest", "KnowledgeMaintenanceReview", "KnowledgeMaintenanceCommand", "KnowledgeMaintenanceReceipt", "KnowledgeForgetUndoReceipt", "KnowledgeForgetCopies", "KnowledgeForgetCopyReview", "KnowledgeForgetCopyDeleted",
     "KnowledgeRelationPage", "KnowledgeRelationReviewRequest", "KnowledgeRelationReview", "KnowledgeRelationReceipt",
     "SubscriptionAccountsSnapshot", "SubscriptionFlowSnapshot", "SubscriptionActionReview",
     "SubscriptionActionRequest", "SubscriptionActionResult", "SubscriptionActionReceipt", "SubscriptionQuiescence", "OpenRouterSignIn",
@@ -119,8 +122,8 @@ MODELS = {name: getattr(schemas, name) for name in (
     "DictationCapability", "DictationStart", "DictationIdentity", "DictationHandle", "DictationSnapshot", "DictationResult",
     "TalkStart", "TalkSnapshot", "TalkStarted", "VoiceTicket", "ReadAloudRequest", "RealtimeSnapshot", "RealtimeStart", "DefaultModelSnapshot",
     "FolderGrantClaim", "FolderGrantView", "DeckSetupOptions", "ArtifactSetupOptions", "ArtifactPreview", "ArtifactEditingState", "ArtifactLifecycleState", "WorkspaceInspector", "WorkspaceChanges",
-    "WorkspaceDirectory", "WorkspaceFile", "WorkspaceDiff", "WorkspaceChangeSetPage", "WorkspaceChangeSetFiles", "DraftView", "DraftSave", "AnswerStateView", "AnswerStateChange", "SkillOfferPage", "SkillDraftRequest", "SkillDemoDraftRequest", "SkillTryResult", "VisualPageRequest", "VisualFrameRequest", "VisualFrame", "SurfaceDataRequest", "SurfaceData", "ProductView", "BoardPinRequest", "BoardView", "ProjectDefaults", "ProjectView", "ProjectList", "ProjectCreateRequest", "ProjectUpdateRequest", "ProjectMoveRequest", "ProjectMoveResult", "ProjectDeleteRequest", "ProjectDeleteResult", "ProjectRestoreResult", "ProjectDocument", "ProjectDocumentList", "ProjectDocumentsAddRequest", "ProjectDocumentUpdateRequest", "ParentSteeringView", "ClientQueueView",
-    "ConversationLinkPage", "Notice", "NoticePage", "NoticeFrame", "LiveFrame")}
+    "WorkspaceDirectory", "WorkspaceFile", "WorkspaceDiff", "WorkspaceChangeSetPage", "WorkspaceChangeSetFiles", "DraftView", "DraftSave", "AnswerStateView", "AnswerStateChange", "SkillOfferPage", "SkillDraftRequest", "SkillDemoDraftRequest", "SkillTryResult", "VisualPageRequest", "VisualFrameRequest", "VisualFrame", "SurfaceDataRequest", "SurfaceData", "ProductView", "BoardPinRequest", "BoardView", "ProjectDefaults", "ProjectView", "ProjectList", "ProjectCreateRequest", "ProjectUpdateRequest", "ProjectMoveRequest", "ProjectMoveResult", "ProjectDeleteRequest", "ProjectDeleteResult", "ProjectRestoreResult", "ProjectDocument", "ProjectDocumentList", "ProjectDocumentsAddRequest", "ProjectDocumentUpdateRequest", "ConversationDocument", "ConversationDocuments", "ConversationDocumentsRequest", "ParentSteeringView", "ClientQueueView",
+    "ConversationLinkPage", "LinkedChatNames", "Notice", "NoticePage", "NoticeFrame", "LiveFrame")}
 
 # The protocol's WebSockets: path and what it carries. OpenAPI has no WebSocket
 # operation, so they are listed under its ``x-websockets`` extension; the contract
@@ -161,6 +164,7 @@ OPERATIONS = (
     ('post', '/integrations/plans/{plan_id}/sign-in', 'PlanSignInRequest', 'InstallPlan'),
     ('post', '/integrations/items/resolve', 'IntegrationResolveRequest', 'IntegrationEntryPage'),
     ('post', '/integrations/items/settle', 'IntegrationSettleRequest', 'IntegrationDetail'),
+    ('post', '/integrations/items/stop', 'IntegrationSettleRequest', 'IntegrationDetail'),
     ('post', '/integrations/uploads', 'bytes', 'IntegrationEntryPage'),
     ('get', '/settings/mcp/auth/callback', None, 'bytes'),
 
@@ -250,6 +254,8 @@ OPERATIONS = (
     ("get", "/recordings", None, "RecordingPage"),
     ("get", "/recordings/{recording_id}", None, "RecordingView"),
     ("post", "/recordings/{recording_id}/stop", None, "RecordingView"),
+    ("post", "/recordings/{recording_id}/save", None, "RecordingView"),
+    ("post", "/recordings/{recording_id}/reveal", None, "ArtifactExportRevealResult"),
     ("get", "/workspace-folders", None, "WorkspaceFolderPage"),
     ("get", "/conversations/{conversation_id}/sandbox", None, "SandboxStatusView"),
     ("post", "/conversations/{conversation_id}/sandbox/prepare", "SandboxStartPayload", "SandboxJobView"),
@@ -263,7 +269,8 @@ OPERATIONS = (
     ("get", "/video-projects/{project_id}", None, "VideoProjectView"),
     ("put", "/video-projects/{project_id}", "VideoProjectChange", "VideoProjectView"),
     ("post", "/video-projects/{project_id}/restore", "VideoProjectRestore", "VideoProjectView"),
-    ("post", "/video-projects/{project_id}/make", None, "VideoProjectView"),
+    ("post", "/video-projects/{project_id}/stop", "VideoProjectStop", "VideoProjectView"),
+    ("post", "/video-projects/{project_id}/make", "VideoProjectMake", "VideoProjectView"),
     ("post", "/video-projects/{project_id}/export", "VideoProjectExport", "VideoProjectView"),
     ("post", "/video-projects/{project_id}/approve", "VideoSceneApproval", "VideoProjectView"),
     ("get", "/video-projects/{project_id}/scenes/{scene_id}/frame", None, "bytes"),
@@ -325,6 +332,10 @@ OPERATIONS = (
     ("get", "/media", None, "MediaPage"),
     ("put", "/media/tags", "MediaTagsWrite", "MediaTags"),
     ("get", "/outputs", None, "OutputPage"),
+    ("post", "/conversations/{conversation_id}/files/delete-plan", "ChatFileRef", "ChatFileDeletePlan"),
+    ("post", "/conversations/{conversation_id}/files/delete", "ChatFileRef", "ChatFileDeleteResult"),
+    ("post", "/conversations/{conversation_id}/files/undo-delete", "ChatFileUndo", "ChatFileDeleteResult"),
+    ("get", "/deleted-files/{hold_id}", None, "ChatFileDeleteResult"),
     ("get", "/pages/{page_id}", None, "PageView"),
     ("post", "/pages/{page_id}/frame", "PageFrameRequest", "PageFrame"),
     ("put", "/pages/{page_id}/state", "PageStateWrite", "PageView"),
@@ -391,6 +402,7 @@ OPERATIONS = (
     ("post", "/knowledge/maintenance/commands", "KnowledgeMaintenanceCommand", "KnowledgeMaintenanceReceipt"),
     ("post", "/knowledge/maintenance/commands/{command_id}/undo", None, "KnowledgeForgetUndoReceipt"),
     ("get", "/knowledge/forget-copies", None, "KnowledgeForgetCopies"),
+    ("get", "/knowledge/maintenance/commands/{command_id}/copy", None, "KnowledgeForgetCopyReview"),
     ("delete", "/knowledge/maintenance/commands/{command_id}/copy", None, "KnowledgeForgetCopyDeleted"),
     ("get", "/knowledge/relations", None, "KnowledgeRelationPage"),
     ("post", "/knowledge/relations/review", "KnowledgeRelationReviewRequest", "KnowledgeRelationReview"),
@@ -408,10 +420,15 @@ OPERATIONS = (
     ("get", "/documents/uploads/commands/{command_id}", None, "DocumentUploadReceipt"),
     ("post", "/documents/uploads/commands", "bytes", "DocumentUploadReceipt"),
     ("post", "/conversations/{conversation_id}/documents/processing/review", "DocumentProcessingReviewRequest", "DocumentProcessingReview"),
+    ("post", "/conversations/{conversation_id}/documents/keep/review", "DocumentKeepReviewRequest", "DocumentKeepReview"),
+    ("get", "/conversations/{conversation_id}/documents/keep/commands/{command_id}", None, "DocumentKeepReceipt"),
+    ("post", "/conversations/{conversation_id}/documents/keep/commands", "Command", "DocumentKeepReceipt"),
     ("get", "/conversations/{conversation_id}/documents/processing/commands/{command_id}", None, "DocumentProcessingReceipt"),
     ("post", "/conversations/{conversation_id}/documents/processing/commands", "Command", "DocumentProcessingReceipt"),
     ("get", "/settings/wiki", None, "WikiStatus"),
+    ("get", "/settings/wiki/copies", None, "WikiCopies"),
     ("post", "/settings/wiki/open-folder", None, "WikiOpenFolderResult"),
+    ("delete", "/settings/wiki/kept-notes/{note_id}", None, "WikiKeptNoteDeleted"),
     ("get", "/settings/wiki/articles", None, "WikiArticlePage"),
     ("get", "/settings/wiki/articles/{article_id}", None, "WikiArticle"),
     ("post", "/settings/wiki/review", "WikiReviewRequest", "WikiReview"),
@@ -466,9 +483,10 @@ OPERATIONS = (
     ("post", "/storage/downloads/move/cancel", None, "DownloadsLocationView"),
     ("get", "/storage", None, "StorageView"),
     ("get", "/storage/areas/{area_id}/free-up", None, "StorageFreeUp"),
-    ("post", "/storage/areas/{area_id}/free-up", "StorageFreeUpRequest", "StorageFreeUp"),
+    ("post", "/storage/areas/{area_id}/free-up", None, "StorageFreeUp"),
     ("post", "/storage/areas/{area_id}/held/put-back", "StorageHeldRequest", "StorageFreeUp"),
     ("post", "/storage/areas/{area_id}/held/delete", None, "StorageFreeUp"),
+    ("post", "/storage/areas/{area_id}/removed/delete", "StorageRemovedRequest", "StorageFreeUp"),
     ("post", "/storage/areas/{area_id}/open", None, "StorageOpenResult"),
     ("post", "/storage/downloads/python/remove", None, "DownloadsLocationView"),
     ("get", "/knowledge/import/sources", None, "MemoryImportSources"),
@@ -603,6 +621,7 @@ OPERATIONS = (
     ("get", "/knowledge/recalls", None, "KnowledgeRecallPage"),
     ("get", "/knowledge/change-log", None, "KnowledgeMemoryChangePage"),
     ("get", "/knowledge/documents", None, "DocumentSummaryPage"),
+    ("get", "/knowledge/documents/{document_id}", None, "DocumentDetail"),
     ("get", "/settings/tools", None, "ToolCatalogPage"),
     ("get", "/settings/snapshot", None, "SettingsSnapshot"),
     ("post", "/settings/snapshot/review", "SettingsMutationRequest", "SettingsMutationReview"),
@@ -672,6 +691,7 @@ OPERATIONS = (
     ("get", "/conversations/{conversation_id}/steering", None, "ParentSteeringView"),
     ("get", "/conversations/{conversation_id}/queue", None, "ClientQueueView"),
     ("get", "/conversations/{conversation_id}/links", None, "ConversationLinkPage"),
+    ("get", "/conversations/{conversation_id}/linked-chats", None, "LinkedChatNames"),
     ("put", "/conversations/{conversation_id}/draft", "DraftSave", "DraftView"),
     ("get", "/conversations/{conversation_id}/answer-state", None, "AnswerStateView"),
     ("put", "/conversations/{conversation_id}/answer-state", "AnswerStateChange", "AnswerStateView"),
@@ -692,6 +712,8 @@ OPERATIONS = (
     ("post", "/projects/{project_id}", "ProjectUpdateRequest", "ProjectView"),
     ("post", "/projects/{project_id}/delete", "ProjectDeleteRequest", "ProjectDeleteResult"),
     ("post", "/projects/{project_id}/restore", None, "ProjectRestoreResult"),
+    ("get", "/conversations/{conversation_id}/documents", None, "ConversationDocuments"),
+    ("post", "/conversations/{conversation_id}/documents", "ConversationDocumentsRequest", "ConversationDocuments"),
     ("get", "/projects/{project_id}/documents", None, "ProjectDocumentList"),
     ("post", "/projects/{project_id}/documents", "ProjectDocumentsAddRequest", "ProjectDocumentList"),
     ("post", "/projects/{project_id}/documents/{document_id}", "ProjectDocumentUpdateRequest", "ProjectDocumentList"),
@@ -742,6 +764,8 @@ OPENED_BY_CLICK = (
     "/outputs",
     # Settings' own page and the screens that open on it: opening one is the person's click.
     "/settings/snapshot",
+    # What chats wait for: a phone reads it again as "Make this a workflow" opens its sheet.
+    "/waits",
 )
 
 
@@ -994,8 +1018,8 @@ async function pace(proof: SessionProof | undefined, path: string, method: strin
     || method === 'GET' && __OPENED_BY_CLICK__.test(path)
     // What a design's panel reads as it shows: the server counts these as views too (ARTIFACT_PANEL_READS).
     || method === 'GET' && __ARTIFACT_PANEL_READS__.test(path)
-    // A sandbox's card in a chat reads its sandbox, and again while it starts (§5).
-    || method === 'GET' && /^\/(?:deliveries\/[^/?]+|video-edits(?:\/[^/?]+)?|video-projects\/[^/?]+|pages\/page-[0-9a-f]{8}|monitor\/scheduled-posts|row-bot-sandboxes)(?:\?|$)/.test(path)
+    // A sandbox's card in a chat reads its sandbox, and again while it starts (§5). So do an app's card and page.
+    || method === 'GET' && /^\/(?:deliveries\/[^/?]+|video-edits(?:\/[^/?]+)?|video-projects\/[^/?]+|pages\/page-[0-9a-f]{8}|monitor\/scheduled-posts|row-bot-sandboxes|integrations\/detail)(?:\?|$)/.test(path)
     || method === 'GET' && /^(?:\/conversations\/[^/?]+)?\/buddy(?:\/packs(?:\/[^/?]+)?)?(?:\?|$)/.test(path);
   // Reads sent as a POST, read as they show: a surface's values filled in on this computer, and the
   // composer's state (its slash commands, what the draft can do). The server counts them as views, so they
@@ -1125,6 +1149,9 @@ export const getQueue = (base: string, proof: SessionProof, conversation: string
 /** The conversations this one started or proposed, with their state (5.3.1 C). */
 export const getConversationLinks = (base: string, proof: SessionProof, conversation: string, signal?: AbortSignal): Promise<ConversationLinkPage> =>
   jsonRequest(base, `/conversations/${id(conversation)}/links`, 'ConversationLinkPage', proof, 'GET', undefined, undefined, signal);
+/** The names of the chats an answer in this one links to. */
+export const getLinkedChats = (base: string, proof: SessionProof, conversation: string, ids: string[], signal?: AbortSignal): Promise<LinkedChatNames> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/linked-chats` + query({ids: ids.join(',')}), 'LinkedChatNames', proof, 'GET', undefined, undefined, signal);
 /** Messages that have not been sent or discarded yet, oldest first, in one page. */
 export const getWaitingMessages = (base: string, proof: SessionProof, conversation: string, signal?: AbortSignal): Promise<ClientQueueView> =>
   jsonRequest(base, `/conversations/${id(conversation)}/queue` + query({waiting:'true',limit:256}), 'ClientQueueView', proof, 'GET', undefined, undefined, signal);
@@ -1173,6 +1200,10 @@ export const deleteProject = (base: string, proof: SessionProof, project: string
 export const restoreProject = (base: string, proof: SessionProof, project: string, signal?: AbortSignal): Promise<ProjectRestoreResult> =>
   jsonRequest(base, `/projects/${id(project)}/restore`, 'ProjectRestoreResult', proof, 'POST', undefined, undefined, signal);
 /** A project's documents (5.6 P4): list, add from Knowledge, Always include on or off, take one out. */
+export const getConversationDocuments = (base: string, proof: SessionProof, conversation: string, signal?: AbortSignal): Promise<ConversationDocuments> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/documents`, 'ConversationDocuments', proof, 'GET', undefined, undefined, signal);
+export const pointConversationAt = (base: string, proof: SessionProof, conversation: string, body: ConversationDocumentsRequest, signal?: AbortSignal): Promise<ConversationDocuments> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/documents`, 'ConversationDocuments', proof, 'POST', body, undefined, signal);
 export const listProjectDocuments = (base: string, proof: SessionProof, project: string, signal?: AbortSignal): Promise<ProjectDocumentList> =>
   jsonRequest(base, `/projects/${id(project)}/documents`, 'ProjectDocumentList', proof, 'GET', undefined, undefined, signal);
 export const addProjectDocuments = (base: string, proof: SessionProof, project: string, body: ProjectDocumentsAddRequest, signal?: AbortSignal): Promise<ProjectDocumentList> =>
@@ -1217,10 +1248,10 @@ export const resizeClaudeSignIn = (base: string, proof: SessionProof, signIn: st
   jsonRequest(base, `/settings/providers/claude-plan/sign-in/${id(signIn)}/resize`, 'NativeTerminalChanged', proof, 'POST', body, undefined, signal);
 export const closeClaudeSignIn = (base: string, proof: SessionProof, signIn: string, signal?: AbortSignal): Promise<NativeTerminalClosed> =>
   jsonRequest(base, `/settings/providers/claude-plan/sign-in/${id(signIn)}`, 'NativeTerminalClosed', proof, 'DELETE', undefined, undefined, signal);
-export const getSavedEntities = (base: string, proof: SessionProof, search = '', entity_type?: string, status?: string, source?: string, tier?: string, limit = 25, cursor?: string, signal?: AbortSignal): Promise<EntitySummaryPage> =>
-  jsonRequest(base, '/knowledge/entities' + query({query:search, entity_type, status, source, tier, limit, cursor}), 'EntitySummaryPage', proof, 'GET', undefined, undefined, signal);
-export const getKnowledgeGraph = (base: string, proof: SessionProof, limit = 250, signal?: AbortSignal): Promise<KnowledgeGraphSnapshot> =>
-  jsonRequest(base, '/knowledge/graph' + query({limit}), 'KnowledgeGraphSnapshot', proof, 'GET', undefined, undefined, signal);
+export const getSavedEntities = (base: string, proof: SessionProof, search = '', entity_type?: string, status?: string, source?: string, tier?: string, limit = 25, cursor?: string, signal?: AbortSignal, project = ''): Promise<EntitySummaryPage> =>
+  jsonRequest(base, '/knowledge/entities' + query({query:search, entity_type, status, source, tier, limit, cursor, project: project || undefined}), 'EntitySummaryPage', proof, 'GET', undefined, undefined, signal);
+export const getKnowledgeGraph = (base: string, proof: SessionProof, limit = 250, signal?: AbortSignal, project = ''): Promise<KnowledgeGraphSnapshot> =>
+  jsonRequest(base, '/knowledge/graph' + query({limit, project: project || undefined}), 'KnowledgeGraphSnapshot', proof, 'GET', undefined, undefined, signal);
 export const getMonitorSnapshot = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<MonitorSnapshot> =>
   jsonRequest(base, '/monitor', 'MonitorSnapshot', proof, 'GET', undefined, undefined, signal);
 /** Every background process (F1, F6), or one conversation's: running ones first. */
@@ -1241,6 +1272,12 @@ export const getRecording = (base: string, proof: SessionProof, recording: strin
 /** Stop a recording; its video is saved to its conversation's files. It needs no approval. */
 export const stopRecording = (base: string, proof: SessionProof, recording: string, signal?: AbortSignal): Promise<RecordingView> =>
   jsonRequest(base, `/recordings/${id(recording)}/stop`, 'RecordingView', proof, 'POST', undefined, undefined, signal);
+/** Try again to save a recording whose video couldn't be saved to its chat and was kept. */
+export const saveRecording = (base: string, proof: SessionProof, recording: string, signal?: AbortSignal): Promise<RecordingView> =>
+  jsonRequest(base, `/recordings/${id(recording)}/save`, 'RecordingView', proof, 'POST', undefined, undefined, signal);
+/** Show a kept recording in its folder, on Row-Bot's own computer only. */
+export const revealRecording = (base: string, proof: SessionProof, recording: string, signal?: AbortSignal): Promise<ArtifactExportRevealResult> =>
+  jsonRequest(base, `/recordings/${id(recording)}/reveal`, 'ArtifactExportRevealResult', proof, 'POST', undefined, undefined, signal);
 /** The folders in one folder of the Developer workspace root (F19): folders only, checked against the root. */
 export const getWorkspaceFolders = (base: string, proof: SessionProof, path = '', signal?: AbortSignal): Promise<WorkspaceFolderPage> =>
   jsonRequest(base, '/workspace-folders' + query({path: path || undefined}), 'WorkspaceFolderPage', proof, 'GET', undefined, undefined, signal);
@@ -1278,6 +1315,8 @@ export const changeVideoProject = (base: string, proof: SessionProof, project: s
 /** Back to an earlier version, as a new version. */
 export const restoreVideoProject = (base: string, proof: SessionProof, project: string, body: VideoProjectRestore, signal?: AbortSignal): Promise<VideoProjectView> =>
   jsonRequest(base, `/video-projects/${id(project)}/restore`, 'VideoProjectView', proof, 'POST', validateWire('VideoProjectRestore', body), undefined, signal);
+export const stopVideoProject = (base: string, proof: SessionProof, project: string, body: VideoProjectStop, signal?: AbortSignal): Promise<VideoProjectView> =>
+  jsonRequest(base, `/video-projects/${id(project)}/stop`, 'VideoProjectView', proof, 'POST', validateWire('VideoProjectStop', body), undefined, signal);
 /** What conversations wait for (5.3.1); a stopped one starts nothing. */
 export const getWaits = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<WaitPage> =>
   jsonRequest(base, '/waits', 'WaitPage', proof, 'GET', undefined, undefined, signal);
@@ -1399,8 +1438,8 @@ export const saveAppearance = (base: string, proof: SessionProof, body: Appearan
 export const exportVideoProject = (base: string, proof: SessionProof, project: string, body: VideoProjectExport, signal?: AbortSignal): Promise<VideoProjectView> =>
   jsonRequest(base, `/video-projects/${id(project)}/export`, 'VideoProjectView', proof, 'POST', validateWire('VideoProjectExport', body), undefined, signal);
 /** Make the latest version's video again. */
-export const makeVideoProject = (base: string, proof: SessionProof, project: string, signal?: AbortSignal): Promise<VideoProjectView> =>
-  jsonRequest(base, `/video-projects/${id(project)}/make`, 'VideoProjectView', proof, 'POST', undefined, undefined, signal);
+export const makeVideoProject = (base: string, proof: SessionProof, project: string, body: VideoProjectMake, signal?: AbortSignal): Promise<VideoProjectView> =>
+  jsonRequest(base, `/video-projects/${id(project)}/make`, 'VideoProjectView', proof, 'POST', validateWire('VideoProjectMake', body), undefined, signal);
 export const approveVideoScenes = (base: string, proof: SessionProof, project: string, body: VideoSceneApproval, signal?: AbortSignal): Promise<VideoProjectView> =>
   jsonRequest(base, `/video-projects/${id(project)}/approve`, 'VideoProjectView', proof, 'POST', validateWire('VideoSceneApproval', body), undefined, signal);
 /** A product Row-Bot read in this chat (J3), for its card. */
@@ -1446,6 +1485,17 @@ export const setMediaTags = (base: string, proof: SessionProof, body: MediaTagsW
 /** The outputs list (W3): one chat's (its Outputs pane) or every chat's (Library › Media, the phone's Files), newest first. */
 export const getOutputs = (base: string, proof: SessionProof, filter: {conversation_id?: string; show?: 'made' | 'uploads' | 'working'; query?: string; kind?: string; before?: string} = {}, signal?: AbortSignal): Promise<OutputPage> =>
   jsonRequest(base, '/outputs' + query(filter), 'OutputPage', proof, 'GET', undefined, undefined, signal);
+/** What Delete on one tile of a chat's Files takes, or what uses it. */
+export const planChatFileDelete = (base: string, proof: SessionProof, conversation: string, body: ChatFileRef, signal?: AbortSignal): Promise<ChatFileDeletePlan> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/files/delete-plan`, 'ChatFileDeletePlan', proof, 'POST', validateWire<ChatFileRef>('ChatFileRef', body), undefined, signal);
+/** Delete it: gone in ten minutes, Undo until then. */
+export const deleteChatFile = (base: string, proof: SessionProof, conversation: string, body: ChatFileRef, signal?: AbortSignal): Promise<ChatFileDeleteResult> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/files/delete`, 'ChatFileDeleteResult', proof, 'POST', validateWire<ChatFileRef>('ChatFileRef', body), undefined, signal);
+export const undoChatFileDelete = (base: string, proof: SessionProof, conversation: string, body: ChatFileUndo, signal?: AbortSignal): Promise<ChatFileDeleteResult> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/files/undo-delete`, 'ChatFileDeleteResult', proof, 'POST', validateWire<ChatFileUndo>('ChatFileUndo', body), undefined, signal);
+/** What a step deleted, for its card: no item once Undo is over. */
+export const getDeletedFile = (base: string, proof: SessionProof, hold: string, signal?: AbortSignal): Promise<ChatFileDeleteResult> =>
+  jsonRequest(base, `/deleted-files/${id(hold)}`, 'ChatFileDeleteResult', proof, 'GET', undefined, undefined, signal);
 /** Pages the agent made (N5), or one conversation's: most recently changed first. */
 export const getPages = (base: string, proof: SessionProof, conversation_id?: string, signal?: AbortSignal): Promise<PagePage> =>
   jsonRequest(base, '/pages' + query({conversation_id}), 'PagePage', proof, 'GET', undefined, undefined, signal);
@@ -1576,8 +1626,10 @@ export const getKnowledgeRecalls = (base: string, proof: SessionProof, signal?: 
   jsonRequest(base, '/knowledge/recalls', 'KnowledgeRecallPage', proof, 'GET', undefined, undefined, signal);
 export const getKnowledgeChangeLog = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<KnowledgeMemoryChangePage> =>
   jsonRequest(base, '/knowledge/change-log', 'KnowledgeMemoryChangePage', proof, 'GET', undefined, undefined, signal);
-export const getSavedDocuments = (base: string, proof: SessionProof, search = '', status?: string, cursor?: string, signal?: AbortSignal): Promise<DocumentSummaryPage> =>
-  jsonRequest(base, '/knowledge/documents' + query({query:search, status, cursor}), 'DocumentSummaryPage', proof, 'GET', undefined, undefined, signal);
+export const getSavedDocuments = (base: string, proof: SessionProof, search = '', status?: string, cursor?: string, signal?: AbortSignal, project = ''): Promise<DocumentSummaryPage> =>
+  jsonRequest(base, '/knowledge/documents' + query({query:search, status, cursor, project: project || undefined}), 'DocumentSummaryPage', proof, 'GET', undefined, undefined, signal);
+export const getDocumentDetail = (base: string, proof: SessionProof, document: string, sectionsCursor?: string, factsCursor?: string, signal?: AbortSignal): Promise<DocumentDetail> =>
+  jsonRequest(base, `/knowledge/documents/${id(document)}` + query({sections_cursor:sectionsCursor, facts_cursor:factsCursor}), 'DocumentDetail', proof, 'GET', undefined, undefined, signal);
 export const getCachedTools = (base: string, proof: SessionProof, source?: 'core' | 'mcp' | 'plugin' | 'custom', search = '', cursor?: string, signal?: AbortSignal): Promise<ToolCatalogPage> =>
   jsonRequest(base, '/settings/tools' + query({source, query:search, cursor}), 'ToolCatalogPage', proof, 'GET', undefined, undefined, signal);
 export const getSettingsSnapshot = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<SettingsSnapshot> =>
@@ -1707,8 +1759,12 @@ export const claimFolder = (base: string, proof: SessionProof, body: FolderGrant
   jsonRequest(base, '/resources/folder-selection/claim', 'FolderGrantView', proof, 'POST', validateWire('FolderGrantClaim', body), undefined, signal);
 export const getWikiStatus = (base: string, proof: SessionProof, folder_grant?: string, signal?: AbortSignal): Promise<WikiStatus> =>
   jsonRequest(base, '/settings/wiki' + query({folder_grant}), 'WikiStatus', proof, 'GET', undefined, undefined, signal);
+export const getWikiCopies = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<WikiCopies> =>
+  jsonRequest(base, '/settings/wiki/copies', 'WikiCopies', proof, 'GET', undefined, undefined, signal);
 export const openWikiFolder = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<WikiOpenFolderResult> =>
   jsonRequest(base, '/settings/wiki/open-folder', 'WikiOpenFolderResult', proof, 'POST', undefined, undefined, signal);
+export const deleteWikiKeptNote = (base: string, proof: SessionProof, note: string, signal?: AbortSignal): Promise<WikiKeptNoteDeleted> =>
+  jsonRequest(base, `/settings/wiki/kept-notes/${id(note)}`, 'WikiKeptNoteDeleted', proof, 'DELETE', undefined, undefined, signal);
 export const getWikiArticles = (base: string, proof: SessionProof, folder_grant: string, cursor?: string, signal?: AbortSignal): Promise<WikiArticlePage> =>
   jsonRequest(base, '/settings/wiki/articles' + query({folder_grant,cursor}), 'WikiArticlePage', proof, 'GET', undefined, undefined, signal);
 export const getWikiArticle = (base: string, proof: SessionProof, folder_grant: string, article: string, signal?: AbortSignal): Promise<WikiArticle> =>
@@ -1803,12 +1859,14 @@ export const getStorage = (base: string, proof: SessionProof, signal?: AbortSign
   jsonRequest(base, '/storage', 'StorageView', proof, 'GET', undefined, undefined, signal);
 export const planStorageFreeUp = (base: string, proof: SessionProof, area: string, signal?: AbortSignal): Promise<StorageFreeUp> =>
   jsonRequest(base, `/storage/areas/${id(area)}/free-up`, 'StorageFreeUp', proof, 'GET', undefined, undefined, signal);
-export const freeUpStorage = (base: string, proof: SessionProof, area: string, body: StorageFreeUpRequest, signal?: AbortSignal): Promise<StorageFreeUp> =>
-  jsonRequest(base, `/storage/areas/${id(area)}/free-up`, 'StorageFreeUp', proof, 'POST', validateWire('StorageFreeUpRequest', body), undefined, signal);
+export const freeUpStorage = (base: string, proof: SessionProof, area: string, signal?: AbortSignal): Promise<StorageFreeUp> =>
+  jsonRequest(base, `/storage/areas/${id(area)}/free-up`, 'StorageFreeUp', proof, 'POST', undefined, undefined, signal);
 export const putBackStorageHeld = (base: string, proof: SessionProof, area: string, body: StorageHeldRequest, signal?: AbortSignal): Promise<StorageFreeUp> =>
   jsonRequest(base, `/storage/areas/${id(area)}/held/put-back`, 'StorageFreeUp', proof, 'POST', validateWire('StorageHeldRequest', body), undefined, signal);
 export const deleteStorageHeld = (base: string, proof: SessionProof, area: string, signal?: AbortSignal): Promise<StorageFreeUp> =>
   jsonRequest(base, `/storage/areas/${id(area)}/held/delete`, 'StorageFreeUp', proof, 'POST', undefined, undefined, signal);
+export const deleteStorageRemoved = (base: string, proof: SessionProof, area: string, body: StorageRemovedRequest, signal?: AbortSignal): Promise<StorageFreeUp> =>
+  jsonRequest(base, `/storage/areas/${id(area)}/removed/delete`, 'StorageFreeUp', proof, 'POST', validateWire('StorageRemovedRequest', body), undefined, signal);
 export const openStorageFolder = (base: string, proof: SessionProof, area: string, signal?: AbortSignal): Promise<StorageOpenResult> =>
   jsonRequest(base, `/storage/areas/${id(area)}/open`, 'StorageOpenResult', proof, 'POST', undefined, undefined, signal);
 export const removeProjectsPython = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<DownloadsLocationView> =>
@@ -2130,6 +2188,8 @@ export const undoKnowledgeForget = (base: string, proof: SessionProof, command: 
   jsonRequest(base, `/knowledge/maintenance/commands/${id(command)}/undo`, 'KnowledgeForgetUndoReceipt', proof, 'POST', undefined, undefined, signal);
 export const getKnowledgeForgetCopies = (base: string, proof: SessionProof, source: KnowledgeForgetSource, signal?: AbortSignal): Promise<KnowledgeForgetCopies> =>
   jsonRequest(base, '/knowledge/forget-copies' + query({kind: source.kind, source_id: source.id}), 'KnowledgeForgetCopies', proof, 'GET', undefined, undefined, signal);
+export const getKnowledgeForgetCopy = (base: string, proof: SessionProof, command: string, signal?: AbortSignal): Promise<KnowledgeForgetCopyReview> =>
+  jsonRequest(base, `/knowledge/maintenance/commands/${id(command)}/copy`, 'KnowledgeForgetCopyReview', proof, 'GET', undefined, undefined, signal);
 export const deleteKnowledgeForgetCopy = (base: string, proof: SessionProof, command: string, signal?: AbortSignal): Promise<KnowledgeForgetCopyDeleted> =>
   jsonRequest(base, `/knowledge/maintenance/commands/${id(command)}/copy`, 'KnowledgeForgetCopyDeleted', proof, 'DELETE', undefined, undefined, signal);
 export const getKnowledgeRelations = (base: string, proof: SessionProof, entity: string, cursor?: string, signal?: AbortSignal): Promise<KnowledgeRelationPage> =>
@@ -2154,6 +2214,12 @@ export const executeDocumentProcessing = (base: string, proof: SessionProof, con
   jsonRequest(base, `/conversations/${id(conversation)}/documents/processing/commands`, 'DocumentProcessingReceipt', proof, 'POST', validateWire('Command', body), body.command_id, signal);
 export const getDocumentProcessingReceipt = (base: string, proof: SessionProof, conversation: string, command: string, signal?: AbortSignal): Promise<DocumentProcessingReceipt> =>
   jsonRequest(base, `/conversations/${id(conversation)}/documents/processing/commands/${id(command)}`, 'DocumentProcessingReceipt', proof, 'GET', undefined, undefined, signal);
+export const reviewDocumentKeep = (base: string, proof: SessionProof, conversation: string, body: DocumentKeepReviewRequest, signal?: AbortSignal): Promise<DocumentKeepReview> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/documents/keep/review`, 'DocumentKeepReview', proof, 'POST', validateWire('DocumentKeepReviewRequest', body), undefined, signal);
+export const executeDocumentKeep = (base: string, proof: SessionProof, conversation: string, body: Command, signal?: AbortSignal): Promise<DocumentKeepReceipt> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/documents/keep/commands`, 'DocumentKeepReceipt', proof, 'POST', validateWire('Command', body), body.command_id, signal);
+export const getDocumentKeepReceipt = (base: string, proof: SessionProof, conversation: string, command: string, signal?: AbortSignal): Promise<DocumentKeepReceipt> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/documents/keep/commands/${id(command)}`, 'DocumentKeepReceipt', proof, 'GET', undefined, undefined, signal);
 export async function uploadDocuments(base: string, proof: SessionProof, command: Command, files: readonly File[], signal?: AbortSignal): Promise<DocumentUploadReceipt> {
   validateWire('Command', command);
   if (command.type !== 'document.upload') throw new Error('invalid_command');
@@ -2232,6 +2298,8 @@ export const resolveIntegrationReference = (base: string, proof: SessionProof, b
   jsonRequest(base, '/integrations/items/resolve', 'IntegrationEntryPage', proof, 'POST', validateWire('IntegrationResolveRequest', body), undefined, signal);
 export const settleIntegrationItem = (base: string, proof: SessionProof, body: IntegrationSettleRequest, signal?: AbortSignal): Promise<IntegrationDetail> =>
   jsonRequest(base, '/integrations/items/settle', 'IntegrationDetail', proof, 'POST', validateWire('IntegrationSettleRequest', body), undefined, signal);
+export const stopIntegrationItem = (base: string, proof: SessionProof, body: IntegrationSettleRequest, signal?: AbortSignal): Promise<IntegrationDetail> =>
+  jsonRequest(base, '/integrations/items/stop', 'IntegrationDetail', proof, 'POST', validateWire('IntegrationSettleRequest', body), undefined, signal);
 export async function uploadIntegrationFile(base: string, proof: SessionProof, file: Blob, name: string, signal?: AbortSignal): Promise<IntegrationEntryPage> {
   const response = await fetch(`${base}/api/v1/integrations/uploads`, {
     method: 'POST', credentials: 'same-origin', cache: 'no-store', signal, body: file,
@@ -2771,13 +2839,17 @@ def outputs() -> dict[Path, str]:
                     ("status", False, {"type": "string", "enum": ["active", "needs_review", "superseded", "archived"]}),
                     ("source", False, {"type": "string", "enum": ["manual", "extraction", "document", "wiki", "import", "other"]}),
                     ("tier", False, {"type": "string", "enum": ["core", "semantic", "episodic", "resource"]}),
+                    ("project", False, {"type": "string", "maxLength": 64}),
                 ]
         elif suffix == "/knowledge/review/overview":
             query_parameters = [("import_batch", False, {"type": "string", "pattern": "^[0-9a-f]{32}$"})]
         elif suffix == "/knowledge/graph":
-            query_parameters = [("limit", False, {"type": "integer", "minimum": 1, "maximum": 5000})]
+            query_parameters = [("limit", False, {"type": "integer", "minimum": 1, "maximum": 5000}),
+                                ("project", False, {"type": "string", "maxLength": 64})]
         elif suffix == "/monitor/logs":
             query_parameters = [("limit", False, {"type": "integer", "minimum": 1, "maximum": 200})]
+        elif suffix.endswith("/linked-chats"):
+            query_parameters = [("ids", True, {"type": "string", "minLength": 1, "maxLength": 2579})]
         elif suffix == "/guides/page":
             query_parameters = [("route", True, {"type": "string", "minLength": 1, "maxLength": 256})]
         elif "/content/" in suffix:

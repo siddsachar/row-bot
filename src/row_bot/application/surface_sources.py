@@ -65,17 +65,24 @@ def _tasks(args: dict[str, Any]) -> list[dict[str, Any]]:
     return found[:_int(args, "limit", 20, 50)]
 
 
-def _memory(args: dict[str, Any]) -> list[dict[str, Any]]:
-    from row_bot import knowledge_graph
+def _memory(args: dict[str, Any], conversation_id: str = "") -> list[dict[str, Any]]:
+    from row_bot import knowledge_graph, memory_switch, project_memory
 
     query = str(args.get("query") or "").strip()[:200]
     if not query:
         raise SourceProblem("A memory search needs words to look for.")
+    if not memory_switch.memory_on():
+        raise SourceProblem("Memory is off in Settings › Memory & documents.")
     kind = str(args.get("type") or "").strip()[:40] or None
+    # As in the chat's own searches: another project's memories stay out of a project's chat (P5).
+    project_id, scopes = project_memory.chat_project(conversation_id), project_memory.Scopes()
+    found = knowledge_graph.search_entities(query, kind, 200, accept=scopes.accept(project_id))
+    if not found and (project_id is None or (project_id and scopes.unreadable)):
+        raise SourceProblem("Row-Bot couldn't read which projects your memories belong to just now.")
     return [
         {"subject": str(entity.get("subject") or ""), "type": str(entity.get("entity_type") or ""),
          "description": str(entity.get("description") or "")[:500]}
-        for entity in knowledge_graph.search_entities(query, kind, _int(args, "limit", 10, 20))
+        for entity in found[:_int(args, "limit", 10, 20)]
     ]
 
 
@@ -181,8 +188,9 @@ def describe(sources: dict[str, Any]) -> list[str]:
     return seen
 
 
-def resolve(sources: dict[str, Any]) -> tuple[dict[str, Any], dict[str, str]]:
-    """Each source's value by its data path, and what went wrong with any that couldn't be read."""
+def resolve(sources: dict[str, Any], conversation_id: str = "") -> tuple[dict[str, Any], dict[str, str]]:
+    """Each source's value by its data path, and what went wrong with any that couldn't be read. *conversation_id*
+    is the chat the surface is in."""
 
     values: dict[str, Any] = {}
     problems: dict[str, str] = {}
@@ -192,7 +200,8 @@ def resolve(sources: dict[str, Any]) -> tuple[dict[str, Any], dict[str, str]]:
             problems[path] = "Row-Bot can't read that."
             continue
         try:
-            value = reader[0](dict(call.get("args") or {}))
+            args = dict(call.get("args") or {})
+            value = _memory(args, conversation_id) if reader[0] is _memory else reader[0](args)
         except SourceProblem as problem:
             problems[path] = str(problem)
             continue
@@ -225,7 +234,7 @@ def surface_data(service: Any, conversation_id: str, message_id: str, surface_id
     if surface is None:
         raise ClientPlatformError("invalid_command")
     sources = surface.get("sources") or {}
-    values, problems = resolve(sources)
+    values, problems = resolve(sources, conversation_id)
     result = {"surface_id": surface_id, "values": values, "problems": problems,
               "read_at": datetime.now().astimezone().isoformat(timespec="seconds")}
     with _cache_lock:

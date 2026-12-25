@@ -134,7 +134,7 @@ export class FixtureTransport implements ClientTransport {
   private subscriptions = new Map<string, string>();
   /** Projects (5.6), as the server keeps them; a deleted one is held for Undo. */
   projectsData: wire.ProjectView[] = [];
-  /** Knowledge's saved documents, as Settings › Documents lists them. */
+  /** Knowledge's saved documents, as Knowledge › Documents lists them. */
   knowledgeDocuments: wire.DocumentSummary[] = [
     'Field notes.md',
     'Budget 2027.pdf',
@@ -391,13 +391,24 @@ export class FixtureTransport implements ClientTransport {
     status?: string,
     _cursor?: string,
     signal?: AbortSignal,
+    project = '',
   ): Promise<wire.DocumentSummaryPage> {
     this.available(signal);
     const words = query.trim().toLowerCase();
+    const linked = (id: string) =>
+      this.projectsData.some(
+        (each) =>
+          !each.archived &&
+          (project === 'general' || each.id === project) &&
+          this.projectDocumentLinks
+            .get(each.id)
+            ?.some((link) => link.id === id),
+      );
     const items = this.knowledgeDocuments.filter(
       (item) =>
         (!words || item.name.toLowerCase().includes(words)) &&
-        (!status || item.status === status),
+        (!status || item.status === status) &&
+        (!project || linked(item.id) === (project !== 'general')),
     );
     return {
       schema_version: 1,

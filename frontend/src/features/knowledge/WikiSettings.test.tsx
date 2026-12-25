@@ -4,10 +4,12 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { clientError } from '../../api/errors';
-import type { WikiSettingsSnapshot } from '../../api/types';
+import type { WikiCopies, WikiSettingsSnapshot } from '../../api/types';
+import { OverlayProvider } from '../../ui/overlays';
 import WikiSettings, {
   WikiSettingsSession,
   type WikiReview,
@@ -206,7 +208,7 @@ it('saves the enabled switch in one click without rebuilding the vault', async (
   const { io, session } = setup();
   render(<WikiSettings session={session} />);
   const enabled = await screen.findByRole('switch', {
-    name: 'Publish to a wiki vault',
+    name: 'Keep a Markdown copy',
   });
   // The saved status reflects the completed command.
   const saved = await io.status(new AbortController().signal);
@@ -427,6 +429,119 @@ it('reports the one-time vault tidy until it is dismissed', async () => {
   expect(screen.queryByText(/Tidied 660 articles/)).toBeNull();
 });
 
+it('names each article a sync left as it is, and why', async () => {
+  const { io, session } = setup();
+  vi.mocked(io.execute).mockImplementation(
+    async (action, _payload, _review, commandId) => ({
+      command_id: commandId,
+      status: 'completed',
+      action,
+      count: 1,
+      conflicts: 1,
+      code: 'wiki_conflict',
+      left: [{ title: 'Garden plan', reason: 'connection' }],
+    }),
+  );
+  render(<WikiSettings session={session} />);
+  await screen.findByText('Reviewed article');
+  act(() => session.select(articleId, true));
+  await act(() => session.start('wiki.sync'));
+  const left = await screen.findByRole('group', {
+    name: 'Articles left as they are',
+  });
+  expect(left).toHaveTextContent('Left exactly as you wrote them');
+  expect(left).toHaveTextContent(/Garden plan: a line in Connections/);
+});
+
+it('says where older copies with the person’s own notes are', async () => {
+  const { io, session } = setup();
+  let answer = (_copies: WikiCopies) => {};
+  io.copies = vi.fn(
+    () => new Promise<WikiCopies>((resolve) => (answer = resolve)),
+  );
+  render(<WikiSettings compact session={session} />);
+  // The page doesn't wait for them: an old vault can have thousands.
+  await screen.findByText(/1 saved articles/);
+  await act(async () =>
+    answer({
+      schema_version: 1,
+      older: {
+        folder: 'wiki/.row-bot-recovery',
+        count: 1,
+        items: [{ article: 'person/Ada.md', file: 'notes.retained' }],
+      },
+    }),
+  );
+  fireEvent.click(await screen.findByText(/1 older copy has notes of yours/));
+  expect(screen.getByText('wiki/.row-bot-recovery')).toBeVisible();
+  expect(screen.getByText('person/Ada.md')).toBeVisible();
+  expect(screen.getByText('notes.retained')).toBeVisible();
+});
+
+it('lists the notes kept from deleted memories and deletes one only once confirmed', async () => {
+  const { io, session } = setup();
+  const note = { folder: 'Kept notes', whole: false };
+  io.copies = vi.fn(async () => ({
+    schema_version: 1 as const,
+    notes: {
+      count: 2,
+      items: [
+        { ...note, id: '1'.repeat(64), name: 'Ada', file: 'Ada.md' },
+        {
+          id: '2'.repeat(64),
+          name: 'Bob',
+          folder: 'wiki/.row-bot-recovery',
+          file: 'bob.retained',
+          whole: true,
+        },
+      ],
+    },
+  }));
+  io.deleteNotes = vi
+    .fn()
+    .mockRejectedValueOnce(clientError({ code: 'wiki_note_not_deleted' }))
+    .mockResolvedValue({});
+  render(
+    <OverlayProvider>
+      <WikiSettings compact session={session} />
+    </OverlayProvider>,
+  );
+  fireEvent.click(await screen.findByText(/2 files keep notes of yours/));
+  const list = screen.getByRole('list', { name: 'Kept notes' });
+  expect(list).toHaveTextContent('Kept notes/Ada.md');
+  expect(list).toHaveTextContent(
+    /Bob.*couldn’t tell your notes from the memory’s text/,
+  );
+  const remove = async () => {
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Delete the notes from Ada' }),
+    );
+    return screen.findByRole('alertdialog', {
+      name: 'Delete your notes from “Ada”?',
+    });
+  };
+  const confirm = await remove();
+  expect(confirm).toHaveTextContent('can’t be undone');
+  fireEvent.click(within(confirm).getByRole('button', { name: 'Cancel' }));
+  expect(io.deleteNotes).not.toHaveBeenCalled();
+
+  // Still there: it says so and stays listed.
+  fireEvent.click(
+    within(await remove()).getByRole('button', { name: 'Delete notes' }),
+  );
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'still in your vault',
+  );
+  expect(list).toHaveTextContent('Ada.md');
+
+  fireEvent.click(
+    within(await remove()).getByRole('button', { name: 'Delete notes' }),
+  );
+  await waitFor(() => expect(list).not.toHaveTextContent('Ada.md'));
+  expect(io.deleteNotes).toHaveBeenLastCalledWith('1'.repeat(64));
+  expect(list).toHaveTextContent('bob.retained');
+});
+
 it('shows when Check vault sync last read the vault, even when nothing changed', async () => {
   const { io, session } = setup(false);
   render(<WikiSettings session={session} />);
@@ -483,7 +598,7 @@ it('on a phone says the vault is a folder chosen on the computer, and keeps sync
     screen.queryByRole('button', { name: 'Open vault folder' }),
   ).toBeNull();
   expect(
-    await screen.findByRole('switch', { name: 'Publish to a wiki vault' }),
+    await screen.findByRole('switch', { name: 'Keep a Markdown copy' }),
   ).toBeVisible();
   await openVaultMenu();
   expect(

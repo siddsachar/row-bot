@@ -26,7 +26,13 @@ Row-Bot uses semantic versioning:
   on Linux, Windows and macOS, the browser nightly set at desktop and phone
   width, and a Linux package build and install smoke.
   Weekly (or `weekly: true` on a manual run): Installer Verify on Windows and
-  macOS and the browser smoke on Firefox and WebKit.
+  macOS and the browser smoke on Firefox and WebKit. A manual run on a branch
+  can leave parts out (`without_linux`, `without_windows`, `without_macos`,
+  `without_browser`, `without_package`), for example
+  `gh workflow run nightly.yml --ref <branch> -f without_macos=true`. It is
+  then called "Nightly, in part", and the release gate doesn't count it.
+  Changes to deleting or moving files, installers and other OS-sensitive code
+  keep Windows and macOS.
 - **Pull requests that touch the image, and every release** (`container.yml`):
   native `linux/amd64` and `linux/arm64` images, each smoked in the Compose
   shape (`scripts/smoke_docker_server.py`) and as a hosting service runs it
@@ -102,16 +108,26 @@ Node 24.15.0, `npm ci --ignore-scripts`), and the build scripts stage it into
    the quality signals for exactly those records
    (`scripts/build_catalog_signals.py`: stars, last push, archived, fork parent
    and licence per repository, first publish and version count per record), then
-   the directory checks (`scripts/catalog_pack.py check`): every catalog file
-   loads, the snapshot is complete, the signals belong to it, both are at most
-   14 days old, and no featured app's review is older than 120 days. The signals are read with `GITHUB_TOKEN`, or the GitHub
-   CLI's token; the script only reads public repositories with it.
+   `scripts/trim_catalog.py`, which leaves out what Row-Bot has no use for and
+   prints how many each rule left out. Of 104,616 records on 24 December 2026
+   it left out 4,925 that Row-Bot can't set up and 857 whose publisher already
+   lists one that connects exactly alike. Then come the directory checks
+   (`scripts/catalog_pack.py check`): every catalog file loads, the snapshot is
+   complete, the signals belong to it, both are at most 14 days old, no featured
+   app's review is older than 120 days, and the Registry is within its budget
+   (size in the installer, index size, processor time and peak memory of building
+   it, and the 250,000 servers the app reads at most: `BUDGET` in the script).
+   The checks warn from 80% of a budget on. Over budget, the cut and the signing
+   stop: leave records out, make them cheaper, or raise the number in a reviewed
+   pull request. The signals are read with `GITHUB_TOKEN`, or the GitHub CLI's
+   token; the script only reads public repositories with it.
    `--no-catalog` skips all of it. To read the signals in CI instead, run
    `cut_release.py --no-catalog`, then
    `uv run python scripts/build_mcp_registry_snapshot.py --sync --no-capture`,
    commit and push the snapshot, run the **Catalog signals** workflow on the
    branch, commit its `registry-signals` artifact as
    `src/row_bot/mcp_client/registry_signals.json.xz`, and run
+   `uv run python scripts/trim_catalog.py` and
    `uv run python scripts/catalog_pack.py check`. A Windows checkout from before
    5.6 can still have the catalog files with Windows line endings, which are never
    signed: `uv run python scripts/catalog_pack.py fix-line-endings` once fixes
@@ -196,8 +212,8 @@ Node 24.15.0, `npm ci --ignore-scripts`), and the build scripts stage it into
    `/readyz` and `/`, which must redirect to the React client at `/app-v2/`.
 8. Open the release-prep PR, merge it once `CI / ci-ok` passes, and wait for CI
    on the merge commit. To avoid running the nightly suite inside the release,
-   dispatch `gh workflow run nightly.yml --ref main` on that commit first (or
-   wait for the scheduled run).
+   dispatch `gh workflow run nightly.yml --ref main` on that commit first, with
+   every part (or wait for the scheduled run).
 
 ### Sign the app catalog
 

@@ -73,11 +73,23 @@
           "title": "Orphan",
           "type": "boolean"
         },
-        "project_id": {
-          "default": "",
-          "pattern": "^[A-Za-z0-9_-]{0,128}$",
-          "title": "Project Id",
-          "type": "string"
+        "project_ids": {
+          "anyOf": [
+            {
+              "items": {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9:_-]+$",
+                "type": "string"
+              },
+              "maxItems": 10000,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Project Ids"
         },
         "relation_count": {
           "maximum": 9007199254740991,
@@ -231,6 +243,12 @@
       "title": "Entity Types",
       "type": "array"
     },
+    "left_out": {
+      "maximum": 9007199254740991,
+      "minimum": 0,
+      "title": "Left Out",
+      "type": "integer"
+    },
     "nodes": {
       "items": {
         "$ref": "#/$defs/KnowledgeGraphNode"
@@ -239,10 +257,29 @@
       "title": "Nodes",
       "type": "array"
     },
+    "project": {
+      "maxLength": 64,
+      "title": "Project",
+      "type": "string"
+    },
+    "project_counts": {
+      "additionalProperties": {
+        "type": "integer"
+      },
+      "maxProperties": 1000,
+      "title": "Project Counts",
+      "type": "object"
+    },
     "revision": {
       "pattern": "^[0-9a-f]{64}$",
       "title": "Revision",
       "type": "string"
+    },
+    "saved_entities": {
+      "maximum": 9007199254740991,
+      "minimum": 0,
+      "title": "Saved Entities",
+      "type": "integer"
     },
     "schema_version": {
       "const": 1,
@@ -311,7 +348,11 @@
     "center_id",
     "entity_types",
     "sources",
-    "status_counts"
+    "status_counts",
+    "project",
+    "saved_entities",
+    "project_counts",
+    "left_out"
   ],
   "title": "KnowledgeGraphSnapshot",
   "type": "object"

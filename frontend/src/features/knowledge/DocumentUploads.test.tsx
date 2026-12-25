@@ -82,12 +82,39 @@ describe('document upload retained staging', () => {
       screen.queryByRole('list', { name: 'Selected documents' }),
     ).toBeNull();
     expect(screen.getByRole('status')).toHaveTextContent(
-      '1 document added. Check the details and start processing in Your documents.',
+      '1 document added. Reading starts below, unless a cloud model needs your OK or memory is off.',
     );
-    fireEvent.click(
-      screen.getByRole('button', { name: 'View in Your documents' }),
-    );
+    fireEvent.click(screen.getByRole('button', { name: 'Show in the list' }));
     expect(onView).toHaveBeenCalledOnce();
+  });
+
+  it('is one line to tap when compact, still saying what it reads and how big', () => {
+    const { session } = fixture();
+    render(<DocumentUploads session={session} compact />);
+    expect(screen.getByLabelText('Choose documents')).toBeEnabled();
+    expect(screen.getByText('PDF, Word, EPUB… up to 256 MB')).toBeVisible();
+    expect(screen.queryByText('Choose files…')).toBeNull();
+  });
+
+  it('turns an old Word file away with what to do, and offers only the types it reads', () => {
+    const { transport, session } = fixture();
+    render(<DocumentUploads session={session} />);
+    const input = screen.getByLabelText('Choose documents');
+    expect(input).toHaveAttribute(
+      'accept',
+      '.pdf,.docx,.txt,.md,.html,.htm,.epub',
+    );
+    expect(screen.getByText(/Spreadsheets go in a chat/)).toBeVisible();
+    fireEvent.change(input, {
+      target: { files: [new File(['old'], 'minutes.doc')] },
+    });
+    expect(
+      screen.getByText(/save it as \.docx \(Word Document\)/),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole('list', { name: 'Selected documents' }),
+    ).toBeNull();
+    expect(transport.review).not.toHaveBeenCalled();
   });
 
   it('mounts passively and requires selection and review before upload', async () => {

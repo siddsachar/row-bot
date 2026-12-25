@@ -3,7 +3,7 @@
 A run's Stop cancels its cancellation scope. Each request registers with the scope as it starts and Stop shuts the
 request's socket down: on Linux closing it doesn't wake a read blocked in another thread and the provider never
 sees the client go, so a turn stayed "stopping" until the provider answered (before headers nothing was registered
-at all, on any OS). These drive each transport family, the provider SDKs on Row-Bot's HTTP clients (built as the
+at all, on any OS). Between a failed request and the next try none is open: Stop ends that wait. These drive each transport family, the provider SDKs on Row-Bot's HTTP clients (built as the
 runtime builds them) and Row-Bot's own transports, against a provider on loopback that holds the request open,
 sending nothing or only part of the answer, and read what reached it.
 """
@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any
 
+import httpx
 import pytest
 from langchain_core.messages import HumanMessage
 
@@ -31,6 +32,8 @@ pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
 PROMPT = [HumanMessage(content="What is 2 + 2?")]
 # Stop ends the call at once; the bound only keeps a broken test from hanging.
 PROMPTLY = 2.0
+# Overloaded, and says to try again in a minute.
+BUSY = Reply(body=b"{}", status=503, keep_alive=True, retry_after=60)
 
 
 def _sse(*events: dict, named: bool = False, done: bool = False) -> bytes:
@@ -71,6 +74,15 @@ OLLAMA_ANSWER = b"\n".join(json.dumps(line).encode() for line in (
     {"model": "m", "message": {"role": "assistant", "content": "4"}, "done": False},
     {"model": "m", "message": {"role": "assistant", "content": ""}, "done": True, "done_reason": "stop"},
 )) + b"\n"
+
+
+def _gemini(text: str, **finish: str) -> dict:
+    return {"candidates": [{"content": {"role": "model", "parts": [{"text": text}]}, "index": 0, **finish}],
+            "modelVersion": "gemini-2.5-flash"}
+
+
+GEMINI_FIRST = _sse(_gemini("Hel"))
+GEMINI_ANSWER = _sse(_gemini("4", finishReason="STOP"))
 
 
 @dataclass(frozen=True)
@@ -140,6 +152,8 @@ FAMILIES = {
                         ANTHROPIC_FIRST, ANTHROPIC_ANSWER, True),
     "openrouter": Family(_runtime_model("openrouter", "openai/gpt-4.1", "OPENROUTER_API_BASE", "/api/v1"),
                          CHAT_FIRST, CHAT_ANSWER, True),
+    "google": Family(_runtime_model("google", "gemini-2.5-flash", "GOOGLE_GEMINI_BASE_URL"),
+                     GEMINI_FIRST, GEMINI_ANSWER, True),
     "openai_compatible": Family(_openai_compatible, CHAT_FIRST, CHAT_ANSWER, False),
     "local_openai_compatible": Family(_local_openai_compatible, CHAT_FIRST, CHAT_ANSWER, False),
     "codex": Family(_codex, RESPONSES_FIRST, RESPONSES_ANSWER, False),
@@ -233,6 +247,25 @@ def test_stop_ends_a_stream_mid_answer_and_passes_nothing_more_on(name: str, mon
         assert len(server.seen) == 1
 
 
+@pytest.mark.parametrize("name", ["openai", "anthropic", "openrouter", "google", "openai_compatible"])
+def test_stop_ends_the_wait_before_a_failed_request_is_sent_again(name: str, monkeypatch) -> None:
+    family = FAMILIES[name]
+    with fake_provider_http([BUSY]) as server:
+        model = family.build(server.url, monkeypatch)
+        received: list[str] = []
+        scope = CancellationScope()
+        worker, outcome = _under_scope(lambda: _streamed(model, received), scope)
+        assert server.arrived(0).hung_up.wait(10)  # the answer is read: what follows is the wait
+        scope.cancel("user")
+        worker.join(PROMPTLY)
+
+        assert not worker.is_alive()
+        if family.sdk:
+            assert isinstance(outcome.get("error"), RequestStopped), outcome
+        assert len(server.seen) == 1
+        assert received == []
+
+
 @pytest.mark.parametrize("name", FAMILIES)
 def test_stop_leaves_another_runs_request_alone(name: str, monkeypatch) -> None:
     # Two runs on one model (one SDK client): Stop for the first never touches the second's connection.
@@ -275,3 +308,19 @@ def test_a_call_stopped_before_it_starts_sends_nothing(name: str, monkeypatch) -
         assert not worker.is_alive()  # a request sent would be held open
         assert server.seen == []
         assert received == []
+
+
+@pytest.mark.parametrize("reply", [HOLD, Hold(chunks=(GEMINI_FIRST,))], ids=["no-answer", "mid-answer"])
+def test_a_gemini_request_left_silent_ends_and_is_not_sent_again(reply, monkeypatch) -> None:
+    from row_bot.providers.transports import google_gemini
+
+    monkeypatch.setattr(google_gemini, "GOOGLE_TIMEOUT", httpx.Timeout(0.3, connect=5.0))
+    with fake_provider_http([reply]) as server:
+        model = FAMILIES["google"].build(server.url, monkeypatch)
+
+        with pytest.raises((google_gemini.GoogleUnanswered, httpx.ReadTimeout), match="timed out"):
+            list(model.stream(PROMPT))
+
+        assert len(server.seen) == 1
+        # Google's own time limit is its to choose: nothing about ours is sent.
+        assert "x-server-timeout" not in server.seen[0].headers

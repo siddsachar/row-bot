@@ -48,6 +48,7 @@ export type StorageView = Wire.StorageView;
 export type ProjectView = Wire.ProjectView;
 export type ProjectDocument = Wire.ProjectDocument;
 export type ProjectDocumentList = Wire.ProjectDocumentList;
+export type ConversationDocuments = Wire.ConversationDocuments;
 export type StorageAreaView = Wire.StorageAreaView;
 export type StorageFreeUp = Wire.StorageFreeUp;
 /** What the outputs list shows (W3): one chat's or every chat's, made, uploads or working files. */
@@ -236,6 +237,10 @@ export interface ClientTransport {
     signal?: AbortSignal,
   ): Promise<Wire.IntegrationEntryPage>;
   settleIntegration?(
+    body: Wire.IntegrationSettleRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.IntegrationDetail>;
+  stopIntegration?(
     body: Wire.IntegrationSettleRequest,
     signal?: AbortSignal,
   ): Promise<Wire.IntegrationDetail>;
@@ -901,6 +906,25 @@ export interface ClientTransport {
     body: Wire.UsedMemoryHoldRequest,
     signal?: AbortSignal,
   ): Promise<Wire.UsedMemoryHoldResult>;
+  planChatFileDelete?(
+    conversation: string,
+    body: Wire.ChatFileRef,
+    signal?: AbortSignal,
+  ): Promise<Wire.ChatFileDeletePlan>;
+  deleteChatFile?(
+    conversation: string,
+    body: Wire.ChatFileRef,
+    signal?: AbortSignal,
+  ): Promise<Wire.ChatFileDeleteResult>;
+  undoChatFileDelete?(
+    conversation: string,
+    body: Wire.ChatFileUndo,
+    signal?: AbortSignal,
+  ): Promise<Wire.ChatFileDeleteResult>;
+  deletedFile?(
+    hold: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.ChatFileDeleteResult>;
   forgetSavedMemory?(
     conversation: string,
     body: Wire.SavedMemoryForgetRequest,
@@ -984,6 +1008,21 @@ export interface ClientTransport {
     command: string,
     signal?: AbortSignal,
   ): Promise<Wire.DocumentProcessingReceipt>;
+  reviewDocumentKeep?(
+    conversation: string,
+    body: Wire.DocumentKeepReviewRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.DocumentKeepReview>;
+  executeDocumentKeep?(
+    conversation: string,
+    command: Wire.Command,
+    signal?: AbortSignal,
+  ): Promise<Wire.DocumentKeepReceipt>;
+  documentKeepReceipt?(
+    conversation: string,
+    command: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.DocumentKeepReceipt>;
   reviewDocumentUpload?(
     files: Wire.DocumentUploadReviewRequest['files'],
     signal?: AbortSignal,
@@ -1062,9 +1101,11 @@ export interface ClientTransport {
   knowledgeChangeLog?(
     signal?: AbortSignal,
   ): Promise<Wire.KnowledgeMemoryChangePage>;
+  /** `project`: one project's memories, 'general' for those in none, or '' for all. */
   knowledgeGraph?(
     limit?: number,
     signal?: AbortSignal,
+    project?: string,
   ): Promise<Wire.KnowledgeGraphSnapshot>;
   monitorSnapshot?(signal?: AbortSignal): Promise<Wire.MonitorSnapshot>;
   /** Background processes (F1, F6): every one, or one conversation's. */
@@ -1095,6 +1136,15 @@ export interface ClientTransport {
     recordingId: string,
     signal?: AbortSignal,
   ): Promise<Wire.RecordingView>;
+  /** Save a kept video to its chat again; show it in its folder (Row-Bot's own computer). */
+  saveRecording?(
+    recordingId: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.RecordingView>;
+  revealRecording?(
+    recordingId: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.ArtifactExportRevealResult>;
   /** A conversation's code folder's sandbox (F18): Docker, its image, Prepare, the latest job. */
   conversationSandbox?(
     conversationId: string,
@@ -1150,6 +1200,12 @@ export interface ClientTransport {
     conversationId: string,
     signal?: AbortSignal,
   ): Promise<Wire.ConversationLinkPage>;
+  /** The names of the chats an answer in this one links to. */
+  linkedChats?(
+    conversationId: string,
+    ids: string[],
+    signal?: AbortSignal,
+  ): Promise<Wire.LinkedChatNames>;
   /** The person's ticks and sent choices on a chat's answer components (F3). */
   answerState?(
     conversationId: string,
@@ -1206,6 +1262,16 @@ export interface ClientTransport {
     signal?: AbortSignal,
   ): Promise<Wire.ProjectRestoreResult>;
   /** A project's documents (5.6 P4): documents from Knowledge its chats search. */
+  /** The documents a chat is pointed at (H3), and pointing it at others. */
+  conversationDocuments?(
+    conversation: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.ConversationDocuments>;
+  pointConversationAt?(
+    conversation: string,
+    body: Wire.ConversationDocumentsRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.ConversationDocuments>;
   listProjectDocuments?(
     project: string,
     signal?: AbortSignal,
@@ -1310,7 +1376,15 @@ export interface ClientTransport {
     projectId: string,
     number: number,
   ): Promise<Wire.VideoProjectView>;
-  makeVideoProject?(projectId: string): Promise<Wire.VideoProjectView>;
+  /** Stop making a version: its lines still to say, or its edit. */
+  stopVideoProject?(
+    projectId: string,
+    number: number,
+  ): Promise<Wire.VideoProjectView>;
+  makeVideoProject?(
+    projectId: string,
+    choice?: Wire.VideoProjectMake,
+  ): Promise<Wire.VideoProjectView>;
   /** Approve storyboard scenes as they are, or take that back (C1). */
   approveVideoScenes?(
     projectId: string,
@@ -1438,16 +1512,19 @@ export interface ClientTransport {
     area: string,
     signal?: AbortSignal,
   ): Promise<Wire.StorageFreeUp>;
-  freeUpStorage?(
-    area: string,
-    include?: Wire.StorageFreeUpRequest['include'],
-  ): Promise<Wire.StorageFreeUp>;
+  freeUpStorage?(area: string): Promise<Wire.StorageFreeUp>;
   /** R11: a document processing copy set aside, put back; or all of them deleted now. */
   putBackStorageHeld?(
     area: string,
     holdId: string,
   ): Promise<Wire.StorageFreeUp>;
   deleteStorageHeld?(area: string): Promise<Wire.StorageFreeUp>;
+  /** Delete the copy now: what is kept of one removed document, or of all of them. */
+  deleteStorageRemoved?(
+    area: string,
+    copyId: string | null,
+    lastText?: boolean,
+  ): Promise<Wire.StorageFreeUp>;
   openStorageFolder?(area: string): Promise<Wire.StorageOpenResult>;
   removeProjectsPython?(): Promise<Wire.DownloadsLocationView>;
   rowBotSandboxes?(signal?: AbortSignal): Promise<Wire.RowBotSandboxPage>;
@@ -1655,6 +1732,10 @@ export interface ClientTransport {
     source: Wire.KnowledgeForgetSource,
     signal?: AbortSignal,
   ): Promise<Wire.KnowledgeForgetCopies>;
+  knowledgeForgetCopy?(
+    command: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.KnowledgeForgetCopyReview>;
   deleteKnowledgeForgetCopy?(
     command: string,
     signal?: AbortSignal,
@@ -1692,7 +1773,12 @@ export interface ClientTransport {
     folderGrant?: string,
     signal?: AbortSignal,
   ): Promise<Wire.WikiStatus>;
+  wikiCopies?(signal?: AbortSignal): Promise<Wire.WikiCopies>;
   openWikiFolder?(signal?: AbortSignal): Promise<Wire.WikiOpenFolderResult>;
+  deleteWikiKeptNote?(
+    note: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.WikiKeptNoteDeleted>;
   wikiArticles?(
     folderGrant: string,
     cursor?: string,
@@ -2100,13 +2186,22 @@ export interface ClientTransport {
     tier?: string,
     cursor?: string,
     signal?: AbortSignal,
+    project?: string,
   ): Promise<Wire.EntitySummaryPage>;
+  /** `project`: one project's documents, 'general' for those in none, or '' for all. */
   savedDocuments?(
     query?: string,
     status?: string,
     cursor?: string,
     signal?: AbortSignal,
+    project?: string,
   ): Promise<Wire.DocumentSummaryPage>;
+  documentDetail?(
+    documentId: string,
+    sectionsCursor?: string,
+    factsCursor?: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.DocumentDetail>;
   cachedTools?(
     source?: Wire.ToolCatalogPage['items'][number]['source'],
     query?: string,

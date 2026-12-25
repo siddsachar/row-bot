@@ -52,8 +52,7 @@ import CustomToolsSettings from './CustomToolsSettings';
 import MemorySettings from './MemorySettings';
 import { memoryImportIO } from '../knowledge/memory-import-io';
 import MemoryImportDialog from '../knowledge/MemoryImportDialog';
-import { memoryReviewIO } from '../knowledge/memory-review-io';
-import DocumentsPage from './DocumentsPage';
+import { KNOWLEDGE_DOCUMENTS_HREF } from '../knowledge/document-words';
 import ProviderConfiguration from './ProviderConfiguration';
 import ProviderSettingsPanel from './ProviderSettingsPanel';
 import ModelsPanel from './ModelsPanel';
@@ -111,7 +110,6 @@ const snapshotPages: Partial<Record<string, SettingsPage>> = {
   system: 'system',
   access: 'system',
   tracker: 'tracker',
-  documents: 'documents',
   tools: 'tools',
   preferences: 'preferences',
   updates: 'preferences',
@@ -162,9 +160,8 @@ export default function SettingRoute() {
   );
   const learningIo = useLearning();
   const importIO = useMemo(() => memoryImportIO(controller), [controller]);
-  // Data's Import memories (audit #9): the same dialog as Memory's.
+  // Data's Import memories (audit #9): the same dialog as Knowledge's.
   const [importingMemories, setImportingMemories] = useState(false);
-  const reviewIO = useMemo(() => memoryReviewIO(controller), [controller]);
   const session = state.handshake?.client_session_id ?? '';
   const settingsDrafts = useRef({
     session,
@@ -249,7 +246,7 @@ export default function SettingRoute() {
     settingsSnapshotReload,
     state.handshake?.server_epoch,
   ]);
-  // Settings › Memory's "Delete all" is reviewed against this catalog (B264).
+  // Memory & documents' "Delete all" is reviewed against this catalog (B264).
   const loadKnowledgeCatalog = useCallback(
     (signal?: AbortSignal) =>
       controller.savedEntities('', undefined, undefined, signal),
@@ -281,9 +278,9 @@ export default function SettingRoute() {
     // Accounts and channels are apps now: their old links open the app.
     return <Navigate to={connectionHref(setting, location.hash)} replace />;
   if (!leaf) return <Navigate to="/settings/models" replace />;
-  const movedRow = movedSettingsRow(leaf.id, location.hash);
+  const movedRow = movedSettingsRow(setting, location.hash);
   if (movedRow)
-    // A row that moved page (Documents' search model is in Models): its old link lands on it.
+    // A row that moved (the search model is in Models, the documents in Knowledge): its old link lands on it.
     return <Navigate to={movedRow} replace />;
   if (leaf.id !== setting.toLowerCase()) {
     // Legacy ids and moved pages land on their new home (and row).
@@ -845,7 +842,7 @@ export default function SettingRoute() {
             )}
           </>
         ) : leaf.id === 'knowledge' ? (
-          // B264: settings only; memories are browsed and edited in Knowledge.
+          // D1: switches only; memories and documents are in Knowledge.
           <MemorySettings
             key={session}
             loadCatalog={loadKnowledgeCatalog}
@@ -882,6 +879,9 @@ export default function SettingRoute() {
                 />
               ) : undefined
             }
+            documents={settingsSnapshot?.documents}
+            documentsMutation={mutationFor('documents')}
+            models={state.handshake?.models ?? []}
             wikiSession={wikiOwner?.get()}
             wikiSnapshot={settingsSnapshot?.wiki}
             onMutation={() => {
@@ -893,15 +893,6 @@ export default function SettingRoute() {
             snapshot={settingsSnapshot?.knowledge}
             pending={snapshotState}
             refreshToken={knowledgeRefresh}
-            importIO={importIO}
-            reviewIO={reviewIO}
-          />
-        ) : leaf.id === 'documents' ? (
-          <DocumentsPage
-            snapshot={settingsSnapshot?.documents}
-            mutation={mutation}
-            snapshotState={snapshotState}
-            onChanged={() => setSettingsSnapshotReload((value) => value + 1)}
           />
         ) : ['voice', 'tracker', 'system', 'access'].includes(leaf.id) ? (
           settingsSnapshot && mutation ? (
@@ -996,9 +987,9 @@ function DataDangerZone({
     <SettingsDangerZone meta="Irreversible clean-up">
       <DangerAction
         title="Remove documents"
-        description="Remove a document from its row on the Documents page."
+        description="Remove a document from its row in Knowledge › Documents."
       >
-        <Link className="button danger" to="/settings/documents#your-documents">
+        <Link className="button danger" to={KNOWLEDGE_DOCUMENTS_HREF}>
           Open Documents
         </Link>
       </DangerAction>

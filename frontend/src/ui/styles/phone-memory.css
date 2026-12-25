@@ -20,6 +20,31 @@
   min-width: 0;
 }
 
+/* The page is the scroller here, so Documents lines up with what is above it. */
+.phone-memory > .knowledge-documents.settings-page-content {
+  width: 100%;
+  padding: 0;
+}
+/* With documents to show, adding more is one line: all of it opens the picker. */
+.phone-memory .document-dropzone[data-compact] {
+  flex-wrap: nowrap;
+  gap: 12px;
+  min-height: 56px;
+  padding: 8px 14px;
+  box-sizing: border-box;
+}
+.phone-memory .document-dropzone[data-compact] .document-dropzone-text {
+  flex: 1 1 0;
+}
+.phone-memory .document-dropzone[data-compact] .document-dropzone-input {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  clip-path: none;
+  opacity: 0;
+  cursor: pointer;
+}
+
 .phone-knowledge-review:not([hidden]) {
   display: grid;
   gap: 12px;
@@ -48,6 +73,22 @@
   width: 44px;
   height: 44px;
   border-radius: 12px;
+}
+
+/* A memory to review: its name has the line, its type and time go under it. */
+.phone-memory .knowledge-review-open {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 8px;
+}
+.phone-memory .knowledge-review-subject {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.phone-memory .knowledge-review-meta {
+  display: block;
+  grid-column: 2;
+  margin: 0;
 }
 
 /* A long list stays light: rows off screen are laid out when they come near. */
@@ -127,32 +168,6 @@
   gap: 8px;
 }
 
-/* Settings › Memory: the row that opens the list. */
-.settings-row.phone-memory-link {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-height: 52px;
-  color: var(--text-primary);
-  text-decoration: none;
-}
-.phone-memory-link > .settings-row-label {
-  flex: 1;
-}
-.phone-memory-link-count {
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-}
-.phone-memory-link > svg {
-  flex: none;
-  color: var(--text-muted);
-}
-/* "Open this on your computer" where the graph's numbers would be. */
-.phone-memory-notice {
-  display: grid;
-  justify-items: center;
-}
-
 /* Its name, what it shows (a project's memories), and ⋯. */
 .phone-knowledge-head {
   display: flex;
@@ -197,11 +212,7 @@
   min-height: 40px;
 }
 
-/* One memory: the desktop's panel as a sheet. Its title and type clear the
-   drag handle. */
-.dialog.sheet.phone-memory-sheet > .dialog-header {
-  padding-top: 16px;
-}
+/* One memory: the desktop's panel as a sheet. */
 .phone-memory-sheet > .dialog-body {
   display: grid;
   align-content: start;
@@ -270,4 +281,41 @@
 /* The clean-up's button is as wide as its card here: clear of the words above. */
 .phone-knowledge-review .memory-review-inline .memory-import-footer {
   padding-top: 12px;
+}
+
+/* The graph fills what the header leaves; pinch and drag stay inside it. */
+.phone-memory-graph {
+  display: flex;
+  flex: 1 0 auto !important;
+  flex-direction: column;
+  gap: 8px;
+}
+.phone-memory-graph > .knowledge-stage {
+  flex: 1;
+  height: auto;
+  min-height: 320px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 14px;
+  touch-action: none;
+}
+.phone-memory-fit.icon-action {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+}
+.phone-memory-graph-count {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-13);
+}
+.phone-memory-graph-count .button {
+  min-height: 44px;
 }

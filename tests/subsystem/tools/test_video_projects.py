@@ -45,7 +45,7 @@ def studio(platform, monkeypatch):  # noqa: F811
 
     def speak(text, **options):
         said.append(text)
-        voices.append(options)
+        voices.append({key: options[key] for key in ("voice", "speed") if key in options})
         return sound.Speech(wav=_wav(1.5), seconds=1.5, voice="test-voice")
 
     def start(request):
@@ -1404,6 +1404,26 @@ def test_a_recipe_sets_the_words_a_short_has_big_captions_and_a_youtube_video_op
     assert video_projects.chapters(youtube.latest, youtube.title, [0.0, 40.0, 45.0, 80.0], 80.0) == [], \
         "a chapter under ten seconds is dropped, and two aren't enough for YouTube"
 
+
+
+def test_a_project_is_there_while_it_is_being_saved(studio):
+    """On Windows a file being replaced is gone for a moment: the project is looked for once the save is done."""
+    from concurrent.futures import ThreadPoolExecutor, wait
+
+    from row_bot import video_projects
+
+    project = video_projects.create("conversation-a", "Plans", [dict(SCENES[0])])
+    path = video_projects._path("conversation-a", project.project_id)
+    looks = (lambda: video_projects.get(project.project_id),
+             lambda: video_projects.get(project.project_id, "conversation-a"),
+             lambda: (video_projects.list_projects("conversation-a") or [None])[0])
+    with ThreadPoolExecutor(len(looks)) as pool:
+        with video_projects._LOCK:  # A save half done.
+            aside = path.rename(path.with_suffix(".part"))
+            found = [pool.submit(look) for look in looks]
+            wait(found, timeout=0.3)
+            aside.rename(path)
+        assert [look.result(timeout=10).project_id for look in found] == [project.project_id] * 3
 
 
 # ── Real footage (C4) ───────────────────────────────────────────────────────

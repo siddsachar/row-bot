@@ -11,6 +11,15 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 
+def interval_words(minutes: float) -> str:
+    """How often, as a person says it: "every day", "every 2 hours", "every 15 minutes", "every 90 minutes".
+    The client's ``scheduleWords`` words a workflow's schedule by the same rule."""
+    size, unit = next(((size, unit) for size, unit in ((1440, "day"), (60, "hour"))
+                       if minutes >= size and minutes % size == 0), (1, "minute"))
+    count = minutes / size
+    return f"every {unit}" if count == 1 else f"every {count:g} {unit}s"
+
+
 def utc_text(value: str | float | int | datetime | None) -> str:
     """*value* as ISO 8601 in UTC with its offset ("2026-11-16T17:01:58+00:00"), or "" when it isn't a time.
 

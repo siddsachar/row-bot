@@ -9,24 +9,33 @@ import type {
 type AccessPresetId = AccessPresetView['id'];
 import { Button, Disclosure, Select } from '../../ui/primitives';
 import { ModalTask } from '../../ui/overlays';
+import { APP_APPROVALS } from '../shell/approval-levels';
 
 const PRESETS: [AccessPresetId, string, string][] = [
   ['read_only', 'Read only', 'Looks things up. Cannot change anything.'],
-  [
-    'ask',
-    'Ask before changes',
-    'Looks things up. Asks you before every change.',
-  ],
+  ['ask', 'Ask before changes', 'Looks things up. Changes need approval.'],
   [
     'full',
     'Full access',
-    'Makes routine changes without asking. Risky actions still ask.',
+    'Makes routine changes without asking. Risky actions still need approval.',
   ],
 ];
+/** Offered only while it is what the app has, so picking a preset is always a change the person made. */
+const CUSTOM: ['custom', string, string] = [
+  'custom',
+  'Custom',
+  'Keeps each tool as it is now.',
+];
+
+const asSet = (access: PlanAccess) =>
+  access.preset === 'custom'
+    ? Object.fromEntries(access.tools.map((tool) => [tool.name, tool.state]))
+    : {};
 
 /** Which group a tool belongs to; the groups do not depend on the preset. */
 function groupOf(tool: PlanTool) {
-  if (tool.always_asks) return 'Always asks first';
+  if (tool.always_asks) return 'Always needs approval';
+  if (tool.effect === 'spends') return 'Uses credits';
   return tool.effect === 'read_only' ? 'Looks things up' : 'Makes changes';
 }
 
@@ -37,27 +46,26 @@ function readable(tool: PlanTool) {
 export function ToolGroups({ tools }: { tools: PlanTool[] }) {
   return (
     <div className="access-groups">
-      {['Looks things up', 'Makes changes', 'Always asks first'].map(
-        (group) => {
-          const members = tools.filter((tool) => groupOf(tool) === group);
-          return members.length ? (
-            <Disclosure
-              key={group}
-              summary={group}
-              meta={String(members.length)}
-            >
-              <ul className="access-tools">
-                {members.map((tool) => (
-                  <li key={tool.name}>
-                    <strong>{readable(tool)}</strong>
-                    {tool.description && <small>{tool.description}</small>}
-                  </li>
-                ))}
-              </ul>
-            </Disclosure>
-          ) : null;
-        },
-      )}
+      {[
+        'Looks things up',
+        'Makes changes',
+        'Uses credits',
+        'Always needs approval',
+      ].map((group) => {
+        const members = tools.filter((tool) => groupOf(tool) === group);
+        return members.length ? (
+          <Disclosure key={group} summary={group} meta={String(members.length)}>
+            <ul className="access-tools">
+              {members.map((tool) => (
+                <li key={tool.name}>
+                  <strong>{readable(tool)}</strong>
+                  {tool.description && <small>{tool.description}</small>}
+                </li>
+              ))}
+            </ul>
+          </Disclosure>
+        ) : null;
+      })}
     </div>
   );
 }
@@ -83,21 +91,15 @@ export default function AccessSheet({
   onAllow: (choice: PlanContinueRequest) => void;
   onCancel: () => void;
 }) {
-  const [preset, setPreset] = useState<AccessPresetId>('ask');
-  const [overrides, setOverrides] = useState<
-    Record<string, 'use' | 'ask' | 'off'>
-  >({});
+  const [preset, setPreset] = useState<AccessPresetId | 'custom'>('ask');
+  const [overrides, setOverrides] = useState<Record<string, PlanTool['state']>>(
+    {},
+  );
   useEffect(() => {
     if (open && access) {
-      setPreset(access.preset === 'custom' ? 'ask' : access.preset);
+      setPreset(access.preset);
       // A custom policy stays as it is until the person changes a tool.
-      setOverrides(
-        access.preset === 'custom'
-          ? Object.fromEntries(
-              access.tools.map((tool) => [tool.name, tool.state]),
-            )
-          : {},
-      );
+      setOverrides(asSet(access));
     }
   }, [open, access]);
   const tools = access?.tools ?? [];
@@ -105,6 +107,12 @@ export default function AccessSheet({
   const readsOnly = Boolean(access?.limited) && !change;
   // Presets differ only in how changes are made: none to make, none allowed, or already chosen: nothing to ask.
   const changes = tools.some((tool) => tool.effect !== 'read_only');
+  // Signed in to look things up, with uses of credits ticked: those tools are on, and ask.
+  const credits = tools.filter(
+    (tool) =>
+      tool.state === 'ask' &&
+      (readsOnly ? tool.effect !== 'read_only' : tool.effect === 'spends'),
+  );
   const choosing = changes && !readsOnly && !(chosen && !change);
   const title = change
     ? `Change what ${name} can do`
@@ -119,8 +127,10 @@ export default function AccessSheet({
           : !changes
             ? 'It only looks things up: it cannot change anything.'
             : readsOnly || access?.preset === 'read_only'
-              ? 'It looks things up only, as you chose. Its Access can allow changes later.'
-              : 'It asks you before every change, as you chose. You can change this later.'
+              ? credits.length
+                ? 'It looks things up, as you chose. Its Access can allow changes later.'
+                : 'It looks things up only, as you chose. Its Access can allow changes later.'
+              : 'Its changes need approval, as you chose. You can change this later.'
       }
       onOpenChange={(value) => {
         if (!value) onCancel();
@@ -130,32 +140,53 @@ export default function AccessSheet({
         {choosing && (
           <fieldset className="access-presets">
             <legend className="visually-hidden">Access</legend>
-            {PRESETS.map(([id, label, description]) => (
-              <label
-                key={id}
-                className="access-preset"
-                data-selected={preset === id}
-              >
-                <input
-                  type="radio"
-                  name="access-preset"
-                  value={id}
-                  checked={preset === id}
-                  disabled={readsOnly && id !== 'read_only'}
-                  onChange={() => {
-                    // Picking a preset sets every tool from it; Customise can then adjust single tools.
-                    setPreset(id);
-                    setOverrides({});
-                  }}
-                  data-initial-focus={preset === id ? true : undefined}
-                />
-                <span>
-                  <strong>{label}</strong>
-                  <small>{description}</small>
-                </span>
-              </label>
-            ))}
+            {(access?.preset === 'custom' ? [CUSTOM, ...PRESETS] : PRESETS).map(
+              ([id, label, description]) => (
+                <label
+                  key={id}
+                  className="access-preset"
+                  data-selected={preset === id}
+                >
+                  <input
+                    type="radio"
+                    name="access-preset"
+                    value={id}
+                    checked={preset === id}
+                    disabled={readsOnly && id !== 'read_only'}
+                    onChange={() => {
+                      // Picking a preset sets every tool from it; Customise can then adjust single tools.
+                      setPreset(id);
+                      setOverrides(
+                        id === 'custom' && access ? asSet(access) : {},
+                      );
+                    }}
+                    data-initial-focus={preset === id ? true : undefined}
+                  />
+                  <span>
+                    <strong>{label}</strong>
+                    <small>{description}</small>
+                  </span>
+                </label>
+              ),
+            )}
           </fieldset>
+        )}
+        {changes && !readsOnly && access?.preset !== 'read_only' && (
+          <p className="settings-help">{APP_APPROVALS}</p>
+        )}
+        {choosing && tools.some((tool) => tool.effect === 'spends') && (
+          <p className="settings-help">
+            Tools that use your credits are off in Read only. Otherwise they ask
+            the first time in each chat.
+          </p>
+        )}
+        {!choosing && credits.length > 0 && (
+          <p className="settings-help">
+            You allowed it to use your credits. It asks{' '}
+            {credits.every((tool) => tool.effect === 'spends')
+              ? 'the first time in each chat.'
+              : 'the first time in each chat, and every time if that also changes something or Row-Bot can’t tell.'}
+          </p>
         )}
         {access?.note && <p className="settings-help">{access.note}</p>}
         {tools.length ? (
@@ -170,35 +201,52 @@ export default function AccessSheet({
                 <li key={tool.name} className="access-tool-choice">
                   <span>
                     <strong>{readable(tool)}</strong>
-                    <small>{groupOf(tool)}</small>
+                    <small>
+                      {groupOf(tool)}
+                      {tool.uses_credits && tool.effect !== 'spends'
+                        ? ', uses credits'
+                        : ''}
+                    </small>
                   </span>
                   <Select
                     aria-label={`What ${readable(tool)} may do`}
                     value={overrides[tool.name] ?? ''}
                     onChange={(event) => {
                       const value = event.target.value as
-                        'use' | 'ask' | 'off' | '';
+                        PlanTool['state'] | '';
                       const next = { ...overrides };
                       if (value) next[tool.name] = value;
                       else delete next[tool.name];
                       setOverrides(next);
                     }}
                   >
-                    <option value="">As chosen above</option>
+                    {preset !== 'custom' && (
+                      <option value="">As chosen above</option>
+                    )}
                     {!tool.always_asks && (
                       <option
                         value="use"
-                        disabled={readsOnly && tool.effect !== 'read_only'}
+                        disabled={readsOnly && tool.beyond_sign_in}
                       >
                         Use without asking
                       </option>
                     )}
                     <option
                       value="ask"
-                      disabled={readsOnly && tool.effect !== 'read_only'}
+                      disabled={readsOnly && tool.beyond_sign_in}
                     >
-                      Ask first
+                      {tool.effect === 'spends'
+                        ? 'Ask the first time in each chat'
+                        : 'Needs approval'}
                     </option>
+                    {tool.uses_credits && tool.effect === 'mutation' && (
+                      <option
+                        value="first"
+                        disabled={readsOnly && tool.beyond_sign_in}
+                      >
+                        Ask the first time in each chat
+                      </option>
+                    )}
                     <option value="off">Off</option>
                   </Select>
                 </li>
@@ -213,7 +261,17 @@ export default function AccessSheet({
             disabled={busy || !access}
             onClick={() =>
               access &&
-              onAllow({ preset, overrides, tools_digest: access.tools_digest })
+              onAllow({
+                // Every tool says its own state; only one its sign-in doesn't cover signs in again.
+                preset:
+                  preset !== 'custom'
+                    ? preset
+                    : access.limited
+                      ? 'read_only'
+                      : 'ask',
+                overrides,
+                tools_digest: access.tools_digest,
+              })
             }
           >
             {change ? 'Save' : 'Allow'}

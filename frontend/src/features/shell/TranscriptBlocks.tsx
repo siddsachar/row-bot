@@ -11,6 +11,7 @@ import type { TranscriptRow } from '../../api/types';
 import { loadLocalRuntimeScript } from '../../ui/local-runtime';
 import { IconButton } from '../../ui/primitives';
 import { useResolvedTheme } from '../../ui/theme';
+import { canKeep, KeepInKnowledgeButton } from '../knowledge/KeepInKnowledge';
 import SafeMarkdown from './chat-parity-markdown';
 import { CodeBlock } from './CodeBlock';
 import {
@@ -236,16 +237,24 @@ function Attachment({
 }: {
   block: Extract<Block, { type: 'attachment' }>;
 }) {
+  const card = showsAsFileCard(block.mime_type);
+  const keep = canKeep(block.name) ? (
+    <KeepInKnowledgeButton reference={block.attachment_ref} name={block.name} />
+  ) : null;
   return (
-    <figure className="rich-block rich-attachment">
+    <figure
+      className="rich-block rich-attachment"
+      data-keep={card && keep ? '' : undefined}
+    >
       {/* A file card already names the file and its size. */}
-      {!showsAsFileCard(block.mime_type) && (
+      {!card && (
         <figcaption className="rich-attachment-caption">
           <strong>{block.name}</strong>
           <span>
             {formatBytes(block.size_bytes)} ·{' '}
             {fileKind(block.mime_type, block.name)}
           </span>
+          {keep}
         </figcaption>
       )}
       {showsAsThumbnail(block.mime_type) ? (
@@ -268,6 +277,7 @@ function Attachment({
           height={block.height ?? undefined}
         />
       )}
+      {card && keep}
     </figure>
   );
 }

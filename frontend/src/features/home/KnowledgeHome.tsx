@@ -38,8 +38,8 @@ export type KnowledgeGraphNode = {
   tier: KnowledgeTier;
   /** The app an imported memory came from ("ChatGPT"). */
   source_label?: string;
-  /** The project whose chats taught it; empty for general memory. */
-  project_id?: string;
+  /** The projects whose chats or documents taught it; none is general, null while they can't be read. */
+  project_ids?: string[] | null;
 };
 
 export type KnowledgeGraphEdge = {
@@ -66,10 +66,28 @@ export type KnowledgeGraphSnapshot = {
   sources: string[];
   /** Every saved memory's status, not only the shown ones. */
   status_counts: Partial<Record<KnowledgeStatus, number>>;
+  /**
+   * The scope it was read for: '' everything, 'general' or a project's id. The
+   * memories, links and totals above are its own; the rest is every memory's.
+   */
+  project: string;
+  /** Every saved memory. */
+  saved_entities: number;
+  /** How many memories each project has. */
+  project_counts: Readonly<Record<string, number>>;
+  /** Memories in no scope: which projects they belong to can't be read now. */
+  left_out: number;
 };
 
-/** A whole-library read of saved memories (search, the review queue). */
-export type KnowledgeMemoryQuery = { query?: string; status?: KnowledgeStatus };
+/** A read of every saved memory, or a scope's (search, the review queue). */
+export type KnowledgeMemoryQuery = {
+  query?: string;
+  status?: KnowledgeStatus;
+  /** '' everything, 'general' or a project's id. */
+  project?: string;
+  entityType?: string;
+  source?: string;
+};
 
 /** Knowledge's views; Memories shows as a graph or a list. */
 export type KnowledgeView =
@@ -99,10 +117,14 @@ export type KnowledgeHomeProps = MemoryPanelServices & {
   snapshot: KnowledgeGraphSnapshot | null;
   /** Open filtered to one project's memories (a project page's link). */
   initialProject?: string;
+  /** The scope chosen: the snapshot is read for it when not all is loaded. */
+  onScopeChange?: (project: string) => void;
   /** Open on this view (a link); otherwise the last one chosen, or Graph. */
   initialView?: KnowledgeView;
   /** Open Documents on this document (a link: ?tab=knowledge&doc=<id>). */
   initialDocument?: string;
+  /** Open a document's own page (C2), or close it: the address says which. */
+  onDocument?: (id: string | null) => void;
   loading: boolean;
   error: string;
   reload: () => void;
@@ -111,7 +133,7 @@ export type KnowledgeHomeProps = MemoryPanelServices & {
   onAdd?: () => void;
   /** Import memories: what other assistants know, reviewed before it is saved. */
   onImport?: () => void;
-  /** Documents: the files Row-Bot searches and learns from (Settings › Documents). */
+  /** Documents: the files Row-Bot searches and learns from. */
   onDocuments?: () => void;
   /** Review's clean-up suggestions: keep, merge, rewrite or remove, approved in a list. */
   cleanUp?: ReactNode;
@@ -119,8 +141,8 @@ export type KnowledgeHomeProps = MemoryPanelServices & {
   cleanUpWaiting?: boolean;
   /** The search status pill (the search model's state, one line and its action). */
   searchStatus?: ReactNode;
-  /** ⋯ › Export memories. */
-  onExportMemories?: () => void;
+  /** ⋯ › Export memories: those of the scope chosen ('' is every memory). */
+  onExportMemories?: (scope: string) => void;
   /** ⋯ › Memory & documents settings. */
   onMemorySettings?: () => void;
   /** ⋯ › Search model settings. */

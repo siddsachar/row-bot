@@ -809,7 +809,8 @@ _UNREAD_DELETE_LINE = "\nRow-Bot can't tell which folder this deletes."
 def _unread_delete_refusal(unread: bool) -> str:
     """A recursive delete whose target can't be read is refused on Hands-off, where nobody is asked; on Ask and
     Auto it asks, and the card says the target couldn't be read (5.6 Shell-b)."""
-    if unread and normalize_approval_mode(approval_gate.current_approval_mode()) == "full":
+    if (unread and normalize_approval_mode(approval_gate.current_approval_mode()) == "full"
+            and not approval_gate.card_was_shown()):  # Asked on Ask or Auto: the person's answer decides.
         return UNREAD_DELETE_REFUSAL
     return ""
 
@@ -1429,15 +1430,6 @@ class ShellTool(BaseTool):
             if outcome != "allow":
                 return with_approval(approval or APPROVAL_DENIED, "Command cancelled by user."), approval
         if classification == "needs_approval":
-            # Determine execution context for background-audit compatibility.
-            # approval_check() below resolves it by the approval level.
-            try:
-                from row_bot.agent import is_background_workflow
-
-                _is_bg = is_background_workflow()
-            except Exception:
-                _is_bg = False
-            logger.debug("Shell command approval required; background=%s", _is_bg)
             blocked, approval = approval_check(
                 payload,
                 risks=risks,

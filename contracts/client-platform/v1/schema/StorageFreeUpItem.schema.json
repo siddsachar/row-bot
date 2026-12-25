@@ -19,17 +19,6 @@
       "default": null,
       "title": "Kind"
     },
-    "note": {
-      "default": "",
-      "maxLength": 300,
-      "title": "Note",
-      "type": "string"
-    },
-    "optional": {
-      "default": false,
-      "title": "Optional",
-      "type": "boolean"
-    },
     "size_bytes": {
       "minimum": 0,
       "title": "Size Bytes",

@@ -199,7 +199,7 @@ def _xai_media_raw_request(
             raise XAIMediaError("Strict media URL is outside its provider.", kind="unsafe_endpoint")
         follow_redirects = False
     owns_client = http_client is None
-    client = http_client or (httpx.Client(timeout=_httpx_timeout(timeout), trust_env=False) if captured is not None else _new_http_client(timeout))
+    client = http_client or _new_http_client(timeout, **({"trust_env": False} if captured is not None else {}))
     try:
         try:
             if captured is not None:
@@ -318,10 +318,10 @@ def _send_request(
     return fn(url, **kwargs)
 
 
-def _new_http_client(timeout: float) -> Any:
-    import httpx
+def _new_http_client(timeout: float, **kwargs: Any) -> Any:
+    from row_bot.providers.transports.cancellable_http import cancellable_http_client
 
-    return httpx.Client(timeout=_httpx_timeout(timeout))
+    return cancellable_http_client(timeout=_httpx_timeout(timeout), **kwargs)
 
 
 def _httpx_timeout(read_timeout: float) -> Any:

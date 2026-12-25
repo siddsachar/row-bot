@@ -80,7 +80,8 @@ it('offers Remove on a document that never reached search as taking it off the l
       onRemove={remove}
     />,
   );
-  fireEvent.click(await screen.findByText('broken.pdf'));
+  const broken = (await screen.findByText('broken.pdf')).closest('li')!;
+  fireEvent.click(within(broken).getByText("Couldn't read"));
   expect(screen.getByText(/never reached search/)).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Remove broken.pdf' }));
   expect(remove).toHaveBeenLastCalledWith('document-0', 'broken.pdf', {
@@ -108,9 +109,9 @@ it('lists a removed document as Removed, with its note and nothing left to remov
     (await screen.findByText('gone.md')).closest('li') as HTMLElement,
   );
   expect(gone.getByText('Removed')).toBeVisible();
-  expect(gone.queryByText('Completed')).toBeNull();
+  expect(gone.queryByText('Read in full')).toBeNull();
   expect(gone.queryByRole('button', { name: /Remove/ })).toBeNull();
-  fireEvent.click(gone.getByText('gone.md'));
+  fireEvent.click(gone.getByText('Removed'));
   expect(
     gone.getByText('Removed from search. Its history is kept.'),
   ).toBeVisible();
@@ -154,7 +155,7 @@ it('updates statuses by itself while documents are being added, then stops readi
   await act(() => vi.advanceTimersByTimeAsync(DOCUMENTS_POLL_MS));
   expect(row().getByText('Reading')).toBeVisible();
   await act(() => vi.advanceTimersByTimeAsync(DOCUMENTS_POLL_MS));
-  expect(row().getByText('Completed')).toBeVisible();
+  expect(row().getByText('Read in full')).toBeVisible();
   await act(() => vi.advanceTimersByTimeAsync(DOCUMENTS_POLL_MS * 3));
   expect(load).toHaveBeenCalledTimes(3);
 });
@@ -173,15 +174,15 @@ it('reads itself again when the documents change elsewhere, keeping the rows mea
   const view = render(<DocumentsCatalog load={load} changes={0} />);
   const row = async () =>
     within((await screen.findByText('gone.md')).closest('li') as HTMLElement);
-  expect((await row()).getByText('Completed')).toBeVisible();
+  expect((await row()).getByText('Read in full')).toBeVisible();
   view.rerender(<DocumentsCatalog load={load} changes={1} />);
   expect(load).toHaveBeenCalledTimes(2);
-  expect((await row()).getByText('Completed')).toBeVisible();
+  expect((await row()).getByText('Read in full')).toBeVisible();
   await act(async () =>
     finish(page({ name: 'gone.md', record_state: 'removed' })),
   );
   expect((await row()).getByText('Removed')).toBeVisible();
-  expect((await row()).queryByText('Completed')).toBeNull();
+  expect((await row()).queryByText('Read in full')).toBeNull();
 });
 
 it('filters the removed documents like any other state', async () => {
@@ -234,6 +235,8 @@ it('names the projects using a document, each a link to its page, and nothing fo
     'href',
     '/projects/p-writing',
   );
+  // In view while the row is closed, and never a link inside the row's own control.
+  expect(line.closest('details')).toBeNull();
   const alone = within(screen.getByText('alone.md').closest('li')!);
   expect(alone.queryByText(/In projects?:/)).toBeNull();
   expect(alone.queryByRole('link')).toBeNull();
@@ -259,4 +262,150 @@ it('says a reviewed upload waiting to be read is not read yet, not queued', asyn
   expect(waiting.queryByText('Queued')).toBeNull();
   const queued = within(screen.getByText('notes.md').closest('li')!);
   expect(queued.getByText('Queued')).toBeVisible();
+});
+
+it('says where each document is: queued, reading so far, searchable, read in full', async () => {
+  render(
+    <DocumentsCatalog
+      load={async () =>
+        page(
+          { name: 'next.pdf', status: 'queued', record_state: 'job_only' },
+          {
+            name: 'book.epub',
+            status: 'indexing',
+            record_state: 'job_only',
+            index_current: 12,
+            index_total: 41,
+          },
+          {
+            name: 'manual.pdf',
+            status: 'extracting',
+            extraction_current: 3,
+            extraction_total: 9,
+          },
+          { name: 'notes.md', status: 'searchable' },
+          { name: 'report.pdf', status: 'completed' },
+        )
+      }
+    />,
+  );
+  const row = async (name: string) =>
+    within((await screen.findByText(name)).closest('li') as HTMLElement);
+  expect((await row('next.pdf')).getByText('Queued')).toBeVisible();
+  expect((await row('book.epub')).getByText('Reading 12 of 41')).toBeVisible();
+  expect(
+    (await row('manual.pdf')).getByText('Finding knowledge 3 of 9'),
+  ).toBeVisible();
+  expect((await row('notes.md')).getByText('Searchable')).toBeVisible();
+  expect((await row('report.pdf')).getByText('Read in full')).toBeVisible();
+});
+
+it('says a document from before 4.6.0 is one, as nothing else was kept of it', async () => {
+  const id = `legacy:${'a'.repeat(64)}`;
+  const saved = { status: 'unknown', record_state: 'record_only' } as const;
+  render(
+    <DocumentsCatalog
+      load={async () =>
+        page({ id, name: 'lease.pdf', ...saved }, { name: 'odd.pdf', ...saved })
+      }
+    />,
+  );
+  const old = (await screen.findByText('lease.pdf')).closest('li');
+  expect(old).toHaveTextContent('Added before 4.6.0');
+  expect(screen.getByText('odd.pdf').closest('li')).toHaveTextContent(
+    'Unknown',
+  );
+});
+
+it("a document's name is the link to its page, and one that never reached search has none", async () => {
+  render(
+    <MemoryRouter>
+      <DocumentsCatalog
+        pageOf={(item) => `?tab=knowledge&doc=${item.id}`}
+        load={async () =>
+          page(
+            { id: 'one', name: 'report.pdf' },
+            { name: 'broken.pdf', status: 'failed', record_state: 'job_only' },
+          )
+        }
+      />
+    </MemoryRouter>,
+  );
+  expect(
+    await screen.findByRole('link', { name: 'report.pdf' }),
+  ).toHaveAttribute('href', '/?tab=knowledge&doc=one');
+  expect(screen.getByText('broken.pdf').closest('a')).toBeNull();
+});
+
+it('a document whose finished upload was cleared still says it was read', async () => {
+  render(
+    <DocumentsCatalog
+      load={async () =>
+        page({
+          status: 'unknown',
+          record_state: 'record_only',
+          updated_at: '2026-12-20T09:00:00+00:00',
+        })
+      }
+    />,
+  );
+  expect(await screen.findByText('report.pdf')).toBeVisible();
+  expect(
+    within(screen.getByRole('listitem')).getByText('Read in full'),
+  ).toBeVisible();
+});
+
+it("offers Retry on a document that couldn't be read, and says one waits for the search model with the way to get it", async () => {
+  const onRetry = vi.fn();
+  render(
+    <MemoryRouter>
+      <DocumentsCatalog
+        onRetry={onRetry}
+        searchModel={<a href="/models">Get the search model</a>}
+        load={async () =>
+          page(
+            {
+              id: 'broken',
+              name: 'broken.pdf',
+              status: 'failed',
+              record_state: 'job_only',
+              error_code: 'parse_failed',
+            },
+            {
+              id: 'waiting',
+              name: 'waiting.pdf',
+              status: 'failed',
+              record_state: 'job_only',
+              error_code: 'local_model_missing',
+            },
+            { id: 'fine', name: 'fine.pdf', status: 'completed' },
+          )
+        }
+      />
+    </MemoryRouter>,
+  );
+  const broken = within(
+    (await screen.findByText('broken.pdf')).closest('li') as HTMLElement,
+  );
+  expect(broken.getByText("Couldn't read")).toBeVisible();
+  fireEvent.click(broken.getByRole('button', { name: 'Retry broken.pdf' }));
+  expect(onRetry).toHaveBeenCalledWith(
+    expect.objectContaining({ id: 'broken', name: 'broken.pdf' }),
+  );
+  const waiting = within(
+    screen.getByText('waiting.pdf').closest('li') as HTMLElement,
+  );
+  expect(waiting.getByText('Waiting for the search model')).toBeVisible();
+  expect(waiting.queryByText(/isn't on this computer/)).toBeNull();
+  expect(
+    waiting.getByRole('link', { name: 'Get the search model' }),
+  ).toBeVisible();
+  expect(
+    waiting.getByRole('button', { name: 'Retry waiting.pdf' }),
+  ).toBeVisible();
+  const fine = within(
+    screen.getByText('fine.pdf').closest('li') as HTMLElement,
+  );
+  expect(fine.queryByRole('button', { name: /Retry/ })).toBeNull();
+  expect(fine.queryByRole('link')).toBeNull();
 });

@@ -3,6 +3,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SearchHealthView } from '../../api/types';
 import { RuntimeContext } from '../../runtime';
+import { windowWidth } from '../home/knowledge-test-data';
 import SearchHealth from './SearchHealth';
 
 const ready: SearchHealthView = {
@@ -90,6 +91,16 @@ describe('Knowledge’s search pill', () => {
     await show(read);
     await act(async () => void window.dispatchEvent(new Event('focus')));
     expect(screen.getByRole('status')).toHaveTextContent(ready.line);
+  });
+
+  it('on a phone, shows only when there is something to do', async () => {
+    windowWidth(375);
+    const quiet = await show(async () => ready);
+    expect(quiet.container).toBeEmptyDOMElement();
+    quiet.unmount();
+    await show(async () => needsModel);
+    expect(screen.getByRole('status')).toHaveTextContent(needsModel.line);
+    expect(screen.getByRole('link', { name: 'Download' })).toBeVisible();
   });
 
   it('shows nothing when it can’t be read', async () => {

@@ -116,10 +116,9 @@ class Knowledge:
 
 @pytest.fixture
 def knowledge(tmp_path, monkeypatch) -> Knowledge:
-    data_dir = tmp_path / "data"
-    data_dir.mkdir()
-    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(data_dir))
-    found = Knowledge(data_dir, monkeypatch)
+    # One data folder, as a real profile: ``service`` keeps its threads.db here too.
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
+    found = Knowledge(tmp_path, monkeypatch)
     found.read("doc-garden", "Garden notes.txt", ["Water the tomato beds at dawn.", "The tomato cage needs ties."])
     found.read("doc-acme", "Acme contract.pdf", ["The contract renews in March.", "Each invoice is due in 30 days."])
     return found
@@ -239,15 +238,24 @@ def test_a_project_search_never_widens_while_its_documents_are_read_or_unreadabl
     assert _add(client, headers, seeds, ["upload_seeds"]).status_code == 200
 
     reading = _search(_chat_in(seeds), "contract")
-    assert reading.startswith("Nothing was searched: this project's documents are still being read.")
+    assert reading.startswith("Nothing was searched, so what this project's documents say isn't known.")
+    assert '"Seed list.txt": still being read.' in reading
 
     knowledge.waiting("upload_paused", "Uploaded brief.txt")
     assert _add(client, headers, seeds, ["upload_paused"]).status_code == 200
     assert [(item["id"], item["state"]) for item in _documents(client, headers, seeds)] == [
         ("upload_seeds", "reading"), ("upload_paused", "waiting")]
     waiting = _search(_chat_in(seeds), "contract")
-    assert waiting.startswith("Nothing was searched: this project's documents are waiting to be read.")
-    assert "Settings › Documents" in waiting
+    assert waiting.startswith("Nothing was searched")
+    assert '"Uploaded brief.txt": already in Knowledge but not read yet; the person presses Start reading' in waiting
+    assert "not as files in the workspace" in waiting
+
+    # One was read: it is searched, and the result names the others, so what they say isn't taken for missing.
+    assert _add(client, headers, seeds, ["doc-garden"]).status_code == 200
+    for query in ("tomato", "contract"):
+        found = _search(_chat_in(seeds), query)
+        assert "this project's 1 document" in found and "renews in March" not in found
+        assert found.index("Not searched:") < found.index('"Uploaded brief.txt"') < found.index('"Seed list.txt"')
 
     acme = _project(client, headers, "Acme")
     assert _add(client, headers, acme, ["doc-acme"]).status_code == 200
@@ -255,7 +263,7 @@ def test_a_project_search_never_widens_while_its_documents_are_read_or_unreadabl
 
     document_index.remove_document_shard("doc-acme", index_root=knowledge.index_root)  # its index is gone
     unreadable = _search(_chat_in(acme), "tomato")
-    assert "couldn't read the index of this project's documents" in unreadable
+    assert "couldn't read the index of the documents this chat searches" in unreadable
     assert "tomato" not in unreadable.split("documents.", 1)[-1].lower()  # no other document's text
 
 
@@ -401,6 +409,82 @@ def test_knowledges_documents_list_names_the_open_projects_using_each_one(servic
     assert using == {"doc-garden": ["Garden", "Writing"], "doc-acme": []}
 
 
+def _listed(client, headers, **params) -> dict:
+    page = client.get("/api/v1/knowledge/documents", headers=headers, params=params)
+    assert page.status_code == 200, page.text
+    return page.json()
+
+
+def test_a_projects_documents_are_found_in_a_library_longer_than_one_page(service, knowledge) -> None:
+    client = _client(service)
+    _, headers = bootstrap(client)
+    project = _project(client, headers, "Launch")
+    other = _project(client, headers, "Other")
+    # The project's own are the oldest, so the whole library's first page has none of them.
+    for name in ("Launch plan.pdf", "Launch notes.md", "Launch scan.pdf"):
+        knowledge._job(name.lower().split(".")[0].replace(" ", "-"), name, "failed" if "scan" in name else "queued")
+    for number in range(60):
+        knowledge._job(f"filler-{number}", f"Launch filler {number}.txt", "failed" if number % 2 else "queued")
+    with closing(sqlite3.connect(knowledge.db)) as conn, conn:
+        conn.execute("UPDATE document_jobs SET updated_at = CASE WHEN id LIKE 'filler-%' THEN '2026-12-20' ELSE "
+                     "'2026-12-01' END")
+    mine = ["launch-plan", "launch-notes", "launch-scan"]
+    assert _add(client, headers, project, mine).status_code == 200
+    assert _add(client, headers, other, ["filler-1"]).status_code == 200
+    assert not set(mine) & {item["id"] for item in _listed(client, headers)["items"]}
+
+    page = _listed(client, headers, project=project)
+    assert ({item["id"] for item in page["items"]}, page["total"], page["next_cursor"]) == (set(mine), 3, None)
+    # Review's failed ones, and the header search.
+    failed = _listed(client, headers, project=project, status="failed")
+    assert ([item["name"] for item in failed["items"]], failed["total"]) == (["Launch scan.pdf"], 1)
+    assert [item["name"] for item in _listed(client, headers, project=project, query="launch n")["items"]] == [
+        "Launch notes.md"]
+
+    # Pages and their total count the project's alone, and a cursor belongs to its project.
+    first = _listed(client, headers, project=project, limit=2)
+    rest = _listed(client, headers, project=project, limit=2, cursor=first["next_cursor"])
+    assert (first["total"], rest["total"], rest["next_cursor"]) == (3, 3, None)
+    assert {item["id"] for item in first["items"] + rest["items"]} == set(mine)
+    assert client.get("/api/v1/knowledge/documents", headers=headers,
+                      params={"project": other, "limit": 2, "cursor": first["next_cursor"]}).status_code == 410
+
+    # General: in no project. The two the fixture read, and every filler but one.
+    assert _listed(client, headers, project="general")["total"] == 2 + 59
+    assert _listed(client, headers, project="no-such-project")["total"] == 0
+
+
+def test_a_document_and_the_memories_it_taught_are_in_the_same_projects(service, knowledge, monkeypatch) -> None:
+    from row_bot import chat_projects
+    from row_bot.project_memory import Scopes
+
+    client = _client(service)
+    _, headers = bootstrap(client)
+    garden, shed = _project(client, headers, "Garden"), _project(client, headers, "Shed")
+    for project in (garden, shed):
+        assert _add(client, headers, project, ["doc-garden"]).status_code == 200
+    # In both of its projects, still so in one the person archived, and never general.
+    revision = next(item["revision"] for item in client.get("/api/v1/projects", headers=headers).json()["items"]
+                    if item["id"] == shed)
+    assert client.post(f"/api/v1/projects/{shed}", headers=headers,
+                       json={"archived": True, "expected_revision": revision}).status_code == 200
+    names = {scope: [item["id"] for item in _listed(client, headers, project=scope)["items"]]
+             for scope in (garden, shed, "general")}
+    assert names == {garden: ["doc-garden"], shed: ["doc-garden"], "general": ["doc-acme"]}
+    assert Scopes().of({"subject": "Tomatoes", "source": "document:doc-garden"}) == {garden, shed}
+
+    # Projects that can't be read: no scope takes the document for its own or for general; Everything still lists it.
+    def unreadable():
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(chat_projects, "document_projects", unreadable)
+    assert Scopes().of({"subject": "Tomatoes", "source": "document:doc-garden"}) is None
+    for scope in (garden, "general"):
+        refused = client.get("/api/v1/knowledge/documents", headers=headers, params={"project": scope})
+        assert refused.status_code == 503 and refused.json()["code"] == "dependency_unavailable", refused.text
+    assert _listed(client, headers)["total"] == 2
+
+
 def test_a_reviewed_upload_waiting_to_be_read_says_so_in_knowledge_and_the_project(service, knowledge) -> None:
     client = _client(service)
     _, headers = bootstrap(client)
@@ -416,3 +500,27 @@ def test_a_reviewed_upload_waiting_to_be_read_says_so_in_knowledge_and_the_proje
     assert (listed["upload_review"]["waiting"], states["upload_review"]) == (True, "waiting")
     assert (listed["upload_paused"]["waiting"], states["upload_paused"]) == (False, "reading")
     assert listed["doc-garden"]["waiting"] is False
+
+
+def test_a_documents_page_reads_over_the_api_with_its_projects_and_a_missing_one_reads_as_none(
+    service, knowledge
+) -> None:
+    """C2: GET /knowledge/documents/{id} is the document's page; it changes nothing and pages its parts."""
+    client = _client(service)
+    _, headers = bootstrap(client)
+    garden = _project(client, headers, "Garden")
+    assert _add(client, headers, garden, ["doc-garden"]).status_code == 200
+
+    read = client.get("/api/v1/knowledge/documents/doc-garden", headers=headers)
+    assert read.status_code == 200, read.text
+    page = read.json()
+    assert page["document"]["name"] == "Garden notes.txt"
+    assert [project["name"] for project in page["document"]["projects"]] == ["Garden"]
+    assert {"sections", "facts", "summary", "read_with"} <= set(page)
+
+    missing = client.get("/api/v1/knowledge/documents/not-here", headers=headers)
+    assert missing.status_code == 200 and missing.json()["document"] is None
+    refused = client.get("/api/v1/knowledge/documents/doc-garden", headers=headers,
+                         params={"sections_cursor": "not-a-cursor!"})
+    assert refused.status_code == 410
+    assert client.get("/api/v1/knowledge/documents/doc-garden").status_code in {401, 403}

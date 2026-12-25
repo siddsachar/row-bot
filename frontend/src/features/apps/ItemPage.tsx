@@ -32,6 +32,7 @@ import {
 } from '../../ui/primitives';
 import { ModalTask } from '../../ui/overlays';
 import { SettingsGroup, StatusLine } from '../settings/anatomy';
+import { APP_APPROVALS } from '../shell/approval-levels';
 import { useWorkspaceActions } from '../shell/workspace-actions';
 import AccessSheet, { ToolGroups } from './AccessSheet';
 import { TryInSandbox, useSandboxesOpenHere } from '../settings/TryInSandbox';
@@ -52,6 +53,7 @@ import {
   ItemCard,
   placedName,
   Publisher,
+  starting,
   statusOf,
   useAppCatalog,
   useYourApps,
@@ -128,7 +130,9 @@ function settingValue(input: PlanInput) {
     return input.saved ? 'Saved in your system keychain' : 'Not added yet';
   if (input.format === 'boolean')
     return { true: 'Yes', false: 'No' }[input.default] ?? 'Not set';
-  return input.default || 'Not set';
+  // A choice reads as its list calls it ("EU"), not as the address part it stands for.
+  const named = input.choice_labels?.[input.choices.indexOf(input.default)];
+  return named || input.default || 'Not set';
 }
 
 /** The chat command for a skill, as the composer names it. */
@@ -330,7 +334,7 @@ function ViewsSwitch({
         label="Show views in chat"
         hint={
           views.everywhere
-            ? 'Its results can open as an interactive view. A view runs apart from Row-Bot and asks before it changes anything.'
+            ? 'Its results can open as an interactive view. A view runs apart from Row-Bot, and what it changes needs approval as in the chat.'
             : 'App views are off for every app in Apps › Advanced.'
         }
         layout="row"
@@ -419,6 +423,7 @@ function Detail({
   const [settling, setSettling] = useState(false);
   // Retry checked the last change again and it hasn't finished yet: say so, rather than look unchanged.
   const [still, setStill] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const load = useCallback(
     (signal?: AbortSignal) =>
       controller.integrationDetail({ item_id: itemId, revision }, signal).then(
@@ -448,6 +453,31 @@ function Detail({
       setError(clientError(cause).message);
     } finally {
       setSettling(false);
+    }
+  };
+  // Row-Bot is starting it (when it opens, say) and checks its files first: how far it is, kept up to date.
+  const checking = detail?.entry.blockers.find(
+    (b) => b.code === 'checking_files',
+  )?.message;
+  const waiting = Boolean(detail && starting(detail.entry));
+  useEffect(() => {
+    if (!waiting) return;
+    const abort = new AbortController();
+    const timer = setInterval(() => void load(abort.signal), 1000);
+    return () => {
+      clearInterval(timer);
+      abort.abort();
+    };
+  }, [waiting, load]);
+  const stopChecking = async () => {
+    setStopping(true);
+    try {
+      setDetail(await controller.stopIntegration({ item_id: itemId }));
+      setError('');
+    } catch (cause) {
+      setError(clientError(cause).message);
+    } finally {
+      setStopping(false);
     }
   };
   useEffect(() => {
@@ -555,7 +585,7 @@ function Detail({
         ? `Chat with Row-Bot from ${entry.app.name}`
         : `Row-Bot works in ${entry.app.name} for you`;
   const others = (about.ways ?? []).filter((way) => way.id !== entry.id);
-  // The app its note points to ("For one mailbox, use Outlook").
+  // The app its note points to ("For your mail and calendar, use Outlook").
   const seeAlso = app?.see_also ? catalog.get(app.see_also) : undefined;
   // An account says whether you're signed in, and as whom: "Ready" would say neither.
   const account = entry.id.startsWith('builtin:account:');
@@ -610,10 +640,15 @@ function Detail({
     else if (action.kind === 'delete_data') void control.review('remove');
     else void control.review('', action.label);
   };
-  const plannable =
-    !detail.plan || detail.plan.supported || detail.plan.plan_id;
+  const refused =
+    detail.plan && !detail.plan.supported && !detail.plan.plan_id
+      ? detail.plan.unsupported_reason
+      : undefined;
   const primary =
-    action.kind !== 'none' && plannable && !recovering && !control.plan ? (
+    action.kind !== 'none' &&
+    refused === undefined &&
+    !recovering &&
+    !control.plan ? (
       <Button
         variant="primary"
         aria-disabled={control.busy}
@@ -731,7 +766,15 @@ function Detail({
           }
         />
       )}
-      {recovering && !control.plan && !unconfirmed && (
+      {checking && !control.plan && (
+        <div className="app-banner" role="status" aria-live="off">
+          <span>{checking}</span>
+          <Button disabled={stopping} onClick={() => void stopChecking()}>
+            {stopping ? 'Stopping…' : 'Stop'}
+          </Button>
+        </div>
+      )}
+      {recovering && !checking && !control.plan && !unconfirmed && (
         <div className="app-banner" role="status">
           <span>
             {still
@@ -762,9 +805,9 @@ function Detail({
         </p>
       )}
       {error && <p role="alert">{error}</p>}
-      {detail.plan && !detail.plan.supported && !detail.plan.plan_id && (
+      {refused !== undefined && (
         <p className="settings-help" role="status">
-          {detail.plan.unsupported_reason}
+          {refused}
         </p>
       )}
       {control.error && <p role="alert">{control.error}</p>}
@@ -821,20 +864,32 @@ function Detail({
               {appState[1]}
             </StatusLine>
           )}
-          <StatusLine>
-            {entry.kind === 'skill'
-              ? `Instructions stay ${place.on}.`
-              : builtIn
-                ? builtInLine(entry.id, entry.app?.name || name)
-                : about.destination
-                  ? `What you ask goes to ${hostOf(about.destination)}.`
-                  : about.runs_locally
-                    ? `Runs ${place.on}.`
-                    : 'Hosted by its publisher.'}
-          </StatusLine>
+          {/* Nothing goes anywhere for one Row-Bot can't set up. */}
+          {(refused === undefined || entry.installed) && (
+            <StatusLine>
+              {entry.kind === 'skill'
+                ? `Instructions stay ${place.on}.`
+                : builtIn
+                  ? builtInLine(entry.id, entry.app?.name || name)
+                  : about.destination
+                    ? `What you ask goes to ${hostOf(about.destination)}.`
+                    : about.runs_locally
+                      ? `Runs ${place.on}.`
+                      : 'Hosted by its publisher.'}
+            </StatusLine>
+          )}
         </div>
       </SettingsGroup>
-      {about.access && (
+      {about.access && !about.access.tools.length && (
+        <SettingsGroup title="Access">
+          <div className="app-section">
+            <p className="settings-help">
+              What it can do shows here once Row-Bot has connected to it.
+            </p>
+          </div>
+        </SettingsGroup>
+      )}
+      {about.access && about.access.tools.length > 0 && (
         <SettingsGroup title="Access">
           <div className="app-section">
             <StatusLine
@@ -860,6 +915,9 @@ function Detail({
             </StatusLine>
             {about.access.note && (
               <p className="settings-help">{about.access.note}</p>
+            )}
+            {about.access.preset !== 'read_only' && (
+              <p className="settings-help">{APP_APPROVALS}</p>
             )}
             <ToolGroups tools={about.access.tools} />
             {about.permissions && (
@@ -963,7 +1021,14 @@ function Detail({
                 {!about.signed_in
                   ? 'Not added yet'
                   : about.access?.limited
-                    ? 'Saved in your system keychain. Read access only.'
+                    ? `Saved in your system keychain. ${
+                        about.access.tools.some(
+                          (tool) =>
+                            tool.effect !== 'read_only' && tool.state !== 'off',
+                        )
+                          ? 'Read access and your credits only.'
+                          : 'Read access only.'
+                      }`
                     : 'Saved in your system keychain'}
               </Fact>
             )}

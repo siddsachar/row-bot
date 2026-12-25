@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Callable, Iterator
 
+from row_bot import file_replace, sqlite_cleanup
 from row_bot.data_paths import get_row_bot_data_dir, under_present_name
 
 logger = logging.getLogger(__name__)
@@ -109,7 +110,7 @@ def _database_write_lock(path: pathlib.Path):
 def _rename_source_no_replace(source: pathlib.Path, destination: pathlib.Path) -> None:
     """Retain a source name atomically without overwriting a recovery entry."""
     if sys.platform == "win32":
-        os.rename(source, destination)  # Windows rename rejects existing destinations.
+        file_replace.rename(source, destination)  # Windows rename rejects existing destinations.
         return
     import ctypes
 
@@ -298,6 +299,49 @@ def _document_control_snapshot(conn: sqlite3.Connection, batch_ids: list[str]) -
     return result
 
 
+_COMPACTED = 2  # jobs.db's user_version once it was compacted. In the file, so a restored older copy is too.
+
+
+def _delete_notes(conn: sqlite3.Connection, document_id: str) -> int:
+    return sum(conn.execute(f"DELETE FROM {table} WHERE {column}=?", (document_id,)).rowcount
+               for table, column in (("document_map_summaries", "job_id"), ("document_reduce_summaries", "job_id"),
+                                     ("document_sections", "document_id")))
+
+
+def _memories_deleted(result: Any) -> bool:
+    if not isinstance(result, dict):
+        return False
+    stages = result.get("stages")
+    return result.get("status") == "complete" or (
+        isinstance(stages, dict) and stages.get("derived_knowledge") == "complete")
+
+
+def _without_words(snapshot: Any) -> Any:
+    """A removal's snapshot with which memories it deleted, never what they said."""
+    if not isinstance(snapshot, dict) or not isinstance(snapshot.get("entities"), list):
+        return snapshot
+    return {**snapshot, "entities": [{"id": entity["id"]} for entity in snapshot["entities"]
+                                     if isinstance(entity, dict) and "id" in entity]}
+
+
+def _keep_sections(conn: sqlite3.Connection, batch_id: str) -> None:
+    """Clearing a finished upload deletes its jobs: a document still in the library keeps its section summaries."""
+    conn.execute(
+        """INSERT OR REPLACE INTO document_sections(document_id, window_index, summary)
+           SELECT s.job_id, s.window_index, s.summary FROM document_map_summaries s
+           JOIN document_jobs j ON j.id=s.job_id JOIN document_records r ON r.document_id=j.id
+           WHERE j.batch_id=?""", (batch_id,))
+
+
+# Documents kept from a chat are processed by that chat, or from Knowledge, which shows them all.
+_ANY_CHAT_SCOPE = "settings_documents"
+
+
+def may_process_batch(source_conversation_id: str, conversation_id: object) -> bool:
+    """Whether this scope may process a batch: one kept from a chat never belongs to another chat (H2)."""
+    return not source_conversation_id or conversation_id in {source_conversation_id, _ANY_CHAT_SCOPE}
+
+
 class DocumentJobService:
     """Own queue persistence, validated transitions, recovery, and controls."""
 
@@ -340,7 +384,12 @@ class DocumentJobService:
         conn = sqlite3.connect(target, timeout=10, uri=self.read_only)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA query_only=ON" if self.read_only else "PRAGMA foreign_keys=ON")
-        conn.execute("PRAGMA busy_timeout=10000")
+        if not self.read_only:
+            # What was read of a removed document is overwritten, not left in the file's free space.
+            conn.execute("PRAGMA secure_delete=ON")
+        # Compacting a large store (``compact_once``) can hold up a write for longer than usual: it waits, and never
+        # stops an upload or a document being read.
+        conn.execute("PRAGMA busy_timeout=60000")
         return conn
 
     @contextlib.contextmanager
@@ -455,7 +504,7 @@ class DocumentJobService:
             if (getattr(exc, "sqlite_errorcode", 0) & 0xFF) in _PASSING_ERRORS:
                 raise
             corrupt = self.db_path.with_name(
-                f"jobs.corrupt-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S')}.db"
+                f"jobs.corrupt-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S')}-{uuid.uuid4().hex[:8]}.db"
             )
             logger.error("Recovering corrupt document-ingestion DB to %s: %s", corrupt, exc)
             if self.db_path.exists():
@@ -581,13 +630,31 @@ class DocumentJobService:
                     created_at TEXT NOT NULL,
                     FOREIGN KEY(job_id) REFERENCES document_jobs(id) ON DELETE CASCADE
                 );
+
+                -- What Row-Bot wrote of each section, for a document in the library whose finished
+                -- upload was cleared: the job, and its map summaries, went with the upload.
+                CREATE TABLE IF NOT EXISTS document_sections (
+                    document_id TEXT NOT NULL,
+                    window_index INTEGER NOT NULL,
+                    summary TEXT NOT NULL,
+                    PRIMARY KEY(document_id, window_index),
+                    FOREIGN KEY(document_id) REFERENCES document_records(document_id) ON DELETE CASCADE
+                );
                 """
             )
-            conn.execute("PRAGMA user_version=1")
+            # 2 once its free space was compacted (compact_once): never lowered.
+            if conn.execute("PRAGMA user_version").fetchone()[0] < 1:
+                conn.execute("PRAGMA user_version=1")
             columns = {row[1] for row in conn.execute("PRAGMA table_info(document_batch_admissions)")}
             for column in ("processing_command_id", "processing_owner_id", "conversation_id", "source_digest", "authority_digest", "processing_lock_identity"):
                 if column not in columns:
                     conn.execute(f"ALTER TABLE document_batch_admissions ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+            # Keep in Knowledge (H2): the chat a batch was kept from, and "search" when its documents are only
+            # made searchable. '' is any batch from before, or read in full.
+            for table, column in (("document_batch_admissions", "source_conversation_id"),
+                                  ("document_batch_admissions", "read_depth"), ("document_records", "read_depth")):
+                if column not in {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}:
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
             integrity = conn.execute("PRAGMA quick_check").fetchone()[0]
             if integrity != "ok":
                 raise sqlite3.DatabaseError(f"document ingestion integrity check failed: {integrity}")
@@ -597,7 +664,10 @@ class DocumentJobService:
         batch_id = batch_id or uuid.uuid4().hex
         strict = client_admission is not None
         if strict:
-            if (not re.fullmatch(r"client_[a-f0-9]{32}",batch_id) or client_admission.keys() != {"owner_id","command_id"}
+            source = client_admission.get("source_conversation_id", "")
+            if (not re.fullmatch(r"client_[a-f0-9]{32}",batch_id)
+                    or client_admission.keys() - {"source_conversation_id"} != {"owner_id","command_id"}
+                    or not isinstance(source, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{0,128}", source)
                     or not isinstance(client_admission["owner_id"],str) or not 1 <= len(client_admission["owner_id"]) <= 256
                     or str(uuid.UUID(client_admission["command_id"])) != client_admission["command_id"] or validate is None):
                 raise DocumentJobError("Invalid client batch admission")
@@ -617,8 +687,8 @@ class DocumentJobService:
                 (batch_id, now, now, int(strict)),
             )
             if strict:
-                conn.execute("INSERT INTO document_batch_admissions(batch_id,owner_id,command_id) VALUES (?,?,?)",
-                    (batch_id,client_admission["owner_id"],client_admission["command_id"]))
+                conn.execute("INSERT INTO document_batch_admissions(batch_id,owner_id,command_id,source_conversation_id) VALUES (?,?,?,?)",
+                    (batch_id,client_admission["owner_id"],client_admission["command_id"],source))
             if validate is not None:
                 validate()
         return batch_id
@@ -781,7 +851,8 @@ class DocumentJobService:
                 # its durable checkpoint. Only Cancel interrupts that stage.
                 if batch.cancel_requested:
                     raise DocumentCancelled("Document batch stopped")
-            with policy.worker_scope(proof["policy_digest"],validate_work=validate_work) as captured:
+            depth = {"depth": proof["depth"]} if "depth" in proof else {}
+            with policy.worker_scope(proof["policy_digest"],validate_work=validate_work,**depth) as captured:
                 yield captured
 
     def _processing_admission_in_connection(self, conn, batch_id):
@@ -790,6 +861,8 @@ class DocumentJobService:
             raise DocumentJobError("Document processing requires current reviewed policy")
         proof = {key: row[key] for key in ("batch_id", "owner_id", "processing_owner_id",
             "conversation_id", "processing_command_id", "source_digest", "policy_digest", "authority_digest")}
+        if row["read_depth"]:
+            proof["depth"] = row["read_depth"]
         if (not re.fullmatch(r"[a-f0-9]{64}",proof["policy_digest"])
                 or not proof["processing_owner_id"] or not proof["conversation_id"]
                 or self._processing_sources(conn,batch_id) != proof["source_digest"]):
@@ -811,11 +884,14 @@ class DocumentJobService:
                     or not batch or batch["status"] not in {"paused","queued"} or batch["cancel_requested"]
                     or expected_snapshot["removals"] or any(job["status"] in {"staging","indexing","extracting"} for job in expected_snapshot["jobs"])):
                 raise DocumentJobError("Document processing admission unavailable")
+            if not may_process_batch(row["source_conversation_id"], proof.get("conversation_id")):
+                raise DocumentJobError("Document processing belongs to another conversation")
             if proof.get("source_digest") != self._processing_sources(conn,batch_id):
                 raise DocumentJobError("Document processing source scope changed")
             if any(not re.fullmatch(r"[a-f0-9]{64}",str(proof.get(key,""))) for key in ("policy_digest","source_digest","authority_digest")):
                 raise DocumentJobError("Document processing proof unavailable")
-            if (proof.keys() != {"batch_id", "owner_id", "processing_owner_id", "conversation_id",
+            if (proof.get("depth", "search") != "search"
+                    or proof.keys() - {"depth"} != {"batch_id", "owner_id", "processing_owner_id", "conversation_id",
                     "processing_command_id", "source_digest", "policy_digest", "authority_digest"}
                     or proof["batch_id"] != batch_id
                     or not isinstance(proof["processing_owner_id"], str) or not 1 <= len(proof["processing_owner_id"]) <= 256
@@ -823,8 +899,8 @@ class DocumentJobService:
                 raise DocumentJobError("Document processing proof unavailable")
             uuid.UUID(proof["processing_command_id"])
             validate()
-            conn.execute("UPDATE document_batch_admissions SET state='authorized',processing_command_id=?,processing_owner_id=?,conversation_id=?,policy_digest=?,source_digest=?,authority_digest=? WHERE batch_id=?",
-                (proof["processing_command_id"],proof["processing_owner_id"],proof["conversation_id"],proof["policy_digest"],proof["source_digest"],proof["authority_digest"],batch_id))
+            conn.execute("UPDATE document_batch_admissions SET state='authorized',processing_command_id=?,processing_owner_id=?,conversation_id=?,policy_digest=?,source_digest=?,authority_digest=?,read_depth=? WHERE batch_id=?",
+                (proof["processing_command_id"],proof["processing_owner_id"],proof["conversation_id"],proof["policy_digest"],proof["source_digest"],proof["authority_digest"],proof.get("depth",""),batch_id))
             conn.execute("UPDATE document_batches SET status='queued',pause_requested=0,updated_at=? WHERE id=?",(self._now(),batch_id))
             validate()
             conn.commit()
@@ -1118,6 +1194,53 @@ class DocumentJobService:
             ).fetchone()
         return self.get_removal(str(row["id"])) if row else None
 
+    def removed_document_ids(self) -> set[str]:
+        """Every document the person asked to remove, however far the removal got."""
+        with contextlib.closing(self._connect()) as conn:
+            removals = conn.execute("SELECT target, snapshot FROM document_removals").fetchall()
+        return {str(target) for row in removals
+                for target in (json.loads(row["snapshot"]).get("documents") or []
+                               if row["target"] == "*" else [row["target"]])}
+
+    def recorded_names(self) -> set[str]:
+        """The names of every document that has a record, or had one when the person removed it."""
+        with contextlib.closing(self._connect()) as conn:
+            snapshots = conn.execute("SELECT snapshot FROM document_removals WHERE target!='*'").fetchall()
+        records = [json.loads(row["snapshot"]).get("record") for row in snapshots]
+        return {str(row["original_name"]) for row in [*self.list_document_records(), *records] if row}
+
+    def removed_names(self) -> tuple[set[str], dict[str, tuple[float, str | None, bool]]]:
+        """For documents known only by name: the targets whose removal hasn't finished, and the vault copies that
+        removals left where they were, by file name in lower case. Each has when that was, its hash if one was saved,
+        and whether the copy may be another document's."""
+        with contextlib.closing(self._connect()) as conn:
+            removals = conn.execute("SELECT target, snapshot, result, created_at FROM document_removals "
+                                    "ORDER BY created_at, rowid").fetchall()
+        recorded = self.recorded_names()
+        unfinished: set[str] = set()
+        left: dict[str, tuple[float, str | None, bool]] = {}
+        for row in removals:
+            snapshot, result = json.loads(row["snapshot"]), json.loads(row["result"])
+            everything = row["target"] == "*"
+            targets = snapshot.get("documents") or [] if everything else [row["target"]]
+            complete = result.get("status") == "complete"
+            if complete:
+                unfinished.difference_update(targets)
+            else:
+                unfinished.update(targets)
+            copies = {item.get("kind"): item.get("sha256") for item in result.get("retained_copies") or []}
+            # Without the index from before 4.6.0 there were no old documents: a file with a newer document's name is
+            # the person's own.
+            old = snapshot.get("legacy_revision") is not None if everything else "legacy_index" in copies
+            for target in targets:
+                name = pathlib.PureWindowsPath(target).name.casefold()
+                if complete and not everything and "unverified_raw_copy" in copies:
+                    left.pop(name, None)  # It was moved aside.
+                elif old or target not in recorded:
+                    left[name] = (datetime.fromisoformat(row["created_at"]).timestamp(), copies.get("shared_raw_copy"),
+                                  bool(snapshot.get("by_name") and not snapshot.get("vault_name")))
+        return unfinished, left
+
     def removed_stored_names(self) -> set[str]:
         """Row-Bot's own names (``collision_safe_stored_name``) for every document the person asked to remove,
         however far the removal got. A document added again has a new name."""
@@ -1149,14 +1272,76 @@ class DocumentJobService:
             raise ValueError("Document removal ID belongs to another target")
         return existing
 
+    def delete_document_notes(self, document_id: str, *, validate: Callable[[], None] | None = None) -> None:
+        """Delete what Row-Bot wrote of a removed document while reading it: its section and group summaries."""
+        with self._write_lock, contextlib.closing(self._connect()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if validate is not None:
+                validate()
+            _delete_notes(conn, document_id)
+
+    def empty_write_ahead_log(self) -> bool:
+        """The write-ahead log still has the pages as they were. False while something reads the store: the next
+        sweep empties it."""
+        return self._clean_file(sqlite_cleanup.empty_log)
+
+    def compact_once(self) -> bool:
+        """Rewrite the store once: versions before 5.6 left deleted text in its unused space. They also set its
+        version back, so it is done again after one of them ran. An upload that starts meanwhile waits for it,
+        however long it takes on a large store."""
+        with self._write_lock:
+            return self._clean_file(lambda conn: sqlite_cleanup.compact_once(conn, self.db_path, _COMPACTED))
+
+    def _clean_file(self, clean: Callable[[sqlite3.Connection], None]) -> bool:
+        try:
+            with contextlib.closing(self._connect()) as conn:
+                # While something reads the store, this tries for a second and leaves the file for the next sweep.
+                conn.execute("PRAGMA busy_timeout=1000")
+                clean(conn)
+            return True
+        except (OSError, sqlite3.Error) as error:
+            logger.warning("The document store keeps some deleted text until the next sweep (%s)",
+                           type(error).__name__)
+            return False
+
+    def clean_up_removed(self) -> int:
+        """Delete what versions before 5.6 kept of the documents they removed; how many documents had something.
+        A removal that stopped keeps what finishing it still needs."""
+        cleaned = 0
+        with self._write_lock, contextlib.closing(self._connect()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            for row in conn.execute("SELECT id, target, snapshot, result FROM document_removals "
+                                    "WHERE target!='*'").fetchall():
+                try:
+                    snapshot, result = json.loads(row["snapshot"]), json.loads(row["result"])
+                except ValueError:
+                    continue
+                bare = _without_words(snapshot) if _memories_deleted(result) else snapshot
+                if bare != snapshot:
+                    conn.execute("UPDATE document_removals SET snapshot=? WHERE id=?", (json.dumps(bare), row["id"]))
+                deleted = 0
+                if isinstance(result, dict) and result.get("status") == "complete" and not conn.execute(
+                        "SELECT 1 FROM document_records WHERE document_id=?", (row["target"],)).fetchone():
+                    deleted = _delete_notes(conn, row["target"])
+                cleaned += bool(deleted or bare != snapshot)
+        self.empty_write_ahead_log()
+        return cleaned
+
     def save_removal_result(self, removal_id: str, result: dict) -> None:
-        with contextlib.closing(self._connect()) as conn, conn:
-            cursor = conn.execute(
-                "UPDATE document_removals SET result=?, updated_at=? WHERE id=?",
-                (json.dumps(result), self._now(), removal_id),
-            )
-            if not cursor.rowcount:
+        """Save how far a removal got. Its snapshot has the words of the memories it deletes, for a retry: they go
+        as soon as those memories have."""
+        with self._write_lock, contextlib.closing(self._connect()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT snapshot FROM document_removals WHERE id=?", (removal_id,)).fetchone()
+            if row is None:
                 raise KeyError(removal_id)
+            snapshot = row["snapshot"]
+            if _memories_deleted(result):
+                snapshot = json.dumps(_without_words(json.loads(snapshot)))
+            conn.execute("UPDATE document_removals SET result=?, snapshot=?, updated_at=? WHERE id=?",
+                         (json.dumps(result), snapshot, self._now(), removal_id))
+        if result.get("status") in ("complete", "partial"):
+            self.empty_write_ahead_log()
 
     def save_removal_snapshot(self, removal_id: str, snapshot: dict) -> None:
         """Persist the acknowledged worker's final cleanup set before effects."""
@@ -1245,6 +1430,10 @@ class DocumentJobService:
             if expected_hash and self._source_hash(retired) != expected_hash:
                 raise DocumentJobError("Retained source differs from its saved hash; preserve for review")
             return retired
+        if not present and not pending:
+            # Nothing is left to keep. Stopping here would leave a document nobody could remove or add again.
+            logger.warning("A removed document's source was already gone")
+            return None
         if len(present) != 1:
             raise DocumentJobError("Retained source is missing or ambiguous; preserve for review")
         source = present[0]
@@ -1256,7 +1445,7 @@ class DocumentJobService:
         intermediate = retired.with_name(f".{stored_name}.{uuid.uuid4().hex}.retiring")
         if validate is not None:
             validate()
-        os.rename(source, intermediate)
+        file_replace.rename(source, intermediate)
         if validate is not None:
             validate()
         os.link(intermediate, retired)
@@ -1267,6 +1456,19 @@ class DocumentJobService:
     def _saved_source(self, staged_path: object) -> pathlib.Path:
         """A saved source's path by the data folder's name now: it may have been saved by a link's."""
         return under_present_name(str(staged_path), self.root).absolute()
+
+    def kept_source(self, record: dict[str, object]) -> pathlib.Path | None:
+        """The source Row-Bot keeps of a document in the library, only while its size and hash match the record."""
+        for home in (self.completed_root, self.staging_root):
+            path = home / str(record["document_id"]) / str(record["stored_name"])
+            try:
+                self._validate_source_path(path)
+                if (path.is_file() and path.stat().st_size == record["size_bytes"]
+                        and self._source_hash(path) == record["content_sha256"]):
+                    return path
+            except (OSError, DocumentJobError):
+                logger.warning("A document's kept source couldn't be read", exc_info=True)
+        return None
 
     def _validate_source_path(self, path: pathlib.Path) -> None:
         root = self.root.absolute()
@@ -1435,6 +1637,12 @@ class DocumentJobService:
             return self._publish_job_record(job, "searchable", pathlib.Path(job.staged_path),
                 **({"validate":validate} if validate is not None else {}))
 
+    def leave_searchable(self, job_id: str, left: bool = True) -> None:
+        """Memory went off before the document was read in full: it ends as one only made searchable (H2).
+        *left* False: it is being read after all."""
+        with self._write_lock, contextlib.closing(self._connect()) as conn, conn:
+            conn.execute("UPDATE document_records SET read_depth=? WHERE document_id=?", ("search" if left else "", job_id))
+
     def _publish_job_record(self, job: DocumentJob, status: str, source: pathlib.Path, *,
                             validate: Callable[[], None] | None = None) -> DocumentJob:
         """Commit searchable/completed state and its matching record together."""
@@ -1484,6 +1692,10 @@ class DocumentJobService:
                 (job.id, row["original_name"], job.stored_name, str(source), job.content_sha256,
                  job.size_bytes, searchable_at, completed_at),
             )
+            # Its list says "Searchable", never "Read in full", for as long as it is kept (H2).
+            conn.execute("""UPDATE document_records SET read_depth=CASE WHEN ?='completed' AND read_depth='search' THEN 'search'
+                    ELSE COALESCE((SELECT read_depth FROM document_batch_admissions WHERE batch_id=?),'') END
+                    WHERE document_id=?""", (status, job.batch_id, job.id))
             conn.execute(
                 """UPDATE document_jobs SET status=?, stage=?, staged_path=?, searchable_at=?,
                     completed_at=?, updated_at=?, error_code='', error_message='' WHERE id=?""",
@@ -1843,6 +2055,7 @@ class DocumentJobService:
                             if not removed:
                                 self._validate_source_bytes(job, completed)
                     validate()
+                    _keep_sections(conn, batch_id)
                     conn.execute("DELETE FROM document_batches WHERE id=?", (batch_id,))
                 result = len(batch_ids)
                 # Strict clearing retires queue rows only. Source, staging and
@@ -2146,6 +2359,7 @@ class DocumentJobService:
                         (batch_id,),
                     ).fetchall()
                 )
+                _keep_sections(conn, batch_id)
                 conn.execute("DELETE FROM document_batches WHERE id=?", (batch_id,))
             listed = {row[0] for row in conn.execute("SELECT document_id FROM document_records")}
             conn.commit()
@@ -2651,7 +2865,7 @@ class DocumentJobService:
         if path == owner or owner not in path.parents:
             raise DocumentJobError(f"Refusing cleanup outside {owner}")
         if path.exists():
-            shutil.rmtree(path)
+            file_replace.remove_tree(path)
 
 
 class _SupervisorProcessLock:
@@ -2824,8 +3038,9 @@ class DocumentSupervisor:
                     self.service.raise_if_cancelled(job.id)
                     self.service.mark_searchable(job.id,validate=policy.validate)
                 elif job.status == "extracting":
-                    with captured_extraction_policy(policy):
-                        extract_document_job(job,self.service,source_path=path,original_extension=extension)
+                    if policy.depth != "search":  # Only made searchable (H2): no model reads it.
+                        with captured_extraction_policy(policy):
+                            extract_document_job(job,self.service,source_path=path,original_extension=extension)
                     self.service.raise_if_cancelled(job.id)
                     self.service.mark_completed(job.id,validate=policy.validate)
             # After the snapshot is closed: Windows can't delete a file it still holds.

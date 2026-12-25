@@ -18,10 +18,11 @@ import json
 import logging
 from typing import Any
 
+from row_bot import memory_switch
 from row_bot.application import knowledge_commands as common
 from row_bot.runtime import admissions
 
-# The processing scope Settings › Documents uses instead of a conversation.
+# The processing scope Knowledge › Documents uses instead of a conversation.
 # Conversation ids are generated hex, so this name never belongs to one.
 SETTINGS_PROCESSING_SCOPE = "settings_documents"
 _LOG = logging.getLogger(__name__)
@@ -44,6 +45,53 @@ class DocumentWorkerPolicy:
     add_source_guard: Callable[[Callable[[], None]], None]
     # How much input the captured model takes: it sizes the map windows (WP C3).
     usable_input_tokens: int | None = None
+    # The model that reads, for the document's page: "Read with <model> on this computer" (C2).
+    read_with: dict | None = None
+    # "search": its documents are only made searchable, and no model reads them (H2).
+    depth: str = "read"
+
+
+def _where_it_reads(resolved: Any) -> str:
+    """Where the model runs, as far as Row-Bot knows: ``local`` only for this computer, ``cloud`` only for a
+    known cloud provider, and ``remote`` for a server the person connected, wherever that is."""
+    from row_bot.browser.addresses import url_host_kind
+    from row_bot.providers.catalog import get_provider_definition
+
+    location = getattr(resolved, "execution_location", None)
+    location = str(getattr(location, "value", location) or "")
+    provider = str(getattr(resolved, "provider_id", "") or "")
+    if provider.startswith("custom_openai_"):
+        # Marked local means private, which may be another computer on the person's network; an address here
+        # that the person marked remote passes documents on.
+        here = url_host_kind(getattr(resolved, "base_url", "")) == "this_computer"
+        return "local" if here and location == "local" else "remote"
+    if location == "local" and provider == "ollama":
+        from row_bot.hosting import docker_host
+        from row_bot.models import _ollama_endpoint_parts
+
+        host = _ollama_endpoint_parts()[0]
+        here = url_host_kind(f"http://{f'[{host}]' if ':' in host else host}") == "this_computer"
+        return "local" if here or host == docker_host() else "remote"
+    if location == "local":
+        return "local"
+    known = get_provider_definition(provider) is not None
+    return "cloud" if known and location in {"remote", "cloud"} else "unknown"
+
+
+def _read_with(chat: Any) -> dict | None:
+    """Which model reads and where, in words a review and the document's page show: never a key, a URL or a path."""
+    resolved = getattr(chat, "resolved", None)
+    model_ref, provider = getattr(resolved, "selection_ref", None), getattr(resolved, "provider_id", None)
+    if not (isinstance(model_ref, str) and isinstance(provider, str) and model_ref and provider):
+        return None
+    try:
+        location = _where_it_reads(resolved)
+    except Exception:
+        location = "unknown"
+    found = {"model_ref": model_ref[:512], "provider_id": provider[:128], "execution_location": location}
+    if location == "remote":
+        found["connection"] = str(getattr(resolved, "provider_display_name", "") or "")[:128]
+    return found
 
 
 def _usable_input_tokens(chat: Any) -> int | None:
@@ -54,6 +102,21 @@ def _usable_input_tokens(chat: Any) -> int | None:
         return get_context_policy(chat.resolved.selection_ref, allow_probe=False).usable_input_tokens
     except Exception:
         return None
+
+
+def search_model_missing(captured: _Capture) -> bool:
+    """Searchable documents need the search model on this computer: said before processing starts, rather than
+    every document failing at "parse" with no reason."""
+    from row_bot import embedding_providers as embedding_owner
+    return (captured.embedding.provider == "local"
+            and embedding_owner._cached_snapshot(str(captured.embedding.config.get("local_model") or "")) is None)
+
+
+def reading_models(captured: _Capture) -> dict:
+    """Which models would read and index, and where they run: what a review shows before anything starts."""
+    return {"chat":_read_with(captured.chat),
+            "embedding":{"provider":captured.embedding.provider,
+                         "execution_location":"local" if captured.embedding.provider == "local" else "remote"}}
 
 
 class DocumentProcessingPolicy:
@@ -85,6 +148,8 @@ class DocumentProcessingPolicy:
         receipt = admissions.read_command_receipt(self.owner_id,command_id)
         expected = {key:proof.get(key) for key in ("batch_id","owner_id","processing_owner_id","conversation_id",
             "processing_command_id","source_digest","policy_digest","authority_digest")}
+        if "depth" in proof:
+            expected["depth"] = proof["depth"]
         if (proof.keys() != expected.keys()
                 or not metadata or metadata.get("type") != "document.batch.process" or metadata.get("target") != "document-processing"
                 or not receipt or receipt.get("_document_processing") != expected):
@@ -130,30 +195,27 @@ class DocumentProcessingPolicy:
         self.validate()
         return _Capture(context, chat, embedding, digest)
 
-    def review(self, batch_id: str, revision: str) -> dict:
+    def review(self, batch_id: str, revision: str, depth: str = "read") -> dict:
         from row_bot.application.document_job_commands import _snapshot
         common._id(batch_id)
         snapshot = _snapshot([batch_id])
         if common._digest(snapshot) != revision or not batch_id.startswith("client_"):
             raise common._error("document_queue_changed")
+        if depth not in {"read", "search"}:
+            raise common._error("invalid_document_processing")
         captured = self.capture()
-        # Searchable documents need the search model on this computer: say so before processing starts,
-        # rather than every document failing at "parse" with no reason.
-        from row_bot import embedding_providers as embedding_owner
-        if (captured.embedding.provider == "local"
-                and embedding_owner._cached_snapshot(str(captured.embedding.config.get("local_model") or "")) is None):
+        if search_model_missing(captured):
             raise common._error("document_processing_search_model_missing")
-        resolved = captured.chat.resolved
+        memory_off = not memory_switch.memory_on()
+        if memory_off:  # Reading saves a summary and memories: with memory off it is only made searchable.
+            depth = "search"
         return {"schema_version":1,"action":"document.batch.process","batch_id":batch_id,
             "revision":revision,"policy_digest":captured.digest,"provider_work":True,"conversation_id":self.conversation_id,
-            "knowledge_projection_scope":"saved_knowledge",
-            "chat":{"provider_id":resolved.provider_id,"model_ref":resolved.selection_ref,
-                    "execution_location":resolved.execution_location},
-            "embedding":{"provider":captured.embedding.provider,
-                         "execution_location":"local" if captured.embedding.provider == "local" else "remote"}}
+            "knowledge_projection_scope":"saved_knowledge","depth":depth,"memory_off":memory_off,**reading_models(captured)}
 
     @contextmanager
-    def worker_scope(self, policy_digest: str, *, validate_work: Callable[[], None]) -> Iterator[DocumentWorkerPolicy]:
+    def worker_scope(self, policy_digest: str, *, validate_work: Callable[[], None],
+                     depth: str = "read") -> Iterator[DocumentWorkerPolicy]:
         captured = self.capture()
         if captured.digest != policy_digest:
             raise common._error("document_processing_policy_changed")
@@ -178,6 +240,8 @@ class DocumentProcessingPolicy:
             def invoke(prompt: str) -> str:
                 nonlocal model, chat
                 validate()
+                if depth != "read":
+                    raise common._error("document_processing_denied")
                 if model is None:
                     model = stack.enter_context(captured_chat_model(
                         chat, validate=validate, usage_purpose="document", usage_thread_id=self.conversation_id))
@@ -198,7 +262,7 @@ class DocumentProcessingPolicy:
                 validate()
                 return response.content
             yield DocumentWorkerPolicy(deepcopy(captured.embedding.config), embedding, invoke, validate, source_guards.append,
-                                       _usable_input_tokens(captured.chat))
+                                       _usable_input_tokens(captured.chat), _read_with(captured.chat), depth)
 
 
 def read_document_processing_command(*, command_id: str, policy: DocumentProcessingPolicy) -> dict:
@@ -228,7 +292,8 @@ def execute_document_processing(command: dict, *, service: DocumentJobService | 
     command_id = common._uuid(command.get("command_id"))
     payload = command.get("payload")
     if (command.get("type") != "document.batch.process" or not isinstance(payload,dict)
-            or payload.keys() != {"batch_id","revision","review_id","conversation_id"}
+            or payload.keys() - {"depth"} != {"batch_id","revision","review_id","conversation_id"}
+            or payload.get("depth","read") not in {"read","search"}
             or payload["conversation_id"] != policy.conversation_id):
         raise common._error("invalid_document_processing")
     def receipt() -> dict:
@@ -240,7 +305,9 @@ def execute_document_processing(command: dict, *, service: DocumentJobService | 
             if str(error) != "operation_uncertain":
                 raise common._error(str(error)) from error
         return receipt()
-    review = policy.review(payload["batch_id"],payload["revision"])
+    depth = payload.get("depth","read")
+    review = policy.review(payload["batch_id"],payload["revision"],depth)
+    depth = review["depth"]
     snapshot = _snapshot([payload["batch_id"]])
     if common._digest(snapshot) != review["revision"]:
         raise common._error("document_queue_changed")
@@ -250,13 +317,18 @@ def execute_document_processing(command: dict, *, service: DocumentJobService | 
         raise common._error("document_processing_unavailable")
     with contextlib.closing(service._connect()) as conn:
         source_digest = service._processing_sources(conn,payload["batch_id"])
-        upload = conn.execute("SELECT owner_id FROM document_batch_admissions WHERE batch_id=?",(payload["batch_id"],)).fetchone()
+        upload = conn.execute("SELECT owner_id,source_conversation_id FROM document_batch_admissions WHERE batch_id=?",(payload["batch_id"],)).fetchone()
         if upload is None:
             raise common._error("document_processing_unavailable")
+        from row_bot.document_jobs import may_process_batch
+        if not may_process_batch(upload["source_conversation_id"],policy.conversation_id):
+            raise common._error("document_processing_denied")
         upload_owner = upload["owner_id"]
     proof = {"batch_id":payload["batch_id"],"owner_id":upload_owner,"processing_owner_id":policy.owner_id,
         "conversation_id":policy.conversation_id,"processing_command_id":command_id,
         "source_digest":source_digest,"policy_digest":review["policy_digest"],"authority_digest":policy.authority_digest()}
+    if depth == "search":  # Bound into the durable proof: nothing after this can turn it into a read.
+        proof["depth"] = depth
     authority_error = None
     def validate() -> None:
         nonlocal authority_error

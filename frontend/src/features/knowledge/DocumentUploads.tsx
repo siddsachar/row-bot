@@ -1,6 +1,6 @@
 import { formatBytes } from '../shell/MediaPreview';
 import { useId, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { Check, FileUp, X } from 'lucide-react';
+import { Check, FileUp, Plus, X } from 'lucide-react';
 import { Button, ErrorState, IconButton } from '../../ui/primitives';
 import { clientError } from '../../api/errors';
 import { plural } from '../home/home-format';
@@ -63,7 +63,7 @@ function metadata(files: readonly File[]): DocumentUploadFile[] {
         Array.from(file.name).some(
           (character) => character.charCodeAt(0) < 32,
         ) ||
-        !/\.(pdf|docx?|txt|md|html?|epub)$/i.test(file.name) ||
+        !/\.(pdf|docx|txt|md|html?|epub)$/i.test(file.name) ||
         !Number.isSafeInteger(file.size) ||
         file.size <= 0 ||
         file.size > maximum,
@@ -194,8 +194,10 @@ export function createDocumentUploadsSession(
         });
       } catch (error) {
         emit({
-          error:
-            'Choose up to 50 files Row-Bot can read, none empty and each up to 256 MB.',
+          // An old Word file says what to do with it (H1's words).
+          error: files.some((file) => /\.doc$/i.test(file.name))
+            ? "Old Word files (.doc) can't be read. Open it in Word, save it as .docx (Word Document), and add that file instead."
+            : 'Choose up to 50 files Row-Bot can read, none empty and each up to 256 MB.',
         });
         throw error;
       }
@@ -281,6 +283,7 @@ export function DocumentUploads({
   modelControl,
   onAddAndProcess,
   onView,
+  compact = false,
 }: {
   session: DocumentUploadsSession;
   /** The "Read documents with" choice, shown beside the actions (F26). */
@@ -289,6 +292,8 @@ export function DocumentUploads({
   onAddAndProcess?: (batchId: string) => void;
   /** Shows the added batch in Your documents. */
   onView?: () => void;
+  /** One line to tap, for a phone whose documents are what counts. */
+  compact?: boolean;
 }) {
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const inputId = useId();
@@ -327,6 +332,7 @@ export function DocumentUploads({
     >
       <div
         className="document-dropzone"
+        data-compact={compact ? 'true' : undefined}
         data-dragging={dragging ? 'true' : undefined}
         data-disabled={disabled ? 'true' : undefined}
         onDragEnter={(event) => {
@@ -356,19 +362,25 @@ export function DocumentUploads({
         <div className="document-dropzone-text">
           <strong>{touch ? 'Add files' : 'Drop files here'}</strong>
           <small>
-            PDF, Word, text, Markdown, web pages or EPUB · up to 256 MB each.
+            {compact
+              ? 'PDF, Word, EPUB… up to 256 MB'
+              : 'PDF, Word, text, Markdown, web pages or EPUB · up to 256 MB each. Spreadsheets go in a chat.'}
           </small>
         </div>
-        <label htmlFor={inputId} className="button document-dropzone-choose">
-          Choose files…
-        </label>
+        {compact ? (
+          <Plus size={18} aria-hidden />
+        ) : (
+          <label htmlFor={inputId} className="button document-dropzone-choose">
+            Choose files…
+          </label>
+        )}
         <input
           id={inputId}
           aria-label="Choose documents"
           className="document-dropzone-input"
           type="file"
           multiple
-          accept=".pdf,.doc,.docx,.txt,.md,.html,.htm,.epub"
+          accept=".pdf,.docx,.txt,.md,.html,.htm,.epub"
           disabled={disabled}
           onChange={(event) => choose(Array.from(event.target.files ?? []))}
         />
@@ -436,14 +448,14 @@ export function DocumentUploads({
             added
             {duplicates > 0 && ` (${duplicates} already in your documents)`}
             {processing
-              ? '. Check the details and start processing in Your documents.'
+              ? '. Reading starts below, unless a cloud model needs your OK or memory is off.'
               : added.files?.length === 1
                 ? '. It waits until you start reading it.'
                 : '. They wait until you start reading them.'}
           </span>
           {onView && (
             <Button variant="ghost" className="settings-link" onClick={onView}>
-              View in Your documents
+              Show in the list
             </Button>
           )}
         </p>

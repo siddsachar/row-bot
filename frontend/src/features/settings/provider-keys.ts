@@ -8,6 +8,8 @@ export type ProviderKeyInfo = {
   url: string;
   /** The usual beginning of a key, when it has one. */
   prefix?: string;
+  /** Shown before the key is saved, when the provider has something people should know first. */
+  notice?: string;
 };
 
 export const PROVIDER_KEYS: Readonly<Record<string, ProviderKeyInfo>> = {
@@ -44,6 +46,11 @@ export const PROVIDER_KEYS: Readonly<Record<string, ProviderKeyInfo>> = {
   },
   vercel: { url: 'https://vercel.com/ai-gateway' },
   orcarouter: { url: 'https://www.orcarouter.ai/console', prefix: 'sk-orca-' },
+  martllm: {
+    url: 'https://martllm.com/dashboard/keys',
+    notice:
+      "MartLLM runs your requests on sellers' provider accounts. A seller may be able to read what you send.",
+  },
 };
 
 /** Recommended first in Setup; every other API-key provider sits under "More providers". */

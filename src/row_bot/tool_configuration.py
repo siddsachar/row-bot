@@ -129,6 +129,9 @@ def set_aside_unreadable(path: Path | None = None) -> str | None:
             file_replace.rename(path, kept)
         except OSError:
             raise ToolConfigurationError("tool_configuration_unavailable") from None
+        from row_bot import memory_switch
+
+        legacy_publish(path, memory_switch.off_before_reset())
         return kept.name
 
 

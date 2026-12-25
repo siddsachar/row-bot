@@ -12,6 +12,8 @@ approval level decides who approves it (``tools.approval_gate``):
 - **repair** (running the Dream Cycle now): as a preference.
 - **download** (setting up voice, Row-Bot's browser, the search model): only the person approves it, under every
   level, Hands-off included; Block refuses. Nothing is undone by Undo: removing a download stays in Settings.
+- **memory on again**: only the person approves it, under every level, and only in their own chat: refused in an
+  incognito or shared chat, a workflow's run, a helper and background work (``memory_switch.not_from_here``).
 
 Everything else (approval levels apart from making a chat stricter, keys and sign-ins, devices and remote access
 apart from whether phone notifications show details, install stats, Learning apart from pausing or turning it off,
@@ -88,7 +90,7 @@ class Change:
 
     setting: str
     label: str
-    where: str  # "Settings › Memory › Dream Cycle" ("" when it has no row).
+    where: str  # "Settings › Memory & documents › Dream Cycle" ("" when it has no row).
     href: str  # The row in the app ("" when it has no row).
     before: Value | None  # None for an action (run the Dream Cycle now).
     after: Value
@@ -99,10 +101,14 @@ class Change:
     cancelled: str
     setup: dict | None = None
     question: str = ""  # A download's card asks this, as Row-Bot's other download cards do.
+    undone: str = ""  # What the person's Undo says when it ran this change (else "… is back to …").
     # An action's card asks "{after}?" with this verb, and shows *cancelled* when the person declines.
     action: Action | None = None
     # False: the card shows before → after, but only the person puts it back (a chat's looser approval level).
     undoable: bool = True
+    # Why only the person approves it, on a card of its own, whatever the approval level ("": the tier's rules).
+    persons_own: str = ""
+    not_here: Callable[[], str] | None = None  # Why it can't even be asked for here, or "".
 
 
 @dataclass(frozen=True)
@@ -753,6 +759,82 @@ def _prepare_restart_channel(setting: Setting, value: str) -> Change:
                    cancelled=f"{label} wasn't restarted.", action=Action("Restart", f"Restarting {label}…"))
 
 
+_UNDO_BACKUP = "delete:"
+_BACKUP_TOKEN = re.compile(r"[a-f0-9]{32}")
+
+
+def _prepare_back_up_now(setting: Setting, value: str) -> Change:
+    """Back up now, asked in a chat: the same local backup as Settings › Data's, into the workspace's Backups folder
+    on this computer, never anywhere else (no value names a place). Its Undo deletes the one file it made."""
+    import uuid
+    from dataclasses import replace
+
+    from row_bot.application import client_data_backup as backups
+    from row_bot.application.client_platform import ClientPlatformError
+
+    text = value.strip()
+    if text.lower().startswith(_UNDO_BACKUP):
+        token = text[len(_UNDO_BACKUP):].strip().lower()
+        found = backups.backup_made(token) if _BACKUP_TOKEN.fullmatch(token) else None
+        if found is None:
+            raise SettingRefused("That backup isn't there as Row-Bot made it any more, so it's left alone.")
+
+        def delete() -> str:
+            if not backups.delete_backup_made(token):
+                raise SettingRefused("That backup changed or went since, so it's left alone.")
+            return f"Deleted the backup Row-Bot made, {found['name']}."
+
+        undo = _change(setting, Value(token, found["name"]), Value("deleted", "Deleted"), delete,
+                       title="Delete the backup Row-Bot made", description=f"Delete {found['name']}, which Row-Bot "
+                       "made when asked: only that file.", cancelled="The backup was kept.",
+                       action=Action("Delete", "Deleting the backup…"))
+        # A deleted file can't be brought back, so deleting it offers no Undo.
+        return replace(undo, undone=f"Undone: deleted the backup Row-Bot made, {found['name']}.", undoable=False)
+    if text.lower() not in {"", "now", "yes", "on", "back up", "backup"}:
+        raise SettingRefused("Use 'now' to back up into the Backups folder on this computer; Row-Bot backs up "
+                             "nowhere else.")
+    folder = backups._folder_words()
+    if backups._workspace() is None:  # Nothing is made before it's approved, the Backups folder included.
+        raise SettingRefused("There's no workspace folder to keep backups in. The person chooses one in "
+                             "[Workspace folder](/settings/system#workspace-folder).")
+    missing = backups.backup_room()
+    if missing is not None:
+        raise SettingRefused(f"There isn't room for a backup: {missing.words()} The person can free up space in "
+                             "[Storage](/settings/storage).")
+    token = uuid.uuid4().hex
+
+    def apply() -> str:
+        try:
+            made = backups.back_up_and_wait(token)
+        except ClientPlatformError as error:
+            if error.code == "data_job_running":
+                raise SettingRefused("A backup or restore is already running; Settings › Data shows it.") from None
+            raise
+        if not made and backups.job_code() == "backup_storage_full":
+            missing = backups.backup_room()
+            words = f" {missing.words()}" if missing is not None else ""
+            return (f"There wasn't room for the backup, so nothing was written.{words} The person can free up space "
+                    "in [Storage](/settings/storage).")
+        if not made:
+            return (f"The backup didn't finish ({backups.job_code() or 'backup_failed'}). Settings › Data says "
+                    "what happened.")
+        return (f"Backed up to {made['folder']} › {made['name']} on this computer ({_size_words(made['size'])}). "
+                "Keys and passwords are never in a backup.")
+
+    # What its step's card says: "Backed up to …", and once undone, "Undone: deleted the new backup".
+    return _change(setting, Value(_UNDO_BACKUP + token, "deleted the new backup"), Value(token, f"Backed up to {folder}"),
+                   apply, title="Back up now",
+                   description=f"Back up Row-Bot's data now into a zip in {folder} on this computer, as Settings › "
+                               "Data does. Keys and passwords are never in it.",
+                   cancelled="No backup was made.", action=Action("Back up", "Backing up…"))
+
+
+def _size_words(size: int) -> str:
+    from row_bot.disk_space import size_words
+
+    return size_words(size)
+
+
 def _log_now() -> Value:
     level = str(_field_now("system", "logging", "level")).upper()
     return Value(level.lower(), level.capitalize())
@@ -795,6 +877,21 @@ def _failed(what: str, error: Exception) -> str:
     return f"{what} couldn't be downloaded: {error}"
 
 
+def _once(size: str) -> str:
+    """A download's size as its card says it: "a one-time 486 MB"."""
+    return f"a one-time {size.removeprefix('about ')}"
+
+
+def _voice_question(parts: list) -> str:
+    """What Set up voice asks, in plain words: each part's own name is in the card's details."""
+    kinds = ["voice" if part.id == "kokoro" else "speech model" for part in parts]
+    if len(parts) == 1:
+        return f"To set up voice, Row-Bot needs a one-time download: a {kinds[0]} ({parts[0].size})."
+    each = [f"a {kind} ({part.size})" for kind, part in zip(kinds, parts)]
+    count = {2: "two", 3: "three"}.get(len(parts), str(len(parts)))
+    return f"To set up voice, Row-Bot needs {count} one-time downloads: {', '.join(each[:-1])} and {each[-1]}."
+
+
 def _prepare_voice_setup(setting: Setting, value: str) -> Change:
     from row_bot.data_paths import models_folder_words
     from row_bot.voice import setup as voice_setup
@@ -814,8 +911,7 @@ def _prepare_voice_setup(setting: Setting, value: str) -> Change:
         return " ".join(done) + " The person can press Talk now."
 
     return _download(setting, apply, title="Set up voice",
-                     question="Set up voice? Row-Bot downloads " + " and ".join(
-                         f"the {part.name} ({part.size})" for part in parts) + ".",
+                     question=_voice_question(parts),
                      description=(f"Row-Bot will download {voice_setup.describe(parts)}, and keep "
                                   f"{'it' if len(parts) == 1 else 'them'} in {models_folder_words()}. "
                                   "Voice then runs on this computer, so what you say never leaves it."))
@@ -842,7 +938,7 @@ def _prepare_browser_runtime(setting: Setting, value: str) -> Change:
         return "Row-Bot's browser is installed: websites work in the next step."
 
     return _download(setting, apply, title="Download Row-Bot's browser",
-                     question=f"Download Row-Bot's own browser ({OWN_BROWSER_SIZE}) now?",
+                     question=f"To use its own browser, Row-Bot needs {_once(OWN_BROWSER_SIZE)} download.",
                      description=(f"Row-Bot will download Chromium, the open-source browser Chrome is built on: "
                                   f"{OWN_BROWSER_SIZE} from {OWN_BROWSER_HOST}, {OWN_BROWSER_DISK} once unpacked in "
                                   "Row-Bot's data folder. Row-Bot uses it when this computer has no Chrome or "
@@ -878,7 +974,7 @@ def _prepare_search_model(setting: Setting, value: str) -> Change:
         return f"The search model ({status['label']}) is downloaded."
 
     return _download(setting, apply, title="Download the search model",
-                     question=f"Download the search model ({status['label']}, {size}) now?",
+                     question=f"To search your documents and memory, Row-Bot needs {_once(size)} download.",
                      description=(f"Row-Bot will download {status['label']} ({size}, from Hugging Face, "
                                   f"{model['model']}) and keep it in {models_folder_words()}. It finds things in "
                                   "your documents and memory on this computer."))
@@ -932,7 +1028,7 @@ def _prepare_local_model(setting: Setting, value: str) -> Change:
                 f"main model: default_model {row['model_ref']}.")
 
     return _download(setting, apply, title=f"Download {row['name']}",
-                     question=f"Download {row['name']} ({size}) to run on this computer?",
+                     question=f"To run {row['name']} on this computer, Row-Bot needs {_once(size)} download.",
                      description=(f"Row-Bot will download {row['name']} ({size}, from {sources}). It runs on this "
                                   "computer, without sending your chats anywhere. Models in Settings shows the "
                                   "download and can remove it."))
@@ -974,7 +1070,7 @@ def _prepare_speech_model(setting: Setting, value: str) -> Change:
                 "progress. Once it's in, Talk listens with it.")
 
     return _download(setting, apply, title=f"Download {row['name']}",
-                     question=f"Download {row['name']} ({size}) for Talk?",
+                     question=f"To use {row['name']} for Talk, Row-Bot needs {_once(size)} download.",
                      description=(f"Row-Bot will download {row['name']} ({size}, from {row['source']}; licence "
                                   f"{row['licence']}). It listens on this computer, so what you say stays here. "
                                   "Once it's in, Talk uses it. Voice in Settings shows the download and can "
@@ -1055,6 +1151,65 @@ _TALK_WITH = _choice("voice", "runtime.talk_provider", ("runtime", "talk_provide
                      _snapshot_choices("talk_providers"), check=_cloud_key_check("listen"))
 _SPEAK_WITH = _choice("voice", "runtime.speech_output_provider", ("runtime", "speech_output_provider"),
                       _snapshot_choices("speech_output_providers"), check=_cloud_key_check("speak"))
+_NEXT_LIVE = "It's used the next time Live voice starts with OpenAI Realtime."
+
+
+def _prepare_realtime_voice(setting: Setting, value: str) -> Change:
+    """The voice OpenAI Realtime speaks with in Live voice (Settings › Voice › Live voice)."""
+    choices = _snapshot_choices("realtime_voice_options")()
+    key = _pick(value, choices)
+    if key is None:
+        raise SettingRefused(f"'{value}' isn't one of OpenAI Realtime's voices. Use one of: "
+                             f"{', '.join(choices.values())}.")
+    saved = _checked("voice", "runtime.realtime_voice", key, f"Realtime voice can't be {choices[key]} here.")
+
+    def apply() -> str:
+        _save("voice", "runtime.realtime_voice", saved)
+        return f"Realtime voice is now {choices[key]}. {_NEXT_LIVE}"
+
+    return _named("Realtime voice", _change(setting, _realtime_voice_now(), Value(key, choices[key]), apply,
+                                            title="Change Realtime voice",
+                                            cancelled="Realtime voice wasn't changed."))
+
+
+def _named(label: str, change: Change) -> Change:
+    """*change* called by its own control's name (Live voice's row holds two: Realtime voice and Realtime model)."""
+    from dataclasses import replace
+
+    words = f"{change.before.words} → {change.after.words}" if change.before is not None else change.after.words
+    return replace(change, label=label, description=f"{label}: {words}")
+
+
+def _realtime_voice_now() -> Value:
+    current = str(_field_now("voice", "runtime", "realtime_voice"))
+    return Value(current, _snapshot_choices("realtime_voice_options")().get(current, current))
+
+
+_REALTIME_DEFAULT = "gpt-realtime-2"
+
+
+def _prepare_realtime_model(setting: Setting, value: str) -> Change:
+    """OpenAI Realtime's model in Live voice: a gpt-realtime model name, as Settings' Realtime model takes."""
+    text = value.strip()
+    model = _REALTIME_DEFAULT if text.lower() in {"default", "the default", "reset"} else text
+    saved = _checked("voice", "runtime.realtime_model", model,
+                     f"'{value}' isn't a gpt-realtime model. Use a name like {_REALTIME_DEFAULT} (the default) or "
+                     "gpt-realtime-mini.")
+
+    def apply() -> str:
+        _save("voice", "runtime.realtime_model", saved)
+        return f"Realtime model is now {saved}. {_NEXT_LIVE}"
+
+    return _named("Realtime model", _change(setting, _realtime_model_now(), Value(str(saved), str(saved)), apply,
+                                            title="Change Realtime model",
+                                            cancelled="Realtime model wasn't changed."))
+
+
+def _realtime_model_now() -> Value:
+    current = str(_field_now("voice", "runtime", "realtime_model") or _REALTIME_DEFAULT)
+    return Value(current, current)
+
+
 _READ_ALOUD_VOICE = _choice("voice", "tts.voice", ("tts", "voice"), _snapshot_choices("tts_voice_options"))
 _LANGUAGE = _choice("voice", "runtime.speech_language", ("runtime", "speech_language"), _languages)
 _PAUSE = _choice("voice", "runtime.turn_eagerness", ("runtime", "turn_eagerness"),
@@ -1383,7 +1538,7 @@ _TOOL_ROWS = {
     "browser": ("system", "System", "browser-computer-use"),
     "computer_use": ("system", "System", "browser-computer-use"),
     "mcp": ("apps", "Apps", ""),
-    "memory": ("knowledge", "Memory", ""),
+    "memory": ("knowledge", "Memory & documents", ""),
     **{name: ("tools", "Tools", "search-tools")
        for name in ("web_search", "duckduckgo", "wolfram_alpha", "arxiv", "wikipedia", "youtube")},
 }
@@ -1391,8 +1546,24 @@ _TOOL_ROWS = {
 
 # What turning a tool off means, in one line on its card, where it isn't plain from its name.
 _OFF_MEANS = {
-    "memory": ". Row-Bot stops remembering what it learns and recalling it; what it remembers now is kept.",
+    "memory": ". Row-Bot stops recalling memories and saving new ones; what it remembers now is kept. What you say "
+              "while it's off is never read for memories later.",
 }
+# What the model tells the person comes from here, not from its own guess.
+MEMORY_TURNED_OFF = (
+    "Memory is off. From the next message on, Row-Bot recalls no memories and saves no new ones, in any chat. What it "
+    "remembered before is kept, and what is said while memory is off is never read for memories later. Memories already "
+    "recalled in this chat are still in it. Tell the person this in a sentence or two; memory is turned on again in "
+    "[Settings › Memory & documents](/settings/knowledge)."
+)
+
+
+MEMORY_TURNED_ON = (
+    "Memory is on from the person's next message. This turn still runs without it, and nothing said while memory was "
+    "off, this turn included, is saved or read for memories: don't save any of it later unless they ask again. Tell "
+    "them in a sentence or two that memory is on, and that anything from meanwhile they want remembered they say "
+    "again. It is turned off again in [Settings › Memory & documents](/settings/knowledge)."
+)
 
 
 def _tool_row(name: str) -> tuple[str, str, str]:
@@ -1466,6 +1637,8 @@ def tool_change(name: str, label: str, on: bool, *, why: str = "") -> Change:
             actual = registry.is_enabled(name)
         if actual != on:
             return f"Failed to {'enable' if on else 'disable'} tool '{label}'. The setting did not take effect."
+        if name == "memory":
+            return MEMORY_TURNED_ON if on else MEMORY_TURNED_OFF
         if on:
             return _turned_on(name, label)
         return f"MCP client and tool '{label}' disabled." if name == "mcp" else f"Tool '{label}' disabled."
@@ -1477,14 +1650,23 @@ def tool_change(name: str, label: str, on: bool, *, why: str = "") -> Change:
         description = (why or f"Row-Bot needs {label} for this.") + \
             f" You can turn it off again in Settings › {page_title}."
         title = f"Turn on {label}"
+        if name == "memory":
+            description = ("From your next message, Row-Bot remembers what it learns and recalls it, in every chat. "
+                           "Nothing said while memory was off is read. You can turn it off again in "
+                           "Settings › Memory & documents.")
     else:
         cancelled, description, title = "Tool toggle cancelled.", f"{label}: On → Off", f"Turn off {label}"
         description += _OFF_MEANS.get(name, "")
     was = _tool_is_on(name)
+    gate: dict = {}
+    if on and name == "memory":
+        from row_bot.memory_switch import not_from_here
+
+        gate = {"persons_own": "Only you can turn memory on again.", "not_here": not_from_here}
     return Change("tool_toggle", label, f"Settings › {page_title}", href,
                   Value(f"{name}:{'on' if was else 'off'}", "On" if was else "Off"),
                   Value(f"{name}:{'on' if on else 'off'}", "On" if on else "Off"), tier, title, description, apply,
-                  cancelled, setup={"kind": "tool", "label": label} if on else None)
+                  cancelled, setup={"kind": "tool", "label": label} if on else None, **gate)
 
 
 def _prepare_tool_toggle(setting: Setting, value: str) -> Change:
@@ -1737,12 +1919,12 @@ SETTINGS: tuple[Setting, ...] = (
             "'Its own window' or 'Your browser' (from Row-Bot's next start)", _WINDOW[0], _WINDOW[1]),
     Setting("update_channel", "Update channel", "updates", "Updates", "updates.channel", "preference",
             "'Stable' or 'Beta' (only which releases are offered; installing follows their update settings)", _UPDATE_CHANNEL[0], _UPDATE_CHANNEL[1]),
-    Setting("dream_cycle", "Dream Cycle", "knowledge", "Memory", "dream-cycle", "preference", "'on' or 'off'",
+    Setting("dream_cycle", "Dream Cycle", "knowledge", "Memory & documents", "dream-cycle", "preference", "'on' or 'off'",
             _switch_setting("preferences", "dream_cycle.enabled", ("dream_cycle", "enabled"), _dream_switch_result),
             _switch_now("preferences", "dream_cycle", "enabled")),
-    Setting("dream_window", "Dream Cycle", "knowledge", "Memory", "dream-cycle", "preference",
+    Setting("dream_window", "Dream Cycle", "knowledge", "Memory & documents", "dream-cycle", "preference",
             "'START-END' hours, 0–23 (e.g. '1-5')", _prepare_dream_window, _dream_window_now),
-    Setting("run_dream_cycle", "Dream Cycle", "knowledge", "Memory", "dream-cycle", "repair",
+    Setting("run_dream_cycle", "Dream Cycle", "knowledge", "Memory & documents", "dream-cycle", "repair",
             "'now' runs it once", _prepare_run_dream),
     Setting("talk_with", "Talk", "voice", "Voice", "talk", "preference",
             "who listens when the person talks: 'Local' (on this computer) or a cloud service whose key is saved",
@@ -1750,6 +1932,12 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("speak_with", "Speak with", "voice", "Voice", "runtime.speech_output_provider", "preference",
             "who speaks Row-Bot's replies: 'Local' (Kokoro) or a cloud voice whose key is saved",
             _SPEAK_WITH[0], _SPEAK_WITH[1]),
+    Setting("realtime_voice", "Live voice", "voice", "Voice", "live-voice", "preference",
+            "the voice OpenAI Realtime speaks with in Live voice (e.g. 'Marin', 'Cedar')",
+            _prepare_realtime_voice, _realtime_voice_now),
+    Setting("realtime_model", "Live voice", "voice", "Voice", "live-voice", "preference",
+            "OpenAI Realtime's model in Live voice: a gpt-realtime model name, or 'default' (gpt-realtime-2)",
+            _prepare_realtime_model, _realtime_model_now),
     Setting("read_aloud_voice", "Read aloud", "voice", "Voice", "read-aloud", "preference",
             "one of Row-Bot's own voices (row_bot_status 'voice' names the one in use)",
             _READ_ALOUD_VOICE[0], _READ_ALOUD_VOICE[1]),
@@ -1799,6 +1987,9 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("search_model", "Search model", "models", "Models", "search-model", "download",
             "'now' downloads the local model that searches documents and memory, when it isn't there",
             _prepare_search_model),
+    Setting("back_up_now", "Back up and restore", "data", "Data", "backup", "preference",
+            "'now' backs up Row-Bot's data into a zip in the workspace's Backups folder on this computer (never "
+            "anywhere else); its Undo deletes only the file it made", _prepare_back_up_now),
     # No Settings row to point at: Payments is a preview's page, kept out of Settings search.
     Setting("pause_payments", "Pause payments", "", "", "", "preference",
             "'now' pauses every payment at once and stops those not yet sent (the kill switch); resuming is the "
@@ -1923,14 +2114,15 @@ def approval_payload(change: Change) -> dict:
     }
     if change.question:
         # A download reads as Row-Bot's other download cards do: what, how big, from where, kept where.
-        payload.update(question=change.question, risk_class="medium")
+        payload.update(question=change.question, approve_verb="Download", risk_class="medium")
         return payload
     payload["change"] = {"label": change.label, "where": change.where, "href": change.href,
                          "before": change.before.words if change.before else "", "after": change.after.words,
                          "tier": change.tier}
-    if change.action:  # Asked as the action it is: "{after}?", its verb, and what it says either way.
-        payload["change"]["action"] = {"verb": change.action.verb, "doing": change.action.doing,
-                                       "declined": change.cancelled}
+    if change.action:  # Asked as the action it is: "{title}?", its verb, and what it says either way.
+        # Never before → after: an action that can be undone (Back up now) keeps those for its step's Undo.
+        payload["change"].update(before="", after=change.title)
+        payload["change"].update(_action_words(change))
     if change.setup:
         payload["setup"] = change.setup
     return payload
@@ -1938,8 +2130,16 @@ def approval_payload(change: Change) -> dict:
 
 def approve(change: Change) -> str | None:
     """None when the change may be saved; else what the model hears (blocked, or not approved)."""
-    from row_bot.tools.approval_gate import approval_check
+    from row_bot.approval_policy import decision_for_action
+    from row_bot.tools.approval_gate import approval_check, call_binding, current_approval_mode, person_approval
 
+    if change.not_here is not None and (refused := change.not_here()):
+        return refused
+    if change.persons_own and decision_for_action(current_approval_mode()) != "block":
+        payload = approval_payload(change)
+        approved, _line = person_approval(payload, binding=call_binding(TOOL, payload["args"]),
+                                          reason=change.persons_own)
+        return None if approved else change.cancelled
     refusal, _line = approval_check(approval_payload(change), risks=_risks(change.tier), blocked_message=BLOCKED,
                                     cancelled_message="")
     if refusal is None:
@@ -1959,21 +2159,42 @@ def undo_line(change: Change) -> str:
     return UNDO_PREFIX + json.dumps({"setting": change.setting, "value": change.before.canonical,
                                      "now": change.after.canonical, "label": change.label, "where": change.where,
                                      "href": change.href, "before": change.before.words,
-                                     "after": change.after.words}, ensure_ascii=False)
+                                     "after": change.after.words, **_action_words(change)}, ensure_ascii=False)
 
 
-def parse_undo(result: str) -> dict[str, str] | None:
-    """The undo a saved change's result ends with ({setting, value, now} and its words), or None."""
+def _action_words(change: Change) -> dict[str, dict[str, str]]:
+    """An action in words, as its approval card and its step's card take them; {} for a setting change."""
+    return {} if change.action is None else {"action": {"verb": change.action.verb, "doing": change.action.doing,
+                                                        "declined": change.cancelled}}
+
+
+def _undo_of(result: str) -> dict:
+    """What a saved change's Undo line holds; {} without one."""
     for line in reversed(str(result or "").splitlines()):
         if line.startswith(UNDO_PREFIX):
             try:
                 found = json.loads(line[len(UNDO_PREFIX):])
             except ValueError:
-                return None
-            if not isinstance(found, dict) or not all(isinstance(found.get(key), str) for key in _UNDO_KEYS):
-                return None
-            return {key: str(found.get(key) or "") for key in (*_UNDO_KEYS, *_UNDO_WORDS)}
-    return None
+                return {}
+            return found if isinstance(found, dict) else {}
+    return {}
+
+
+def parse_undo(result: str) -> dict[str, str] | None:
+    """The undo a saved change's result ends with ({setting, value, now} and its words), or None."""
+    found = _undo_of(result)
+    if not all(isinstance(found.get(key), str) for key in _UNDO_KEYS):
+        return None
+    return {key: str(found.get(key) or "") for key in (*_UNDO_KEYS, *_UNDO_WORDS)}
+
+
+def undo_action(result: str) -> dict[str, str] | None:
+    """The action an undoable result took ({verb, doing, declined}); None for a setting change."""
+    action = _undo_of(result).get("action")
+    names = ("verb", "doing", "declined")
+    if not isinstance(action, dict) or not all(isinstance(action.get(name), str) and action[name] for name in names):
+        return None
+    return {name: action[name] for name in names}
 
 
 def save(change: Change) -> str:
@@ -2038,7 +2259,7 @@ def undo(setting_id: str, value: str, now: str) -> tuple[str, str]:
     except Exception as exc:
         logger.warning("Undoing %s failed", setting_id, exc_info=True)
         return "unavailable", f"Couldn't undo {proposed.label}: {exc}"
-    return "undone", f"Undone: {proposed.label} is back to {proposed.after.words}."
+    return "undone", proposed.undone or f"Undone: {proposed.label} is back to {proposed.after.words}."
 
 
 def turn_on(name: str, label: str, why: str) -> bool:

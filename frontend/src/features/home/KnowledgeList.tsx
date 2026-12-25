@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Plus, Search, Trash2 } from 'lucide-react';
-import type { KnowledgeGraphNode } from './KnowledgeHome';
+import type { EntitySummaryPage } from '../../api/types';
+import type { KnowledgeGraphNode, MemorySummary } from './KnowledgeHome';
+import { SEARCH_FAILED, useSavedSearch } from './knowledge-scope';
 import { typeSlot } from './knowledge-palette';
 import { When, plural } from './home-format';
 import { humanizeToken } from '../../ui/format';
@@ -20,7 +22,9 @@ const ROW_HEIGHT = 36;
 const OVERSCAN = 10;
 
 const SOURCES: Record<string, string> = {
-  manual: 'Saved by you',
+  // What the person typed here and what Row-Bot saved with its memory tool: the
+  // record can't tell them apart for good (an edit by either looks the same).
+  manual: 'Saved by you or by Row-Bot',
   extraction: 'From conversations',
   document: 'From documents',
   wiki: 'Wiki and Dream Cycle',
@@ -63,6 +67,7 @@ export function PhoneMemoryList({
   total,
   sources,
   onOpen,
+  search,
   onDelete,
   onAdd,
   onImport,
@@ -72,11 +77,16 @@ export function PhoneMemoryList({
   onShowEverything,
 }: {
   nodes: readonly KnowledgeGraphNode[];
-  /** Every saved memory, also those not loaded. */
+  /** Every memory in the scope, also those not loaded. */
   total: number;
   /** The source buckets saved memories come from. */
   sources: readonly string[];
-  onOpen: (id: string) => void;
+  onOpen: (memory: MemorySummary) => void;
+  /** Search every memory in the scope: asked while some aren't loaded. */
+  search?: (
+    query: { query: string; entityType?: string; source?: string },
+    signal: AbortSignal,
+  ) => Promise<EntitySummaryPage>;
   onDelete?: (id: string, subject: string) => void;
   onAdd?: () => void;
   /** Import memories and Add documents: the empty list's other ways to start. */
@@ -150,7 +160,30 @@ export function PhoneMemoryList({
         ),
     [filter, needle, nodes],
   );
-  if (!total && !none)
+  // Some memories aren't loaded: the server looks through those too.
+  const searchKind = useMemo(
+    () =>
+      search && nodes.length < total
+        ? (text: string, signal: AbortSignal) =>
+            search(
+              {
+                query: text,
+                entityType: filter.startsWith('type:')
+                  ? filter.slice(5)
+                  : undefined,
+                source: filter === 'source:import' ? 'import' : undefined,
+              },
+              signal,
+            )
+        : undefined,
+    [filter, nodes.length, search, total],
+  );
+  const saved = useSavedSearch(searchKind, query.trim());
+  const more = useMemo(() => {
+    const loaded = new Set(nodes.map((node) => node.id));
+    return saved.items.filter((item) => !loaded.has(item.id));
+  }, [nodes, saved.items]);
+  if (!total && none === undefined)
     return (
       <div className="phone-memory-empty">
         <strong>No memories yet</strong>
@@ -214,16 +247,18 @@ export function PhoneMemoryList({
         options={chips}
       />
       <p className="visually-hidden" role="status">
-        {needle || filter ? plural(rows.length, 'memory', 'memories') : ''}
+        {(needle || filter) && !saved.searching
+          ? plural(rows.length + more.length, 'memory', 'memories')
+          : ''}
       </p>
-      {rows.length > 0 ? (
+      {rows.length + more.length > 0 ? (
         <ul className="phone-chat-list-rows" aria-label="Memories">
           {rows.map((node) => (
             <li key={node.id} className="phone-row phone-memory-row">
               <button
                 type="button"
                 className="phone-row-main"
-                onClick={() => onOpen(node.id)}
+                onClick={() => onOpen(node)}
               >
                 <span className="phone-row-text">
                   <span className="phone-row-title">{node.subject}</span>
@@ -254,8 +289,35 @@ export function PhoneMemoryList({
               )}
             </li>
           ))}
+          {more.map((memory) => (
+            <li key={memory.id} className="phone-row phone-memory-row">
+              <button
+                type="button"
+                className="phone-row-main"
+                onClick={() => onOpen(memory)}
+              >
+                <span className="phone-row-text">
+                  <span className="phone-row-title">{memory.subject}</span>
+                  <span className="phone-row-meta">
+                    {[humanizeToken(memory.entity_type), memory.description]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </span>
+                </span>
+              </button>
+              {onDelete && (
+                <IconButton
+                  label={`Delete ${memory.subject}`}
+                  className="phone-memory-delete"
+                  onClick={() => onDelete(memory.id, memory.subject)}
+                >
+                  <Trash2 size={18} aria-hidden />
+                </IconButton>
+              )}
+            </li>
+          ))}
         </ul>
-      ) : !needle && !total && none ? (
+      ) : !needle && !total && none !== undefined ? (
         <p className="phone-memory-none">
           <span>{none}</span>
           {onShowEverything && (
@@ -266,21 +328,38 @@ export function PhoneMemoryList({
         </p>
       ) : (
         <p className="phone-memory-none">
-          {needle
-            ? `No memory matches “${query.trim()}”.`
-            : 'No memories of this kind.'}
+          {saved.searching
+            ? 'Searching every memory…'
+            : saved.failed
+              ? SEARCH_FAILED
+              : needle
+                ? `No memory matches “${query.trim()}”.`
+                : 'No memories of this kind.'}
         </p>
       )}
-      {onShowAll && nodes.length < total && (
+      {saved.failed && rows.length > 0 && (
+        <p className="phone-memory-note">{SEARCH_FAILED}</p>
+      )}
+      {!needle && nodes.length < total && (
         <p className="phone-memory-note">
           Showing {nodes.length.toLocaleString()} of {total.toLocaleString()}.{' '}
-          <button
-            type="button"
-            className="knowledge-caption-action"
-            onClick={onShowAll}
-          >
-            Show all
-          </button>
+          {onShowAll ? (
+            <button
+              type="button"
+              className="knowledge-caption-action"
+              onClick={onShowAll}
+            >
+              Show all
+            </button>
+          ) : (
+            search && 'Search finds the rest.'
+          )}
+        </p>
+      )}
+      {saved.total > saved.items.length && (
+        <p className="phone-memory-note">
+          {plural(saved.total, 'memory matches', 'memories match')}. Type more
+          to narrow them down.
         </p>
       )}
     </>
@@ -483,7 +562,14 @@ export default function KnowledgeList({
                   {humanizeToken(node.entity_type)}
                 </span>
               </td>
-              <td>{sourceWords(node.source, node.source_label)}</td>
+              <td>
+                <span
+                  className="knowledge-list-source"
+                  title={sourceWords(node.source, node.source_label)}
+                >
+                  {sourceWords(node.source, node.source_label)}
+                </span>
+              </td>
               <td data-numeric="true">{node.relation_count}</td>
               <td>
                 <When value={node.updated_at} fallback="" />

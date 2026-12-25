@@ -3,7 +3,13 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import KnowledgeHome from './KnowledgeHome';
 import type { KnowledgeDocumentsProps } from './KnowledgeDocuments';
-import { chooseFrom, empty, openView, props } from './knowledge-test-data';
+import {
+  chooseFrom,
+  empty,
+  openView,
+  props,
+  windowWidth,
+} from './knowledge-test-data';
 
 // The seams Knowledge › Documents (track C) fills in, with the view built:
 // a stand-in that shows what Knowledge asked of it.
@@ -73,6 +79,26 @@ describe('Knowledge with its Documents view', () => {
     );
     expect(screen.getByRole('radio', { name: 'Documents' })).toBeChecked();
     expect(shown()).toHaveTextContent('scope=general focus=doc-9');
+  });
+
+  it('a phone says what stops search in Memories and Documents, not in Review', async () => {
+    windowWidth(390);
+    const user = userEvent.setup();
+    render(
+      <KnowledgeHome
+        {...props({
+          cleanUp: <p>Clean-up</p>,
+          searchStatus: <p>Search needs its model</p>,
+        })}
+      />,
+    );
+    const line = () => screen.queryByText('Search needs its model');
+    expect(line()).toBeVisible();
+    await user.click(screen.getByRole('radio', { name: 'Documents' }));
+    expect(shown()).toBeVisible();
+    expect(line()).toBeVisible();
+    await user.click(screen.getByRole('radio', { name: /^Review/ }));
+    expect(line()).toBeNull();
   });
 
   it('Review lists every document that needs you, whatever the scope', async () => {

@@ -1,4 +1,108 @@
 {
+  "$defs": {
+    "AppPermission": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "maxLength": 128,
+          "title": "Label",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 256,
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "label"
+      ],
+      "title": "AppPermission",
+      "type": "object"
+    },
+    "PlanPermission": {
+      "additionalProperties": false,
+      "description": "One thing an app's sign-in can allow, in the words of its reviewed way.",
+      "properties": {
+        "kind": {
+          "enum": [
+            "reads",
+            "changes",
+            "spends",
+            "account"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "label": {
+          "maxLength": 128,
+          "title": "Label",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 256,
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "label",
+        "kind"
+      ],
+      "title": "PlanPermission",
+      "type": "object"
+    },
+    "PlanSignedBefore": {
+      "additionalProperties": false,
+      "description": "What the person chose for the sign-in that ended: signing in again starts from it, never from less.",
+      "properties": {
+        "reads_only": {
+          "title": "Reads Only",
+          "type": "boolean"
+        },
+        "spends": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 64,
+          "title": "Spends",
+          "type": "array"
+        }
+      },
+      "required": [
+        "reads_only",
+        "spends"
+      ],
+      "title": "PlanSignedBefore",
+      "type": "object"
+    },
+    "PlanSignedIn": {
+      "additionalProperties": false,
+      "description": "A sign-in saved before setup finished: what the service allowed, and whether it only looks things up.",
+      "properties": {
+        "allowed": {
+          "items": {
+            "$ref": "#/$defs/AppPermission"
+          },
+          "maxItems": 200,
+          "title": "Allowed",
+          "type": "array"
+        },
+        "limited": {
+          "title": "Limited",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "allowed",
+        "limited"
+      ],
+      "title": "PlanSignedIn",
+      "type": "object"
+    }
+  },
   "additionalProperties": false,
   "properties": {
     "access_preset": {
@@ -31,9 +135,44 @@
       "title": "Downloads",
       "type": "array"
     },
+    "makes": {
+      "default": false,
+      "title": "Makes",
+      "type": "boolean"
+    },
+    "permissions": {
+      "items": {
+        "$ref": "#/$defs/PlanPermission"
+      },
+      "maxItems": 64,
+      "title": "Permissions",
+      "type": "array"
+    },
     "runs_locally": {
       "title": "Runs Locally",
       "type": "boolean"
+    },
+    "signed_before": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PlanSignedBefore"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "signed_in": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PlanSignedIn"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "turns_on_chats": {
       "default": false,

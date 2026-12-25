@@ -41,14 +41,16 @@ pytestmark = pytest.mark.subsystem
 # (22 Dec 2026, 5.6, tools audit WP3), +142: one web_search(query, source) is bound where duckduckgo was, and
 # wikipedia, arxiv and youtube_search (on demand, 1,894 characters) are its sources.
 # Lowered to 34,750 (22 Dec 2026, tools audit WP3b), -200: row_bot_status 'docs' replaced row_bot_docs; the agent's
-# wiki_rebuild and wiki_stats are gone (Settings › Knowledge, and the vault's numbers in 'memory').
+# wiki_rebuild and wiki_stats are gone (Settings › Memory & documents, and the vault's numbers in 'memory').
 # Lowered to 34,640 (22 Dec 2026, tools audit WP3c), -110: code_folder(action=create|use|clone) replaced
 # create_code_folder and use_code_folder (bound) and clone_repository (on demand).
 # Raised to 34,750 (23 Dec 2026, tools audit WP3d b), +110: read_url reads a YouTube link as its transcript (a
 # language argument and one sentence) while YouTube is on, and youtube_transcript (on demand) is gone.
 # Lowered to 34,621 (23 Dec 2026, tools audit WP3d a), -129: weather, row_bot_proposal and search_conversations with no
 # query replaced six tools (on demand, so tool_search's catalog names four fewer).
-BUDGET = 34_621
+# Raised to 34,626 (24 Dec 2026, 5.6), +5: tool_search's catalog names media_delete (deleting a chat's file, on
+# demand).
+BUDGET = 34_626
 SNAPSHOT = Path(__file__).resolve().parents[2] / "snapshots" / "tools" / "plain_chat_tool_set.txt"
 # The same chat with a code folder (23 Dec 2026, 5.6, tools audit WP7): its Git and sandbox steps are on demand,
 # and developer_preview_patch and developer_git_status became developer_apply_patch's dry run and
@@ -185,6 +187,29 @@ def test_a_tool_offered_on_demand_runs_when_called_by_its_own_name(plain_chat):
     plain_chat.run(call_by_name)
 
     assert seen == ["speak"]
+
+
+def test_the_prompt_says_row_bot_acts_on_itself_only_where_it_can(plain_chat, monkeypatch):
+    """qwen3.8:27b answered "Back up Row-Bot before I update" by looking for Row-Bot's data folder in the shell,
+    never searching for the tool that does it. A read-only Agent Profile sees that tool and is refused it."""
+    agent = plain_chat.agent
+
+    def guidance() -> str:
+        return plain_chat.run(lambda graph, on_demand: agent._agent_runtime_guidance(agent._current_tool_group_names()))
+
+    said = guidance()
+    assert "ROW-BOT ITSELF" in said and "a backup" in said and "row_bot_update_setting (tool_search finds it)" in said
+    assert guidance() == said  # turn to turn
+
+    snapshot = agent._dispatch_profile_snapshot
+    monkeypatch.setattr(agent, "_dispatch_profile_snapshot", lambda: {"tool_policy_json": {"capability": "read_only"}})
+    assert "ROW-BOT ITSELF" not in guidance()
+    monkeypatch.setattr(agent, "_dispatch_profile_snapshot", snapshot)
+    plain_chat.allowlist = ("sound", "task")
+    assert "ROW-BOT ITSELF" not in guidance()
+    plain_chat.allowlist = None
+    plain_chat.enabled = [name for name in plain_chat.enabled if name != "row_bot_status"]
+    assert "ROW-BOT ITSELF" not in guidance()
 
 
 def test_searching_again_for_a_found_tool_says_to_call_it_and_a_search_loop_ends_the_turn(plain_chat):

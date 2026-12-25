@@ -5,12 +5,12 @@ import {
   type AppearancePreference,
   type ProjectCreateRequest,
   type ProjectUpdateRequest,
-  type StorageFreeUpRequest,
 } from '../../../contracts/client-platform/v1/typescript/client';
 import { aborted, clientError, failureStatus } from './errors';
 import { LiveUpdates } from './live-updates';
 import { networkFailure, reportNetworkFailures } from './network-failure';
 import { Acknowledgements } from './acknowledgements';
+import type { DeviceDrafts, KeptDraft } from './device-drafts';
 import { projectionBytes } from './projection-size';
 import {
   applyVisibility,
@@ -28,6 +28,7 @@ import type {
   RowBotSandboxCreate,
   VideoBrand,
   VideoProjectChange,
+  VideoProjectMake,
   VideoSceneApproval,
   VideoProjectExport,
   DictationScope,
@@ -311,6 +312,16 @@ export class ClientController {
   /** Edits made here, per chat: a draft read back from the server is none. */
   private draftEditCounts = new Map<string, number>();
   private draftStates = new Map<string, ClientState['draftStatus']>();
+  /** Keeps unsent text in this browser until Row-Bot has it. */
+  private device: DeviceDrafts | null = null;
+  /** The Row-Bot whose drafts this page has read back from this browser. */
+  private deviceRead = '';
+  /** The saved draft a draft read back from this browser was written over. */
+  private keptOver = new Map<string, string | null>();
+  /** Messages on their way: their text stays in this browser until they arrive. */
+  private sending = new Map<string, NonNullable<KeptDraft['sending']>>();
+  /** Everyday chats made here, which the list may not show yet. */
+  private everyday = new Set<string>();
   private seen = new Set<string>();
   private sequences = new Map<string, bigint>();
   private commandClaims = new Map<
@@ -1084,6 +1095,7 @@ export class ClientController {
         this.dirtyDrafts.add(id);
       }
       this.unsavedDrafts.clear();
+      const onTheirWay = this.readDeviceDrafts(handshake.instance_id);
       this.update({ handshake, status: 'ready' });
       this.firstScreenIn(FIRST_SCREEN_LONGEST_MS);
       this.startLive();
@@ -1094,6 +1106,8 @@ export class ClientController {
       const library = this.loadMoreConversations(true).finally(() => {
         this.listRead = true;
         this.noteFirstScreen();
+        for (const [id, message] of onTheirWay)
+          void this.settleSending(id, message);
       });
       let opening: Promise<void> | undefined;
       const reopen =
@@ -1459,6 +1473,7 @@ export class ClientController {
    */
   forgetConversation(id: string): void {
     if (this.disposed) return;
+    this.forgetOnDevice(id);
     const conversations = this.state.conversations.filter(
       (row) => row.id !== id,
     );
@@ -1619,7 +1634,8 @@ export class ClientController {
         const local = this.drafts.get(id);
         // Typing while the initial read is pending must not strand an unsaved
         // draft. A pre-existing saved draft needs review before replacement,
-        // unless it already holds exactly what was typed.
+        // unless it already holds exactly what was typed, or is the one this
+        // browser's own text was written over.
         if (
           local &&
           local.text === draft.text &&
@@ -1628,7 +1644,10 @@ export class ClientController {
         ) {
           this.dirtyDrafts.delete(id);
           this.draftStates.set(id, 'saved');
-        } else if (draft.text || draft.attachments.length) {
+        } else if (
+          (draft.text || draft.attachments.length) &&
+          this.keptOver.get(id) !== draft.revision
+        ) {
           this.draftStates.set(id, 'conflict');
         } else {
           void this.saveDraft(id);
@@ -1648,6 +1667,8 @@ export class ClientController {
         status: 'ready',
         error: null,
       });
+      this.keptOver.delete(id);
+      this.keepOnDevice(id);
       if (this.visible) this.beginObservation(id, ticket, true);
     } catch (error) {
       if (ticket === this.selectionNumber) this.conversationFailed(id, error);
@@ -2279,9 +2300,102 @@ export class ClientController {
     this.drafts.set(id, draft);
     this.draftEditCounts.set(id, this.draftEdits(id) + 1);
     this.dirtyDrafts.add(id);
+    this.keepOnDevice(id);
     this.setDraftStatus(id, 'saving');
     void this.saveDraft(id);
   }
+  /**
+   * Keeps what the person writes in this browser until Row-Bot has it, so a
+   * reload, or a phone closing the app, loses nothing. Call it before `start`.
+   */
+  keepDraftsOnDevice(store: DeviceDrafts): void {
+    this.device = store;
+  }
+  /** The chat's unsent text as it is now; nothing left to keep is forgotten. */
+  private keepOnDevice(id: string): void {
+    const instance = this.state.handshake?.instance_id;
+    if (!this.device || !instance) return;
+    const draft = this.dirtyDrafts.has(id) ? this.getDraft(id) : null;
+    const sending = this.sending.get(id) ?? null;
+    if (!draft && !sending) return this.device.forget(instance, id);
+    const chat =
+      this.state.conversation?.id === id
+        ? this.state.conversation
+        : (this.state.conversations.find((row) => row.id === id) ??
+          this.state.typedConversations?.rows.find((row) => row.id === id));
+    // Never an incognito chat's, nor one's not known to be an everyday chat.
+    if (chat ? chat.incognito : !this.everyday.has(id))
+      return chat && this.forgetOnDevice(id);
+    this.device.keep(instance, id, {
+      text: draft?.text ?? '',
+      attachments: draft?.attachments ?? [],
+      revision: this.draftRevisions.get(id) ?? this.keptOver.get(id) ?? null,
+      sending,
+    });
+  }
+  private forgetOnDevice(id: string): void {
+    this.sending.delete(id);
+    const instance = this.state.handshake?.instance_id;
+    if (instance) this.device?.forget(instance, id);
+  }
+  /** Once per page and Row-Bot: unsent text comes back; messages that were on their way are returned. */
+  private readDeviceDrafts(
+    instance: string,
+  ): [string, NonNullable<KeptDraft['sending']>][] {
+    if (!this.device || this.deviceRead === instance) return [];
+    this.deviceRead = instance;
+    const onTheirWay: [string, NonNullable<KeptDraft['sending']>][] = [];
+    for (const [id, kept] of this.device.chats(instance)) {
+      if ((kept.text || kept.attachments.length) && !this.drafts.has(id)) {
+        this.drafts.set(id, { text: kept.text, attachments: kept.attachments });
+        this.dirtyDrafts.add(id);
+        this.keptOver.set(id, kept.revision);
+      }
+      if (kept.sending && !this.sending.has(id)) {
+        this.sending.set(id, kept.sending);
+        onTheirWay.push([id, kept.sending]);
+      }
+    }
+    return onTheirWay;
+  }
+  /** A message this page closed on: Row-Bot has it, or its text goes back in the chat's composer. */
+  private async settleSending(
+    id: string,
+    message: NonNullable<KeptDraft['sending']>,
+  ): Promise<void> {
+    const status = await this.receipt(message.commandId).then(
+      (receipt) => receipt.status,
+      (error) =>
+        clientError(error).code === 'not_found' ? 'rejected' : 'uncertain',
+    );
+    if (this.sending.get(id)?.commandId !== message.commandId) return;
+    if (status === 'rejected') {
+      const now = this.getDraft(id);
+      this.setDraft(id, {
+        text: [message.text, now.text].filter(Boolean).join('\n\n'),
+        attachments: [...message.attachments, ...now.attachments],
+      });
+    } else if (status !== 'accepted' && status !== 'completed') return; // Not known yet: the text stays kept.
+    this.releaseSending(id, message.commandId);
+  }
+  /** This text is leaving the composer: this browser keeps it until Row-Bot has the message. */
+  holdSending(
+    id: string,
+    commandId: string,
+    draft: { text: string; attachments: import('./types').AttachmentView[] },
+  ): void {
+    this.sending.set(id, { commandId, ...draft });
+    this.keepOnDevice(id);
+  }
+  /** Row-Bot has the message, or its text is back in the composer. */
+  releaseSending(id: string, commandId: string): void {
+    if (this.sending.get(id)?.commandId !== commandId) return;
+    this.sending.delete(id);
+    this.keepOnDevice(id);
+  }
+  /** Reads a chat as opening it would, without opening it. */
+  readConversation = (id: string, signal?: AbortSignal) =>
+    this.query(() => this.transport.openConversation?.(id, signal));
   private async saveDraft(id: string): Promise<void> {
     if (
       !this.transport.saveDraft ||
@@ -2311,6 +2425,7 @@ export class ClientController {
         this.announceDraft(id, result.revision);
         if (this.drafts.get(id) === draft) {
           this.dirtyDrafts.delete(id);
+          this.keepOnDevice(id);
           this.setDraftStatus(id, 'saved');
           break;
         }
@@ -2426,6 +2541,31 @@ export class ClientController {
         signal,
       ),
     );
+  /** What deleting a chat's file would take, or why it can't go (5.6). */
+  planChatFileDelete = (
+    conversation: string,
+    ref: string,
+    signal?: AbortSignal,
+  ) =>
+    this.query(() =>
+      this.transport.planChatFileDelete?.(conversation, { ref }, signal),
+    );
+  /** Delete it: every version and part, held for ten minutes. */
+  deleteChatFile = (conversation: string, ref: string, signal?: AbortSignal) =>
+    this.query(() =>
+      this.transport.deleteChatFile?.(conversation, { ref }, signal),
+    );
+  undoChatFileDelete = (
+    conversation: string,
+    hold_id: string,
+    signal?: AbortSignal,
+  ) =>
+    this.query(() =>
+      this.transport.undoChatFileDelete?.(conversation, { hold_id }, signal),
+    );
+  /** A file deleted in the last ten minutes, while it can be brought back. */
+  deletedFile = (hold_id: string, signal?: AbortSignal) =>
+    this.query(() => this.transport.deletedFile?.(hold_id, signal));
   /** Undo on the Remembered chip: forget the memory its save step added (G1). */
   forgetSavedMemory = (
     conversation: string,
@@ -2480,6 +2620,7 @@ export class ClientController {
     } else {
       this.drafts.set(id, { text: saved.text, attachments: saved.attachments });
       this.dirtyDrafts.delete(id);
+      this.keepOnDevice(id);
       this.setDraftStatus(id, 'saved');
       this.trimCleanDrafts();
     }
@@ -3018,6 +3159,11 @@ export class ClientController {
     body: import('./types').IntegrationSettleRequest,
     signal?: AbortSignal,
   ) => this.query(() => this.transport.settleIntegration?.(body, signal));
+  /** Stop an app that is still starting (its files are being checked). */
+  stopIntegration = (
+    body: import('./types').IntegrationSettleRequest,
+    signal?: AbortSignal,
+  ) => this.query(() => this.transport.stopIntegration?.(body, signal));
   uploadIntegration = (file: Blob, name: string, signal?: AbortSignal) =>
     this.query(() => this.transport.uploadIntegration?.(file, name, signal));
   integrationDetail = (
@@ -3172,8 +3318,8 @@ export class ClientController {
     this.query(() => this.transport.knowledgeRecalls?.(signal));
   knowledgeChangeLog = (signal?: AbortSignal) =>
     this.query(() => this.transport.knowledgeChangeLog?.(signal));
-  knowledgeGraph = (limit = 250, signal?: AbortSignal) =>
-    this.query(() => this.transport.knowledgeGraph?.(limit, signal));
+  knowledgeGraph = (limit = 250, signal?: AbortSignal, project = '') =>
+    this.query(() => this.transport.knowledgeGraph?.(limit, signal, project));
   monitorSnapshot = (signal?: AbortSignal) =>
     this.query(() => this.transport.monitorSnapshot?.(signal));
   /** Background processes (F1, F6): every one, or one conversation's, running ones first. */
@@ -3209,6 +3355,15 @@ export class ClientController {
         throw clientError({ code: 'capability_unavailable' });
       return this.transport.stopRecording(recordingId, signal);
     });
+  /** Try again to save a recording whose video couldn't be saved to its chat and was kept. */
+  saveRecording = (recordingId: string) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.saveRecording)
+        throw clientError({ code: 'capability_unavailable' });
+      return this.transport.saveRecording(recordingId, signal);
+    });
+  revealRecording = (recordingId: string, signal?: AbortSignal) =>
+    this.query(() => this.transport.revealRecording?.(recordingId, signal));
   /** A conversation's code folder's sandbox (F18): Docker, its image, what Prepare would install. */
   conversationSandbox = (conversationId: string, signal?: AbortSignal) =>
     this.query(() =>
@@ -3275,6 +3430,9 @@ export class ClientController {
     this.query(() =>
       this.transport.conversationLinks?.(conversationId, signal),
     );
+  /** The names of the chats an answer in this one links to. */
+  linkedChats = (conversationId: string, ids: string[], signal?: AbortSignal) =>
+    this.query(() => this.transport.linkedChats?.(conversationId, ids, signal));
   /** Stop a chat that isn't the open one: read first, as its revision moves while it works. */
   stopOther = async (conversationId: string) => {
     const { revision } = await this.query(() =>
@@ -3415,6 +3573,25 @@ export class ClientController {
         project,
         document,
         { always_include: alwaysInclude },
+        signal,
+      );
+    });
+  /** The documents a chat is pointed at (H3): it searches only those. */
+  conversationDocuments = (conversation: string, signal?: AbortSignal) =>
+    this.query(() =>
+      this.transport.conversationDocuments?.(conversation, signal),
+    );
+  pointConversationAt = (
+    conversation: string,
+    documentIds: string[],
+    all = false,
+  ) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.pointConversationAt)
+        throw clientError({ code: 'capability_unavailable' });
+      return this.transport.pointConversationAt(
+        conversation,
+        { document_ids: documentIds, all },
         signal,
       );
     });
@@ -3560,8 +3737,10 @@ export class ClientController {
     this.query(() => this.transport.changeVideoProject?.(projectId, change));
   restoreVideoProject = (projectId: string, number: number) =>
     this.query(() => this.transport.restoreVideoProject?.(projectId, number));
-  makeVideoProject = (projectId: string) =>
-    this.query(() => this.transport.makeVideoProject?.(projectId));
+  stopVideoProject = (projectId: string, number: number) =>
+    this.query(() => this.transport.stopVideoProject?.(projectId, number));
+  makeVideoProject = (projectId: string, choice?: VideoProjectMake) =>
+    this.query(() => this.transport.makeVideoProject?.(projectId, choice));
   approveVideoScenes = (projectId: string, approval: VideoSceneApproval) =>
     this.query(() => this.transport.approveVideoScenes?.(projectId, approval));
   videoSceneFrame = (
@@ -3692,12 +3871,20 @@ export class ClientController {
     this.query(() => this.transport.storage?.(signal));
   planStorageFreeUp = (area: string, signal?: AbortSignal) =>
     this.query(() => this.transport.planStorageFreeUp?.(area, signal));
-  freeUpStorage = (area: string, include?: StorageFreeUpRequest['include']) =>
-    this.query(() => this.transport.freeUpStorage?.(area, include));
+  freeUpStorage = (area: string) =>
+    this.query(() => this.transport.freeUpStorage?.(area));
   putBackStorageHeld = (area: string, holdId: string) =>
     this.query(() => this.transport.putBackStorageHeld?.(area, holdId));
   deleteStorageHeld = (area: string) =>
     this.query(() => this.transport.deleteStorageHeld?.(area));
+  deleteStorageRemoved = (
+    area: string,
+    copyId: string | null,
+    lastText = false,
+  ) =>
+    this.query(() =>
+      this.transport.deleteStorageRemoved?.(area, copyId, lastText),
+    );
   openStorageFolder = (area: string) =>
     this.query(() => this.transport.openStorageFolder?.(area));
   /** The Python installed for the person's code (L3-5). */
@@ -4062,6 +4249,12 @@ export class ClientController {
         throw clientError({ code: 'unsupported_command' });
       return this.transport.knowledgeForgetCopies(source, signal);
     });
+  knowledgeForgetCopy = (command: string) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.knowledgeForgetCopy)
+        throw clientError({ code: 'unsupported_command' });
+      return this.transport.knowledgeForgetCopy(command, signal);
+    });
   deleteKnowledgeForgetCopy = (command: string) =>
     this.authenticatedResult((signal) => {
       if (!this.transport.deleteKnowledgeForgetCopy)
@@ -4151,8 +4344,16 @@ export class ClientController {
   };
   wikiStatus = (folderGrant?: string, signal?: AbortSignal) =>
     this.query(() => this.transport.wikiStatus?.(folderGrant, signal));
+  wikiCopies = (signal?: AbortSignal) =>
+    this.query(() => this.transport.wikiCopies?.(signal));
   openWikiFolder = (signal?: AbortSignal) =>
     this.query(() => this.transport.openWikiFolder?.(signal));
+  deleteWikiKeptNote = (note: string) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.deleteWikiKeptNote)
+        throw clientError({ code: 'unsupported_command' });
+      return this.transport.deleteWikiKeptNote(note, signal);
+    });
   wikiArticles = (folderGrant: string, cursor?: string, signal?: AbortSignal) =>
     this.query(() =>
       this.transport.wikiArticles?.(folderGrant, cursor, signal),
@@ -4727,10 +4928,11 @@ export class ClientController {
     conversation: string,
     batch: string,
     revision: string,
+    depth: 'read' | 'search' = 'read',
   ) => {
     const input = validateWire<
       import('./types').DocumentProcessingReviewRequest
-    >('DocumentProcessingReviewRequest', { batch_id: batch, revision });
+    >('DocumentProcessingReviewRequest', { batch_id: batch, revision, depth });
     const result = await this.query(() =>
       this.transport.reviewDocumentProcessing?.(conversation, input),
     );
@@ -4767,6 +4969,7 @@ export class ClientController {
         conversation_id: string;
         batch_id: string;
         revision: string;
+        depth?: 'read' | 'search';
         review_id: string;
       };
     },
@@ -4793,6 +4996,60 @@ export class ClientController {
       );
     });
     return this.documentProcessingResult(result, original.command_id);
+  };
+  /** What keeping a chat's file in Knowledge would do (H2): changes nothing. */
+  reviewDocumentKeep = async (
+    conversation: string,
+    reference: string,
+    signal?: AbortSignal,
+  ) => {
+    const input = validateWire<import('./types').DocumentKeepReviewRequest>(
+      'DocumentKeepReviewRequest',
+      { attachment_ref: reference },
+    );
+    const result = await this.query(() =>
+      this.transport.reviewDocumentKeep?.(conversation, input, signal),
+    );
+    if (
+      result.conversation_id !== conversation ||
+      result.attachment_ref !== reference
+    )
+      throw clientError({ code: 'protocol_incompatible' });
+    return result;
+  };
+  documentKeepReceipt = async (conversation: string, command: string) => {
+    const result = await this.query(() =>
+      this.transport.documentKeepReceipt?.(conversation, command),
+    );
+    if (result.command_id !== command)
+      throw clientError({ code: 'protocol_incompatible' });
+    return result;
+  };
+  executeDocumentKeep = async (original: {
+    command_id: string;
+    type: 'document.keep';
+    payload: import('./types').DocumentKeepPayload;
+  }) => {
+    const handshake = this.state.handshake;
+    if (!handshake) throw clientError({ code: 'authentication_required' });
+    const command = {
+      ...original,
+      client_session_id: handshake.client_session_id,
+      expected_revision: '0',
+    };
+    if (!isCommand(command)) throw clientError({ code: 'invalid_command' });
+    const result = await this.authenticatedResult((signal) => {
+      if (!this.transport.executeDocumentKeep)
+        throw clientError({ code: 'unsupported_command' });
+      return this.transport.executeDocumentKeep(
+        original.payload.conversation_id,
+        command,
+        signal,
+      );
+    });
+    if (result.command_id !== original.command_id)
+      throw clientError({ code: 'protocol_incompatible' });
+    return result;
   };
   documentQueue = (
     options: { kind: 'batches' | 'jobs'; batch_id?: string; cursor?: string },
@@ -5500,6 +5757,7 @@ export class ClientController {
     tier?: string,
     cursor?: string,
     signal?: AbortSignal,
+    project = '',
   ) =>
     this.query(() =>
       this.transport.knowledgeEntities?.(
@@ -5510,6 +5768,7 @@ export class ClientController {
         tier,
         cursor,
         signal,
+        project,
       ),
     );
   savedDocuments = (
@@ -5517,9 +5776,24 @@ export class ClientController {
     status?: string,
     cursor?: string,
     signal?: AbortSignal,
+    project = '',
   ) =>
     this.query(() =>
-      this.transport.savedDocuments?.(query, status, cursor, signal),
+      this.transport.savedDocuments?.(query, status, cursor, signal, project),
+    );
+  documentDetail = (
+    documentId: string,
+    sectionsCursor?: string,
+    factsCursor?: string,
+    signal?: AbortSignal,
+  ) =>
+    this.query(() =>
+      this.transport.documentDetail?.(
+        documentId,
+        sectionsCursor,
+        factsCursor,
+        signal,
+      ),
     );
   cachedTools = (
     source?: import('./types').ToolCatalogPage['items'][number]['source'],
@@ -6692,6 +6966,13 @@ export class ClientController {
     } as Command;
     const receipt = await this.command(target, command, identity);
     onReceipt?.(receipt);
+    const { incognito } = payload as { incognito?: boolean };
+    if (type === 'conversation.create' && !incognito && receipt.conversation_id)
+      this.everyday.add(receipt.conversation_id);
+    if (target && type === 'conversation.incognito' && incognito) {
+      this.everyday.delete(target);
+      this.forgetOnDevice(target);
+    }
     // A fork opens the new conversation; the original's reads follow, as they
     // wait their turn behind the chat's live reads (a fork waited past 10 s).
     const forked = type === 'conversation.fork';

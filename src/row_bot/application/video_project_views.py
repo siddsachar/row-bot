@@ -4,7 +4,8 @@ The person's changes are new versions by "you", made on the version they saw (a 
 refused, so two editors never overwrite each other). A change to a made video makes it again; a
 change to a storyboard (C1) stays a storyboard until the person makes it. Approving a scene marks
 it on its version. Making a video downloads nothing: when ffmpeg isn't here yet, the panel says
-to ask Row-Bot, whose step asks to download it.
+to ask Row-Bot, whose step asks to download it. When its lines would go to the person's cloud voice (5.6), a
+version is saved but not made until they agree in the panel (``voice_ask``).
 """
 
 from __future__ import annotations
@@ -17,7 +18,8 @@ from row_bot.video_projects import ProjectError
 
 class ProjectRefused(ValueError):
     """The change can't be made: ``video_project_stale`` (a newer version is there), ``video_project_invalid``
-    (a scene can't be used) or ``video_project_needs_ffmpeg``."""
+    (a scene can't be used), ``video_project_needs_ffmpeg`` or ``video_project_asks_voice`` (more would go to the
+    cloud voice than the person agreed to)."""
 
 
 def _project(project_id: str) -> video_projects.Project | None:
@@ -43,6 +45,14 @@ def _need_ffmpeg() -> None:
         raise ProjectRefused("video_project_needs_ffmpeg")
 
 
+def _make_unless_asking(project: video_projects.Project, number: int) -> None:
+    """Make a version, unless its lines need the person's yes first: it waits, saved, for their answer."""
+    fresh = _stored(project)
+    version = fresh.version(number)
+    if version is not None and video_projects.voice_ask(fresh, version) is None:
+        video_projects.make(fresh, number, cloud_agreed=video_projects.cloud_lines(fresh, version) is not None)
+
+
 def change_video_project(project_id: str, body: dict[str, Any]) -> dict[str, Any] | None:
     project = _project(project_id)
     if project is None:
@@ -65,7 +75,7 @@ def change_video_project(project_id: str, body: dict[str, Any]) -> dict[str, Any
     except ProjectError as error:
         raise ProjectRefused("video_project_stale" if error.stale else "video_project_invalid") from None
     if making:
-        video_projects.make(project, version.number)
+        _make_unless_asking(project, version.number)
     return video_projects.view(_stored(project), version.number)
 
 
@@ -115,8 +125,22 @@ def restore_video_project(project_id: str, number: int) -> dict[str, Any] | None
     except ProjectError:
         raise ProjectRefused("video_project_invalid") from None
     if not version.edit_id:
-        video_projects.make(project, version.number)
+        _make_unless_asking(project, version.number)
     return video_projects.view(_stored(project), version.number)
+
+
+def stop_video_project(project_id: str, number: int) -> dict[str, Any] | None:
+    """The person's Stop: no approval. No line is said after the one under way. That one, or its edit, is waited for
+    briefly, so what the panel asks next is only the rest."""
+    from row_bot import video_edits
+
+    project = _project(project_id)
+    if project is None or project.version(number) is None:
+        return None
+    edit = video_projects.stop(project, number, wait=video_projects.LINE_SECONDS)
+    if edit is not None:
+        video_edits.wait(edit, 15)
+    return video_projects.view(_stored(project), number)
 
 
 def export_video_project(project_id: str, shape: str) -> dict[str, Any] | None:
@@ -131,13 +155,32 @@ def export_video_project(project_id: str, shape: str) -> dict[str, Any] | None:
     return video_projects.view(_stored(project))
 
 
-def make_video_project(project_id: str, number: int | None = None) -> dict[str, Any] | None:
+def make_video_project(project_id: str, number: int | None = None, *, voice: str = "",
+                       characters: int = 0) -> dict[str, Any] | None:
+    """Make a version. *voice* "cloud": the person agreed to *characters* going to their cloud voice; "own": they
+    chose Row-Bot's own voice for it instead, as a new version, so one voice says the whole film."""
+    from row_bot import cloud_narration
+    from row_bot.tts import TTSService
+
     project = _project(project_id)
     if project is None or (number is not None and project.version(number) is None):
         return None
     _need_ffmpeg()
     try:
-        video_projects.make(project, number or project.latest.number)
-    except ProjectError:  # Footage still to make: Row-Bot makes it (the panel asks in the chat).
-        raise ProjectRefused("video_project_invalid") from None
-    return video_projects.view(_stored(project), number)
+        version = project.version(number or project.latest.number) or project.latest
+        if voice == "own":
+            service = TTSService()
+            service.reload_settings()
+            version = video_projects.change(project, by="you", base=version.number, voice=service.voice,
+                                            note="Row-Bot's own voice")
+            project = _stored(project)
+        asked = video_projects.voice_ask(project, version)
+        if asked is not None:
+            if voice != "cloud" or characters < asked.characters:
+                raise ProjectRefused("video_project_asks_voice")
+            cloud_narration.agree(project.conversation_id, asked.voice, characters)
+        video_projects.make(project, version.number,
+                            cloud_agreed=video_projects.cloud_lines(project, version) is not None)
+    except ProjectError as error:
+        raise ProjectRefused("video_project_stale" if error.stale else "video_project_invalid") from None
+    return video_projects.view(_stored(project), version.number)

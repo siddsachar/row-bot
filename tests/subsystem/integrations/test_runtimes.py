@@ -2,6 +2,8 @@
 is installed, and the installed package is bound to that lock. Faked tools and registry only."""
 # ruff: noqa: F811 -- shared isolated fixtures
 import json
+import threading
+import time
 from uuid import uuid4
 
 import pytest
@@ -58,6 +60,87 @@ def test_the_exact_lock_is_reviewed_before_anything_is_installed(npm_server):
     launch = config.read_saved_configuration().document["servers"]["Synthetic"]["managed_launch"]
     assert launch["lock_digest"] == step["review"]["digest"] and launch["integrity"] == step["review"]["items"][0]["integrity"]
     assert not tools.calls  # A self-contained package never runs npm at all.
+
+
+def test_stop_while_a_package_downloads_leaves_nothing_and_it_can_be_added_again(npm_server, tmp_path, monkeypatch):
+    fetch, held, go = packages._fetch, threading.Event(), threading.Event()
+
+    def slow(url, *, check=None, **_):
+        if url.endswith(".tgz") and not go.is_set():
+            held.set()
+            while not go.wait(0.01):
+                check()
+        return fetch(url)
+    monkeypatch.setattr(packages, "_fetch", slow)
+    _, plan = api.read_item(owner_id="owner", item_id=item())
+    plan_id, asked = str(uuid4()), item()
+    paused = api.start_plan(context(), plan_id=plan_id, item_id=asked, digest=plan["digest"])
+    review = next(s for s in paused["steps"] if s["type"] == "runtime")["review"]["digest"]
+    going = threading.Thread(target=lambda: plans.resume(context(review_digest=review), plan_id))
+    going.start()
+    assert held.wait(10)
+    seen = plans.view(plans._load("owner", plan_id)[0])
+    installing = next(s for s in seen["steps"] if s["type"] == "runtime")
+    assert installing["can_stop"] and installing["message"].startswith("Installing it.")
+    began = time.monotonic()
+    stopped = plans.cancel(context(), plan_id)
+    assert (stopped["state"], time.monotonic() - began < 4) == ("cancelled", True)
+    assert not any(step.get("can_stop") for step in stopped["steps"])
+    going.join(10)
+    assert list((tmp_path / "mcp_packages").iterdir()) == []
+    assert "managed_launch" not in config.read_saved_configuration().document["servers"]["Synthetic"]
+    go.set()  # Adding it again works.
+    _, plan = api.read_item(owner_id="owner", item_id=asked)
+    plan_id = str(uuid4())
+    api.start_plan(context(), plan_id=plan_id, item_id=asked, digest=plan["digest"])
+    assert plans.resume(context(review_digest=review), plan_id)["pause"] == "access"
+
+
+def test_removing_an_app_deletes_the_package_downloaded_for_it(npm_server, tmp_path):
+    """Remove says it removes the app from this computer; its package stayed (Redis's is 100 MB)."""
+    _, plan = api.read_item(owner_id="owner", item_id=item())
+    plan_id = str(uuid4())
+    paused = api.start_plan(context(), plan_id=plan_id, item_id=item(), digest=plan["digest"])
+    digest = next(s for s in paused["steps"] if s["type"] == "runtime")["review"]["digest"]
+    asked = plans.resume(context(review_digest=digest), plan_id)
+    access = next(s for s in asked["steps"] if s["type"] == "access")["access"]
+    assert plans.resume(context(tools_digest=access["tools_digest"]), plan_id)["state"] == "completed"
+    folder = tmp_path / "mcp_packages" / config.read_saved_configuration().document["servers"]["Synthetic"]["managed_launch"]["id"]
+    assert folder.is_dir()
+    _, off = api.read_item(owner_id="owner", item_id=item(), intent="turn_off")
+    assert api.start_plan(context(), plan_id=str(uuid4()), item_id=item(), intent="turn_off", digest=off["digest"])["state"] == "completed"
+    assert folder.is_dir()  # Off only: turning it on needs no download.
+    _, remove = api.read_item(owner_id="owner", item_id=item(), intent="remove")
+    removed = api.start_plan(context(), plan_id=str(uuid4()), item_id=item(), intent="remove", digest=remove["digest"])
+    assert removed["state"] == "completed" and not folder.exists() and "_package_folder" not in removed
+
+
+def test_the_clean_up_of_cut_short_installs_leaves_a_removal_its_own_folder(npm_server, tmp_path, monkeypatch):
+    """Between leaving the settings and deleting its package, a removed app's folder is named only by its Remove."""
+    from row_bot.mcp_client import package_leftovers
+    from row_bot.plugins import state
+    monkeypatch.setattr(state, "_STATE_PATH", tmp_path / "plugin_state.json")
+    _, plan = api.read_item(owner_id="owner", item_id=item())
+    plan_id = str(uuid4())
+    paused = api.start_plan(context(), plan_id=plan_id, item_id=item(), digest=plan["digest"])
+    digest = next(s for s in paused["steps"] if s["type"] == "runtime")["review"]["digest"]
+    asked = plans.resume(context(review_digest=digest), plan_id)
+    access = next(s for s in asked["steps"] if s["type"] == "access")["access"]
+    assert plans.resume(context(tools_digest=access["tools_digest"]), plan_id)["state"] == "completed"
+    folder = tmp_path / "mcp_packages" / config.read_saved_configuration().document["servers"]["Synthetic"]["managed_launch"]["id"]
+    leftover = tmp_path / "mcp_packages" / "0123456789ab"
+    leftover.mkdir()
+    forget, seen = packages.forget, []
+
+    def meanwhile(package_id, connections):
+        assert "Synthetic" not in config.read_saved_configuration().document["servers"]
+        seen.append((package_leftovers.clear(now=time.time() + 2 * 24 * 60 * 60)[0], leftover.exists(), folder.is_dir()))
+        forget(package_id, connections)
+    monkeypatch.setattr(packages, "forget", meanwhile)
+    _, remove = api.read_item(owner_id="owner", item_id=item(), intent="remove")
+    removed = api.start_plan(context(), plan_id=str(uuid4()), item_id=item(), intent="remove", digest=remove["digest"])
+    assert seen == [(1, False, True)]  # Another app's leftover went; this one's folder is the Remove's to delete.
+    assert removed["state"] == "completed" and not folder.exists()
 
 
 def test_a_container_app_needs_docker_on_this_computer(owner, monkeypatch):
@@ -170,13 +253,13 @@ def test_a_picked_bundle_is_reviewed_then_unpacked_privately_and_asks_for_its_se
     requirements_node = requirements.managed_command_path
     requirements.managed_command_path = lambda runtime, command: "managed-node"
     try:
-        command, args = packages.resolve_launch(saved, args=[str(a) for a in saved["args"]])
+        command, args = packages.launch_command(saved, args=[str(a) for a in saved["args"]])
     finally:
         requirements.managed_command_path = requirements_node
     assert command == "managed-node" and args[0] == str(root) + "/server/index.js"
     (root / "server/index.js").write_text("// changed after review")
     with pytest.raises(ValueError, match="integrity_changed"):
-        packages.resolve_launch(saved)
+        packages.check_launch(saved)
 
 
 def test_a_bundle_changed_after_signing_is_refused_when_picked(owner, tmp_path, monkeypatch, signers):
@@ -204,7 +287,7 @@ def test_a_bundle_runs_with_node_from_its_private_folder(bundled, tmp_path):
     review = next(s for s in paused["steps"] if s["type"] == "runtime")["review"]
     plans.resume(context(review_digest=review["digest"]), plan_id)
     saved = next(cfg for cfg in config.read_saved_configuration().document["servers"].values() if cfg.get("bundle"))
-    command, args = packages.resolve_launch(saved, args=[str(a).replace("{folder}", str(tmp_path)) for a in saved["args"]])
+    command, args = packages.launch_command(saved, args=[str(a).replace("{folder}", str(tmp_path)) for a in saved["args"]])
     result = subprocess.run([command, *args], input='{"jsonrpc":"2.0","id":1,"method":"initialize"}\n', capture_output=True,
                             text=True, timeout=30, env={**{key: value for key, value in __import__("os").environ.items()
                                                        if key in {"SYSTEMROOT", "WINDIR", "TEMP", "TMP"}}, "NOTES_TOKEN": "ok"})
@@ -222,7 +305,7 @@ def test_a_hermes_recipe_is_read_after_consent_and_shown_before_it_is_saved(owne
               "auth": {"type": "none"}}
     monkeypatch.setattr(hermes_mcp, "read_recipe", lambda name, pin: reads.append((name, pin)) or hermes_mcp.normalize_recipe(
         recipe, name=name, pin=pin, source_url="https://github.com/NousResearch/hermes-agent"))
-    monkeypatch.setattr("row_bot.mcp_client.auth.discover_sign_in", lambda url: {"required": False})
+    monkeypatch.setattr("row_bot.mcp_client.auth.discover_sign_in", lambda url, **_: {"required": False})
     row = facts.finish(facts.entry("mcp", "hermes_mcp:notes", "notes", installed=False, lifecycle="available"))
     reference = {"kind": "hermes_mcp", "name": "notes", "pin": "e" * 40}
     plan = plans.compute(row, reference)

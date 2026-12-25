@@ -1,6 +1,7 @@
 """Opaque attachment references over the existing conversation media owner."""
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import io
 import json
@@ -102,6 +103,15 @@ def _conversation(conversation_id: str) -> None:
         raise AttachmentError("action_denied")
 
 
+def conversation_open(conversation_id: str) -> bool:
+    """Whether the conversation is there and isn't being deleted: only then is anything written for it."""
+    try:
+        _conversation(conversation_id)
+    except AttachmentError:
+        return False
+    return True
+
+
 def _safe_path(root: Path, path: Path) -> Path:
     root = root.absolute()
     if root.is_symlink() or (hasattr(root, "is_junction") and root.is_junction()):
@@ -144,19 +154,27 @@ def _open(root: Path, path: Path) -> BinaryIO:
 
 
 def _write(root: Path, path: Path, data: bytes) -> None:
-    """Create immutable media bytes only after checking the opened file identity."""
+    """Create immutable media bytes only after checking the opened file identity; a write that fails part way
+    (a full disk) leaves nothing behind."""
     _safe_path(root, path)
+    writing = False
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL
                          | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0), 0o600)
     try:
         _safe_path(root, path)
         if not os.path.samestat(os.fstat(descriptor), path.stat()):
             raise AttachmentError("action_denied")
+        writing = True  # From here the file at *path* is the one just made.
         with os.fdopen(descriptor, "wb") as destination:
             descriptor = -1
             destination.write(data)
             destination.flush()
             os.fsync(destination.fileno())
+    except BaseException:
+        if writing:
+            with contextlib.suppress(OSError):
+                path.unlink(missing_ok=True)
+        raise
     finally:
         if descriptor >= 0:
             os.close(descriptor)
@@ -220,7 +238,10 @@ def register_attachment(conversation_id: str, name: str, data: bytes,
         folder.mkdir(parents=True, exist_ok=True)
         _safe_path(media_root, folder)
         # Under the lock, so two tools finishing at once in one chat never take the same name.
-        name = _numbered(name, {str(item["name"]).casefold() for item in _named_files(conversation_id)
+        # A deleted file that Undo can still bring back keeps its name too.
+        from row_bot.chat_file_delete import held_names
+        name = _numbered(name, {str(item["name"]).casefold()
+                                for item in (*_named_files(conversation_id), *held_names(conversation_id))
                                 if not output_id or item["output_id"] != output_id})
         attachment_id = str(uuid4())
         ref = f"{conversation_id}:{attachment_id}"
@@ -259,9 +280,14 @@ def register_attachment(conversation_id: str, name: str, data: bytes,
                     **_lineage(role, output_id or attachment_id, version, made_from)}
         _safe_path(media_root, folder / filename)
         _write(media_root, folder / filename, data)
-        _conversation(conversation_id)
-        _safe_path(media_root, folder / metadata_name)
-        _write(media_root, folder / metadata_name, json.dumps(metadata).encode())
+        try:
+            _conversation(conversation_id)
+            _safe_path(media_root, folder / metadata_name)
+            _write(media_root, folder / metadata_name, json.dumps(metadata).encode())
+        except BaseException:  # Bytes with no record are a file nobody can find.
+            with contextlib.suppress(OSError):
+                (folder / filename).unlink(missing_ok=True)
+            raise
         return {key: value for key, value in metadata.items() if key != "sha256"}
 
 
@@ -549,24 +575,44 @@ def set_role(reference: str, role: str, *, output_id: str = "", version: int = 0
                            version or metadata.get("version") or 1, metadata.get("made_from") or ())
         record = {**{key: metadata[key] for key in _RECORD_KEYS}, **lineage}
         if record != metadata:
-            path = folder / f"attachment_{attachment_id}.json"
-            _safe_path(root, path)
-            before = path.stat()
-            staged = folder / f"attachment_{attachment_id}.{uuid4().hex}.part"
-            _write(root, staged, json.dumps(record).encode())
-            for attempt in range(5):  # On Windows a record open for reading refuses the replace for a moment.
-                try:
-                    os.replace(staged, path)
-                    break
-                except PermissionError:
-                    time.sleep(0.05 * (attempt + 1))
-                except OSError:
-                    break
-            if staged.exists():
-                staged.unlink(missing_ok=True)
-                raise AttachmentError("resource_unavailable")
-            os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+            _rewrite(root, folder, attachment_id, record)
         return lineage
+
+
+def _rewrite(root: Path, folder: Path, attachment_id: str, record: dict) -> None:
+    """Write a file's record again in place, its time kept."""
+    path = folder / f"attachment_{attachment_id}.json"
+    _safe_path(root, path)
+    before = path.stat()
+    staged = folder / f"attachment_{attachment_id}.{uuid4().hex}.part"
+    _write(root, staged, json.dumps(record).encode())
+    for attempt in range(5):  # On Windows a record open for reading refuses the replace for a moment.
+        try:
+            os.replace(staged, path)
+            break
+        except PermissionError:
+            time.sleep(0.05 * (attempt + 1))
+        except OSError:
+            break
+    if staged.exists():
+        staged.unlink(missing_ok=True)
+        raise AttachmentError("resource_unavailable")
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+
+def keep_names(conversation_id: str) -> None:
+    """Write down the names this chat's files are listed under, where a record says another: files saved before
+    each had its own name are numbered from the newest, so one deleted would give its name to the next."""
+    from row_bot import threads
+    with _LOCK:
+        listed = _named_files(conversation_id)
+        root = _managed_root(threads._MEDIA_DIR)
+        folder = root / conversation_id
+        for item in listed:
+            attachment_id = _reference_parts(item["attachment_ref"])[1]
+            record = _metadata(root, folder, attachment_id, item["attachment_ref"])
+            if record["name"] != item["name"]:
+                _rewrite(root, folder, attachment_id, {**record, "name": item["name"]})
 
 
 def remove_attachment(reference: str) -> bool:
@@ -673,6 +719,7 @@ class StoredFile:
         self.metadata = {key: metadata[key] for key in ("attachment_ref", "name", "mime_type", "revision")}
         self.size = identity[2]
         self.tag = metadata["sha256"][:32]
+        self.sha256 = metadata["sha256"]
         self._root, self._path, self._conversation, self._identity = root, path, conversation_id, identity
         self._allowed = time.monotonic()
 
@@ -689,6 +736,13 @@ class StoredFile:
                 return source.read(max(0, min(length, self.size - offset)))
         except OSError:
             raise AttachmentError("not_found") from None
+
+    def local_path(self) -> Path:
+        """Its own path, for a reader that opens files itself, once its bytes are checked again. Never shown."""
+        _conversation(self._conversation)
+        if _checked(self._root, self._path, {"sha256": self.sha256, "size_bytes": self.size}) != self._identity:
+            raise AttachmentError("revision_conflict")
+        return self._path
 
     def open(self) -> BinaryIO:
         """The file as a stream, for a decoder that seeks in it."""

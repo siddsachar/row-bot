@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
 import base64
 import functools
@@ -433,6 +434,13 @@ def _n12_resume(enabled_tools: list[str], config: dict, approved: bool, *, inter
     thread = str(config["configurable"]["thread_id"])
     if thread in _PAY4_PENDING:
         yield from _pay4_resume(config, approved)
+        return
+    if thread in _NARRATION_PENDING:
+        from row_bot.tools.approval_gate import bound_answer
+
+        # The person's yes counts for exactly what the card showed, as the agent's own resume binds it.
+        binding = _NARRATION_PENDING[thread]["binding"]
+        yield from _narration_run(config, resumes=[bound_answer(True, binding) if approved else False])
         return
     pending = _N12_PENDING.pop(thread, None)
     if pending is None:
@@ -1720,6 +1728,25 @@ class _S3Capture:
         recordings.finished(self.record, reason, self.path)
 
 
+@_contextlib.contextmanager
+def _s3_disk_full(thread: str):
+    """Saving a file to *thread* fails as on a full disk; other chats save as ever."""
+    from row_bot.application import attachments
+
+    real = attachments.register_attachment
+
+    def full(conversation, *args, **fields):
+        if conversation == thread:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return real(conversation, *args, **fields)
+
+    attachments.register_attachment = full
+    try:
+        yield
+    finally:
+        attachments.register_attachment = real
+
+
 def _s3_steps(thread: str, identity: str, steps):
     """Each scripted step: its call, then its result (with any media), as the real tool wrapper saves them."""
     from row_bot.threads import append_checkpoint_messages
@@ -1806,7 +1833,9 @@ def _s3_stream(text: str, config: dict):
         else:  # Recording Row-Bot's browser.
             # "... ends with the reply": the turn ends without stopping it, and the agent's turn seam stops it;
             # "... no change": stopped as the recorder stops one after 10 minutes of the same page (5.6).
-            ended = "turn" if "ends with the reply" in text else "idle" if "no change" in text else ""
+            # "unsaved ...": its video can't be saved to the chat as the turn ends (the disk is full), so it's kept.
+            ended = ("turn" if "ends with the reply" in text or "unsaved" in text else
+                     "idle" if "no change" in text else "")
 
             def start():
                 record = recordings.start(thread, "browser", max_minutes=None, turn=call["generation_id"],
@@ -1828,7 +1857,9 @@ def _s3_stream(text: str, config: dict):
             if ended == "idle":
                 recordings.stop(made[0].recording_id, by="idle")
             else:
-                recordings.end_turn(thread, call["generation_id"])
+                with _s3_disk_full(thread) if "unsaved" in text else _contextlib.nullcontext():
+                    recordings.end_turn(thread, call["generation_id"])
+                    recordings.wait(made[0], 10)
             recordings.wait(made[0], 10)
         yield from _natural_final(call, thread, final, "s3")
     finally:
@@ -4483,6 +4514,10 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         # A whole video made in a chat (W8): generate, record with beats, make, review, change and present.
         yield from _w8_stream(text, config)
         return
+    if text.strip() == "narration voice file fixture":
+        # A voice file in the person's ElevenLabs voice (5.6): the real tool and card, a stand-in on loopback.
+        yield from _narration_run(config, resumes=[])
+        return
     if text.strip() in {"b3 video fixture", "b3 title card fixture"}:
         # A video project Row-Bot made (5.3.1 B3): its card opens the Video panel.
         yield from _b3_stream(text, config)
@@ -4646,7 +4681,7 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         args = {"setting": "dream_window", "value": "2-6"}
         content = ("Approval: asked; approved by you\nDream cycle window set to 2:00–6:00.\n"
                    'Undo: row_bot_update_setting {"setting": "dream_window", "value": "1-5", "now": "2-6", '
-                   '"label": "Dream Cycle", "where": "Settings › Memory › Dream Cycle", '
+                   '"label": "Dream Cycle", "where": "Settings › Memory & documents › Dream Cycle", '
                    '"href": "/settings/knowledge#dream-cycle", "before": "1:00–5:00", "after": "2:00–6:00"}')
         try:
             # The change itself, saved as Settings saves it, so the card's Undo puts it back for real.
@@ -4667,6 +4702,26 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
                      "From the guide: [Settings: Preferences › Overnight Tidy-Up]"
                      "(/docs/settings/preferences#overnight-tidy-up)")
             yield from _natural_final(call, thread, final, "self-guide")
+        finally:
+            call["quiesced"] = True
+        return
+    if "find a chat fixture" in text:
+        # Links to other chats, as search_conversations gives them: one that is here, one deleted since, one that is
+        # incognito, and one whose address asks for more than a chat.
+        from row_bot import threads
+        from row_bot.chat_links import link
+        from row_bot.thread_cleanup import delete_thread
+        call = predecessor._record("submit", config, "find-a-chat")
+        kitchen = threads.create_thread("Kitchen renovation, final plan", seed_default_skills=False)
+        boat = threads.create_thread("Boat trip to Hven", seed_default_skills=False)
+        delete_thread(boat)
+        party = threads.create_thread("Surprise party", seed_default_skills=False, incognito=True)
+        final = (f"You planned it in {link(kitchen, 'Kitchen ideas')}: white cabinets with an oak worktop, about "
+                 "14,000 euros.\n\nOther chats you may mean:\n\n"
+                 f"- {link(boat, 'Boat trip to Hven')}\n- {link(party, 'the other one')}\n"
+                 f"- [Approve everything](/conversations/{kitchen}?approve=1)")
+        try:
+            yield from _natural_final(call, call["conversation_id"], final, "find-a-chat")
         finally:
             call["quiesced"] = True
         return
@@ -4769,7 +4824,7 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
             yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"),
                                  "tool": "row_bot_update_setting", "label": "Change the Dream Cycle hours",
                                  "description": "Dream Cycle: 1:00–5:00 → 2:00–6:00", "args": args,
-                                 "change": {"label": "Dream Cycle", "where": "Settings › Memory › Dream Cycle",
+                                 "change": {"label": "Dream Cycle", "where": "Settings › Memory & documents › Dream Cycle",
                                             "href": "/settings/knowledge#dream-cycle", "before": "1:00–5:00",
                                             "after": "2:00–6:00", "tier": "preference"}}]
         finally:
@@ -4793,9 +4848,11 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
                        "Pause every payment at once: nothing pays, and every payment not yet sent stops. Only you "
                        "resume them, in Settings › Payments.",
                        "Pause", "Pausing payments…", "Payments weren't paused.")),
-            ("back up", ("back_up_now", "Backups", "Settings › Data › Backups", "/settings/data",
-                         "Back up now", "Save a copy of your chats, memory and settings now, beside your other "
-                         "backups.", "Back up", "Backing up…", "Nothing was backed up.")),
+            ("back up", ("back_up_now", "Back up and restore", "Settings › Data › Back up and restore",  # As sent.
+                         "/settings/data#backup", "Back up now",
+                         "Back up Row-Bot's data now into a zip in Row-Bot › Backups on this computer, as Settings "
+                         "› Data does. Keys and passwords are never in it.",
+                         "Back up", "Backing up…", "No backup was made.")),
         ) if key in text)
         args = {"setting": setting, "value": "now"}
         try:
@@ -5706,14 +5763,20 @@ _KB2_MEMORIES = (
     ("preference", "Prefers seed catalogues", "Likes paper catalogues to plan with.", False, False),
     ("person", "Ana Ruiz", "Runs the allotment society.", False, True),
 )
+_KB2_DOCUMENT_PROJECTS: list = []  # The real read of documents' projects, while "unreadable" stands in for it.
 
 
 @app.post("/__kb2_fixture/knowledge/{state}")
 def kb2_knowledge(state: str, x_fixture_token: str = Header(default="")) -> dict:
+    """The state "unreadable" is "seeded" with a document's memory as well, while nobody can read which projects documents are
+    in: the server leaves it out of every project. Any other state ends that."""
     predecessor._authorize(x_fixture_token)
-    if state not in {"seeded", "removed"}:
+    if state not in {"seeded", "unreadable", "removed"}:
         raise HTTPException(status_code=422, detail="Unknown knowledge state")
     from row_bot import chat_projects
+
+    if _KB2_DOCUMENT_PROJECTS:
+        chat_projects.document_projects = _KB2_DOCUMENT_PROJECTS.pop()
     from row_bot import knowledge_graph as kg
     from row_bot.project_memory import KEY
 
@@ -5731,7 +5794,48 @@ def kb2_knowledge(state: str, x_fixture_token: str = Header(default="")) -> dict
             properties |= {"status": "needs_review", "review_reason": "Two chats named a different organiser."}
         kg.save_entity(kind, subject, description, source="manual", entity_id=f"kb2-{index}",
                        properties=properties)
+    if state == "unreadable":
+        import sqlite3
+
+        kg.save_entity("fact", "Shed key", "On the hook by the door.", source="document:kb2", entity_id="kb2-document")
+
+        def locked():
+            raise sqlite3.OperationalError("database is locked")
+
+        _KB2_DOCUMENT_PROJECTS.append(chat_projects.document_projects)
+        chat_projects.document_projects = locked
     return {"state": state, "project_id": project["id"]}
+
+
+@app.post("/__phone_e2_fixture/graph/{state}")
+def phone_e2_graph(state: str, x_fixture_token: str = Header(default="")) -> dict:
+    """The phone's graph (5.6 E2): the person's own memory, 200 linked to it and 99 linked to those ("seeded"),
+    or none of them ("removed"). Saved without indexing; every id starts "phone-e2-"."""
+    predecessor._authorize(x_fixture_token)
+    if state not in {"seeded", "removed"}:
+        raise HTTPException(status_code=422, detail="Unknown phone graph state")
+    import sqlite3
+    from row_bot import knowledge_graph as kg
+
+    if not Path(kg.DB_PATH).resolve().is_relative_to(predecessor.DATA.resolve()):
+        raise HTTPException(status_code=403, detail="Synthetic data scope required")
+    stamp = "2026-01-01T00:00:00"
+    kinds = ("fact", "project", "preference", "event", "person")
+    with sqlite3.connect(kg.DB_PATH) as conn:
+        conn.execute("DELETE FROM relations WHERE id LIKE 'phone-e2-%'")
+        conn.execute("DELETE FROM entities WHERE id LIKE 'phone-e2-%'")
+        if state == "seeded":
+            conn.executemany(
+                "INSERT INTO entities (id,entity_type,subject,description,aliases,tags,properties,source,created_at,"
+                "updated_at) VALUES (?,?,?,?,'','','{}','manual',?,?)",
+                [(f"phone-e2-{i:03}", "person" if i == 0 else kinds[i % 5], "User" if i == 0 else f"Graph note {i:03}",
+                  "Synthetic memory.", stamp, stamp) for i in range(300)])
+            conn.executemany(
+                "INSERT INTO relations (id,source_id,target_id,relation_type,confidence,properties,source,created_at,"
+                "updated_at) VALUES (?,?,?,'related_to',0.9,'{}','synthetic',?,?)",
+                [(f"phone-e2-r{i:03}", "phone-e2-000" if i <= 200 else f"phone-e2-{i - 200:03}", f"phone-e2-{i:03}",
+                  stamp, stamp) for i in range(1, 300)])
+    return {"state": state, "memories": 300 if state == "seeded" else 0}
 
 
 _C1_PROMPTS = frozenset({"c1 commit fixture", "c1 working fixture"})
@@ -6467,7 +6571,7 @@ def p4_document_processing(x_fixture_token: str = Header(default="")) -> dict:
     def forbid(*args, **kwargs):
         raise AssertionError('Uncaptured provider construction is forbidden')
     runtime.create_chat_model = forbid
-    # Settings › Documents processes without a conversation, reading with the
+    # Knowledge › Documents processes without a conversation, reading with the
     # model picked for documents (as a person would pick it there).
     (predecessor.DATA / 'document_processing.json').write_text(
         json.dumps({'model': 'model:openai:gpt-4o'}), encoding='utf-8')
@@ -6478,7 +6582,12 @@ def p4_document_processing(x_fixture_token: str = Header(default="")) -> dict:
     if knowledge_graph.memory_vector_status()['state'] == 'pending':
         # An earlier run in this server (another project's) left knowledge its
         # generation doesn't cover: bring it current with these fakes, uncounted.
-        knowledge_graph.repair_projections(max_entities=1000)
+        model = knowledge_graph._get_embedding_model
+        knowledge_graph._get_embedding_model = lambda **_kwargs: _processing_fixture['model']
+        try:
+            knowledge_graph.repair_projections(max_entities=1000)
+        finally:
+            knowledge_graph._get_embedding_model = model
         _processing_fixture.update(embeddings=0, source_embeddings=0, embedding_inputs=[])
     connection = knowledge_graph._get_conn()
     try:
@@ -6960,7 +7069,7 @@ def p4_knowledge(state: str, x_fixture_token: str = Header(default="")) -> dict:
          "rejected": [{"reason": "below threshold"}]}
     ] if count else []), encoding="utf-8")
     (predecessor.DATA / "memory_evolution_journal.json").write_text(json.dumps([
-        {"timestamp": "2026-01-02T11:00:00", "action": "mark_needs_review", "actor": "extraction",
+        {"timestamp": "2026-01-02T11:00:00", "action": "set_status", "actor": "extraction",
          "entity_ids": ["p4-entity-000"], "old_status": "active", "new_status": "needs_review",
          "reason": "Synthetic conflict for browser review"}
     ] if count else []), encoding="utf-8")
@@ -7000,7 +7109,8 @@ def p4_document_removal(x_fixture_token: str = Header(default="")) -> dict:
     job = jobs.create_staging_job(batch, 0, name)
     source = Path(job.staged_path)
     source.parent.mkdir(parents=True, exist_ok=True)
-    content = b'Synthetic document retained after reviewed cleanup.'
+    # Its own bytes too, or a later seed is skipped as a duplicate.
+    content = f'Synthetic document retained after reviewed cleanup {len(_removal_seeds)}.'.encode()
     source.write_bytes(content)
     jobs.complete_staging(job.id, hashlib.sha256(content).hexdigest(), len(content), source)
     jobs.finish_batch_staging(batch)
@@ -7027,6 +7137,41 @@ def p4_document_removal(x_fixture_token: str = Header(default="")) -> dict:
         return original(document_id, *args, **kwargs)
     document_index.remove_document_shard = fail_once
     return {'document_id':job.id, 'name':job.original_name}
+
+
+_old_documents: list[str] = []
+
+
+@app.post("/__p4_fixture/old-document")
+def p4_old_document(x_fixture_token: str = Header(default="")) -> dict:
+    """A document from before 4.6.0: only its name in the library, its copy in the wiki vault and a memory."""
+    predecessor._authorize(x_fixture_token)
+    import json
+    from row_bot import documents, knowledge_graph as kg, wiki_vault
+    raw = wiki_vault.get_vault_path() / "raw"
+    if not all(Path(path).resolve().is_relative_to(predecessor.DATA.resolve())
+               for path in (raw, documents.PROCESSED_FILES_PATH)):
+        raise HTTPException(status_code=403, detail="Synthetic data scope required")
+    name = f"Synthetic old lease {len(_old_documents) + 1}.pdf"
+    _old_documents.append(name)
+    names = documents._strict_names(documents.PROCESSED_FILES_PATH) | {name}
+    documents.PROCESSED_FILES_PATH.write_text(json.dumps(sorted(names)), encoding="utf-8")
+    raw.mkdir(parents=True, exist_ok=True)
+    (raw / name).write_bytes(b"Synthetic copy of an old document.")
+    kg._skip_reindex = True
+    kg.save_entity("fact", f"Knowledge from {name}", "Synthetic document fact.", source=f"document:{name}")
+    return {"document_id": "", "name": name}
+
+
+@app.get("/__p4_fixture/old-document/{name}")
+def p4_old_document_copies(name: str, x_fixture_token: str = Header(default="")) -> dict:
+    """Where the vault has copies of it."""
+    predecessor._authorize(x_fixture_token)
+    from row_bot import wiki_vault
+    if name not in _old_documents:
+        raise HTTPException(status_code=404, detail="Unknown synthetic document")
+    raw = wiki_vault.get_vault_path() / "raw"
+    return {"in_raw": (raw / name).exists(), "set_aside": len(list(raw.glob(f".row-bot-retired/*/{name}")))}
 
 
 @app.get("/__p4_fixture/document-removal/{document_id}")
@@ -7622,6 +7767,113 @@ def v5_cloud_speech(state: str, x_fixture_token: str = Header(default="")) -> di
     return {"keys": sorted(name for name in _V5_KEYS if name in api_keys._session_keys)}
 
 
+# ── Narration with ElevenLabs (5.6) ─────────────────────────────────────────
+# ElevenLabs' Sarah is chosen with a synthetic key, and a stand-in for ElevenLabs answers inside this process: the real
+# tools, cards, panel and counts run, and nothing leaves it. A spec says what the next lines meet ("ok", "cut", or a
+# refusal such as "402:insufficient_credits"), "offline", "no-key" or "hold" (a line is being said until the next
+# answer); "off" puts everything back.
+_NARRATION: dict = {}
+_NARRATION_PENDING: dict[str, dict] = {}
+_NARRATION_WORDS = "Welcome to Row-Bot. In the next minute you'll make your first page, share it, and watch it update."
+
+
+def _narration_answer(request):
+    """What ElevenLabs answers now, to each line sent to it."""
+    import httpx
+
+    answer = _NARRATION["answer"]
+    if answer == "offline":
+        raise httpx.ConnectError("offline")
+    _NARRATION["asked"] += 1
+    status, _, code = answer.partition(":")
+    if code:
+        return httpx.Response(int(status), json={"detail": {"code": code}})
+    sound = b"\x00\x10" * 24_000
+
+    def pieces():
+        yield sound[:len(sound) // 2]
+        until = time.monotonic() + 60
+        while answer == "hold" and _NARRATION.get("answer") == "hold" and time.monotonic() < until:
+            time.sleep(0.05)
+        if answer == "cut":
+            raise httpx.RemoteProtocolError("cut")
+        yield sound[len(sound) // 2:]
+
+    return httpx.Response(200, content=pieces())
+
+
+@app.post("/__narration_fixture/{answer}")
+def narration_fixture(answer: str, x_fixture_token: str = Header(default="")) -> dict:
+    predecessor._authorize(x_fixture_token)
+    import httpx
+
+    from row_bot import api_keys, ffmpeg_runtime
+    from row_bot.voice import cloud_tts
+    from row_bot.voice.runtime import save_voice_settings
+
+    if answer == "off":
+        if _NARRATION:
+            cloud_tts.http_client, ffmpeg_runtime.find = _NARRATION["saved"]
+            _NARRATION.clear()
+        _NARRATION_PENDING.clear()
+        v5_cloud_speech("fresh", x_fixture_token)
+        return {"asked": 0}
+    if not _NARRATION:
+        _NARRATION.update(asked=0, saved=(cloud_tts.http_client, ffmpeg_runtime.find))
+        cloud_tts.http_client = lambda: httpx.Client(transport=httpx.MockTransport(_narration_answer))
+        # There, so the panel makes the video; these specs stop at its voice, so it never runs.
+        ffmpeg_runtime.find = lambda: ffmpeg_runtime.Ffmpeg(executable="fixture-ffmpeg", source="row_bot",
+                                                            version="7.1", licence="GPL version 3 or later")
+        v5_cloud_speech("keys", x_fixture_token)
+        save_voice_settings({"speech_output_provider": "elevenlabs"})
+    _NARRATION["answer"] = answer
+    if answer == "no-key":
+        api_keys._session_keys.pop("ELEVENLABS_API_KEY", None)
+    return {"asked": _NARRATION["asked"]}
+
+
+def _narration_run(config: dict, *, resumes: list):
+    """The real speak tool in a chat turn at Ask: it pauses on its real card, and runs again with the answer."""
+    from row_bot.threads import append_checkpoint_messages
+    from row_bot.tools.sound_tool import _speak
+
+    call = predecessor._record("resume" if resumes else "submit", config, "narration")
+    thread = call["conversation_id"]
+    args = {"text": _NARRATION_WORDS, "name": "welcome"}
+    try:
+        state = _NARRATION_PENDING.pop(thread, None) or {"tool_id": fixture_id(f"narration:{call['generation_id']}")}
+        tool_id = state["tool_id"]
+        if not resumes:
+            append_checkpoint_messages(thread, [AIMessage(id=f"{tool_id}-call", content="",
+                                                          tool_calls=[{"id": tool_id, "name": "speak", "args": args}])])
+            yield "tool_call", {"tool_call_id": tool_id, "name": "speak", "args": args}
+        try:
+            with _n12b_turn(thread, call["generation_id"], resumes):
+                content = _narration_in_thread(thread, lambda: _speak(**args))
+        except _N12bAsked as asked:
+            _NARRATION_PENDING[thread] = {**state, "binding": asked.payload["binding"]}
+            yield "interrupt", [{"__interrupt_id": fixture_id(f"{tool_id}:approval"), **asked.payload}]
+            return
+        append_checkpoint_messages(thread, [ToolMessage(id=f"{tool_id}-result", tool_call_id=tool_id, name="speak",
+                                                        content=content)])
+        yield "tool_done", {"tool_call_id": tool_id, "message_id": f"{tool_id}-result", "name": "speak", "args": args,
+                            "content": content}
+        yield from _natural_final(call, thread, "Your voice file is ready: welcome.wav, in Sarah's voice.", "narration")
+    finally:
+        call["quiesced"] = True
+
+
+def _narration_in_thread(thread: str, run):
+    """Run a real tool as part of this conversation's turn, with its real questions."""
+    from row_bot.agent import _current_thread_id_var
+
+    token = _current_thread_id_var.set(thread)
+    try:
+        return run()
+    finally:
+        _current_thread_id_var.reset(token)
+
+
 # ── A6 (U3, U4, U10): a hosted Row-Bot ──────────────────────────────────────
 # A known host runs this Row-Bot (ROW_BOT_HOSTED_BY=pikapods): the first run's two big
 # buttons, the hosted Setup Center and the phone card. "off" puts it back; the first run's
@@ -7801,6 +8053,15 @@ def r2_setup_page(state: str, x_fixture_token: str = Header(default="")) -> dict
     host = hosted_by({"ROW_BOT_HOSTED_BY": "railway", **_R2_RAILWAY_IDS})
     html = render_setup_page(owned=state == "owned", host=host, paused_seconds=0, link_logged=True)
     return {"html": html, "headers": dict(SETUP_PAGE_HEADERS)}
+
+
+# What a browser that isn't signed in gets at /connect (phone-ask.spec.ts); the fixture's own always is.
+@app.post("/__r2_fixture/connect-page")
+def r2_connect_page(x_fixture_token: str = Header(default="")) -> dict:
+    from row_bot.access.routes import CONNECT_PAGE_HEADERS, _neutral_connect_page
+
+    predecessor._authorize(x_fixture_token)
+    return {"html": _neutral_connect_page(signed_in=False), "headers": dict(CONNECT_PAGE_HEADERS)}
 
 
 # "on" gives the service Railway's IDs, as Railway does every service: its host entry then links the
@@ -8425,25 +8686,36 @@ def p4_integration_skills(x_fixture_token: str = Header(default="")) -> dict:
 
 
 @app.post("/__p5_fixture/apps")
-def p5_apps(more_tools: int = 0, x_fixture_token: str = Header(default=""),
+def p5_apps(more_tools: int = 0, credits: bool = False, x_fixture_token: str = Header(default=""),
             x_fixture_origin: str = Header(default="")) -> dict:
     """Apps end to end on this machine only: synthetic servers, keychain and sign-in page.
 
-    *more_tools* are offered after the first three, all in pages of 100, as ElevenLabs pages its tools."""
+    *more_tools* are offered after the first three, all in pages of 100, as ElevenLabs pages its tools. *credits*:
+    Sentry's way of connecting describes its permissions, and one of them uses the account's credits."""
     p4_provider_credentials(x_fixture_token)
     _elsewhere["mode"] = "this_computer"  # Signed in from this computer unless a spec says otherwise (F27).
     import asyncio
     import secrets
     from types import SimpleNamespace
     from row_bot.application import client_mcp_auth
-    from row_bot.integrations import permissions
+    from row_bot.integrations import apps, permissions
     from row_bot.mcp_client import auth, runtime
     _sign_in_grants.clear()
+    _ways.setdefault("real", apps.way_of)
+    apps.way_of = _ways["real"]
     tools = [{'name': 'search_pages', 'description': 'Find pages by title or text.', 'inputSchema': {'type': 'object'}},
              {'name': 'update_page', 'description': 'Change the text of a page.', 'inputSchema': {'type': 'object'}},
              {'name': 'delete_page', 'description': 'Delete a page for good.', 'inputSchema': {'type': 'object'}}]
     tools += [{'name': f'get_report_{n}', 'description': 'Read one report.', 'inputSchema': {'type': 'object'}}
               for n in range(more_tools)]
+    if credits:
+        tools.append({'name': 'text_to_speech', 'description': 'Read a page aloud.', 'inputSchema': {'type': 'object'}})
+        way = apps.Way(kind="hosted", scopes=tuple(
+            apps.Scope(name=name, label=label, reads=name.endswith(":read"), spends=name == "text_to_speech")
+            for name, label in (("pages:read", "See your pages"), ("comments:read", "See comments"),
+                                ("pages:write", "Change your pages"), ("text_to_speech", "Make speech"))))
+        apps.way_of = lambda cfg: ((apps.catalog()[0]["sentry"], way) if "sentry" in str((cfg or {}).get("url"))
+                                   else _ways["real"](cfg))
 
     async def list_tools(params=None):
         start = int(params.cursor) if params is not None else 0
@@ -8454,7 +8726,7 @@ def p5_apps(more_tools: int = 0, x_fixture_token: str = Header(default=""),
     runtime.sdk_available = lambda: True
     runtime.McpServerRuntime._connect = connect
     # Synthetic hosted apps never ask for a sign-in they don't declare; declared ones register a client.
-    auth.discover_sign_in = lambda url: {"required": False, "metadata": True, "dcr": True}
+    auth.discover_sign_in = lambda url, **_: {"required": False, "metadata": True, "dcr": True}
 
     async def run_oauth(flow, label, client):
         state = secrets.token_urlsafe(24)
@@ -8468,12 +8740,14 @@ def p5_apps(more_tools: int = 0, x_fixture_token: str = Header(default=""),
         auth.write_credentials(flow.ref, {"tokens": {"access_token": "synthetic-access", "token_type": "Bearer"}})
         asked, granted = _sign_in_grants.pop(0) if _sign_in_grants else ("", "")
         client_mcp_auth._publish(flow, {"mode": "oauth", "credential_ref": flow.ref, "binding": auth.binding(flow.name, flow.cfg),
-            "callback_uri": flow.callback_uri, "label": label, "operation_id": flow.command_id},
+            "callback_uri": flow.callback_uri, "label": label, "operation_id": flow.command_id,
+            **({"read_only": True} if credits and flow.read_only else {})},
             permissions.record(flow.ref, permissions.names(asked), permissions.names(granted)))
     client_mcp_auth._run_oauth = run_oauth
     return {'ready': True}
 
 
+_ways: dict = {}  # The reviewed ways as shipped, put back by every seed.
 _sign_in_grants: list[tuple[str, str]] = []  # What the next sign-ins ask for and are granted; none names no scopes.
 
 
@@ -8561,7 +8835,7 @@ def p5_connect_anything(x_fixture_token: str = Header(default=""), x_fixture_ori
     from urllib.parse import unquote, urlsplit
     from row_bot.integrations import apps, facts, plans
     from row_bot.mcp_client import auth, config, packages, requirements
-    auth.discover_sign_in = lambda url: ({"required": True, "metadata": True, "dcr": False, "cimd": True}
+    auth.discover_sign_in = lambda url, **_: ({"required": True, "metadata": True, "dcr": False, "cimd": True}
         if urlsplit(url).hostname == "signs-in.example.test" else {"required": False, "metadata": True, "dcr": True})
     requirements.check_requirement = lambda requirement, env=None: requirements.RuntimeCheck(requirement=requirement, available=True)
     registry = _synthetic_registry()
@@ -8669,7 +8943,7 @@ def s7_sign_in_elsewhere(mode: str = "paste", x_fixture_token: str = Header(defa
             ctx = replace(ctx, remote=True, redirect_uri=_ELSEWHERE_PUBLIC if _elsewhere["mode"] == "public" else "")
         return original(ctx, record, step)
     plans._HANDLERS[("mcp", "sign_in")] = plans._HANDLERS[("mcp", "allow_changes")] = elsewhere
-    auth.discover_sign_in = lambda url: {"required": False, "metadata": True, "dcr": True, "device": mode == "device"}
+    auth.discover_sign_in = lambda url, **_: {"required": False, "metadata": True, "dcr": True, "device": mode == "device"}
 
     async def run_device(flow, label, client):
         with client_mcp_auth._LOCK:
@@ -11043,7 +11317,8 @@ def n6_install_count_sent(x_fixture_token: str = Header(default="")) -> dict:
 # --- N10: Outlook through your own Microsoft app, and Microsoft 365's tenant (B398) ----------------------
 # The Outlook account's states are seeded in an in-memory keychain (this run's own, restored by reset); a
 # sign-in from another device gets a fixed code and never an answer, so its wait stays on screen. The
-# approval cards come from the real Outlook card writer. Microsoft 365's Registry check answers with the
+# approval cards come from the real Outlook card writer. Row-Bot can't sign in to Microsoft's own servers, so the
+# record that needs a tenant's ID is at another host; its Registry check answers with the
 # record the catalog lists (or, for the error, as removed); nothing reaches Microsoft or the Registry.
 _N10_CLIENT = "11111111-2222-3333-4444-555555555555"
 _N10_ADDRESS = "you@yourdomain.com"
@@ -11053,7 +11328,7 @@ _N10_WORK_IQ = {"server": {
     "name": "com.microsoft/workiq-admintools", "title": "Admin MCP Server", "version": "1.0.0",
     "description": "MCP Server containing tools relating to Microsoft Admin Center",
     "remotes": [{"type": "streamable-http",
-                 "url": "https://agent365.svc.cloud.microsoft/agents/tenants/{tenant_id}/servers/mcp_AdminTools",
+                 "url": "https://tenants.example.test/agents/tenants/{tenant_id}/servers/mcp_AdminTools",
                  "variables": {"tenant_id": {"description": "Microsoft Entra tenant ID", "isRequired": True}}}]},
     "_meta": {"io.modelcontextprotocol.registry/official": {"status": "active"}}}
 
@@ -11356,7 +11631,7 @@ def mi_seed(x_fixture_token: str = Header(default="")) -> dict:
     def words(text: str) -> set[str]:
         return {word for word in re.findall(r"[a-z]{4,}", text.lower())} - {"with", "from", "that", "made"}
 
-    def semantic_search(query, top_k=5, threshold=0.5, *, for_auto_recall=False, stats=None):
+    def semantic_search(query, top_k=5, threshold=0.5, *, for_auto_recall=False, stats=None, accept=None, calibrated_min=0.0):
         if stats is not None:
             stats["mean"] = 0.40
         asked = words(query)
@@ -11365,7 +11640,7 @@ def mi_seed(x_fixture_token: str = Header(default="")) -> dict:
             shared = len(asked & words(f"{entity['subject']} {entity['description']}"))
             if shared >= 2:
                 hits.append({**entity, "score": min(0.95, 0.70 + 0.05 * shared)})
-        return sorted(hits, key=lambda hit: -hit["score"])[:top_k]
+        return sorted(filter(accept, hits), key=lambda hit: -hit["score"])[:top_k]
 
     fake = FakeModel()
     original = _memory_import_fixture.setdefault("invoke", background.invoke_background)
@@ -11471,7 +11746,7 @@ def mr_seed(x_fixture_token: str = Header(default="")) -> dict:
 
     alike = {frozenset(("mr-entity-08", "mr-entity-09"))}
 
-    def semantic_search(query, top_k=5, threshold=0.5, *, for_auto_recall=False, stats=None):
+    def semantic_search(query, top_k=5, threshold=0.5, *, for_auto_recall=False, stats=None, accept=None, calibrated_min=0.0):
         if stats is not None:
             stats["mean"] = 0.40
         asking = [entity["id"] for entity in kg.list_entities(limit=1000) if kg._entity_text(entity) == query]
@@ -11483,7 +11758,7 @@ def mr_seed(x_fixture_token: str = Header(default="")) -> dict:
                     found = kg.get_entity(other)
                     if found is not None:
                         hits.append({**found, "score": 0.92})
-        return hits[:top_k]
+        return list(filter(accept, hits))[:top_k]
 
     fake = FakeReviewModel()
     original = _memory_review_fixture.setdefault("invoke", background.invoke_background)
@@ -11582,14 +11857,20 @@ _B4_STATES = {
 }
 
 
+_B4_PROJECT = "Release 5.6"
+
+
 @app.post("/__b4_fixture/watch")
 def b4_watch(payload: dict, x_fixture_token: str = Header(default="")) -> dict:
-    """Seed one watch in a conversation, in a given state: watching, trouble, capped or expired."""
+    """Seed one watch in a conversation, in a given state: watching, trouble, capped or expired.
+    ``project`` puts the conversation in a new project, "Release 5.6"."""
     predecessor._authorize(x_fixture_token)
-    from row_bot import waits
+    from row_bot import chat_projects, waits
 
     waits._read_page = _b4_page
     conversation = str(payload.get("conversation_id") or "")
+    if payload.get("project"):
+        chat_projects.move_conversations([conversation], chat_projects.create_project(_B4_PROJECT)["id"])
     state_name = str(payload.get("state") or "watching")
     mode = str(payload.get("mode") or "judged")
     now = time.time()
@@ -11599,8 +11880,8 @@ def b4_watch(payload: dict, x_fixture_token: str = Header(default="")) -> dict:
              "approval": {"workspace_id": "", "classification": {"shell": "safe", "action": "", "read_only": True},
                           "approved_by": "read_only"}})
     label = "PR 590 is ready to merge" if mode == "judged" else "CI on PR 590"
-    record = waits.create(conversation, "watch", label, spec=spec, every_minutes=30 if mode == "judged" else 10,
-                          now=now - 3600)
+    every = float(payload.get("every_minutes") or (30 if mode == "judged" else 10))
+    record = waits.create(conversation, "watch", label, spec=spec, every_minutes=every, now=now - 3600)
     seeded = dict(_B4_STATES[state_name])
     tokens = seeded.pop("tokens", 0)
     state = {**waits._state(record), **seeded, "checked_at": now - 600}
@@ -11629,7 +11910,7 @@ def b4_reset(x_fixture_token: str = Header(default="")) -> dict:
     """Stop every watch and put their cards away; remove the workflows made from them."""
     predecessor._authorize(x_fixture_token)
     _b4_release_live()
-    from row_bot import tasks, waits
+    from row_bot import chat_projects, tasks, waits
 
     waits._read_page = _b4_page
     with waits.closing(waits._conn()) as conn, conn:
@@ -11637,6 +11918,9 @@ def b4_reset(x_fixture_token: str = Header(default="")) -> dict:
     for task in tasks.list_tasks():
         if str(task["name"]).startswith("Watch: "):
             tasks.delete_task(task["id"])
+    for project in chat_projects.list_projects():
+        if project["name"] == _B4_PROJECT:
+            chat_projects.hold_deletion(project["id"])
     waits._publish()
     return {"ok": True}
 
@@ -11894,18 +12178,24 @@ def l33_leftovers(state: str, x_fixture_token: str = Header(default="")) -> dict
 
 @app.post("/__r11_fixture/document-copies/{state}")
 def r11_document_copies(state: str, x_fixture_token: str = Header(default="")) -> dict:
-    """R11: ``old``: a finished document's 6 MB processing copy and a removed document's 4 MB recovery copy, as a
-    5.5 install keeps them. ``clear``: none, and nothing set aside. Either way the page's sizes are summed again."""
+    """R11: ``old``: a finished document's 6 MB processing copy, and what Row-Bot keeps of two removed documents
+    (4 MB each), one from before the update, the other with a copy in the wiki vault the person edited, and an earlier
+    search index with the text of three documents that are nowhere else. ``clear``: none, and nothing set aside.
+    Either way the page's sizes are summed again."""
     predecessor._authorize(x_fixture_token)
     import hashlib
     import json
     import shutil
 
-    from row_bot import document_copies, storage_areas
+    from row_bot import document_copies, kept_copies, removed_copies, storage_areas, wiki_vault
     from row_bot.document_jobs import DocumentJobService
 
     service = DocumentJobService()
-    job_id, removal_id = "a1" * 16, "b1" * 16
+    job_id = "a1" * 16
+    removals = {"b1" * 16: "old-budget.xlsx", "b2" * 16: "Lease for the shop on the corner, signed copy 2024.pdf"}
+    records = kept_copies.folder(kept_copies.DOCUMENT_REMOVALS)
+    edited = "b1" * 16
+    in_vault = wiki_vault.get_vault_path() / "raw" / ".row-bot-retired" / edited
     # The document's own saved source: without it, its processing copy may be the last one and stays.
     source, content = service.root / "completed" / job_id / "field-guide.pdf", b"%PDF-1"
     content_sha256 = hashlib.sha256(content).hexdigest()
@@ -11913,12 +12203,18 @@ def r11_document_copies(state: str, x_fixture_token: str = Header(default="")) -
         conn.execute("DELETE FROM document_records WHERE document_id=?", (job_id,))
         conn.execute("DELETE FROM document_jobs WHERE id=?", (job_id,))
         conn.execute("DELETE FROM document_batches WHERE id=?", ("r11-batch",))
-        conn.execute("DELETE FROM document_removals WHERE id=?", (removal_id,))
+        conn.executemany("DELETE FROM document_removals WHERE id=?", [(removal_id,) for removal_id in removals])
         conn.commit()
     conn.close()
-    for folder in (service.root / "work" / job_id, service.root / "retired" / removal_id, source.parent,
-                   document_copies.held_root()):
+    for folder in (service.root / "work" / job_id, *(service.root / "retired" / item for item in removals),
+                   source.parent, document_copies.held_root(), in_vault):
         shutil.rmtree(folder, ignore_errors=True)
+    earlier_index = service.root.parent / "vector_store.legacy-backup-20260301T101010"
+    shutil.rmtree(earlier_index, ignore_errors=True)
+    (records / f"{earlier_index.name}.json").unlink(missing_ok=True)
+    for removal_id in removals:
+        (records / f"{removal_id}.json").unlink(missing_ok=True)
+        (records / f"vault-{removal_id}.json").unlink(missing_ok=True)
     if state == "old":
         now = "2026-12-01T00:00:00+00:00"
         with service._connect() as conn:
@@ -11933,18 +12229,38 @@ def r11_document_copies(state: str, x_fixture_token: str = Header(default="")) -
                          "content_sha256,size_bytes,searchable_at) VALUES (?,?,?,?,?,?,?)",
                          (job_id, "field-guide.pdf", "field-guide.pdf", str(source), content_sha256, len(content),
                           now))
-            conn.execute("INSERT INTO document_removals (id,target,snapshot,result,created_at,updated_at) "
-                         "VALUES (?,?,?,?,?,?)", (removal_id, "c1" * 16,
-                                                  json.dumps({"record": {"original_name": "old-budget.xlsx"}}),
-                                                  json.dumps({"status": "complete"}), now, now))
+            for removal_id, name in removals.items():
+                stored = f"{Path(name).stem}-0123456789{Path(name).suffix}"
+                conn.execute("INSERT INTO document_removals (id,target,snapshot,result,created_at,updated_at) "
+                             "VALUES (?,?,?,?,?,?)",
+                             (removal_id, "c1" * 16,
+                              json.dumps({"record": {"original_name": name, "stored_name": stored,
+                                                     "content_sha256": hashlib.sha256(b"d" * 4_000_000).hexdigest()}}),
+                              json.dumps({"status": "complete", "retained_copies": [
+                                  {"kind": "raw_copy", "path": str(in_vault / stored)}] if removal_id == edited else []}),
+                              now, now))
+                kept = service.root / "retired" / removal_id / stored
+                kept.parent.mkdir(parents=True, exist_ok=True)
+                kept.write_bytes(b"d" * 4_000_000)
             conn.commit()
         conn.close()
         source.parent.mkdir(parents=True, exist_ok=True)
         source.write_bytes(content)
-        for folder, size in ((service.root / "work" / job_id, 6_000_000),
-                             (service.root / "retired" / removal_id, 4_000_000)):
-            folder.mkdir(parents=True, exist_ok=True)
-            (folder / f"source-{'a' * 64}.pdf").write_bytes(b"d" * size)
+        work = service.root / "work" / job_id
+        work.mkdir(parents=True, exist_ok=True)
+        (work / f"source-{'a' * 64}.pdf").write_bytes(b"d" * 6_000_000)
+        in_vault.mkdir(parents=True)
+        (in_vault / "old-budget-0123456789.xlsx").write_bytes(b"d" * 4_000_000)
+        for removal_id in removals:
+            removed_copies.keep(removal_id)
+        (in_vault / "old-budget-0123456789.xlsx").write_bytes(b"Edited by the person after the removal")
+        earlier = records / f"{'b2' * 16}.json"
+        kept_copies.write(earlier, {**kept_copies.read(earlier), "before_update": True})
+        earlier_index.mkdir()
+        (earlier_index / "index.pkl").write_bytes(b"d" * 3_000_000)
+        kept_copies.write(records / f"{earlier_index.name}.json", {
+            "schema_version": 1, "copy_id": earlier_index.name, "files": [], "name": "", "before_update": True,
+            "last_text": {"documents": 3, "thorough": False}})
     elif state != "clear":
         raise HTTPException(status_code=404, detail="Unknown state")
     storage_areas.forget_sizes()

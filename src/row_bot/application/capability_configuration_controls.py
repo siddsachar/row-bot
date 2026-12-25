@@ -49,7 +49,9 @@ _PRIVATE_FIELDS = ("command", "args", "cwd", "url", "env", "headers", "input_val
 # The person's own choices (a sign-in, a reviewed package, which tools were accepted or run without
 # asking): never taken from imported text, as for a package's manifest.
 _CHOICES = {"auth", "managed_launch", "sign_in_scopes"}
-_TOOL_CHOICES = {"run_without_asking", "catalog", "accepted_names", "server_title"}
+# Which catalog record a connection was added from: only Row-Bot's own installs say.
+_RECORDED = {"source"}
+_TOOL_CHOICES = {"run_without_asking", "credits_without_asking", "catalog", "accepted_names", "server_title"}
 
 
 class CapabilityConfigurationError(ValueError):
@@ -357,9 +359,10 @@ def _server(base: dict, fields: dict, name: str) -> dict:
 
 
 def _next_document(
-    saved: config.SavedMcpConfiguration, intent: dict, *, child: bool = False
+    saved: config.SavedMcpConfiguration, intent: dict, *, child: bool = False, own_install: bool = False
 ) -> tuple[dict, tuple[str, ...]]:
-    """Compute the complete proposed map before any file or receipt publication."""
+    """Compute the complete proposed map before any file or receipt publication. ``own_install``: the import is one
+    Row-Bot wrote from a catalog entry, not text a person or a client gave."""
     if type(intent) is not dict or set(intent) - {
         "operation",
         "server_id",
@@ -406,7 +409,7 @@ def _next_document(
             if type(value) is not dict or type(value.get("tools") or {}) is not dict:
                 raise CapabilityConfigurationError("invalid_command")
             fields = _fields({key: value[key] for key in value if key in _FIELDS})
-            pasted = {key: item for key, item in value.items() if key not in _CHOICES}
+            pasted = {key: item for key, item in value.items() if key not in _CHOICES and (own_install or key not in _RECORDED)}
             if "tools" in value:
                 pasted["tools"] = {key: item for key, item in (value["tools"] or {}).items() if key not in _TOOL_CHOICES}
             servers[name] = _server(pasted, fields, name)
@@ -461,7 +464,8 @@ def _next_document(
 
 
 def review_mcp_configuration_command(
-    configuration_revision: str, intent: dict, *, validate: Callable[[], None], target: dict | None = None
+    configuration_revision: str, intent: dict, *, validate: Callable[[], None], target: dict | None = None,
+    own_install: bool = False,
 ) -> dict:
     """Review explicit local configuration only; never test a launch target."""
     from row_bot.runtime import admissions
@@ -473,7 +477,7 @@ def review_mcp_configuration_command(
     current = _revision(saved)
     if configuration_revision != current:
         raise CapabilityConfigurationError("revision_conflict", current)
-    _document, affected = _next_document(saved, intent, child=target is not None)
+    _document, affected = _next_document(saved, intent, child=target is not None, own_install=own_install)
     validate()
     return {
         "configuration_revision": current,
@@ -520,6 +524,7 @@ def execute_mcp_configuration_command(
     validate: Callable[[], None],
     validate_review: Callable[[dict], None],
     target: dict | None = None,
+    own_install: bool = False,
 ) -> dict:
     """Save disabled once; retry reconciles exact proof and never blindly writes."""
     command, target = targets.from_command(command, target)
@@ -530,7 +535,7 @@ def execute_mcp_configuration_command(
         validate=validate,
         validate_review=validate_review,
         command_type="mcp.configuration.save",
-        next_document=lambda saved, intent: _next_document(saved, intent, child=target is not None),
+        next_document=lambda saved, intent: _next_document(saved, intent, child=target is not None, own_install=own_install),
         saved_disabled=True,
         target=target,
     )
@@ -569,6 +574,10 @@ def _complete_saved_change(*, owner_id: str, key: str, progress: dict, intent: d
                 if private.get("delete_credentials") is True:
                     for ref, binding in private.get("credential_bindings", {}).items():
                         delete_bound_credentials(ref, binding)
+                    if private.get("target") is None:
+                        from row_bot.application.left_sign_ins import delete_for_removed_app
+                        delete_for_removed_app(command_id=progress["command_id"], server_id=ids[0],
+                                               bindings=set(private.get("bindings", [])))
             except Exception:
                 cleanup = "cleanup_incomplete"
         if cleanup == "cleanup_incomplete":
@@ -765,6 +774,7 @@ def _execute_saved_change(
             private["delete_credentials"] = intent.get("delete_credentials", False)
             private["credential_bindings"] = {saved.document["servers"][name]["auth"]["credential_ref"]: binding(name, saved.document["servers"][name])
                 for name in names if saved.document["servers"][name].get("auth", {}).get("credential_ref")}
+            private["bindings"] = [binding(name, saved.document["servers"][name]) for name in names]
             private["credential_refs"] = [saved.document["servers"][name]["auth"]["credential_ref"]
                 for name in names if saved.document["servers"][name].get("auth", {}).get("credential_ref")]
         progress["_mcp_configuration"] = private

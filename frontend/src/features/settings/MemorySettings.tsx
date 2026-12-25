@@ -1,23 +1,17 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 import type {
   EntitySummaryPage,
   KnowledgeMaintenanceReceipt,
   KnowledgeMaintenanceReview,
   KnowledgeSettingsSnapshot,
+  SettingsSnapshot,
   WikiSettingsSnapshot,
 } from '../../api/types';
 import { clientError, cutShort } from '../../api/errors';
-import {
-  Brain,
-  BrushCleaning,
-  ChevronRight,
-  Import,
-  Laptop,
-} from 'lucide-react';
+import { Brain, ChevronRight } from 'lucide-react';
 import { Button, Toggle } from '../../ui/primitives';
 import { AppLink } from '../../ui/app-link';
-import { OnYourComputer, usePhone } from '../../ui/on-your-computer';
-import '../../ui/styles/phone-memory.css';
 import { humanizeToken } from '../../ui/format';
 import { useNotify } from '../../ui/overlays';
 import {
@@ -26,16 +20,18 @@ import {
   SettingsGroup,
   SettingsItem,
   SettingsStatus,
-  useTabForAnchor,
 } from './anatomy';
+import { KNOWLEDGE_DOCUMENTS_HREF } from '../knowledge/document-words';
+import { plural } from '../home/home-format';
+import { VaultLeaves } from '../knowledge/vault-leaves';
 import WikiSettings, {
   type WikiSettingsSession,
 } from '../knowledge/WikiSettings';
-import type { SettingsMutationIO } from './SettingsSnapshotPanels';
-import MemoryImportDialog from '../knowledge/MemoryImportDialog';
-import type { MemoryImportIO } from '../knowledge/memory-import-io';
-import MemoryReviewDialog from '../knowledge/MemoryReviewDialog';
-import type { MemoryReviewIO } from '../knowledge/memory-review-io';
+import { SearchModelMoved } from './SearchModelSetting';
+import {
+  DocumentModelSetting,
+  type SettingsMutationIO,
+} from './SettingsSnapshotPanels';
 
 export type KnowledgeMaintenanceIO = {
   review(
@@ -55,23 +51,23 @@ export type KnowledgeMaintenanceIO = {
 };
 
 /**
- * Settings › Memory: only settings (B264). Browsing, search, review, bulk
- * actions and the recall and change logs live in Home › Knowledge. A phone
- * (D12 A) opens Knowledge from "Your memories", where import and clean-up are; the
- * graph's numbers stay on the computer, and a link to them says so.
+ * Settings › Memory & documents (D1): only switches, the same page on a phone.
+ * The memories and documents themselves, with adding, importing, reviewing and
+ * how they link, are in Home › Knowledge, one row away.
  */
 export default function MemorySettings({
   snapshot,
   settingsMutation,
   overnight,
   pending,
+  documents,
+  documentsMutation,
+  models = [],
   wikiSession,
   wikiSnapshot,
   loadCatalog,
   maintenance,
   onMutation,
-  importIO,
-  reviewIO,
   refreshToken = 0,
 }: {
   snapshot?: KnowledgeSettingsSnapshot;
@@ -80,12 +76,12 @@ export default function MemorySettings({
   overnight?: ReactNode;
   /** While the saved settings load, or if they can't: their loading or error state, with Retry. */
   pending?: ReactNode;
+  documents?: SettingsSnapshot['documents'];
+  documentsMutation?: SettingsMutationIO | null;
+  /** The chat models there are, for what reads documents. */
+  models?: Parameters<typeof DocumentModelSetting>[0]['models'];
   wikiSession?: WikiSettingsSession;
   wikiSnapshot?: WikiSettingsSnapshot;
-  /** Import memories from another assistant (the same dialog as Knowledge's). */
-  importIO?: MemoryImportIO;
-  /** Review memory: suggestions to keep, merge, rewrite or remove (the same dialog as Knowledge's). */
-  reviewIO?: MemoryReviewIO;
   /** The saved catalog, whose revision "Delete all" is reviewed against. */
   loadCatalog?: (signal?: AbortSignal) => Promise<EntitySummaryPage>;
   maintenance?: KnowledgeMaintenanceIO;
@@ -93,11 +89,6 @@ export default function MemorySettings({
   refreshToken?: number;
 }) {
   const notify = useNotify();
-  const phone = usePhone();
-  // A link to the graph's numbers (settings search's "Graph health").
-  const [linked] = useTabForAnchor<'' | 'graph'>('', {
-    'memory-graph': 'graph',
-  });
   const [catalog, setCatalog] = useState<EntitySummaryPage | null>(null);
   const [error, setError] = useState('');
   const [memoryCommand, setMemoryCommand] = useState<{
@@ -112,10 +103,6 @@ export default function MemorySettings({
   const [deleteResult, setDeleteResult] =
     useState<KnowledgeMaintenanceReceipt | null>(null);
   const [dangerOpen, setDangerOpen] = useState(false);
-  const [importing, setImporting] = useState(false);
-  const [reviewing, setReviewing] = useState<{ importBatch?: string } | null>(
-    null,
-  );
 
   useEffect(() => {
     if (!loadCatalog) return;
@@ -168,7 +155,7 @@ export default function MemorySettings({
       if (receipt.status === 'completed' && receipt.snapshot) {
         settingsMutation.onSnapshot(receipt.snapshot);
         setMemoryCommand(null);
-        notify(`Memory turned ${enabled ? 'on' : 'off'}`);
+        notify(enabled ? 'Memory is on' : 'Memory is paused');
       } else
         setError(
           "Row-Bot couldn't confirm the memory setting. Check again before retrying.",
@@ -281,28 +268,43 @@ export default function MemorySettings({
       {snapshot && (
         <SettingsStatus
           tone={memoryOn ? 'success' : 'neutral'}
-          more={
+          more={[
             snapshot.availability === 'available'
-              ? [`${snapshot.entities.toLocaleString()} memories`]
-              : []
-          }
+              ? plural(snapshot.entities, 'memory', 'memories')
+              : '',
+            documents?.availability === 'available' &&
+            documents.indexed_documents != null
+              ? plural(documents.indexed_documents, 'document')
+              : '',
+          ].filter(Boolean)}
         >
           {!snapshot.memory_available
             ? 'Memory unavailable'
             : memoryOn
               ? 'Memory on'
-              : 'Memory off'}
+              : 'Memory paused'}
         </SettingsStatus>
       )}
       {snapshot && (
-        <SettingsGroup title="Remembering">
+        <SettingsGroup label="In Knowledge">
+          <OpenRow
+            icon={<Brain size={16} />}
+            label="Your memories and documents"
+            help="Browse, search, add, import, review and export them in Knowledge."
+            to="/?tab=knowledge"
+          />
+        </SettingsGroup>
+      )}
+      {snapshot && (
+        <SettingsGroup title="Memory">
           <SettingsItem
-            label="Memory"
-            help="Row-Bot remembers what it learns and recalls it when it helps."
+            label="Remember and recall"
+            anchor="memory_enabled"
+            help="Row-Bot remembers what it learns and recalls it when it helps. Off pauses it: nothing new is saved or recalled, and your memories are kept. What you say while it’s off is never read for memories later. Row-Bot always asks you before turning it back on, even on Hands-off."
             layout="inline"
             control={
               <Toggle
-                label="Enable Memory"
+                label="Remember and recall"
                 checked={memoryOn}
                 disabled={
                   !settingsMutation ||
@@ -324,78 +326,31 @@ export default function MemorySettings({
               )
             }
           />
-          {phone ? (
-            <AppLink
-              className="settings-row phone-memory-link"
-              to="/?tab=knowledge"
-              aria-label={
-                snapshot.availability === 'available'
-                  ? `Your memories (${snapshot.entities.toLocaleString()})`
-                  : 'Your memories'
-              }
-            >
-              <span className="settings-row-label">Your memories</span>
-              {snapshot.availability === 'available' && (
-                <span className="phone-memory-link-count">
-                  {snapshot.entities.toLocaleString()}
-                </span>
-              )}
-              <ChevronRight size={18} aria-hidden />
-            </AppLink>
-          ) : (
-            <OpenRow
-              icon={<Brain size={16} />}
-              label="Your memories"
-              help="Browse, search and edit them in Home › Knowledge, check the ones Row-Bot was unsure about, and see what recall used."
-              to="/?tab=knowledge"
-            />
-          )}
-          {importIO && !phone && (
-            <OpenRow
-              icon={<Import size={16} />}
-              label="Import memories"
-              help="What ChatGPT, Claude, Gemini or another assistant knows about you; you check each one before it is saved. Everything from Hermes Agent or OpenClaw is in Data › Import from another assistant."
-              onClick={() => setImporting(true)}
-            />
-          )}
-          {reviewIO && !phone && (
-            <OpenRow
-              icon={<BrushCleaning size={16} />}
-              label="Review memory"
-              help="Row-Bot suggests what to keep, merge, rewrite or remove, each with a reason. Nothing changes until you approve, and you can undo it."
-              onClick={() => setReviewing({})}
-            />
-          )}
+        </SettingsGroup>
+      )}
+      {documents && documentsMutation && (
+        <SettingsGroup
+          title="Documents"
+          anchor="documents"
+          note="A model that isn't on this computer is sent the text of the documents it reads. Row-Bot says so and waits for you before it starts."
+        >
+          <DocumentModelSetting
+            snapshot={documents}
+            mutation={documentsMutation}
+            models={models}
+          />
+          {/* It finds memories and documents, so it's set in Models (A1). */}
+          <SearchModelMoved snapshot={documents} />
         </SettingsGroup>
       )}
       {snapshot && overnight}
-      {snapshot && phone && linked !== 'graph' && (
-        <p className="phone-memory-note">
-          <Laptop size={16} aria-hidden />
-          <span>The graph is on your computer.</span>
-        </p>
-      )}
-      {/* Counts of nothing say nothing: shown once there are memories, or
-          when they can't be read (U40). */}
-      {snapshot &&
-        !phone &&
-        (snapshot.availability === 'unavailable' || snapshot.entities > 0) && (
-          <GraphHealth snapshot={snapshot} />
-        )}
-      {phone && linked === 'graph' && (
-        <div className="phone-memory-notice" data-setting-anchor="memory-graph">
-          <OnYourComputer what="How your memories link">
-            The memory graph needs a bigger screen.
-          </OnYourComputer>
-        </div>
-      )}
       {wikiSession && (
         <WikiSettings compact session={wikiSession} snapshot={wikiSnapshot} />
       )}
       {error && <p role="alert">{error}</p>}
       {snapshot && (
         <SettingsDangerZone
-          meta="Permanent actions on all your memories"
+          meta="Delete all memories, remove all documents"
           open={dangerOpen}
           onOpenChange={setDangerOpen}
         >
@@ -425,6 +380,7 @@ export default function MemorySettings({
                 Row-Bot-managed Wiki files will be cleaned up; external files
                 are preserved.
               </p>
+              <VaultLeaves leaves={review.vault} gone="deleted" />
               <div className="actions">
                 <Button
                   disabled={Boolean(deletePending)}
@@ -454,60 +410,40 @@ export default function MemorySettings({
               Check deletion
             </Button>
           )}
+          <DangerAction
+            title="Remove all documents"
+            description="Takes every document out of search, with the memories Row-Bot took from them. You review and confirm it in Knowledge › Documents."
+          >
+            <Link className="button danger" to={KNOWLEDGE_DOCUMENTS_HREF}>
+              Open Documents
+            </Link>
+          </DangerAction>
         </SettingsDangerZone>
-      )}
-      {importIO && (
-        <MemoryImportDialog
-          open={importing && !phone}
-          onOpenChange={setImporting}
-          io={importIO}
-          onImported={onMutation}
-          onReview={
-            reviewIO
-              ? (importBatch) => {
-                  setImporting(false);
-                  setReviewing({ importBatch });
-                }
-              : undefined
-          }
-        />
-      )}
-      {reviewIO && (
-        <MemoryReviewDialog
-          open={reviewing !== null && !phone}
-          onOpenChange={(open) => {
-            if (!open) setReviewing(null);
-          }}
-          io={reviewIO}
-          importBatch={reviewing?.importBatch}
-          onChanged={onMutation}
-        />
       )}
     </div>
   );
 }
 
-/** How many memories there are and how well they connect. */
-/**
- * A row that opens something (a dialog, or Home › Knowledge), with a chevron
- * at its end (audit #9): the whole row is the button, not an icon on the right.
- */
+/** A row that opens another place, with a chevron at its end (audit #9): the whole row is the link. */
 function OpenRow({
   icon,
   label,
   help,
   to,
-  onClick,
 }: {
   icon: ReactNode;
   label: string;
   help: string;
-  to?: string;
-  onClick?: () => void;
+  to: string;
 }) {
   const id = useId();
-  const body = (
-    <>
+  return (
+    <AppLink
+      className="settings-divided settings-row-open"
+      to={to}
+      aria-labelledby={`${id}-label`}
+      aria-describedby={`${id}-help`}
+    >
       <span className="settings-row-icon" data-tone="neutral" aria-hidden>
         {icon}
       </span>
@@ -520,78 +456,6 @@ function OpenRow({
         </span>
       </span>
       <ChevronRight size={16} aria-hidden />
-    </>
-  );
-  const props = {
-    className: 'settings-divided settings-row-open',
-    'aria-labelledby': `${id}-label`,
-    'aria-describedby': `${id}-help`,
-  };
-  return to ? (
-    <AppLink {...props} to={to}>
-      {body}
     </AppLink>
-  ) : (
-    <button type="button" {...props} onClick={onClick}>
-      {body}
-    </button>
-  );
-}
-
-function GraphHealth({ snapshot }: { snapshot: KnowledgeSettingsSnapshot }) {
-  return (
-    <SettingsGroup title="How your memories link" anchor="memory-graph">
-      {snapshot.availability === 'available' ? (
-        <>
-          <SettingsItem
-            label="Memories"
-            help={
-              snapshot.entity_types
-                .map(
-                  (item) =>
-                    `${humanizeToken(item.kind)} ${item.count.toLocaleString()}`,
-                )
-                .join(' · ') || undefined
-            }
-            bind={false}
-            control={
-              <span className="settings-row-value">
-                {snapshot.entities.toLocaleString()} memories ·{' '}
-                {snapshot.relations.toLocaleString()} links
-              </span>
-            }
-          />
-          <SettingsItem
-            label="Groups of linked memories"
-            help={`The largest holds ${snapshot.largest_component.toLocaleString()} ${snapshot.largest_component === 1 ? 'memory' : 'memories'}.`}
-            bind={false}
-            control={
-              <span className="settings-row-value">
-                {snapshot.connected_components.toLocaleString()}
-              </span>
-            }
-          />
-          <SettingsItem
-            label="Memories on their own"
-            help="Not linked to any other memory yet."
-            bind={false}
-            control={
-              <span className="settings-row-value">
-                {snapshot.isolated_entities.toLocaleString()}
-              </span>
-            }
-          />
-        </>
-      ) : (
-        <SettingsItem
-          label="Memory graph"
-          help={
-            snapshot.availability === 'missing'
-              ? 'No saved memory graph has been created yet.'
-              : 'Saved memory graph statistics are unavailable.'
-          }
-        />
-      )}
-    </SettingsGroup>
   );
 }

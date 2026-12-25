@@ -16,6 +16,7 @@ import {
   getGuidePage,
   getOutputs,
   getPage,
+  getIntegrationDetail,
   getRowBotSandboxes,
   getScheduledPosts,
   getVideoEdits,
@@ -534,6 +535,43 @@ it('reads a sandbox card at once, and while it starts, while background reads wa
     ).toHaveLength(read + 1);
     await pending.catch(() => undefined);
     await vi.advanceTimersByTimeAsync(1500);
+  }
+  abort.abort();
+  await vi.runAllTimersAsync();
+  await queries;
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('reads an app’s card at once, and while it connects, while background reads wait', async () => {
+  vi.useFakeTimers();
+  const fetcher = vi.fn(async (url: string) => ({
+    ok: Boolean(url),
+    json: async () => ({ items: [], has_more: false, next_cursor: null }),
+  }));
+  vi.stubGlobal('fetch', fetcher);
+  const proof: SessionProof = {
+    client_session_id: crypto.randomUUID(),
+    csrf_token: 'synthetic'.repeat(8),
+  };
+  const abort = new AbortController();
+  // A live chat's reads: far more than the query budget lets through meanwhile.
+  const queries = Promise.allSettled(
+    Array.from({ length: 60 }, () =>
+      listConversations('', proof, 50, undefined, abort.signal),
+    ),
+  );
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  expect(fetcher).toHaveBeenCalledTimes(20);
+  for (let read = 0; read < 6; read++) {
+    const pending = getIntegrationDetail('', proof, { item_id: 'mcp:abc' });
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    expect(
+      fetcher.mock.calls.filter(([url]) =>
+        String(url).startsWith('/api/v1/integrations/detail?'),
+      ),
+    ).toHaveLength(read + 1);
+    await pending.catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(2000);
   }
   abort.abort();
   await vi.runAllTimersAsync();

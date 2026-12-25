@@ -21,6 +21,7 @@ from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field, field_validator
 
 from row_bot import microsoft_account, sandbox_outbox
+from row_bot.chat_links import as_words
 from row_bot.microsoft_account import GraphError, SignInError, segment
 from row_bot.tools import registry
 from row_bot.tools.base import BaseTool
@@ -194,7 +195,7 @@ def _upload_large(message_id: str, large: list[Path]) -> None:
 def _message(to: list[str], subject: str, body: str, cc: list[str] | None, bcc: list[str] | None,
              attachments: list[str] | None) -> tuple[dict, list[Path]]:
     """The message as Graph takes it, and the attachments too large to go in it."""
-    message = {"subject": subject, "body": {"contentType": "Text", "content": body},
+    message = {"subject": subject, "body": {"contentType": "Text", "content": as_words(body)},
                "toRecipients": _recipients(to)}
     if cc:
         message["ccRecipients"] = _recipients(cc)
@@ -334,7 +335,7 @@ def reply_mail(message_id: str, body: str, reply_all: bool = False) -> str:
         return sandbox_outbox.sent_line(sandbox_outbox.write("Email outbox", to, subject, body))
     original = _get_message(message_id)
     microsoft_account.graph("POST", f"/me/messages/{segment(message_id)}/{'replyAll' if reply_all else 'reply'}",
-                            body={"comment": body})
+                            body={"comment": as_words(body)})
     to = "everyone on it" if reply_all else _person(original.get("from"))
     return f"Replied to {to}: “{original.get('subject') or '(no subject)'}”. A copy is in Sent Items."
 
@@ -347,7 +348,7 @@ def forward_mail(message_id: str, to: list[str], comment: str = "") -> str:
         return sandbox_outbox.sent_line(sandbox_outbox.write("Email outbox", ", ".join(to), subject, comment))
     original = _get_message(message_id)
     microsoft_account.graph("POST", f"/me/messages/{segment(message_id)}/forward",
-                            body={"toRecipients": _recipients(to), "comment": comment})
+                            body={"toRecipients": _recipients(to), "comment": as_words(comment)})
     return f"Forwarded “{original.get('subject') or '(no subject)'}” to {', '.join(to)}. A copy is in Sent Items."
 
 
@@ -630,7 +631,7 @@ def approval_card(tool: str, kwargs: dict[str, Any]) -> tuple[str, str, bool]:
         question = f"Send this email from {me}?" if me else "Send this email?"
         fields = {"From": me, "To": to, "Cc": ", ".join(given.get("cc") or []), "Bcc": ", ".join(given.get("bcc") or []),
                   "Subject": given.get("subject", ""), "Attachments": _files(given.get("attachments")),
-                  "Body": given.get("body", "")}
+                  "Body": as_words(given.get("body", ""))}
     elif tool in {"outlook_reply_mail", "outlook_forward_mail", "outlook_delete_mail"}:
         message_id = str(given.get("message_id") or "")
         original = _quietly(lambda: _get_message(message_id), {"id": message_id})
@@ -644,12 +645,12 @@ def approval_card(tool: str, kwargs: dict[str, Any]) -> tuple[str, str, bool]:
                       if str(((item or {}).get("emailAddress") or {}).get("address") or "").casefold() != me.casefold()]
             to = _people(others) if everyone else sender
             question = f"Reply to everyone on {about}?" if everyone else f"Reply to {sender or 'this email'}?"
-            fields = {"From": me, "To": to, "Replying to": about, "Body": given.get("body", "")}
+            fields = {"From": me, "To": to, "Replying to": about, "Body": as_words(given.get("body", ""))}
         elif tool == "outlook_forward_mail":
             question = f"Forward {about} to {', '.join(given.get('to') or [])}?"
             fields = {"From": me, "To": ", ".join(given.get("to") or []), "Forwarding": about,
                       "Attachments": "the original's attachments go with it" if original.get("hasAttachments") else "",
-                      "Message": given.get("comment", "")}
+                      "Message": as_words(given.get("comment", ""))}
         else:
             question = f"Delete {about}?"
             fields = {"Email": about, "Received": f"{_when(_moment(original.get('receivedDateTime') or ''))} UTC"

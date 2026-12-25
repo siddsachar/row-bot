@@ -18,15 +18,15 @@ one that repeats such a memory and adds to it replaces its text, both without on
 from __future__ import annotations
 
 import json
-import logging
 import re
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Callable
 
 from row_bot.google_content import is_google_source, merged_source
+from row_bot.log_redaction import memory_logger
 
-logger = logging.getLogger(__name__)
+logger = memory_logger(__name__)
 
 RECONCILE_CANDIDATES = 4  # Saved memories a new fact is compared with.
 RECONCILE_BATCH = 8  # New facts decided in one model call.
@@ -98,31 +98,34 @@ def candidates_for(memory: NewMemory) -> list[dict]:
     from row_bot import project_memory
 
     doc = _is_document(memory.source)
+    scopes = project_memory.Scopes()
+    project_id = project_memory.memory_project({"properties": memory.properties})
     found: dict[str, dict] = {}
 
-    def keep(entity: dict | None) -> None:
-        if not entity or entity["id"] in found or _is_document(entity.get("source", "")) != doc:
-            return
+    def comparable(entity: dict) -> bool:
+        if _is_document(entity.get("source", "")) != doc:
+            return False
         if entity.get("entity_type") == "self_knowledge":
             # Any such memory may be a Learning lesson, tested in its exact text: never rewritten or
             # replaced here (the Dream Cycle's merge hands a lesson over; this does not).
-            return
+            return False
         props = kg_props(entity)
         if str(props.get("status") or "active") in {"superseded", "archived"}:
-            return
-        if project_memory.left_out(entity, project_memory.memory_project({"properties": memory.properties})):
-            return
-        if _is_user(entity.get("subject", "")) and (
-            not _is_user(memory.subject) or len(entity.get("description") or "") >= USER_PROFILE_CHARS
-        ):
-            return
-        found[entity["id"]] = entity
+            return False
+        if scopes.left_out(entity, project_id):
+            return False
+        return not _is_user(entity.get("subject", "")) or (
+            _is_user(memory.subject) and len(entity.get("description") or "") < USER_PROFILE_CHARS)
 
-    keep(kg.find_by_subject(None, memory.subject))
+    # Each lookup is told what can be compared, so nothing else (another project's memories, an older version)
+    # takes the place of a memory that can.
+    if named := kg.find_by_subject(None, memory.subject, comparable):
+        found[named["id"]] = named
     try:
         stats: dict = {}
-        hits = kg.semantic_search(f"{memory.subject}: {memory.content}", top_k=RECONCILE_CANDIDATES + 2,
-                                  threshold=0.0, stats=stats)
+        hits = kg.semantic_search(f"{memory.subject}: {memory.content}", top_k=RECONCILE_CANDIDATES + 1,
+                                  threshold=0.0, stats=stats, accept=comparable,
+                                  calibrated_min=CANDIDATE_CALIBRATED_MIN)
     except Exception:
         logger.debug("Reconcile candidates: matching by meaning is unavailable", exc_info=True)
         hits = []
@@ -135,7 +138,7 @@ def candidates_for(memory: NewMemory) -> list[dict]:
                 continue
         elif score < 0.8:
             continue
-        keep(hit)
+        found.setdefault(hit["id"], hit)
     return list(found.values())[:RECONCILE_CANDIDATES]
 
 
@@ -394,8 +397,9 @@ def _add_subject(memory: NewMemory, suggested: str) -> str:
 
 
 def apply(planned: list[tuple[str, NewMemory, dict | None, str]], *, actor: str = "extraction",
-          validate: Callable[[], None] | None = None) -> list[Outcome]:
-    """Write what ``plan`` decided. A replaced memory is kept, marked superseded by the new one."""
+          validate: Callable[[], None] | None = None, stop: Callable[[], bool] | None = None) -> list[Outcome]:
+    """Write what ``plan`` decided. A replaced memory is kept, marked superseded by the new one. Once *stop*
+    says so, nothing more is written."""
     import row_bot.memory as memory_db
     import row_bot.memory_evolution as memory_evo
     from row_bot import project_memory
@@ -403,6 +407,8 @@ def apply(planned: list[tuple[str, NewMemory, dict | None, str]], *, actor: str 
     strict = {"validate": validate} if validate is not None else {}
     outcomes: list[Outcome] = []
     for action, memory, target, value in planned:
+        if stop is not None and stop():
+            break
         if validate is not None:
             validate()
         if action == "supersede" and target is not None:
@@ -455,6 +461,7 @@ def _merged_aliases(old: str, new: str) -> str:
 
 def reconcile(memories: list[NewMemory], *, actor: str = "extraction", invoke: Callable[[str], str] | None = None,
               purpose: str = "memory_reconcile", validate: Callable[[], None] | None = None,
-              today: date | None = None) -> list[Outcome]:
+              today: date | None = None, stop: Callable[[], bool] | None = None) -> list[Outcome]:
     """Decide and write: ``plan`` then ``apply``."""
-    return apply(plan(memories, invoke=invoke, purpose=purpose, today=today), actor=actor, validate=validate)
+    return apply(plan(memories, invoke=invoke, purpose=purpose, today=today), actor=actor, validate=validate,
+                 stop=stop)

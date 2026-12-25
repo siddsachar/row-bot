@@ -1,7 +1,14 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
+import { ModalTask, OverlayProvider, useOverlay } from './overlays';
 import { Menu } from './primitives';
 import { installSheetSwipe, PHONE_SHEETS } from './sheet-swipe';
 
@@ -69,6 +76,63 @@ it('closes a phone menu sheet when it is pulled down', async () => {
   expect(moved.defaultPrevented).toBe(true);
   expect(screen.queryByRole('menu')).toBeNull();
   expect(menu.isConnected).toBe(false);
+});
+
+it('closes a sheet with a notice over it in one pull, and keeps the notice', async () => {
+  function Sheet() {
+    const [open, setOpen] = useState(true);
+    const { notify } = useOverlay();
+    return (
+      <ModalTask
+        kind="sheet"
+        title="Morning brief"
+        description=""
+        open={open}
+        onOpenChange={setOpen}
+      >
+        <button onClick={() => notify('Morning brief turned off.')}>
+          Turn off
+        </button>
+      </ModalTask>
+    );
+  }
+  render(
+    <OverlayProvider>
+      <Sheet />
+    </OverlayProvider>,
+  );
+  const sheet = screen.getByRole('dialog', { name: 'Morning brief' });
+  await userEvent.click(screen.getByRole('button', { name: 'Turn off' }));
+  await screen.findByText('Morning brief turned off.');
+
+  pull(sheet, 160);
+
+  await waitFor(() => expect(sheet.isConnected).toBe(false));
+  expect(screen.getByText('Morning brief turned off.')).toBeInTheDocument();
+});
+
+it('settles back a sheet that cannot be closed yet', () => {
+  const onOpenChange = vi.fn();
+  render(
+    <OverlayProvider>
+      <ModalTask
+        kind="sheet"
+        title="Saving"
+        description=""
+        open
+        dismissible={false}
+        onOpenChange={onOpenChange}
+      >
+        Almost done
+      </ModalTask>
+    </OverlayProvider>,
+  );
+  const sheet = screen.getByRole('dialog', { name: 'Saving' });
+
+  pull(sheet, 160);
+
+  expect(onOpenChange).not.toHaveBeenCalled();
+  expect(sheet.style.transform).toBe('');
 });
 
 it('closes on a quick flick even when it is short', async () => {

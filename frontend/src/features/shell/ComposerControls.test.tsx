@@ -569,7 +569,7 @@ it('offers the four levels, each with what it does', async () => {
     ),
   ).toBeVisible();
   expect(
-    approvals.getByText('Only payments ask; every action runs and is recorded'),
+    approvals.getByText('Almost nothing asks; every action is recorded'),
   ).toBeVisible();
   await act(async () =>
     fireEvent.click(approvals.getByRole('menuitem', { name: /^Auto/ })),
@@ -1040,4 +1040,24 @@ it("chooses the design a phone's chat writes to, or adds one, in Chat settings",
   expect(onAddResource).toHaveBeenCalledWith(
     screen.getByRole('button', { name: 'Add files and more' }),
   );
+});
+
+it("asks about a document from the phone's + (H3)", async () => {
+  const onAddDocument = vi.fn();
+  render(
+    <ComposerControls
+      onError={vi.fn()}
+      onAddDocument={onAddDocument}
+      phone
+      singleLine
+    />,
+  );
+  fireEvent.keyDown(
+    screen.getByRole('button', { name: 'Add files and more' }),
+    { key: 'Enter' },
+  );
+  fireEvent.click(
+    await screen.findByRole('menuitem', { name: /^Ask about a document/ }),
+  );
+  expect(onAddDocument).toHaveBeenCalledTimes(1);
 });

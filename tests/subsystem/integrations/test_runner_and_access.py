@@ -112,12 +112,64 @@ def test_classification_separates_routine_changes_from_high_impact_ones(name, an
     ("list_workflow_run_artifacts", "", None, "read_only", False),  # After another word it is part of a noun.
     ("get_post", "Get a post or post a new one", None, "unknown", False),
     ("run_query", "", None, "mutation", True),
+    # GitLab's merge requests and Stripe's payment intents are things to read, though "merge" and "payment" ask.
+    ("get_merge_request", "Get a merge request by its number", None, "read_only", False),
+    ("list_merge_requests", "List open merge requests in a project", None, "read_only", False),
+    ("get_merge_request_diffs", "", {"readOnlyHint": True}, "read_only", False),
+    ("list_payment_intents", "List payment intents", None, "read_only", False),
+    ("get_payment_link", "", None, "read_only", False),
+    ("merge_request", "", None, "mutation", True),
+    ("create_merge_request", "", None, "mutation", True),
+    ("get_and_merge_requests", "", None, "mutation", True),
+    ("get_merge_branch", "", None, "mutation", True),
+    ("get_payment_now", "", None, "mutation", True),
+    ("list_merge_requests", "List merge requests and merge the approved ones", None, "unknown", False),
+    # Redis reads one named thing in its own words, and its server gives no hints; what it writes is a letter away.
+    ("hget", "Get the value of a field in a Redis hash.", None, "read_only", False),
+    ("hgetall", "Get all fields and values from a Redis hash.", None, "read_only", False),
+    ("hexists", "Check if a field exists in a Redis hash.", None, "read_only", False),
+    ("json_get", "Retrieve a JSON value from Redis at a given path.", None, "read_only", False),
+    ("hget", "", {"readOnlyHint": False}, "unknown", False),
+    ("hgetall", "", {"destructiveHint": True}, "mutation", True),
+    ("json_get", "Get a JSON value and set its expiry", None, "unknown", False),
+    ("hgetall", "Get all fields and delete the hash", None, "mutation", True),
+    ("hset", "Set a field in a hash stored at key", None, "unknown", False),
+    ("hdel", "Delete a field from a Redis hash.", None, "mutation", True),
+    ("hgetdel", "Get fields from a hash", None, "unknown", False),
+    ("hgetex", "Get fields from a hash", None, "unknown", False),
+    ("json_set", "Set a JSON value in Redis at a given path", None, "mutation", False),
+    ("json_get_and_set", "", None, "mutation", False),
+    ("json_del", "Delete a JSON value from Redis", None, "mutation", True),
 ])
 def test_a_read_of_a_commit_run_or_order_is_a_read_and_changes_still_ask(name, description, annotations, effect,
                                                                          high_impact):
     tool = {"annotations": annotations} if annotations else None
     assert safety.classify_tool_effect(name, description, tool) == effect
     assert safety.is_destructive_tool(name, description, tool) is high_impact
+
+
+def test_an_update_that_reads_a_tool_differently_never_turns_off_a_connected_app():
+    """A connected app's tool the server still describes in the same words stays what the person accepted. What was
+    recorded keeps asking until they choose again; a server that changed its words or hints is a changed tool."""
+    tool = {"name": "list_merge_requests", "description": "List open merge requests", "inputSchema": {},
+            "annotations": {"readOnlyHint": True}}
+
+    def found(record, tool=tool):
+        cfg = {"enabled": True, "tools": {"enabled": {tool["name"]: True}, "accepted_names": [tool["name"]], "catalog": {
+            tool["name"]: {"name": tool["name"], "description": "List open merge requests",
+                           "input_schema_digest": safety.schema_digest({}), **record}}}}
+        return mcp_runtime._normalize_tools("GitLab", cfg, [tool])[tool["name"]]
+
+    before = {"effect": "mutation", "destructive": True, "requires_approval": True, "annotations": {"readOnlyHint": True}}
+    info = found(before)
+    assert (info.enabled, info.effect, info.requires_approval, info.locked) == (True, "read_only", True, True)
+    looser = {"effect": "read_only", "destructive": False, "requires_approval": False}
+    assert found({**looser, "annotations": {"readOnlyHint": True}}).requires_approval is False
+    # Read as a read before and as a change now: still the same tool, and it asks.
+    asks = found({**looser, "annotations": {"readOnlyHint": True}}, {**tool, "name": "delete_merge_requests"})
+    assert (asks.enabled, asks.requires_approval) == (True, True)
+    for changed in ({**tool, "annotations": {}}, {**tool, "description": "List merge requests, open or not"}):
+        assert found(before, changed).enabled is False
 
 
 def test_a_file_write_is_high_impact_in_a_repository_and_routine_on_this_computer():
@@ -313,7 +365,8 @@ def test_a_refused_catalog_leaves_a_connected_app_working_with_the_same_access(i
     starts again, runs, and asks exactly where it asked before; a tool it gains meanwhile stays off."""
     connect(item, preset)
     document = config.read_saved_configuration().document  # An app the catalog knows, as one added from it is saved.
-    document["servers"]["Synthetic"]["source"] = {"marketplace": "curated", "id": "github-hosted"}
+    document["servers"]["Synthetic"].update(transport="streamable_http", url="https://api.githubcopilot.com/mcp/",
+                                            source={"marketplace": "curated", "id": "github-hosted"})
     config.CONFIG_PATH.write_text(json.dumps(document), encoding="utf-8")
     monkeypatch.setattr(config, "_config_cache", None)
     before = start()
@@ -917,7 +970,7 @@ def test_a_skill_or_package_link_keeps_only_its_address(owner):
 
 def test_connecting_a_catalog_entry_saves_it_at_consent_and_reports_the_installed_item(owner, monkeypatch):
     from row_bot.mcp_client import auth as auth_module
-    monkeypatch.setattr(auth_module, "discover_sign_in", lambda url: {"required": False, "metadata": True, "dcr": True})
+    monkeypatch.setattr(auth_module, "discover_sign_in", lambda url, **_: {"required": False, "metadata": True, "dcr": True})
     page = api.resolve_reference(owner_id="owner", reference="https://mcp.example.com/mcp")
     item_id = page["items"][0]["id"]
     _, plan = api.read_item(owner_id="owner", item_id=item_id, revision=page["revision"])
@@ -927,3 +980,171 @@ def test_connecting_a_catalog_entry_saves_it_at_consent_and_reports_the_installe
     assert paused["steps"][0]["state"] == "done" and paused["installed_id"].startswith("mcp:")
     saved_name = next(iter(n for n in config.read_saved_configuration().document["servers"] if n != "Synthetic"))
     assert config.read_saved_configuration().document["servers"][saved_name]["enabled"] is False
+
+
+# --- Tools that use the account's credits ------------------------------------
+
+VOICE = "https://voice.example.test/mcp"
+SPEECH = {"name": "text_to_speech", "label": "Make speech", "spends": True}
+
+
+@pytest.fixture
+def voice(item, owner, monkeypatch):
+    """The connection has an app whose reviewed way says making speech uses credits, whatever its server says."""
+    from dataclasses import replace
+
+    from row_bot.integrations import apps
+    from row_bot.mcp_client import auth
+    from row_bot.mcp_client.safety import hints
+    document = config.read_saved_configuration().document
+    server = document["servers"]["Synthetic"]  # At the reviewed address: a local program never asks less often.
+    server.pop("command", None)
+    server.update(transport="streamable_http", url=VOICE)
+    config.CONFIG_PATH.write_text(json.dumps(document), encoding="utf-8")
+    config._config_cache = None
+    facts.invalidate()
+    monkeypatch.setattr(auth, "discover_sign_in", lambda url, **_: {"required": False, "metadata": True})
+    way = apps.Way(kind="hosted", scopes=(apps.Scope(**SPEECH),))
+    monkeypatch.setattr(apps, "way_of", lambda cfg: (replace(apps.catalog()[0]["notion"], name="Voice Lab"), way))
+    owner.tools.append({"name": "text_to_speech", "description": "Text to audio", "inputSchema": {}})
+    owner.tools.append({"name": "get_text_to_speech", "description": "Speak and return it", "inputSchema": {}})
+    assert not hints(owner.tools[-1])
+    return item
+
+
+@pytest.mark.parametrize(("preset", "state"), [("read_only", "off"), ("ask", "ask"), ("full", "ask")])
+def test_a_tool_that_uses_credits_is_off_in_read_only_and_otherwise_asks(voice, owner, preset, state):
+    access = connect(voice, preset)
+    tools = {t["name"]: t for t in access["tools"]}
+    assert [(tools[n]["effect"], tools[n]["always_asks"]) for n in ("text_to_speech", "get_text_to_speech")] == [("spends", False)] * 2
+    found = gate(owner.tools)
+    assert found["text_to_speech"] == found["get_text_to_speech"] == state and found["get_record"] == "use"
+    assert presets.current(saved()["tools"]) == preset
+
+
+def test_a_long_list_never_leaves_out_a_tool_that_uses_credits(voice, owner):
+    owner.tools[:0] = [{"name": f"get_{n}", "description": "Read records", "inputSchema": {}} for n in range(300)]
+    listed = {t["name"] for t in connect(voice, "ask")["tools"]}
+    assert len(listed) == 256 and {"text_to_speech", "get_text_to_speech"} <= listed
+
+
+def test_one_tool_that_uses_credits_can_be_ticked_in_read_only_or_let_run(voice, owner):
+    connect(voice, "read_only", {"text_to_speech": "ask", "get_text_to_speech": "use"})
+    found = gate(owner.tools)
+    assert (found["text_to_speech"], found["get_text_to_speech"], found["update_record"]) == ("ask", "use", "off")
+
+
+def test_an_app_accepted_before_its_way_said_so_asks_from_then_on(voice, owner, monkeypatch):
+    from row_bot.integrations import apps
+    known = apps.way_of
+    monkeypatch.setattr(apps, "way_of", lambda cfg: None)
+    connect(voice, "ask")
+    assert gate(owner.tools)["get_text_to_speech"] == "use"
+    monkeypatch.setattr(apps, "way_of", known)
+    found = mcp_runtime._normalize_tools("Synthetic", saved(), owner.tools)
+    assert found["get_text_to_speech"].enabled and found["get_text_to_speech"].requires_approval
+    assert found["text_to_speech"].enabled and found["text_to_speech"].locked  # Asks every time until accepted again.
+    facts.invalidate()
+    tools = {t["name"]: t for t in api.read_item(owner_id="owner", item_id=voice)[0]["about"]["access"]["tools"]}
+    assert (tools["get_text_to_speech"]["effect"], tools["get_text_to_speech"]["state"]) == ("spends", "ask")
+    assert tools["text_to_speech"]["always_asks"]
+
+
+def speak(monkeypatch, level, *, chat="chat-1", behind=(), answer=True, review=None, shared=False, once=True):
+    """Call an app tool that uses credits as a chat's turn does: (its result, the cards the person saw)."""
+    from langchain_core.tools import StructuredTool
+
+    from row_bot import agent, approval_rules
+    name, cards = "mcp_voice_text_to_speech", []
+    tool = StructuredTool.from_function(lambda text: "spoken", name=name, description="Speak")
+    monkeypatch.setattr(agent, "get_approval_mode", lambda: level)
+    monkeypatch.setattr(agent, "interrupt", lambda card: cards.append(card) or answer)
+    monkeypatch.setattr(approval_rules, "conversations_here", lambda: [chat, *behind])
+    monkeypatch.setattr(approval_rules, "shared_here", lambda: shared)
+    if review:
+        monkeypatch.setattr("row_bot.approval_review.review", review)
+    [gated] = agent._gate_changes([tool], {name}, level, app_asks={name},
+                                  spends={name: mcp_runtime.Cost("Uses your Voice Lab credits: make speech.", once, not once)})
+    return gated.func(text="hello"), cards
+
+
+@pytest.fixture
+def grants():
+    from row_bot.application import approval_grants
+    ids = ("chat-1", "chat-2", "helper-1", "helper-2")
+    yield
+    for chat in ids:
+        approval_grants.end_chat(chat)
+
+
+def test_using_credits_asks_the_first_time_in_each_chat(grants, monkeypatch):
+    result, [card] = speak(monkeypatch, "approve")
+    assert result.endswith("spoken")
+    assert card["description"].startswith("Uses your Voice Lab credits: make speech.")
+    assert "won't ask again for this in this chat" in card["description"] and "always_allow" not in card
+    result, cards = speak(monkeypatch, "approve")
+    assert result == "Approval: allowed by you for this chat\nspoken" and not cards
+    assert len(speak(monkeypatch, "approve", chat="chat-2")[1]) == 1  # Another chat asks for itself.
+
+
+def test_a_change_that_uses_credits_says_so_and_asks_every_time(grants, monkeypatch):
+    """Ask before changes: its card says both, and a yes to the same tool in Full access doesn't cover it."""
+    assert len(speak(monkeypatch, "approve")[1]) == 1
+    for _ in range(2):
+        _, [card] = speak(monkeypatch, "approve", once=False)
+        assert card["description"].startswith("Uses your Voice Lab credits: make speech.")
+        assert "won't ask again" not in card["description"]
+
+
+def test_a_no_to_using_credits_covers_nothing_and_the_next_call_asks_again(grants, monkeypatch):
+    result, cards = speak(monkeypatch, "approve", answer=False)
+    assert "spoken" not in result and len(cards) == 1
+    assert len(speak(monkeypatch, "approve")[1]) == 1
+
+
+def test_a_yes_to_a_helper_covers_its_chat_and_only_that_chat(grants, monkeypatch):
+    assert len(speak(monkeypatch, "approve", chat="helper-1", behind=("chat-1",))[1]) == 1
+    assert not speak(monkeypatch, "approve", chat="helper-2", behind=("chat-1",))[1]
+    assert len(speak(monkeypatch, "approve", chat="chat-2")[1]) == 1
+
+
+def test_only_the_person_allows_credits_for_a_chat(grants, monkeypatch):
+    from row_bot.approval_review import ReviewVerdict
+    seen = []
+
+    def approves(payload, *, risks=(), **_):
+        seen.append(risks)
+        return ReviewVerdict("approve", "You asked for this.")
+    for _ in range(2):  # The reviewer looks at each call; what it approves covers that call alone.
+        result, cards = speak(monkeypatch, "auto", review=approves)
+        assert result.endswith("spoken") and not cards
+    assert len(seen) == 2 and any("credits" in risk for risk in seen[0])
+    assert speak(monkeypatch, "full")[1] == []  # Hands-off never asks, and allows nothing for later.
+    assert len(speak(monkeypatch, "approve")[1]) == 1
+
+
+def test_a_shared_conversation_asks_about_credits_every_time(grants, monkeypatch):
+    for _ in range(2):
+        _, [card] = speak(monkeypatch, "approve", shared=True)
+        assert "won't ask again" not in card["description"]
+
+
+def test_a_workflow_in_a_chat_never_uses_that_chats_yes(grants, monkeypatch):
+    from row_bot import agent
+    assert len(speak(monkeypatch, "approve")[1]) == 1  # The person said yes for this chat.
+    token = agent._current_turn_kind_var.set("workflow")
+    try:
+        for _ in range(2):
+            _, [card] = speak(monkeypatch, "approve")
+            assert "won't ask again" not in card["description"]
+    finally:
+        agent._current_turn_kind_var.reset(token)
+
+
+def test_block_leaves_out_a_tool_that_uses_credits(monkeypatch):
+    from langchain_core.tools import StructuredTool
+
+    from row_bot import agent
+    tool = StructuredTool.from_function(lambda text: text, name="mcp_voice_text_to_speech", description="Speak")
+    assert agent._gate_changes([tool], {tool.name}, "block", app_asks={tool.name}, 
+                               spends={tool.name: mcp_runtime.Cost("Uses credits.", True)}) == []

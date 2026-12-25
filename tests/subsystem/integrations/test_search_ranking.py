@@ -101,8 +101,8 @@ def summary(page):
     # No vendor makes Postgres itself: hosts that run it first, then a reviewed connector, then the community.
     ("postgres", "supabase", [("supabase", "official", "name"), ("render", "official", "name"), ("prisma", "official", "name"),
                               ("dbhub", "reviewed", "name"), ("Postgres MCP Pro", "community", "name")]),
-    ("calendar", "google", [("google", "built_in", "name"), ("outlook", "built_in", "name"),
-                            ("akiflow", "official", "name"), ("cal-com", "official", "name"), ("Calendar sync", "community", "name")]),
+    ("calendar", "google", [("google", "built_in", "name"), ("outlook", "built_in", "name"), ("microsoft-365", "official", "name"),
+                            ("akiflow", "official", "name"), ("cal-com", "official", "name")]),
     ("filesystem", "filesystem", [("filesystem", "reviewed", "exact"), ("Filesystem", "community", "exact")]),
 ])
 def test_golden_queries(local, monkeypatch, query, best, first):
@@ -124,6 +124,17 @@ def test_an_app_answers_for_its_own_name(local, monkeypatch, query, app):
     assert summary(page)[0] == app and page["items"][0]["app"]["id"] == app
 
 
+@pytest.mark.parametrize(("american", "british"), [
+    ("summarize meeting", "summarise meeting"), ("analyze funnel", "analyse funnel"), ("organize folders", "organise folders"),
+    ("noise canceling", "noise cancelling"),
+])
+def test_american_and_british_spellings_find_the_same_apps(local, monkeypatch, american, british):
+    use_registry(monkeypatch, local, REGISTRY, repositories=SIGNALS)
+    found = [[row["app"]["id"] for row in search_catalog(kind="app", query=query)["items"] if row["app"]]
+             for query in (american, british)]
+    assert found[0] and found[0] == found[1]
+
+
 def test_a_query_word_starts_a_word_in_every_source():
     assert sources.matches("reddit", "Reddit tools") and sources.matches("redd", "reddit-mcp")
     assert not sources.matches("reddit", "Subreddit digest") and not sources.matches("hub", "GitHub")
@@ -134,7 +145,7 @@ def test_only_a_name_match_backed_by_rowbot_the_vendor_or_quality_is_the_best_ma
     use_registry(monkeypatch, local, REGISTRY)
     community = search_catalog(kind="app", query="digest")
     assert community["items"][0]["name"] == "Subreddit digest" and community["best_match_id"] is None
-    described = search_catalog(kind="app", query="advertising")  # Only in Reddit Ads' description.
+    described = search_catalog(kind="app", query="busy readers")  # Only in Subreddit digest's description.
     assert described["items"][0]["match"] == "description" and described["best_match_id"] is None
 
 
@@ -244,7 +255,7 @@ def test_a_listing_without_a_title_gets_the_letter_of_the_name_it_shows(local, m
     assert row["icon"] == "letter:R"  # Not "I" from "io.github.jordanburke/...".
 
 
-@pytest.mark.parametrize("query", ["send email", "calendar"])
+@pytest.mark.parametrize("query", ["send email", "calendar", "read my calendar"])
 def test_an_account_anyone_can_connect_comes_before_a_companys_admin_only_server(local, monkeypatch, query):
     """Microsoft 365 needs a company admin, and its admin server is not what a person asks for; Outlook just works."""
     use_registry(monkeypatch, local, [marketplace.MarketplaceEntry("com.microsoft/workiq-admintools@1.0.0", "Admin MCP Server",

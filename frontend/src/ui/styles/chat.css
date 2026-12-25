@@ -2288,6 +2288,11 @@ button.conversation-waiting-chip:hover {
 .transcript-card[data-state='removed'] .transcript-card-icon {
   color: var(--text-muted);
 }
+.transcript-card.deleted-file small {
+  display: block;
+  color: var(--text-muted);
+  font-size: var(--text-12);
+}
 .transcript-card-error {
   grid-column: 2 / -1;
   margin: 0;
@@ -2303,10 +2308,10 @@ button.conversation-waiting-chip:hover {
     justify-content: flex-start;
   }
   /* The Remembered chip has one or two icons: they stay on its line. */
-  .transcript-card.memory-saved {
+  .transcript-card:is(.memory-saved, .deleted-file) {
     grid-template-columns: 20px minmax(0, 1fr) auto;
   }
-  .transcript-card.memory-saved .transcript-card-actions {
+  .transcript-card:is(.memory-saved, .deleted-file) .transcript-card-actions {
     grid-column: auto;
     justify-content: flex-end;
   }
@@ -2368,6 +2373,11 @@ button.conversation-waiting-chip:hover {
   gap: 2px 10px;
   color: var(--text-muted);
   font-size: var(--text-12);
+}
+.recording-card-kept {
+  color: var(--text-muted);
+  font-size: var(--text-12);
+  overflow-wrap: anywhere;
 }
 .recording-card[data-state='recording'] .transcript-card-icon {
   color: var(--status-warning-text);
@@ -3021,6 +3031,18 @@ button.conversation-waiting-chip:hover {
   color: var(--text-secondary);
   font-weight: var(--weight-medium);
 }
+.rich-attachment-caption .icon-action {
+  align-self: center;
+}
+/* A file card with Keep in Knowledge beside it (H2). */
+.rich-attachment[data-keep] {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.rich-attachment[data-keep] > .media-preview {
+  min-width: 0;
+}
 .message-user .rich-attachment {
   margin: 8px 0 0;
 }
@@ -3283,6 +3305,33 @@ button.conversation-waiting-chip:hover {
   min-height: 180px;
   border-radius: 12px;
   background: var(--surface-raised);
+}
+/* A file that was deleted, where it was shown. */
+.media-preview-gone {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-13);
+}
+/* A long recording's parts in the viewer: which one, and the way to the next. */
+.media-parts {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+}
+.media-parts-steps {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: var(--text-13);
+  font-variant-numeric: tabular-nums;
 }
 .media-preview-status[data-thumbnail] {
   width: 160px;
@@ -4445,6 +4494,36 @@ button.attachment-tile-face:hover {
   right: 8px;
   transform: translateY(-50%);
 }
+/* Its dialog: each choice, and what holds for both, stands on its own. */
+.keep-in-knowledge {
+  display: grid;
+  gap: 12px;
+}
+/* Keep in Knowledge (H2): in view on a file the model sees only part of, else on hover. It stands
+   clear of ×, whose target reaches further into the tile than it looks. */
+.attachment-tile[data-keep] {
+  --tile-keep-room: 60px;
+}
+.attachment-tile[data-keep] .attachment-tile-face {
+  max-width: calc(210px + var(--tile-keep-room));
+  padding-inline-end: var(--tile-keep-room);
+}
+.attachment-tile[data-keep][data-cut] .attachment-tile-face {
+  max-width: calc(270px + var(--tile-keep-room));
+}
+.attachment-tile-keep.button.icon-action {
+  position: absolute;
+  top: 50%;
+  right: calc(var(--icon-action-size) - var(--tile-remove-overhang));
+  opacity: 0;
+  transform: translateY(-50%);
+  transition: opacity var(--motion-popover) var(--ease-out);
+}
+.attachment-tile[data-cut] .attachment-tile-keep.button,
+.attachment-tile:hover .attachment-tile-keep.button,
+.attachment-tile:focus-within .attachment-tile-keep.button {
+  opacity: 1;
+}
 .attachment-tile-progress {
   position: absolute;
   inset: auto 8px 6px;
@@ -4494,14 +4573,19 @@ button.attachment-tile-face:hover {
   .composer-attachments {
     --tile-remove-overhang: 14px;
   }
+  .attachment-tile[data-keep] {
+    --tile-keep-room: 84px;
+  }
 }
 @media (hover: none), (pointer: coarse) {
+  .attachment-tile-keep.button.icon-action,
   .attachment-tile-remove.button.icon-action {
     opacity: 1;
   }
 }
 @media (prefers-reduced-motion: reduce) {
   .attachment-tile-progress > span,
+  .attachment-tile-keep.button.icon-action,
   .attachment-tile-remove.button.icon-action {
     transition: none;
   }
@@ -4527,6 +4611,44 @@ button.attachment-tile-face:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* A document the chat is about (H3): its name opens its page, × lets it go. */
+.chat-document {
+  display: inline-flex;
+  flex: none;
+  gap: 4px;
+  align-items: center;
+  min-width: 0;
+  max-width: 280px;
+  height: 28px;
+  padding-inline-start: 8px;
+  border-radius: 8px;
+  color: var(--text-secondary);
+  background: var(--surface-hover);
+  font-size: var(--text-12);
+}
+.chat-document > svg {
+  flex: none;
+}
+.chat-document-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+a.chat-document-name:hover {
+  text-decoration: underline;
+}
+/* A phone's one line scrolls sideways: no name is wider than it, so × stays in view. */
+.composer[data-single-line] .chat-document {
+  max-width: min(280px, 100%);
+}
+@media (pointer: coarse) {
+  .chat-document {
+    height: 44px;
+  }
 }
 .composer-toolbar {
   display: flex;
@@ -5200,6 +5322,20 @@ button.attachment-tile-face:hover {
 }
 .keep-going-check > svg {
   flex: none;
+}
+/* Its mark lines up with the check line it becomes. */
+.button.keep-going-offer {
+  justify-self: start;
+  max-width: 100%;
+  margin-inline-start: -8px;
+  padding-inline: 8px;
+  overflow-wrap: anywhere;
+  font-size: var(--text-12);
+}
+@media (pointer: fine) {
+  .button.keep-going-offer {
+    min-height: 28px;
+  }
 }
 .keep-going-check[data-tone='accent'] > svg {
   color: var(--accent-solid);
@@ -6190,7 +6326,7 @@ button.attachment-tile-face:hover {
   .settings-link-chip,
   .guide-chip {
     min-height: 32px;
-    padding-inline: 10px 12px;
+    padding-inline: 8px;
   }
 }
 

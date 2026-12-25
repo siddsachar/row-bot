@@ -695,10 +695,12 @@ class DocumentSummary(WireModel):
     truncated: bool
     searchability: Literal["unknown"]
     error_code: str | None = Field(default=None, max_length=64, pattern=r"^[a-z0-9_]+$")
-    # The open projects that use it (5.6 Projects P4), at most 20.
-    projects: list[DocumentProject] = Field(default_factory=list, max_length=20)
+    # The open projects that use it (5.6 Projects P4).
+    projects: list[DocumentProject] = Field(default_factory=list, max_length=10000)
     # A reviewed upload waiting, paused, for the person to start reading it (5.6 Projects P4).
     waiting: bool = False
+    # The upload it came in, so Knowledge › Documents can read it again from its row (C1).
+    batch_id: OpaqueId | None = None
 
 
 class EntitySummaryPage(WireModel):
@@ -761,8 +763,8 @@ class KnowledgeEntityDetail(WireModel):
     can_resolve: bool
     # The app an imported memory came from ("ChatGPT"); empty for any other source.
     source_label: str = Field(max_length=128)
-    # The project whose chats taught it; empty for general memory.
-    project_id: str = Field(default="", pattern=r"^[A-Za-z0-9_-]{0,128}$")
+    # The projects whose chats or documents taught it; empty for general memory, null while they can't be read.
+    project_ids: list[OpaqueId] | None = Field(default_factory=list, max_length=10000)
 
 
 class KnowledgeRecallCandidate(WireModel):
@@ -812,7 +814,7 @@ class KnowledgeMemoryProvenance(WireModel):
     message_index: int | None = Field(ge=0, le=2147483647)
     document: KnowledgeMemoryDocument | None
     app_label: str = Field(max_length=128)
-    project_id: str = Field(pattern=r"^[A-Za-z0-9_-]{0,128}$")
+    project_ids: list[OpaqueId] | None = Field(max_length=10000)
     learned_at: str = Field(max_length=128)
     changed_at: str = Field(max_length=128)
     recall_count: int | None = Field(ge=0, le=9007199254740991)
@@ -853,6 +855,50 @@ class DocumentSummaryPage(WireModel):
     total: int | None = Field(ge=0)
     next_cursor: str | None = Field(max_length=1024)
     availability: Literal["available", "missing", "unavailable"]
+
+
+class DocumentSection(WireModel):
+    index: int = Field(ge=0, le=9007199254740991)
+    summary: str = Field(max_length=2000)
+    truncated: bool
+
+
+class DocumentSectionPage(WireModel):
+    schema_version: Literal[1]
+    revision: str = Field(min_length=64, max_length=64)
+    items: list[DocumentSection] = Field(max_length=100)
+    total: int | None = Field(ge=0)
+    next_cursor: str | None = Field(max_length=1024)
+    availability: Literal["available", "missing", "unavailable"]
+
+
+class DocumentReader(WireModel):
+    model_ref: str = Field(min_length=1, max_length=512)
+    provider_id: str = Field(min_length=1, max_length=128)
+    # "remote" is a server the person connected, named by `connection`; "cloud" only a known cloud provider.
+    execution_location: Literal["local", "remote", "cloud", "unknown"]
+    connection: str = Field(default="", max_length=128)
+
+
+class DocumentDetail(WireModel):
+    """A document's page (5.6 C2): read only, its sections and facts paged."""
+
+    schema_version: Literal[1]
+    availability: Literal["available", "missing", "unavailable"]
+    # None when the library has no such document.
+    document: DocumentSummary | None
+    extension: str = Field(max_length=16)
+    size_bytes: int | None = Field(ge=0, le=9007199254740991)
+    created_at: str = Field(max_length=64)
+    completed_at: str = Field(max_length=64)
+    # The model that read it, when its reviewed processing recorded one (5.6 and later).
+    read_with: DocumentReader | None
+    # The hub memory holding the summary Row-Bot wrote; empty when it has none yet.
+    summary_id: str = Field(max_length=128, pattern=r"^[A-Za-z0-9:_-]*$")
+    summary: str = Field(max_length=20000)
+    summary_truncated: bool
+    sections: DocumentSectionPage
+    facts: EntitySummaryPage
 
 
 class ToolCatalogRow(WireModel):
@@ -1295,6 +1341,46 @@ class WikiTidySummary(WireModel):
     moved: int = Field(ge=0)
     folder: str = Field(max_length=512)
     review: list[Annotated[str, StringConstraints(max_length=512)]] = Field(default_factory=list, max_length=50)
+
+
+class WikiOlderCopy(WireModel):
+    article: str = Field(max_length=512)
+    file: str = Field(max_length=128)
+
+
+class WikiOlderCopies(WireModel):
+    """Copies from before 5.6 with a person's own text that their article no longer has."""
+
+    folder: str = Field(max_length=512)
+    count: int = Field(ge=1)
+    items: list[WikiOlderCopy] = Field(max_length=50)
+
+
+class WikiKeptNote(WireModel):
+    """A file with a person's own notes from a deleted memory's article. ``whole``: the memory's text is in it too,
+    because Row-Bot couldn't tell the two apart."""
+
+    id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    name: str = Field(max_length=256)
+    folder: str = Field(max_length=512)
+    file: str = Field(max_length=256)
+    whole: bool
+
+
+class WikiKeptNotes(WireModel):
+    count: int = Field(ge=1)
+    items: list[WikiKeptNote] = Field(max_length=50)
+
+
+class WikiKeptNoteDeleted(WireModel):
+    id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    status: Literal["deleted"]
+
+
+class WikiCopies(WireModel):
+    schema_version: Literal[1]
+    older: WikiOlderCopies | None = None
+    notes: WikiKeptNotes | None = None
 
 
 class WikiSettingsSnapshot(WireModel):
@@ -2133,8 +2219,14 @@ class SubscriptionProbeStatus(WireModel):
     operation: SubscriptionProbeState | None
 
 
+# The list's id for a document from before 4.6.0 is its name's hash.
 DocumentTarget = Annotated[
-    str, StringConstraints(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
+    str,
+    StringConstraints(
+        min_length=1,
+        max_length=128,
+        pattern=r"^(?:[A-Za-z0-9_-]+|legacy:[0-9a-f]{64})$",
+    ),
 ]
 
 
@@ -2147,6 +2239,8 @@ class DocumentRemovalReview(WireModel):
     document_id: DocumentTarget | None
     source_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
     source_count: int = Field(ge=0, le=9007199254740991)
+    # How many of them Row-Bot knows only by name (from before 4.6.0): it never deletes their vault copies.
+    by_name_count: int = Field(default=0, ge=0, le=9007199254740991)
     retains_copies: Literal[True]
     review_id: str = Field(min_length=1, max_length=128)
     source_command_id: UUID | None = None
@@ -2197,6 +2291,8 @@ class DocumentRemovalOutcome(WireModel):
     retained_kinds: list[
         Literal[
             "raw_copy",
+            "unverified_raw_copy",
+            "shared_raw_copy",
             "document_source",
             "document_index",
             "legacy_index",
@@ -2205,7 +2301,7 @@ class DocumentRemovalOutcome(WireModel):
             "interrupted_source_copies",
             "legacy_index_created_after_request",
         ]
-    ] = Field(max_length=8)
+    ] = Field(max_length=10)
     stages: list[DocumentRemovalStage] = Field(max_length=10)
     stage_counts: DocumentRemovalStageCounts
     failure_codes: list[Annotated[str, StringConstraints(max_length=64)]] = Field(
@@ -2440,8 +2536,8 @@ class KnowledgeGraphNode(WireModel):
     tier: Literal["core", "semantic", "episodic", "resource"]
     # The app an imported memory came from ("ChatGPT"); empty for any other source.
     source_label: str = Field(max_length=128)
-    # The project whose chats taught it; empty for general memory.
-    project_id: str = Field(default="", pattern=r"^[A-Za-z0-9_-]{0,128}$")
+    # The projects whose chats or documents taught it; empty for general memory, null while they can't be read.
+    project_ids: list[OpaqueId] | None = Field(default_factory=list, max_length=10000)
 
 
 class KnowledgeGraphEdge(WireModel):
@@ -2472,6 +2568,13 @@ class KnowledgeGraphSnapshot(WireModel):
     )
     # Every saved memory's status, not only the shown ones (B264).
     status_counts: KnowledgeStatusCounts
+    # The scope asked for: '' everything, 'general' or a project's id. The memories, links, totals, types and sources
+    # above are its own; the counts below, as the statuses, are of every saved memory.
+    project: str = Field(max_length=64)
+    saved_entities: int = Field(ge=0, le=9007199254740991)
+    project_counts: dict[str, int] = Field(max_length=1000)
+    # In no scope, because which projects they belong to can't be read now.
+    left_out: int = Field(ge=0, le=9007199254740991)
 
 
 MonitorAvailability = Literal["available", "missing", "unavailable", "corrupt"]
@@ -3546,6 +3649,24 @@ class KnowledgeMaintenanceRequest(WireModel):
     source: KnowledgeForgetSource | None = None
 
 
+class KnowledgeVaultLeaves(WireModel):
+    """What of the wiki vault stays when the reviewed memories go, by name: a person's own notes (in ``folder``),
+    articles with edits no sync took, those with a copy whose text can't be told apart, and vault folders that
+    aren't connected (``away``). ``synced`` names memories with a section a sync may have taken from the vault: it
+    goes with them."""
+    folder: str = Field(max_length=64)
+    notes: list[Annotated[str, StringConstraints(max_length=512)]] = Field(max_length=5)
+    unsynced: list[Annotated[str, StringConstraints(max_length=512)]] = Field(max_length=5)
+    whole: list[Annotated[str, StringConstraints(max_length=512)]] = Field(max_length=5)
+    away: list[Annotated[str, StringConstraints(max_length=512)]] = Field(max_length=5)
+    synced: list[Annotated[str, StringConstraints(max_length=512)]] = Field(max_length=5)
+    notes_count: int = Field(ge=0, le=9007199254740991)
+    unsynced_count: int = Field(ge=0, le=9007199254740991)
+    whole_count: int = Field(ge=0, le=9007199254740991)
+    away_count: int = Field(ge=0, le=9007199254740991)
+    synced_count: int = Field(ge=0, le=9007199254740991)
+
+
 class KnowledgeMaintenanceReview(WireModel):
     schema_version: Literal[1]
     action: KnowledgeMaintenanceAction
@@ -3558,6 +3679,7 @@ class KnowledgeMaintenanceReview(WireModel):
     kept_elsewhere_count: int = Field(default=0, ge=0, le=9007199254740991)
     unrecorded_count: int = Field(default=0, ge=0, le=9007199254740991)
     subjects: list[Annotated[str, StringConstraints(max_length=256)]] = Field(default_factory=list, max_length=5)
+    vault: KnowledgeVaultLeaves | None = None
     side_effects: list[
         Literal[
             "entities",
@@ -3607,9 +3729,21 @@ class KnowledgeForgetCopies(WireModel):
     copies: list[KnowledgeForgetCopy] = Field(max_length=50)
 
 
+class KnowledgeForgetCopyReview(WireModel):
+    """What stays in the wiki vault when a forget's kept copy is deleted now; none when nothing does."""
+    command_id: UUID
+    vault: KnowledgeVaultLeaves | None = None
+
+
 class KnowledgeForgetCopyDeleted(WireModel):
+    """The kept copy is gone; by name, the vault's articles that stay for the person to delete, and the vault folders
+    that aren't connected, whose copies go once they are."""
     command_id: UUID
     status: Literal["deleted"]
+    stays: list[Annotated[str, StringConstraints(max_length=512)]] = Field(max_length=5)
+    away: list[Annotated[str, StringConstraints(max_length=512)]] = Field(max_length=5)
+    stays_count: int = Field(ge=0, le=9007199254740991)
+    away_count: int = Field(ge=0, le=9007199254740991)
 
 
 class KnowledgeCleanupResult(WireModel):
@@ -3758,12 +3892,16 @@ DocumentControlAction = Literal[
 class DocumentProcessingReviewRequest(WireModel):
     batch_id: KnowledgeId
     revision: KnowledgeRevision
+    # "search" only makes the documents searchable: no model reads them.
+    depth: Literal["read", "search"] = "read"
 
 
 class DocumentProcessingChat(WireModel):
     provider_id: str = Field(min_length=1, max_length=128)
     model_ref: str = Field(min_length=1, max_length=512)
-    execution_location: str = Field(min_length=1, max_length=32)
+    # "remote" is a server the person connected, by its name; "cloud" a known cloud provider.
+    execution_location: Literal["local", "remote", "cloud", "unknown"]
+    connection: str = Field(default="", max_length=128)
 
 
 class DocumentProcessingEmbedding(WireModel):
@@ -3780,6 +3918,8 @@ class DocumentProcessingReview(DocumentProcessingReviewRequest):
     knowledge_projection_scope: Literal["saved_knowledge"]
     chat: DocumentProcessingChat
     embedding: DocumentProcessingEmbedding
+    # Memory is off, so the depth is "search" whatever was asked.
+    memory_off: bool = False
     review_id: str = Field(min_length=1, max_length=128)
 
 
@@ -3794,6 +3934,47 @@ class DocumentProcessingReceipt(WireModel):
     code: Literal["document_processing_uncertain"] | None = None
     batch_id: KnowledgeId | None = None
     processing: Literal["admitted"] | None = None
+
+
+class DocumentKeepReviewRequest(WireModel):
+    attachment_ref: str = Field(min_length=1, max_length=256)
+
+
+class DocumentKeepReview(WireModel):
+    """What Keep in Knowledge would do with a chat's file (H2); nothing has happened yet."""
+
+    schema_version: Literal[1]
+    action: Literal["document.keep"]
+    conversation_id: KnowledgeId
+    attachment_ref: str = Field(min_length=1, max_length=256)
+    name: str = Field(min_length=1, max_length=256)
+    size_bytes: int = Field(ge=1, le=256 * 1024**2)
+    state: Literal["ready", "in_knowledge", "adding", "no_text", "unreadable"]
+    document_id: KnowledgeId | None
+    # About how many times the model is called to read all of it.
+    reads: int | None = Field(ge=0)
+    chat: DocumentProcessingChat | None
+    embedding: DocumentProcessingEmbedding | None
+    # Memory is off, so it is only made searchable, whatever is asked.
+    memory_off: bool = False
+    review_id: str | None = Field(max_length=128)
+
+
+class DocumentKeepPayload(WireModel):
+    conversation_id: KnowledgeId
+    attachment_ref: str = Field(min_length=1, max_length=256)
+    depth: Literal["read", "search"]
+    review_id: str = Field(min_length=1, max_length=128)
+
+
+class DocumentKeepReceipt(WireModel):
+    command_id: UUID
+    status: Literal["completed", "partial"]
+    code: Literal["document_upload_uncertain"] | None = None
+    batch_id: KnowledgeId | None = None
+    document_id: KnowledgeId | None = None
+    # "paused": kept, and waiting in Knowledge for the person to start reading it.
+    processing: Literal["admitted", "paused", "duplicate"] | None = None
 
 
 class DocumentUploadFile(WireModel):
@@ -3970,6 +4151,16 @@ class WikiImportPayload(WikiImportInput):
     folder_grant: str = Field(min_length=1, max_length=256)
 
 
+class WikiArticleLeft(WireModel):
+    """An edited article a sync left as it is, and why."""
+
+    title: str = Field(max_length=256)
+    reason: Literal[
+        "unreadable", "title", "details", "connection", "both_changed", "changed_meanwhile",
+        "forgotten", "failed"
+    ]
+
+
 class WikiReceipt(WireModel):
     command_id: UUID
     status: Literal["completed", "partial"]
@@ -3977,6 +4168,7 @@ class WikiReceipt(WireModel):
     count: int = Field(ge=0, le=100000)
     conflicts: int = Field(ge=0, le=100000)
     code: Literal["wiki_conflict", "wiki_outcome_uncertain"] | None
+    left: list[WikiArticleLeft] = Field(default_factory=list, max_length=50)
 
 
 class WikiOpenFolderResult(WireModel):
@@ -4570,7 +4762,7 @@ class GoalCommandPayload(WireModel):
     operation: GoalOperation
     objective: str | None = Field(max_length=4096)
     reason: str | None = Field(max_length=1024)
-    # A start (B3): what done means, and the command that must exit 0 first. An edit changes what done means.
+    # A start (B3): what done means, and the command that must exit 0 first. An edit changes one of them.
     done_means: str | None = Field(default=None, max_length=1000)
     check_command: str | None = Field(default=None, max_length=500)
 
@@ -5001,6 +5193,10 @@ class StorageView(WireModel):
 
 
 StorageCopyKind = Literal["finished", "removed", "interrupted", "recovery"]
+StorageRemovedCopyId = Annotated[str, StringConstraints(pattern=(
+    r"^([a-f0-9]{32}|vector_store\.(retired-[a-f0-9]{32}|(retired|legacy-backup)-\d{8}T\d{6})"
+    r"|document_index\.(retired-\d{8}T\d{6}|rebuild-backup-[a-f0-9]{32})"
+    r"|jobs\.corrupt-\d{8}T\d{6}(-[a-f0-9]{8})?)$"))]
 StorageHoldId = Annotated[str, StringConstraints(
     pattern=r"^\d{8}-(finished|removed|interrupted|recovery)-[A-Za-z0-9_-]{1,200}$")]
 
@@ -5008,10 +5204,7 @@ StorageHoldId = Annotated[str, StringConstraints(
 class StorageFreeUpItem(WireModel):
     words: str = Field(max_length=200)
     size_bytes: int = Field(ge=0)
-    # The document processing copies (R11): each kind, and whether it goes only when ticked, with why.
-    kind: StorageCopyKind | None = None
-    optional: bool = False
-    note: str = Field(default="", max_length=300)
+    kind: StorageCopyKind | None = None  # The document processing copies (R11).
 
 
 class StorageHeldItem(WireModel):
@@ -5022,11 +5215,22 @@ class StorageHeldItem(WireModel):
     deleted_on: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
 
 
+class StorageRemovedCopy(WireModel):
+    """What Row-Bot keeps of a document the person removed, until ``deleted_on`` ("" while no clock agrees). An
+    earlier search index with ``last_text`` may have text that is nowhere else: it stays until the person deletes it."""
+    copy_id: StorageRemovedCopyId
+    words: str = Field(max_length=200)
+    size_bytes: int = Field(ge=0)
+    deleted_on: str = Field(default="", pattern=r"^(\d{4}-\d{2}-\d{2})?$")
+    last_text: bool = False
+
+
 class StorageFreeUp(WireModel):
     """What Free up deletes in an area by the clean-up rule: before (what will go) or after (what went).
 
     The document processing copies are set aside for 30 days instead (``sets_aside``, until ``deleted_on``), and
-    what is set aside is listed in ``held``; ``outcome`` says how a Put back or Delete now went."""
+    what is set aside is listed in ``held``. ``removed`` is what is kept of removed documents, each for 30 days;
+    ``outcome`` says how a Put back or a delete went."""
     area_id: StorageAreaId
     goes: list[StorageFreeUpItem] = Field(max_length=20)
     size_bytes: int = Field(ge=0)
@@ -5034,12 +5238,21 @@ class StorageFreeUp(WireModel):
     deleted_on: str = Field(default="", pattern=r"^(\d{4}-\d{2}-\d{2})?$")
     held: list[StorageHeldItem] = Field(default_factory=list, max_length=2000)
     held_bytes: int = Field(default=0, ge=0)
-    outcome: Literal["", "restored", "taken", "gone", "deleted"] = ""
+    removed: list[StorageRemovedCopy] = Field(default_factory=list, max_length=500)  # The first to go.
+    removed_count: int = Field(default=0, ge=0)  # All of them. Those with ``last_text`` are listed first.
+    removed_bytes: int = Field(default=0, ge=0)
+    removed_before_update: bool = False
+    outcome: Literal["", "restored", "taken", "gone", "deleted", "in_use", "vault_away", "last_text"] = ""
+    # Copies in the wiki vault the person edited: Delete the copy now leaves them, and says where they are.
+    edited_in_vault: list[Annotated[str, StringConstraints(max_length=400)]] = Field(default_factory=list,
+                                                                                     max_length=20)
 
 
-class StorageFreeUpRequest(WireModel):
-    """Free up: the optional kinds the person ticked (the recovery copies of removed documents)."""
-    include: list[StorageCopyKind] = Field(default_factory=list, max_length=4)
+class StorageRemovedRequest(WireModel):
+    """Delete the copy now: one removed document's, or all of them without an id. ``last_text``: the person was told
+    this earlier search index may have text that is nowhere else."""
+    copy_id: StorageRemovedCopyId | None = None
+    last_text: bool = False
 
 
 class StorageHeldRequest(WireModel):
@@ -6951,13 +7164,19 @@ class RecordingView(WireModel):
     # Every part together.
     size_bytes: int | None = Field(ge=0)
     # Why there is no video: not saved, too large for the chat, or nothing was recorded.
-    problem: Literal["", "not_saved", "too_large", "nothing_recorded"]
+    # deleted: the person deleted its video.
+    problem: Literal["", "not_saved", "too_large", "nothing_recorded", "deleted"]
+    # Where a video that couldn't be saved to the chat is kept on Row-Bot's computer ("": there is none).
+    kept_in: str = Field(max_length=2048)
+    kept_bytes: int = Field(ge=0)
 
 
 class RecordingPage(WireModel):
     """Recordings: those running now first, then finished ones, newest first."""
     items: list[RecordingView] = Field(max_length=200)
     recording: int = Field(ge=0)
+    # Whether this device is Row-Bot's own computer, where a kept video's folder can be opened.
+    on_this_computer: bool
 
 
 VideoEditId = Annotated[str, StringConstraints(pattern=r"^edit-[0-9a-f]{8}$")]
@@ -7158,6 +7377,25 @@ class VideoBrand(WireModel):
     titles: Literal["studio", "minimal", "bold"] = "studio"
 
 
+class VideoVoiceAsk(WireModel):
+    """What making a video would send to the person's cloud voice (5.6): its panel asks before it does."""
+    company: str = Field(min_length=1, max_length=40)
+    voice: str = Field(min_length=1, max_length=80)
+    characters: int = Field(ge=1)
+    scenes: int = Field(ge=1, le=200)
+    # The chat asks again after about this many characters.
+    covers: int = Field(ge=1)
+    # Its characters' lines keep their own voices, on this computer.
+    others: bool
+
+
+class VideoProjectMake(WireModel):
+    """Make a version: *voice* "cloud" agrees to *characters* going to the person's cloud voice, "own" uses Row-Bot's
+    own voice for the whole film instead; left out, nothing was asked."""
+    voice: Literal["", "cloud", "own"] = ""
+    characters: int = Field(default=0, ge=0, le=10_000_000)
+
+
 class VideoProjectView(WireModel):
     """A video project at one version (5.3.1 B3), shared by the Video panel and Row-Bot."""
     project_id: VideoProjectId
@@ -7203,6 +7441,9 @@ class VideoProjectView(WireModel):
     # Its own voice and speed for its lines ("" and 0: the brand kit's).
     voice: str = Field(default="", max_length=64)
     voice_speed: float = Field(default=0.0, ge=0, le=1.25)
+    voice_ask: VideoVoiceAsk | None = None
+    # It stopped with lines the cloud voice hasn't said: Row-Bot's own voice can say the film instead.
+    own_voice_instead: bool = False
     # Its look as it's made (C5): its kind ("" none), and its grade, grain, letterbox and transitions (its own, else
     # its kind's); its footage's colour is matched to one look first.
     recipe: VideoRecipe = ""
@@ -7255,6 +7496,11 @@ class VideoProjectRestore(WireModel):
     number: int = Field(ge=1)
 
 
+class VideoProjectStop(WireModel):
+    """Stop making a version: its lines still to say, or its edit."""
+    number: int = Field(ge=1)
+
+
 RowBotSandboxId = Annotated[str, StringConstraints(pattern=r"^box-[0-9a-f]{8}$")]
 SandboxPack = Literal["empty", "shop", "charity", "paperwork", "code"]
 
@@ -7273,6 +7519,8 @@ class RowBotSandboxView(WireModel):
     needs_model: bool = False
     # The person's sign-ins it may use, by name (SB4): copied into its own keychain entry when it was made.
     sign_ins: list[str] = Field(max_length=64)
+    # Those lent to it that it can't use now, and why.
+    sign_in_problems: list[RowBotSignInProblem] = Field(default_factory=list, max_length=64)
     # When it was saved as its starting point (X3), where Reset goes back to; none: Reset goes back to how it began.
     saved_at: float | None = None
     # When the idle pass will delete it, unused for 30 days (S4); set a week before, and none once it's started.
@@ -7308,6 +7556,14 @@ class RowBotSignInView(WireModel):
     how: Literal["copied", "lent", "own_app"] = "copied"
 
 
+class RowBotSignInProblem(WireModel):
+    """A sign-in lent to a sandbox that it can't use: it ``ended``, so the person signs in again, or it was ``unread``
+    just now, when this computer's secret storage couldn't be read."""
+    provider_id: str = Field(min_length=1, max_length=80)
+    name: str = Field(min_length=1, max_length=80)
+    why: Literal["ended", "unread"]
+
+
 class RowBotSandboxPage(WireModel):
     items: list[RowBotSandboxView] = Field(max_length=500)
     # The person's sign-ins a new one may use: keys copied, ChatGPT or Grok lent, the Claude plan through their own
@@ -7323,6 +7579,10 @@ class WatchWorkflowDraft(WireModel):
     name: str = Field(min_length=1, max_length=80)
     prompt: str = Field(min_length=1, max_length=4000)
     every_minutes: int = Field(ge=1, le=10080)
+    # The project of the watch's chat, or '' outside an open one.
+    chat_project_id: str = Field(default="", max_length=128)
+    # The approval level a new workflow starts at: a phone shows it before it makes one.
+    approval_mode: Literal["block", "approve", "auto", "full"]
 
 
 class WatchView(WireModel):
@@ -7356,7 +7616,7 @@ class WaitView(WireModel):
     conversation_title: str = Field(max_length=160)
     kind: Literal["process", "check", "time", "conversation", "watch", "video"]
     label: str = Field(min_length=1, max_length=120)
-    # "checks every 5 min" or "watching"; a watch's "every 10 min" or "every 5–60 min"; "" for a time wait.
+    # "checks every 5 minutes" or "watching"; a watch's "every day" or "every 5–60 minutes"; "" for a time wait.
     how: str = Field(max_length=40)
     # When a time wait carries on, "" for the others; and until when any wait waits. ISO 8601 in UTC with its
     # offset: the client writes them in the viewer's own zone (M5, M11).
@@ -7891,7 +8151,9 @@ class MediaItem(WireModel):
     name: str = Field(min_length=1, max_length=240)
     kind: Literal["image", "video", "audio"]
     mime_type: str = Field(max_length=64)
+    # Every part together, for a long recording saved in several files.
     size: int = Field(ge=1)
+    parts: int = Field(default=1, ge=1, le=1001)
     added_at: str = Field(max_length=40)
     conversation_id: str = Field(min_length=1, max_length=256)
     conversation_title: str = Field(default="", max_length=256)
@@ -7940,6 +8202,8 @@ class OutputView(OutputVersionView):
     version_count: int = Field(ge=1)
     working_count: int = Field(ge=0)
     updated_at: str = Field(max_length=40)
+    # A long recording's later parts, in order, after its first (``ref``); ``size`` is every part together.
+    later_parts: list[str] = Field(default_factory=list, max_length=1000)
     tags: list[MediaTag] = Field(default_factory=list, max_length=12)
 
 
@@ -7950,9 +8214,51 @@ class OutputCounts(WireModel):
     working: int = Field(ge=0)
 
 
+ChatFileHoldId = Annotated[str, StringConstraints(pattern=r"^del-[0-9a-f]{12}$")]
+
+
+class ChatFileRef(WireModel):
+    ref: str = Field(min_length=3, max_length=300)
+
+
+class ChatFileDeletePlan(WireModel):
+    """What deleting one tile of a chat's Files takes, or why it can't be deleted now (``why``: what uses it)."""
+    title: str = Field(min_length=1, max_length=240)
+    parts: int = Field(ge=1)
+    versions: int = Field(ge=1)
+    size_bytes: int = Field(ge=0)
+    why: str = Field(default="", max_length=600)
+
+
+class DeletedChatFile(WireModel):
+    """Something deleted from a chat's Files that Undo can still bring back, for this many more seconds."""
+    hold_id: ChatFileHoldId
+    conversation_id: str = Field(min_length=1, max_length=256)
+    title: str = Field(min_length=1, max_length=240)
+    kind: Literal["video", "image", "audio", "document", "file"]
+    parts: int = Field(ge=1)
+    versions: int = Field(ge=1)
+    size_bytes: int = Field(ge=0)
+    seconds_left: int = Field(ge=0, le=600)
+
+
+class ChatFileUndo(WireModel):
+    hold_id: ChatFileHoldId
+
+
+class ChatFileDeleteResult(WireModel):
+    """What a delete or its Undo did: the item, or None and why it wasn't done, in words."""
+    item: DeletedChatFile | None
+    why: str = Field(default="", max_length=600)
+    # A deleted file a step's card asks about: Undo brought it back, and it is still there.
+    back: bool = False
+
+
 class OutputPage(WireModel):
     """A chat's outputs, or every chat's (Library › Media, the phone's Files): newest first."""
     items: list[OutputView] = Field(max_length=500)
+    # One chat's: what was deleted from it and can still be undone, newest first.
+    deleted: list[DeletedChatFile] = Field(default_factory=list, max_length=200)
     counts: OutputCounts | None = None
     # The page after this one (pass it as ``before``); None on the last page.
     next: str | None = Field(default=None, max_length=64)
@@ -10009,6 +10315,7 @@ class Command(WireModel):
         "document.job.retry",
         "document.jobs.clear_finished",
         "document.upload",
+        "document.keep",
         "document.batch.process",
         "wiki.configure",
         "wiki.publish",
@@ -10199,6 +10506,7 @@ COMMAND_PAYLOADS = {
     "document.job.retry": DocumentControlPayload,
     "document.jobs.clear_finished": DocumentClearPayload,
     "document.upload": DocumentUploadPayload,
+    "document.keep": DocumentKeepPayload,
     "document.batch.process": DocumentProcessingPayload,
     "wiki.configure": WikiConfigurePayload,
     "wiki.publish": WikiPublishPayload,
@@ -11542,6 +11850,8 @@ class TraceSpecialization(WireModel):
         "computer_use_setup",
         # A memory a save_memory step saved (G1): the Remembered chip, with Edit and (for a new one) Undo.
         "memory_saved",
+        # Something a media_delete step deleted from a chat's Files: its card offers Undo while it still works.
+        "file_deleted",
     ]
     skill_id: str = Field(default="", max_length=180)
     display_name: str = Field(default="", max_length=180)
@@ -11595,6 +11905,8 @@ class TraceSpecialization(WireModel):
     # Redo send the step's result message id; only "added" can be undone.
     memory_id: str = Field(default="", max_length=128, pattern=r"^[A-Za-z0-9_-]{0,128}$")
     memory_action: Literal["", "added", "updated", "replaced", "unchanged"] = ""
+    # file_deleted: what was deleted (its title in display_name), re-read by this id until it's gone for good.
+    hold_id: str = Field(default="", max_length=16, pattern=r"^(del-[0-9a-f]{12})?$")
 
 
 class TranscriptTraceItem(WireModel):
@@ -11680,6 +11992,19 @@ class ConversationLinkView(WireModel):
     last: str = Field(default="", max_length=240)
     # Messages it hasn't read since before Row-Bot closed.
     waiting: int = Field(default=0, ge=0)
+
+
+class LinkedChatName(WireModel):
+    """A chat an answer links to, as the chat it is read in may know it."""
+
+    id: OpaqueId
+    # "unknown" for an id that is no chat here and for one that chat may not see, an incognito one say: the same answer.
+    state: Literal["present", "deleted", "unknown"]
+    name: str = Field(max_length=256)
+
+
+class LinkedChatNames(WireModel):
+    items: list[LinkedChatName] = Field(max_length=20)
 
 
 class ConversationLinkPage(WireModel):
@@ -12454,6 +12779,28 @@ class ConversationModelStatus(WireModel):
     backup_name: str = Field(default="", max_length=256)
 
 
+class ConversationDocument(WireModel):
+    """A document from Knowledge a chat is pointed at (5.6 H3); its ``documents`` search reads only those."""
+    id: OpaqueId
+    name: str = Field(max_length=256)
+    state: Literal["ready", "reading", "waiting", "failed"]
+
+
+class ConversationDocuments(WireModel):
+    schema_version: Literal[1]
+    conversation_id: OpaqueId
+    # Pointed at every saved document; ``items`` is then empty.
+    all: bool
+    items: list[ConversationDocument] = Field(max_length=20)
+    limit: int = Field(ge=1, le=20)
+
+
+class ConversationDocumentsRequest(WireModel):
+    """Point the chat at exactly these documents, at all of them, or (neither) at none in particular."""
+    document_ids: list[OpaqueId] = Field(default_factory=list, max_length=20)
+    all: bool = False
+
+
 class ConversationWorkspace(WireModel):
     conversation_id: OpaqueId
     revision: Revision
@@ -12997,7 +13344,8 @@ AccessPresetId = Literal["read_only", "ask", "full"]
 NextActionKind = Literal["connect", "add", "install", "set_up", "continue_setup", "sign_in", "add_key", "install_runtime", "open_app",
                          "turn_on", "fix", "retry", "try", "delete_data", "turn_off", "remove", "update", "none"]
 PlanIntent = Literal["connect", "add", "turn_on", "fix", "access", "settings", "sign_in", "turn_off", "remove", "update"]
-ToolState = Literal["use", "ask", "off"]
+# ``first``: a change that uses the account's credits, asked the first time in each chat.
+ToolState = Literal["use", "ask", "first", "off"]
 ToolOverrides = dict[Annotated[str, StringConstraints(min_length=1, max_length=512)], ToolState]
 
 
@@ -13291,8 +13639,13 @@ class PlanTool(WireModel):
     name: str = Field(max_length=256)
     title: str = Field(max_length=128)
     description: str = Field(default="", max_length=512)
-    effect: Literal["read_only", "mutation", "interaction", "unknown"]
+    # ``spends``: it uses the account's credits and does nothing more, so it asks the first time in each chat.
+    effect: Literal["read_only", "mutation", "interaction", "unknown", "spends"]
     state: ToolState
+    # It uses the account's credits, also when it changes something as well.
+    uses_credits: bool = False
+    # Its app's sign-in was made to look things up and doesn't cover it: allowing it signs in once more.
+    beyond_sign_in: bool = False
     # Destructive, high impact or unknown: it asks every time, whatever the preset.
     always_asks: bool = True
     # It shows an interactive view in chat (MCP Apps); ``view_only``: only that view calls it.
@@ -13326,6 +13679,36 @@ class PlanStep(WireModel):
     log: list[str] = Field(default_factory=list, max_length=40)
     # A key typed here goes to a plain http:// address beyond this computer and its network, unencrypted.
     plain_http: bool = False
+    # It is under way and can be stopped (its package is installing, or its files are being checked).
+    can_stop: bool = False
+
+
+class PlanPermission(WireModel):
+    """One thing an app's sign-in can allow, in the words of its reviewed way."""
+
+    name: str = Field(max_length=256)
+    label: str = Field(max_length=128)
+    # ``account``: only about signing in (who you are, staying signed in), so it lets the app read nothing.
+    kind: Literal["reads", "changes", "spends", "account"]
+
+
+class AppPermission(WireModel):
+    name: str = Field(max_length=256)
+    label: str = Field(max_length=128)
+
+
+class PlanSignedIn(WireModel):
+    """A sign-in saved before setup finished: what the service allowed, and whether it only looks things up."""
+
+    allowed: list[AppPermission] = Field(max_length=200)
+    limited: bool
+
+
+class PlanSignedBefore(WireModel):
+    """What the person chose for the sign-in that ended: signing in again starts from it, never from less."""
+
+    reads_only: bool
+    spends: list[str] = Field(max_length=64)
 
 
 class PlanConsent(WireModel):
@@ -13337,6 +13720,19 @@ class PlanConsent(WireModel):
     turns_on_chats: bool = False  # Also lets chats use apps: half of "Use apps" (B308).
     # Remove only: also delete saved keys and data.
     cleanup: bool = False
+    permissions: list[PlanPermission] = Field(default_factory=list, max_length=64)
+    # Its reviewed way says its main job is making things: the sheet opens with every use of credits ticked.
+    makes: bool = False
+    # Signed in already: what to allow was chosen then, so the sheet shows it instead of asking.
+    signed_in: PlanSignedIn | None = None
+    signed_before: PlanSignedBefore | None = None
+
+
+class PlanBlockedBy(WireModel):
+    """The app whose unfinished setup or sign-in this one has to wait for."""
+
+    item_id: str = Field(max_length=512)
+    name: str = Field(max_length=128)
 
 
 class InstallPlan(WireModel):
@@ -13357,6 +13753,7 @@ class InstallPlan(WireModel):
     supported: bool
     unsupported_reason: str = Field(max_length=512)
     message: str = Field(max_length=512)
+    blocked_by: PlanBlockedBy | None = None
     next_action: IntegrationNextAction
     consent_token: str = Field(default="", max_length=256)
 
@@ -13382,11 +13779,6 @@ class IntegrationWay(WireModel):
     publisher: str = Field(max_length=160)
     supported: bool
     recommended: bool = False
-
-
-class AppPermission(WireModel):
-    name: str = Field(max_length=256)
-    label: str = Field(max_length=128)
 
 
 class AppPermissions(WireModel):
@@ -13459,6 +13851,8 @@ class PlanStartRequest(WireModel):
         default_factory=dict, max_length=16)
     tools_digest: str = Field(default="", max_length=64)
     overrides: ToolOverrides = Field(default_factory=dict, max_length=256)
+    # Looking things up only: the permissions that use credits the person ticked as well, by name.
+    spends: list[Annotated[str, StringConstraints(min_length=1, max_length=256)]] = Field(default_factory=list, max_length=64)
     cleanup: bool = False
 
 

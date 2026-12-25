@@ -1,12 +1,24 @@
 import { MessageCircle } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useRuntime } from '../../runtime';
 import type { IntegrationDetail, TraceAppRef } from '../../api/types';
 import { usePlace } from '../../api/place';
 import { Button, StatusDot } from '../../ui/primitives';
 import { ConsentSheet, PlanProgress, usePlan } from './SetupFlow';
-import { AppIcon, idPath, placedName, Publisher, statusOf } from './parts';
+import {
+  AppIcon,
+  idPath,
+  placedName,
+  Publisher,
+  starting,
+  statusOf,
+} from './parts';
+
+/** A read that failed is tried again after each of these waits; then the person's Try again does it. */
+const READ_AGAIN = [1_000, 3_000, 8_000];
+/** A read this slow offers the way on already, and still counts when it comes. */
+const SLOW_READ = 5_000;
 
 /**
  * The Connect card the agent leaves in a chat: apps from Row-Bot's own
@@ -64,19 +76,50 @@ function SuggestedApp({
   const { controller } = useRuntime();
   const [itemId, setItemId] = useState(app.item_id);
   const [detail, setDetail] = useState<IntegrationDetail | null>(null);
-  const load = useCallback(
-    (signal?: AbortSignal) =>
-      controller
-        .integrationDetail({ item_id: itemId, revision: '' }, signal)
-        .then(setDetail, () => undefined),
-    [controller, itemId],
-  );
+  // Its details couldn't be read (yet): the card still offers a way on, never a name and nothing to press.
+  const [unread, setUnread] = useState(false);
+  const [trying, setTrying] = useState(false);
+  const [reads, setReads] = useState(0);
+  const load = () => setReads((n) => n + 1);
   useEffect(() => {
     const abort = new AbortController();
-    void load(abort.signal);
-    return () => abort.abort();
-  }, [load]);
+    let again: ReturnType<typeof setTimeout> | undefined;
+    const slow = setTimeout(() => setUnread(true), SLOW_READ);
+    const read = (failed: number) =>
+      void controller
+        .integrationDetail({ item_id: itemId, revision: '' }, abort.signal)
+        .then(
+          (value) => {
+            if (abort.signal.aborted) return;
+            clearTimeout(slow);
+            setDetail(value);
+            setUnread(false);
+            setTrying(false);
+          },
+          () => {
+            if (abort.signal.aborted) return;
+            setUnread(true);
+            setTrying(false);
+            if (failed < READ_AGAIN.length)
+              again = setTimeout(() => read(failed + 1), READ_AGAIN[failed]);
+          },
+        );
+    read(0);
+    return () => {
+      abort.abort();
+      clearTimeout(slow);
+      clearTimeout(again);
+    };
+  }, [controller, itemId, reads]);
   const entry = detail?.entry;
+  // Still connecting: the card follows it to what comes next (Continue, or a sign-in).
+  const waiting = Boolean(entry && starting(entry));
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(load, 2_000);
+    return () => clearTimeout(timer);
+  }, [waiting, detail]);
+  const lost = unread && (!entry || waiting);
   const place = usePlace();
   // A channel by its own name ("Slack channel"): talking to Row-Bot from the app, beside connecting it.
   const channel = itemId.startsWith('builtin:channel:');
@@ -89,7 +132,7 @@ function SuggestedApp({
     // Set up from the catalog: follow the app to what it became.
     if (plan.installed_id && plan.installed_id !== itemId)
       setItemId(plan.installed_id);
-    else void load();
+    else load();
   });
   const status = entry ? statusOf(entry) : null;
   const ready = entry?.lifecycle === 'installed' && entry.readiness === 'ready';
@@ -135,6 +178,7 @@ function SuggestedApp({
                 <span className="app-publisher">by {app.publisher}</span>
               )
             )}
+            {lost && <span>Row-Bot couldn’t read this app just now.</span>}
             {status && (
               <StatusDot tone={status[0]} label={status[1]} showLabel />
             )}
@@ -142,9 +186,20 @@ function SuggestedApp({
         </span>
         <span className="transcript-card-actions">
           <Link className="button ghost" to={idPath('app', itemId)}>
-            Details
+            {lost ? 'Open in Apps' : 'Details'}
           </Link>
-          {byHand ? (
+          {lost ? (
+            <Button
+              variant={variant}
+              disabled={trying}
+              onClick={() => {
+                setTrying(true);
+                load();
+              }}
+            >
+              {trying ? 'Trying…' : 'Try again'}
+            </Button>
+          ) : byHand ? (
             <Link
               className={`button ${variant}`}
               to="/settings/apps/custom?edit=1"
@@ -163,7 +218,7 @@ function SuggestedApp({
                 })
               }
             >
-              Allow changes
+              Allow more
             </Button>
           ) : ready ? (
             <Button variant="primary" onClick={() => onContinue()}>
@@ -192,6 +247,9 @@ function SuggestedApp({
           ) : null}
         </span>
       </div>
+      {readsOnly && !control.plan && access.note && (
+        <p className="settings-help">{access.note}</p>
+      )}
       {control.error && <p role="alert">{control.error}</p>}
       <PlanProgress control={control} name={name} />
       <ConsentSheet control={control} name={name} cleanupOffered={false} />

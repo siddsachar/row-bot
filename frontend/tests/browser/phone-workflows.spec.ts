@@ -3,6 +3,7 @@ import {
   accessibility,
   assertNoOverflow,
   expect,
+  onlyInChromium,
   screenshot,
   test,
 } from './evidence';
@@ -259,6 +260,44 @@ for (const phone of PHONES)
       await expect(inSheet).toBeChecked();
       await inSheet.tap();
       await expect(inSheet).not.toBeChecked();
+    });
+
+    test('a sheet closes with one swipe down, also while a notice shows', async ({
+      page,
+    }) => {
+      onlyInChromium(
+        'Touch gestures go through a CDP session, which only Chromium has',
+      );
+      await page.goto('/app-v2/?tab=workflows');
+      await rowButton(page, 'Weekly Tidy-up').tap();
+      const opened = sheet(page, 'Weekly Tidy-up');
+      const toggle = opened.getByRole('switch');
+      const was = await toggle.isChecked();
+      await toggle.tap();
+      await expect(toggle).toBeChecked({ checked: !was });
+      const notice = page
+        .getByRole('region', { name: /Notifications/, includeHidden: true })
+        .getByText(`Weekly Tidy-up turned ${was ? 'off' : 'on'}.`);
+      await expect(notice).toBeVisible();
+      const box = (await opened.boundingBox())!;
+      const x = box.x + box.width / 2;
+      const touch = await page.context().newCDPSession(page);
+      await touch.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: [{ x, y: box.y + 12 }],
+      });
+      for (let step = 1; step <= 6; step += 1)
+        await touch.send('Input.dispatchTouchEvent', {
+          type: 'touchMove',
+          touchPoints: [{ x, y: box.y + 12 + step * 40 }],
+        });
+      await touch.send('Input.dispatchTouchEvent', {
+        type: 'touchEnd',
+        touchPoints: [],
+      });
+      await expect(opened).toHaveCount(0);
+      // The swipe was the sheet's: the notice stays its time.
+      await expect(notice).toBeVisible();
     });
 
     test('+ starts the chat that sets a workflow up', async ({

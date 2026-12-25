@@ -634,6 +634,9 @@ it('renders real voice controls without probing a device or provider', async () 
   expect(screen.queryByText('Whisper base')).toBeNull();
   // SenseVoice, not installed, is a model row like Moonshine's.
   expect(screen.getByText('SenseVoice Small')).toBeVisible();
+  expect(
+    screen.getByText(/About 940 MB download from ModelScope/),
+  ).toBeVisible();
   // Live voice: each front's price, who hears the audio, and whether its key is saved.
   expect(screen.getByText('Key saved')).toBeVisible();
   expect(screen.getByText('Needs your Google API key')).toBeVisible();
@@ -2680,8 +2683,7 @@ it.each([
 
 it('the search model’s row says what stops search, as Knowledge does', async () => {
   mutation.page = 'models';
-  const line =
-    'Search model changed: rebuild 312 memories to search by meaning.';
+  const line = 'Search model changed: rebuild 312 memories.';
   render(
     <MemoryRouter>
       <SearchModel
@@ -2771,24 +2773,6 @@ it('a search model that loads is followed until it is ready', async () => {
   } finally {
     vi.useRealTimers();
   }
-});
-
-it('Documents say to download the search model rather than show documents as searchable', () => {
-  render(
-    <MemoryRouter>
-      <SearchModelMoved
-        snapshot={{
-          ...snapshot.documents,
-          indexed_documents: 0,
-          local_runtime: { state: 'missing', detail: 'Not downloaded.' },
-        }}
-      />
-    </MemoryRouter>,
-  );
-  expect(
-    screen.getByText('Download the search model to search documents'),
-  ).toBeVisible();
-  expect(screen.queryByText('0 searchable')).toBeNull();
 });
 
 it.each([
@@ -2906,16 +2890,18 @@ it('Documents say where search runs: this computer, or the Row-Bot server (U7)',
   expect(document.body).not.toHaveTextContent(/this computer/);
 });
 
-it('Documents keep their status line and send the search model to Models (A1)', () => {
-  const show = () =>
+it('Memory & documents says how the search model is and sends it to Models (A1, D1)', () => {
+  const show = (documents: SettingsSnapshot['documents']) =>
     render(
       <MemoryRouter>
-        <SearchModelMoved snapshot={snapshot.documents} />
+        <SearchModelMoved snapshot={documents} />
       </MemoryRouter>,
     );
-  const desktop = show();
-  expect(screen.getByText('12 searchable')).toBeVisible();
-  expect(screen.getByText('search runs on this computer')).toBeVisible();
+  const missing = show({
+    ...snapshot.documents,
+    local_runtime: { state: 'missing', detail: 'Not downloaded.' },
+  });
+  expect(screen.getByText('Not downloaded')).toBeVisible();
   expect(screen.getByRole('link', { name: 'Open in Models' })).toHaveAttribute(
     'href',
     '/settings/models#search-model',
@@ -2923,10 +2909,12 @@ it('Documents keep their status line and send the search model to Models (A1)', 
   // Nothing to change here: the model is chosen in one place.
   expect(screen.queryByRole('radiogroup')).toBeNull();
   expect(screen.queryByRole('combobox')).toBeNull();
-  desktop.unmount();
-  setPlace({ kind: 'hosted', host_name: 'PikaPods' });
-  show();
-  expect(screen.getByText('search runs on your Row-Bot server')).toBeVisible();
+  missing.unmount();
+  show({
+    ...snapshot.documents,
+    local_runtime: { state: 'ready', detail: 'Loaded.' },
+  });
+  expect(screen.queryByText('Not downloaded')).toBeNull();
 });
 
 it.each([
@@ -3140,10 +3128,12 @@ it('renders editable document, tool, and preference owners', async () => {
   expect(
     within(openIn).getByRole('radio', { name: 'App window' }),
   ).toHaveAttribute('aria-checked', 'true');
-  // The Dream Cycle is memory's job: a link to it in Memory, no switch here (audit #9).
+  // The Dream Cycle is memory's job: a link to it in Memory & documents, no switch here (audit #9).
   expect(screen.queryByLabelText('Start hour')).toBeNull();
   expect(
-    screen.getByRole('link', { name: 'Open Dream Cycle in Memory' }),
+    screen.getByRole('link', {
+      name: 'Open Dream Cycle in Memory & documents',
+    }),
   ).toHaveAttribute('href', '/settings/knowledge#dream-cycle');
   expect(screen.getByText('Row-Bot opens in its own window')).toBeVisible();
   // Updates and migration moved to their own System pages.
@@ -3548,6 +3538,26 @@ it('removes a downloaded voice model only after a confirm, and offers it only on
       expect.any(AbortSignal),
     ),
   );
+});
+
+it('names a saved documents model that is not in the list, never its raw reference', () => {
+  mutation.page = 'documents';
+  render(
+    <OverlayProvider>
+      <DocumentModelSetting
+        snapshot={{
+          ...snapshot.documents,
+          processing_model: 'model:openai:gpt-4o',
+        }}
+        mutation={mutation}
+        models={[]}
+      />
+    </OverlayProvider>,
+  );
+  const picker = screen.getByLabelText('Read documents with', { exact: true });
+  expect(picker).toHaveDisplayValue('gpt-4o (not available)');
+  expect(picker).toHaveValue('model:openai:gpt-4o');
+  expect(picker.textContent).not.toContain('model:');
 });
 
 it('picks the model for documents next to the queue and saves at once (U45)', async () => {

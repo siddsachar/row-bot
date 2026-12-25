@@ -761,7 +761,15 @@ async def _run_startup_sequence():
     except Exception:
         logger.exception("Held conversation deletes could not be resumed")
 
-    # Recordings a crash cut short are marked, and their working files removed (F2).
+    # A chat's deleted files still offering Undo keep their time; a move or a delete cut short is finished.
+    try:
+        from row_bot.chat_file_delete import resume as resume_file_deletes
+        with _startup_phase("held_file_deletes"):
+            await asyncio.to_thread(resume_file_deletes)
+    except Exception:
+        logger.exception("Deleted files kept for Undo could not be checked")
+
+    # Recordings a crash cut short are marked; what they recorded is kept (F2, 5.6).
     try:
         from row_bot.recordings import sweep_leftovers
         with _startup_phase("recording_leftovers"):
@@ -1331,6 +1339,17 @@ async def _run_startup_sequence():
     _schedule_local_embedding_prewarm()
     _schedule_background_task(_prewarm_voice_background(), name="row-bot-voice-prewarm")
     _schedule_auto_start_channels(auto_start_channels)
+    try:
+        from row_bot.application.left_sign_ins import clear_replaced_in_background
+        clear_replaced_in_background()
+    except Exception as exc:
+        logger.warning("Replaced app sign-ins were not checked (%s)", type(exc).__name__)
+    # What an app install cut short left on disk goes, in the background, once Row-Bot has been up a minute.
+    try:
+        from row_bot.mcp_client import package_leftovers
+        package_leftovers.start()
+    except Exception as exc:
+        logger.warning("Could not schedule the clean-up of unfinished app installs: %s", exc)
     _app_boot_event("startup_sequence_complete")
     logger.info("%s startup complete", APP_DISPLAY_NAME)
     # Full garbage collections stop every thread while they walk the heap: start-up's objects leave it (P2).
@@ -1541,6 +1560,13 @@ async def _cleanup_runtime(reason: str = "shutdown") -> bool:
     except Exception as exc:
         _safe_console_print(f"[shutdown] Recording cleanup error: {exc}")
     try:
+        # Videos still being voiced say no more lines; the one being said is kept when it ends in time (5.6).
+        _projects = sys.modules.get("row_bot.video_projects")
+        if _projects is not None:
+            await asyncio.to_thread(_projects.stop_all)
+    except Exception as exc:
+        _safe_console_print(f"[shutdown] Video project cleanup error: {exc}")
+    try:
         # Video edits stop before the background processes they run in (F3); nothing half-made is kept.
         from row_bot.video_edits import stop_all as _stop_video_edits
         _edits = await asyncio.to_thread(_stop_video_edits, by="quit", timeout=10.0)
@@ -1731,7 +1757,7 @@ async def _sandbox_sign_in_handler(request: Request) -> JSONResponse:
     """
     import json
 
-    from row_bot import sandboxes
+    from row_bot import sandbox_lending, sandboxes
     from row_bot.access.policy import context_from_scope
 
     context = context_from_scope(request.scope)
@@ -1749,7 +1775,8 @@ async def _sandbox_sign_in_handler(request: Request) -> JSONResponse:
     except sandboxes.SandboxError:
         return JSONResponse({"ok": False, "error": "forbidden"}, status_code=403)
     if lent is None:
-        return JSONResponse({"ok": False, "error": "sign_in_unavailable"}, status_code=409)
+        ended = not await asyncio.to_thread(sandbox_lending.can_lend, provider_id)
+        return JSONResponse({"ok": False, "error": "sign_in_ended" if ended else "sign_in_unavailable"}, status_code=409)
     return JSONResponse({"ok": True, **lent}, headers={"Cache-Control": "no-store"})
 
 

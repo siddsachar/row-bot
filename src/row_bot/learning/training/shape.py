@@ -334,7 +334,9 @@ def _build(serve_context: int) -> Envelope:
     guides = tuple((str(item.instructions or ""), tuple(str(tool) for tool in item.tools))
                    for item in skills.get_all_skills() if skills.is_tool_guide(item) and not item.on_demand
                    and str(item.instructions or "").strip())
-    removed, follows = _difference(prompts.get_agent_system_prompt(), prompts.get_agent_system_prompt(small_context=True))
+    # The guidance as it reads with memory on, whatever the switch says while a dataset is made.
+    removed, follows = _difference(prompts.get_agent_system_prompt(memory=True),
+                                   prompts.get_agent_system_prompt(small_context=True, memory=True))
     dropped: list[str] = []
     headers: tuple[str, ...] = ()
     try:

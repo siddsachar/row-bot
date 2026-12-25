@@ -1,4 +1,10 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type {
@@ -21,6 +27,8 @@ const mock = vi.hoisted(() => ({
     library: vi.fn(),
     selectConversation: vi.fn(),
     workspaceFolders: vi.fn(),
+    conversationDocuments: vi.fn(async () => undefined),
+    savedDocuments: vi.fn(async () => ({ items: [], next_cursor: null })),
   },
   platform: { selectFolder: vi.fn(), discover: vi.fn() },
   navigate: vi.fn(),
@@ -1664,5 +1672,27 @@ it('offers removal only for saved code folders', async () => {
   ).toBeVisible();
   expect(
     screen.queryByRole('button', { name: /^Remove / }),
+  ).not.toBeInTheDocument();
+});
+
+it('offers a document beside designs and code folders, in a chat only (H3)', async () => {
+  await act(async () => {
+    view();
+  });
+  fireEvent.click(screen.getByRole('radio', { name: 'Document' }));
+  expect(await screen.findByLabelText('Find a document')).toBeVisible();
+  expect(
+    screen.queryByRole('button', { name: 'Create Deck' }),
+  ).not.toBeInTheDocument();
+  // Back to a design: its own setup, as it was.
+  fireEvent.click(screen.getByRole('radio', { name: 'Design' }));
+  expect(screen.getByRole('button', { name: 'Create Deck' })).toBeVisible();
+  expect(mock.controller.intent).not.toHaveBeenCalled();
+  cleanup();
+  await act(async () => {
+    view(null);
+  });
+  expect(
+    screen.queryByRole('radio', { name: 'Document' }),
   ).not.toBeInTheDocument();
 });

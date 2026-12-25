@@ -89,11 +89,11 @@ function fixture() {
 describe('document queue retained controls', () => {
   it('does not load or mutate on mount and pauses in one click', async () => {
     const { session, transport } = fixture();
-    render(<DocumentJobs session={session} />);
+    const { container } = render(<DocumentJobs session={session} />);
     expect(transport.batches).not.toHaveBeenCalled();
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Refresh queue' }));
-    });
+    // Until it has loaded it says nothing, so the list below doesn't jump.
+    expect(container).toBeEmptyDOMElement();
+    await act(() => session.load());
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
     });
@@ -342,9 +342,7 @@ it('resumes every paused batch from one "Resume all", each through its own revie
   };
   const session = createDocumentJobsSession(transport, vi.fn());
   render(<DocumentJobs session={session} />);
-  await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh queue' }));
-  });
+  await act(() => session.load());
   // Each paused batch also offers Resume in its own row.
   expect(screen.getAllByRole('button', { name: 'Resume' })).toHaveLength(2);
   await act(async () => {
@@ -387,6 +385,10 @@ it('names each upload by its files and says why a document failed, in words', as
   );
   await session.load();
   render(<DocumentJobs session={session} onProcess={vi.fn()} />);
+  // A finished upload folds away under Finished (C1), with nothing above it.
+  expect(screen.queryByText(/being added/i)).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Refresh queue' })).toBeVisible();
+  fireEvent.click(screen.getByText('Finished · 1'));
   expect(screen.getByText('Quarterly report.pdf and 2 more')).toBeVisible();
   expect(screen.queryByText(/client_|35720253/)).not.toBeInTheDocument();
   await act(async () => {
@@ -402,6 +404,41 @@ it('names each upload by its files and says why a document failed, in words', as
   expect(
     screen.getByLabelText('Select Quarterly report.pdf and 2 more'),
   ).toBeVisible();
+});
+
+it('says when the uploads could not be read, and reads them again', async () => {
+  const { session, transport } = fixture();
+  vi.mocked(transport.batches)
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValue(page([{ ...batch, status: 'running' }]));
+  render(<DocumentJobs session={session} />);
+  await act(() => session.load().catch(() => undefined));
+  expect(screen.getByRole('alert')).toBeVisible();
+  expect(screen.queryByText(/being added/i)).not.toBeInTheDocument();
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh queue' }));
+  });
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(screen.getByText('Being added · 1')).toBeVisible();
+});
+
+it('counts only the uploads still being added, and folds the finished ones away', async () => {
+  const { session, transport } = fixture();
+  vi.mocked(transport.batches).mockResolvedValue(
+    page([
+      { ...batch, id: 'one', name: 'Reading now.pdf', status: 'running' },
+      { ...batch, id: 'two', name: 'Done already.pdf', status: 'completed' },
+      { ...batch, id: 'three', name: 'Also done.md', status: 'cancelled' },
+    ]),
+  );
+  await session.load();
+  render(<DocumentJobs session={session} />);
+  expect(screen.getByText('Being added · 1')).toBeVisible();
+  expect(screen.getByText('Reading now.pdf')).toBeVisible();
+  expect(screen.getByText('Done already.pdf')).not.toBeVisible();
+  fireEvent.click(screen.getByText('Finished · 2'));
+  expect(screen.getByText('Done already.pdf')).toBeVisible();
+  expect(screen.getByLabelText('Select Also done.md')).toBeVisible();
 });
 
 it('says a failed document paused the rest of its batch, and what Process does (B330)', async () => {
@@ -439,7 +476,11 @@ it('reads the queue again by itself while documents are being added, and stops w
     expect(screen.getByText('Queued')).toBeVisible();
     await act(() => vi.advanceTimersByTimeAsync(QUEUE_POLL_MS));
     expect(screen.getByText('Processing')).toBeVisible();
+    expect(screen.getByText('Being added · 1')).toBeVisible();
     await act(() => vi.advanceTimersByTimeAsync(QUEUE_POLL_MS));
+    // Done, it leaves "Being added" for Finished, where it still says how it ended.
+    expect(screen.queryByText(/being added/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('Finished · 1'));
     expect(screen.getByText('Completed')).toBeVisible();
     await act(() => vi.advanceTimersByTimeAsync(QUEUE_POLL_MS * 3));
     expect(transport.batches).toHaveBeenCalledTimes(3);

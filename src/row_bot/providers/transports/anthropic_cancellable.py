@@ -22,6 +22,7 @@ from functools import cached_property
 from typing import Any
 
 import anthropic
+from anthropic import _base_client as anthropic_requests
 from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import AIMessageChunk
 
@@ -32,6 +33,7 @@ from row_bot.providers.transports.cancellable_http import (
     RequestStopped,
     cancellable_async_http_client,
     cancellable_http_client,
+    stop_ends_retry_waits,
 )
 from row_bot.providers.transports.thinking_binding import (
     log_input_transformations,
@@ -46,6 +48,9 @@ logger = logging.getLogger(__name__)
 
 class AnthropicRequestStopped(RequestStopped, anthropic.AnthropicError):
     """Stop ended the request. The Anthropic SDK passes its own errors on without retrying them."""
+
+
+stop_ends_retry_waits(anthropic_requests, stopped=AnthropicRequestStopped)
 
 
 def _http_client_kwargs(client_params: dict[str, Any], anthropic_proxy: str | None) -> dict[str, Any]:

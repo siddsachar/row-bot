@@ -538,125 +538,143 @@ export function DocumentJobs({
   }, [active, session]);
   const ask = state.review && CONFIRM[state.review.action];
   // An empty queue says nothing: the documents list below already does (U39).
-  if (state.batches && !items.length && !state.error) return null;
-  return (
-    <section aria-label="Document ingestion queue" className="document-queue">
-      <div className="settings-divided document-queue-head">
-        <span>
-          {!state.batches
-            ? 'Documents being added'
-            : items.length
-              ? `Being added · ${state.batches.total ?? items.length}`
-              : 'Nothing being added'}
-        </span>
-        {paused.length > 1 && (
+  // Neither does one that hasn't loaded yet, so nothing moves the list down.
+  if (!items.length && !state.error) return null;
+  // Finished uploads fold away under their own line: "Being added" counts only
+  // what is still being added, and a finished one can still be cleared (C1).
+  const working = items.filter((item) => !terminal.has(item.status));
+  const finished = items.filter((item) => terminal.has(item.status));
+  const row = (item: DocumentQueueItem) => (
+    <div key={item.id} className="settings-divided document-batch-row">
+      <span className="settings-row-icon" data-tone="5" aria-hidden>
+        <Files size={16} aria-hidden />
+      </span>
+      <div className="document-batch-summary">
+        <strong>{batchTitle(item)}</strong>
+        <small className="status-indicator" data-tone={batchTone(item)}>
+          <span
+            className="status-indicator-dot"
+            data-pulse={item.status === 'running' ? 'true' : undefined}
+            aria-hidden
+          />
+          <span>{batchStatus(item)}</span>
+        </small>
+      </div>
+      <div className="document-batch-actions">
+        {canProcess(item) && (
           <Button
             variant="ghost"
             className="settings-link"
             disabled={disabled}
-            onClick={() => invoke(resumeAll)}
+            aria-label={`Start reading ${batchTitle(item)}`}
+            onClick={() => onProcess?.(item)}
           >
-            Resume all
+            Start reading
+          </Button>
+        )}
+        {/* A batch waiting to be read offers Start reading only, not Resume as well (F26). */}
+        {!terminal.has(item.status) && !canProcess(item) && (
+          <Button
+            variant="ghost"
+            className="settings-link"
+            disabled={disabled}
+            onClick={() =>
+              invoke(() =>
+                session.start(
+                  item.pause_requested
+                    ? 'document.batch.resume'
+                    : 'document.batch.pause',
+                  item.id,
+                ),
+              )
+            }
+          >
+            {item.pause_requested ? 'Resume' : 'Pause'}
           </Button>
         )}
         <IconButton
           size="sm"
-          label="Refresh queue"
+          label={`Show files in ${batchTitle(item)}`}
           disabled={disabled}
-          onClick={() => invoke(session.load)}
+          onClick={() => invoke(() => session.openBatch(item.id))}
         >
-          <RefreshCw size={14} aria-hidden />
+          <Eye size={15} aria-hidden />
         </IconButton>
+        {terminal.has(item.status) ? (
+          <label className="document-batch-select">
+            <input
+              type="checkbox"
+              aria-label={`Select ${batchTitle(item)}`}
+              checked={state.selected.includes(item.id)}
+              disabled={disabled}
+              onChange={(event) =>
+                session.selectFinished(item.id, event.target.checked)
+              }
+            />
+            Select
+          </label>
+        ) : (
+          <IconButton
+            size="sm"
+            label="Cancel remaining"
+            disabled={disabled}
+            onClick={() =>
+              invoke(() => session.review('document.batch.cancel', item.id))
+            }
+          >
+            <CircleX size={15} aria-hidden />
+          </IconButton>
+        )}
       </div>
+    </div>
+  );
+  const refresh = (
+    <IconButton
+      size="sm"
+      label="Refresh queue"
+      disabled={disabled}
+      onClick={() => invoke(session.load)}
+    >
+      <RefreshCw size={14} aria-hidden />
+    </IconButton>
+  );
+  // Only finished uploads left: their own line is enough.
+  const heading = working.length > 0 || Boolean(state.error);
+  return (
+    <section aria-label="Document ingestion queue" className="document-queue">
+      {heading && (
+        <div className="settings-divided document-queue-head">
+          <span>
+            {working.length ? `Being added · ${working.length}` : 'Uploads'}
+          </span>
+          {paused.length > 1 && (
+            <Button
+              variant="ghost"
+              className="settings-link"
+              disabled={disabled}
+              onClick={() => invoke(resumeAll)}
+            >
+              Resume all
+            </Button>
+          )}
+          {refresh}
+        </div>
+      )}
       {state.error && (
         <p role="alert" className="settings-divided document-queue-note">
           {state.error}
         </p>
       )}
-      {items.map((item) => (
-        <div key={item.id} className="settings-divided document-batch-row">
-          <span className="settings-row-icon" data-tone="5" aria-hidden>
-            <Files size={16} aria-hidden />
-          </span>
-          <div className="document-batch-summary">
-            <strong>{batchTitle(item)}</strong>
-            <small className="status-indicator" data-tone={batchTone(item)}>
-              <span
-                className="status-indicator-dot"
-                data-pulse={item.status === 'running' ? 'true' : undefined}
-                aria-hidden
-              />
-              <span>{batchStatus(item)}</span>
-            </small>
-          </div>
-          <div className="document-batch-actions">
-            {canProcess(item) && (
-              <Button
-                variant="ghost"
-                className="settings-link"
-                disabled={disabled}
-                aria-label={`Start reading ${batchTitle(item)}`}
-                onClick={() => onProcess?.(item)}
-              >
-                Start reading
-              </Button>
-            )}
-            {/* A batch waiting to be read offers Start reading only, not Resume as well (F26). */}
-            {!terminal.has(item.status) && !canProcess(item) && (
-              <Button
-                variant="ghost"
-                className="settings-link"
-                disabled={disabled}
-                onClick={() =>
-                  invoke(() =>
-                    session.start(
-                      item.pause_requested
-                        ? 'document.batch.resume'
-                        : 'document.batch.pause',
-                      item.id,
-                    ),
-                  )
-                }
-              >
-                {item.pause_requested ? 'Resume' : 'Pause'}
-              </Button>
-            )}
-            <IconButton
-              size="sm"
-              label={`Show files in ${batchTitle(item)}`}
-              disabled={disabled}
-              onClick={() => invoke(() => session.openBatch(item.id))}
-            >
-              <Eye size={15} aria-hidden />
-            </IconButton>
-            {terminal.has(item.status) ? (
-              <label className="document-batch-select">
-                <input
-                  type="checkbox"
-                  aria-label={`Select ${batchTitle(item)}`}
-                  checked={state.selected.includes(item.id)}
-                  disabled={disabled}
-                  onChange={(event) =>
-                    session.selectFinished(item.id, event.target.checked)
-                  }
-                />
-                Select
-              </label>
-            ) : (
-              <IconButton
-                size="sm"
-                label="Cancel remaining"
-                disabled={disabled}
-                onClick={() =>
-                  invoke(() => session.review('document.batch.cancel', item.id))
-                }
-              >
-                <CircleX size={15} aria-hidden />
-              </IconButton>
-            )}
-          </div>
+      {working.map(row)}
+      {finished.length > 0 && (
+        <div className="settings-divided document-queue-finished">
+          <details>
+            <summary>Finished · {finished.length}</summary>
+            {finished.map(row)}
+          </details>
+          {!heading && refresh}
         </div>
-      ))}
+      )}
       {(state.batches?.next_cursor || state.selected.length > 0) && (
         <div className="settings-divided document-queue-foot">
           {state.batches?.next_cursor && (

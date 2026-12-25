@@ -246,11 +246,11 @@ surfaces:
     source_files: [frontend/src/features/home/InsightsHome.tsx]
   wiki_vault:
     title: Wiki vault output and provenance repair
-    app_route: Memory settings (/app-v2/settings/knowledge#wiki-vault) and isolated generated vault
+    app_route: Memory & documents settings (/app-v2/settings/knowledge#wiki-vault) and isolated generated vault
     state: deterministic pages generated under capture data directory
     scenario: configured
     docs_page: /docs/knowledge/wiki-vault
-    no_image_reason: The graph and Knowledge settings screenshots already show the relevant controls; generated files are better explained as a task flow.
+    no_image_reason: The graph and Memory & documents settings screenshots already show the relevant controls; generated files are better explained as a task flow.
     capture_type: automated
     status: ready
     source_files: [frontend/src/features/knowledge/WikiSettings.tsx, src/row_bot/wiki_vault.py, src/row_bot/knowledge_graph.py]
@@ -275,9 +275,9 @@ surfaces:
     status: ready
     source_files: [frontend/src/features/settings/ModelsPanel.tsx]
   settings_knowledge:
-    title: Memory settings
+    title: Memory & documents settings
     app_route: /app-v2/settings/knowledge
-    state: isolated index and Wiki vault
+    state: isolated index and Markdown copy
     scenario: configured
     docs_page: /docs/settings/knowledge
     screenshot_id: settings-knowledge
@@ -345,15 +345,15 @@ surfaces:
     status: ready
     source_files: [frontend/src/features/settings/Phase4RetainedSettings.tsx]
   settings_documents:
-    title: Documents settings
-    app_route: /app-v2/settings/documents
+    title: Documents in Knowledge
+    app_route: /app-v2/?tab=knowledge&view=documents
     state: two fictional indexed documents
     scenario: configured
     docs_page: /docs/settings/documents
     screenshot_id: settings-documents
     capture_type: automated
     status: ready
-    source_files: [frontend/src/features/settings/DocumentsCatalog.tsx, frontend/src/features/knowledge/DocumentUploadPanel.tsx, src/row_bot/documents.py]
+    source_files: [frontend/src/features/home/KnowledgeDocuments.tsx, frontend/src/features/knowledge/DocumentsCatalog.tsx, src/row_bot/documents.py]
   settings_tools:
     title: Tools settings
     app_route: /app-v2/settings/tools
@@ -465,15 +465,15 @@ surfaces:
     status: ready
     source_files: [frontend/src/features/apps/Library.tsx, src/row_bot/mcp_client/marketplace.py]
   mobile_chat_list:
-    title: Phone sidebar and conversations
-    app_route: /app-v2/ at phone width
+    title: Phone Chats
+    app_route: /app-v2/library at phone width
     state: paired fictional device and demo threads
     scenario: mobile
     docs_page: /docs/mobile-native/
     screenshot_id: mobile-chat-list
     capture_type: automated
     status: ready
-    source_files: [frontend/src/features/shell/Navigation.tsx, frontend/src/features/shell/layout.ts]
+    source_files: [frontend/src/features/shell/ConversationLibrary.tsx, frontend/src/features/shell/PhoneTabBar.tsx]
   mobile_chat_detail:
     title: Phone conversation
     app_route: /app-v2/conversations/<conversation id> at phone width
@@ -513,11 +513,11 @@ surfaces:
     screenshot_id: mobile-knowledge
     capture_type: automated
     status: ready
-    source_files: [frontend/src/features/home/KnowledgeHome.tsx]
+    source_files: [frontend/src/features/home/PhoneKnowledge.tsx]
   mobile_settings:
     title: Phone settings
-    app_route: /app-v2/settings/providers at phone width
-    state: authenticated owner session and inert provider configuration in compact presentation
+    app_route: /app-v2/settings at phone width
+    state: authenticated owner session in compact presentation
     scenario: mobile
     docs_page: /docs/mobile-native/
     screenshot_id: mobile-settings

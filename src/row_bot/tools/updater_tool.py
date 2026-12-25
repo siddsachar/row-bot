@@ -126,6 +126,7 @@ def _install_update(version: str = "") -> str:
         {
             "tool": "row_bot_install_update",
             "label": f"Download Row-Bot v{info.version}",
+            "approve_verb": "Download",
             "description": (
                 f"Download Row-Bot v{info.version} from {info.html_url} and prepare "
                 "it in the background, next to the running version. Only what "

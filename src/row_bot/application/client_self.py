@@ -23,17 +23,19 @@ DOCS_SITE = "https://row-bot.ai"
 SETTINGS_PAGES = {
     "preferences": "Preferences", "appearance": "Appearance", "buddy": "Buddy", "learning": "Learning",
     "proactive": "Proactive", "models": "Models",
-    "voice": "Voice", "knowledge": "Memory", "documents": "Documents", "tracker": "Tracker", "tools": "Tools",
+    "voice": "Voice", "knowledge": "Memory & documents", "tracker": "Tracker", "tools": "Tools",
     "skills": "Skills", "payments": "Payments", "apps": "Apps", "system": "System", "activity": "Activity", "access": "Devices & remote access",
     "updates": "Updates", "storage": "Storage", "data": "Data",
 }
+# Pages that became part of another, in links written before.
+_MOVED_PAGES = {"documents": "knowledge", "memory": "knowledge"}
 _IN_APP_LINK = re.compile(r"\[([^\]\n]{1,200})\]\((/(?:app-v2/)?settings/[^\s)]*|/docs/[^\s)]*|/\?tab=[^\s)]*)\)")
 
 
 def undo_setting_change(conversation_id: str, message_id: str) -> dict[str, str]:
     """Undo one setting change from its step; {status, message}."""
     from row_bot import self_settings
-    from row_bot.runtime.checkpoint_reader import open_checkpoint
+    from row_bot.runtime.checkpoint_reader import open_checkpoint, tool_that_ran
 
     with open_checkpoint(conversation_id) as reader:
         if reader is None:
@@ -46,7 +48,7 @@ def undo_setting_change(conversation_id: str, message_id: str) -> dict[str, str]
         call = next((item for record in records for item in record.get("tool_calls") or []
                      if item.get("id") == result["tool_call_id"]), None)
         # Only a change Row-Bot's own setting tool made: never a line copied into another message.
-        if call is None or call.get("name") != SETTING_TOOL:
+        if tool_that_ran(call) != SETTING_TOOL:
             raise ClientPlatformError("not_found")
         text = "".join(reader.public_text_chunks(result))
     found = self_settings.parse_undo(text)
@@ -184,8 +186,8 @@ def person_status(conversation_id: str, conversations: Iterable[dict] = ()) -> s
 def channel_words(text: str) -> str:
     """In-app links as words for a chat app, where nothing in Row-Bot can open them.
 
-    ``[Dream Cycle](/settings/knowledge#dream-cycle)`` → "Dream Cycle (Settings › Memory)";
-    a guide becomes its public page; a Home tab keeps its name.
+    ``[Dream Cycle](/settings/knowledge#dream-cycle)`` → "Dream Cycle (Settings › Memory & documents)";
+    a guide becomes its public page; a Home tab or another chat keeps its name.
     """
 
     def words(match: re.Match[str]) -> str:
@@ -196,9 +198,11 @@ def channel_words(text: str) -> str:
             return label
         page = target.removeprefix("/app-v2").removeprefix("/settings/").split("/", 1)[0].split("?", 1)[0]
         page = page.split("#", 1)[0]
-        title = SETTINGS_PAGES.get(page)
+        title = SETTINGS_PAGES.get(_MOVED_PAGES.get(page, page))
         if not title or "Settings" in label:
             return label
         return f"{label} (Settings › {title})"
 
-    return _IN_APP_LINK.sub(words, text)
+    from row_bot.chat_links import as_words
+
+    return _IN_APP_LINK.sub(words, as_words(text))

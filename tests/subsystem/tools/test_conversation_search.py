@@ -51,7 +51,7 @@ def _say(threads, thread_id: str, messages: list[str]) -> None:
 
 
 def _matches(result: str) -> list[str]:
-    return re.findall(r"\[Match \d+\] Thread: \"([^\"]+)\"", result)
+    return re.findall(r"\[Match \d+\] Chat: \[([^\]]+)\]\(/conversations/", result)
 
 
 def test_a_long_matching_message_comes_back_whole(chats) -> None:
@@ -387,5 +387,26 @@ def test_a_search_with_no_words_lists_the_conversations_by_name(chats) -> None:
 
     listed = search("")
 
-    assert listed.startswith("2 conversation(s):") and '"Tax return"' in listed and '"Lisbon trip"' in listed
+    assert listed.startswith("2 conversation(s).")
+    assert '"Tax return"' in listed and '"Lisbon trip"' in listed
     assert search("deadline") != listed
+
+
+def test_every_chat_a_search_names_comes_with_a_link_to_it(chats) -> None:
+    threads, search, _current, _tool = chats
+    _chat(threads, "trip", ["Book the ferry to Skye.", "Booked for Friday."])
+
+    assert "[trip](/conversations/trip)" in search("ferry")
+    assert "[trip](/conversations/trip)" in search("")
+
+
+def test_a_chat_the_person_just_deleted_is_not_found(chats) -> None:
+    """Undo stays on offer for a while: until then the chat is gone for them, so a search never names it."""
+    import sqlite3
+
+    threads, search, _current, _tool = chats
+    _chat(threads, "trip", ["Book the ferry to Skye."])
+    with sqlite3.connect(threads.DB_PATH) as conn:
+        conn.execute("UPDATE thread_meta SET deleted_at = '2026-12-25T10:00:00+00:00' WHERE thread_id = 'trip'")
+
+    assert search("ferry") == "No saved conversations found."

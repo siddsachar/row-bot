@@ -31,10 +31,13 @@ import {
   phoneRows,
   populated,
   props,
+  savedMemories,
   revision,
   stats,
   windowWidth,
 } from './knowledge-test-data';
+
+vi.mock('./KnowledgeDocuments', () => import('./knowledge-documents-standin'));
 
 type CanvasProps = {
   nodes: KnowledgeGraphNode[];
@@ -94,7 +97,7 @@ describe('knowledge states', () => {
     expect(screen.getByRole('region', { name: 'Knowledge' })).toBeVisible();
     expect(screen.getByText('No memories yet')).toBeVisible();
     expect(
-      screen.queryByRole('combobox', { name: 'Search memories' }),
+      screen.queryByRole('combobox', { name: 'Search memories and documents' }),
     ).not.toBeInTheDocument();
     expect(
       screen.queryByRole('radiogroup', { name: 'Show memories as' }),
@@ -113,29 +116,6 @@ describe('knowledge states', () => {
     expect(
       screen.getByRole('button', { name: 'Run Dream Cycle' }),
     ).toBeEnabled();
-  });
-
-  it('opens Documents from + Add and from the empty memory map', async () => {
-    const user = userEvent.setup();
-    const onDocuments = vi.fn();
-    const { rerender } = render(<KnowledgeHome {...props({ onDocuments })} />);
-    await chooseFrom(user, 'Add', 'Documents');
-    expect(onDocuments).toHaveBeenCalledOnce();
-
-    rerender(<KnowledgeHome {...props({ snapshot: empty, onDocuments })} />);
-    expect(screen.getByText('No memories yet')).toBeVisible();
-    await user.click(screen.getByRole('button', { name: 'Add documents' }));
-    expect(onDocuments).toHaveBeenCalledTimes(2);
-
-    // Without a way to open Documents, neither shows; with nothing to add,
-    // neither does + Add.
-    rerender(<KnowledgeHome {...props({ snapshot: empty })} />);
-    expect(
-      screen.queryByRole('button', { name: 'Add documents' }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole('button', { name: 'Add' }),
-    ).not.toBeInTheDocument();
   });
 
   it('shows loading, refresh errors, and unavailable graphs honestly', async () => {
@@ -170,7 +150,7 @@ describe('knowledge states', () => {
     );
     expect(screen.getByText('Knowledge unavailable')).toBeVisible();
     expect(
-      screen.getByText('The knowledge graph has not been created yet.'),
+      screen.getByText('Row-Bot hasn’t saved any memories yet.'),
     ).toBeVisible();
     expect(screen.queryByText('No memories yet')).not.toBeInTheDocument();
 
@@ -184,7 +164,7 @@ describe('knowledge states', () => {
       />,
     );
     expect(
-      screen.getByText('The knowledge graph could not be read safely.'),
+      screen.getByText(/couldn’t read your memories safely/),
     ).toBeVisible();
     const more = await openMenu(user, 'More Knowledge actions');
     expect(
@@ -212,7 +192,7 @@ describe('knowledge exploration', () => {
     ).not.toBeInTheDocument();
     expect(stats()).toHaveTextContent('3 memories');
     expect(stats()).toHaveTextContent('1 link');
-    expect(stats()).not.toHaveTextContent('showing');
+    expect(stats()).not.toHaveTextContent('Showing');
 
     await user.click(screen.getByRole('radio', { name: 'List' }));
     expect(screen.getByRole('radio', { name: 'List' })).toBeChecked();
@@ -241,7 +221,7 @@ describe('knowledge exploration', () => {
     await user.click(fact);
     expect(fact).toHaveAttribute('aria-pressed', 'false');
     expect(listedMemories()).toEqual(['User', 'Quiet preference']);
-    expect(stats()).toHaveTextContent('showing 2 of 3');
+    expect(stats()).toHaveTextContent('Showing 2 of 3 memories');
     expect(screen.getByRole('button', { name: 'Filters' })).toHaveAttribute(
       'aria-pressed',
       'true',
@@ -266,7 +246,7 @@ describe('knowledge exploration', () => {
       'All sources',
       'From documents',
       'From conversations',
-      'Saved by you',
+      'Saved by you or by Row-Bot',
     ]);
     await user.selectOptions(source, 'extraction');
     expect(listedMemories()).toEqual(['Alpha project']);
@@ -280,7 +260,7 @@ describe('knowledge exploration', () => {
       within(filters).getByRole('switch', { name: 'Hide orphans' }),
     );
     expect(listedMemories()).toEqual(['Alpha project']);
-    expect(stats()).toHaveTextContent('showing 1 of 3');
+    expect(stats()).toHaveTextContent('Showing 1 of 3 memories');
 
     // Nothing left: say so and offer the way back.
     await user.click(
@@ -295,6 +275,59 @@ describe('knowledge exploration', () => {
     expect(
       within(filters).getByRole('switch', { name: 'Hide orphans' }),
     ).toBeChecked();
+  });
+
+  it('a narrow list takes the legend’s room, and Filters shows and hides types there', async () => {
+    let resize = (_width: number) => {};
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(private readonly callback: ResizeObserverCallback) {}
+        observe(target: Element) {
+          if (target.className !== 'knowledge-stage') return;
+          resize = (width) =>
+            this.callback(
+              [{ contentRect: { width } } as ResizeObserverEntry],
+              this as unknown as ResizeObserver,
+            );
+        }
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    onTestFinished(() => void vi.unstubAllGlobals());
+    const user = userEvent.setup();
+    render(<KnowledgeHome {...props()} />);
+    const types = () => screen.queryByRole('group', { name: 'Memory types' });
+    act(() => resize(712));
+    expect(types()).toBeInTheDocument(); // The map keeps its legend.
+
+    await user.click(screen.getByRole('radio', { name: 'List' }));
+    expect(types()).toBeNull();
+    const filters = await openFilters(user);
+    const fact = within(filters).getByRole('button', {
+      name: 'Fact, 1 memory',
+    });
+    await user.click(fact);
+    expect(fact).toHaveAttribute('aria-pressed', 'false');
+    expect(listedMemories()).toEqual(['User', 'Quiet preference']);
+    await user.click(
+      within(filters).getByRole('button', { name: 'Show all types' }),
+    );
+    expect(listedMemories()).toHaveLength(3);
+    await user.click(fact);
+    await user.keyboard('{Escape}');
+
+    // Room again: the legend is back, with the same type still hidden.
+    act(() => resize(1100));
+    expect(
+      within(types()!).getByRole('button', { name: 'Fact, 1 memory' }),
+    ).toHaveAttribute('aria-pressed', 'false');
+    expect(
+      within(await openFilters(user)).queryByRole('group', {
+        name: 'Memory types',
+      }),
+    ).toBeNull();
   });
 
   it('search suggests memories by name, then description, and Enter opens the best match', async () => {
@@ -322,7 +355,9 @@ describe('knowledge exploration', () => {
         })}
       />,
     );
-    const search = screen.getByRole('combobox', { name: 'Search memories' });
+    const search = screen.getByRole('combobox', {
+      name: 'Search memories and documents',
+    });
     const results = document.getElementById(
       search.getAttribute('aria-controls') ?? '',
     ) as HTMLElement;
@@ -332,9 +367,7 @@ describe('knowledge exploration', () => {
 
     await user.type(search, 'project');
     expect(search).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByRole('listbox', { name: 'Matching memories' })).toBe(
-      results,
-    );
+    expect(screen.getByRole('listbox', { name: 'Matches' })).toBe(results);
     // A name that starts with the query ranks above one that contains it.
     const options = within(results).getAllByRole('option');
     expect(options.map((option) => option.textContent)).toEqual([
@@ -378,7 +411,9 @@ describe('knowledge exploration', () => {
       vi.useRealTimers();
     });
     render(<KnowledgeHome {...props()} />);
-    const search = screen.getByRole('combobox', { name: 'Search memories' });
+    const search = screen.getByRole('combobox', {
+      name: 'Search memories and documents',
+    });
     // Leaving the search closes its suggestions a moment later; coming back and typing first keeps them open.
     act(() => search.focus());
     act(() => search.blur());
@@ -396,7 +431,9 @@ describe('knowledge exploration', () => {
   it('search says when nothing matches and reveals memories hidden by filters', async () => {
     const user = userEvent.setup();
     render(<KnowledgeHome {...props()} />);
-    const search = screen.getByRole('combobox', { name: 'Search memories' });
+    const search = screen.getByRole('combobox', {
+      name: 'Search memories and documents',
+    });
     await user.type(search, 'zebra');
     expect(screen.getByText('No memory matches “zebra”.')).toHaveAttribute(
       'role',
@@ -432,7 +469,9 @@ describe('knowledge exploration', () => {
     const { rerender } = render(
       <KnowledgeHome {...props({ snapshot: truncated, onShowAll })} />,
     );
-    const search = screen.getByRole('combobox', { name: 'Search memories' });
+    const search = screen.getByRole('combobox', {
+      name: 'Search memories and documents',
+    });
     await user.type(search, 'zebra');
     const status = screen.getByText('No match in the 3 shown.');
     expect(status).toHaveAttribute('role', 'status');
@@ -536,7 +575,7 @@ describe('knowledge exploration', () => {
         'aria-pressed',
         'false',
       );
-      expect(stats()).not.toHaveTextContent('showing');
+      expect(stats()).not.toHaveTextContent('Showing');
       expect(
         within(stats()).queryByRole('button', { name: 'Clear filters' }),
       ).not.toBeInTheDocument();
@@ -610,9 +649,7 @@ describe('knowledge exploration', () => {
     const { rerender } = render(
       <KnowledgeHome {...props({ snapshot: truncated, onShowAll })} />,
     );
-    expect(stats()).toHaveTextContent('400 memories');
-    expect(stats()).toHaveTextContent('showing 3');
-    expect(stats()).not.toHaveTextContent('showing 3 of');
+    expect(stats()).toHaveTextContent('Showing 3 of 400 memories');
     await user.click(
       within(stats()).getByRole('button', { name: 'Show all memories' }),
     );
@@ -627,7 +664,9 @@ describe('knowledge exploration', () => {
     expect(
       screen.queryByRole('button', { name: 'Show all memories' }),
     ).not.toBeInTheDocument();
-    expect(stats()).toHaveTextContent('showing 3');
+    // What doesn't fit even then is found by the search.
+    expect(stats()).toHaveTextContent('Showing 3 of 400 memories');
+    expect(stats()).toHaveTextContent('Search finds the rest');
 
     rerender(<KnowledgeHome {...props({ onShowAll })} />);
     expect(
@@ -688,7 +727,7 @@ describe('knowledge exploration', () => {
 
     // Search moves the camera to the chosen memory.
     await user.type(
-      screen.getByRole('combobox', { name: 'Search memories' }),
+      screen.getByRole('combobox', { name: 'Search memories and documents' }),
       'alpha{Enter}',
     );
     await waitFor(() =>
@@ -944,7 +983,7 @@ function optionTexts(select: HTMLElement) {
 
 // Everything Settings › Memory used to hold, now in Knowledge (B264).
 describe('the saved library in Knowledge', () => {
-  it('filters by status and memory type, with counts, and Show everything clears them', async () => {
+  it('filters by status and how a memory is kept, with counts, and Show everything clears them', async () => {
     const user = userEvent.setup();
     render(<KnowledgeHome {...props()} />);
     const filters = await openFilters(user);
@@ -962,9 +1001,9 @@ describe('the saved library in Knowledge', () => {
     expect(listedMemories()).toEqual(['Quiet preference']);
     await user.selectOptions(status, '');
 
-    const tier = within(filters).getByRole('combobox', { name: 'Memory type' });
+    const tier = within(filters).getByRole('combobox', { name: 'Kept as' });
     expect(optionTexts(tier)).toEqual([
-      'All memory types',
+      'Any',
       'Core · always recalled · 1',
       'Long-term knowledge · 0',
       'From a conversation · 1',
@@ -972,7 +1011,7 @@ describe('the saved library in Knowledge', () => {
     ]);
     await user.selectOptions(tier, 'core');
     expect(listedMemories()).toEqual(['User']);
-    expect(stats()).toHaveTextContent('showing 1 of 3');
+    expect(stats()).toHaveTextContent('Showing 1 of 3 memories');
     await user.click(
       within(filters).getByRole('button', { name: 'Show everything' }),
     );
@@ -1145,12 +1184,14 @@ describe('the saved library in Knowledge', () => {
         {...props({ listMemories, loadDetail, onLifecycle: vi.fn() })}
       />,
     );
-    const search = screen.getByRole('combobox', { name: 'Search memories' });
+    const search = screen.getByRole('combobox', {
+      name: 'Search memories and documents',
+    });
     // An alias or tag: nothing loaded matches it by name or description.
     await user.type(search, 'nickname');
     expect(screen.getByText('Searching every memory…')).toBeInTheDocument();
     const results = await screen.findByRole('listbox', {
-      name: 'Matching memories',
+      name: 'Matches',
     });
     expect(optionTexts(results)).toEqual([
       'Quiet preferencePreference · 0',
@@ -1158,7 +1199,7 @@ describe('the saved library in Knowledge', () => {
     ]);
     // One read after typing stops, not one per key.
     expect(listMemories).toHaveBeenCalledExactlyOnceWith(
-      { query: 'nickname' },
+      { query: 'nickname', project: '' },
       undefined,
       expect.any(AbortSignal),
     );
@@ -1331,12 +1372,11 @@ describe('the saved library in Knowledge', () => {
 });
 
 describe('memories learned in a project (5.6 P5)', () => {
-  const inWriting: KnowledgeGraphSnapshot = {
-    ...populated,
-    nodes: populated.nodes.map((node) =>
-      node.id === 'alpha' ? { ...node, project_id: 'p-writing' } : node,
+  const inWriting: KnowledgeGraphSnapshot = savedMemories(
+    populated.nodes.map((node) =>
+      node.id === 'alpha' ? { ...node, project_ids: ['p-writing'] } : node,
     ),
-  };
+  );
   const names = { 'p-writing': 'Writing' };
 
   it('scopes Knowledge to the project that taught a memory, or to general memory', async () => {
@@ -1355,7 +1395,7 @@ describe('memories learned in a project (5.6 P5)', () => {
 
     await user.selectOptions(scope, 'p-writing');
     expect(listedMemories()).toEqual(['Alpha project']);
-    expect(stats()).toHaveTextContent('showing 1 of 3, learned in Writing');
+    expect(stats()).toHaveTextContent('1 memory learned in Writing');
     // The type legend counts what the scope shows, not every memory.
     const legend = screen.getByRole('group', { name: 'Memory types' });
     expect(
@@ -1370,13 +1410,15 @@ describe('memories learned in a project (5.6 P5)', () => {
     );
     // Search looks only inside the scope.
     await user.type(
-      screen.getByRole('combobox', { name: 'Search memories' }),
+      screen.getByRole('combobox', { name: 'Search memories and documents' }),
       'quiet',
     );
     expect(
       screen.queryByRole('option', { name: /Quiet preference/ }),
     ).not.toBeInTheDocument();
-    await user.clear(screen.getByRole('combobox', { name: 'Search memories' }));
+    await user.clear(
+      screen.getByRole('combobox', { name: 'Search memories and documents' }),
+    );
 
     await user.selectOptions(scope, 'general');
     expect(listedMemories()).toEqual(['User', 'Quiet preference']);
@@ -1450,6 +1492,34 @@ describe('memories learned in a project (5.6 P5)', () => {
     expect(screen.queryByRole('button', { name: /^Scope:/ })).toBeNull();
   });
 
+  it('exports the memories of the scope chosen, and says which', async () => {
+    const user = userEvent.setup();
+    const onExportMemories = vi.fn();
+    render(
+      <KnowledgeHome
+        {...props({
+          onExportMemories,
+          projectNames: { 'p-writing': 'Writing' },
+        })}
+      />,
+    );
+    for (const [scope, words] of [
+      ['p-writing', 'Only memories learned in Writing'],
+      ['general', 'Only general memory'],
+    ]) {
+      await user.selectOptions(
+        screen.getByRole('combobox', { name: 'Scope' }),
+        scope,
+      );
+      const menu = await openMenu(user, 'More Knowledge actions');
+      expect(menu).toHaveTextContent(words);
+      await user.click(
+        within(menu).getByRole('menuitem', { name: /^Export memories/ }),
+      );
+      expect(onExportMemories).toHaveBeenLastCalledWith(scope);
+    }
+  });
+
   it('has no Scope while every memory is general and there are no projects', () => {
     render(<KnowledgeHome {...props()} />);
     expect(
@@ -1474,15 +1544,236 @@ describe('memories learned in a project (5.6 P5)', () => {
     expect(listedMemories()).toHaveLength(3);
   });
 
+  it('lists a memory from a document in two projects under both', async () => {
+    const user = userEvent.setup();
+    const shared = savedMemories(
+      populated.nodes.map((node) =>
+        node.id === 'alpha'
+          ? { ...node, project_ids: ['p-writing', 'p-trip'] }
+          : node,
+      ),
+    );
+    render(
+      <KnowledgeHome
+        {...props({
+          snapshot: shared,
+          projectNames: { ...names, 'p-trip': 'Trip' },
+        })}
+      />,
+    );
+    const scope = screen.getByRole('combobox', { name: 'Scope' });
+    for (const name of ['Writing · 1 memory', 'Trip · 1 memory']) {
+      await user.selectOptions(scope, name);
+      expect(listedMemories()).toEqual(['Alpha project']);
+    }
+    await user.selectOptions(scope, 'general');
+    expect(listedMemories()).toHaveLength(2);
+  });
+
+  it('leaves a memory whose projects can’t be read out of every scope, and says so', async () => {
+    const user = userEvent.setup();
+    const unread: KnowledgeGraphSnapshot = savedMemories(
+      populated.nodes.map((node) => ({
+        ...node,
+        project_ids:
+          node.id === 'alpha' ? null : node.is_user ? [] : ['p-writing'],
+      })),
+    );
+    const words =
+      '1 memory left out: Row-Bot can’t read which projects it belongs to right now.';
+    render(
+      <KnowledgeHome
+        {...props({
+          snapshot: unread,
+          projectNames: { ...names, 'p-trip': 'Trip' },
+          loadDetail: vi.fn(async (id: string) => ({
+            ...detail(id),
+            project_ids: null,
+          })),
+        })}
+      />,
+    );
+    const scope = screen.getByRole('combobox', { name: 'Scope' });
+    expect(listedMemories()).toHaveLength(3);
+    expect(stats()).not.toHaveTextContent('left out');
+
+    await user.selectOptions(scope, 'general');
+    expect(listedMemories()).toEqual(['User']);
+    expect(stats()).toHaveTextContent(words);
+    await user.selectOptions(scope, 'p-writing');
+    expect(listedMemories()).toEqual(['Quiet preference']);
+    // Nothing learned in Trip is certain: the scope doesn't claim it.
+    await user.selectOptions(scope, 'p-trip');
+    expect(screen.getByText(words)).toBeInTheDocument();
+    expect(screen.queryByText('Nothing learned in Trip yet.')).toBeNull();
+
+    await user.selectOptions(scope, '');
+    const inspector = await openMemory(user, 'Alpha project');
+    const learned = await within(inspector).findByText('Learned in');
+    expect(learned.parentElement).toHaveTextContent('Can’t be read right now');
+    expect(
+      within(inspector).queryByRole('button', {
+        name: 'Move to general memory',
+      }),
+    ).toBeNull();
+  });
+
+  it('says nothing of a scope until its memories were looked for, then counts all of them', async () => {
+    const user = userEvent.setup();
+    const onScopeChange = vi.fn();
+    const onShowAll = vi.fn();
+    // The first 3 of 400: any project's own may be past them.
+    const cut = {
+      ...inWriting,
+      total_entities: 400,
+      saved_entities: 400,
+      truncated: true,
+      project_counts: { 'p-writing': 12, 'p-garden': 0 },
+    };
+    const shown = (snapshot: KnowledgeGraphSnapshot, loading = false) => (
+      <KnowledgeHome
+        {...props({
+          snapshot,
+          loading,
+          projectNames: { ...names, 'p-garden': 'Garden' },
+          onScopeChange,
+          onShowAll,
+        })}
+      />
+    );
+    const { rerender } = render(shown(cut));
+    const scope = screen.getByRole('combobox', { name: 'Scope' });
+    // The count is every memory's, not the loaded ones'.
+    await user.selectOptions(scope, 'Writing · 12 memories');
+    expect(onScopeChange).toHaveBeenLastCalledWith('p-writing');
+    rerender(shown(cut, true));
+    // What is loaded shows at once.
+    expect(listedMemories()).toEqual(['Alpha project']);
+
+    await user.selectOptions(scope, 'p-garden');
+    expect(screen.getByText('Loading memories…')).toBeVisible();
+    expect(screen.queryByText('Nothing learned in Garden yet.')).toBeNull();
+    // Read, and it is true.
+    const none = {
+      ...empty,
+      project: 'p-garden',
+      saved_entities: 400,
+      project_counts: cut.project_counts,
+    };
+    rerender(shown(none));
+    expect(screen.getByText('Nothing learned in Garden yet.')).toBeVisible();
+    expect(screen.queryByText('No memories yet')).toBeNull();
+
+    // A project past the limit says how many it has.
+    await user.selectOptions(scope, 'p-writing');
+    rerender(
+      shown({
+        ...inWriting,
+        nodes: inWriting.nodes.filter((node) => node.id === 'alpha'),
+        edges: [],
+        project: 'p-writing',
+        total_entities: 12,
+        total_relations: 7,
+        saved_entities: 400,
+        project_counts: cut.project_counts,
+        truncated: true,
+      }),
+    );
+    expect(stats()).toHaveTextContent(
+      'Showing 1 of 12 memories learned in Writing',
+    );
+    expect(stats()).toHaveTextContent('7 links');
+    await user.click(
+      within(stats()).getByRole('button', { name: 'Show all memories' }),
+    );
+    expect(onShowAll).toHaveBeenCalledOnce();
+  });
+
+  it('a search inside a project finds its memories that are not loaded', async () => {
+    const user = userEvent.setup();
+    const listMemories = vi.fn(async () => ({
+      schema_version: 1 as const,
+      availability: 'available' as const,
+      revision,
+      total: 1,
+      next_cursor: null,
+      items: [
+        {
+          id: 'far',
+          subject: 'Far chapter',
+          entity_type: 'fact',
+          description: '',
+          updated_at: '',
+          truncated: false,
+          saved_state: 'saved' as const,
+          semantic_state: 'unknown' as const,
+        },
+      ],
+    }));
+    render(
+      <KnowledgeHome
+        {...props({
+          snapshot: { ...inWriting, total_entities: 400, truncated: true },
+          projectNames: names,
+          initialProject: 'p-writing',
+          listMemories,
+          onLifecycle: vi.fn(),
+        })}
+      />,
+    );
+    await user.type(
+      screen.getByRole('combobox', { name: 'Search memories and documents' }),
+      'chapter',
+    );
+    expect(
+      await screen.findByRole('option', { name: /Far chapter/ }),
+    ).toBeVisible();
+    expect(listMemories).toHaveBeenLastCalledWith(
+      { query: 'chapter', project: 'p-writing' },
+      undefined,
+      expect.any(AbortSignal),
+    );
+    // Another scope's search is another question: its answer isn't kept.
+    listMemories.mockReturnValue(new Promise(() => {}));
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: 'Scope' }),
+      'general',
+    );
+    expect(screen.queryByRole('option', { name: /Far chapter/ })).toBeNull();
+  });
+
+  it('never says no memory matches when the search of the rest failed', async () => {
+    const user = userEvent.setup();
+    render(
+      <KnowledgeHome
+        {...props({
+          snapshot: { ...inWriting, total_entities: 400, truncated: true },
+          projectNames: names,
+          listMemories: vi.fn(async () => {
+            throw new Error('offline');
+          }),
+          onLifecycle: vi.fn(),
+        })}
+      />,
+    );
+    await user.type(
+      screen.getByRole('combobox', { name: 'Search memories and documents' }),
+      'zebra',
+    );
+    expect(
+      await screen.findByText(/couldn’t search every memory just now/),
+    ).toBeVisible();
+    expect(screen.queryByText(/No memory matches/)).toBeNull();
+  });
+
   it('says so when no memory is general', async () => {
     const user = userEvent.setup();
-    const taught = {
-      ...populated,
-      nodes: populated.nodes.map((node) => ({
+    const taught = savedMemories(
+      populated.nodes.map((node) => ({
         ...node,
-        project_id: 'p-writing',
+        project_ids: ['p-writing'],
       })),
-    };
+    );
     render(
       <KnowledgeHome {...props({ snapshot: taught, projectNames: names })} />,
     );
@@ -1504,7 +1795,7 @@ describe('memories learned in a project (5.6 P5)', () => {
       />,
     );
     expect(listedMemories()).toEqual(['Alpha project']);
-    expect(stats()).toHaveTextContent('showing 1 of 3, learned in Writing');
+    expect(stats()).toHaveTextContent('1 memory learned in Writing');
     expect(screen.getByRole('combobox', { name: 'Scope' })).toHaveValue(
       'p-writing',
     );
@@ -1516,13 +1807,13 @@ describe('memories learned in a project (5.6 P5)', () => {
     const loadDetail = vi.fn(async (id: string) => ({
       ...detail(id),
       revision: `${id}-revision`,
-      project_id: id === 'alpha' ? 'p-writing' : '',
+      project_ids: id === 'alpha' ? ['p-writing', 'p-trip'] : [],
     }));
     render(
       <KnowledgeHome
         {...props({
           snapshot: inWriting,
-          projectNames: names,
+          projectNames: { ...names, 'p-trip': 'Trip' },
           loadDetail,
           onLifecycle,
         })}
@@ -1531,7 +1822,8 @@ describe('memories learned in a project (5.6 P5)', () => {
     const inspector = await openMemory(user, 'Alpha project');
     const learned = await within(inspector).findByText('Learned in');
     const fact = learned.parentElement as HTMLElement;
-    expect(fact).toHaveTextContent('Writing');
+    // A document in two projects teaches both.
+    expect(fact).toHaveTextContent('Writing, Trip');
     await user.click(
       within(fact).getByRole('button', { name: 'Move to general memory' }),
     );
@@ -1574,7 +1866,8 @@ describe('the Knowledge header and views', () => {
     await chooseFrom(user, 'Add', 'Import from another assistant');
     expect(onImport).toHaveBeenCalledOnce();
     await chooseFrom(user, 'Add', 'Documents');
-    expect(onDocuments).toHaveBeenCalledOnce();
+    expect(screen.getByText('The document list')).toBeVisible();
+    expect(onDocuments).not.toHaveBeenCalled();
   });
 
   it('⋯ holds refresh, export and the two settings pages', async () => {
@@ -1598,7 +1891,7 @@ describe('the Knowledge header and views', () => {
     await user.click(
       within(menu).getByRole('menuitem', { name: 'Export memories' }),
     );
-    expect(onExportMemories).toHaveBeenCalledOnce();
+    expect(onExportMemories).toHaveBeenCalledExactlyOnceWith('');
     await chooseFrom(
       user,
       'More Knowledge actions',
@@ -1777,7 +2070,7 @@ describe('the Knowledge header and views', () => {
       screen.queryByRole('table', { name: 'Knowledge entities' }),
     ).not.toBeInTheDocument();
     await user.type(
-      screen.getByRole('combobox', { name: 'Search memories' }),
+      screen.getByRole('combobox', { name: 'Search memories and documents' }),
       'alpha{Enter}',
     );
     expect(

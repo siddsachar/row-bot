@@ -19,8 +19,7 @@ const settingsRoutes = [
   ['proactive', 'Proactive'],
   ['models', 'Models'],
   ['voice', 'Voice'],
-  ['knowledge', 'Memory'],
-  ['documents', 'Documents'],
+  ['knowledge', 'Memory & documents'],
   ['tracker', 'Tracker'],
   ['tools', 'Tools'],
   ['skills', 'Skills'],
@@ -40,7 +39,9 @@ const aliases = [
   ['integrations', 'apps', 'Apps'],
   ['plugins', 'apps', 'Apps'],
   ['mcp', 'apps', 'Apps'],
-  ['wiki', 'knowledge', 'Memory'],
+  ['wiki', 'knowledge', 'Memory & documents'],
+  ['memory', 'knowledge', 'Memory & documents'],
+  ['documents', 'knowledge', 'Memory & documents'],
   // Providers merged into Models (5.3.3).
   ['cloud', 'models', 'Models'],
   ['providers', 'models', 'Models'],
@@ -252,8 +253,8 @@ test('Settings groups list every page, and search finds pages and rows', async (
   );
   await blockFixtureServiceWorkers(context);
   await useLightBlueCompact(page);
-  await page.goto(settingsPath('documents'));
-  await waitForSettings(page, 'Documents');
+  await page.goto(settingsPath('knowledge'));
+  await waitForSettings(page, 'Memory & documents');
   const navigation = page.getByRole('navigation', {
     name: 'Settings sections',
     exact: true,
@@ -262,9 +263,9 @@ test('Settings groups list every page, and search finds pages and rows', async (
     navigation
       .getByRole('list', { name: 'Knowledge', exact: true })
       .getByRole('link'),
-  ).toHaveText(['Memory', 'Documents', 'Tracker']);
+  ).toHaveText(['Memory & documents', 'Tracker']);
   await expect(
-    navigation.getByRole('link', { name: 'Documents', exact: true }),
+    navigation.getByRole('link', { name: 'Memory & documents', exact: true }),
   ).toHaveAttribute('aria-current', 'page');
   await expect(
     navigation.getByRole('link', { name: 'Models', exact: true }),
@@ -274,7 +275,7 @@ test('Settings groups list every page, and search finds pages and rows', async (
 
   // "/" focuses search; a page result navigates, a row result jumps to it.
   await page
-    .getByRole('heading', { name: 'Documents', exact: true, level: 2 })
+    .getByRole('heading', { name: 'Memory & documents', exact: true, level: 2 })
     .click();
   await page.keyboard.press('/');
   const search = navigation.getByRole('searchbox', { name: 'Find a setting' });
@@ -303,7 +304,7 @@ test('Settings groups list every page, and search finds pages and rows', async (
   await expect(page).toHaveURL(
     new RegExp(`${settingsPath('knowledge')}#dream-cycle$`),
   );
-  await waitForSettings(page, 'Memory');
+  await waitForSettings(page, 'Memory & documents');
   await expect(
     page.locator('[data-setting-anchor="dream-cycle"]'),
   ).toBeInViewport();
@@ -364,7 +365,7 @@ test('Settings shell preserves the exact owner order aliases history and reload'
     ).toHaveText([
       'Models',
       'Voice',
-      'Memory',
+      'Memory & documents',
       'Apps',
       'Activity',
       'Buddy & Proactive',
@@ -373,7 +374,7 @@ test('Settings shell preserves the exact owner order aliases history and reload'
     const rowBot = new Set([
       'Models',
       'Voice',
-      'Memory',
+      'Memory & documents',
       'Apps',
       'Activity',
       'Buddy',
@@ -810,17 +811,19 @@ test('links to Proactive sources, kinds and the wrap open Customise and land on 
   await screenshot(page, info, 'proactive-customise-open');
 });
 
-test('the Dream Cycle lives in Memory, and its old address lands on a link to it (audit #9)', async ({
+test('the Dream Cycle lives in Memory & documents, and its old address lands on a link to it (audit #9)', async ({
   page,
 }, info) => {
   await page.goto('/app-v2/settings/preferences#dream-cycle');
   await waitForSettings(page, 'Preferences');
-  const link = page.getByRole('link', { name: 'Open Dream Cycle in Memory' });
+  const link = page.getByRole('link', {
+    name: 'Open Dream Cycle in Memory & documents',
+  });
   await expect(link).toBeInViewport();
   await screenshot(page, info, 'dream-cycle-old-address');
   await link.click();
   await expect(page).toHaveURL(/\/settings\/knowledge#dream-cycle$/);
-  await waitForSettings(page, 'Memory');
+  await waitForSettings(page, 'Memory & documents');
   const group = page.getByRole('region', {
     name: 'Overnight tidy-up',
     exact: true,
@@ -913,7 +916,9 @@ test('Memory says its saved settings are loading while they are slow, then shows
   });
   await page.goto('/app-v2/settings/knowledge#dream-cycle');
   await expect(
-    page.getByRole('heading', { name: 'Memory', exact: true }).first(),
+    page
+      .getByRole('heading', { name: 'Memory & documents', exact: true })
+      .first(),
   ).toBeVisible();
   const loading = page.getByRole('status', {
     name: 'Loading saved Settings',
@@ -964,8 +969,13 @@ test('a long error in a Settings row leaves its description readable', async ({
     [390, 844],
   ] as const) {
     await page.setViewportSize({ width, height });
-    const text = await row.locator('.settings-row-text').boundingBox();
-    expect(text!.width).toBeGreaterThan(240);
+    // The page changes to its phone layout just after the resize.
+    await expect
+      .poll(async () => {
+        const text = await row.locator('.settings-row-text').boundingBox();
+        return text!.width;
+      })
+      .toBeGreaterThan(240);
     await assertNoOverflow(page);
     for (const colorScheme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme });
@@ -987,7 +997,7 @@ test('the search model is a Models default, and an old Documents link lands on i
     snapshot.documents.indexed_documents = 4;
     await route.fulfill({ response, json: snapshot });
   });
-  // Documents keeps one row for search, which opens it in Models.
+  // Memory & documents keeps one row for search, which opens it in Models.
   await page.goto('/app-v2/settings/documents');
   const moved = page.getByRole('link', { name: 'Open in Models', exact: true });
   for (const appearance of ['light', 'dark'] as const) {
@@ -1055,8 +1065,7 @@ test('the search model’s row says what stops search, and its fix opens the ind
     snapshot.documents.local_runtime = { state: 'ready', detail: 'Loaded.' };
     await route.fulfill({ response, json: snapshot });
   });
-  const line =
-    'Search model changed: rebuild 312 memories and 4 documents to search by meaning.';
+  const line = 'Search model changed: rebuild 312 memories and 4 documents.';
   await page.route('**/api/v1/knowledge/search-health', (route) =>
     route.fulfill({
       json: {
@@ -1064,7 +1073,7 @@ test('the search model’s row says what stops search, and its fix opens the ind
         state: 'needs_rebuild',
         line,
         detail:
-          'Built with a different search model. Rebuild to search with the current one.',
+          'Built with a different search model. Rebuild to search by meaning with the current one.',
         percent: null,
         action: {
           kind: 'rebuild',

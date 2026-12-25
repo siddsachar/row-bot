@@ -832,6 +832,14 @@
   gap: 4px 16px;
   padding: 10px 0;
 }
+/* What Delete all takes and leaves can be several lines: one column, the buttons below. */
+.settings-page-content .settings-danger-zone .settings-reviewed-action {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.settings-danger-zone .settings-reviewed-action > p {
+  margin: 0;
+}
 .settings-page-content .settings-reviewed-action > .settings-help {
   margin: 0;
 }
@@ -2373,9 +2381,6 @@
 }
 
 /* Documents: drop zone, queue and library. ------------------------------ */
-.settings-page-content .settings-documents-flow {
-  gap: 28px;
-}
 .document-uploads {
   display: grid;
   gap: 8px;
@@ -2638,6 +2643,25 @@
 }
 .settings-wiki-tidy code {
   overflow-wrap: anywhere;
+}
+.settings-wiki-notes {
+  display: grid;
+  gap: var(--space-2);
+  padding: 0;
+  list-style: none;
+}
+.settings-wiki-notes li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.settings-wiki-notes li > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.settings-wiki-notes li > button {
+  flex: none;
 }
 
 /* Buddy. */
@@ -4469,7 +4493,7 @@ a.settings-row-open:hover {
 .settings-row[data-layout='stacked'] > .settings-row-control {
   justify-content: stretch;
 }
-/* A read-only value in a row's control column (Memory › Graph health). */
+/* A read-only value in a row's control column. */
 .settings-row-value {
   color: var(--text-secondary);
   font-size: var(--text-13);
@@ -4596,7 +4620,7 @@ a.settings-row-open:hover {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* Memory › Wiki vault: the folder chip, Change… and ⋯, one height apart. */
+/* Memory & documents › Markdown copy: the folder chip, Change… and ⋯, one height apart. */
 .settings-wiki-folder-actions {
   display: inline-flex;
   flex-wrap: wrap;
@@ -4656,17 +4680,6 @@ a.settings-row-open:hover {
   margin: 0;
   padding-left: var(--space-4);
 }
-/* A tickable line has its tick box where the others have their bullet. */
-.storage-copy-list > .storage-copy-ticked {
-  list-style: none;
-  margin-left: calc(-1 * var(--space-4));
-}
-.storage-copy-option {
-  display: inline-flex;
-  align-items: flex-start;
-  gap: var(--space-2);
-}
-.storage-copy-option small,
 .storage-held-item small {
   display: block;
   color: var(--text-muted);
@@ -4691,9 +4704,30 @@ a.settings-row-open:hover {
   justify-content: space-between;
   gap: var(--space-2);
 }
+/* A document's name takes the line, and its button goes under it when it's narrow. */
+.storage-removed-item {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.storage-removed-item > span {
+  flex: 1 1 14rem;
+  overflow-wrap: anywhere;
+}
 .storage-free-up .button {
   white-space: nowrap;
   flex-shrink: 0;
+}
+/* A line between the documents, so each one and its button read as its own. */
+.storage-held .storage-removed-list {
+  gap: 0;
+}
+.storage-removed-list > li {
+  display: grid;
+  gap: var(--space-2);
+  padding-block: var(--space-3);
+}
+.storage-removed-list > li + li {
+  border-top: 1px solid var(--border-subtle);
 }
 /* The question takes the line, and the buttons go under it when it's narrow. */
 .storage-held-confirm {
@@ -5417,16 +5451,44 @@ a.settings-row-open:hover {
   gap: 2px 10px;
   min-height: 32px;
 }
+/* A document's name, whole: the way to its page, over its state. */
 .settings-page-content
-  .settings-document-result
-  summary
+  .settings-results
+  .settings-document-body
   > .settings-document-name {
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 28px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
   color: var(--text-primary);
   font-size: var(--text-14);
   font-weight: var(--weight-medium);
+  line-height: var(--leading-14);
+  overflow-wrap: anywhere;
+  text-decoration: none;
 }
+.settings-page-content
+  .settings-results
+  .settings-document-body
+  > a.settings-document-name:hover {
+  text-decoration: underline;
+}
+@media (max-width: 767px), (pointer: coarse) {
+  .settings-page-content
+    .settings-results
+    .settings-document-body
+    > a.settings-document-name {
+    min-height: 44px;
+  }
+}
+/* When, right after its state, so the times line up whatever buttons a row has. */
 .settings-page-content .settings-document-result summary > small {
-  margin-inline-start: auto;
+  margin-inline-start: 0;
 }
 /* Why a document stopped: its own line under the name. */
 .settings-page-content
@@ -5439,16 +5501,45 @@ a.settings-row-open:hover {
   white-space: normal;
 }
 
+/* The row's three columns: its icon, what it is, and its buttons together. */
+.settings-document-body {
+  min-width: 0;
+}
+.settings-document-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+@media (max-width: 640px) {
+  /* Retry beside the icons would leave the name no room. */
+  .settings-document-actions:has(> .settings-link) {
+    grid-column: 2 / -1;
+    justify-content: flex-end;
+  }
+}
+
 /* The projects using a document (5.6 P4): one quiet line under the name. */
-.settings-page-content
-  .settings-document-result
-  summary
-  > .settings-document-projects {
-  flex-basis: 100%;
+.settings-page-content .settings-document-body > .settings-document-projects {
+  display: block;
+  overflow: hidden;
+  padding: 0 4px 2px;
   color: var(--text-muted);
   font-size: var(--type-size-metadata);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-/* Plain links in the line, not the result cards `.settings-results a` draws. */
+/* Plain links in the row, not the result cards `.settings-results a` draws. */
+.settings-page-content .settings-results .settings-document-body > a {
+  display: inline-block;
+  min-height: 0;
+  padding: 2px 4px 4px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--text-link);
+  font-size: var(--type-size-metadata);
+  text-decoration: underline;
+}
 .settings-page-content .settings-results .settings-document-projects a {
   display: inline;
   min-height: 0;
@@ -5965,7 +6056,8 @@ button.settings-mcp-server-name:hover {
   margin: 0;
   padding: 12px 16px;
 }
-/* What a channel carries: a sentence under its heading, not a right-hand note. */
+/* Sentences (what a channel carries, where a cloud voice's words go) go under their heading, not beside it. */
+.settings-group-head > p:has(> .settings-note-sentences),
 .settings-channel-connect .settings-group-head > p {
   flex-basis: 100%;
   text-align: start;
@@ -6140,6 +6232,9 @@ button.settings-mcp-server-name:hover {
 .sandbox-hint[data-tone='warning'] svg {
   flex: none;
   margin-top: 2px;
+}
+.sandbox-hint-link {
+  white-space: nowrap;
 }
 .sandbox-actions {
   display: inline-flex;

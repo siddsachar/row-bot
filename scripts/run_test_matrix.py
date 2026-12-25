@@ -150,8 +150,8 @@ BROWSER_SMOKE_SPECS = (
     # Working on, on a phone (B3): a design previewed and paged, a code folder's Changes and Files; Edit, Run
     # and Git say "Open this on your computer". Appended likewise.
     "phone-panels",
-    # Memory on a phone (B4): Settings › Memory › Your memories, search, type chips, open, edit, delete; the
-    # graph, import, clean-up and Dream Cycle stay on the computer. Appended likewise.
+    # Knowledge on a phone (B4, 5.6 E1 and E2): Home's row, search, type chips, a memory's sheet, edit, delete,
+    # import, clean-up and Activity from the menu, and the graph on the person's own links. Appended likewise.
     "phone-memory",
     # Home on a phone (C1): Approve and Deny on Home through the server's gate, the sheet, Now, Recent, Talk
     # from the docked Ask box, the notifications card, and the deep links. Appended likewise.
@@ -209,6 +209,14 @@ BROWSER_SMOKE_SPECS = (
     # Knowledge's header and views (5.6 B2): + Add › Memory, Review beside the clean-up suggestions, Activity's
     # Dream Cycle, and Scope to a project or general memory; light and dark. Appended likewise.
     "knowledge-header",
+    # A document's page (5.6 C2): read, being read, removed and failed, light and dark. Appended likewise.
+    "document-page",
+    # Knowledge's Documents on a phone (5.6 E2): beside Memories, following Scope, from Review and from an empty
+    # library with the file picker; Home's Knowledge row when search needs its model. Appended likewise.
+    "phone-documents",
+    # A message from a phone's Home over a slow, stale or lossy link: always its own new chat, or kept in the
+    # box; unsent text survives a reload and the app closing. Appended likewise.
+    "phone-ask",
 )
 # Nightly at desktop width, in four fixture runs (each run starts a fresh backend).
 BROWSER_NIGHTLY_SPECS = (
@@ -218,7 +226,7 @@ BROWSER_NIGHTLY_SPECS = (
     "terminal", "theme", "visual-alignment", "voice", "workflows", "hosted-first-run", "place-words",
     "memory-guidance", "hosted-settings", "backup-model", "hermes-import", "storage", "conversation-reconnect",
     "home-overview", "learning-jobs", "learning-practice", "learning-runs-in", "library-loading", "local-model-sheet",
-    "memory-import", "memory-review", "pasted-keys", "payments", "sandbox-outbox", "voice-cloud-speech",
+    "memory-import", "memory-review", "narration", "pasted-keys", "payments", "sandbox-outbox", "voice-cloud-speech",
     "evidence-safety", "copy-diagnostics",
 )
 # Apps in chat connect fake apps and run fake turns: a backend of their own, so no other spec sees them.
@@ -247,9 +255,11 @@ BROWSER_PHONE_SPECS = (
     "settings-claude-plan", "install-count", "hosted-first-run", "place-words", "memory-guidance",
     "hosted-settings", "backup-model", "hermes-import", "first-run-local", "storage", "conversation-reconnect",
     "home-overview", "learning-jobs", "learning-practice", "learning-runs-in", "pasted-keys", "copy-diagnostics",
+    "document-page",
 )
 # Performance budgets and pixel baselines (recorded on Windows): a quiet local machine only.
-BROWSER_BUDGET_SPECS = ("unified-startup", "unified-memory", "unified-performance", "polish-snapshots", "buddy-stage-budget")
+BROWSER_BUDGET_SPECS = ("unified-startup", "unified-memory", "unified-performance", "polish-snapshots", "buddy-stage-budget",
+                        "phone-graph-budget")
 
 
 # The nightly sets run long against one shared fixture backend: a test that
@@ -325,9 +335,15 @@ def smoke_shard(shard: str) -> tuple[str, ...]:
 # again and every worker waits forever (pytest-xdist 3.8).
 PARALLEL = ("-n", "auto", "--dist", "loadfile", "--max-worker-restart=0")
 
+# A test that never ends says so, with every thread's stack, instead of using up its CI job in silence
+# (tests/helpers/hung_tests.py). After ten minutes it is failed and the run goes on; where that can't be done
+# (Windows, a test that won't be interrupted) its worker is ended after fifteen, and pytest-xdist names it.
+HUNG_TESTS = ("-p", "tests.helpers.hung_tests", "-o", "hung_test_seconds=600",
+              "-o", "faulthandler_timeout=900", "-o", "faulthandler_exit_on_timeout=true")
+
 
 def _pytest(name: str, *args: str, marker: str = DETERMINISTIC, env: dict[str, str] = TEST_ENV) -> CommandSpec:
-    return _cmd(name, "uv", "run", "python", "-m", "pytest", *args, "-m", marker, "-q", env=env)
+    return _cmd(name, "uv", "run", "python", "-m", "pytest", *args, *HUNG_TESTS, "-m", marker, "-q", env=env)
 
 
 COMMANDS: dict[str, CommandSpec] = {
@@ -358,14 +374,13 @@ COMMANDS: dict[str, CommandSpec] = {
         "runtime-deps", "uv", "run", "python", "scripts/verify_runtime_dependencies.py", "all", env=TEST_ENV,
     ),
     "client-foundation": _cmd("client-foundation", "python", "scripts/run_client_checks.py", env=TEST_ENV),
-    # The PR pass: every deterministic app test once, coverage recorded but not
-    # gated. CI splits it by file with ROW_BOT_TEST_SHARD=k/N (tests/conftest.py).
-    # Each test's time is kept beside the coverage (and the slowest named in the log), so a shard creeping
-    # towards its job's limit shows which tests grew.
+    # The PR pass: every deterministic app test once. CI splits it by file with
+    # ROW_BOT_TEST_SHARD=k/N (tests/conftest.py). Coverage is the nightly's: recording it nearly doubled
+    # these tests' processor time, and nothing here read it. Each test's time is kept (and the slowest
+    # named in the log), so a shard creeping towards its job's limit shows which tests grew.
     "python": _pytest(
-        "python", *APP_LANES, *PARALLEL, "--cov=src/row_bot", "--cov-report=xml:.tmp/coverage/python.xml",
-        "--junitxml=.tmp/coverage/python-tests.xml", "--durations=25",
-        marker=f"not slow and {DETERMINISTIC}", env=COVERAGE_ENV,
+        "python", *APP_LANES, *PARALLEL, "--junitxml=.tmp/test-times/python-tests.xml", "--durations=25",
+        marker=f"not slow and {DETERMINISTIC}",
     ),
     # The nightly pass: the same lanes with the slow tests, split the same way.
     "python-full": _pytest(
@@ -502,11 +517,20 @@ def changed_files_from_git(base: str) -> list[str]:
     return changed
 
 
+# Tests that read every file under some folder, so a change to any one of them can fail them: which changes, and the tests.
+WHOLE_TREE_TESTS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
+    (("tests/", "src/row_bot/"), ("tests/subsystem/installer/test_platform_marker.py",)),
+    (("src/row_bot/",), ("tests/subsystem/regression/test_backend_text_encoding.py",)),
+    ((".github/", "installer/", "scripts/"),
+     ("tests/contracts/installers", "tests/subsystem/installer/test_test_matrix_runner.py")),
+)
+
+
 def changed_test_paths(changed_files: list[str], root: Path = REPO_ROOT) -> list[str]:
     """The tests for changed files, by convention: changed test files themselves;
     for `src/row_bot/<package>/...` the `tests/<lane>/<package>` folders; for
-    `src/row_bot/<module>.py` the `test_<module>*.py` files. A local shortcut:
-    the PR lane runs everything."""
+    `src/row_bot/<module>.py` the `test_<module>*.py` files. And the quick tests
+    that read the whole tree. A local shortcut: the PR lane runs everything."""
     selected: list[str] = []
     for name in (path.replace("\\", "/") for path in changed_files):
         parts = name.split("/")
@@ -522,20 +546,36 @@ def changed_test_paths(changed_files: list[str], root: Path = REPO_ROOT) -> list
             relative = candidate.relative_to(root).as_posix()
             if candidate.exists() and relative not in selected:
                 selected.append(relative)
+    for folders, tests in WHOLE_TREE_TESTS:
+        if any(path.replace("\\", "/").startswith(folders) for path in changed_files):
+            selected.extend(test for test in tests if (root / test).exists() and test not in selected)
     return selected
 
 
 def changed_commands(changed_files: list[str]) -> list[CommandSpec]:
+    changed_files = [path.replace("\\", "/") for path in changed_files]
+    python_files = [path for path in changed_files if path.endswith(".py")]
     commands: list[CommandSpec] = []
-    if any(path.replace("\\", "/").startswith(("frontend/", "contracts/client-platform/"))
+    # The quick half of CI's quality job, first: seconds each, and each only for a change that can fail it.
+    if python_files:
+        commands.append(COMMANDS["ruff-safety"])
+    if any(path.startswith("src/") or path in {"app.py", "launcher.py"} for path in python_files):
+        commands.append(COMMANDS["ruff-deserialization"])
+    if any(path.startswith("src/row_bot/") or path == "scripts/check_client_platform_boundaries.py"
+           for path in python_files):
+        commands.append(COMMANDS["client-platform-boundaries"])
+    if any(path.startswith(("src/row_bot/api/", "contracts/client-platform/"))
+           or path == "scripts/generate_client_platform_contracts.py" for path in changed_files):
+        commands.append(COMMANDS["client-platform-contracts"])
+    if any(path.startswith(("frontend/", "contracts/client-platform/"))
            or path == "scripts/run_client_checks.py" for path in changed_files):
         commands.append(COMMANDS["client-foundation"])
-    if any(path in {"pyproject.toml", "uv.lock", "requirements.txt", "scripts/dependency_requirements.py"}
-           for path in changed_files):
-        commands.append(COMMANDS["dependency-requirements"])
-    if any(path.replace("\\", "/").startswith("services/install-count/") for path in changed_files):
+    if any(path in {"pyproject.toml", "uv.lock", "requirements.txt", "scripts/dependency_requirements.py",
+                    "scripts/export_locked_requirements.py"} for path in changed_files):
+        commands.extend(COMMANDS[name] for name in ("lock-check", "requirements-check", "dependency-requirements"))
+    if any(path.startswith("services/install-count/") for path in changed_files):
         commands.append(COMMANDS["install-count-worker"])
-    if any(path.replace("\\", "/").startswith("services/railway-relay/") for path in changed_files):
+    if any(path.startswith("services/railway-relay/") for path in changed_files):
         commands.append(COMMANDS["railway-relay-worker"])
     if paths := changed_test_paths(changed_files):
         commands.append(_pytest("changed-tests", *paths))
@@ -596,6 +636,12 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     changed_files = args.changed_file or (changed_files_from_git(args.base) if args.tier == "changed" else [])
     commands = commands_for_tier(args.tier, changed_files=changed_files)
+    if args.tier == "changed":
+        from scripts.browser_near_specs import describe, pick
+
+        # Only said: CI's "Nearby browser specs" job runs them. On stderr, beside --json-plan's output.
+        for line in describe(pick(changed_files)):
+            print(line, file=sys.stderr, flush=True)
 
     if args.json_plan:
         print(json.dumps({"tier": args.tier, "commands": [spec.as_dict() for spec in commands]}, indent=2))

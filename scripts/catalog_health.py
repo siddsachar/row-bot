@@ -107,10 +107,16 @@ def official(app, way) -> bool:
     return way in app.ways or bool(host) and directory.verified(app, ["endpoint:" + host])
 
 
+def only_listed(app, way) -> bool:
+    """Whether the directory describes a way it offers nobody, such as a vendor that accepts only the apps on its own
+    list: neither a recipe nor the way the app opens with."""
+    return way in app.ways and not way.recipe and not way.lead
+
+
 def broken_level(app, way, key: str) -> str:
     """How much it matters that this address or package stopped working: soon, when it is one people are sent to and
     the vendor's own. An address Row-Bot only recognises (``also``) leaves the way itself working."""
-    return ACT if official(app, way) and key not in way.also else CHANGE
+    return ACT if official(app, way) and key not in way.also and not only_listed(app, way) else CHANGE
 
 
 def hosted(found: Iterable[tuple]) -> dict[str, tuple]:
@@ -133,25 +139,26 @@ def packages(found: Iterable[tuple]) -> dict[str, tuple]:
 
 
 async def look_at(url: str) -> dict:
-    """How a hosted server answers someone who is not signed in, and what it publishes about signing in."""
+    """How a hosted server answers someone who is not signed in, and what it publishes about signing in: asked and
+    judged as Row-Bot's own sign-in does it, so ``stops`` says why that one could not start."""
     from mcp.client.auth import utils
     from mcp.shared.auth import OAuthMetadata, ProtectedResourceMetadata
+    from row_bot.integrations import apps as directory
     from row_bot.mcp_client import auth
-    version = "2025-11-25"
-    body = {"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
-        "protocolVersion": version, "capabilities": {}, "clientInfo": {"name": "Row-Bot", "version": "1"}}}
     auth.public_endpoint(url)
     async with httpx.AsyncClient(timeout=15, follow_redirects=False, trust_env=False, transport=auth.PublicTransport()) as client:
         # Only the status and WWW-Authenticate matter; the body, possibly an endless stream, is never read.
-        async with client.stream("POST", url, json=body, headers={
-                "MCP-Protocol-Version": version, "Accept": "application/json, text/event-stream"}) as response:
+        async with client.stream("POST", url, json=auth.INITIALIZE, headers=auth.OPENING) as response:
             seen: dict = {"status": response.status_code, "issuer": "", "cimd": False, "dcr": False, "scopes": []}
             resource = utils.extract_resource_metadata_from_www_auth(response)
             if 300 <= response.status_code < 400:
                 seen["moved_to"] = urljoin(url, response.headers.get("location", ""))[:500]
-        if seen["status"] not in {401, 403}:
+        openly = seen["status"] == 200 and directory.signs_in_at(url)
+        if seen["status"] not in {401, 403} and not openly:
             return seen
         protected = None
+        if openly:
+            resource = None
         for candidate in utils.build_protected_resource_metadata_discovery_urls(resource, url):
             if content := await auth._metadata(client, candidate):
                 try:
@@ -159,10 +166,13 @@ async def look_at(url: str) -> dict:
                     break
                 except ValueError:
                     continue
-        if protected is None or not protected.authorization_servers:
-            return seen
-        seen["issuer"], scopes = str(protected.authorization_servers[0])[:500], protected.scopes_supported or []
-        for candidate in utils.build_oauth_authorization_server_metadata_discovery_urls(seen["issuer"], url):
+        if protected is not None and not auth.names_resource(protected, url):
+            return {**seen, "stops": f"its sign-in metadata is about {code(protected.resource)}"}
+        if protected is None and seen["status"] != 401:  # Only a server that asks may sign in the older way, below.
+            return {**seen, "stops": "it publishes no sign-in metadata"} if openly else seen
+        named = str(protected.authorization_servers[0]) if protected else None
+        seen["issuer"], scopes = (named or "")[:500], (protected.scopes_supported if protected else None) or []
+        for candidate in utils.build_oauth_authorization_server_metadata_discovery_urls(named, url):
             if content := await auth._metadata(client, candidate):
                 try:
                     metadata = OAuthMetadata.model_validate_json(content)
@@ -171,6 +181,8 @@ async def look_at(url: str) -> dict:
                 seen.update(issuer=str(metadata.issuer)[:500], cimd=metadata.client_id_metadata_document_supported is True,
                             dcr=bool(metadata.registration_endpoint), metadata=True)
                 scopes = scopes or metadata.scopes_supported or []
+                if not utils.issuers_match(str(metadata.issuer), named or auth.origin(url)):
+                    seen["stops"] = f"its sign-in service calls itself {code(metadata.issuer)}, not {code(named or auth.origin(url))}"
                 break
         seen["scopes"] = sorted({str(scope)[:200] for scope in scopes})[:500]
         return seen
@@ -181,7 +193,7 @@ def doubtful(seen: Mapping) -> bool:
     A server that refuses strangers says the same twice, so it isn't asked again."""
     if missed(seen):
         return seen.get("status") != 403
-    return seen["status"] in {404, 405, 410} or seen["status"] == 401 and not seen.get("metadata")
+    return seen["status"] in {404, 405, 410} or bool(seen.get("stops")) or seen["status"] == 401 and not seen.get("metadata")
 
 
 async def look_at_all(urls: Iterable[str], look: Callable[[str], Awaitable[dict]] = look_at,
@@ -240,8 +252,19 @@ def repository_of(package: Mapping) -> str:
 # ---- Comparing -------------------------------------------------------------------------------------------------
 
 
+def cannot_start(url: str, app, way, seen: Mapping) -> str:
+    """Why Row-Bot's own sign-in can't start at a way that signs in, or "". What the person would meet: a Connect
+    that ends in an error, so it is told every week until the directory or Row-Bot changes, whatever was accepted."""
+    if way.auth != "oauth" or seen["status"] not in {200, 401} or only_listed(app, way):
+        return ""
+    if seen["status"] == 200 and way not in app.ways:  # See ``apps.signs_in_at``.
+        return "it answers without asking for one, and the directory has no reviewed way that signs in at this address"
+    return seen.get("stops", "") or ("" if seen["issuer"] else "it publishes no sign-in metadata")
+
+
 def compare_way(url: str, app, way, seen: Mapping, before: Mapping | None) -> list[Finding]:
     """One hosted address against its reviewed way, then against the last accepted run."""
+    from row_bot.integrations import apps as directory
     at, broken = f"{code(url)} ", broken_level(app, way, url)
     link = app.docs_url
 
@@ -261,19 +284,23 @@ def compare_way(url: str, app, way, seen: Mapping, before: Mapping | None) -> li
     if status in {404, 405, 410}:
         return [say(broken, f"answered {status}: the address has moved or closed"
                     + (" (Row-Bot only recognises it; the app connects at another)" if url in way.also else ""))]
-    needs = way.auth in {"oauth", "api_key"}
     settled = before if before and "error" not in before else {}  # Accepted once, so not told again every week.
     if status == 401 and way.auth == "none":
         found.append(say(CHANGE, "now asks for a sign-in; the directory says it needs none"))
-    elif needs and status not in {400, 401, 403} and settled.get("status") != status:
-        found.append(say(LOOK, f"answered {status} without a sign-in"))
-    if way.auth == "oauth" and status in {401, 403}:
-        if not seen["issuer"]:
-            if settled.get("issuer"):
-                found.append(say(CHANGE, "publishes no sign-in metadata any more"))
-            elif settled.get("status") not in {401, 403}:
-                found.append(say(CHANGE, "publishes no sign-in metadata"))
-        elif not seen.get("metadata"):
+    elif way.auth == "api_key" and status not in {400, 401, 403} and settled.get("status") != status:
+        found.append(say(LOOK, f"answered {status} without a key"))
+    if status == 200 and way.auth == "oauth" and url in way.also:  # Nobody is offered a Connect here, so none can fail.
+        return found if settled.get("status") == status else [*found, say(
+            LOOK, "answered 200 without a sign-in (Row-Bot only recognises it; the app connects at another)")]
+    stops = cannot_start(url, app, way, seen)
+    if directory.cannot_sign_in(url):  # Settled: Row-Bot offers no sign-in there. News only when it could.
+        if not stops and seen.get("metadata"):
+            found.append(say(LOOK, "could be signed in to now; Row-Bot still says it can't (apps.cannot_sign_in)"))
+        return found
+    if stops:
+        return [*found, say(broken, f"can't be signed in to with Row-Bot: {stops}")]
+    if way.auth == "oauth" and status in {200, 401, 403}:
+        if not seen.get("metadata"):
             found.append(say(UNREAD, "has a sign-in server whose metadata could not be read"))
         else:
             if way.client == "cimd" and not seen["cimd"]:
@@ -321,6 +348,20 @@ def compare_package(ref: str, app, way, seen: Mapping, before: Mapping | None, r
     return found
 
 
+def names_already(known: Iterable, install: Mapping) -> bool:
+    """Whether the directory already has what a record connects to: this exact address or this package, under another
+    name. For an app without reviewed ways, which only names hosts, its host."""
+    from row_bot.integrations import apps as directory
+    url = str(install.get("url") or "").rstrip("/")
+    refs = set(directory.recipe_refs(dict(install)))
+    for app in known:
+        if url and any(url == address.rstrip("/") for way in app.ways for address in way.addresses()):
+            return True
+        if refs & ({way.package for way in app.ways} if app.ways else set(app.refs)):
+            return True
+    return False
+
+
 def compare_registry(apps_by_id: Mapping[str, object], entries: Iterable, deleted: Iterable[str]) -> list[Finding]:
     """Registry changes that touch a known app: ended records, and vendor servers the directory doesn't know."""
     from row_bot.integrations import apps as directory
@@ -333,6 +374,8 @@ def compare_registry(apps_by_id: Mapping[str, object], entries: Iterable, delete
         if app is not None:
             if status and status != "active":
                 found.append(Finding(CHANGE, app.name, f"Registry record {code(name)} is {code(status, 40)}", link))
+            continue
+        if names_already(apps_by_id.values(), entry.install or {}):
             continue
         vendor = next((known for known in apps_by_id.values() if directory.verified(known, refs)), None)
         if vendor is not None and status == "active":
@@ -421,7 +464,7 @@ def next_baseline(before: Mapping, seen: Mapping, watermark: str, misses: Mappin
 
 def baseline_problem(value: object) -> str:
     """What is wrong with a baseline's shape, or "". A patch made from what strangers publish is checked by this."""
-    texts = {"issuer", "moved_to", "version", "deprecated", "repository"}
+    texts = {"issuer", "moved_to", "stops", "version", "deprecated", "repository"}
     if not isinstance(value, dict) or set(value) != {"schema_version", "registry_watermark", "ways", "packages", "unchecked"}:
         return "it does not have a baseline's fields"
     if value["schema_version"] != SCHEMA or not re.fullmatch(r"(\d{4}-\d\d-\d\dT[\d:.]{8,24}Z)?", str(value["registry_watermark"])):
@@ -564,11 +607,14 @@ def main(argv: list[str] | None = None) -> int:
     committed = BASELINE.read_text(encoding="utf-8") if BASELINE.exists() else None
     today = datetime.now(timezone.utc).date()
     findings, baseline, misses, counts, enough = run(token, read_misses(args.misses) if args.misses else {}, today)
+    problem = baseline_problem(baseline)  # A patch that no later run could read is never offered.
+    if problem:
+        findings.append(Finding(ACT, "This check", f"wrote a record that can't be accepted: {problem}"))
     args.output.mkdir(parents=True, exist_ok=True)
     text = report(findings, day=today, counts=counts, new_baseline=committed is None)
     files = {"report.md": text, "findings.json": json.dumps([asdict(f) for f in findings], indent=2) + "\n"}
     old = json.loads(committed) if committed else {}
-    if enough and (any(f.level not in {UNREAD, BY_HAND} for f in findings) or any(old.get(key) != baseline[key] for key in ("ways", "packages"))):
+    if enough and not problem and (any(f.level not in {UNREAD, BY_HAND} for f in findings) or any(old.get(key) != baseline[key] for key in ("ways", "packages"))):
         files["catalog-drift.patch"] = patch(committed, written(baseline))  # Not for the Registry's clock alone.
     for name, value in files.items():
         (args.output / name).write_text(value, encoding="utf-8", newline="\n")

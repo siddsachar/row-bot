@@ -643,6 +643,99 @@ it('shows what a server wrote when it failed to start (F22)', async () => {
   expect(await screen.findByText('Could not reach the database')).toBeVisible();
 });
 
+it('follows an app that is still connecting in the list, through a read that fails', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const notion = (fields: Partial<IntegrationEntry>) =>
+    page([
+      entry({
+        id: 'mcp:notion',
+        installed: true,
+        lifecycle: 'installed',
+        ...fields,
+      }),
+    ]);
+  const settled = notion({
+    readiness: 'ready',
+    next_action: { kind: 'try', label: 'Try it' },
+  });
+  let reads = 0;
+  show('/settings/apps', {
+    integrationItems: vi.fn(async ({ scope }: { scope: string }) => {
+      if (scope !== 'installed') return page([]);
+      reads += 1;
+      if (reads === 2) throw new Error('offline');
+      return reads > 2
+        ? settled
+        : notion({
+            readiness: 'working',
+            blockers: [
+              {
+                code: 'connecting',
+                severity: 'blocking',
+                message: 'Row-Bot is connecting to it.',
+                subject: '',
+              },
+            ],
+            next_action: { kind: 'none', label: '' },
+          });
+    }),
+  });
+  const yours = await screen.findByRole('region', { name: 'Your apps' });
+  expect(await within(yours).findByText('Connecting…')).toBeVisible();
+  expect(within(yours).queryByText(/Continue setup|Finish setup/)).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
+  expect(within(yours).getByText('Connecting…')).toBeVisible();
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
+  expect(await within(yours).findByText('Ready')).toBeVisible();
+  vi.useRealTimers();
+});
+
+it('names the app that is still being set up, and goes to it', async () => {
+  const failed = plan({
+    plan_id: 'b1b1b1b1-0000-4000-8000-000000000011',
+    state: 'failed',
+    current_step: 'test',
+    message:
+      'Linear is still being set up or signed in to. Finish or stop that, then try again.',
+    blocked_by: { item_id: 'mcp:linear', name: 'Linear' },
+    steps: [step('consent', 'done'), step('test', 'failed')],
+  });
+  show('/settings/apps/item?id=mcp%3Acurated%3Anotion', {
+    integrationDetail: vi.fn(async () => detail({ plan: failed })),
+    reviewInstallPlan: vi.fn(async () => failed),
+  });
+  expect(
+    await screen.findByRole('link', { name: 'Go to Linear' }),
+  ).toHaveAttribute('href', expect.stringContaining('mcp%3Alinear'));
+});
+
+it('counts no actions for an app Row-Bot has not looked at yet', async () => {
+  show('/settings/apps/item?id=mcp%3Aabc', {
+    integrationDetail: vi.fn(async () =>
+      detail({
+        entry: entry({
+          id: 'mcp:abc',
+          installed: true,
+          lifecycle: 'installed',
+          readiness: 'needs_sign_in',
+          next_action: { kind: 'sign_in', label: 'Sign in' },
+        }),
+        plan: null,
+        about: {
+          ...detail().about,
+          access: { preset: 'ask', tools: [], tools_digest: '', note: '' },
+        },
+      }),
+    ),
+  });
+  expect(
+    await screen.findByText(
+      'What it can do shows here once Row-Bot has connected to it.',
+    ),
+  ).toBeVisible();
+  expect(screen.queryByText(/0 of 0/)).toBeNull();
+});
+
 it('says a failure once, and Close after it was added shows what was added, not Add again (R4)', async () => {
   const said =
     "Couldn't turn on Notion: it didn't start. Try again; if it happens again, Row-Bot's log has the details.";
@@ -851,7 +944,7 @@ it('connects after one consent, follows the plan, and shows the access chosen th
   // Asked once, in the consent: the sheet shows the tools and that choice, with single tools to adjust.
   expect(within(sheet).queryByRole('radio')).toBeNull();
   expect(
-    within(sheet).getByText(/asks you before every change, as you chose/),
+    within(sheet).getByText(/changes need approval, as you chose/),
   ).toBeVisible();
   fireEvent.click(within(sheet).getByText('Customise'));
   const locked = within(sheet).getByRole('combobox', {
@@ -881,6 +974,368 @@ it('connects after one consent, follows the plan, and shows the access chosen th
     ),
   );
 });
+
+it.each([
+  [
+    false,
+    { preset: 'read_only' },
+    'Look things upSee your voices. It can’t make speech or change your flows.',
+    'Look things up and make changesMake speech and change your flows.',
+  ],
+  [
+    true,
+    { preset: 'read_only', spends: ['speech'] },
+    'Make thingsMake speech and see your voices. It can’t change your flows.',
+    'Make things and change your accountAlso change your flows.',
+  ],
+])(
+  'opens with what does its job allowed (makes: %s) and nothing that changes the account, and says what each choice does',
+  async (makes, sent, first, second) => {
+    const reviewed = plan();
+    const controller = {
+      integrationDetail: vi.fn(async () => detail()),
+      reviewInstallPlan: vi.fn(async () => ({
+        ...reviewed,
+        consent: {
+          ...reviewed.consent,
+          makes,
+          permissions: [
+            {
+              name: 'flows',
+              label: 'Change your flows',
+              kind: 'changes' as const,
+            },
+            {
+              name: 'voices',
+              label: 'See your voices',
+              kind: 'reads' as const,
+            },
+            { name: 'speech', label: 'Make speech', kind: 'spends' as const },
+          ],
+        },
+      })),
+      startInstallPlan: vi.fn(async () => plan({ state: 'running' })),
+      installPlan: vi.fn(async () => plan({ state: 'running' })),
+    };
+    show('/settings/apps/item?id=mcp%3Acurated%3Anotion', controller);
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
+    const consent = await screen.findByRole('dialog', {
+      name: 'Connect Notion',
+    });
+    const [look, make] = within(consent).getAllByRole('radio');
+    expect(look.closest('label')).toHaveTextContent(first);
+    expect(make.closest('label')).toHaveTextContent(
+      `${second} Changes need approval. Using your Notion credits asks the first time in each chat.`,
+    );
+    expect(look).toBeChecked();
+    fireEvent.click(within(consent).getByRole('button', { name: 'Connect' }));
+    await waitFor(() =>
+      expect(controller.startInstallPlan).toHaveBeenCalledWith(
+        expect.objectContaining(sent),
+      ),
+    );
+    const [started] = controller.startInstallPlan.mock.calls[0] as unknown as [
+      { spends?: string[] },
+    ];
+    expect(started.spends).toEqual('spends' in sent ? sent.spends : undefined);
+  },
+);
+
+it('never says an app can’t do what the only permission it has covers', async () => {
+  const reviewed = plan();
+  const controller = {
+    integrationDetail: vi.fn(async () => detail()),
+    reviewInstallPlan: vi.fn(async () => ({
+      ...reviewed,
+      consent: {
+        ...reviewed.consent,
+        permissions: [
+          {
+            name: 'mcp',
+            label: 'Use Notion tools as you',
+            kind: 'changes' as const,
+          },
+          // Staying signed in lets an app read nothing (Salesforce).
+          {
+            name: 'refresh_token',
+            label: 'Stay signed in',
+            kind: 'account' as const,
+          },
+        ],
+      },
+    })),
+  };
+  show('/settings/apps/item?id=mcp%3Acurated%3Anotion', controller);
+  fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
+  const consent = await screen.findByRole('dialog', { name: 'Connect Notion' });
+  const [look, make] = within(consent).getAllByRole('radio');
+  expect(look.closest('label')).toHaveTextContent(
+    'Look things upReads and searches. Notion’s sign-in can’t be for reading only, so Row-Bot keeps changes off.',
+  );
+  // Whichever they choose, that permission is what Row-Bot asks for, and it stays named as one that makes changes.
+  for (const choice of [look, make]) {
+    fireEvent.click(choice);
+    expect(
+      within(consent).getByText('Use Notion tools as you').closest('li'),
+    ).toHaveTextContent('Makes changes');
+    expect(within(consent).getByText('Stay signed in')).toBeInTheDocument();
+  }
+});
+
+it('asks to stay signed in while looking things up, without calling that reading', async () => {
+  const reviewed = plan();
+  const permission = (
+    name: string,
+    kind: 'reads' | 'changes' | 'spends' | 'account',
+  ) => ({ name, label: name, kind });
+  const controller = {
+    integrationDetail: vi.fn(async () => detail()),
+    reviewInstallPlan: vi.fn(async () => ({
+      ...reviewed,
+      consent: {
+        ...reviewed.consent,
+        permissions: [
+          permission('Stay signed in', 'account'),
+          permission('Read pages', 'reads'),
+          permission('Edit pages', 'changes'),
+        ],
+      },
+    })),
+  };
+  show('/settings/apps/item?id=mcp%3Acurated%3Anotion', controller);
+  fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
+  const consent = await screen.findByRole('dialog', { name: 'Connect Notion' });
+  const [look] = within(consent).getAllByRole('radio');
+  fireEvent.click(look);
+  expect(look.closest('label')).toHaveTextContent(
+    'Look things upRead pages. It can’t edit pages.',
+  );
+  const asked = within(consent)
+    .getAllByRole('listitem', { hidden: true })
+    .map((item) => item.textContent);
+  expect(asked).toContain('Stay signed in');
+  expect(asked).toContain('Read pages');
+  expect(asked).not.toContain('Edit pagesMakes changes');
+});
+
+it.each([
+  ['off', 'Read access only.'],
+  ['ask', 'Read access and your credits only.'],
+] as const)(
+  'says what the sign-in covers when a use of credits is %s',
+  async (state, said) => {
+    const value = detail();
+    const [reads, speaks] = access.tools;
+    show('/settings/apps/item?id=mcp%3Anotes', {
+      integrationDetail: vi.fn(async () => ({
+        ...value,
+        entry: entry({ installed: true, lifecycle: 'installed' }),
+        about: {
+          ...value.about,
+          signed_in: true,
+          access: {
+            ...access,
+            limited: true,
+            tools: [reads, { ...speaks, effect: 'spends' as const, state }],
+          },
+        },
+      })),
+    });
+    expect(
+      await screen.findByText(`Saved in your system keychain. ${said}`),
+    ).toBeVisible();
+  },
+);
+
+it('looks things up only once every use of credits is unticked', async () => {
+  const reviewed = plan();
+  const controller = {
+    integrationDetail: vi.fn(async () => detail()),
+    reviewInstallPlan: vi.fn(async () => ({
+      ...reviewed,
+      consent: {
+        ...reviewed.consent,
+        makes: true,
+        permissions: [
+          { name: 'voices', label: 'See your voices', kind: 'reads' as const },
+          { name: 'speech', label: 'Make speech', kind: 'spends' as const },
+        ],
+      },
+    })),
+  };
+  show('/settings/apps/item?id=mcp%3Acurated%3Anotion', controller);
+  fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
+  const consent = await screen.findByRole('dialog', { name: 'Connect Notion' });
+  const speech = within(consent).getByRole('checkbox', { name: 'Make speech' });
+  expect(speech).toBeChecked();
+  fireEvent.click(speech);
+  expect(
+    within(consent).getByRole('radio', { name: /^Look things up/ }),
+  ).toBeChecked();
+});
+
+it.each([
+  [
+    { reads_only: false, spends: [] },
+    /^Look things up and make changes/,
+    false,
+  ],
+  [{ reads_only: true, spends: ['speech'] }, /^Look things up/, true],
+])(
+  'starts signing in again from what was chosen before: %o',
+  async (signed_before, chosen, speech) => {
+    const reviewed = plan({ intent: 'fix' });
+    const controller = {
+      integrationDetail: vi.fn(async () => detail()),
+      reviewInstallPlan: vi.fn(async () => ({
+        ...reviewed,
+        consent: {
+          ...reviewed.consent,
+          signed_before,
+          permissions: [
+            {
+              name: 'voices',
+              label: 'See your voices',
+              kind: 'reads' as const,
+            },
+            { name: 'speech', label: 'Make speech', kind: 'spends' as const },
+            { name: 'video', label: 'Make videos', kind: 'spends' as const },
+          ],
+        },
+      })),
+      startInstallPlan: vi.fn(async () => plan({ state: 'running' })),
+      installPlan: vi.fn(async () => plan({ state: 'running' })),
+    };
+    show('/settings/apps/item?id=mcp%3Acurated%3Anotion', controller);
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
+    const consent = await screen.findByRole('dialog');
+    expect(
+      within(consent)
+        .getAllByRole('radio', { name: chosen })
+        .some((radio) => (radio as HTMLInputElement).checked),
+    ).toBe(true);
+    if (speech) {
+      expect(
+        within(consent).getByRole('checkbox', { name: 'Make speech' }),
+      ).toBeChecked();
+      expect(
+        within(consent).getByRole('checkbox', { name: 'Make videos' }),
+      ).not.toBeChecked();
+    }
+    fireEvent.click(
+      within(consent).getAllByRole('button').at(-1) as HTMLElement,
+    );
+    await waitFor(() => expect(controller.startInstallPlan).toHaveBeenCalled());
+    const [sent] = controller.startInstallPlan.mock.calls[0] as unknown as [
+      object,
+    ];
+    expect(sent).toMatchObject(
+      signed_before.reads_only
+        ? { preset: 'read_only', spends: ['speech'] }
+        : { preset: 'ask' },
+    );
+  },
+);
+
+it('says what a sign-in asks for, and leaves out what uses credits unless it is ticked', async () => {
+  const reviewed = plan();
+  const controller = {
+    integrationDetail: vi.fn(async () => detail()),
+    reviewInstallPlan: vi.fn(async () => ({
+      ...reviewed,
+      consent: {
+        ...reviewed.consent,
+        permissions: [
+          { name: 'voices', label: 'See your voices', kind: 'reads' as const },
+          {
+            name: 'agents',
+            label: 'Change your agents',
+            kind: 'changes' as const,
+          },
+          { name: 'speech', label: 'Make speech', kind: 'spends' as const },
+        ],
+      },
+    })),
+    startInstallPlan: vi.fn(async () => plan({ state: 'running' })),
+    installPlan: vi.fn(async () => plan({ state: 'running' })),
+  };
+  show('/settings/apps/item?id=mcp%3Acurated%3Anotion', controller);
+  fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
+  const consent = await screen.findByRole('dialog', { name: 'Connect Notion' });
+  fireEvent.click(within(consent).getByText('What Row-Bot asks Notion for'));
+  const asked = () =>
+    within(consent)
+      .getAllByRole('listitem')
+      .map((item) => item.textContent)
+      .filter((text) => /voices|agents|speech/.test(text ?? ''));
+  expect(asked()).toEqual(['See your voices']);
+  const speech = within(consent).getByRole('checkbox', { name: 'Make speech' });
+  expect(speech).not.toBeChecked();
+  expect(
+    within(consent).queryByText(/first time it uses your credits/),
+  ).toBeNull();
+  fireEvent.click(speech);
+  expect(asked()).toEqual(['See your voices', 'Make speechUses your credits']);
+  expect(
+    within(consent).getByText(/first time it uses your credits/),
+  ).toBeVisible();
+  fireEvent.click(within(consent).getByRole('button', { name: 'Connect' }));
+  await waitFor(() =>
+    expect(controller.startInstallPlan).toHaveBeenCalledWith(
+      expect.objectContaining({ preset: 'read_only', spends: ['speech'] }),
+    ),
+  );
+});
+
+it.each([true, false])(
+  'carrying on after the sign-in shows what was allowed, with nothing left to tick (limited: %s)',
+  async (limited) => {
+    const reviewed = plan({
+      intent: 'fix',
+      steps: [
+        step('consent', 'pending'),
+        step('sign_in', 'done'),
+        step('access', 'pending'),
+        step('enable', 'pending'),
+      ],
+    });
+    const controller = {
+      integrationDetail: vi.fn(async () => detail()),
+      reviewInstallPlan: vi.fn(async () => ({
+        ...reviewed,
+        consent: {
+          ...reviewed.consent,
+          signed_in: {
+            allowed: [{ name: 'voices', label: 'See your voices' }],
+            limited,
+          },
+        },
+      })),
+      startInstallPlan: vi.fn(async () => plan({ state: 'running' })),
+      installPlan: vi.fn(async () => plan({ state: 'running' })),
+    };
+    show('/settings/apps/item?id=mcp%3Acurated%3Anotion', controller);
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
+    const sheet = await screen.findByRole('dialog');
+    expect(sheet).toHaveTextContent('You’re signed in already.');
+    expect(within(sheet).queryAllByRole('checkbox')).toEqual([]);
+    expect(within(sheet).queryAllByRole('radio')).toEqual([]);
+    fireEvent.click(within(sheet).getByText('Allowed when you signed in'));
+    expect(within(sheet).getByText('See your voices')).toBeVisible();
+    // Only a sign-in that allows changes leaves something to choose next.
+    const later = /its Access can allow more later/;
+    const next = /Next, you choose what it can do/;
+    expect(within(sheet).queryAllByText(later)).toHaveLength(limited ? 1 : 0);
+    expect(within(sheet).queryAllByText(next)).toHaveLength(limited ? 0 : 1);
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Connect' }));
+    await waitFor(() => expect(controller.startInstallPlan).toHaveBeenCalled());
+    const [sent] = controller.startInstallPlan.mock.calls[0] as unknown as [
+      object,
+    ];
+    expect(sent).not.toHaveProperty('preset');
+    expect(sent).not.toHaveProperty('spends');
+  },
+);
 
 it('carries on by itself when what a step started has finished, once a step, never spinning beside Continue (G25)', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -963,6 +1418,33 @@ it('shows the recovery banner for an unfinished change, and Retry continues the 
     ),
   );
 });
+
+it.each([
+  [['Node.js', 'an npm package'], 'Downloads Node.js and an npm package.'],
+  [
+    ['a Python package, and Python 3.12 the first time (about 25 MB)'],
+    'Downloads a Python package, and Python 3.12 the first time (about 25 MB).',
+  ],
+])(
+  'says what setting up downloads as one sentence',
+  async (downloads, said) => {
+    show('/settings/apps/item?id=mcp%3Acurated%3Aredis-mcp', {
+      integrationDetail: vi.fn(async () => detail()),
+      reviewInstallPlan: vi.fn(async () =>
+        plan({
+          consent: {
+            ...plan({}).consent,
+            destinations: [],
+            runs_locally: true,
+            downloads,
+          },
+        }),
+      ),
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
+    expect(await screen.findByText(said)).toBeVisible();
+  },
+);
 
 it('removes only with a danger confirmation, and cleanup is part of what is agreed', async () => {
   const installed = entry({
@@ -2085,6 +2567,14 @@ it('changes settings after setup: Yes/No, a saved key never shown, and Stop besi
       choices: ['true', 'false'],
       format: 'boolean',
     }),
+    input({
+      key: 'region',
+      label: 'Where your account is',
+      name: 'region',
+      default: 'api.eu',
+      choices: ['api', 'api.eu'],
+      choice_labels: ['US / global', 'EU'],
+    }),
   ];
   const ready = entry({
     id: 'mcp:github',
@@ -2129,6 +2619,7 @@ it('changes settings after setup: Yes/No, a saved key never shown, and Stop besi
     within(section).getByText('Saved in your system keychain'),
   ).toBeVisible();
   expect(within(section).queryByText('true')).toBeNull();
+  expect(within(section).getByText('EU')).toBeVisible();
   fireEvent.click(
     within(section).getByRole('button', { name: 'Change settings' }),
   );
@@ -2148,7 +2639,7 @@ it('changes settings after setup: Yes/No, a saved key never shown, and Stop besi
     expect(controller.startInstallPlan).toHaveBeenCalledWith(
       expect.objectContaining({
         intent: 'settings',
-        inputs: { token: '', read_only: 'false' },
+        inputs: { token: '', read_only: 'false', region: 'api.eu' },
       }),
     ),
   );
@@ -2828,5 +3319,144 @@ describe('what a sign-in was allowed', () => {
     ).toBeVisible();
     fireEvent.click(screen.getByText('Not allowed'));
     expect(screen.getByText('Five')).toBeVisible();
+  });
+});
+
+it("setup says how far the check of an app's files is, and Stop ends it", async () => {
+  const said = 'Checking its files before it starts (12,000 of 18,000)';
+  const running = plan({
+    plan_id: 'b1b1b1b1-0000-4000-8000-000000000003',
+    state: 'running',
+    current_step: 'test',
+    steps: [
+      step('consent', 'done'),
+      step('test', 'running', { message: said, can_stop: true }),
+      step('access', 'pending'),
+      step('enable', 'pending'),
+    ],
+    next_action: { kind: 'none', label: '' },
+  });
+  const controller = {
+    integrationDetail: vi.fn(async () => detail({ plan: running })),
+    installPlan: vi.fn(async () => running),
+    reviewInstallPlan: vi.fn(async () => running),
+    cancelInstallPlan: vi.fn(async () => ({
+      ...running,
+      state: 'cancelled' as const,
+      message: 'Stopped. Anything already done is kept.',
+      steps: running.steps.map((item) => ({
+        ...item,
+        message: '',
+        can_stop: false,
+      })),
+    })),
+  };
+  show('/settings/apps/item?id=mcp%3Acurated%3Anotion', controller);
+  expect(await screen.findByText(said)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+  expect(
+    await screen.findByText('Stopped. Anything already done is kept.'),
+  ).toBeVisible();
+  expect(controller.cancelInstallPlan).toHaveBeenCalledWith(running.plan_id);
+  expect(screen.queryByText(said)).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+});
+
+it('a step that ends by itself in a moment offers no Stop', async () => {
+  const running = plan({
+    plan_id: 'b1b1b1b1-0000-4000-8000-000000000004',
+    state: 'running',
+    current_step: 'access',
+    steps: [step('consent', 'done'), step('access', 'running')],
+    next_action: { kind: 'none', label: '' },
+  });
+  show('/settings/apps/item?id=mcp%3Acurated%3Anotion', {
+    integrationDetail: vi.fn(async () => detail({ plan: running })),
+    installPlan: vi.fn(async () => running),
+    reviewInstallPlan: vi.fn(async () => running),
+  });
+  expect(await screen.findByText('Step access')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+});
+
+describe("an app Row-Bot is starting, whose files it's checking", () => {
+  const starting = (done: string) =>
+    entry({
+      id: 'mcp:notion',
+      installed: true,
+      lifecycle: 'installed',
+      readiness: 'working',
+      blockers: [
+        {
+          code: 'checking_files',
+          severity: 'blocking',
+          message: `Checking its files before it starts (${done} of 18,000)`,
+          subject: '',
+        },
+      ],
+      next_action: { kind: 'none', label: '' },
+    });
+  const settled = (fields: Partial<IntegrationEntry>) =>
+    detail({
+      entry: entry({
+        id: 'mcp:notion',
+        installed: true,
+        lifecycle: 'installed',
+        ...fields,
+      }),
+      plan: null,
+    });
+
+  it('shows how far it is on its page, kept up to date until it is ready', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const integrationDetail = vi
+      .fn(async () =>
+        settled({
+          readiness: 'ready',
+          next_action: { kind: 'try', label: 'Try it' },
+        }),
+      )
+      .mockResolvedValueOnce(detail({ entry: starting('4,000'), plan: null }))
+      .mockResolvedValueOnce(detail({ entry: starting('12,000'), plan: null }));
+    show('/settings/apps/item?id=mcp%3Anotion', { integrationDetail });
+    expect(await screen.findByText(/4,000 of 18,000/)).toBeVisible();
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(await screen.findByText(/12,000 of 18,000/)).toBeVisible();
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(await screen.findByRole('button', { name: 'Try it' })).toBeVisible();
+    expect(screen.queryByText(/Checking its files/)).not.toBeInTheDocument();
+    const reads = integrationDetail.mock.calls.length;
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(integrationDetail.mock.calls.length).toBe(reads);
+  });
+
+  it('stops it, says so, and offers to try again', async () => {
+    const stopIntegration = vi.fn(async () =>
+      settled({
+        readiness: 'attention',
+        blockers: [
+          {
+            code: 'start_stopped',
+            severity: 'blocking',
+            message: 'You stopped it before it started.',
+            subject: '',
+          },
+        ],
+        next_action: { kind: 'fix', label: 'Try again' },
+      }),
+    );
+    show('/settings/apps/item?id=mcp%3Anotion', {
+      integrationDetail: vi.fn(async () =>
+        detail({ entry: starting('4,000'), plan: null }),
+      ),
+      stopIntegration,
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop' }));
+    expect(
+      await screen.findByText('You stopped it before it started.'),
+    ).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeVisible();
+    expect(screen.getByText('Stopped')).toBeVisible(); // Not "Needs attention".
+    expect(stopIntegration).toHaveBeenCalledWith({ item_id: 'mcp:notion' });
   });
 });

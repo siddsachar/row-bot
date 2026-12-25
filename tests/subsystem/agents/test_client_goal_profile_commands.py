@@ -210,6 +210,62 @@ def test_goal_commands_start_pause_resume_complete_and_replay_once(monkeypatch):
     assert completed["goal"]["status"] == "completed"
 
 
+def test_stop_ends_the_run_however_far_it_got_since_the_person_saw_it():
+    """Each step's goal_update moves the run on, and its Stop button was refused as out of date."""
+    first = goals.start_goal("conversation-a", "Make the tests pass")
+    stop = _goal_request("conversation-a", "clear", reason="Stopped by you.")
+    goals.update_goal_progress(goal_id=first["id"], progress="Fixed the parser")
+    review = commands.review_goal_command(stop, validate=_valid)
+    goals.update_goal_progress(goal_id=first["id"], progress="Fixed the lexer")  # Between its review and the stop.
+    command_id = str(UUID(int=1))
+
+    stopped = commands.execute_goal_command(
+        owner_id="owner", key=command_id,
+        command={"command_id": command_id, "type": "goal.control", "payload": stop},
+        validate=_valid, validate_review=lambda current: current == review or pytest.fail("review changed"))
+
+    assert stopped["status"] == "completed"
+    assert goals.get_goal(first["id"])["status"] == "cleared"
+
+    # A run started since is another one: that Stop doesn't end it.
+    second = goals.start_goal("conversation-a", "Write the docs")
+    with pytest.raises(commands.GoalProfileCommandError, match="goal_revision_conflict"):
+        commands.review_goal_command(stop, validate=_valid)
+    assert goals.get_goal(second["id"])["status"] == "active"
+
+
+def test_stop_leaves_no_run_showing_not_the_one_that_finished_before_it():
+    """The row went back to the last finished run and read "Done" right after Stop."""
+    finished = goals.start_goal("conversation-a", "Make the tests pass")
+    _execute_goal(_goal_request("conversation-a", "complete"), command_id=1)
+    stopped = goals.start_goal("conversation-a", "Write the README")
+    _execute_goal(_goal_request("conversation-a", "clear", reason="Stopped by you."), command_id=2)
+
+    page = commands.read_goals("conversation-a", validate=_valid)
+    assert page["current_goal_id"] is None
+    assert {item["id"]: item["status"] for item in page["items"]} == {
+        finished["id"]: "completed", stopped["id"]: "cleared"}
+
+    # The stopped run's last step ends after the Stop: it counts for no run.
+    goals.after_turn(thread_id="conversation-a", turn_id="turn-1", assistant_text="Half a README.")
+    assert goals.get_goal(finished["id"])["turns_used"] == 0
+
+    # The next run starts as in a chat with none.
+    third = _execute_goal(_goal_request("conversation-a", "start"), command_id=3)
+    page = commands.read_goals("conversation-a", validate=_valid)
+    assert page["current_goal_id"] == third["goal"]["id"]
+
+
+def test_a_run_started_after_the_clock_went_back_is_the_one_that_shows(monkeypatch):
+    goals.start_goal("conversation-a", "Make the tests pass")
+    _execute_goal(_goal_request("conversation-a", "complete"), command_id=1)
+    monkeypatch.setattr(goals, "_now", lambda: "2020-01-01T01:10:00")
+    going = goals.start_goal("conversation-a", "Write the README")
+
+    page = commands.read_goals("conversation-a", validate=_valid)
+    assert page["current_goal_id"] == going["id"]
+
+
 def test_a_goal_reports_when_it_started_and_no_turn_or_time_limit():
     summary = _execute_goal(_goal_request("conversation-a", "start"))["goal"]
     assert (summary["turns_used"], summary["tokens_used"]) == (0, 0)

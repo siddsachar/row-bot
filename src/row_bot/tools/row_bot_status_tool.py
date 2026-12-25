@@ -286,17 +286,23 @@ def _query_memory() -> str:
         from row_bot.knowledge_graph import count_entities, count_relations
         entities = count_entities()
         relations = count_relations()
-        lines = ["**Knowledge Graph**", f"- Entities: {entities}", f"- Relations: {relations}"]
+        from row_bot.memory_switch import memory_on
+
+        lines = ["**Knowledge Graph**",
+                 "- Memory: " + ("on" if memory_on() else "off: nothing is recalled or saved; saved memories are kept")
+                 + " (Settings › Memory & documents; when the person asks: row_bot_update_setting 'tool_toggle' with "
+                   "'memory:on' or 'memory:off')",
+                 f"- Entities: {entities}", f"- Relations: {relations}"]
         try:
             from row_bot import wiki_vault
 
             vault = wiki_vault.get_vault_stats()
             if vault.get("enabled"):
-                # Rebuilt from Settings › Knowledge (D7: the agent has no rebuild tool).
+                # Rebuilt from Settings › Memory & documents (D7: the agent has no rebuild tool).
                 lines.append(f"- Wiki vault: {vault['articles']} articles, {vault['conversations']} exported "
-                             f"conversations, at {vault['vault_path']} (rebuilt from Settings › Knowledge)")
+                             f"conversations, at {vault['vault_path']} (rebuilt from Settings › Memory & documents)")
             else:
-                lines.append("- Wiki vault: off (Settings › Knowledge)")
+                lines.append("- Wiki vault: off (Settings › Memory & documents)")
         except Exception:
             pass
         try:

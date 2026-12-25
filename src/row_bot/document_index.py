@@ -11,9 +11,8 @@ import os
 import pathlib
 import pickletools
 import re
-import shutil
 import threading
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -380,7 +379,7 @@ def _safe_remove_tree(path: pathlib.Path, owner: pathlib.Path) -> None:
     if resolved == resolved_owner or resolved_owner not in resolved.parents:
         raise ValueError(f"Refusing cleanup outside {resolved_owner}")
     if resolved.exists():
-        shutil.rmtree(resolved)
+        file_replace.remove_tree(resolved)
 
 
 def _segment_parts(
@@ -538,6 +537,93 @@ def publish_document(
         )
 
 
+def published_chunks(entry: dict[str, Any], *, index_root: pathlib.Path) -> Iterator[Document]:
+    """A published document's chunks in order, to index it again when no copy of its file is left.
+
+    Raises unless its manifest says it is complete and every segment it counts is there and whole.
+    """
+    directory = _document_directory(index_root, entry)
+    manifest = _read_json(directory / "manifest.json", None)
+    segments = manifest.get("segments") if isinstance(manifest, dict) else None
+    if (not isinstance(segments, list) or not segments or any(not isinstance(item, dict) for item in segments)
+            or manifest.get("complete") is not True or manifest.get("document_id") != entry.get("document_id")
+            or manifest.get("segment_count") != len(segments)
+            or any(type(item.get("chunk_count")) is not int for item in segments)
+            or manifest.get("chunk_count") != sum(item["chunk_count"] for item in segments)):
+        raise ValueError("The document's published index is incomplete")
+    for item in segments:
+        name = str(item.get("name") or "")
+        if not name or name in {".", ".."} or any(character in name for character in '/\\:'):
+            raise ValueError("Invalid document segment name")
+        yield from _load_safe_segment(directory / name, expected_count=item["chunk_count"]).chunks
+
+
+def legacy_chunks(names: Collection[str], *, legacy_root: pathlib.Path) -> dict[str, list[Document]]:
+    """The chunks the index from before 4.6.0 has of each document in *names*, in order.
+
+    Those versions saved all of a document's chunks in one write and only then listed its name, and removed them
+    together, so a listed name that has any chunks here has all of them.
+    """
+    found: dict[str, list[Document]] = {}
+    for chunk in _load_safe_segment(legacy_root).chunks:
+        source = (chunk.metadata or {}).get("source")
+        if type(source) is str and source in names:
+            found.setdefault(source, []).append(chunk)
+    return found
+
+
+def replace_corpus(
+    built_root: pathlib.Path,
+    *,
+    index_root: pathlib.Path,
+    backup_root: pathlib.Path,
+    keep: Collection[str] = (),
+    required: Collection[str] = (),
+    refused: Callable[[list[str]], Exception] = lambda ids: ValueError("Documents would leave search"),
+) -> int:
+    """Publish a complete corpus built aside, with one manifest commit; how many documents it has.
+
+    The new generations move in beside the published ones first, which nothing reads until the manifest names them:
+    an interruption before the commit leaves the old corpus in use, and one after it the new. Published documents
+    in *keep* that the new corpus lacks stay. One in *required* that would be in neither stops this with *refused*.
+    The replaced generations go to *backup_root* with their manifest.
+    """
+    with _manifest_lock:
+        initialize_index(index_root)
+        old = [entry for entry in read_corpus_manifest(index_root)["documents"] if isinstance(entry, dict)]
+        new = read_corpus_manifest(built_root)["documents"]
+        built = {str(entry["document_id"]) for entry in new}
+        kept = [entry for entry in old
+                if str(entry.get("document_id")) in keep and str(entry.get("document_id")) not in built]
+        have = built | {str(entry["document_id"]) for entry in kept}
+        if lost := [item for item in required if item not in have]:
+            raise refused(lost)
+        moved: list[pathlib.Path] = []
+        try:
+            for entry in new:
+                destination = _document_directory(index_root, entry)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                file_replace.replace(_document_directory(built_root, entry), destination)
+                moved.append(destination)
+            entries = sorted([*kept, *new], key=lambda item: (str(item.get("created_at", "")), str(item["document_id"])))
+            _atomic_write_json(backup_root / CORPUS_MANIFEST_NAME, {"version": MANIFEST_VERSION, "documents": old})
+            _atomic_write_json(index_root / CORPUS_MANIFEST_NAME, {"version": MANIFEST_VERSION, "documents": entries})
+        except Exception:
+            for path in moved:
+                with contextlib.suppress(OSError, ValueError):
+                    _safe_remove_tree(path, index_root / DOCUMENTS_DIR_NAME)
+            raise
+        for entry in old:
+            if entry in kept or entry.get("generation") is None:
+                continue
+            with contextlib.suppress(OSError, ValueError):  # Still open for a search: it stays, and nothing names it.
+                source, destination = _document_directory(index_root, entry), _document_directory(backup_root, entry)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                file_replace.rename(source, destination)
+                source.parent.rmdir()
+        return len(entries)
+
+
 def _embedding_matches(stored: Any, active: dict[str, Any]) -> bool:
     if not isinstance(stored, dict):
         return False
@@ -632,7 +718,7 @@ class DocumentVectorStoreFacade:
         """The nearest chunks. Raises why when the search model fails, or when no saved document could be searched:
         an empty answer always means that a search found nothing.
 
-        *document_ids* limits the search to those documents (a project's, 5.6 P4): the old single index, which
+        *document_ids* limits the search to those documents (a project's or a chat's, 5.6): the old single index, which
         doesn't know its documents' ids, is then left out."""
         from row_bot.documents import get_embedding_model_for_recall
         from row_bot.embedding_providers import LocalEmbeddingUnavailable, SearchModelError, query_failure
@@ -646,9 +732,9 @@ class DocumentVectorStoreFacade:
                 visible_entries.append(entry)
         legacy_searched = document_ids is None and self.legacy_root.exists()
         if document_ids is not None and not visible_entries:
-            # A project's documents with no index to read: say so; never search the others instead.
+            # Chosen documents with no index to read: say so; never search the others instead.
             raise DocumentSearchUnavailable(
-                "document_index_unreadable", "Row-Bot couldn't read the index of this project's documents.")
+                "document_index_unreadable", "Row-Bot couldn't read the index of the documents this chat searches.")
         if not visible_entries and not legacy_searched:
             # An empty library has nothing to search: no embedding model is loaded, or needed (where it isn't
             # downloaded, its error made small models call the tool again and again, L2v).
@@ -912,7 +998,7 @@ def remove_document_shard(
             retired.parent.mkdir(parents=True, exist_ok=True)
             if validate is not None:
                 validate()
-            os.rename(live, retired)
+            file_replace.rename(live, retired)
         return removed or retired.exists()
 
 

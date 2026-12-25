@@ -411,23 +411,30 @@ def _resolve(owner_id: str, item_id: str, revision: str, validate: Callable[[], 
 
 def _already_added(row: dict, installed: list[dict] | None = None) -> dict | None:
     """The connection saved from this catalog entry (any version of a Registry entry), or one that already uses the
-    same reviewed hosted way whatever listing it came from (ElevenLabs from the Registry), if there is one.
+    same reviewed hosted way whatever listing it came from (ElevenLabs from the Registry) or was added from another
+    Registry record that sets up exactly the same (one this release leaves out), if there is one.
     ``installed``: what is set up here, when the caller has already read it."""
     if row["kind"] != "mcp" or row["lifecycle"] != "available":
         return None
-    from row_bot.integrations import apps
-    way, same = apps.way_at(row["id"], row["canonical_identity"]), None
+    from row_bot.integrations import apps, index, registry_rules
+    way, same, record = apps.way_at(row["id"], row["canonical_identity"]), None, None
     source, _, entry_id = row["id"].removeprefix("mcp:").partition(":")
     name = entry_id.rpartition("@")[0] if source == "official" else ""
     for item in facts.inventory()[0] if installed is None else installed:
         if item["kind"] == "mcp" and item["lifecycle"] != "available" and item["target"] in (None, {"kind": "standalone"}):
             cfg = plans._saved(item["target"], item["owner_ref"])[1]
             saved = cfg.get("source") or {}
+            if row["app"] and (item["app"] or {}).get("id") != row["app"]["id"]:
+                continue  # Added from an app's record, perhaps, and no longer that app's.
             if saved.get("marketplace") == source and (saved.get("id") == entry_id or name and saved.get("registry_name") == name):
                 return item
             # Two recipes at one address (a token, a sign-in) stay two ways.
-            if same is None and way is not None and way.kind == "hosted" and not source == saved.get("marketplace") == "curated" and (apps.way_of(cfg) or (None, None))[1] is way:
+            if same is None and way is not None and way.kind == "hosted" and not source == saved.get("marketplace") == "curated" and (apps.way_of(cfg) or (None, None))[1] == way:
                 same = item
+            if same is None and source == saved.get("marketplace") == "official":
+                record = record or index.lookup(entry_id)
+                if record is not None and registry_rules.connected_as(cfg, record):
+                    same = item
     return same
 
 
@@ -456,7 +463,7 @@ def app_ways(app: App) -> list[dict]:
     from row_bot.mcp_client.marketplace import CURATED_STARTER_CATALOG
     sources = catalog.SOURCES
     rows = [sources["recommended"].row(e)[0] for e in CURATED_STARTER_CATALOG
-            if apps.match(["curated:" + e.id.lower(), *apps.recipe_refs(e.install)]) is app]
+            if apps.refer_to(["curated:" + e.id.lower(), *apps.recipe_refs(e.install)], app)]
     rows += [sources["official"].row(e)[0] for e in index.by_app(app.id)]
     from row_bot.integrations import builtin
     rows += builtin.app_ways(app)
@@ -464,7 +471,7 @@ def app_ways(app: App) -> list[dict]:
     try:
         from row_bot.plugins import hermes_catalog
         rows += [sources["hermes"].row(e)[0] for e in hermes_catalog.read_catalog()["entries"]
-                 if apps.match(["hermes:" + e["id"].removeprefix("hermes:"), *apps.repository_refs(e["url"])]) is app]
+                 if apps.refer_to(["hermes:" + e["id"].removeprefix("hermes:"), *apps.repository_refs(e["url"])], app)]
     except (OSError, ValueError, KeyError):
         pass
     installed = [item for item in facts.inventory()[0] if item["lifecycle"] != "available"]
@@ -567,12 +574,23 @@ def settle_item(ctx: plans.Context, *, item_id: str) -> dict:
     return read_item(owner_id=ctx.owner_id, item_id=item_id, validate=ctx.validate, context=ctx)[0]
 
 
+def stop_item(ctx: plans.Context, *, item_id: str) -> dict:
+    """Stop an app that is starting, as when Row-Bot itself opened, then read it. One already connected stays so."""
+    from row_bot.application.capability_runtime_controls import stop_start
+    ctx.validate()
+    row = facts.read(item_id, ctx.validate)
+    if row is not None and row["kind"] == "mcp":
+        stop_start(row["owner_ref"], validate=ctx.validate)
+    return read_item(owner_id=ctx.owner_id, item_id=item_id, validate=ctx.validate, context=ctx)[0]
+
+
 def start_plan(ctx: plans.Context, *, plan_id: str, item_id: str, revision: str = "", intent: str = "", digest: str,
-               preset: str = "", overrides: dict | None = None, cleanup: bool = False, background: bool = False) -> dict:
+               preset: str = "", overrides: dict | None = None, spends: list[str] | None = None, cleanup: bool = False,
+               background: bool = False) -> dict:
     ctx.validate()
     row, reference = _resolve(ctx.owner_id, item_id, revision, ctx.validate)
     return plans.start(ctx, row, reference, digest=digest, intent=intent, preset=preset, plan_id=plan_id,
-                       overrides=overrides, cleanup=cleanup, background=background)
+                       overrides=overrides, spends=spends, cleanup=cleanup, background=background)
 
 
 def existing_plan(ctx: plans.Context, plan_id: str) -> dict | None:

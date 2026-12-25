@@ -33,7 +33,9 @@ import functools
 import logging
 from typing import Any, AsyncIterator, Iterator
 
+import httpx
 import openai
+from openai import _base_client as openai_requests
 from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.outputs import ChatGenerationChunk, ChatResult
 from langchain_openai import ChatOpenAI
@@ -41,7 +43,12 @@ from pydantic import model_validator
 from typing_extensions import Self
 
 from row_bot.providers.cache_affinity import shared_prefix_cache_key
-from row_bot.providers.transports.cancellable_http import RequestStopped
+from row_bot.providers.transports.cancellable_http import (
+    BUSY_STATUSES,
+    RequestStopped,
+    cancellable_http_client,
+    stop_ends_retry_waits,
+)
 from row_bot.providers.transports.responses_reasoning import (
     ENCRYPTED_REASONING_INCLUDE,
     is_encrypted_reasoning_rejection,
@@ -55,6 +62,27 @@ OPENAI_DIRECT_SCOPE = "openai"
 class OpenAIRequestStopped(RequestStopped, openai.OpenAIError):
     """Stop ended the request. The OpenAI SDK (also behind xAI and OpenCode) passes its own errors on without
     retrying them."""
+
+
+class OpenAIUnanswered(ConnectionError, openai.OpenAIError):
+    """The provider got a picture's request and sent no answer. The SDK passes it on and doesn't ask again."""
+
+
+def _only_busy_is_tried_again(response: httpx.Response) -> None:
+    # The SDK obeys this header. Any other failure may come after the picture was made, and paid for.
+    if response.status_code not in BUSY_STATUSES:
+        response.headers["x-should-retry"] = "false"
+
+
+def openai_media_client(api_key: str, **kwargs: Any) -> openai.OpenAI:
+    """The SDK client for pictures at OpenAI or a gateway with its API. Each picture may be paid for, so it asks once;
+    only a provider too busy to begin (429, 503) is asked again, as the SDK does by itself."""
+    return openai.OpenAI(api_key=api_key, http_client=cancellable_http_client(
+        stopped=OpenAIRequestStopped, unanswered=OpenAIUnanswered, follow_redirects=True,
+        event_hooks={"response": [_only_busy_is_tried_again]}), **kwargs)
+
+
+stop_ends_retry_waits(openai_requests, stopped=OpenAIRequestStopped)
 
 
 def stateless_responses_kwargs(model_name: str) -> dict[str, Any]:

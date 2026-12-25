@@ -14,8 +14,10 @@ one chat can run a whole project.
   from the Library. On a phone, projects are chips above the chats.
 - **Instructions for every chat** - a project's instructions reach every chat in it, and new chats start with its
   model, agent, approval level and code folder. Chats already in it keep their own settings.
-- **Memory that stays with the project** - what Row-Bot learns in a project's chats is recalled there, never in
-  another project's chats. What it knows about you stays general memory, and chats outside projects recall
+- **Documents for a project** - add documents from Knowledge or upload new ones on the project's page. Its chats
+  search only those, and **Always include** sends a short one in full with every message.
+- **Memory that stays with the project** - what Row-Bot learns from a project's chats and documents is recalled
+  there, never in another project's chats. What it knows about you stays general memory, and chats outside projects recall
   everything as before. Knowledge filters memories by project, and **Move to general memory** shares one with every
   chat. To keep a chat out of memory, make it incognito, in a project or not.
 - **Run a project from one chat** - **Run from one chat** makes a coordinator chat that plans the work and starts
@@ -26,6 +28,84 @@ one chat can run a whole project.
 - **Going back to 5.5.2 keeps everything** - if Row-Bot goes back to 5.5.2, every chat, memory, document and
   workflow is still there, but 5.5.2 doesn't show projects and recalls every memory in every chat, as 5.5 always
   did. Back on 5.6, each chat is in its project again and project memories stay with their project.
+
+### Memory And Knowledge
+
+- **See what Row-Bot remembers, as it happens** - when Row-Bot saves a memory in a chat, the chat shows
+  **Remembered** with its name, **Edit** and **Undo**. A reply lists the memories it used; **Hold for review** stops
+  one being recalled until you check it.
+- **Forget what a chat taught** - a chat's **⋯** menu has **Forget what Row-Bot learned from this chat…**. It counts
+  the memories before you decide, and you can bring them back for 30 days or delete the copy sooner. Some memories
+  saved before 5.6 don't record their chat, and the review says how many. The chat itself, earlier backups and notes you
+  wrote in your wiki vault stay.
+- **Less is left of a deleted memory** - its words now go from Dream Cycle's history, the memory database, the
+  Activity log, answered approvals, reminders and Learning's lessons too, also for memories you deleted before 5.6. A
+  chat that used the memory no longer hands it to the model again, though its messages stay as they are until you
+  delete the chat. After a Forget, the words go once its 30-day Undo copy goes, or when you
+  choose **Delete the copy now**, which takes it out of your wiki vault too and says first what stays there. The log no
+  longer names memories, and the backups Row-Bot makes of your memory before a clean-up review or the first Dream
+  Cycle go after 30 days. Your own backups and the newest three copies set aside by a restore stay on purpose, and can
+  still hold it.
+- **Where a memory came from** - a memory names the chat, document or import that taught it, and the last five
+  times Row-Bot used it.
+- **A clearer Knowledge** - one header holds **Scope**, search and **+ Add**, above four views: **Memories** (graph
+  or list), **Documents**, **Review** and **Activity**. Clean-up suggestions are in Review. Activity says in plain words what
+  Dream Cycle did and what changed, with the exact record under **Details**.
+- **Knowledge on a phone** - it is a row on Home, and shows your memories as a list or a graph. A memory opens in a
+  sheet with its links, where it came from and its actions. Documents, Review, Activity and Scope work there too.
+- **One settings page for memory and documents** - Settings › Memory & documents holds what the Memory and Documents
+  pages did, and old links still work. Adding documents and seeing how your memories link are now in Knowledge.
+- **The search model is in Settings › Models** - it finds your memories and your documents, so it moved there from
+  Settings › Documents. When search isn't working, Row-Bot says the cause and links to the setting that fixes it.
+
+### Documents
+
+- **Removed documents are really gone after 30 days** - when you remove a document, Row-Bot deletes its copy of the file
+  30 days later, and the copy in your wiki vault unless you edited it. **This also covers documents you removed before
+  this update**: earlier versions kept those copies for good, and now their 30 days start when you update. A damaged
+  list of your documents that Row-Bot set aside goes the same way, and so does an earlier search index, unless it has
+  the last text of a document you didn't remove. That one stays until you delete it in Settings › Storage, and until
+  then it can also have text of documents you did remove. Rebuilding the document index brings back the documents it
+  can; once they are all back, the old index goes after 30 days too. To keep a file, copy it somewhere else within
+  those 30 days; to delete copies sooner, use Settings › Storage.
+- **Removed documents stay out of search** - with the wiki vault on, rebuilding the document index could bring back
+  documents you had removed, or keep one you removed afterwards. If you use the wiki vault and rebuilt the document
+  index before 5.6, rebuild it once more: documents you removed since then leave search.
+
+### Approvals
+
+- **Your answer decides the card** - an approval card is decided by what you answer, also when you change the chat's
+  approval level while it waits. The new level counts for what comes after, and Block lets nothing through.
+- **Downloads ask in plain words** - when Row-Bot needs to download something once, its card says what for and how big,
+  such as "To transcribe this, Row-Bot needs a one-time 486 MB speech download.", with **Download** and **Not now**.
+  Where it comes from and its licence are still on the card. Cards in chat apps keep Approve and Deny.
+
+### Chats, Tools And Answers
+
+- **Row-Bot links to your other chats** - ask it to find a chat, and its answer has a link that opens it, under the
+  chat's current name. In chat apps, emails and exports, the name stands there instead.
+
+### Apps
+
+- **Old app sign-ins leave your keychain** - signing in to an app again replaces its earlier sign-in. The earlier one
+  could stay in your system keychain if Row-Bot closed at that moment. Row-Bot now deletes it the next time it starts,
+  and **Remove…** with **Also delete saved keys and data** deletes every earlier sign-in and key of that app. A
+  sign-in still in use, or one you chose to keep, stays.
+
+### On Your Phone
+
+- **A message from Home always starts its own chat** - over a slow connection, a message sent from Home could open a
+  chat you were already using, and the message was lost. It now always gets a new chat, or stays on Home with a line
+  that says why. If you go elsewhere while the chat is made, the message still goes, and a notice opens it.
+- **Unsent text survives** - what you've written and not sent, on Home or in a chat, is there again after a reload or
+  after your phone closed the app. It's kept only in that browser, never for an incognito chat, and goes when you send
+  it, delete the chat or the device is signed out, and the page for connecting again then says so.
+
+### Privacy
+
+- **Model downloads no longer report usage.** From 4.7.1 to 5.5.2, some downloads, and Learning, told Hugging Face your
+  PyTorch version and which AI coding agent had started Row-Bot, if any. ModelScope got an ID that stayed the same on
+  your computer. None of this included your chats, files or memories.
 
 ---
 
@@ -139,6 +219,10 @@ once.
   connect, never look-alikes from other people. If a service has no app of its own, the card says so and offers at most
   two well-kept community servers, marked "Not made by" that service, and none for money, email, files or accounts.
   Everyday words stay words: "send a plain text email" offers your email, not the app called Plain.
+- **Ask in your own words** - "what's on my calendar tomorrow", "post an update in our team chat" or "email Sam
+  the invoice" finds the apps that do it, and "upload the report to box" means Box however you type it. Ask for
+  something in an app you haven't connected and its card comes first, before its website or a command. While an app
+  is still connecting or waits for your sign-in, the chat says so and shows its card.
 - **Setup steps first** - a Google account that isn't connected shows only its setup steps; what Row-Bot may do with
   Gmail and Calendar comes once you're signed in. An app you can also chat from, such as Slack, says which way is which.
 - **Outlook in one step** - Outlook signs in with Row-Bot's own Microsoft app, so there's nothing to register first.
@@ -241,6 +325,22 @@ once.
 
 ### Fixes
 
+- **Stop ends a Gemini reply at once** - with a Gemini model, Stop did nothing until Google answered. It now ends the
+  request straight away, as with the other providers.
+- **Stop ends a picture or video being made** - Stop waited until the provider had finished, for up to minutes, with
+  every provider except ChatGPT. It now ends the request, the wait for a video and its download at once, and the watching
+  of a video too. A video the provider has already started may still be finished, and charged, there.
+- **Google's newest picture models are offered** - Nano Banana 3 and 2.1 were listed for chats and not for pictures.
+  Imagen, which Google has shut down, is no longer offered.
+- **A picture or video is never paid for twice by itself** - when OpenAI, Requesty or Gemini Omni gave no answer, Row-Bot
+  asked for the same picture or video again, up to four times, though it may already have been made. It now asks again
+  only when the provider says it's too busy to begin.
+- **A silent Gemini no longer holds a chat forever** - when nothing arrives for 10 minutes, the reply ends and says so.
+  Before, a workflow could wait on a dead connection until someone stopped it.
+- **Stop while a provider is busy** - when a provider is overloaded, Row-Bot waits before it tries again. Stop now ends
+  that wait too, which could last a minute.
+- **Slow OpenRouter models are asked once** - when OpenRouter sent nothing for 5 seconds, Row-Bot sent the request again,
+  and each one may be paid for. It now waits up to 10 minutes for the answer.
 - **Computer use on a Claude API key caches the chat again** - each step with a picture of the window sent the whole
   chat at full price; it is cached again, so each step costs less and starts sooner. (#1647)
 - **Apps you switched off stay off** - a chat that another chat starts now keeps the apps you switched off in the first

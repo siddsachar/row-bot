@@ -97,9 +97,7 @@ jobs:
           python-version: ${{ steps.python.outputs.python-path }}
 
       - name: Install Linux runtime libraries
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libgl1 libegl1 libglib2.0-0 libxcb-cursor0
+        run: bash scripts/ci_apt_install.sh libgl1 libegl1 libglib2.0-0 libxcb-cursor0
 
       - name: Install Python packages
         run: uv sync --locked --all-extras --group test
@@ -114,6 +112,8 @@ jobs:
 
       - name: Deterministic tests (one shard)
         env:
+          # The runner has 4 CPUs on 2 cores, and `-n auto` counts the cores.
+          PYTEST_XDIST_AUTO_NUM_WORKERS: "4"
           ROW_BOT_TEST_SHARD: ${{ matrix.shard }}
         run: uv run python scripts/run_test_matrix.py python
 
@@ -121,14 +121,12 @@ jobs:
         if: matrix.shard == '1/4'
         run: uv run python scripts/run_test_matrix.py app-smoke
 
-      - name: Upload coverage report
+      - name: Upload each test's time
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: coverage-python-${{ strategy.job-index }}
-          path: |
-            .tmp/coverage/python.xml
-            .tmp/coverage/python-tests.xml
+          name: python-test-times-${{ strategy.job-index }}
+          path: .tmp/test-times/python-tests.xml
           if-no-files-found: ignore
           retention-days: 14
 
@@ -196,9 +194,7 @@ jobs:
           python-version: ${{ steps.python.outputs.python-path }}
 
       - name: Install Linux runtime libraries
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libgl1 libegl1 libglib2.0-0 libxcb-cursor0
+        run: bash scripts/ci_apt_install.sh libgl1 libegl1 libglib2.0-0 libxcb-cursor0
 
       - name: Install Python packages
         run: uv sync --locked --all-extras --group test
@@ -224,13 +220,13 @@ jobs:
 
       - name: Install Chromium and its system libraries
         timeout-minutes: 8
-        working-directory: frontend
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.tmp/p2-browser-cache
         run: |
           mkdir -p ~/apt-archives/partial
           echo "Dir::Cache::Archives \"$HOME/apt-archives\";" | sudo tee /etc/apt/apt.conf.d/90-kept-archives
-          node node_modules/@playwright/test/cli.js install --with-deps chromium
+          bash scripts/ci_apt_install.sh --browser chromium
+          (cd frontend && node node_modules/@playwright/test/cli.js install --with-deps chromium)
           # apt leaves its lock and downloads as root's; the cache is saved as the runner.
           sudo chown -R "$(id -u):$(id -g)" ~/apt-archives
 
@@ -262,6 +258,95 @@ jobs:
         with:
           name: browser-smoke-evidence-shard-${{ steps.evidence.outputs.shard }}
           path: .local/evidence/unified-client-platform/phase-3-visual-alignment/qa
+          if-no-files-found: ignore
+          retention-days: 7
+
+  browser-near:
+    # Advice, never a check: it always ends green, and ci-ok doesn't wait for it. The nightly specs nearest to the
+    # client files a pull request changes run here; one that fails is a warning in the summary and beside its line
+    # (scripts/browser_near_specs.py). Every step may fail without the job failing, and has a limit of its own: the
+    # steps before the specs can take 8 minutes together, and the specs stop 8 minutes after the clock starts.
+    name: Nearby browser specs (${{ matrix.size }}, advice)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # One job each: the longest spec (settings) takes most of a job's time at one size.
+        size: [desktop, phone]
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.tmp/p2-browser-cache
+      SIZE: ${{ matrix.size }}
+    steps:
+      - uses: actions/checkout@v7
+        continue-on-error: true
+        timeout-minutes: 1
+        with:
+          # Checked out as the pull request's merge with main: HEAD^1 is main.
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Pick the specs
+        id: pick
+        continue-on-error: true
+        timeout-minutes: 1
+        run: |
+          echo "until=$(($(date +%s) + 480))" >> "$GITHUB_OUTPUT"
+          python3 scripts/browser_near_specs.py pick --size "$SIZE" --base HEAD^1
+
+      - name: Build local client assets
+        id: client
+        if: steps.pick.outputs.found == 'true'
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: ./.github/actions/build-client
+
+      - uses: astral-sh/setup-uv@v10.4.2
+        id: uv
+        if: steps.pick.outputs.found == 'true'
+        continue-on-error: true
+        timeout-minutes: 1
+        with:
+          version: "0.13.8"  # pinned: uv 0.13.9 writes requirements.txt markers differently
+          python-version: "3.12"
+
+      - name: Install Python packages, Chromium and the system libraries
+        id: packages
+        if: steps.pick.outputs.found == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        run: |
+          uv sync --locked --all-extras --group test
+          bash scripts/ci_apt_install.sh libgl1 libegl1 libglib2.0-0 libxcb-cursor0
+          bash scripts/ci_apt_install.sh --browser chromium
+          cd frontend
+          node node_modules/@playwright/test/cli.js install --with-deps chromium
+
+      - name: Run them
+        id: run
+        if: steps.pick.outputs.found == 'true'
+        continue-on-error: true
+        timeout-minutes: 8
+        env:
+          UNTIL: ${{ steps.pick.outputs.until }}
+          READY: ${{ steps.client.outcome == 'success' && steps.uv.outcome == 'success' && steps.packages.outcome == 'success' }}
+        run: |
+          if [ "$READY" = true ]; then
+            python3 scripts/browser_near_specs.py run --size "$SIZE" --base HEAD^1 --until "$UNTIL"
+          else
+            python3 scripts/browser_near_specs.py run --size "$SIZE" --base HEAD^1 --setup-failed
+          fi
+
+      # Fixture data only, as the smoke's evidence.
+      - name: Upload what the failing specs left
+        if: steps.run.outputs.failed == 'true'
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/upload-artifact@v7
+        with:
+          name: browser-near-evidence-${{ matrix.size }}
+          path: .local/evidence/browser-near
           if-no-files-found: ignore
           retention-days: 7
 

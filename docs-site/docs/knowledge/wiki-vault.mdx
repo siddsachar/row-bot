@@ -9,8 +9,8 @@ Wiki Vault writes your memories and their connections as linked Markdown article
 
 ## Configure The Vault
 
-1. Open **Settings › Memory** and find **Wiki vault**.
-2. Turn on **Publish to a wiki vault** and choose the vault folder with **Choose…** (**Change…** once one is set). Choosing a folder needs the Row-Bot desktop app; pick a folder separate from application code and important personal notes while you test.
+1. Open **Settings › Memory & documents** and find **Markdown copy (Obsidian)**.
+2. Turn on **Keep a Markdown copy** and choose the vault folder with **Choose…** (**Change…** once one is set). Choosing a folder needs the Row-Bot desktop app; pick a folder separate from application code and important personal notes while you test.
 3. Choose **Use selected vault**, then **⋯ › Rebuild vault files** to write every article. **⋯ › Open vault folder** opens it, and **⋯ › Check vault sync** reads it again without changing anything.
 4. Open the articles in your editor and check links, titles and source notes.
 
@@ -23,6 +23,39 @@ Row-Bot keeps a record of the articles it wrote and only ever updates or moves t
 ## Your Edits
 
 When you edit an article in the vault, **Sync vault edits** brings the change back to the memory. If the memory changed in Row-Bot too, **Resolve versions** lets you choose between the database version and the vault version. Correct important facts in Knowledge first when you can, so the graph remains the source of truth.
+
+The title's text, the name, kind, tags and status go into the memory. Everything else you write stays in the article only, and Row-Bot keeps it there each time it updates the file: your own properties, text above the title, and text or sections below **Connections**. In an article without connections, a new heading at the end starts your own text.
+
+Some edits can't be saved in a memory: a line you add, change or remove in **Connections**, a title line that no longer matches the `subject` property, or a changed value in one of Row-Bot's own properties. Row-Bot then leaves the whole file exactly as you wrote it, doesn't mark it synced, and lists the article and the reason under the sync result. To keep a note near the connections, put it below the list under a heading of its own.
+
+Before 5.6, a sync could drop text you had written around a memory. If the vault still has a copy with such notes, **Markdown copy (Obsidian)** in Settings says so and shows where: the copies are in `wiki/.row-bot-recovery`. Open one in a text editor and copy your notes back into the article. After 30 days Row-Bot deletes a copy once every line of your own text in it is also in the article. A copy with text of yours that the article doesn't have stays.
+
+## When a Memory Is Deleted
+
+When you forget or delete a memory, its article leaves the vault. Row-Bot keeps a copy of the article in the vault for 30 days, then deletes it, also while the vault is off. To delete the copies sooner:
+
+- **After you forget what a chat taught**, open the chat's menu, choose **Bring back what Row-Bot forgot from this chat…**, then **Delete the copy now**. The memories can't be brought back after that.
+- **After you delete one memory or remove a document**, delete the copies yourself: they are the files with the memory's text in the vault's `wiki/.row-bot-recovery` folder. Its name starts with a dot, so Obsidian and some file managers hide it. The copy of the document itself is another file: see [When You Remove a Document](#when-you-remove-a-document).
+- **Delete all memories** deletes the copies at once.
+
+Some things stay, or go later:
+
+- **Your own notes stay.** Text you wrote outside the memory's own text goes to a file in the vault's `Kept notes` folder, named after the memory. If you bring the memory back within the 30 days, your notes go back into its article.
+- **An article with edits you haven't synced stays where it is**, with the deleted memory's text in it. Row-Bot no longer reads it, and a sync never brings the memory back from it. Delete the file yourself if you don't want it.
+- **A copy stays whole if Row-Bot can't tell your notes from the memory's text.** This can happen with copies made before 5.6.
+- **A vault folder that isn't connected**, such as one on a USB drive, keeps the text until it is back. Row-Bot then removes it there too, except from articles with edits you haven't synced.
+
+The dialog names all of these before you confirm. **Settings › Memory & documents › Markdown copy (Obsidian)** lists the notes and the whole copies, and can delete each one for good.
+
+## When You Remove a Document
+
+Row-Bot moves the vault's copy of the document to `raw/.row-bot-retired` and deletes it after 30 days, also while the vault is off. **Delete the copy now** in [Settings › Storage › Document copies](/docs/settings/storage#removed-documents) does it sooner. For a document you removed before version 5.6, the 30 days start when you update.
+
+Only that copy goes, and only while it is exactly the file you added. Your own notes and files are never deleted this way, in `raw/.row-bot-retired` or anywhere else in the vault.
+
+- **A copy you edited stays.** It is yours, and Row-Bot says where it is if you choose **Delete the copy now**.
+- **A vault folder that isn't connected** keeps its copy until it is back. Row-Bot then deletes it there too.
+- **For a document added before version 4.6.0**, Row-Bot can't tell whether you edited the vault's copy, so that copy stays in `raw/.row-bot-retired` until you delete it.
 
 ## Privacy
 

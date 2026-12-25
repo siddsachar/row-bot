@@ -35,9 +35,13 @@ export const APPROVAL_LABELS: Record<ApprovalLevel, string> = {
 export const APPROVAL_DESCRIPTIONS: Record<ApprovalLevel, string> = {
   approve: 'Asks before anything that makes changes',
   auto: 'A reviewer approves what you asked for; the rest asks',
-  full: 'Only payments ask; every action runs and is recorded',
+  full: 'Almost nothing asks; every action is recorded',
   block: 'Nothing that makes changes runs',
 };
+
+/** What happens when an app needs approval: the chat's level decides, never the app's access alone. */
+export const APP_APPROVALS =
+  'When something needs approval, the chat’s Approvals level decides. Ask: you approve each one. Auto: a reviewer approves what you asked for; the rest asks you. Hands-off: it runs; only payments ask. Block: it doesn’t run.';
 
 export const APPROVAL_ICONS: Record<ApprovalLevel, LucideIcon> = {
   approve: ShieldQuestion,
@@ -75,8 +79,8 @@ export function FullAutonomyNotice() {
       <p>What it skips:</p>
       <ul>
         <li>
-          Every approval card: commands run, files change, and messages and
-          emails are sent without asking you
+          Every approval card: commands run, files change, messages and emails
+          are sent, and credits on your accounts are used without asking you
         </li>
         <li>
           Actions an app&rsquo;s access says to ask about, even high-impact ones
@@ -92,6 +96,10 @@ export function FullAutonomyNotice() {
         <li>
           Payments: only you can approve them, apart from an allowance you set
           yourself
+        </li>
+        <li>
+          Downloads you ask for, and turning memory back on: Row-Bot always asks
+          you
         </li>
         <li>Your workspace folder itself is never deleted or moved</li>
         <li>
@@ -135,7 +143,7 @@ export function useConfirmFullAutonomy() {
       returnFocusTo,
       title: 'Turn on Hands-off?',
       description:
-        'With Hands-off on, every action but a payment runs without asking you. Only choose it for work you trust Row-Bot to do unattended.',
+        'With Hands-off on, actions run without asking you, apart from the few below. Only choose it for work you trust Row-Bot to do unattended.',
       content: <FullAutonomyNotice />,
       confirmLabel: 'Turn on',
       onConfirm,

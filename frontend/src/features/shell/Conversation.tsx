@@ -59,6 +59,11 @@ import {
   type MenuAction,
 } from '../../ui/primitives';
 import ResourceSetup from './ResourceSetup';
+import {
+  ChatDocumentChips,
+  useChatDocuments,
+  useDocumentMentions,
+} from '../knowledge/ChatDocuments';
 import PhoneNotices from './PhoneNotices';
 export { MediaPreview as Media } from './MediaPreview';
 import ComposerControls from './ComposerControls';
@@ -954,6 +959,17 @@ export default function Conversation({
   const touchFirst = useTouchFirst();
   const slashPaletteRef = useRef<SlashPaletteHandle>(null);
   const mentionPaletteRef = useRef<SlashPaletteHandle>(null);
+  const chatDocuments = useChatDocuments(id);
+  const aboutDocuments = Boolean(
+    chatDocuments && (chatDocuments.all || chatDocuments.items.length),
+  );
+  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const documentMentions = useDocumentMentions(
+    id,
+    mentionQuery,
+    chatDocuments,
+    setError,
+  );
   // Keep going (5.6 K1): the ∞ switch makes the next message the aim; while a
   // run goes on its row shows instead.
   const [keepGoing, setKeepGoing] = useState(false);
@@ -2020,6 +2036,8 @@ export default function Conversation({
         // accept read as a stuck or doubled send). It comes back if the send
         // doesn't go through.
         if (controller.getDraft(target) === capturedDraft) {
+          // Until Row-Bot has it, this browser keeps the text: a phone may close the app.
+          controller.holdSending?.(target, claim.commandId, capturedDraft);
           controller.setDraft(target, { text: '', attachments: [] });
           cleared = true;
         }
@@ -2138,6 +2156,7 @@ export default function Conversation({
     } finally {
       // Not taken: back in its conversation's composer, even after switching away.
       restoreComposer();
+      if (claim) controller.releaseSending?.(target, claim.commandId);
       receiptOperation.current = false;
       if (receiptAlive.current) setBusy(false);
     }
@@ -2876,24 +2895,38 @@ export default function Conversation({
         </span>
       </Menu>
     ) : undefined;
-  function useOutputInCode(output: { reference: string; mime: string }) {
+  function useOutputInCode(output: {
+    reference: string;
+    mime: string;
+    laterParts?: readonly string[];
+  }) {
     if (!id) return;
     const current = controller.getDraft(id);
-    const instruction = `Import conversation output ${output.reference} (${output.mime}) into the primary code folder with Developer's media import. Choose an unused workspace-relative filename. Use the existing output; do not generate it again.`;
+    const files = [output.reference, ...(output.laterParts ?? [])];
+    const instruction =
+      files.length > 1
+        ? `Import conversation outputs ${files.join(', ')} (${output.mime}, the parts of one recording, in order) into the primary code folder with Developer's media import. Choose unused workspace-relative filenames. Use the existing outputs; do not generate them again.`
+        : `Import conversation output ${output.reference} (${output.mime}) into the primary code folder with Developer's media import. Choose an unused workspace-relative filename. Use the existing output; do not generate it again.`;
     controller.setDraft(id, {
       ...current,
       text: [current.text.trim(), instruction].filter(Boolean).join('\n\n'),
     });
     composerRef.current?.focus();
   }
-  function setup(opener?: HTMLElement | null) {
+  function setup(opener?: HTMLElement | null, documents = false) {
     overlay.open({
       // Opened from a menu item that disappears: return focus to its trigger.
       returnFocusTo: opener,
       title: 'Add resource',
       description:
-        'Create or add a design or coding workspace to this conversation.',
-      content: <ResourceSetup conversationId={id} onPanel={onPanel} />,
+        'Create or add a design or code folder, or ask about a document.',
+      content: (
+        <ResourceSetup
+          conversationId={id}
+          onPanel={onPanel}
+          startWithDocuments={documents}
+        />
+      ),
     });
   }
   function manageConversation() {
@@ -3149,6 +3182,7 @@ export default function Conversation({
       )}
       outputs={madeOutputs?.items ?? []}
       workingCount={madeOutputs?.counts?.working ?? 0}
+      deletedFiles={madeOutputs?.deleted ?? []}
       outputsRefresh={outputsRefresh}
       completedDesignId={completedDesignId}
       writerQueued={writerQueued}
@@ -3660,6 +3694,8 @@ export default function Conversation({
       load: (conversation, signal) =>
         controller.recordings(conversation, signal),
       stop: (recording) => controller.stopRecording(recording),
+      save: (recording) => controller.saveRecording(recording),
+      reveal: (recording) => controller.revealRecording(recording),
     }),
     [controller],
   );
@@ -4041,6 +4077,7 @@ export default function Conversation({
             resource.binding.binding_id,
           ),
       })),
+    ...documentMentions,
     {
       id: 'file',
       group: 'Files',
@@ -4184,6 +4221,7 @@ export default function Conversation({
     delegatedPage?.own_run ||
     madeOutputs?.items.length ||
     madeOutputs?.counts?.working ||
+    madeOutputs?.deleted?.length ||
     resources.length,
   );
   const detailsFull = detailsSettled && !detailsEmpty;
@@ -4269,7 +4307,8 @@ export default function Conversation({
       onError={setError}
       onAttach={(picker) => void attach(picker)}
       attachDisabled={busy}
-      onAddResource={setup}
+      onAddResource={(opener) => setup(opener)}
+      onAddDocument={(opener) => setup(opener, true)}
       modelPickerOpen={modelPickerOpen}
       onModelPickerOpenChange={setModelPickerOpen}
       singleLine={singleLine}
@@ -5029,6 +5068,7 @@ export default function Conversation({
                 </div>
               )}
               {((!!resources.length && !phone) ||
+                aboutDocuments ||
                 !!draft.attachments.length ||
                 !!pendingUploads.length ||
                 (singleLine && needsModel) ||
@@ -5051,6 +5091,13 @@ export default function Conversation({
                       resources={resources}
                       selected={targetSelection[id] ?? defaultTargetIds}
                       onChange={chooseTarget}
+                    />
+                  )}
+                  {aboutDocuments && chatDocuments && (
+                    <ChatDocumentChips
+                      conversation={id}
+                      list={chatDocuments}
+                      onError={setError}
                     />
                   )}
                   <ComposerAttachments
@@ -5293,6 +5340,7 @@ export default function Conversation({
                 text={draft.text}
                 cursor={composerCursor}
                 items={mentionItems}
+                onQuery={setMentionQuery}
                 disabled={busy || composerBusy}
                 inputRef={composerRef}
                 onConsume={(token, replacement) =>

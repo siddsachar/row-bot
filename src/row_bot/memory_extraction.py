@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import logging
 import re
 import sqlite3
 import sys
@@ -27,10 +26,11 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
 from row_bot.data_paths import get_row_bot_data_dir
-from row_bot import project_memory
+from row_bot import memory_switch, project_memory
+from row_bot.log_redaction import memory_logger
 from row_bot.prompts import EXTRACTION_PROMPT
 
-logger = logging.getLogger(__name__)
+logger = memory_logger(__name__)
 
 # ── Persistence ──────────────────────────────────────────────────────────────
 _DATA_DIR = get_row_bot_data_dir()
@@ -286,6 +286,58 @@ def _brings_outside_content(message) -> bool:
     return bool(_FENCE_TAG.search(text) or _ATTACHMENT.search(text))
 
 
+def _memory_off() -> bool:
+    return not memory_switch.memory_on()
+
+
+def _said_while_off(thread_id: str, messages: list) -> set[int]:
+    """The indexes of the *messages* said while memory was off: never read, then or later.
+
+    A turn counts from when it began. One that kept no time counts as said while memory was off unless the
+    turns around it, or the chat's own dates, show it wasn't.
+    """
+    from row_bot.turn_context import is_person_message, is_turn_context_message, turn_began
+
+    periods = memory_switch.off_periods()
+    if not periods:
+        return set()
+    turns: list[tuple[list[int], datetime | None]] = []
+    for index, message in enumerate(messages):
+        if not turns or (is_person_message(message) and not _is_app_event(message)):
+            turns.append(([], None))
+        indexes, began = turns[-1]
+        indexes.append(index)
+        if began is None and is_turn_context_message(message):
+            turns[-1] = (indexes, turn_began(message))
+    created = changed = None
+    if any(began is None for _indexes, began in turns):
+        created, changed = _chat_dates(thread_id)
+    left_out: set[int] = set()
+    after = created
+    for position, (indexes, began) in enumerate(turns):
+        if began is not None:
+            off, after = periods.covers(began), began
+        else:
+            before = next((later for _indexes, later in turns[position + 1:] if later is not None), changed)
+            off = periods.may_cover(after, before)
+        if off:
+            left_out.update(indexes)
+    return left_out
+
+
+def _chat_dates(thread_id: str) -> tuple[datetime | None, datetime | None]:
+    """When a conversation was started and last changed."""
+    from row_bot import threads
+
+    try:
+        with closing(sqlite3.connect(threads.DB_PATH, timeout=30)) as conn:
+            row = conn.execute("SELECT created_at, updated_at FROM thread_meta WHERE thread_id = ?",
+                               (thread_id,)).fetchone()
+        return (datetime.fromisoformat(row[0]), datetime.fromisoformat(row[1])) if row else (None, None)
+    except (sqlite3.Error, TypeError, ValueError):
+        return None, None
+
+
 def _get_thread_messages(thread_id: str) -> list[dict]:
     """Load the person's and the assistant's messages from a thread's checkpoint.
 
@@ -303,6 +355,8 @@ def _get_thread_messages(thread_id: str) -> list[dict]:
     A message carries the ``date`` (ISO) its turn began, from the turn's context,
     when it has one.
 
+    Nothing said while memory was off (``_said_while_off``).
+
     Nothing from the turn in which a payment was first asked about, nor any
     after it (``threads.readable_before_payment``).
     """
@@ -314,6 +368,7 @@ def _get_thread_messages(thread_id: str) -> list[dict]:
         messages = get_latest_checkpoint_messages(thread_id)
         readable_from = incognito_state(thread_id).readable_from(messages)
         messages = messages[:readable_before_payment(thread_id, messages)]
+        left_out = _said_while_off(thread_id, messages)
         result = []
         outside = False  # something in this turn, so far, came from outside
         google = False  # a Google tool returned earlier in the chat: no later answer is trusted (A1)
@@ -333,7 +388,7 @@ def _get_thread_messages(thread_id: str) -> list[dict]:
                 day, undated = "", []  # Its context, just after this message, dates it.
             outside = outside or _brings_outside_content(m)
             google = google or (getattr(m, "type", None) == "tool" and is_google_tool(getattr(m, "name", "")))
-            if index < readable_from or _is_app_event(m):
+            if index < readable_from or index in left_out or _is_app_event(m):
                 # Row-Bot's own events: never a source of new memories, and never something the person said.
                 continue
             role = "user" if is_person_message(m) else ("assistant" if getattr(m, "type", None) == "ai" else None)
@@ -538,8 +593,8 @@ def _attributed(entries: list[dict], conversation_text: str) -> list[dict]:
                          or _names_the_user(entry.get("subject", ""), names)
                          or _names_the_user(entry.get("aliases", ""), names))
             if users:
-                logger.info("Extraction: left out a fact only the other side said, saved as the user's (%s)",
-                            str(entry.get("subject") or entry.get("relation_type") or "")[:60])
+                logger.info("Extraction: left out a %s only the other side said, saved as the user's",
+                            "link" if entry.get("relation_type") else "fact")
                 continue
         kept.append({**entry, "said_by": said_by, "evidence_role": said_by})
     return kept
@@ -689,7 +744,8 @@ def _merge_properties(existing: dict, incoming: dict) -> dict:
 
 
 def _reconcile_entities(extracted: list[dict], source: str, source_context: dict | None, *,
-                        validate=None, invoke=None, dated: date | None = None) -> tuple[dict[str, str], int]:
+                        validate=None, invoke=None, dated: date | None = None,
+                        stop=None) -> tuple[dict[str, str], int]:
     """Reconcile a chat's (or an import's) new memories with saved ones; their subjects mapped to the
     memories that now hold them, and how many memories were added or changed."""
     import row_bot.knowledge_graph as kg
@@ -713,14 +769,14 @@ def _reconcile_entities(extracted: list[dict], source: str, source_context: dict
     if not memories:
         return {}, 0
     outcomes = reconcile.reconcile(memories, actor="extraction", invoke=invoke,
-                                   purpose="extraction", validate=validate, today=dated)
+                                   purpose="extraction", validate=validate, today=dated, stop=stop)
     mapped: dict[str, str] = {}
     for outcome in outcomes:
         names = [outcome.memory.subject, *outcome.memory.aliases.split(",")]
         for name in names:
             if name.strip():
                 mapped[kg._normalize_subject(name)] = outcome.entity_id
-        logger.info("Memory %s: [%s] %s", outcome.action, outcome.memory.category, outcome.memory.subject)
+        logger.info("Memory %s: [%s] %s", outcome.action, outcome.memory.category, outcome.entity_id)
     return mapped, sum(1 for outcome in outcomes if outcome.action != "skip")
 
 
@@ -728,7 +784,7 @@ def _dedup_and_save(
     extracted: list[dict],
     source: str = "extraction",
     source_context: dict | None = None,
-    *, validate=None, invoke=None, dated: date | None = None,
+    *, validate=None, invoke=None, dated: date | None = None, stop=None,
 ) -> int:
     """Save extracted memories and relations, deduplicating against existing ones.
 
@@ -750,6 +806,9 @@ def _dedup_and_save(
         Thread/document provenance to store in entity properties.
     dated : date, optional
         When the conversation was said: reconcile's "today" (``date.today()`` when not given).
+    stop : callable, optional
+        Asked before each save; True ends the saving there. What Row-Bot saves by itself passes
+        ``_memory_off``; an import the person started doesn't.
 
     Returns the number of new/updated memories + relations.
     """
@@ -757,6 +816,23 @@ def _dedup_and_save(
     import row_bot.knowledge_graph as kg
 
     categories = _extraction_categories()  # never self_knowledge: those are Learning's lessons
+    scopes = project_memory.Scopes()
+    # The projects these facts belong to: their chat's, or their document's (P5).
+    projects = scopes.of({"source": source, "properties": {
+        project_memory.KEY: (source_context or {}).get(project_memory.KEY)}})
+
+    def joinable(entity: dict) -> bool:
+        """Whether a document's fact may be written into a memory: this document's, or another's when neither is in
+        a project (a document's memories move with it). Never what the person or a chat said."""
+        held = str(entity.get("source") or "")
+        return held == source or (held.startswith("document:") and scopes.of(entity) == projects == frozenset())
+
+    def reachable(entity: dict) -> bool:
+        """Whether a fact from here may link to a memory: not to one that belongs only to other projects."""
+        if projects == frozenset():
+            return True
+        theirs = scopes.of(entity)
+        return theirs is not None and (not theirs or bool(theirs & (projects or frozenset())))
 
     saved_count = 0
     strict = {"validate":validate} if validate is not None else {}
@@ -775,10 +851,12 @@ def _dedup_and_save(
 
         if not source.startswith("document:"):
             mapped, changed = _reconcile_entities(extracted, source, source_context, validate=validate, invoke=invoke,
-                                                  dated=dated)
+                                                  dated=dated, stop=stop)
             subject_to_id.update(mapped)
             saved_count += changed
         for entry in extracted if source.startswith("document:") else ():
+            if stop is not None and stop():
+                break
             if validate is not None:
                 validate()
             category = entry.get("category", "").lower().strip()
@@ -798,30 +876,13 @@ def _dedup_and_save(
 
             # Check for existing memory with same subject (any category), among documents only: a
             # document never rewrites, relabels or flags something the person said.
-            existing = find_by_subject(None, subject)
-            if existing and not str(existing.get("source") or "").startswith("document:"):
-                existing = None
+            existing = find_by_subject(None, subject, joinable)
 
             # Semantic fallback — catches synonyms (e.g. "Father" vs "Dad")
-            # Use higher threshold when source classes differ to avoid merging
-            # impersonal document content with personal conversation entities.
             if not existing:
                 try:
-                    _hits = kg.semantic_search(
-                        f"{subject}: {content}", top_k=1, threshold=0.80,
-                    )
-                    if _hits:
-                        hit = _hits[0]
-                        hit_source = (hit.get("source") or "").strip()
-                        # Cross-source check: document vs non-document
-                        src_is_doc = source.startswith("document:")
-                        hit_is_doc = hit_source.startswith("document:")
-                        if src_is_doc != hit_is_doc:
-                            logger.info("Cross-source merge skipped: '%s' vs '%s' (src=%s, hit=%s)",
-                                        subject, hit.get("subject", "?"), source, hit_source)
-                            hit = None
-                        if hit:
-                            existing = hit
+                    _hits = kg.semantic_search(f"{subject}: {content}", top_k=1, threshold=0.80, accept=joinable)
+                    existing = _hits[0] if _hits else None
                 except Exception:
                     if validate is not None:
                         raise
@@ -886,20 +947,21 @@ def _dedup_and_save(
                                     raise
                                 logger.debug("Failed to mark extraction conflict for review", exc_info=True)
                             logger.warning(
-                                "Extraction contradiction for '%s': %s — skipping merge",
-                                subject, conflict,
+                                "Extraction contradicts %s — skipping merge",
+                                existing["id"],
                             )
                             merged_content = old_content
                             content_changed = False
                         else:
-                            merged_content = f"{old_content}. {content}".replace(". . ", ". ")
+                            joined = " " if old_content.endswith((".", "!", "?")) else ". "
+                            merged_content = f"{old_content}{joined}{content}"
                             content_changed = True
                     except Exception as exc:
                         if validate is not None:
                             raise
                         logger.warning(
-                            "Extraction contradiction check failed for '%s': %s — keeping existing content",
-                            subject, exc,
+                            "Extraction contradiction check failed for %s: %s — keeping existing content",
+                            existing["id"], exc,
                         )
                         merged_content = old_content
                         content_changed = False
@@ -915,8 +977,8 @@ def _dedup_and_save(
                         )
                         saved_count += 1
                         logger.info(
-                            "Updated memory %s (%s) via extraction",
-                            existing["id"], subject,
+                            "Updated memory %s via extraction",
+                            existing["id"],
                         )
                     except Exception as exc:
                         if validate is not None:
@@ -954,7 +1016,7 @@ def _dedup_and_save(
                             pass
 
                     saved_count += 1
-                    logger.info("Auto-saved memory: [%s] %s", category, subject)
+                    logger.info("Auto-saved memory: [%s] %s", category, result["id"])
                 except Exception as exc:
                     if validate is not None:
                         raise
@@ -968,6 +1030,8 @@ def _dedup_and_save(
         }
 
         for rel in relations:
+            if stop is not None and stop():
+                break
             if validate is not None:
                 validate()
             src_subj = kg._normalize_subject(rel.get("source_subject", "").strip())
@@ -981,18 +1045,15 @@ def _dedup_and_save(
             # label that reads the other way ("written_by") around.
             if kg.normalize_relation_type(rel_type) in _EXTRACTION_BANNED_TYPES:
                 logger.info(
-                    "Extraction skipped vague type '%s': %s --[%s]--> %s",
-                    rel_type, rel.get("source_subject", "?"),
-                    rel_type, rel.get("target_subject", "?"),
+                    "Extraction skipped a relation of a vague type",
                 )
                 continue
 
             # Reject low-confidence relations (<0.80)
             if isinstance(rel_confidence, (int, float)) and rel_confidence < 0.80:
                 logger.info(
-                    "Extraction skipped low-confidence relation (%.2f): %s --[%s]--> %s",
-                    rel_confidence, rel.get("source_subject", "?"),
-                    rel_type, rel.get("target_subject", "?"),
+                    "Extraction skipped a low-confidence relation (%.2f)",
+                    rel_confidence,
                 )
                 continue
 
@@ -1002,11 +1063,11 @@ def _dedup_and_save(
 
             # Try database lookup if not in our local map
             if not src_id:
-                found = find_by_subject(None, rel.get("source_subject", "").strip())
+                found = find_by_subject(None, rel.get("source_subject", "").strip(), reachable)
                 if found:
                     src_id = found["id"]
             if not tgt_id:
-                found = find_by_subject(None, rel.get("target_subject", "").strip())
+                found = find_by_subject(None, rel.get("target_subject", "").strip(), reachable)
                 if found:
                     tgt_id = found["id"]
 
@@ -1016,9 +1077,7 @@ def _dedup_and_save(
             if not src_id:
                 try:
                     _hits = kg.semantic_search(
-                        rel.get("source_subject", "").strip(),
-                        top_k=1, threshold=0.80,
-                    )
+                        rel.get("source_subject", "").strip(), top_k=1, threshold=0.80, accept=reachable)
                     if _hits:
                         src_id = _hits[0]["id"]
                 except Exception:
@@ -1028,9 +1087,7 @@ def _dedup_and_save(
             if not tgt_id:
                 try:
                     _hits = kg.semantic_search(
-                        rel.get("target_subject", "").strip(),
-                        top_k=1, threshold=0.80,
-                    )
+                        rel.get("target_subject", "").strip(), top_k=1, threshold=0.80, accept=reachable)
                     if _hits:
                         tgt_id = _hits[0]["id"]
                 except Exception:
@@ -1056,9 +1113,8 @@ def _dedup_and_save(
                     if result:
                         saved_count += 1
                         logger.info(
-                            "Auto-linked: %s --[%s]--> %s",
-                            rel.get("source_subject", "?"), rel_type,
-                            rel.get("target_subject", "?"),
+                            "Auto-linked: %s → %s (%s)",
+                            src_id, tgt_id, result["id"],
                         )
                 except Exception as exc:
                     if validate is not None:
@@ -1327,6 +1383,11 @@ def run_extraction(
     global _running_model
     from row_bot.models import get_current_model
 
+    if _memory_off():
+        if on_status:
+            on_status("Memory is off: no conversations are read")
+        return 0
+    memory_switch.settle()
     model = str(get_current_model() or "").strip()
     with _running_lock:
         # Set first: training checks it before it starts, so the two never both begin.
@@ -1371,6 +1432,11 @@ def _read_conversations(
     """
     from row_bot.models import get_current_model
     from row_bot.threads import _list_threads, get_workflow_thread_ids, incognito_state, incognito_thread_ids
+
+    person_away = should_continue
+
+    def should_continue() -> bool:
+        return not _memory_off() and (person_away is None or person_away())
 
     if not str(get_current_model() or "").strip():
         # Nothing is preset (decision 9). Leave the bookmark where it is so the
@@ -1435,8 +1501,8 @@ def _read_conversations(
     }
 
     for tid, name, unread in due:
-        if should_continue is not None and not should_continue():
-            logger.info("Memory extraction paused: the app is in use; %d conversation(s) wait",
+        if not should_continue():
+            logger.info("Memory extraction stopped: memory is off, or the app is in use; %d conversation(s) wait",
                         len(due) - scanned)
             break
 
@@ -1456,7 +1522,7 @@ def _read_conversations(
             dated = _window_date(unread.messages[begin:end], unread.updated)
             begin = end
             if text:
-                if calls >= _CALLS_PER_RUN or (should_continue is not None and not should_continue()):
+                if calls >= _CALLS_PER_RUN or not should_continue():
                     finished = False
                     break
                 calls += 1
@@ -1464,6 +1530,10 @@ def _read_conversations(
                 if incognito_state(tid).incognito:
                     # Turned incognito while it was being read: nothing more from it is saved or read.
                     finished = stopped = False
+                    break
+                if _memory_off():
+                    # Switched off while it was being read: nothing from it is saved, and the run ends.
+                    finished, stopped = False, True
                     break
                 if isinstance(extracted, _NoReply):
                     # No reply from the model: the rest of this conversation, and the others, stay unread.
@@ -1473,6 +1543,12 @@ def _read_conversations(
                 if extracted:
                     from row_bot.memory_reconcile import ReconcileUnavailable
 
+                    # A project's chat: what is learned there is that project's (P5).
+                    project_id = project_memory.chat_project(tid)
+                    if project_id is None:
+                        journal_entry["errors"].append("A chat's project couldn't be read; the rest waits for the next run")
+                        finished, stopped = False, True
+                        break
                     try:
                         count = _dedup_and_save(
                             extracted,
@@ -1480,10 +1556,10 @@ def _read_conversations(
                             source_context={
                                 "thread_id": tid,
                                 "thread_name": name,
-                                # A project's chat: what is learned there is that project's (P5).
-                                "chat_project_id": project_memory.chat_project(tid) or None,
+                                "chat_project_id": project_id or None,
                             },
                             dated=dated,
+                            stop=_memory_off,
                         )
                     except ReconcileUnavailable:
                         journal_entry["errors"].append("The model did not reply; the rest waits for the next run")
@@ -1492,12 +1568,15 @@ def _read_conversations(
                     total_saved += count
                     thread_extracted += len(extracted)
                     thread_saved += count
+                    if _memory_off():
+                        finished, stopped = False, True  # Switched off while it saved: read again once it's on.
+                        break
             # Read to here: a later run starts after it. Until the whole conversation is read, the
             # watermark names no checkpoint, so the next run loads the conversation again.
             at_end = end >= len(unread.messages)
             _save_watermark(tid, _watermark_for(unread.messages[:end], unread.revision if at_end else ""))
         scanned += 1
-        logger.info("Thread '%s': extracted %d, saved %d", name, thread_extracted, thread_saved)
+        logger.info("Thread %s: extracted %d, saved %d", tid, thread_extracted, thread_saved)
         journal_entry["thread_details"].append({
             "thread": name or tid,
             "extracted": thread_extracted,

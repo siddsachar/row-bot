@@ -58,7 +58,7 @@
   outline-offset: 2px;
 }
 
-/* ‹ Memory above Your memories, the way back to Settings › Memory. */
+/* ‹ Home above Knowledge, the way back on a phone. */
 .phone-home-back {
   flex: none;
   padding: 4px 8px 0;
@@ -122,6 +122,10 @@
   > .phone-home-knowledge
   .overview-row-button {
   grid-template-columns: 32px minmax(0, 1fr) 16px;
+}
+/* What search needs is said in full. */
+.overview-home[data-layout='phone'] > .phone-home-knowledge .overview-row-meta {
+  white-space: normal;
 }
 /* A row with its own buttons (Run again, Dismiss): the whole row still opens it, so its › gives the title room. */
 .overview-home[data-layout='phone']

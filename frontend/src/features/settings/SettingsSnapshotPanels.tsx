@@ -107,7 +107,7 @@ import type {
   TrackerEntryPage,
 } from '../../api/types';
 import { useWorkspaceActions } from '../shell/workspace-actions';
-import { favouritesFirst } from '../shell/model-choices';
+import { favouritesFirst, modelRefName } from '../shell/model-choices';
 import {
   Button,
   Disclosure,
@@ -2760,8 +2760,8 @@ export function VoiceSnapshotPanel({
                     <strong>SenseVoice Small</strong>
                   </span>
                   <small>
-                    About 940 MB download · Chinese, English, Japanese and
-                    Korean ·{' '}
+                    About 940 MB download from ModelScope · Chinese, English,
+                    Japanese and Korean ·{' '}
                     <a
                       href="https://modelscope.cn/models/iic/SenseVoiceSmall"
                       target="_blank"
@@ -2777,7 +2777,7 @@ export function VoiceSnapshotPanel({
                     field="sensevoice.install"
                     label="Install SenseVoice Small"
                     busyText="Downloading…"
-                    description="Downloads the Apache-2.0 SenseVoice Small model from ModelScope. No audio, prompts, or usage data are sent."
+                    description="Downloads the Apache-2.0 SenseVoice Small model from ModelScope, which sees your system's version and processor. No audio or prompts are sent."
                     presentation="icon"
                   />
                 </span>
@@ -2790,9 +2790,15 @@ export function VoiceSnapshotPanel({
         title="Read aloud"
         anchor="read-aloud"
         note={
-          cloudSpeak?.key_saved
-            ? `Replies you read aloud, Talk’s answers and voice-note replies in chat apps are spoken by ${cloudSpeak.company}: their text goes to ${cloudSpeak.company}.`
-            : `Replies you read aloud, Talk’s answers and voice-note replies speak with Kokoro, ${place.onAgain}.`
+          cloudSpeak?.key_saved ? (
+            <span className="settings-note-sentences">{`Replies you read aloud, Talk’s answers and voice-note replies in chat apps are spoken by ${cloudSpeak.company}: their text goes to ${cloudSpeak.company}. ${
+              cloudSpeak.id === 'elevenlabs'
+                ? 'Voice files and videos use this voice too, and Row-Bot asks first in each chat, except on Hands-off.'
+                : `Voice files and videos speak with Kokoro, ${place.onAgain}.`
+            }`}</span>
+          ) : (
+            `Replies you read aloud, Talk’s answers and voice-note replies speak with Kokoro, ${place.onAgain}.`
+          )
         }
       >
         {snapshot.speech_output_providers.length > 1 && (
@@ -6805,12 +6811,21 @@ export function DocumentModelSetting({
         next
           ? `Documents are read with ${
               models.find((model) => model.model_ref === next)?.label ??
-              String(next)
+              modelRefName(String(next))
             }`
           : 'Documents are read with your default model'
       }
       options={[
         { value: '', label: 'Default model' },
+        // The saved one, by its name, when it's no longer in the list.
+        ...(current && !models.some((model) => model.model_ref === current)
+          ? [
+              {
+                value: current,
+                label: `${modelRefName(current)} (not available)`,
+              },
+            ]
+          : []),
         // Favourites first, hidden models last (F10).
         ...favouritesFirst(models)
           .filter((model) => model.available || model.model_ref === current)
@@ -7241,7 +7256,7 @@ export function PreferencesSnapshotPanel({
           anchor="migration"
         >
           {/* One place to import (audit #9): memories from a chat assistant
-              open the same dialog as Memory's Import memories. */}
+              open the same dialog as Knowledge's Import memories. */}
           {/* A row that opens its sheet, with a chevron, as Everything
               from … under it. */}
           {onImportMemories && !phone && (
@@ -7341,7 +7356,7 @@ export function PreferencesSnapshotPanel({
   return <PreferencesPage snapshot={snapshot} mutation={mutation} />;
 }
 
-/** Memory › Overnight tidy-up: the Dream Cycle's switch and hours (preferences fields, shown on Memory). */
+/** Memory & documents › Overnight tidy-up: the Dream Cycle's switch and hours (preferences fields, shown there). */
 export function DreamCycleGroup({
   dream,
   mutation,
@@ -7646,11 +7661,11 @@ function PreferencesPage({
           label="Dream Cycle"
           help={
             dream.enabled
-              ? `On, ${hourLabel(dream.window_start)} to ${hourLabel(dream.window_end)}. It tidies your memory, so it lives in Memory, with Review memory.`
-              : 'Off. It tidies your memory, so it lives in Memory, with Review memory.'
+              ? `On, ${hourLabel(dream.window_start)} to ${hourLabel(dream.window_end)}. It tidies your memory, so it’s in Memory & documents.`
+              : 'Off. It tidies your memory, so it’s in Memory & documents.'
           }
           to="/settings/knowledge#dream-cycle"
-          where="Dream Cycle in Memory"
+          where="Dream Cycle in Memory & documents"
         />
       </SettingsGroup>
     </div>

@@ -10,6 +10,7 @@ import platform
 import re
 import sys
 import uuid
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,7 @@ from typing import Any
 from row_bot.refusals import BLOCKED_PREFIX
 from row_bot import file_replace
 from row_bot.data_paths import get_row_bot_data_dir
+from row_bot.new_files import write_new
 from row_bot.tools.approval_gate import gate_action
 
 logger = logging.getLogger(__name__)
@@ -441,6 +443,44 @@ def remove_learning_drafts(attempt_ids: set[str] | None = None) -> int:
     store["outcomes"] = [item for item in store.get("outcomes", []) if str(item.get("proposal_id")) not in gone]
     _save_store(store)
     return len(gone)
+
+
+def forget_deleted_lessons(gone: Callable[[str], bool]) -> list[str]:
+    """Blank the words of Learning's lessons that were deleted, or whose memory was, once it is *gone* (5.6 F2): a
+    lesson Row-Bot saved for itself is that memory, and one Learning wrote is while it's in use. One the person took
+    back with Undo keeps its words: they can edit it and test it again. Returns the ids of their lesson records."""
+
+    if not _store_path().exists():
+        return []
+    store = _load_store()
+    lessons: list[str] = []
+    emptied: set[str] = set()
+    for proposal in store.get("proposals", []):
+        if not isinstance(proposal, dict):
+            continue
+        payload = _safe_payload(proposal.get("payload"))
+        learning = payload.get("learning")
+        if proposal.get("proposal_type") != "lesson" or not isinstance(learning, dict):
+            continue
+        memory_id = str(learning.get("memory_id") or "")
+        is_memory = bool(memory_id) and (learning.get("origin") == "agent_saved"
+                                         or proposal.get("status") in ("applied", "verified"))
+        if not (learning.get("state") == "deleted" or is_memory) or (memory_id and not gone(memory_id)):
+            continue
+        if learning.get("lesson_id"):
+            lessons.append(str(learning["lesson_id"]))
+        if not (proposal.get("title") or payload.get("text")):
+            continue
+        # Its fingerprint is its title in other letters, and its rationale is about what it says.
+        proposal.update(title="", rationale="", fingerprint="", status="rejected",
+                        payload={**payload, "text": "", "learning": {**learning, "state": "deleted"}})
+        emptied.add(str(proposal.get("id")))
+    if emptied:
+        for rejection in store.get("rejected_proposals", []):
+            if isinstance(rejection, dict) and str(rejection.get("proposal_id")) in emptied:
+                rejection.update(title="", fingerprint="")
+        _save_store(store)
+    return lessons
 
 
 def redact_secrets(text: str) -> str:
@@ -1892,10 +1932,10 @@ def write_local_feedback_report(draft: dict[str, str]) -> str:
     reports = _feedback_reports_dir()
     reports.mkdir(parents=True, exist_ok=True)
     safe_slug = normalize_skill_name(draft.get("title", "feedback_report")) or "feedback_report"
-    path = reports / f"{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}_{safe_slug}.md"
+    name = f"{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}_{safe_slug}"
     body = f"# {draft.get('title', 'Feedback Report')}\n\n{draft.get('body', '')}\n"
-    path.write_text(redact_text(body, max_chars=MAX_FEEDBACK_BODY_CHARS + 500), encoding="utf-8")
-    return str(path)
+    text = redact_text(body, max_chars=MAX_FEEDBACK_BODY_CHARS + 500)
+    return str(write_new(reports, name, text.encode("utf-8"), suffix=".md"))
 
 
 def _apply_send_feedback(proposal: dict[str, Any]) -> dict[str, Any]:

@@ -94,8 +94,10 @@ def _gather(candidates: list[Candidate], settings: dict[str, Any], at: datetime)
             continue  # Off, already a moment, or triage already said it isn't worth one.
         reason = feedback.blocked(candidate, rules, today_start=timing.day_start(at))
         if reason:
+            memories = [item.id for item in candidate.evidence if item.source == "memory"]
             store.log("rule", f"Left out “{candidate.title}”: {reason}.", now=now,
-                      detail={"kind": candidate.kind, "watcher": candidate.watcher})
+                      detail={"kind": candidate.kind, "watcher": candidate.watcher,
+                              **({"memories": memories} if memories else {})})
             continue
         fresh.append(candidate)
     if not fresh:

@@ -33,7 +33,8 @@
               "waits",
               "appearance",
               "links",
-              "projects"
+              "projects",
+              "chat_documents"
             ]
           },
           "title": "Topics",
@@ -98,7 +99,8 @@
           "waits",
           "appearance",
           "links",
-          "projects"
+          "projects",
+          "chat_documents"
         ]
       },
       "title": "Topics",

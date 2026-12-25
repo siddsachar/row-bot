@@ -23,6 +23,8 @@ import MemoryProvenance from './MemoryProvenance';
 import { When, plural } from './home-format';
 import type { KnowledgeHomeProps, MemorySummary } from './KnowledgeHome';
 
+const LIST = new Intl.ListFormat('en');
+
 /**
  * One memory on a phone: the desktop's panel as a bottom sheet. What it says,
  * where it came from and where it was used, what it links to, and what can be
@@ -161,12 +163,19 @@ export default function PhoneMemorySheet({
       )}
       {value && (
         <p className="home-caption">
-          {value.project_id
-            ? `${projectNames?.[value.project_id] ?? 'A project'}’s memory`
-            : 'General memory'}
+          {value.project_ids === null
+            ? 'Row-Bot can’t read which projects this belongs to right now'
+            : value.project_ids?.length
+              ? `Learned in ${LIST.format(
+                  value.project_ids.map(
+                    (project) => projectNames?.[project] ?? 'a project',
+                  ),
+                )}`
+              : 'General memory'}
           {value.updated_at && (
             <>
-              , updated <When value={value.updated_at} />
+              {value.project_ids === null ? '. Updated ' : ', updated '}
+              <When value={value.updated_at} />
             </>
           )}
           .
@@ -227,7 +236,7 @@ export default function PhoneMemorySheet({
             Links and replacement
           </Button>
         )}
-        {onLifecycle && value?.project_id && (
+        {onLifecycle && !!value?.project_ids?.length && (
           <Button
             variant="secondary"
             disabled={changing}

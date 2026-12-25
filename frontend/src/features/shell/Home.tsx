@@ -27,13 +27,14 @@ import type {
 } from '../../api/types';
 import { useClientState, useRuntime } from '../../runtime';
 import { useLiveUpdate } from '../../live';
-import { Skeleton, Tabs } from '../../ui/primitives';
+import { Button, Skeleton, Tabs } from '../../ui/primitives';
 import { useOverlay } from '../../ui/overlays';
 import type {
   KnowledgeDreamState,
   KnowledgeMemoryQuery,
   KnowledgeView,
 } from '../home/KnowledgeHome';
+import { VaultLeaves } from '../knowledge/vault-leaves';
 import type { KnowledgeLifecycleAction } from '../home/KnowledgeReview';
 import type { BackgroundProcessesIo } from '../home/BackgroundProcesses';
 import OverviewHome, { type KnowledgeCounts } from '../home/OverviewHome';
@@ -47,6 +48,7 @@ import ForYou from '../proactive/ForYou';
 import ResourceSetup from './ResourceSetup';
 import { setupDeferred } from './setup-later';
 import { loadedPage } from './loaded-page';
+import { saveProblem, useSaveFile } from './save-file';
 import KnowledgeEditorDialog from '../knowledge/KnowledgeEditorDialog';
 import MemoryImportDialog from '../knowledge/MemoryImportDialog';
 import { memoryImportIO } from '../knowledge/memory-import-io';
@@ -54,6 +56,12 @@ import MemoryReviewDialog, {
   MemoryReview,
 } from '../knowledge/MemoryReviewDialog';
 import { memoryReviewIO } from '../knowledge/memory-review-io';
+import {
+  KNOWLEDGE_DOCUMENTS_HREF,
+  SEARCH_MODEL_HREF,
+} from '../knowledge/document-words';
+import SearchHealth, { useSearchHealth } from '../knowledge/SearchHealth';
+import { holdsEverything } from '../home/knowledge-scope';
 import { neverUsed, type HomeVoice } from './new-chat';
 import { useAttention } from './needs';
 import { LEARNING_VIEWS, type LearningView } from '../learning/learning-views';
@@ -146,6 +154,8 @@ export default function Home({
     [state.conversations],
   );
   const overlay = useOverlay();
+  const saveFile = useSaveFile();
+  const exporting = useRef(false);
   const navigate = useNavigate();
   // A phone has no Home sub-tabs (D2): each still opens from its address.
   const phone = usePhone();
@@ -185,6 +195,16 @@ export default function Home({
   );
   const knowledgeDocument =
     (tab === 'knowledge' && search.get('doc')) || undefined;
+  const showDocument = (id: string | null) =>
+    setSearch(
+      (current) => {
+        const next = new URLSearchParams(current);
+        if (id) next.set('doc', id);
+        else next.delete('doc');
+        return next;
+      },
+      { replace: !id },
+    );
   const projects = useProjects(tab === 'knowledge');
   const projectNames = useMemo(
     () =>
@@ -206,6 +226,10 @@ export default function Home({
   const [knowledgeError, setKnowledgeError] = useState('');
   const [knowledgeReload, setKnowledgeReload] = useState(0);
   const [graphLimit, setGraphLimit] = useState(GRAPH_DEFAULT_LIMIT);
+  // Once every memory is loaded, a scope only hides some of them. Past the
+  // limit it is read on its own, so none of its memories is cut for another's.
+  const [memoryScope, setMemoryScope] = useState(memoryProject);
+  const readScope = knowledge && holdsEverything(knowledge) ? '' : memoryScope;
   const [importing, setImporting] = useState(false);
   const importIO = useMemo(() => memoryImportIO(controller), [controller]);
   // Review memory: the whole memory, or one import's (from its done step).
@@ -283,7 +307,7 @@ export default function Home({
     if (!phone || !identity || !backgroundReady || tab !== 'overview') return;
     const abort = new AbortController();
     const count = (
-      key: keyof KnowledgeCounts,
+      key: 'memories' | 'documents',
       read: Promise<{ availability: string; total: number | null }>,
     ) =>
       read.then(
@@ -306,6 +330,12 @@ export default function Home({
     );
     return () => abort.abort();
   }, [backgroundReady, controller, identity, knowledgeReload, phone, tab]);
+  // And when search needs the person: Knowledge itself has the fix.
+  const searchHealth = useSearchHealth(
+    phone && identity && backgroundReady && tab === 'overview'
+      ? controller.searchHealth
+      : undefined,
+  );
   const { value: attention, refresh: refreshAttention } =
     useAttention(loadAttention);
   const reloadMonitor = () => {
@@ -351,16 +381,20 @@ export default function Home({
   }, [controller, identity]);
   useEffect(() => {
     if (tab !== 'knowledge' || !identity) return;
-    const key = `${identity}:${knowledgeReload}:${graphLimit}`;
+    const key = `${identity}:${knowledgeReload}:${graphLimit}:${readScope}`;
     if (
       knowledgeRead.current.key === key &&
       Date.now() - knowledgeRead.current.at < REUSE_MS
-    )
+    ) {
+      // Back on the scope that is loaded, before another one's read ended.
+      setKnowledgeLoading(false);
+      setKnowledgeError('');
       return;
+    }
     const abort = new AbortController();
     setKnowledgeLoading(true);
     setKnowledgeError('');
-    controller.knowledgeGraph(graphLimit, abort.signal).then(
+    controller.knowledgeGraph(graphLimit, abort.signal, readScope).then(
       (value) => {
         knowledgeRead.current = { at: Date.now(), key };
         setKnowledge(value);
@@ -373,7 +407,7 @@ export default function Home({
       },
     );
     return () => abort.abort();
-  }, [controller, graphLimit, identity, knowledgeReload, tab]);
+  }, [controller, graphLimit, identity, knowledgeReload, readScope, tab]);
   useEffect(() => {
     // A phone reads it only for Knowledge's Dream Cycle: its Home lists nothing
     // from Monitor (its Today and Monitor stay on the computer).
@@ -427,12 +461,13 @@ export default function Home({
     (query: KnowledgeMemoryQuery, cursor?: string, signal?: AbortSignal) =>
       controller.knowledgeEntities(
         query.query ?? '',
-        undefined,
+        query.entityType,
         query.status,
-        undefined,
+        query.source,
         undefined,
         cursor,
         signal,
+        query.project,
       ),
     [controller],
   );
@@ -622,6 +657,11 @@ export default function Home({
         description: one
           ? 'This permanently removes the memory, its connections and its search entries. It cannot be undone.'
           : 'This permanently removes these memories, their connections and their search entries. It cannot be undone.',
+        content: review.vault ? (
+          <div className="stack">
+            <VaultLeaves leaves={review.vault} gone="deleted" />
+          </div>
+        ) : undefined,
         confirmLabel: one
           ? 'Delete memory'
           : `Delete ${memories.length} memories`,
@@ -658,6 +698,15 @@ export default function Home({
         },
       });
     });
+  };
+  /** Export memories of the scope shown, saved the one way every Export is. */
+  const exportMemories = async (scope: string) => {
+    if (!saveFile || exporting.current) return;
+    exporting.current = true;
+    const result = await saveFile({ kind: 'memory_export', scope });
+    exporting.current = false;
+    const problem = saveProblem(result, 'your memories');
+    if (problem) overlay.notify(problem, 'warning');
   };
   /** Archive, restore or mark reviewed, reviewed at the revision shown. */
   const changeMemory = async (
@@ -715,10 +764,18 @@ export default function Home({
       {phone && tab === 'knowledge' && (
         // Knowledge opens from Home's own row on a phone (5.6 E1): the way back.
         <header className="phone-home-back">
-          <AppLink to="/" className="button ghost">
-            <ChevronLeft size={20} aria-hidden />
-            Home
-          </AppLink>
+          {knowledgeDocument ? (
+            // A document's own page: back to the documents it came from.
+            <Button variant="ghost" onClick={() => showDocument(null)}>
+              <ChevronLeft size={20} aria-hidden />
+              Documents
+            </Button>
+          ) : (
+            <AppLink to="/" className="button ghost">
+              <ChevronLeft size={20} aria-hidden />
+              Home
+            </AppLink>
+          )}
         </header>
       )}
       <Suspense fallback={<Skeleton label="Opening Home" />}>
@@ -792,7 +849,10 @@ export default function Home({
                     chooseTab('workflows', taskId ? { workflow: taskId } : {})
                   }
                   onOpenTab={(next) => chooseTab(next)}
-                  knowledge={known}
+                  knowledge={{
+                    ...known,
+                    search: searchHealth?.action ? searchHealth.line : '',
+                  }}
                   refreshConversation={refreshConversation}
                   onResumeAgentWork={async (row) => {
                     await controller.intent(
@@ -842,8 +902,10 @@ export default function Home({
                   snapshot={knowledge}
                   projectNames={projectNames}
                   initialProject={memoryProject}
+                  onScopeChange={setMemoryScope}
                   initialView={knowledgeView}
                   initialDocument={knowledgeDocument}
+                  onDocument={showDocument}
                   loading={knowledgeLoading}
                   error={knowledgeError}
                   reload={() => setKnowledgeReload((value) => value + 1)}
@@ -857,7 +919,7 @@ export default function Home({
                       : undefined
                   }
                   onImport={() => setImporting(true)}
-                  onDocuments={() => navigate('/settings/documents')}
+                  onDocuments={() => navigate(KNOWLEDGE_DOCUMENTS_HREF)}
                   cleanUp={
                     <MemoryReview
                       io={reviewIO}
@@ -867,10 +929,10 @@ export default function Home({
                     />
                   }
                   cleanUpWaiting={cleanUpWaiting}
+                  onExportMemories={saveFile ? exportMemories : undefined}
                   onMemorySettings={() => navigate('/settings/knowledge')}
-                  onSearchSettings={() =>
-                    navigate('/settings/documents#embedding')
-                  }
+                  onSearchSettings={() => navigate(SEARCH_MODEL_HREF)}
+                  searchStatus={<SearchHealth />}
                   onMerge={mergeMemory}
                   onDelete={(id, subject) => deleteMemories([{ id, subject }])}
                   onDeleteMany={deleteMemories}

@@ -15,7 +15,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from row_bot.api.v1.routes import create_client_platform_app
-from row_bot.api.v1.schemas import SettingsSnapshot, TrackerEntryPage
+from row_bot.api.v1.schemas import SettingsSnapshot, TrackerEntryPage, WikiCopies
 from row_bot.api.v1.security import ClientSecurity
 from tests.subsystem.client_protocol.test_protocol_application import _isolated_service
 from tests.subsystem.client_protocol.test_protocol_security import bootstrap
@@ -373,6 +373,46 @@ def test_snapshot_reports_the_wiki_vault_tidy_once_it_ran(api):
     tidy = SettingsSnapshot.model_validate(client.get(BASE, headers=headers).json()).wiki.tidy
     assert (tidy.date, tidy.tidied, tidy.moved, tidy.folder) == ("2026-09-30", 2, 2, folder)
     assert tidy.review == ["wiki/person/Erin.md"]
+
+
+_opened: list[str] | None = None
+
+
+def _note_opened(event: str, args: tuple) -> None:
+    if _opened is not None and event == "open":
+        _opened.append(str(args[0]))
+
+
+def test_older_copies_with_the_persons_notes_are_a_read_of_their_own_and_settings_opens_none(api):
+    global _opened
+    client, headers, data, _ = api
+    wiki = data / "saved-vault" / "wiki"
+    _write(wiki / ".row-bot-ownership.json", {"version": 1, "files": {}, "naming": 2})
+    article = '---\nid: "c"\ntype: person\nsubject: "Ada"\nsource: live\n---\n\n# Ada\n\nKeeps the records.\n'
+    links = "\n\n## Connections\n\n- knows → [[Bob]]\n"
+    recovery = wiki / ".row-bot-recovery"
+    for name, text in {"plain": article + links, "notes": article + links + "\n## My notes\n\nCall first.\n"}.items():
+        _write(recovery / f"{name}.json", {"original": "person/Ada.md", "expected_hash": "0" * 64,
+                                           "retained": f"{name}.retained"})
+        (recovery / f"{name}.retained").write_text(text, encoding="utf-8")
+
+    # A vault can have thousands, so Settings neither opens them nor calls itself changed because of them.
+    sys.addaudithook(_note_opened)
+    _opened = []
+    try:
+        before = client.get(BASE, headers=headers).json()
+        opened, _opened = _opened, None
+        assert opened and not [name for name in opened if name.endswith((".retained", ".candidate"))]
+        _opened = []
+        older = WikiCopies.model_validate(client.get("/api/v1/settings/wiki/copies", headers=headers).json()).older
+        assert [name for name in _opened if name.endswith("notes.retained")]
+    finally:
+        _opened = None
+    (recovery / "notes.retained").unlink()
+    assert client.get(BASE, headers=headers).json()["revision"] == before["revision"]
+
+    assert (older.folder, older.count) == ("wiki/.row-bot-recovery", 1)
+    assert [(copy.article, copy.file) for copy in older.items] == [("person/Ada.md", "notes.retained")]
 
 
 def test_snapshot_is_closed_masked_and_does_not_write(api):
@@ -1356,6 +1396,37 @@ def test_a_rebuild_refused_by_the_search_model_says_why_and_how_to_fix_it(api, m
                                      "remediation": "Check it in Settings › Models, or save a new one."}
 
 
+def test_a_rebuild_with_no_documents_says_so_and_is_no_fault(api, monkeypatch):
+    from row_bot import documents
+
+    client, headers, _data, _ = api
+    monkeypatch.setattr(documents, "rebuild_vector_store_from_vault", lambda: 0)
+    request = {"settings_revision": client.get(BASE, headers=headers).json()["revision"], "page": "documents",
+               "field": "vectors.rebuild", "value": True}
+    body = _execute(client, headers, request, _review(client, headers, request), str(uuid4())).json()
+    assert body["status"] == "completed"
+    assert body["action_result"]["message"] == "There are no documents to index."
+
+
+def test_a_refused_rebuild_says_why_and_what_to_do(api, monkeypatch):
+    from row_bot import documents
+
+    client, headers, _data, _ = api
+
+    def refused():
+        raise documents.DocumentRebuildRefused(["Lease.pdf"])
+
+    monkeypatch.setattr(documents, "rebuild_vector_store_from_vault", refused)
+    request = {"settings_revision": client.get(BASE, headers=headers).json()["revision"], "page": "documents",
+               "field": "vectors.rebuild", "value": True}
+    body = _execute(client, headers, request, _review(client, headers, request), str(uuid4())).json()
+    assert body["status"] == "rejected"
+    assert body["action_result"] == {
+        "code": "failed",
+        "message": "Row-Bot has no readable copy of “Lease.pdf”, so search was left as it was.",
+        "remediation": "Remove it in Knowledge › Documents, then rebuild. If you still have the file, add it again."}
+
+
 def test_system_cua_override_is_reviewed_and_redacts_its_path(api, monkeypatch):
     from row_bot.computer_use import readiness
 
@@ -2324,6 +2395,15 @@ def test_on_railway_the_card_links_the_services_own_pages_and_a_trial_says_what_
     assert pod is not None and pod.trial is None
 
 
+def _only_when_memory_may_have_been_off(path) -> None:
+    """After a reset every tool is at its default. Whether memory was off is lost with the old file, so what was said
+    until then is kept as said while it was off."""
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert not saved["tools"] and not saved["tool_configs"]
+    ((start, end),) = saved["global"].pop("memory_off_periods")
+    assert start is None and end and not saved["global"]
+
+
 def test_an_unreadable_tool_settings_file_is_reported_and_reset_keeps_it_aside(api):
     client, headers, data, _ = api
     path = data / "tools_config.json"
@@ -2346,7 +2426,7 @@ def test_an_unreadable_tool_settings_file_is_reported_and_reset_keeps_it_aside(a
     kept = list(data.glob("tools_config.unreadable-*.json"))
     assert [item.read_bytes() for item in kept] == [b'{"tools": {"shell": fal']
     assert kept[0].name in result.json()["action_result"]["message"]
-    assert not path.exists()
+    _only_when_memory_may_have_been_off(path)
     assert client.get(BASE, headers=headers).json()["tool_settings_unreadable"] is False
 
 
@@ -2437,7 +2517,7 @@ def test_resetting_tool_settings_unreadable_since_start_says_the_workspace_is_th
 
     assert "The workspace folder is now Documents › Row-Bot." in result["message"]
     assert result["remediation"] == "Choose yours again in Settings › System › Workspace."
-    assert not path.exists()
+    _only_when_memory_may_have_been_off(path)
     assert registry.get_tool_config("filesystem", "workspace_root") == ""
     assert [item.read_text(encoding="utf-8") for item in data.glob("tools_config.unreadable-*.json")] == [unreadable]
 

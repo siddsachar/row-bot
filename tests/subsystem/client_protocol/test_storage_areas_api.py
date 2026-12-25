@@ -173,17 +173,52 @@ def test_open_folder_opens_only_the_areas_own_folder_in_the_file_manager(folders
     assert opened == [workspace]
 
 
+def test_an_earlier_index_with_a_last_text_goes_only_when_the_page_says_so(folders):
+    from row_bot import removed_copies
+    from row_bot.document_jobs import DocumentJobService
+
+    data, _workspace = folders
+    DocumentJobService(data)
+    index = data / "vector_store.legacy-backup-20260101T101010"
+    for folder in (index, data / "document_index"):
+        folder.mkdir(exist_ok=True)
+    (index / "index.pkl").write_bytes(b"unreadable")
+    (data / "document_index" / "manifest.json").write_text('{"version": 1, "documents": []}', encoding="utf-8")
+    removed_copies.sweep()
+    client, _service, _active = client_app()
+    with client:
+        _proof, headers = _native_proof(client)
+
+        def delete_removed(body):
+            answer = client.post(f"{STORAGE}/areas/documents/removed/delete", json=body,
+                                 headers={**headers, "Idempotency-Key": str(uuid4())})
+            assert answer.status_code == 200, answer.text
+            return answer.json()
+
+        for body, outcome in (({"copy_id": None}, "gone"), ({"copy_id": index.name}, "last_text")):
+            stays = delete_removed(body)
+            assert stays["outcome"] == outcome and index.is_dir()
+            assert [(item["last_text"], item["deleted_on"]) for item in stays["removed"]] == [(True, "")]
+        assert delete_removed({"copy_id": index.name, "last_text": True})["outcome"] == "deleted"
+        assert not index.exists()
+
+
 def test_document_processing_copies_are_set_aside_then_put_back_or_deleted(folders):
-    """R11: Free up sets the copies aside for 30 days and lists them; a recovery copy goes only when ticked; each can
-    be put back, and Delete now deletes what is held."""
+    """R11: Free up sets the copies aside for 30 days and lists them; each can be put back, and Delete now
+    deletes what is held. What is kept of a removed document is listed with its own date, and deleted by itself."""
     from tests.subsystem.data.test_document_copies import _folder, _job, _removal
+
+    from row_bot import removed_copies
 
     from row_bot.document_jobs import DocumentJobService
 
     data, _workspace = folders
     service = DocumentJobService(data)
     finished = _folder(service.root / "work" / _job(service, "completed", record=True), 300)
-    recovery = _folder(service.root / "retired" / _removal(service, uuid4().hex, "complete"), 50)
+    recovery = service.root / "retired" / _removal(service, uuid4().hex, "complete", name="Lease.pdf")
+    recovery.mkdir(parents=True)
+    (recovery / "Lease-0123456789.pdf").write_bytes(b"x" * 50)
+    removed_copies.keep(recovery.name)
     client, _service, _active = client_app()
     with client:
         _proof, headers = _native_proof(client)
@@ -192,12 +227,15 @@ def test_document_processing_copies_are_set_aside_then_put_back_or_deleted(folde
         assert sizes["documents"] == 350
         plan = client.get(f"{STORAGE}/areas/documents/free-up", headers=headers).json()
         assert plan["sets_aside"] is True and plan["held"] == []
-        assert [(item["kind"], item["words"], item["size_bytes"], item["optional"]) for item in plan["goes"]] == [
-            ("finished", "1 processing copy of a finished document", 300, False),
-            ("recovery", "1 recovery copy of a removed document", 50, True)]
+        assert [(item["kind"], item["words"], item["size_bytes"]) for item in plan["goes"]] == [
+            ("finished", "1 processing copy of a finished document", 300)]
+        assert [(item["copy_id"], item["words"], item["size_bytes"]) for item in plan["removed"]] == [
+            (recovery.name, "Lease.pdf", 50)]
+        assert plan["removed_bytes"] == 50 and plan["removed"][0]["deleted_on"] == plan["deleted_on"]
+        assert plan["removed_before_update"] is False
 
         mutation = {**headers, "Idempotency-Key": str(uuid4())}
-        done = client.post(f"{STORAGE}/areas/documents/free-up", headers=mutation, json={"include": []})
+        done = client.post(f"{STORAGE}/areas/documents/free-up", headers=mutation)
         assert done.status_code == 200, done.text
         assert [item["kind"] for item in done.json()["goes"]] == ["finished"]
         assert not finished.exists() and recovery.is_dir()
@@ -209,15 +247,38 @@ def test_document_processing_copies_are_set_aside_then_put_back_or_deleted(folde
         assert back.status_code == 200, back.text
         assert back.json()["outcome"] == "restored" and back.json()["held"] == [] and finished.is_dir()
 
-        client.post(f"{STORAGE}/areas/documents/free-up", json={"include": ["recovery"]},
-                    headers={**headers, "Idempotency-Key": str(uuid4())})
+        client.post(f"{STORAGE}/areas/documents/free-up", headers={**headers, "Idempotency-Key": str(uuid4())})
         deleted = client.post(f"{STORAGE}/areas/documents/held/delete",
                               headers={**headers, "Idempotency-Key": str(uuid4())})
         assert deleted.json()["outcome"] == "deleted" and deleted.json()["held"] == []
-        assert not finished.exists() and not recovery.exists()
+        assert not finished.exists() and recovery.is_dir()
+
+        def delete_removed(body, area="documents"):
+            return client.post(f"{STORAGE}/areas/{area}/removed/delete", json=body,
+                               headers={**headers, "Idempotency-Key": str(uuid4())})
+
+        assert delete_removed({"copy_id": "../../x"}).status_code == 422
+        assert delete_removed({"copy_id": recovery.name}, "logs").status_code == 404
+        gone = delete_removed({"copy_id": recovery.name})
+        assert gone.status_code == 200, gone.text
+        assert gone.json()["outcome"] == "deleted" and gone.json()["removed"] == [] and not recovery.exists()
+        assert delete_removed({"copy_id": None}).json()["outcome"] == "gone"
 
         refused = client.post(f"{STORAGE}/areas/logs/held/delete", headers={**headers, "Idempotency-Key": str(uuid4())})
         assert refused.status_code == 404
         bad = client.post(f"{STORAGE}/areas/documents/held/put-back", json={"hold_id": "../../x"},
                           headers={**headers, "Idempotency-Key": str(uuid4())})
         assert bad.status_code == 422
+
+
+def test_only_names_row_bot_gives_a_kept_copy_can_be_asked_for():
+    from pydantic import ValidationError
+
+    from row_bot.api.v1.schemas import StorageRemovedRequest
+
+    for name in ("a1" * 16, "jobs.corrupt-20260301T101010", "jobs.corrupt-20260301T101010-0a1b2c3d"):
+        assert StorageRemovedRequest(copy_id=name).copy_id == name
+    for name in ("jobs", "jobs.db", "jobs.corrupt-1", "jobs.corrupt-20260301T101010.db",
+                 "jobs.corrupt-20260301T101010/../jobs"):
+        with pytest.raises(ValidationError):
+            StorageRemovedRequest(copy_id=name)

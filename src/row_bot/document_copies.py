@@ -4,9 +4,10 @@ Row-Bot's own ``document_ingestion`` folder keeps, besides each document's saved
 
 - ``work/<job>``: the copy parsing took of a document that has since finished ("finished");
 - ``work/<id>`` that no document lists, left by documents removed before 5.5.1 ("removed");
-- ``recovery_orphans/<name>``: folders start-up or an interrupted finish set aside ("interrupted");
-- ``retired/<removal>``: the recovery copy of a removed document's source ("recovery"). Row-Bot said it keeps
-  these, so they go only when the person ticks them.
+- ``recovery_orphans/<name>``: folders start-up or an interrupted finish set aside ("interrupted").
+
+A removed document's saved source (``retired/<removal>``) goes by its own date (``removed_copies``); one that a
+build before that set aside here ("recovery") keeps the date it was given.
 
 Settings › Storage sets them aside: each folder moves, whole, to ``held/<YYYYmmdd>/<kind>/<name>`` in the same
 folder, where it can be put back until the daily pass deletes it 30 days later (``storage_cleanup``'s rule). The
@@ -35,7 +36,6 @@ HOLD_DAYS = 30
 _DAY = 86400.0
 FINISHED, REMOVED, INTERRUPTED, RECOVERY = "finished", "removed", "interrupted", "recovery"
 KINDS = (FINISHED, REMOVED, INTERRUPTED, RECOVERY)
-OPTIONAL = frozenset({RECOVERY})
 # Said in Storage and Activity, one and more.
 WORDS = {
     FINISHED: ("processing copy of a finished document", "processing copies of finished documents"),
@@ -46,7 +46,6 @@ WORDS = {
 # Said after the document's name in the held list: "Launch checklist.md · processing copy".
 SHORT = {FINISHED: "processing copy", REMOVED: "processing copy", INTERRUPTED: "processing copy",
          RECOVERY: "recovery copy"}
-NOTES = {RECOVERY: "Row-Bot kept these when you removed the documents. Tick to let them go too."}
 _ID = re.compile(r"[a-f0-9]{32}")
 _ORPHAN = re.compile(r"(?:(?:work|staging)-[A-Za-z0-9_-]{1,128}-\d{8}T\d{12}|finalize-[a-f0-9]{32})")
 _JOB_IN = re.compile(r"(?:work|staging)-([A-Za-z0-9_-]{1,128})-\d{8}T\d{12}|finalize-([a-f0-9]{32})")
@@ -242,9 +241,6 @@ def found() -> list[Copy]:
             if job in removing or (job in jobs and not (jobs[job] == "completed" and job in records)):
                 continue
         picked.append((INTERRUPTED, path))
-    for path in _children(_home(RECOVERY)):
-        if _ID.fullmatch(path.name) and removals.get(path.name, (None, None))[1] == "complete":
-            picked.append((RECOVERY, path))
     return [Copy(kind, path, _size(path)) for kind, path in picked
             if not _only_copy(kind, path.name, records) and _plain_tree(path)]
 
@@ -263,13 +259,11 @@ def deleted_on(now: float | None = None) -> str:
     return _deleted_on(_day(time.time() if now is None else now))
 
 
-def set_aside(*, include: frozenset[str] = frozenset(), now: float | None = None) -> list[Copy]:
-    """Move what ``found`` lists now into the hold, leaving out the optional kinds not in *include*; what moved."""
+def set_aside(*, now: float | None = None) -> list[Copy]:
+    """Move what ``found`` lists now into the hold; what moved."""
     day = _day(time.time() if now is None else now)
     moved = []
     for copy in found():
-        if copy.kind in OPTIONAL and copy.kind not in include:
-            continue
         destination = held_root() / day / copy.kind / copy.path.name
         try:
             if destination.exists():

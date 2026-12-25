@@ -50,9 +50,14 @@ const MCP = open('apps', 'Apps');
 const RUNTIMES = open('apps?view=advanced', 'Runtimes', 'runtimes');
 const SKILLS = open('skills', 'Skills');
 const TOOLS = open('tools', 'Built-in tools', 'built-in-tools');
-const WIKI = open('knowledge', 'Wiki vault', 'wiki-vault');
+const WIKI = open('knowledge', 'Markdown copy', 'wiki-vault');
 const DREAM = open('knowledge', 'Dream Cycle', 'dream-cycle');
-const DOCUMENTS = open('documents', 'Documents', 'document-upload');
+// The documents are in Knowledge, not in Settings.
+const DOCUMENTS: ErrorAction = {
+  kind: 'open_setting',
+  href: '/?tab=knowledge&view=documents',
+  label: 'Open Documents',
+};
 const BUDDY = open('buddy', 'Buddy', 'buddy-look');
 const MIGRATION = open('data', 'Import', 'migration');
 const UPDATES = open('updates', 'Updates', 'updates.channel');
@@ -294,6 +299,11 @@ const CATALOG: Record<string, Entry> = {
   ],
   mcp_package_invalid: [
     'The package metadata or archive is invalid. Check the publisher release.',
+    'review',
+    MCP,
+  ],
+  mcp_package_unreadable: [
+    "One of the package's files couldn't be read, so Row-Bot couldn't check it. Try again.",
     'review',
     MCP,
   ],
@@ -2049,6 +2059,25 @@ const CATALOG: Record<string, Entry> = {
   ],
   process_unavailable: ['That command is no longer running.', 'none'],
   recording_unavailable: ['That recording is no longer listed.', 'none'],
+  recording_not_kept: ["The video isn't in its folder any more.", 'none'],
+  recording_no_room: [
+    "There isn't room on the disk to save it to this chat. Free up space, then try again. The video is still kept.",
+    'review',
+    STORAGE,
+  ],
+  recording_cut_short: [
+    "Row-Bot closed before this video was finished, so the chat can't play it. What was recorded is still kept.",
+    'none',
+  ],
+  recording_too_large: [
+    'The video is too large for a chat. It is still kept in its folder.',
+    'none',
+  ],
+  recording_not_saved: [
+    "The video still couldn't be saved to this chat. It is still kept.",
+    'retry',
+    RETRY,
+  ],
   video_edit_unavailable: ['That video edit is no longer listed.', 'none'],
   video_project_unavailable: ['That video is no longer here.', 'none'],
   video_project_stale: [
@@ -2100,6 +2129,10 @@ const CATALOG: Record<string, Entry> = {
   ],
   video_project_not_made: [
     'Make this version first: its other shapes come from it.',
+    'none',
+  ],
+  video_project_asks_voice: [
+    'Its words haven’t been sent yet. Check how many characters would go, then make it again.',
     'none',
   ],
   video_project_needs_ffmpeg: [
@@ -3383,6 +3416,11 @@ const CATALOG: Record<string, Entry> = {
   wiki_article_unavailable: ['That wiki page is gone.', 'none'],
   wiki_cancelled: ['The wiki sync was cancelled.', 'retry', RETRY],
   wiki_changed: ['The wiki changed. Try again.', 'retry', RETRY],
+  wiki_note_not_deleted: [
+    'The file couldn’t be deleted, so it is still in your vault. If it is open in another app, close it there and try again.',
+    'retry',
+    RETRY,
+  ],
   wiki_conflict: [
     'This wiki page changed in two places. Check it before saving.',
     'review',

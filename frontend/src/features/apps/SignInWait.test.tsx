@@ -121,6 +121,7 @@ it('once the address is accepted it says the sign-in is finishing', () => {
   expect(screen.getByRole('status')).toHaveTextContent(
     'Finishing signing in to Linear…',
   );
+  expect(screen.getByRole('button', { name: 'Stop' })).toBeEnabled();
   expect(screen.queryByLabelText('Paste that address here')).toBeNull();
 });
 

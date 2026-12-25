@@ -4,6 +4,7 @@ import { expect, it, vi } from 'vitest';
 import type { ClientController } from '../../api/controller';
 import type {
   KnowledgeForgetCopy,
+  KnowledgeForgetCopyReview,
   KnowledgeMaintenanceReceipt,
   KnowledgeMaintenanceRequest,
   KnowledgeMaintenanceReview,
@@ -83,8 +84,21 @@ function controllerFor(
   }));
   const deleteKnowledgeForgetCopy = vi.fn(async (command: string) => {
     copies = copies.filter((copy) => copy.command_id !== command);
-    return { command_id: command, status: 'deleted' as const };
+    return {
+      command_id: command,
+      status: 'deleted' as const,
+      stays: [] as string[],
+      stays_count: 0,
+      away: [] as string[],
+      away_count: 0,
+    };
   });
+  const knowledgeForgetCopy = vi.fn(
+    async (command: string): Promise<KnowledgeForgetCopyReview> => ({
+      command_id: command,
+      vault: null,
+    }),
+  );
   const controller = {
     subscribe: () => () => {},
     getSnapshot: () => ({}),
@@ -93,6 +107,7 @@ function controllerFor(
     executeKnowledgeMaintenance,
     undoKnowledgeForget,
     knowledgeForgetCopies,
+    knowledgeForgetCopy,
     deleteKnowledgeForgetCopy,
   } as unknown as ClientController;
   return {
@@ -101,6 +116,7 @@ function controllerFor(
     executeKnowledgeMaintenance,
     undoKnowledgeForget,
     knowledgeForgetCopies,
+    knowledgeForgetCopy,
     deleteKnowledgeForgetCopy,
   };
 }
@@ -151,6 +167,7 @@ it('counts what Row-Bot learned from the chat first, forgets it reviewed, and Un
   expect(confirm).toHaveTextContent(
     'A copy is kept for 30 days so you can bring them back, then it’s deleted.',
   );
+  expect(confirm).not.toHaveTextContent('your vault');
   const listed = within(confirm).getByRole('list', {
     name: 'Memories to forget',
   });
@@ -397,4 +414,154 @@ it('leaves the dates out while a wrong clock makes them nonsense', async () => {
   expect(await screen.findByRole('alertdialog')).toHaveTextContent(
     'The 7 memories forgotten from this chat can’t be brought back after this.',
   );
+});
+
+it('says before a forget which notes and files stay in the vault, only when some do', async () => {
+  const io = controllerFor(
+    review({
+      vault: {
+        folder: 'Kept notes',
+        notes: ['Budget', 'Rent'],
+        notes_count: 3,
+        unsynced: ['Bank'],
+        unsynced_count: 1,
+        whole: ['Tax'],
+        whole_count: 1,
+        away: ['USB vault'],
+        away_count: 1,
+        synced: ['Harbour'],
+        synced_count: 1,
+      },
+    }),
+  );
+  show(io.controller);
+  await userEvent.click(screen.getByRole('button', { name: 'Chat menu' }));
+  await userEvent.click(
+    await screen.findByRole('menuitem', { name: /^Forget what Row-Bot/ }),
+  );
+  const confirm = await screen.findByRole('alertdialog');
+  expect(confirm).toHaveTextContent(
+    'Notes you added to these wiki articles are kept in “Kept notes” in your vault until you delete them: Budget, Rent and 1 more.',
+  );
+  expect(confirm).toHaveTextContent(
+    /edits you haven’t synced, so they stay in your vault with the forgotten text until you delete them: Bank\./,
+  );
+  expect(confirm).toHaveTextContent(
+    /can’t tell your notes from the forgotten text.*until you delete them in Settings › Memory & documents: Tax\./,
+  );
+  expect(confirm).toHaveTextContent(
+    /Text synced from the vault into these memories goes too: Harbour\./,
+  );
+  expect(confirm).toHaveTextContent(
+    /aren’t connected now: USB vault\. Row-Bot takes the forgotten text out of them once they are back, except from articles with edits you haven’t synced\./,
+  );
+});
+
+it('names what stays in the vault before a copy is deleted now, and says so after', async () => {
+  const io = controllerFor(review(), [KEPT]);
+  io.knowledgeForgetCopy.mockResolvedValue({
+    command_id: KEPT.command_id,
+    vault: {
+      folder: 'Kept notes',
+      notes: ['Budget'],
+      notes_count: 1,
+      unsynced: [],
+      unsynced_count: 0,
+      whole: ['Tax'],
+      whole_count: 1,
+      away: [],
+      away_count: 0,
+      synced: [],
+      synced_count: 0,
+    },
+  });
+  io.deleteKnowledgeForgetCopy.mockResolvedValue({
+    command_id: KEPT.command_id,
+    status: 'deleted',
+    stays: ['Tax'],
+    stays_count: 1,
+    away: [],
+    away_count: 0,
+  });
+  show(io.controller);
+  const user = userEvent.setup();
+  const dialog = await openBringBack(user);
+  await user.click(
+    within(dialog).getByRole('button', { name: 'Delete the copy now' }),
+  );
+  const ask = await screen.findByRole('alertdialog');
+  expect(ask).toHaveTextContent('in your vault until you delete them: Budget.');
+  expect(ask).toHaveTextContent(
+    /can’t tell your notes from the forgotten text .* so the copies stay in your vault.*: Tax\./,
+  );
+  await user.click(
+    within(ask).getByRole('button', { name: 'Delete the copy' }),
+  );
+  expect(
+    await screen.findByText(
+      'Deleted the copy of 7 memories forgotten from this chat. Still in your vault: Tax.',
+    ),
+  ).toBeVisible();
+});
+
+it('never says deleted while a vault folder that isn’t connected has a copy', async () => {
+  const io = controllerFor(review(), [KEPT]);
+  io.knowledgeForgetCopy.mockResolvedValue({
+    command_id: KEPT.command_id,
+    vault: {
+      folder: 'Kept notes',
+      notes: [],
+      notes_count: 0,
+      unsynced: [],
+      unsynced_count: 0,
+      whole: [],
+      whole_count: 0,
+      away: ['Notes drive'],
+      away_count: 1,
+      synced: [],
+      synced_count: 0,
+    },
+  });
+  io.deleteKnowledgeForgetCopy.mockResolvedValue({
+    command_id: KEPT.command_id,
+    status: 'deleted',
+    stays: [],
+    stays_count: 0,
+    away: ['Notes drive'],
+    away_count: 1,
+  });
+  show(io.controller);
+  const user = userEvent.setup();
+  const dialog = await openBringBack(user);
+  await user.click(
+    within(dialog).getByRole('button', { name: 'Delete the copy now' }),
+  );
+  const ask = await screen.findByRole('alertdialog');
+  expect(ask).toHaveTextContent(/aren’t connected now.*: Notes drive\./);
+  await user.click(
+    within(ask).getByRole('button', { name: 'Delete the copy' }),
+  );
+  expect(
+    await screen.findByText(
+      /aren’t connected: Notes drive\. The copies there go once they are back, except from articles with edits you haven’t synced\.$/,
+    ),
+  ).toBeVisible();
+  expect(screen.queryByText(/^Deleted/)).toBeNull();
+});
+
+it('asks nothing when what stays in the vault can’t be read', async () => {
+  const io = controllerFor(review(), [KEPT]);
+  io.knowledgeForgetCopy.mockRejectedValue({
+    code: 'knowledge_unavailable',
+    status: 503,
+  });
+  show(io.controller);
+  const user = userEvent.setup();
+  const dialog = await openBringBack(user);
+  await user.click(
+    within(dialog).getByRole('button', { name: 'Delete the copy now' }),
+  );
+  expect(await within(dialog).findByRole('alert')).toBeVisible();
+  expect(screen.queryByRole('alertdialog')).toBeNull();
+  expect(io.deleteKnowledgeForgetCopy).not.toHaveBeenCalled();
 });

@@ -9,19 +9,48 @@ the vendor is decided by rule (``verified``), never by its name.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, fields
 from datetime import date
-from functools import cache, lru_cache
+from functools import lru_cache, wraps
 import hashlib
 import json
 from pathlib import Path
 import re
+import threading
 import unicodedata
-from typing import Any
+from typing import Any, TypeVar
 from urllib.parse import urlsplit
 
 from row_bot.integrations import inputs, pack
+
+T = TypeVar("T")
+_FIRST_READ = threading.RLock()  # One for all of them: each is worked out from others.
+
+
+def _read_once(read: Callable[[], T]) -> Callable[[], T]:
+    """Remember what is read from the directory. ``functools.cache`` lets two threads that come first together each
+    make a copy, and what was made from one is then kept beside the other: an app found by its name was no longer
+    the directory's own, and no card could be offered for it until Row-Bot restarted. Compare apps by id or ``==``, never ``is``."""
+    kept: list[T] = []
+
+    @wraps(read)
+    def reader() -> T:
+        try:
+            return kept[0]
+        except IndexError:
+            pass
+        with _FIRST_READ:
+            if not kept:
+                kept.append(read())
+            return kept[0]
+
+    def clear() -> None:
+        with _FIRST_READ:
+            kept.clear()
+    reader.cache_clear = clear  # type: ignore[attr-defined]
+    return reader
+
 
 CATEGORIES = ("productivity", "developer", "data", "design", "communication", "finance", "local_tools")
 VARIANTS = ("hosted_mcp", "local_mcp", "package", "account", "channel", "api_key_tool", "broker")
@@ -48,11 +77,13 @@ SHARED_HOSTING = ("netlify.app", "vercel.app", "github.io", "herokuapp.com", "pa
 @dataclass(frozen=True)
 class Scope:
     """One permission a vendor's sign-in offers, in plain words. ``reads``: it only looks things up. ``spends``:
-    it uses the account's credits. Neither: it changes something there."""
+    it uses the account's credits. ``changes``: it changes something there as well, so only its tools that say they
+    change something count as using credits. None of them: it changes something there."""
     name: str
     label: str
     reads: bool = False
     spends: bool = False
+    changes: bool = False
     tools: tuple[str, ...] = ()  # The tools it lets work (or how their names start), when its own name isn't in theirs.
 
 
@@ -208,7 +239,8 @@ def _valid_ways(app: App) -> bool:
                 or (way.client_url and not _address(way.client_url)) or (way.docs_url and not _address(way.docs_url)) or bool(way.endpoint) != (way.kind == "hosted")
                 or (way.regions and way.regions[0].endpoint != way.endpoint) or not all(region.label for region in way.regions)
                 or len(set(names)) != len(names) or not all(scope.name and 0 < len(scope.label) <= 128 for scope in way.scopes)
-                or any(scope.reads and scope.spends for scope in way.scopes) or type(way.lead) is not bool or type(way.makes) is not bool
+                or any(scope.reads and scope.spends or scope.changes and not scope.spends or type(scope.changes) is not bool
+                       for scope in way.scopes) or type(way.lead) is not bool or type(way.makes) is not bool
                 or any(not re.fullmatch(r"[A-Za-z0-9_-]{3,128}", tool) for scope in way.scopes for tool in scope.tools)
                 # A read-only address that differs only in its query can't be told from the full one.
                 or (way.read_endpoint and _place(way.read_endpoint) in map(_place, (way.endpoint, *(r.endpoint for r in way.regions), *way.also)))
@@ -232,7 +264,7 @@ def _app(row: dict) -> App:
                   "local_check": tuple(sorted((row.get("local_check") or {}).items()))})
 
 
-@cache
+@_read_once
 def catalog() -> tuple[dict[str, App], dict[str, str]]:
     """Every app by id, and the reviewed reference index (reference -> app id)."""
     raw = json.loads(_PATH.read_text(encoding="utf-8")) if _PATH.exists() else {"schema_version": 2, "apps": []}
@@ -266,7 +298,7 @@ def catalog() -> tuple[dict[str, App], dict[str, str]]:
     return apps, index
 
 
-@cache
+@_read_once
 def digest() -> str:
     """Changes whenever attachment or verification rules change, so derived indexes rebuild."""
     try:
@@ -281,7 +313,13 @@ def match(refs: list[str]) -> App | None:
     return next((apps[index[ref]] for ref in refs if ref in index), None)
 
 
-@cache
+def refer_to(refs: list[str], app: App) -> bool:
+    """Whether reviewed references name this app, whichever copy of the directory it was read from."""
+    named = match(refs)
+    return named is not None and named.id == app.id
+
+
+@_read_once
 def _shared_hosts() -> dict[str, dict[tuple, frozenset[str]]]:
     """Each host where customers can have servers of their own: the reviewed addresses there, and the headers they send."""
     found: dict[str, dict[tuple, frozenset[str]]] = {}
@@ -292,7 +330,7 @@ def _shared_hosts() -> dict[str, dict[tuple, frozenset[str]]]:
     return found
 
 
-@cache
+@_read_once
 def _blanks() -> tuple[dict[tuple, tuple[App, Way]], tuple[str, ...]]:
     """The reviewed addresses with a blank only the person can fill (their company's own host or tenant), and what
     ends the hosts where each customer has one (".app.n8n.cloud")."""
@@ -312,7 +350,7 @@ def _the_persons_own(cfg: Mapping[str, Any], app: App, way: Way) -> bool:
     if source.get("marketplace") == "curated":
         return bool(way.recipe) and str(source.get("id") or "").lower() == way.recipe
     if source.get("marketplace") == "official":
-        return match(registry_refs(str(source.get("registry_name") or ""))) is app
+        return refer_to(registry_refs(str(source.get("registry_name") or "")), app)
     return not source and not cfg.get("input_values")  # A recipe not saved yet, never a connection.
 
 
@@ -372,6 +410,23 @@ def _saved_addresses(cfg: Mapping[str, Any]) -> list[str]:
         return [url]  # Still a template: known only by that exact template.
 
 
+_WAYS: tuple[dict, list, dict] | None = None
+
+
+def _ways() -> tuple[list[tuple[App, Way]], dict[Any, list[int]]]:
+    """Every reviewed way, and which of them each address, package and recipe can mean: an app is looked up for each
+    of its tools, and one can offer a thousand."""
+    global _WAYS
+    known = catalog()[0]
+    if _WAYS is None or _WAYS[0] is not known:
+        every, index = [(app, way) for app in known.values() for way in app.ways], {}
+        for number, (_, way) in enumerate(every):
+            for key in {*map(_place, way.addresses()), way.package, ("recipe", way.recipe)}:
+                index.setdefault(key, []).append(number)
+        _WAYS = known, every, index
+    return _WAYS[1], _WAYS[2]
+
+
 def way_of(cfg: Mapping[str, Any] | None) -> tuple[App, Way] | None:
     """The reviewed way a saved connection or a recipe uses: by its exact address (any region), else its package.
     An address only on the same host is the app's (``match``), but not one of its reviewed ways, and a recipe's id
@@ -383,7 +438,9 @@ def way_of(cfg: Mapping[str, Any] | None) -> tuple[App, Way] | None:
     recipe = str(source.get("id") or "").lower() if isinstance(source, Mapping) and source.get("marketplace") == "curated" else ""
     places, packages = set(map(_place, _saved_addresses(cfg))) if cfg.get("url") else set(), [] if cfg.get("url") else recipe_refs(dict(cfg))
     runs = bool(cfg.get("url") or cfg.get("command"))
-    found = [(app, way) for app in catalog()[0].values() for way in app.ways
+    every, index = _ways()
+    keys = [*places, *([_place(str(cfg["url"]))] if cfg.get("url") else packages), *([] if runs else [("recipe", recipe)])]
+    found = [(app, way) for app, way in (every[number] for number in sorted({n for key in keys for n in index.get(key, ())}))
              if (places and (places <= set(map(_place, way.addresses())) or {_place(str(cfg["url"]))} <= set(map(_place, way.addresses())))
                  or way.package and way.package in packages or not runs and recipe and way.recipe == recipe)]
     return next((pair for pair in found if recipe and pair[1].recipe == recipe), found[0] if found else None)
@@ -411,6 +468,32 @@ def reads_only_at(cfg: Mapping[str, Any]) -> bool:
     """Whether a connection uses the address its app keeps for looking things up (Linear's ``/mcp/readonly``)."""
     found = way_of(cfg)
     return bool(found and found[1].read_endpoint and _place(str(cfg.get("url") or "")) == _place(found[1].read_endpoint))
+
+
+@lru_cache(1024)
+def signs_in_at(url: str) -> bool:
+    """Whether the directory says the app at exactly this address signs in, so that a sign-in the person starts may
+    begin there even when the server answers without asking for one. Stricter than ``way_of``: the reviewed address
+    itself, character for character (its query too), never another address of the same app, one the person filled in,
+    or anything a catalog or a server says about itself."""
+    return any(way.kind == "hosted" and way.auth == "oauth"
+               and url in (way.endpoint, way.read_endpoint, *(region.endpoint for region in way.regions))
+               for app in catalog()[0].values() for way in app.ways) if url and "{" not in url else False
+
+
+# Servers whose sign-in Row-Bot can't check safely, so it never offers one there. Microsoft's: their sign-in service
+# names itself with a "{tenantid}" template, which only a token meant for Row-Bot could settle (Microsoft's rule:
+# https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens), and Row-Bot is given one for the server.
+# The weekly catalog check says when one of them could be signed in to after all.
+_CANNOT_SIGN_IN = frozenset({"workiq.svc.cloud.microsoft", "agent365.svc.cloud.microsoft"})
+
+
+def cannot_sign_in(url: str) -> bool:
+    """Whether Row-Bot can't sign in to the server at this address (which may have blanks to fill in), whoever lists it."""
+    try:
+        return (urlsplit(url).hostname or "") in _CANNOT_SIGN_IN
+    except ValueError:
+        return False
 
 
 def sign_in_address(cfg: Mapping[str, Any], read_only: bool) -> str:
@@ -461,7 +544,7 @@ def _mixed(word: str) -> bool:
     return len({"EAST" if kind in _EAST_ASIAN else kind for kind in kinds}) > 1
 
 
-@cache
+@_read_once
 def _app_names() -> frozenset[str]:
     """What no server may call itself, alone or among other words: the directory's apps and their publishers, Row-Bot,
     and the names people trust most here."""
@@ -470,7 +553,7 @@ def _app_names() -> frozenset[str]:
                                  *(app.publisher for app in known if app.publisher)]))
 
 
-@cache
+@_read_once
 def _product_names() -> frozenset[str]:
     """Products the directory knows under one app and writes as a name ("OneDrive", never "email"). Many are ordinary
     words too ("Reader", "Drive"), so only a title that says nothing else is one."""
@@ -552,6 +635,8 @@ def recipe_refs(install: dict | None) -> list[str]:
         else:
             args = []
     else:
+        # An option that names the package counts as the package ("--package=name"), not the program after it.
+        args = [arg.removeprefix("--package=").removeprefix("--from=") for arg in args]
         args = [arg for arg in args if not arg.startswith("-")]
     if not kind or not args:
         return []
@@ -604,7 +689,7 @@ _FILLER = frozenset("""about and any are back but can did does find from get has
 _DETERMINERS = frozenset("a an another it me my some sure that the them this us your".split())
 
 
-@cache
+@_read_once
 def _name_index() -> tuple[re.Pattern, dict[str, App], re.Pattern | None, dict[str, App]]:
     """App names, and the synonyms only one app has, as whole-word patterns with the longest first
     ("Google Analytics" is never also "Google")."""
@@ -622,13 +707,20 @@ def _name_index() -> tuple[re.Pattern, dict[str, App], re.Pattern | None, dict[s
     return pattern(by_name) or re.compile(r"(?!)"), by_name, pattern(only), only
 
 
+def _spelled(text: str) -> str:
+    """A text in small letters with one spelling for both Englishes ("summarise", "summarize"); only ever compared."""
+    text = re.sub(r"(?<=\w{3})is(?=(?:e[ds]?|ing|ation)\b)", "iz", text.casefold())
+    text = re.sub(r"(?<=\w)ys(?=(?:e[ds]?|ing)\b)", "yz", text)
+    return re.sub(r"(?<=col|fav|lab)our|(?<=behavi|neighb)our", "or", text).replace("catalogue", "catalog")
+
+
 def _content(*texts: str) -> set[str]:
     """The telling words of a text, one form for one and many ("meetings", "meeting")."""
-    words = {word for text in texts for word in re.findall(r"[^\W_]{3,}", text.casefold())} - _FILLER - _ASKING
+    words = {word for text in texts for word in re.findall(r"[^\W_]{3,}", _spelled(text))} - _FILLER - _ASKING
     return {re.sub(r"(?<=[^s])s$", "", word) for word in words}
 
 
-@cache
+@_read_once
 def _topics() -> tuple[dict[str, set[str]], dict[str, set[str]]]:
     """The words of what each app is for, and of each category's apps together."""
     each = {app.id: _content(app.summary, *app.synonyms, *app.jobs, *app.example_prompts) for app in catalog()[0].values()}
@@ -643,17 +735,163 @@ def on_topic(app: App, text: str) -> bool:
     return bool((_content(text) - _content(app.name)) & _topics()[0][app.id])
 
 
-def task_in(text: str) -> str:
-    """The job of an app that a text asks for among other words: "send an email" in "send a plain text email". Two
-    words at least, since one ("add") says nothing; the most telling one, then the one most apps do."""
-    asked, jobs = _content(text), Counter(job for app in catalog()[0].values() for job in app.jobs)
-    found = [job for job in jobs if job != text and 1 < len(_content(job)) and _content(job) <= asked]
-    return max(found, key=lambda job: (len(_content(job)), jobs[job], job), default="")
+# How people ask for a job, in everyday words: the kinds of action, and words for one thing. General English only;
+# what each app does is its ``jobs`` in the directory.
+_ACTIONS = {word: kind for kind, words in {
+    "look": """ask browse catch check fetch find get how list look open pull query read review search see show
+               summarize view what when where which who""",
+    "make": "arrange block book build compose convert create design draft draw generate make plan schedule sketch start write",
+    "add": "add jot log note put record save",
+    "send": "dm email forward message post publish reply respond send share text tweet",
+    "change": "archive cancel change close complete delete edit finish mark modify move remove rename reschedule tick update",
+}.items() for word in words.split()}
+_THINGS = {word: thing for thing, words in {
+    "email": "gmail inbox mail", "calendar": "agenda diary", "meeting": "appointment call", "todo": "task",
+    "document": "agreement contract doc", "form": "questionnaire survey", "audio": "recording", "loud": "aloud",
+    "upcoming": "next", "fail": "failed failing", "presentation": "deck powerpoint slide slideshow", "spreadsheet": "excel sheet",
+    "image": "photo photograph pic picture", "music": "song track", "note": "memo", "message": "dm", "invoice": "bill",
+}.items() for word in words.split()}
+_LATER = frozenset("""afternoon all am at be been by do evening every friday help if im just like me monday month morning need
+    night noon of off or our pm saturday so something sunday thursday to too tonight tuesday up us want wednesday
+    weekend whats year""".split())
+_CLAUSES = re.compile(r"[^\w\s'’-]+|\s[-–—]\s|\b(?:and|then|but)\b")
+_POLITE = re.compile(r"^(?:(?:can|could|would|you|i|i'd|we|want|need|like|let|me|to|please|just|also|help|hey|hi|ok|okay)\s+)*")
+_HANDED = frozenset("article document file letter page pdf text".split())  # "Summarise this article" is in the chat already.
+_MADE_HERE = frozenset("document essay flyer image letter logo poster presentation report story".split())
+# Actions said of anything at all: they never tell that an everyday word is an app ("find clay for the class").
+_ANY = frozenset("""add ask book change check create edit find get list look make open plan put read run search see send set share
+    show start turn update view write""".split())
+_PEOPLE_APPS = frozenset(CATEGORIES) - {"developer", "data"}
+
+
+def _asked(clause: str) -> tuple[str, frozenset[str], frozenset[str]]:
+    """What a clause asks for: the kind of action ("" when it names none), the things, one word for each, and those
+    that only say which kind of the next thing is meant (the "payment" of "a payment plan") or where it goes
+    (the "customer" of "send a link to a customer")."""
+    if re.search(r"\bthis (?:chat|conversation)\b", clause.casefold()):
+        return "", frozenset(), frozenset()  # About Row-Bot's own chat, whatever an app could do.
+    plain = re.sub(r"['’]s\b", "", _spelled(clause.strip()))
+    plain = re.sub(r"\bto[ -]do\b(?! (?:it|this|that)\b)", "todo", re.sub(r"\be-mail", "email", plain))
+    plain = re.sub(r"\bon[ -]call\b", "oncall", plain)
+    words = re.findall(r"[^\W_]+", _POLITE.sub("", plain))
+    first, more = (words[0], words[1:]) if words else ("", [])
+    kind = _ACTIONS.get(first) or (first if first in _job_verbs() else "")
+    if first in {"change", "turn"} and "into" in more:
+        kind = "make"  # "Turn this text into speech".
+    things, kinds, last, away, rest = set(), set(), "", False, more if kind and first not in {"email", "text", "message", "note", "tweet"} else words
+    for before, word in zip(["", *rest], rest):
+        last, held = "", last
+        away = away or word == "to" and bool(things)
+        if before == "to" and word in {"bill", "book", "call", "email", "mail", "message", "note", "text"}:
+            continue  # "Add a task to call the plumber" asks for no meeting.
+        said, word = word, re.sub(r"(?<=[^s])s$", "", re.sub(r"ies$", "y", word))
+        thing = _THINGS.get(word, word)
+        if kind == "look" and before in {"this", "these"} and thing in _HANDED:
+            continue
+        if kind == "add" and word == "link":
+            thing = "bookmark"  # "Save this link for later".
+        if thing != word or word == "link" and held or len(word) > 1 and not {said, word} & (_FILLER | _ASKING | _LATER):
+            things.add(thing)
+            kinds |= ({held} - {thing} | ({thing} if away else set())) - {""}  # "A music track" is one thing.
+            last = thing if before else ""  # The first word may be the action itself: "email Sam".
+    if kind in {"make", "add"} and things & {"email", "message", "reply"}:
+        kind = "send"  # "Write an email to Sam".
+    return kind, frozenset(things), frozenset(kinds)
+
+
+@_read_once
+def _job_verbs() -> frozenset[str]:
+    return frozenset(_spelled(job.split()[0]) for app in catalog()[0].values() for job in app.jobs)
+
+
+@_read_once
+def _jobs() -> tuple[tuple[App, str, frozenset[str], str], ...]:
+    """Every job in the directory as ``_asked`` reads it, and when a request for it may say more ("add milk to ..."):
+    ``always`` for the person's own things ("check my calendar") and anything ("read something out loud"); ``asked``,
+    only when the request starts with the action, for sending or making something in an app for everyone."""
+    found = []
+    for app in catalog()[0].values():
+        own = _asked(app.name)[1]
+        for job in app.jobs:
+            kind, things, _ = _asked(job)
+            # Meta Ads' "pause an ad": a word of a longer name can be the very thing.
+            things = things - own or (things if " " in app.name else frozenset())
+            if things:
+                own_things = re.search(r"\b(?:my|our|something)\b", job.casefold())
+                freely = kind in {"make", "add", "send"} and app.category in _PEOPLE_APPS
+                found.append((app, kind, things - {"something"}, "always" if own_things else "asked" if freely else ""))
+    return tuple(found)
+
+
+def _does(kind: str, asked: str, alone: bool) -> bool:
+    """Whether a job of one kind answers a request of another. "Create a task" also adds one; "add a card" makes one
+    only when that is all that is asked for (``alone``), never "make a card for mum"."""
+    return not asked or kind == asked or kind == "make" and asked == "add" or alone and kind == "add" and asked == "make"
+
+
+def doing(text: str, *, sure: bool = False) -> list[App]:
+    """The apps whose jobs a request asks for in its own words: "add milk to my shopping list" is "add to my shopping
+    list". Those that cover the most of it, featured ones first. ``sure``: only when it starts with an action, since
+    a few words with none ("meeting notes") are searched for first."""
+    best: dict[str, tuple[int, App]] = {}
+    for clause in _CLAUSES.split(text.casefold()):
+        kind, things, kinds = _asked(clause)
+        if not things or sure and (not kind or clause.split()[:1] in (["email"], ["text"], ["message"], ["post"], ["note"])):
+            continue
+        for app, does, about, more in _jobs():
+            if _does(does, kind, about == things) and about <= things and (
+                    more == "always" or more and kind and not about <= kinds or len(about) > 1 or about == things):
+                if len(about) > best.get(app.id, (0, app))[0]:
+                    best[app.id] = (len(about), app)
+    most = max((covers for covers, _ in best.values()), default=0)
+    return sorted((app for covers, app in best.values() if covers == most),
+                  key=lambda app: (app.featured_rank is None, app.featured_rank or 0, app.name))
+
+
+def asks_for_one_thing(text: str) -> bool:
+    """Whether a request is an action and one word for the thing ("find a job"): too little to match a listing's text on."""
+    return any(kind and len(things) == 1 for kind, things, _ in map(_asked, _CLAUSES.split(text.casefold())))
+
+
+def made_here(text: str) -> bool:
+    """Whether a request is to make what Row-Bot makes itself (a presentation, a picture, a letter), so no app is needed."""
+    return any(kind == "make" and things & _MADE_HERE for kind, things, _ in map(_asked, _CLAUSES.split(text.casefold())))
 
 
 def _product(app: App, word: str) -> bool:
     """Whether a synonym is itself a product's name: the directory writes it as one (Google's "Gmail", never "email")."""
     return any(re.search(rf"(?<=[\w,] ){re.escape(word)}(?!\w)", text) for text in (app.summary, *app.example_prompts))
+
+
+def _fits(app: App, request: str) -> bool:
+    """Whether an app does the kind of thing a request starts with, so its name in small letters after it is the
+    app's: "share it on zoom", never "model it in clay"."""
+    words = re.findall(r"\w+", _POLITE.sub("", _spelled(request)))
+    verbs = {_spelled(job.split()[0]) for job in app.jobs}
+    return bool(words) and (words[0] in verbs or _ACTIONS.get(words[0]) == "send" in {_ACTIONS.get(verb) for verb in verbs})
+
+
+def _addressed(app: App, text: str, hit: re.Match) -> bool:
+    """Whether an everyday word in small letters is the app of that name: a request names it as one names a service,
+    with no "a" or "the", and speaks of what the app's own jobs and synonyms do. "Query snowflake" and "post to ghost",
+    never "a snowflake landed on my nose", "a ghost story" or "ask mollie about lunch"."""
+    start = max((gap.end() for gap in _CLAUSES.finditer(text, 0, hit.start())), default=0)
+    ends = _CLAUSES.search(text, hit.end())
+    before = re.findall(r"\w+", _POLITE.sub("", _spelled(text[start:hit.start()]).lstrip()))
+    after = re.findall(r"\w+", _spelled(text[hit.end():ends.start() if ends else len(text)]))
+    if not before or before[0] not in _ACTIONS and before[0] not in _job_verbs():
+        return False
+    own = _content(*app.synonyms, *app.jobs)
+    said = (_content(" ".join([*before, *after[:1]])) | {before[0]} & own) - _ANY - _content(app.name)
+    if before[-1] in {"my", "our"}:  # "query my snowflake tables", never "update my linear equations".
+        return bool(after and said & own and _content(after[0]) & (own | _topics()[1][app.category]))
+    if after and after[0] not in {"about", "for", "from", "with"} and not _content(after[0]) & own:
+        return False
+    if len(before) == 1:  # "query snowflake"; a person's name takes "ask".
+        return bool(said & own or before[0] != "ask" and _content(*after) & own - _ANY)
+    # "Send the payment link to mollie" may well be for a person.
+    return before[-1] in {"at", "from", "in", "into", "on", "to", "using", "via"} and bool(said & own) and not (
+        before[-1] == "to" and before[0] in {"email", "forward", "give", "message", "reply", "send", "share", "text"})
 
 
 def _called(app: App, text: str, hit: re.Match, loosely: bool) -> bool:
@@ -663,12 +901,18 @@ def _called(app: App, text: str, hit: re.Match, loosely: bool) -> bool:
     after = re.findall(r"\w+", text[hit.end():].casefold())
     if {*before, *after} <= _ASKING:
         return True
-    if after[:1] and after[0] in _DETERMINERS:
-        return False
-    if hit.group() == app.name:
+    if after[:1] and after[0] in _DETERMINERS or after[:1] == ["of"]:
+        return False  # "craft a message", "in front of everyone".
+    if hit.group() == app.name and not app.name.islower():
         return bool(before) or loosely
-    if not loosely or len(app.name) < 2 or before[-1:] and before[-1] in {"a", "an", "another", "some"}:
-        return False  # "a sanity check".
+    if _addressed(app, text, hit):
+        return True
+    if before and before[-1] in {"in", "on", "to"} and not after and _fits(app, " ".join(before[:-1])):
+        return True  # "upload the report to box", "share it on zoom".
+    if not loosely or len(app.name) < 2:
+        return False
+    if before[-1:] and before[-1] in {"a", "an", "another", "some"}:  # "a zoom meeting", never "a sanity check".
+        return bool(after) and after[0] in {word.removesuffix("s") for synonym in app.synonyms for word in synonym.casefold().split()}
     if after and on_topic(app, after[0]):  # "craft docs", "my zoom meetings"; not "fathom why".
         return True
     if not before or before[-1] not in _PLACING or before[-2:-1] == ["it"] or after and after[0] not in _ASKING:
@@ -697,6 +941,25 @@ def named(text: str, *, loosely: bool = False) -> list[App]:
             if hit.group()[0].isupper() and (hit.start() or _product(app, hit.group())):
                 found.setdefault(app.id, app)
     return list(found.values())
+
+
+def names_in(text: str) -> list[tuple[App, re.Match]]:
+    """Every place an app's name stands in a text, as a whole word, whatever it means there."""
+    names_, by_name, _, _ = _name_index()
+    return [(by_name[hit.group().casefold()], hit) for hit in names_.finditer(text)]
+
+
+def first_action(sentence: str) -> tuple[str, bool]:
+    """A sentence's first word after "please" and "can you", and whether apps list doing that as their work."""
+    words = re.findall(r"[^\W_]+", _POLITE.sub("", _spelled(sentence.strip())))
+    first = words[0] if words else ""
+    return first, first in _ACTIONS or first in _job_verbs()
+
+
+def only_words(text: str) -> list[App]:
+    """The apps with an everyday name whose name is somewhere in a text, whether or not it means them (``named``)."""
+    names_, by_name, _, _ = _name_index()
+    return [app for hit in names_.finditer(text) if (app := by_name[hit.group().casefold()]).ordinary_name]
 
 
 def not_made_by(refs: list[str], *texts: str, about: str = "") -> App | None:

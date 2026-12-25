@@ -3395,6 +3395,13 @@
           "title": "Evicted Skill Id",
           "type": "string"
         },
+        "hold_id": {
+          "default": "",
+          "maxLength": 16,
+          "pattern": "^(del-[0-9a-f]{12})?$",
+          "title": "Hold Id",
+          "type": "string"
+        },
         "job_id": {
           "default": "",
           "maxLength": 64,
@@ -3427,7 +3434,8 @@
             "row_bot_sandbox",
             "sandbox_reply",
             "computer_use_setup",
-            "memory_saved"
+            "memory_saved",
+            "file_deleted"
           ],
           "title": "Kind",
           "type": "string"

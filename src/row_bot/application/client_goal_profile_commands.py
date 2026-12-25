@@ -499,6 +499,9 @@ def _goal_review(
     current = _current_goal(goal_owner, conversation_id)
     current_id = str(current.get("id") or "") if current else None
     current_revision = str(int(current.get("revision") or 0)) if current else "none"
+    if operation == "clear" and current and str(payload["revision"]).isdecimal():
+        # Stop is about this run, however far it got since the person saw it: each step moves its revision.
+        current_revision = str(payload["revision"])
     if payload["goal_id"] != current_id or payload["revision"] != current_revision:
         raise GoalProfileCommandError("goal_revision_conflict", current_revision)
     objective: str | None = None
@@ -508,23 +511,19 @@ def _goal_review(
     reason: str | None = None
     if operation == "start":
         done_means = _bounded(payload.get("done_means"), goal_checks.DONE_MEANS_CHARS) or None
-        check_command = _bounded(payload.get("check_command"), goal_checks.COMMAND_CHARS) or None
-        if check_command and ("\n" in check_command or "\r" in check_command):
-            raise GoalProfileCommandError("invalid_fields")
-        if check_command:
-            check = _check_review(conversation_id, check_command)
+        check_command, check = _reviewed_check(conversation_id, payload)
         objective = _text(payload["objective"], 4096, required=True)
         if payload["reason"] is not None:
             raise GoalProfileCommandError("invalid_command")
     elif operation == "edit":
-        # The person's own words for what done means replace Row-Bot's draft (5.6 K1).
-        done_means = _bounded(payload.get("done_means"), goal_checks.DONE_MEANS_CHARS)
+        # The person's own words for what done means replace Row-Bot's draft (5.6 K1), or the check they add.
+        done_means = _bounded(payload.get("done_means"), goal_checks.DONE_MEANS_CHARS) or None
+        check_command, check = _reviewed_check(conversation_id, payload)
         if (
             not current
-            or not done_means
+            or (done_means is None) == (check is None)
             or payload["objective"] is not None
             or payload["reason"] is not None
-            or payload.get("check_command") is not None
         ):
             raise GoalProfileCommandError("invalid_command")
         if current.get("status") not in _RUNNING:
@@ -583,6 +582,16 @@ def _bounded(value: object, characters: int) -> str:
     if len(text) > characters:
         raise GoalProfileCommandError("invalid_fields")
     return text
+
+
+def _reviewed_check(conversation_id: str, payload: Mapping[str, Any]) -> tuple[str | None, dict[str, Any] | None]:
+    """The check a goal command sets and its review, or nothing without one."""
+    command = _bounded(payload.get("check_command"), goal_checks.COMMAND_CHARS) or None
+    if command is None:
+        return None, None
+    if "\n" in command or "\r" in command:
+        raise GoalProfileCommandError("invalid_fields")
+    return command, _check_review(conversation_id, command)
 
 
 def _check_review(conversation_id: str, command: str) -> dict[str, Any]:
@@ -824,7 +833,8 @@ def _execute_goal(
     goal_id = review["goal_id"]
     revision = int(review["revision"])
     if operation == "edit":
-        updated = goal_owner.set_done_means(goal_id, review["done_means"], expected_revision=revision)
+        updated = (goal_owner.set_check(goal_id, review["check"], expected_revision=revision) if review["check"]
+                   else goal_owner.set_done_means(goal_id, review["done_means"], expected_revision=revision))
         if updated is None:
             raise GoalProfileCommandError("goal_revision_conflict")
         return updated
@@ -843,7 +853,7 @@ def _execute_goal(
         reason=review["reason"] or default_reason,
         verdict=verdict,
         finish_run_status=finish,
-        expected_revision=revision,
+        expected_revision=None if operation == "clear" else revision,
     )
     if updated is None:
         raise GoalProfileCommandError("goal_revision_conflict")

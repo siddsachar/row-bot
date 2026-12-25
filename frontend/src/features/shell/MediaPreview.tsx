@@ -7,11 +7,20 @@ import {
   type MouseEvent,
   type SyntheticEvent,
 } from 'react';
-import { Download, File as FileIcon, Maximize2 } from 'lucide-react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  File as FileIcon,
+  Maximize2,
+  Trash2,
+} from 'lucide-react';
 import { clientError } from '../../api/errors';
 import { useRuntime } from '../../runtime';
 import { useNotify, useOverlay } from '../../ui/overlays';
 import { announceSaved } from './save-file';
+import { formatBytes } from './format-bytes';
+import { useFileDeleted } from './deleted-files';
 import { Button, IconButton } from '../../ui/primitives';
 import { readAhead, resumed } from '../video/media-urls';
 import SafeMarkdown from './chat-parity-markdown';
@@ -96,11 +105,7 @@ export function fileKind(mime: string, name = ''): string {
   return extension ? `${extension} file` : 'File';
 }
 
-export function formatBytes(value: number) {
-  if (value < 1024) return `${value} B`;
-  if (value < 1024 * 1024) return `${Math.ceil(value / 1024)} KB`;
-  return `${(value / (1024 * 1024)).toFixed(1)} MB`;
-}
+export { formatBytes };
 
 // Results are immutable per reference, so a settled download is kept for the
 // session (bounded) and reused when the same result mounts again, for example
@@ -326,7 +331,10 @@ export const MediaPreview = memo(function MediaPreview({
     reference: string;
     mime: string;
     message: string;
+    /** The file isn't there any more: nothing to try again. */
+    gone: boolean;
   } | null>(null);
+  const deleted = useFileDeleted(reference);
   const [failedUrl, setFailedUrl] = useState('');
   const [attempt, setAttempt] = useState(0);
   // A browser that can't play a video's H.264 plays its WebM copy (G1).
@@ -352,7 +360,7 @@ export const MediaPreview = memo(function MediaPreview({
   }, []);
 
   useEffect(() => {
-    if (onDemand) return;
+    if (onDemand || deleted) return;
     const abort = new AbortController();
     let owned = '';
     setResult(null);
@@ -427,16 +435,22 @@ export const MediaPreview = memo(function MediaPreview({
         });
       })
       .catch((cause: unknown) => {
-        if (!abort.signal.aborted)
-          setError({ reference, mime, message: clientError(cause).message });
+        if (abort.signal.aborted) return;
+        const { code, message } = clientError(cause);
+        setError({ reference, mime, message, gone: code === 'not_found' });
       });
     return () => {
       abort.abort();
       if (owned) URL.revokeObjectURL(owned);
     };
-  }, [controller, reference, mime, attempt, onDemand, fill]);
+  }, [controller, reference, mime, attempt, onDemand, fill, deleted]);
   useEffect(() => () => webmFetch.current?.abort(), []);
 
+  if (
+    deleted ||
+    (error?.reference === reference && error.mime === mime && error.gone)
+  )
+    return <DeletedPreview reference={reference} label={label} />;
   if (onDemand)
     return (
       <FileOnDemand
@@ -753,6 +767,22 @@ export const MediaPreview = memo(function MediaPreview({
   );
 });
 
+/** In place of a file that was deleted from its chat: what it was, and nothing to press. */
+function DeletedPreview({
+  reference,
+  label,
+}: {
+  reference: string;
+  label?: string;
+}) {
+  return (
+    <p className="media-preview-gone" data-media-ref={reference}>
+      <Trash2 size={15} aria-hidden />
+      {label ? `“${label}” was deleted.` : 'This file was deleted.'}
+    </p>
+  );
+}
+
 /**
  * A picture in the viewer: its screen copy at once, then the file itself in
  * the same place. `density` is the copy's width by the file's, so the copy
@@ -914,7 +944,11 @@ export function AttachmentThumbnail({
   } | null>(null);
   const [failed, setFailed] = useState('');
   const [ready, setReady] = useState('');
+  const deleted = useFileDeleted(reference);
+  const [gone, setGone] = useState('');
   useEffect(() => {
+    if (deleted) return;
+    setGone('');
     const abort = new AbortController();
     let owned = '';
     controller.attachmentThumbnail(reference, abort.signal).then(
@@ -927,15 +961,17 @@ export function AttachmentThumbnail({
         owned = URL.createObjectURL(blob);
         setThumbnail({ reference, url: owned });
       },
-      () => {
-        if (!abort.signal.aborted) setFailed(reference);
+      (cause: unknown) => {
+        if (abort.signal.aborted) return;
+        if (clientError(cause).code === 'not_found') setGone(reference);
+        else setFailed(reference);
       },
     );
     return () => {
       abort.abort();
       if (owned) URL.revokeObjectURL(owned);
     };
-  }, [controller, reference]);
+  }, [controller, reference, deleted]);
   const open = () => openMediaViewer(overlay, { reference, mime, name, size });
   const view = (
     <IconButton size="sm" label={`View ${name} full size`} onClick={open}>
@@ -945,6 +981,8 @@ export function AttachmentThumbnail({
   const loaded = thumbnail?.reference === reference ? thumbnail.url : '';
   // Read in full before it takes the waiting place: the message keeps its height.
   const shown = loaded && ready === loaded ? loaded : '';
+  if (deleted || gone === reference)
+    return <DeletedPreview reference={reference} label={name} />;
   if (failed === reference)
     return (
       <div
@@ -1018,6 +1056,50 @@ export function AttachmentThumbnail({
   );
 }
 
+/** A recording kept in several files: one part at a time, each with its player and download. */
+function PartsPreview({
+  references,
+  mime,
+  name,
+}: {
+  references: readonly string[];
+  mime: string;
+  name: string;
+}) {
+  const [part, setPart] = useState(0);
+  const label = `${name}, part ${part + 1} of ${references.length}`;
+  return (
+    <div className="media-parts">
+      <MediaPreview
+        reference={references[part]}
+        mime={mime}
+        label={label}
+        downloadName={defaultDownloadName(mime, `${name} part ${part + 1}`)}
+        fill
+      />
+      <div className="media-parts-steps" role="group" aria-label="Parts">
+        <IconButton
+          label="Previous part"
+          disabled={part === 0}
+          onClick={() => setPart(part - 1)}
+        >
+          <ChevronLeft size={18} aria-hidden />
+        </IconButton>
+        <span aria-live="polite">
+          Part {part + 1} of {references.length}
+        </span>
+        <IconButton
+          label="Next part"
+          disabled={part === references.length - 1}
+          onClick={() => setPart(part + 1)}
+        >
+          <ChevronRight size={18} aria-hidden />
+        </IconButton>
+      </div>
+    </div>
+  );
+}
+
 /** A picture or video by its reference, opened in the media viewer: as large
  * as the window allows, with its player and download (a post's files are
  * checked there before they go out). *title*: the viewer's heading when it
@@ -1030,13 +1112,21 @@ export function openMediaViewer(
     name: string;
     size?: number;
     title?: string;
+    /** A long recording's other files, in order: the viewer steps through them. */
+    laterParts?: readonly string[];
   },
 ) {
   overlay.open({
     title: media.title ?? media.name,
     description: '',
     className: 'media-lightbox',
-    content: (
+    content: media.laterParts?.length ? (
+      <PartsPreview
+        references={[media.reference, ...media.laterParts]}
+        mime={media.mime}
+        name={media.name}
+      />
+    ) : (
       <MediaPreview
         reference={media.reference}
         mime={media.mime}

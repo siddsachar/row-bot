@@ -514,8 +514,8 @@ def test_beats_are_marked_while_recording_and_kept_with_the_saved_recording(brow
     assert recordings._load(recordings._record_path(record)).beats == record.beats
 
 
-def test_a_recording_in_parts_saves_each_part_and_its_working_files_go(browser, monkeypatch):
-    """V8: each part is a file of the chat, in order; the capture's own files are removed, after a crash too."""
+def test_a_recording_in_parts_saves_each_part_and_only_then_do_its_working_files_go(browser, monkeypatch):
+    """V8: each part is a file of the chat, in order; the capture's own files are removed then, and kept after a crash."""
     from row_bot.application import attachments
 
     saved: list[tuple[str, str, bytes]] = []
@@ -557,7 +557,7 @@ def test_a_recording_in_parts_saves_each_part_and_its_working_files_go(browser, 
     assert recordings._load(recordings._record_path(record)).later_parts == record.later_parts
     assert not any(part.exists() for part in parts), "the capture's own files go"
 
-    # Row-Bot closed while a long recording ran: at the next start its parts go too.
+    # Row-Bot closed while a long recording ran: at the next start its parts are still there (5.6).
     left = recordings.Recording(recording_id="rec-0badc0de", conversation_id="conversation-a", kind="browser",
                                 started_at=1.0, max_seconds=0)
     leftovers = [Path(recordings.working_path(left)), Path(recordings.working_path(left)).with_name("rec-0badc0de-2.mp4")]
@@ -565,7 +565,7 @@ def test_a_recording_in_parts_saves_each_part_and_its_working_files_go(browser, 
         leftover.write_bytes(b"part")
     recordings._save(left)
     assert recordings.sweep_leftovers() == 1
-    assert not any(leftover.exists() for leftover in leftovers)
+    assert recordings.kept_videos(recordings.get("rec-0badc0de")) == leftovers
     assert first.parent.exists(), "only that recording's files"
 
 

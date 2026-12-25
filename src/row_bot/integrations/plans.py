@@ -46,6 +46,7 @@ _LOCK = threading.RLock()  # Guards the sets below; held only briefly.
 _PLAN_LOCKS: dict[str, threading.RLock] = {}
 _RUNNING: set[str] = set()
 _CANCELLED: set[str] = set()
+_STOP_WAIT = 8.0  # Seconds a Stop waits for the step under way to end.
 # What a server that failed to start wrote, by plan: (step id, masked lines). Only in memory, never in a plan's
 # record, and shown only to the owner at this computer (F22).
 _LOGS: dict[str, tuple[str, list[str]]] = {}
@@ -148,7 +149,7 @@ def _mcp_steps(row: dict, cfg: dict, intent: str) -> tuple[list[dict], dict, dic
     requirements = facts._requirements(cfg)
     setup = facts.mcp_setup({"requirements": requirements}, cfg)
     codes = {b["code"] for b in row.get("blockers", [])}
-    signed_in = setup["credential_configured"] and "expired" not in codes
+    signed_in = setup["credential_configured"] and not codes & {"expired", "key_refused"}
     hosted = cfg.get("transport", "stdio") != "stdio"
     app = apps.match(facts._mcp_refs(cfg))
     steps = [_step("consent", title="Before you connect")]
@@ -184,7 +185,8 @@ def _mcp_steps(row: dict, cfg: dict, intent: str) -> tuple[list[dict], dict, dic
     if fields:
         done = (not (setup["auth_mode"] == "api_key" and not signed_in) and not setup["inputs_missing"]
                 and (signed_in or not inputs.places(cfg)))
-        if done and not signed_in and any(f["secret"] for f in fields) and row["lifecycle"] == "available":
+        if done and not signed_in and any(f["secret"] for f in fields) and (row["lifecycle"] == "available"
+                                                                            or intent == "fix" and _unseen(cfg, setup)):
             done = False  # A key it can do without is still offered once, while connecting.
         steps.append(_step("inputs", "done" if done else "pending",
                            "Add your key" if all(f["secret"] for f in fields) else "Add your settings", inputs=fields,
@@ -215,7 +217,8 @@ def _mcp_steps(row: dict, cfg: dict, intent: str) -> tuple[list[dict], dict, dic
                            sign_in={"method": method, "authorization_url": None}))
     installed = row["lifecycle"] != "available"
     accepted = setup["catalog_accepted"] and "tools_not_accepted" not in codes
-    retest = bool(codes & {"connection_failed", "tools_changed", "expired", "tools_not_accepted", "sign_in_required", "key_required"})
+    retest = bool(codes & {"connection_failed", "tools_changed", "expired", "key_refused", "tools_not_accepted",
+                           "sign_in_required", "key_required"})
     checked = installed and accepted and not (intent == "fix" and retest)
     steps.append(_step("test", "done" if checked or intent == "access" else "pending", "Check the connection"))
     steps.append(_step("access", "done" if checked and intent != "access" else "pending", f"Choose what {name} can do",
@@ -232,13 +235,31 @@ def _mcp_steps(row: dict, cfg: dict, intent: str) -> tuple[list[dict], dict, dic
             # Skips itself unless the choice allows changes that its sign-in, made to look things up, can't make.
             steps.insert(1, _step("allow_changes", "pending", f"Allow {name} to make changes",
                                   sign_in={"method": method, "authorization_url": None}))
+    # Signed in already, and not set up yet: what to allow was chosen then, so the sheet shows it and offers nothing to tick.
+    signed = any(s["type"] == "sign_in" and s["state"] == "done" for s in steps)
+    choosing = intent != "access" and setup["auth_mode"] in {"oauth", "unknown"} and not signed
     # Turning a connection on also turns on MCP when it is off, which can wake other connections.
     standalone = row.get("target") in (None, {"kind": "standalone"})
     consent = {"destinations": [setup["destination"]] if hosted else [], "runs_locally": not hosted,
-               "downloads": [s["runtime"]["label"] for s in steps if s["type"] == "runtime" and s["state"] == "pending"],
+               "downloads": [_DOWNLOADS.get(s["runtime"]["id"], s["runtime"]["label"]) for s in steps
+                             if s["type"] == "runtime" and s["state"] == "pending"],
                "access_preset": presets.DEFAULT, "turns_on_mcp": intent != "access" and standalone and not _mcp_on(),
                # Connecting an app is asking to use it: chats can, unless the person later turns that off (B308).
-               "turns_on_chats": intent != "access" and standalone and not _chats_on(), "cleanup": False}
+               "turns_on_chats": intent != "access" and standalone and not _chats_on(), "cleanup": False,
+               # What its sign-in can allow, in the reviewed way's words: agreed to before signing in.
+               "permissions": permissions.offered(cfg) if choosing else [],
+               "makes": intent != "access" and not signed and permissions.makes(cfg)}
+    if choosing and (cfg.get("auth") or {}).get("mode") == "oauth" and cfg["auth"].get("credential_ref"):
+        asked = permissions.asked_reads_only(cfg)
+        consent["signed_before"] = {"reads_only": cfg["auth"].get("read_only") is True if asked is None else asked,
+                                    "spends": [item["name"] for item in consent["permissions"] if item["name"] in permissions.ticked(cfg)]}
+    if setup["package_required"] and any(s["type"] == "runtime" and s["state"] == "pending" for s in steps):
+        # Fetched while the package is checked, before its own review: so it is said here, before anything starts.
+        if python := packages.python_download(cfg):
+            consent["downloads"][-1] += f", and {python}"  # Said with the package that needs it.
+    if signed and any(s["type"] == "access" and s["state"] == "pending" for s in steps):
+        consent["signed_in"] = {"allowed": (permissions.view(cfg) or {}).get("allowed", [])[:200],
+                                "limited": (cfg.get("auth") or {}).get("read_only") is True}
     declaration = {"transport": cfg.get("transport"), "url": cfg.get("url", ""), "command": cfg.get("command", ""),
                    "args": cfg.get("args", []), "headers": sorted(cfg.get("headers") or {}), "env": sorted(cfg.get("env") or {}),
                    "auth": setup["auth_mode"], "bindings": setup["bindings"], "source": cfg.get("source") or {}}
@@ -300,6 +321,13 @@ def _fields(cfg: dict, setup: dict, app: apps.App | None) -> list[dict]:
                       "description": description, "format": item.get("format", "string"),
                       "saved": item["secret"] and stored})
     return found[:32]
+
+
+def _unseen(cfg: dict, setup: dict) -> bool:
+    """Whether an earlier setup stopped before its settings were ever saved: Redis would then use this computer's own
+    address, which nobody was shown."""
+    return (not cfg.get("input_values") and not setup["catalog_accepted"]
+            and any(not item["secret"] for item in setup["inputs"]))
 
 
 def _shown(item: dict, keep: tuple[str, ...]) -> tuple[str, str]:
@@ -482,6 +510,17 @@ def view(plan: dict) -> dict:
         if sign_in is not None:  # How long its link or code still works, by this computer's clock, never the device's.
             ends = sign_in.pop("expires_at", None)
             sign_in["expires_in"] = max(0, min(3600, int(ends - _now()))) if ends and step["state"] == "waiting" else None
+        if plan["state"] != "running" or step["state"] != "running" or plan.get("kind") != "mcp":
+            continue
+        # Installing a package or checking an app's files can take a while: it can be stopped, and says how far it is.
+        if step["type"] == "runtime" and (step.get("runtime") or {}).get("id") in PACKAGES:
+            # What it said before was the question the person has just answered.
+            step.update(message="Installing it. A large app can take a minute." if step.get("review") else "", can_stop=True)
+        elif plan.get("server_id") and step["type"] in {"test", "enable"}:
+            from row_bot.application.capability_runtime_controls import checking
+            progress = checking(plan["server_id"])
+            if progress is not None:
+                step.update(message=facts.checking(progress), can_stop=True)
     value["next_action"] = next_action(plan)
     value["consent_token"] = ""
     return value
@@ -529,7 +568,8 @@ def _overrides(value: dict | None) -> dict:
 # --- Runner ------------------------------------------------------------------
 
 def start(ctx: Context, row: dict, reference: dict, *, digest: str, intent: str = "", preset: str = "",
-          plan_id: str = "", overrides: dict | None = None, cleanup: bool = False, background: bool = False) -> dict:
+          plan_id: str = "", overrides: dict | None = None, spends: list[str] | None = None, cleanup: bool = False,
+          background: bool = False) -> dict:
     """Admit one consented plan and run it (in the background when asked) to its first pause."""
     from row_bot.runtime import admissions
     open_plan(ctx, row["id"])  # An abandoned pause on this item expires here, freeing it.
@@ -540,6 +580,9 @@ def start(ctx: Context, row: dict, reference: dict, *, digest: str, intent: str 
         raise PlanError("plan_unsupported")
     if preset and preset not in presets.PRESETS:
         raise PlanError("invalid_access_preset")
+    offered = {item["name"] for item in plan["consent"].get("permissions") or [] if item["kind"] == "spends"}
+    if set(spends or ()) - offered:
+        raise PlanError("plan_changed")  # Only a permission the sheet offered can be ticked.
     installed = row["lifecycle"] != "available"
     target = row.get("target") if installed else None
     reference = dict(reference)
@@ -548,15 +591,17 @@ def start(ctx: Context, row: dict, reference: dict, *, digest: str, intent: str 
     if plan["intent"] in _DONE:
         reference.update(source_url=row["source_url"], pin=row["pin"], lifecycle=row["lifecycle"],
                          identity=row["canonical_identity"])
-    plan_id = plan_id or str(uuid4())
+    plan_id, chosen = plan_id or str(uuid4()), preset
     if plan["intent"] in _KEEPS_STATE and not preset:
         current = next(s["access"]["preset"] for s in plan["steps"] if s["type"] == "access")
         # Set tool by tool: those stay, and this is for new ones, within what its sign-in was made for.
         limited = installed and row["kind"] == "mcp" and _limited({"target": target, "server_id": row["owner_ref"]})
         preset = current if current in presets.PRESETS else "read_only" if limited else presets.DEFAULT
+    if not preset and (plan["consent"].get("signed_in") or {}).get("limited"):
+        preset = "read_only"  # Chosen when signing in: more than that couldn't be accepted with this sign-in.
     record = {**plan, "plan_id": plan_id, "owner": ctx.owner_id, "state": "running", "preset": preset or presets.DEFAULT,
               "_keep_off": plan["intent"] in _KEEPS_STATE and row["lifecycle"] != "installed",
-              "overrides": _overrides(overrides), "reference": {k: v for k, v in reference.items() if k != "cfg"},
+              "_chose": bool(chosen), "_spends": sorted(set(spends or ())), "overrides": _overrides(overrides), "reference": {k: v for k, v in reference.items() if k != "cfg"},
               "target": None if target in (None, {"kind": "standalone"}) else target,
               "server_id": row["owner_ref"] if row["kind"] == "mcp" and installed else None, "_commands": {},
               # Agreed to let chats use apps (half of "Use apps"): only while its settings stay as they were (B308).
@@ -614,19 +659,36 @@ def _stop(ctx: Context, record: dict, state: str, message: str) -> None:
     _save(record, terminal=True)
 
 
+def _stop_starting(ctx: Context, record: dict) -> None:
+    """End the test or connection this plan sent that isn't up yet: its files are being checked, say."""
+    from row_bot.application.capability_runtime_controls import stop_command
+    for name in ("test:probe", "enable:connect"):
+        command = record["_commands"].get(name)
+        if command and command.get("command_id"):
+            stop_command(ctx.mcp_owner_id, command["command_id"], validate=ctx.validate)
+
+
 def cancel(ctx: Context, plan_id: str) -> dict:
-    """Stop a plan. A pending sign-in is cancelled; finished steps are kept, never undone."""
-    record, open_ = _load(ctx.owner_id, plan_id)
-    if not open_:
-        return view(record)
-    with _plan_lock(plan_id), _LOCK:
-        if plan_id in _RUNNING:
-            _CANCELLED.add(plan_id)
+    """Stop a plan. A pending sign-in is cancelled, and so is a connection still starting; finished steps are kept,
+    never undone. A step under way ends at its next safe point, waited for here for a few seconds."""
+    until = time.monotonic() + _STOP_WAIT
+    while True:
+        record, open_ = _load(ctx.owner_id, plan_id)
+        if not open_:
+            return view(record)
+        with _plan_lock(plan_id), _LOCK:
+            running = plan_id in _RUNNING
+            (_CANCELLED if running else _RUNNING).add(plan_id)  # No run starts while the plan is being cancelled.
+        if not running:
+            break
+        _stop_starting(ctx, record)
+        if time.monotonic() > until:
             raise PlanError("operation_pending")
-        _RUNNING.add(plan_id)  # No run starts while the plan is being cancelled.
+        time.sleep(0.05)
     try:
         record, open_ = _load(ctx.owner_id, plan_id)
         if open_:
+            _stop_starting(ctx, record)
             _stop(ctx, record, "cancelled", _MESSAGES["plan_cancelled"])
     finally:
         with _LOCK:
@@ -692,6 +754,20 @@ def open_plan(ctx: Context, item_id: str) -> dict | None:
     mine = next((command for command in pending["items"] if command["owner_id"] == ctx.owner_id), None)
     found = read_plan(ctx, mine["command_id"]) if mine else None
     return None if found is None or found["state"] == "expired" else found
+
+
+def being_set_up() -> set[str]:
+    """The ids of the directory's apps someone is setting up now, from the saved plans alone (nothing is checked)."""
+    from row_bot.runtime import admissions
+    found = set()
+    try:
+        for command in admissions.read_unfinished_commands(prefixes=("integrations:plan:",), limit=32)["items"]:
+            if command["type"] == "integrations.plan":
+                record = _load(command["owner_id"], command["command_id"])[0]
+                found.add("" if _stale(record) else str(record.get("app_id") or ""))  # Left long ago: not under way.
+    except (admissions.AdmissionError, PlanError):
+        logger.debug("Setups in progress are unavailable", exc_info=True)
+    return found - {""}
 
 
 def left_behind(ctx: Context, exists: Callable[[str], bool]) -> list[tuple[dict, dict]]:
@@ -805,7 +881,14 @@ def _run(ctx: Context, record: dict) -> dict:
             record.update(state="uncertain", pause=None, message=_MESSAGES["change_unconfirmed"])
             _save(record)
         else:
+            if plan_id in _CANCELLED:  # Whatever the step says of itself, it ended because the person stopped it.
+                error = PlanError("plan_cancelled")
+                code = error.code
             message = getattr(error, "message", "") or _MESSAGES.get(code) or _failure(record, step, code)
+            held = _held_by(record) if code == "mcp_configuration_recovery_required" else None
+            if held:  # Which app, and the way to it: "another app" leaves the person looking for it.
+                record["blocked_by"] = held
+                message = f"{held['name']} is still being set up or signed in to. Finish or stop that, then try again."
             if code != "plan_cancelled":  # The code only (never a value): what support needs when the message is general.
                 logger.warning("A %s step stopped: %s", step["type"] if step else "plan", str(code)[:80],
                                exc_info=not isinstance(error, PlanError))
@@ -825,6 +908,15 @@ def _run(ctx: Context, record: dict) -> dict:
         facts.invalidate()
         _publish_live("monitor")  # What this app needs from the person may have changed: Home reads it again now.
     return view(record)
+
+
+def _held_by(record: dict) -> dict | None:
+    """The app whose unfinished change stopped this plan, when Row-Bot can tell."""
+    try:
+        return facts.holding(record.get("target"), record.get("server_id") or "")
+    except Exception:  # The general message still says what to do.
+        logger.warning("The app being set up could not be named", exc_info=True)
+        return None
 
 
 def _supersede(ctx: Context, record: dict) -> None:
@@ -900,8 +992,8 @@ def finish_sign_in(ctx: Context, plan_id: str, address: str) -> dict:
             # Not waiting for a sign-in any more: it got its answer (the address was used), or it ended.
             def signed_in(item: dict) -> bool:
                 try:
-                    return auth_status(owner_id=ctx.owner_id, command_id=record[_auth_key(item)],
-                                       validate=ctx.validate)["state"] == "signed_in"
+                    status = auth_status(owner_id=ctx.owner_id, command_id=record[_auth_key(item)], validate=ctx.validate)
+                    return status["state"] == "signed_in" or bool(status.get("received"))
                 except McpAuthError:
                     return False
             used = any(s["state"] == "done" or signed_in(s) for s in signing)
@@ -912,7 +1004,7 @@ def finish_sign_in(ctx: Context, plan_id: str, address: str) -> dict:
 
 
 def _observe_sign_in(ctx: Context, record: dict, step: dict) -> str:
-    from row_bot.application.client_mcp_auth import auth_status
+    from row_bot.application.client_mcp_auth import _settle_recovered, auth_status
     from row_bot.runtime import admissions
     key = _auth_key(step)
     if not record.get(key):
@@ -924,6 +1016,10 @@ def _observe_sign_in(ctx: Context, record: dict, step: dict) -> str:
     result = auth_status(owner_id=ctx.owner_id, command_id=record[key], validate=ctx.validate)
     _show_sign_in(step, result)
     if result["state"] == "signed_in":
+        if metadata["status"] != "completed":
+            # Its end was never recorded (a restart, or saving it failed), but the saved connection shows it worked.
+            # Closed here (nothing is sent): the next step is a change too, and an open one would refuse it.
+            _settle_recovered(ctx.owner_id, record[key], result)
         return "resume"
     if result["state"] == "expired":
         # Left past its time, or a restart ended it: it can never finish. Ending it here (nothing is sent) keeps it
@@ -940,6 +1036,9 @@ def _observe_sign_in(ctx: Context, record: dict, step: dict) -> str:
 
 
 PACKAGES = {"npm_package", "pypi_package", "oci_image", "mcpb"}
+# What a runtime step downloads, as the sheet's one sentence says it ("Downloads the uv installer and a Python package.").
+_DOWNLOADS = {"uv": "the uv installer", "npm_package": "an npm package", "pypi_package": "a Python package",
+              "oci_image": "a container image", "mcpb": "a bundle"}
 
 
 def _package_problem(code: str, remote: bool = False) -> str:
@@ -949,6 +1048,7 @@ def _package_problem(code: str, remote: bool = False) -> str:
             "mcp_package_docker_credentials": ("Docker couldn't use its sign-in helper to get this image. Open Docker "
                                                "Desktop (and sign in there if the image is private), then try again."),
             "mcp_package_integrity_changed": "The package changed since you checked it. Try again to review the new version.",
+            "mcp_package_unreadable": "Row-Bot couldn't read one of its files to check it. Try again.",
             "mcp_package_version_required": "It doesn't name an exact version to review.",
             "mcp_package_container_access_unsupported": (f"It asks Docker for access to {where_row_bot_runs(remote=remote)} "
                                                          "that Row-Bot doesn't grant."),
@@ -1093,7 +1193,7 @@ def _mcp_consent(ctx: Context, record: dict, step: dict) -> str:
         if recipe:
             revision = _revision(ctx, record)
             intent = {"operation": "import", "import_json": record["_hermes"]["import_json"]}
-            review = configuration.review_mcp_configuration_command(revision, intent, validate=ctx.validate)
+            review = configuration.review_mcp_configuration_command(revision, intent, validate=ctx.validate, own_install=True)
             return _mcp_command("mcp.configuration.save", configuration_revision=revision, intent=intent), review
         listed = MarketplaceEntry(**(record.get("_bundle_entry") or record["reference"]["entry"]))
         entry = listed
@@ -1104,11 +1204,11 @@ def _mcp_consent(ctx: Context, record: dict, step: dict) -> str:
             raise PlanError("plan_changed")
         revision = _revision(ctx, record)
         intent = {"operation": "import", "import_json": sources.import_json(entry)}
-        review = configuration.review_mcp_configuration_command(revision, intent, validate=ctx.validate)
+        review = configuration.review_mcp_configuration_command(revision, intent, validate=ctx.validate, own_install=True)
         return _mcp_command("mcp.configuration.save", configuration_revision=revision, intent=intent), review
     command, review = _once(record, "consent:save", build)
     result = configuration.execute_mcp_configuration_command(owner_id=ctx.mcp_owner_id, key=command["command_id"],
-        command=command, validate=ctx.validate, validate_review=_bound(review))
+        command=command, validate=ctx.validate, validate_review=_bound(review), own_install=True)
     _completed(result)
     record["server_id"] = result["mcp_configuration"]["server_ids"][0]
     record["installed_id"] = "mcp:" + record["server_id"]  # Where the saved connection lives from now on.
@@ -1204,6 +1304,11 @@ def _save_inputs(ctx: Context, record: dict, step: dict) -> str:
                                                     and not setup["credential_configured"])):
         step["message"] = "Paste your key to continue." if record["intent"] != "settings" else "Enter each key again to replace them."
         return "inputs"
+    if (record["intent"] == "connect" or record["intent"] == "fix" and _unseen(cfg, setup)) and not given and not record.get("_offered"):
+        # Defaults would do (a Redis on this computer with no password), but only the person knows whether they are right.
+        record["_offered"] = True
+        step["message"] = "Check these settings, then continue."
+        return "inputs"
     if plain != (cfg.get("input_values") or {}):
         def build():
             revision = _revision(ctx, record)
@@ -1245,15 +1350,27 @@ def _limited(record: dict) -> bool:
 
 def _reads_why(cfg: dict, name: str) -> str:
     """Why a sign-in only reads: that was all Row-Bot asked for, or all it was given."""
-    return (f"{name} allowed read access only." if permissions.asked_reads_only(cfg) is False
+    if permissions.asked_reads_only(cfg) is False:
+        return (f"{name} allowed looking things up and using credits only." if permissions.paid(cfg)
+                else f"{name} allowed read access only.")
+    return (f"{name} was asked for what you ticked only." if permissions.ticked(cfg)
             else f"{name} was asked for read access only.")
 
 
 def _wants_changes(record: dict) -> bool:
-    catalog = (_saved(record["target"], record["server_id"])[1].get("tools") or {}).get("catalog") or {}
+    cfg = _saved(record["target"], record["server_id"])[1]
+    catalog = (cfg.get("tools") or {}).get("catalog") or {}
     return record["preset"] != "read_only" or any(
-        state != "off" and (catalog.get(name) or {}).get("effect") != "read_only"
+        state != "off" and _beyond_sign_in(cfg, name, catalog.get(name) or {})
         for name, state in (record.get("overrides") or {}).items())
+
+
+def _beyond_sign_in(cfg: dict, name: str, tool: dict) -> bool:
+    """Whether a tool needs more than a sign-in made to look things up: a change, or using credits the person
+    didn't allow when signing in."""
+    if presets.spends(tool):
+        return not permissions.may_spend(cfg, name)
+    return tool.get("effect") != "read_only" and (bool(tool.get("destructive")) or not permissions.may_spend(cfg, name))
 
 
 def _mcp_sign_in(ctx: Context, record: dict, step: dict) -> str:
@@ -1284,12 +1401,15 @@ def _mcp_sign_in(ctx: Context, record: dict, step: dict) -> str:
     # again asks for what that one asked for, never less: it may have been given less, or be set to look things up.
     asked = permissions.asked_reads_only(_saved(record["target"], record["server_id"])[1]) if record["intent"] == "sign_in" else None
     read_only = step["type"] == "sign_in" and (
-        asked if asked is not None else record["preset"] == "read_only" or _limited(record))
+        asked if asked is not None else record["preset"] == "read_only" or not record.get("_chose") and _limited(record))
+    # Permissions that use credits: those ticked now; with nothing chosen now, those its last sign-in had.
+    also = tuple(sorted({*record.get("_spends", []), *([] if record.get("_chose") else permissions.ticked(
+        _saved(record["target"], record["server_id"])[1]))})) if read_only else ()
     record[key] = str(uuid4())
     _save(record)
     result = execute_auth(owner_id=ctx.owner_id, command_id=record[key], server_id=record["server_id"],
         configuration_revision=revision, action="start", mode="oauth", label=record["name"], redirect_uri=callback,
-        client=client, metadata_document=step["sign_in"].get("method") == "oauth_cimd", read_only=read_only,
+        client=client, metadata_document=step["sign_in"].get("method") == "oauth_cimd", read_only=read_only, also=also,
         validate=ctx.validate, validate_review=_bound(review), target=record["target"], delivery=delivery)
     _show_sign_in(step, result)
     return "sign_in"
@@ -1320,7 +1440,7 @@ def _sign_in_client(ctx: Context, record: dict, step: dict) -> tuple[dict | None
     def found() -> dict:
         if record.get("_signs_in") is None:
             try:
-                record["_signs_in"] = auth.discover_sign_in(_address(cfg))
+                record["_signs_in"] = auth.discover_sign_in(_address(cfg), reviewed=_reviewed_sign_in(cfg))
             except auth.McpAuthError:
                 record["_signs_in"] = {"required": True}  # Unreachable now; the SDK's own discovery reports it when signing in.
         return record["_signs_in"]
@@ -1452,13 +1572,19 @@ def _address(cfg: dict) -> str:
     return inputs.resolve(cfg, {}, partial=True)["url"] if cfg.get("inputs") else cfg.get("url", "")
 
 
+def _reviewed_sign_in(cfg: dict) -> bool:
+    """Whether the directory says this connection's app signs in, and the person gave it no header of their own."""
+    return not cfg.get("headers") and apps.signs_in_at(_address(cfg))
+
+
 def _stepped_up(record: dict) -> bool:
     """Whether this plan signed in again to make changes."""
     return any(s["type"] == "allow_changes" and s["state"] == "done" for s in record["steps"])
 
 
 def _mcp_test(ctx: Context, record: dict, step: dict) -> str:
-    if _disconnect(ctx, record, "test:disconnect") == "running":
+    # Once the check is sent, what is live is the check itself: continued early (from a second tab), it is left to end.
+    if "test:probe" not in record["_commands"] and _disconnect(ctx, record, "test:disconnect") == "running":
         # A live session holds the app's connection, so a check beside it is refused (B350), and it may still use
         # old settings or an old sign-in. It ends before the check; the last step connects it again.
         return "running"
@@ -1467,13 +1593,18 @@ def _mcp_test(ctx: Context, record: dict, step: dict) -> str:
         # One unauthenticated request shows whether the app asks for a sign-in; if it does, sign in first.
         from row_bot.mcp_client.auth import McpAuthError, discover_sign_in
         try:
-            record["_signs_in"] = discover_sign_in(_address(_saved(record["target"], record["server_id"])[1]))
+            cfg = _saved(record["target"], record["server_id"])[1]
+            record["_signs_in"] = discover_sign_in(_address(cfg), reviewed=_reviewed_sign_in(cfg))
         except McpAuthError:
             record["_signs_in"] = {"required": False}  # Unreachable: the connection check says why.
         if record["_signs_in"]["required"]:
             sign_in.update(state="pending", message="")
             step["state"] = "pending"
             return "again"
+        if record["_signs_in"].get("unpublished"):
+            from row_bot.application.client_mcp_auth import PROBLEMS
+            del record["_signs_in"]  # Trying again asks again.
+            raise PlanError("sign_in_failed", PROBLEMS["mcp_sign_in_not_published"])
     outcome = _connection(ctx, record, "test:probe", "test")
     if outcome.get("state") == "tested":
         record["_test"] = outcome["command_id"]
@@ -1507,10 +1638,16 @@ def _connection_failed(record: dict) -> PlanError:
                          "version of the mcp package. Pin its mcp dependency to an earlier version, or ask its maker "
                          "for an update.", log)
     name = _saved(record["target"], record["server_id"])[0]
-    if runtime is not None and name and runtime.get_passive_server_statuses((name,)).get(name, {}).get("sign_in_failed"):
-        way = "sign-in" if any(s["type"] == "sign_in" for s in record["steps"]) else "key"
-        return PlanError("mcp_connection_failed", f"{record['name']} didn't accept the {way}. Check it and what it may "
-                         "reach, then remove the app and connect it again.")
+    status = runtime.get_passive_server_statuses((name,)).get(name, {}) if runtime is not None and name else {}
+    problem = facts.START_PROBLEMS.get(status.get("start_problem") or "")
+    if problem:
+        return PlanError("mcp_connection_failed", problem + (" What it wrote last is below." if log else ""), log)
+    if status.get("sign_in_failed"):
+        if any(s["type"] == "sign_in" for s in record["steps"]):
+            return PlanError("mcp_connection_failed", f"{record['name']} didn't accept the sign-in. Close this, then sign "
+                             "in again.")
+        return PlanError("mcp_connection_failed", f"{record['name']} didn't accept the key. Check it and what it may "
+                         "reach, then close this and add it again.")
     return PlanError("mcp_connection_failed", "It didn't start. What it wrote last is below." if log else "", log)
 
 
@@ -1553,10 +1690,10 @@ _LISTED = 256  # As many tools as Access lists (PlanStep's access).
 
 def _listed(tools: list[dict]) -> list[dict]:
     """The tools Access lists. Past the limit, those that only look things up are left out first: what the person
-    agrees to always shows the tools that change things."""
+    agrees to always shows the tools that change things or use credits."""
     if len(tools) <= _LISTED:
         return tools
-    looks_up = [tool["effect"] == "read_only" and not presets.locked(tool) for tool in tools]
+    looks_up = [tool["effect"] == "read_only" and not presets.spends(tool) and not presets.locked(tool) for tool in tools]
     kept = sorted(range(len(tools)), key=lambda n: (looks_up[n], n))[:_LISTED]
     return [tools[n] for n in sorted(kept)]
 
@@ -1565,11 +1702,14 @@ def _note(target: dict | None, server_id: str, name: str, tools: list[dict]) -> 
     from row_bot.mcp_client.conflicts import overlap_note
     saved = _saved(target, server_id)
     shown = name if len(name) <= 40 else name[:39] + "…"  # So the first two sentences always fit together.
-    reads = ((saved[1].get("auth") or {}).get("read_only") is True
-             and _reads_why(saved[1], shown)
-             + f" Allowing changes asks {shown if len(shown) <= 28 else 'the app'} for your OK once more.")
+    more, reads = _more_note(saved[0], shown, tools), ""
+    if (saved[1].get("auth") or {}).get("read_only") is True:
+        why, beyond = _reads_why(saved[1], shown), permissions.beyond(saved[1])
+        allow = f"Allowing more asks {shown if len(shown) <= 28 else 'the app'} for your OK once more."
+        cannot = f"It can't {beyond} yet. " if beyond else ""
+        reads = f"{why} {cannot if len(more) + len(why) + len(cannot) + len(allow) < 254 else ''}{allow}"
     said = ""
-    for note in (_more_note(saved[0], shown, tools), reads, overlap_note(*saved)):
+    for note in (more, reads, overlap_note(*saved)):
         if note and len(said) + len(note) < 256:  # Whole sentences only: a note is never cut short.
             said = f"{said} {note}".strip()
     return said
@@ -1586,13 +1726,22 @@ def _more_note(server: str, name: str, tools: list[dict]) -> str:
     return f"This list shows {_LISTED} of {len(tools)} tools; the rest follow this access." if len(tools) > _LISTED else ""
 
 
+def _marked(record: dict) -> tuple[str, dict]:
+    """A saved connection, with the tools its reviewed way says use credits marked as the runtime treats them."""
+    name, cfg = _saved(record["target"], record["server_id"])
+    cfg = copy.deepcopy(cfg)
+    permissions.mark_spending(cfg)
+    return name, cfg
+
+
 def _tools(ctx: Context | None, record: dict) -> list[dict]:
     """The tools to choose access for, with the safety recorded for each: tested ones while
     connecting, otherwise the ones already accepted."""
     if not record.get("_test"):
-        catalog = (_saved(record["target"], record["server_id"])[1].get("tools") or {}).get("catalog") or {}
+        catalog = (_marked(record)[1].get("tools") or {}).get("catalog") or {}
         return [{"name": n, "description": str(r.get("description") or ""), "effect": r.get("effect", "unknown"),
-                 "destructive": bool(r.get("destructive")), "requires_approval": bool(r.get("requires_approval"))}
+                 "destructive": bool(r.get("destructive")), "requires_approval": bool(r.get("requires_approval")),
+                 **({"spends": True} if presets.pays(r) else {})}
                 for n, r in sorted(catalog.items()) if isinstance(r, dict)]
     from row_bot.application.capability_catalog_controls import tested_tools
     try:
@@ -1604,12 +1753,19 @@ def _tools(ctx: Context | None, record: dict) -> list[dict]:
                         else "plan_changed") from None
 
 
-def _tool_view(tool: dict, state: str) -> dict:
+def _tool_view(tool: dict, state: str, cfg: dict) -> dict:
     # In words as chats name it ("createJiraIssue" -> "Create jira issue"), never squashed into one word.
     words = " ".join(re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", tool["name"]).replace("_", " ").replace("-", " ").split())
     return {"name": tool["name"][:256], "title": (words[:1].upper() + words[1:].lower())[:128],
-            "description": sources.plain_text(tool.get("description", ""), 512), "effect": tool["effect"], "state": state,
+            "description": sources.plain_text(tool.get("description", ""), 512),
+            "effect": "spends" if presets.spends(tool) else tool["effect"], "state": state,
+            "uses_credits": presets.pays(tool), "beyond_sign_in": _beyond_sign_in(cfg, tool["name"], tool),
             "always_asks": presets.locked(tool), "view": bool(tool.get("view")), "view_only": tool.get("view_only") is True}
+
+
+def saved_connection(row: dict) -> dict:
+    """An installed connection's saved settings, as they are."""
+    return _saved(row.get("target"), row["owner_ref"])[1]
 
 
 def current_access(row: dict) -> dict | None:
@@ -1617,10 +1773,11 @@ def current_access(row: dict) -> dict | None:
     if row["kind"] != "mcp" or row["lifecycle"] == "available":
         return None
     record = {"target": row.get("target"), "server_id": row["owner_ref"]}
-    saved = (_saved(record["target"], record["server_id"])[1].get("tools") or {})
+    cfg = _marked(record)[1]
+    saved = cfg.get("tools") or {}
     tools = _tools(None, record)
     return {"preset": presets.current(saved) if saved.get("catalog") else presets.DEFAULT, "tools_digest": _digest(tools),
-            "tools": [_tool_view(t, presets.actual(saved, t["name"])) for t in _listed(tools)],
+            "tools": [_tool_view(t, presets.actual(saved, t["name"]), cfg) for t in _listed(tools)],
             "note": _note(record["target"], record["server_id"], (row.get("app") or {}).get("name") or row["name"], tools),
             "limited": _limited(record)}
 
@@ -1629,22 +1786,36 @@ def _mcp_access(ctx: Context, record: dict, step: dict) -> str:
     tools = _tools(ctx, record)
     digest, chosen = _digest(tools), record.get("overrides") or {}
     # A re-check keeps the tools accepted before as they are; the preset applies to new ones.
-    saved = (_saved(record["target"], record["server_id"])[1].get("tools") or {}) if record.get("_test") else {}
-    kept = set(saved.get("accepted_names") or [])
+    cfg = _marked(record)[1]
+    saved = (cfg.get("tools") or {}) if record.get("_test") else {}
+    kept, limited = set(saved.get("accepted_names") or []), _limited(record)
 
     def unchanged(tool: dict) -> bool:  # Accepted before, exactly as it is now.
         old = (saved.get("catalog") or {}).get(tool["name"])
         return (tool["name"] in kept and isinstance(old, dict) and old.get("description") == tool.get("description")
-                and old.get("effect") == tool.get("effect") and saved_schema_digest(old) == saved_schema_digest(tool))
+                and old.get("effect") == tool.get("effect") and presets.pays(old) == presets.pays(tool)
+                and saved_schema_digest(old) == saved_schema_digest(tool))
 
     def state(tool: dict) -> str:
         if tool["name"] in chosen:
             return chosen[tool["name"]]
         if tool["name"] in kept:
             return presets.actual(saved, tool["name"])
+        if ticked(tool):
+            return "ask"
         return presets.tool_state(record["preset"], tool)
-    limited = _limited(record)
-    step["access"] = {"preset": record["preset"], "tools_digest": digest, "tools": [_tool_view(t, state(t)) for t in _listed(tools)],
+
+    def ticked(tool: dict) -> bool:
+        """Looking things up, with this use of credits ticked (now, or for the sign-in it has): it asks, every time
+        when it also changes something or Row-Bot can't tell what it does. One that deletes or shares stays off."""
+        if (record["preset"] != "read_only" or tool["name"] in kept or tool.get("destructive") or tool.get("runs_code")
+                or tool["effect"] == "read_only" and not presets.spends(tool)):
+            return False
+        if permissions.saved(cfg) is None:  # The service names no permissions: only the tick says so.
+            return permissions.uses(cfg, tool["name"], record.get("_spends") or [])
+        return permissions.may_spend(cfg, tool["name"]) and (
+            limited or permissions.uses(cfg, tool["name"], record.get("_spends") or []))
+    step["access"] = {"preset": record["preset"], "tools_digest": digest, "tools": [_tool_view(t, state(t), cfg) for t in _listed(tools)],
                       "note": _note(record["target"], record["server_id"], record["name"], tools), "limited": limited}
     # Checked again (new settings, or a sign-in that allows changes): tools exactly as accepted need no new review.
     if ctx.tools_digest == digest or (
@@ -1654,6 +1825,8 @@ def _mcp_access(ctx: Context, record: dict, step: dict) -> str:
             why = _reads_why(_saved(record["target"], record["server_id"])[1], record["name"])
             step["message"] = f"{why} Choose Read only for now."[:512]
             return "access"
+        if any(map(ticked, tools)):  # Accepted with that choice, as if made tool by tool.
+            record["overrides"] = {**{t["name"]: "ask" for t in tools if ticked(t)}, **chosen}
         step["message"] = ""
         return "done"
     step["message"] = "The tools changed. Review them again." if ctx.tools_digest else "Review what this app can do, then allow it."
@@ -1668,6 +1841,8 @@ def _mcp_change(ctx: Context, record: dict, step: dict) -> str:
     from row_bot.application import capability_configuration_controls as configuration
     if "enable:remove" not in record["_commands"]:
         _end_own_sign_ins(ctx, record)
+        launch = _saved(record["target"], record["server_id"])[1].get("managed_launch") or {}
+        record["_package_folder"] = str(launch.get("id") or "")  # Saved with the command below: read before it's gone.
 
     def build():
         revision = _revision(ctx, record)
@@ -1677,6 +1852,9 @@ def _mcp_change(ctx: Context, record: dict, step: dict) -> str:
     command, review = _once(record, "enable:remove", build)
     _completed(configuration.execute_mcp_configuration_command(owner_id=ctx.mcp_owner_id, key=command["command_id"],
         command=command, validate=ctx.validate, validate_review=_bound(review)))
+    if record.get("_package_folder"):
+        from row_bot.mcp_client import config, packages
+        packages.forget(record["_package_folder"], config.read_saved_configuration(None).document.get("servers", {}).values())
     return "done"
 
 

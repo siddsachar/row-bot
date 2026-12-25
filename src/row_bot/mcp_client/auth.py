@@ -16,7 +16,7 @@ import re
 import socket
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from types import MappingProxyType
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from uuid import uuid4
@@ -48,6 +48,12 @@ CALLBACK_PATH = "/api/v1/settings/mcp/auth/callback"
 # that works from this computer too (RFC 8252 lets loopback take any port).
 PASTE_CALLBACK = "http://127.0.0.1" + CALLBACK_PATH
 DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
+# Who is asking, as catalog downloads say it too: some services (Algolia) refuse the HTTP library's own name.
+AGENT = {"User-Agent": "Row-Bot"}
+# The one unauthenticated request a look at a server's sign-in makes to it.
+OPENING = {**AGENT, "MCP-Protocol-Version": "2025-11-25", "Accept": "application/json, text/event-stream"}
+INITIALIZE = {"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
+    "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "Row-Bot", "version": "1"}}}
 _REF = re.compile(r"[a-f0-9]{32}")
 _LIMIT = 64 * 1024
 _STORE_LOCK = threading.RLock()
@@ -285,6 +291,25 @@ def delete_bound_credentials(ref: str, expected_binding: str) -> bool:
     return True
 
 
+@_serialized
+def delete_replaced(ref: str, *, only: Collection[str] | None = None, keys_of: Collection[str] = ()) -> str:
+    """Delete the entry of a replaced sign-in: "deleted", or "absent". One whose connection isn't in ``only`` is left
+    ("kept"), and so is a key a person pasted for any connection but ``keys_of`` ("key"). An entry whose deletion had
+    already begun is finished."""
+    index = _index(ref)
+    if index is None:
+        return "absent"
+    bound = index.get("cleanup_binding")
+    if not bound:
+        data = read_credentials(ref)
+        bound = data.get("binding")
+        if ("values" in data or not data.get("tokens")) and bound not in keys_of:
+            return "key"
+    if only is not None and bound not in only:
+        return "kept"
+    return "deleted" if delete_bound_credentials(ref, bound) else "kept"
+
+
 
 def _session_end(method: str, address: str, endpoint: str) -> bool:
     """While a connection stops, the one request still sent is the MCP library's DELETE that ends the
@@ -295,7 +320,7 @@ def _session_end(method: str, address: str, endpoint: str) -> bool:
 _READS = {"read", "readonly", "search", "view", "list", "get", "history"}
 # Any of these anywhere in a scope's name and it can change something ("read_write", "view_and_edit:files").
 _CHANGES = {"write", "edit", "manage", "admin", "delete", "create", "update"}
-_ACCOUNT = {"openid", "profile", "email", "offline_access"}
+_ACCOUNT = {"openid", "profile", "email", "offline_access", "refresh_token"}  # Signing in only: they let an app read nothing.
 
 
 def reads_only(name: str, declared: Mapping[str, bool]) -> bool:
@@ -377,13 +402,45 @@ class _SafeSdkLog(logging.Filter):
         return True
 
 
+def metadata_hop(request: httpx.Request, response: httpx.Response) -> httpx.Request | None:
+    """The one redirect a sign-in follows: a read of published metadata (``/.well-known/``) that its own site serves
+    at another path (Semgrep). HTTPS, the same host and port, and nothing sent along: no credentials, no cookies.
+    Its caller follows it once. What the document says is still checked against the address first asked, never this one."""
+    if request.method != "GET" or "/.well-known/" not in request.url.path or response.status_code not in {301, 302, 303, 307, 308}:
+        return None
+    try:
+        target = str(request.url.join(response.headers.get("location", "")))
+        if public_endpoint(target) != origin(str(request.url)):
+            return None
+    except (ValueError, httpx.InvalidURL):  # Not an address, or not a public HTTPS one.
+        return None
+    kept = {name: request.headers[name] for name in ("accept", "accept-encoding", "mcp-protocol-version", "user-agent") if name in request.headers}
+    return httpx.Request("GET", target, headers=kept, extensions=request.extensions)
+
+
+def names_resource(document, url: str) -> bool:
+    """Whether protected resource metadata is about the connection's own address (RFC 9728 section 3.3)."""
+    from mcp.shared.auth_utils import check_resource_allowed, resource_url_from_server_url
+    return check_resource_allowed(requested_resource=resource_url_from_server_url(url), configured_resource=str(document.resource))
+
+
+async def answers_openly(http: httpx.AsyncClient, url: str) -> bool:
+    """Whether a server answers the opening request without asking for a sign-in. Only the status is looked at."""
+    public_endpoint(url)
+    async with http.stream("POST", url, json=INITIALIZE, headers=OPENING) as response:
+        return response.status_code == 200
+
+
 def oauth_provider(url: str, callback_uri: str, storage: TokenStorage, *, redirect=None, callback=None,
                    client_metadata_url: str | None = None, scope: str = "", read_only: bool = False,
-                   declared: Mapping[str, bool] = MappingProxyType({})):
+                   declared: Mapping[str, bool] = MappingProxyType({}), begin: bool = False):
     """``scope``: what a reviewed recipe asks for instead of everything the server lists (GitHub lists
     write and admin scopes a read-mostly connection never needs). ``read_only``: otherwise only the reads
-    of what it lists (``declared``: see ``read_scope``). A sign-in notes on ``storage`` what was listed and asked, to tell if it was limited."""
-    from mcp.client.auth import OAuthClientProvider
+    of what it lists (``declared``: see ``read_scope``). A sign-in notes on ``storage`` what was listed and asked, to tell if it was limited.
+    ``begin``: the server answers without asking for a sign-in (``answers_openly``), so this one begins as if it had
+    asked. Only for a sign-in the person started at an address the directory says signs in (``apps.signs_in_at``),
+    with no token yet; the server must publish how to sign in, and every later check is the same."""
+    from mcp.client.auth import OAuthClientProvider, utils
     from mcp.shared.auth import OAuthClientMetadata, OAuthMetadata
     public_endpoint(url)
     if scope and redirect is not None:
@@ -393,6 +450,8 @@ def oauth_provider(url: str, callback_uri: str, storage: TokenStorage, *, redire
         ask = redirect
 
         async def redirect(address: str) -> None:
+            if begin and provider.context.oauth_metadata is None:
+                raise McpAuthError("mcp_sign_in_not_published")
             parts = urlsplit(address)
             query = parse_qsl(parts.query, keep_blank_values=True)
             storage.listed = next((value for key, value in query if key == "scope"), "")
@@ -403,9 +462,13 @@ def oauth_provider(url: str, callback_uri: str, storage: TokenStorage, *, redire
     if not any(isinstance(value, _SafeSdkLog) for value in sdk_logger.filters):
         sdk_logger.addFilter(_SafeSdkLog())
 
+    begin = begin and redirect is not None and not storage.data.get("tokens")
+    described = set(utils.build_protected_resource_metadata_discovery_urls(None, url))
+
     class BoundOAuth(OAuthClientProvider):
         async def async_auth_flow(self, request):
             flow = super().async_auth_flow(request)
+            asked = not begin
             try:
                 outgoing = await anext(flow)
                 while True:
@@ -433,7 +496,21 @@ def oauth_provider(url: str, callback_uri: str, storage: TokenStorage, *, redire
                         raise McpAuthError("mcp_auth_origin_mismatch")
                     if "accept" not in outgoing.headers:  # Some token endpoints (GitHub's) answer JSON only when asked.
                         outgoing.headers["Accept"] = "application/json"
-                    response = yield outgoing
+                    if "user-agent" not in outgoing.headers:
+                        outgoing.headers.update(AGENT)
+                    if asked and begin and outgoing is not request:
+                        # Nothing is guessed: without its published metadata, naming this address, there is no sign-in.
+                        if self.context.protected_resource_metadata is None and str(outgoing.url) not in described:
+                            raise McpAuthError("mcp_sign_in_not_published")
+                        if outgoing.method != "GET" and metadata is None:
+                            raise McpAuthError("mcp_sign_in_not_published")
+                    if not asked:
+                        asked, response = True, httpx.Response(401, request=request)
+                    else:
+                        response = yield outgoing
+                    hop = metadata_hop(outgoing, response) if outgoing is not request else None
+                    if hop is not None:
+                        response = yield hop
                     if 300 <= response.status_code < 400:
                         raise McpAuthError("mcp_auth_redirect_refused")
                     try:
@@ -458,10 +535,17 @@ _DISCOVERY_LIMIT = 65536
 
 
 async def _metadata(client: httpx.AsyncClient, url: str) -> bytes | None:
-    """A published metadata document, read only up to its size cap; None when absent or too large."""
+    """A published metadata document, read only up to its size cap; None when absent or too large. One redirect
+    on the document's own site is followed (``metadata_hop``)."""
     public_endpoint(url)
     # Uncompressed only, counted as it arrives: a small compressed reply can't grow past the cap in memory.
-    async with client.stream("GET", url, headers={"MCP-Protocol-Version": "2025-11-25", "Accept-Encoding": "identity"}) as answer:
+    request = client.build_request("GET", url, headers={**AGENT, "MCP-Protocol-Version": "2025-11-25", "Accept-Encoding": "identity"})
+    answer = await client.send(request, stream=True, follow_redirects=False)
+    try:
+        hop = metadata_hop(request, answer)
+        if hop is not None:
+            await answer.aclose()
+            answer = await client.send(hop, stream=True, follow_redirects=False)
         if answer.status_code != 200 or answer.headers.get("content-encoding", "identity").strip().lower() not in {"", "identity"}:
             return None
         body = bytearray()
@@ -470,6 +554,8 @@ async def _metadata(client: httpx.AsyncClient, url: str) -> bytes | None:
             if len(body) > _DISCOVERY_LIMIT:
                 return None
         return bytes(body)
+    finally:
+        await answer.aclose()
 
 
 def device_endpoint(document: bytes | str) -> str:
@@ -486,18 +572,17 @@ def device_endpoint(document: bytes | str) -> str:
         return ""
 
 
-async def _discover(url: str) -> dict:
+async def _discover(url: str, reviewed: bool = False) -> dict:
     from mcp.client.auth import utils
     from mcp.shared.auth import OAuthMetadata, ProtectedResourceMetadata
     public_endpoint(url)
     async with httpx.AsyncClient(timeout=15, follow_redirects=False, trust_env=False, transport=PublicTransport()) as client:
         # Only the status and WWW-Authenticate matter; the body (possibly an endless event stream) is never read.
-        async with client.stream("POST", url, headers={"MCP-Protocol-Version": "2025-11-25", "Accept": "application/json, text/event-stream"},
-                json={"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-11-25", "capabilities": {},
-                      "clientInfo": {"name": "Row-Bot", "version": "1"}}}) as response:
-            if response.status_code not in {401, 403}:
+        async with client.stream("POST", url, headers=OPENING, json=INITIALIZE) as response:
+            openly = reviewed and response.status_code == 200
+            if response.status_code not in {401, 403} and not openly:
                 return {"required": False}
-            resource = utils.extract_resource_metadata_from_www_auth(response)
+            resource = None if openly else utils.extract_resource_metadata_from_www_auth(response)
         found: dict = {"required": True, "issuer": "", "cimd": False, "dcr": False}
         protected = None
         for candidate in utils.build_protected_resource_metadata_discovery_urls(resource, url):
@@ -508,6 +593,8 @@ async def _discover(url: str) -> dict:
                     break
                 except ValueError:
                     continue
+        if openly and (protected is None or not protected.authorization_servers or not names_resource(protected, url)):
+            return {"required": False, "unpublished": True}  # It should sign in, and doesn't say how: never a guess.
         if protected is None or not protected.authorization_servers:
             return {**found, "required": response.status_code == 401}  # A key, not a sign-in, or no metadata at all.
         server = str(protected.authorization_servers[0])
@@ -523,14 +610,16 @@ async def _discover(url: str) -> dict:
         return {**found, "issuer": server, "metadata": False}
 
 
-def discover_sign_in(url: str) -> dict:
+def discover_sign_in(url: str, *, reviewed: bool = False) -> dict:
     """Whether a hosted server asks for a sign-in, and how a client may sign in there: one unauthenticated
     request to the connection's own address, then its published metadata (RFC 9728, RFC 8414). Called
-    only inside a plan the person agreed to; nothing is sent but these reads."""
+    only inside a plan the person agreed to; nothing is sent but these reads. ``reviewed``: the directory says this
+    address signs in (``apps.signs_in_at``), so one that answers without asking still does; ``unpublished`` when it
+    then doesn't say how."""
     import concurrent.futures
     with concurrent.futures.ThreadPoolExecutor(1) as pool:  # A plan step may already be inside an event loop.
         try:
-            return pool.submit(asyncio.run, _discover(url)).result(timeout=60)
+            return pool.submit(asyncio.run, _discover(url, reviewed)).result(timeout=60)
         except (httpx.HTTPError, OSError, McpAuthError, concurrent.futures.TimeoutError):
             raise McpAuthError("mcp_sign_in_discovery_failed") from None
 
@@ -601,7 +690,9 @@ def transport_options(name: str, cfg: dict, *, validate=lambda: None) -> tuple[d
         def factory(headers=None, timeout=None, auth=None):
             transport = (PublicTransport() if options.get("auth")
                          else httpx.AsyncHTTPTransport(proxy=proxy) if proxy else None)
-            return httpx.AsyncClient(headers=headers, timeout=timeout or 30, auth=auth,
+            named = httpx.Headers(headers)
+            named.setdefault("User-Agent", AGENT["User-Agent"])  # The person's own header stays.
+            return httpx.AsyncClient(headers=named, timeout=timeout or 30, auth=auth,
                 follow_redirects=False, trust_env=False, event_hooks={"request": [request_guard]},
                 transport=transport)
         options["httpx_client_factory"] = factory

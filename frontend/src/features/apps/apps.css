@@ -406,6 +406,18 @@
 .catalog-list small {
   color: var(--text-secondary);
 }
+.access-spend {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 32px;
+  cursor: pointer;
+}
+@media (max-width: 760px) {
+  .access-spend {
+    min-height: 44px;
+  }
+}
 .access-groups {
   display: grid;
   gap: var(--space-1);
@@ -443,11 +455,19 @@
   min-width: 0;
 }
 @media (max-width: 480px) {
+  /* The menu stays beside the name, which wraps; the main button has the row below to itself. */
+  .app-detail-title {
+    flex-basis: 0;
+  }
   .app-detail-actions {
-    width: 100%;
+    display: contents;
+  }
+  .app-detail-actions > * {
+    flex: none;
   }
   .app-detail-actions > .button.primary {
-    flex: 1;
+    order: 1;
+    flex: 1 0 100%;
   }
   .app-facts-list > div {
     grid-template-columns: 1fr;

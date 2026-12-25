@@ -150,6 +150,7 @@ export default function SignInWait({
           <LoaderCircle size={16} aria-hidden />
           Finishing signing in to {name}…
         </p>
+        {stop && <div className="app-dialog-actions">{stop}</div>}
       </div>
     );
 

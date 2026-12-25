@@ -10,7 +10,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 import json
-import logging
 import os
 from pathlib import Path
 import re
@@ -18,9 +17,11 @@ import threading
 from time import perf_counter
 from typing import Any
 
+from row_bot import memory_switch, memory_traces
 from row_bot.data_paths import get_row_bot_data_dir
+from row_bot.log_redaction import memory_logger
 
-logger = logging.getLogger(__name__)
+logger = memory_logger(__name__)
 
 _RECALL_TRACE_FILE = get_row_bot_data_dir() / "memory_recall_trace.json"
 _RECALL_TRACE_MAX = 100
@@ -512,6 +513,8 @@ def build_auto_recall(
         return MemoryRecallDecision(allowed, reason, query, selected, candidates_seen, trace)
 
     gating_started = perf_counter()
+    if not memory_switch.memory_on():
+        return _finish(False, "memory_off", [], 0, gating_started=gating_started)
     if not latest:
         return _finish(False, "empty_latest_user_text", [], 0, gating_started=gating_started)
     if _is_greeting_only(latest):
@@ -525,6 +528,7 @@ def build_auto_recall(
     retrieve_ms = 0.0
     try:
         import row_bot.knowledge_graph as kg
+        from row_bot import project_memory
 
         retrieve_started = perf_counter()
         if kg.count_entities() <= 0:
@@ -533,6 +537,9 @@ def build_auto_recall(
         retrieval_diagnostics: dict[str, object] = {}
         open_request = bool(_OPEN_REQUEST.search(latest))
         plan_request = not open_request and bool(_PLAN_REQUEST.search(latest))
+        # A project's chat recalls its own memories and general memory, never another project's (P5).
+        project_id = project_memory.chat_project(thread_id)
+        scopes = project_memory.Scopes()
         candidates = kg.retrieve_memory_candidates(
             query,
             top_k=AUTO_RECALL_OPEN_TOP_K if open_request else 10,
@@ -541,6 +548,7 @@ def build_auto_recall(
             max_results=24,
             include_keyword=True,
             diagnostics=retrieval_diagnostics,
+            accept=scopes.accept(project_id),
         )
         retrieve_ms = (perf_counter() - retrieve_started) * 1000.0
         trace.update(retrieval_diagnostics)
@@ -571,10 +579,6 @@ def build_auto_recall(
     rejected: list[dict] = []
 
     semantic_ran = retrieval_diagnostics.get("semantic_status") in {"used", "no_matches"}
-    # A project's chat recalls its own memories and general memory, never another project's (P5).
-    from row_bot import project_memory
-
-    project_id = project_memory.chat_project(thread_id)
     raw_mean = retrieval_diagnostics.get("semantic_mean")
     semantic_mean = float(raw_mean) if isinstance(raw_mean, (int, float)) else None
     raw_baseline = retrieval_diagnostics.get("semantic_baseline")
@@ -585,10 +589,7 @@ def build_auto_recall(
         tier = _memory_tier(candidate, props)
         score, rank, debug = _candidate_score(candidate, query, semantic_ran=semantic_ran, semantic_mean=semantic_mean,
                                               semantic_baseline=semantic_baseline)
-        if project_memory.left_out(candidate, project_id):
-            rejected.append({**debug, "reason": "other_project"})
-            continue
-        if project_memory.own(candidate, project_id):
+        if scopes.own(candidate, project_id):
             rank += project_memory.OWN_PROJECT_BOOST
         if status in {"archived", "contradicted", "needs_review"}:
             rejected.append({**debug, "reason": f"status_{status}"})
@@ -822,6 +823,10 @@ def in_incognito_chat(thread_id: object) -> bool:
         return True
 
 
+def _unnamed(items: list[dict]) -> list[dict]:
+    return [{key: value for key, value in item.items() if key != "subject"} for item in items]
+
+
 def record_recall_trace(decision: MemoryRecallDecision, *, block_chars: int = 0) -> None:
     """Append a compact recall decision trace for debugging UX outcomes.
 
@@ -833,14 +838,6 @@ def record_recall_trace(decision: MemoryRecallDecision, *, block_chars: int = 0)
     try:
         path = Path(_RECALL_TRACE_FILE)
         path.parent.mkdir(parents=True, exist_ok=True)
-        existing: list[dict[str, Any]] = []
-        if path.exists():
-            try:
-                loaded = json.loads(path.read_text(encoding="utf-8") or "[]")
-                if isinstance(loaded, list):
-                    existing = loaded
-            except (json.JSONDecodeError, OSError):
-                existing = []
         entry = {
             "ts": datetime.now().isoformat(),
             "allowed": decision.allowed,
@@ -863,13 +860,23 @@ def record_recall_trace(decision: MemoryRecallDecision, *, block_chars: int = 0)
             "semantic_status": decision.trace.get("semantic_status"),
             "semantic_fallback_code": decision.trace.get("semantic_fallback_code"),
             "semantic_wait_ms": decision.trace.get("semantic_wait_ms"),
-            "top_scores": decision.trace.get("top_scores", [])[:5],
-            "rejected": decision.trace.get("rejected", [])[:5],
+            # By id alone: Activity looks the name up, so a deleted memory's isn't kept here.
+            "top_scores": _unnamed(decision.trace.get("top_scores", [])[:5]),
+            "rejected": _unnamed(decision.trace.get("rejected", [])[:5]),
         }
-        existing.append(entry)
-        path.write_text(
-            json.dumps(existing[-_RECALL_TRACE_MAX:], ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
+        with memory_traces.LOCK:
+            existing: list[dict[str, Any]] = []
+            if path.exists():
+                try:
+                    loaded = json.loads(path.read_text(encoding="utf-8") or "[]")
+                    if isinstance(loaded, list):
+                        existing = loaded
+                except (json.JSONDecodeError, OSError):
+                    existing = []
+            existing.append(entry)
+            path.write_text(
+                json.dumps(existing[-_RECALL_TRACE_MAX:], ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
     except Exception:
         logger.debug("Failed to write memory recall trace", exc_info=True)

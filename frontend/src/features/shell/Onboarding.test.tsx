@@ -302,7 +302,7 @@ it('orders recommended areas first with a status chip and one primary action', a
   expect(within(items[2]).getByText('Done')).toBeVisible();
   expect(
     within(items[1]).getByRole('link', { name: 'Open Knowledge' }),
-  ).toHaveAttribute('href', '/settings/knowledge');
+  ).toHaveAttribute('href', '/?tab=knowledge');
   fireEvent.click(
     within(items[0]).getByRole('button', { name: 'Start a design' }),
   );

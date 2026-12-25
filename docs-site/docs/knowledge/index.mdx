@@ -1,6 +1,6 @@
 ---
 title: "Knowledge"
-description: "Explore, search, review and correct what Row-Bot remembers in Home › Knowledge, and configure memory in Settings › Memory."
+description: "Explore, search, review and correct what Row-Bot remembers in Home › Knowledge, and configure memory in Settings › Memory & documents."
 ---
 
 import Screenshot from '@site/src/components/Screenshot';
@@ -11,51 +11,80 @@ Knowledge is Row-Bot's local memory: the facts, people, projects, preferences an
 
 For the relationship between thread history, memory, documents, the graph, Wiki Vault, and Dream Cycle, read [How Memory Becomes Knowledge](/docs/concepts/memory-knowledge-and-dream-cycle).
 
-<Screenshot id="knowledge-graph" alt="Row-Bot Home Knowledge tab with the memory graph." caption="Home › Knowledge draws the memory graph and lists every memory, with search, filters, the review queue and memory details." />
+<Screenshot id="knowledge-graph" alt="Row-Bot Home Knowledge tab with the memory graph." caption="Home › Knowledge draws the memory graph; List shows them in a table, and Documents, Review and Activity are beside it." />
 
-<Screenshot id="settings-knowledge" alt="Row-Bot Memory settings." caption="Settings › Memory turns remembering on or off and shows graph health and the wiki vault." />
+<Screenshot id="settings-knowledge" alt="Row-Bot Memory & documents settings." caption="Settings › Memory & documents turns remembering on or off, and sets what reads documents and the Markdown copy." />
 
 ## Where To Find It
 
 - **Home › Knowledge** is where you see and manage memories.
-- **Settings › Memory** turns memory on or off, shows graph health, configures the [Wiki Vault](/docs/knowledge/wiki-vault), and holds **Delete all memories**.
-- **Settings › Documents** is where you add documents for Row-Bot to search and learn from. The search model that finds them is in **Settings › Models**. **+ Add › Documents** in Knowledge opens it, and so does **Add documents** when the memory map is empty.
+- **Settings › Memory & documents** turns memory on or off, sets what reads documents, keeps a [Markdown copy](/docs/knowledge/wiki-vault) (the wiki vault), and holds **Delete all memories**.
+- **Home › Knowledge › Documents** is where you add documents for Row-Bot to search and learn from, see how far each one is read, and remove them. **+ Add › Documents** opens it with the file picker, and so does **Add documents** when the memory map is empty.
+- **Settings › Models** sets where search runs, and its search model.
 
 ## The Header
 
 The row at the top of the Knowledge tab holds:
 
-- **Scope** shows everything, **General, no project**, or the memories one [project](/docs/projects/#what-a-project-remembers) taught. Search and **Memories** follow it; **Review** and **Activity** always cover everything. It appears once you have a project.
-- **Search memories** finds a memory by name or description, across the whole library.
+- **Scope** shows everything, **General, no project**, or the memories one [project](/docs/projects/#what-a-project-remembers) taught. Search, **Memories** and **Documents** follow it; **Review** and **Activity** always cover everything. It appears once you have a project.
+- **Search memories and documents** finds a memory by name or description, across the whole library, and a document by name.
 - **+ Add** saves a **Memory** yourself, adds **Documents**, or brings in what another assistant knows (**Import from another assistant**).
-- **⋯** holds **Refresh**, **Memory & documents settings** and **Search model settings**.
+- The **search status** says whether search works, such as "Search ready · on this computer". When something stops it, it says what, with a link to the setting that fixes it. On a phone it shows only when there is something to fix.
+- **⋯** holds **Refresh**, **Export memories**, **Memory & documents settings** and **Search model settings**.
 
 ## Views
 
 Choose a view under the header. Knowledge opens on the view you chose last.
 
 - **Memories** shows them as a **Graph** or a **List**:
-  - **Graph** draws memories and their connections and lets the layout settle into place. It opens with up to 2,000 memories; **Show all memories** draws up to 5,000. Use **Zoom in**, **Zoom out** and **Fit**, and hide or show memory types from the legend.
-  - **List** shows the whole library, newest first.
-- **Review** is what needs you. Its count is the memories Row-Bot was unsure about: **Mark as reviewed**, **Edit memory** or **Archive memory** settles each one. Below them, **Clean-up suggestions** reads your memories with your chat model and suggests what to remove, rewrite or merge; nothing changes until you approve it in a list, memory is backed up first, and you can undo the review. A review stays open while you look at Knowledge's other views; leaving Knowledge drops it.
-- **Activity** shows recent recalls (memory used or skipped in a conversation), recent changes, and [Dream Cycle](#dream-cycle) with its last runs. Each says in plain words what happened; **Details** shows the record as Row-Bot stores it, which helps when you ask for support.
+  - **Graph** draws memories and their connections and lets the layout settle into place. Use **Zoom in**, **Zoom out** and **Fit**, and hide or show memory types from the legend.
+  - **List** shows them in a table; choose a column to sort by it. In a narrow window the legend makes room for the list, and **Filters** hides and shows types instead.
 
-**Filters** narrow the graph and list by source, status and memory type, show or hide you as the central memory, and can hide unconnected memories. The button shows how many filters are on.
+  Knowledge opens with up to 2,000 memories of the scope you chose, the most connected first, and says how many there are. **Show all** loads up to 5,000. Search finds the rest too.
+- **Documents** is your document library. See [Documents](#documents) below.
+- **Review** is what needs you. Its count is the memories Row-Bot was unsure about: **Mark as reviewed**, **Edit memory** or **Archive memory** settles each one. Documents Row-Bot couldn't read are listed there too, with **Retry**. **Clean-up suggestions** reads your memories with your chat model and suggests what to remove, rewrite or merge; nothing changes until you approve it in a list, memory is backed up first, and you can undo the review. Row-Bot keeps that backup for 30 days, then deletes it. A review stays open while you look at Knowledge's other views; leaving Knowledge drops it.
+- **Activity** shows recent recalls (memory used or skipped in a conversation), recent changes, and [Dream Cycle](#dream-cycle) with its last runs. Each says in plain words what happened; **Details** shows the record as Row-Bot stores it, which helps when you ask for support. **How your memories link**, at the end, counts your memories, their links, the groups they form and the memories on their own.
+
+**Filters** narrow the graph and list by source, status and how a memory is kept (**Kept as**, such as core memories, which are always recalled), show or hide you as the central memory, and can hide unconnected memories. The button shows how many filters are on.
+
+## Documents
+
+Give Row-Bot whole books, manuals and reports. It reads every page, writes a summary you can check, links what it learns to your memory, and cites the page when it answers.
+
+- **Drop files** on the drop zone, or **Choose files…**: PDF, Word (.docx), text, Markdown, web pages or EPUB, up to 256 MB each. An old Word file (.doc) needs saving as .docx first. Spreadsheets go in a chat instead.
+- **Read documents with** chooses the model that reads them. **Add and read** adds the files and starts reading them: when everything runs on this computer it starts at once; with a cloud model, or a server of yours on another computer, Row-Bot shows what goes where and waits for **Start reading**, or **Only make searchable**, which lets chats find passages in them without a model reading them or writing a summary. With a cloud search model, their text goes to that model's provider either way. **Add only** adds them to read later; they say **Not read yet** until you press **Start reading** beside them under **Being added**.
+- A tunnel or proxy on this computer that passes text on to another one looks like this computer to Row-Bot. Add such a server with **Execution location** set to **Remote/proxy**, and reading waits for **Start reading** too.
+- **Being added** lists the uploads still being added, with **Pause**, **Resume** and **Cancel**. Finished uploads fold away under **Finished**, where you can clear them.
+- Each document's row says where it is: **Queued**, **Reading 12 of 41**, **Searchable**, **Finding knowledge**, **Read in full**, or **Couldn't read** with the reason and **Retry**. While the search model is missing, rows say **Waiting for the search model**, with the way to get it.
+- **Remove** (the bin on a row) asks once, then takes the document out of search and deletes the memories Row-Bot took from it, and its own notes on each section. A damaged list of your documents that Row-Bot set aside can still hold such notes; Row-Bot deletes it after 30 days too. Row-Bot keeps a copy of the file for 30 days, then deletes it; no backup includes it. To delete it sooner, use **Delete the copy now** in **Settings › Storage › [Document copies](/docs/settings/storage#removed-documents)**. The copy in your [wiki vault](/docs/knowledge/wiki-vault#when-you-remove-a-document) goes with it, unless you edited it. **Remove all documents…**, at the foot of the list while **Scope** is **Everything**, removes the whole library, and says how many first. For a document added before version 4.6.0, Row-Bot can't tell whether you edited the vault's copy, so it moves that copy to the vault's `raw/.row-bot-retired` folder and leaves it there until you delete it.
+- With a [project](/docs/projects/) chosen in Knowledge, the list shows that project's documents; each row names the projects that use it.
+- **A document's name** opens its own page: its type and size, the model that read it and where, the **Summary** Row-Bot wrote (**Edit summary** corrects it like any memory), its **Sections**, and the **Facts found** in it, each opening as a memory. **Ask about this** starts a new chat about it; **Retry** and **Remove** work as on its row. A document only made searchable, or read before Row-Bot kept its sections, shows what it has.
 
 ## A Memory's Details
 
-Select a memory to see its description, memory type, status, source, confidence and when it was updated, its connections, where it came from, and its history (created, edited by you, refined by Row-Bot, last recalled). From there:
+Select a memory to see its description, type, how it is kept, status, source, confidence and when it was updated, its connections, and its history (created, edited by you, refined by Row-Bot, last recalled).
+
+- **Where it came from** names the chat, document or import that taught it, and when, or says that Dream Cycle made it or that you or Row-Bot saved it. A chat's name opens the chat.
+- **Where it was used** says when Row-Bot last recalled it and lists up to the last five times. A chat's name opens it there too.
+
+From there:
 
 - **Edit memory** corrects it.
 - **Merge or replace** folds a duplicate into another memory and moves its connections.
 - **Archive memory** keeps it but stops it being recalled; **Restore memory** brings it back.
-- **Delete memory** removes it, its connections and its search entries after you confirm.
+- **Delete memory** removes it, its connections and its search entries after you confirm. Its words go from Row-Bot's own history too: Monitor still lists what Dream Cycle did with it, as "A memory deleted since". Its reminders go; a rule you made about it stays in **Settings › Proactive › Your rules** until you delete it. The record of an approved delete stays without its words. If something is still reading the memories at that moment, such as an export, the last traces of its words leave the files at a later clean-up: one runs every six hours while Row-Bot is open. Chats that mentioned or used the memory, and summaries Row-Bot already made of them, can still hold it until you delete the chat, but Row-Bot no longer reads it there as something it remembers. A copy set aside by a [restore](/docs/operations/#restore) can still hold it: that is a `before-restore-<time>` folder in Row-Bot's data folder, which you can delete yourself.
 
-Select several memories to delete them together, up to 100 at a time. Use **+ Add › Memory** to save something yourself.
+Select several memories to delete them together, up to 100 at a time. Use **+ Add › Memory** to save something yourself. To forget everything one chat taught, use [that chat's menu](/docs/chat/#forget-what-a-chat-taught).
+
+## On A Phone
+
+Knowledge is a row on the phone's **Home**, with the number of memories. It opens on the list: search it, narrow it by type, or add a memory with **+**. **Show as a graph**, in the header, draws your memories and their links: first you, or your most linked memory, and what that links to, up to 150 memories. **Show more** adds up to 150 at a time, and **Show as a list** goes back. The graph's filters are only on the computer. **Documents** and **Review** are beside **Memories**, and **⋯** holds **Import memories**, **Activity** and the settings. Tap a memory to read it, see where it came from and was used, and edit, archive or delete it. The button beside the title is **Scope**; it appears once you have a project. See [Knowledge On A Phone](/docs/mobile-native/#knowledge-on-a-phone).
+
+**⋯ › Export memories** saves a .zip with one Markdown file per memory, the same memories as data for another app, and a report of anything left out. With a **Scope** chosen, it holds only that scope's memories.
 
 ## Dream Cycle
 
-Dream Cycle tidies memory overnight: it merges duplicates, enriches thin memories and infers missing links. Turn it on and choose its hours in **Settings › Memory › Overnight tidy-up**. **Run Dream Cycle** in Knowledge › **Activity** reviews what it would do and runs it now after you confirm. Activity lists its last runs, with what each merged, filled in and linked; its full history is in [Monitor](/docs/monitor/).
+Dream Cycle tidies memory overnight: it merges duplicates, enriches thin memories and infers missing links. Turn it on and choose its hours in **Settings › Memory & documents › Overnight tidy-up**. Before its first night, Row-Bot makes one backup of your memory, keeps it for 30 days, then deletes it. **Run Dream Cycle** in Knowledge › **Activity** reviews what it would do and runs it now after you confirm. Activity lists its last runs, with what each merged, filled in and linked; its full history is in [Monitor](/docs/monitor/).
 
 ## Common Workflow
 
@@ -71,7 +100,7 @@ Memories are local Row-Bot data, kept on this computer. They reach a model provi
 
 ## Troubleshooting
 
-- If Knowledge is empty, turn on memory in Settings › Memory, or choose **Add documents** to add files in Settings › Documents.
+- If Knowledge is empty, turn on memory in Settings › Memory & documents, or choose **Add documents** to add files in Knowledge › Documents.
 - If a memory is wrong, edit, merge or archive it rather than deleting whole topics.
 - If recall feels noisy, open **Review**: settle what Row-Bot was unsure about, and run the clean-up suggestions to archive stale memories.
 - If a memory seems missing, check **Scope**: a project's scope leaves out general memory and other projects.

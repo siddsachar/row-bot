@@ -21,7 +21,7 @@ emailed is one, and losing it could mean emailing someone twice) and a ``self_kn
 a Learning lesson, tested in its exact text). They are never rewritten.
 
 Nothing changes before Apply. Apply first copies memory.db with SQLite's backup (``memory.db.pre-review-
-<timestamp>``) and changes nothing if that fails; it refuses when a memory changed since the review was
+<timestamp>``, deleted after 30 days) and changes nothing if that fails; it refuses when a memory changed since the review was
 made; it writes a receipt holding every removed or changed memory's full row and relations, so Undo puts
 them back exactly, for 30 days. Removal goes through ``delete_entity`` (Learning's lesson marking runs);
 merges through the Dream Cycle's merge (the lesson hand-over kept).
@@ -36,7 +36,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import logging
 import math
 import os
 import re
@@ -52,9 +51,10 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from row_bot import file_replace
+from row_bot import file_replace, memory_backups, memory_traces
+from row_bot.log_redaction import memory_logger
 
-logger = logging.getLogger(__name__)
+logger = memory_logger(__name__)
 
 FOLDER = "memory_review"
 LONG_RECORD_CHARS = 1_200  # What the model is shown of a memory (the Dream Cycle's pair bound).
@@ -71,7 +71,7 @@ VIEW_TEXT_CHARS = 2_000
 IDLE_SECONDS = 24 * 3600
 KEEP_SECONDS = 30 * 24 * 3600
 RUNS_HELD = 4
-BACKUP_PREFIX = "memory.db.pre-review-"
+BACKUP_PREFIX = memory_backups.REVIEW_PREFIX
 _RUN_ID = re.compile(r"[0-9a-f]{32}")
 _BATCH_ID = re.compile(r"[0-9a-f]{32}")
 _now = time.time
@@ -679,12 +679,19 @@ def _scope(entities: list[dict], import_batch: str | None) -> list[dict]:
         return entities
     import row_bot.knowledge_graph as kg
 
+    from row_bot.project_memory import Scopes
+
     by_id = {entity["id"]: entity for entity in entities}
     chosen = {entity["id"]: entity for entity in _imported(entities, import_batch)}
+    scopes = Scopes()
     for entity in list(chosen.values()):
         stats: dict = {}
+        place = scopes.place(entity)
         try:
-            hits = kg.semantic_search(kg._entity_text(entity), top_k=NEIGHBOURS + 1, threshold=0.0, stats=stats)
+            # Only a memory it could become one with: another project's never takes that one's place.
+            hits = kg.semantic_search(kg._entity_text(entity), top_k=NEIGHBOURS + 1, threshold=0.0, stats=stats,
+                                      accept=lambda hit, place=place: scopes.place(hit) == place,
+                                      calibrated_min=NEIGHBOUR_CALIBRATED_MIN)
         except Exception:
             logger.info("Memory review: matching by meaning is unavailable; only the imported memories are read")
             break
@@ -875,15 +882,8 @@ def _retire(run: _Run) -> None:
         _remove(run.folder / "proposals.json")
 
 
-def _backups() -> list[Path]:
-    import row_bot.knowledge_graph as kg
-
-    folder = Path(kg.DB_PATH).parent
-    return sorted(folder.glob(BACKUP_PREFIX + "*"), key=lambda path: path.name)
-
-
 def sweep() -> None:
-    """Runs let go or abandoned, receipts past their 30 days, and backups older than that but the newest."""
+    """Runs let go or abandoned, and receipts past their 30 days. The backups go with ``memory_backups``."""
     try:
         with _LOCK:
             now = _now()
@@ -901,9 +901,6 @@ def sweep() -> None:
                     _remove(entry)
                 else:
                     _remove(entry / "proposals.json")
-            for backup in _backups()[:-1]:
-                if now - backup.stat().st_mtime > KEEP_SECONDS:
-                    _remove(backup)
     except OSError:
         logger.warning("Memory reviews could not be swept", exc_info=True)
 
@@ -1022,7 +1019,7 @@ def proposals(session_id: str, run_id: str) -> dict:
 def _backup_path() -> Path:
     import row_bot.knowledge_graph as kg
 
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    stamp = memory_backups.stamp(_now())
     path = Path(kg.DB_PATH).with_name(BACKUP_PREFIX + stamp)
     number = 1
     while path.exists():
@@ -1125,7 +1122,8 @@ def apply(session_id: str, run_id: str, *, command_id: str, revision: str, choic
     import row_bot.memory_evolution as memory_evo
     import row_bot.memory_reconcile as reconcile
 
-    with _LOCK:
+    # Together: the receipt, which Undo needs, is written before anything counts as gone.
+    with _LOCK, memory_traces.together():
         run = _run(session_id, run_id)
         if run.receipt is not None:
             return _receipt_view(run.receipt)
@@ -1252,7 +1250,7 @@ def undo(run_id: str, *, validate: Callable[[], None] | None = None) -> dict:
     import row_bot.knowledge_graph as kg
     import row_bot.memory_evolution as memory_evo
 
-    with _LOCK:
+    with _LOCK, memory_traces.together():
         run, folder, receipt = _stored(run_id)
         if receipt.get("status") == "undone":
             return _receipt_view(receipt)

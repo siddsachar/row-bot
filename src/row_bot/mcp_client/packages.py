@@ -8,7 +8,7 @@ Preparing a package has three parts, and no code from the package runs in any of
 2. The person reviews that lock; the plan pauses with it.
 3. ``inspect``: exactly those bytes are fetched, checked against their integrity and laid out in a
    private folder under the data folder; ``reviewed_launch`` binds the folder to the connection, and
-   ``resolve_launch`` refuses to start a tree that changed since.
+   ``check_launch`` reads every file again before each start and refuses a tree that changed since.
 
 Install scripts never run (npm), only prebuilt wheels are installed with ``--require-hashes`` (PyPI),
 images run by digest and are never pulled again at launch (Docker), and nothing is installed globally:
@@ -17,10 +17,14 @@ every cache and configuration the tools use lives in Row-Bot's own data folder.
 from __future__ import annotations
 
 import base64
-from collections.abc import Callable
+from collections import deque
+from collections.abc import Callable, Iterable
+import concurrent.futures
+from functools import partial
 import hashlib
 import io
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -28,6 +32,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import threading
 import time
 from typing import TYPE_CHECKING
 from urllib.parse import quote
@@ -36,15 +41,23 @@ from uuid import uuid4
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.hosting import on_server, where_row_bot_runs
 from row_bot.integrations.safe import TtlCache, fetch
-from row_bot.package_files import check_package_tree, contained_path, relative_package_path
+from row_bot.mcp_client import package_check
+from row_bot.package_files import contained_path, package_tree, relative_package_path
 from row_bot.windows_start_paths import StartPathTooLong, advice, check_start
 
 if TYPE_CHECKING:
     from row_bot.mcp_client.bundles import Bundle
 
-_NAME = r"(?:@[a-z0-9_.-]+/)?[a-z0-9_.-]+"
+logger = logging.getLogger(__name__)
+
+_NAME = r"(?:@[a-z0-9_.-]+/)?[a-z0-9_][a-z0-9_.-]*"  # Never an option ("-p") or a folder ("..").
+_PROGRAM = r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}"
+_NPM_VERSION = r"\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?"
 _PREVIEWS = TtlCache(1200, 32, full="mcp_package_preview_capacity")
 _MAX = 64 * 1024 * 1024
+_DOWNLOADS = 6  # At once, for one app.
+_SILENT = 30.0  # Seconds a download may send nothing.
+_WHOLE = 180.0  # Seconds a whole download may take with the connection to itself.
 _TREE = {"max_files": 60000, "max_bytes": 1024 * 1024 * 1024}  # A locked dependency tree, not one archive.
 NPM_REGISTRY = "https://registry.npmjs.org/"
 PYPI_INDEX = "https://pypi.org/simple"
@@ -52,20 +65,35 @@ PYTHON = "3.12"
 
 
 def requirement(cfg: dict) -> tuple[str, str, list[str]] | None:
+    """The npm package a recipe names, its version and the server's own arguments; None for another program."""
     command = Path(str(cfg.get("command", ""))).name.lower().removesuffix(".cmd").removesuffix(".exe")
     if command not in {"npx", "uvx", "npm", "uv", "pip", "pip3"}:
         return None
     args = list(cfg.get("args", []))
     if command != "npx":
         raise ValueError("mcp_package_recipe_unsupported")
+    name, version, _program, rest = _npx(args)
+    return name, version, rest
+
+
+def _npx(args: list) -> tuple[str, str, str, list[str]]:
+    """``npx [-y] name[@version] args…``, or ``npx [-y] -p name@version program args…`` for a program that isn't
+    called like its package: one package, at one exact version. Returns its name, version, program and arguments."""
+    args, program = list(args), ""
+    if any(not isinstance(value, str) or len(value) > 4096 for value in args) or len(args) > 128:
+        raise ValueError("mcp_package_recipe_unsupported")
     if args[:1] in (["-y"], ["--yes"]):
         args.pop(0)
-    if not args or not isinstance(args[0], str):
+    named = bool(args) and (args[0] in {"-p", "--package"} or args[0].startswith("--package="))
+    if named:
+        args[:1] = [args[0].removeprefix("--package=")] if "=" in args[0] else []
+        if len(args) < 2 or not re.fullmatch(_PROGRAM, args[1]):  # Another option here can name a second package.
+            raise ValueError("mcp_package_recipe_unsupported")
+        program = args.pop(1)
+    match = re.fullmatch(r"(" + _NAME + r")(?:@([A-Za-z0-9_.+-]+))?", args[0]) if args else None
+    if not match or named and not re.fullmatch(_NPM_VERSION, match[2] or ""):
         raise ValueError("mcp_package_recipe_unsupported")
-    match = re.fullmatch(r"(" + _NAME + r")(?:@([A-Za-z0-9_.+-]+))?", args[0])
-    if not match or any(not isinstance(v, str) or len(v) > 4096 for v in args[1:]) or len(args) > 128:
-        raise ValueError("mcp_package_recipe_unsupported")
-    return match[1], match[2] or "latest", args[1:]
+    return match[1], match[2] or "latest", program, args[1:]
 
 
 def kind(cfg: dict) -> str | None:
@@ -78,15 +106,17 @@ def kind(cfg: dict) -> str | None:
 
 
 def _pypi(cfg: dict) -> tuple[str, str, list[str]]:
-    """``uvx --from name==version entry args…``: a pinned requirement and its console script."""
+    """``uvx --from name==version entry args…`` or ``uvx name@version args…``: a pinned requirement and its console script."""
     args = [str(arg) for arg in cfg.get("args", [])]
     if args[:1] == ["--from"] and len(args) >= 3:
         spec, entry, rest = args[1], args[2], args[3:]
     else:
         spec, rest = (args[0] if args else ""), args[1:]
+        # uvx's own short form. A version starts with a digit: never "latest", a range or an address.
+        spec = re.sub(r"(?<=[A-Za-z0-9._-])@(?=[0-9][A-Za-z0-9.!+_-]*\Z)", "==", spec, count=1)
         entry = re.split(r"[=@\[]", spec, maxsplit=1)[0]
     if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}(\[[A-Za-z0-9,_-]+\])?(==[A-Za-z0-9.!+_-]{1,64})?", spec)
-            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", entry)):
+            or not re.fullmatch(_PROGRAM, entry)):
         raise ValueError("mcp_package_recipe_unsupported")  # The lock pins whatever version this resolves to.
     return spec, entry, rest
 
@@ -137,8 +167,9 @@ def launch_environment(cfg: dict, env: dict) -> dict:
                           or key in forwarded}}
 
 
-def _fetch(url: str, *, maximum: int = _MAX) -> bytes:
-    return fetch(url, hosts={"registry.npmjs.org"}, max_bytes=maximum, timeout=30,
+def _fetch(url: str, *, maximum: int = _MAX, check: Callable[[], None] | None = None, sharing: int = 1) -> bytes:
+    """One download from the npm registry. SHARING is how many come at once: each then has that much longer."""
+    return fetch(url, hosts={"registry.npmjs.org"}, max_bytes=maximum, timeout=_SILENT, duration=_WHOLE * sharing, check=check,
         refused="mcp_package_source_invalid", too_large="mcp_package_too_large")
 
 
@@ -225,9 +256,10 @@ def resolve(cfg: dict, *, check: Callable[[], None] = lambda: None) -> dict:
 
 
 def _npm_lock(cfg: dict, check: Callable[[], None]) -> dict:
-    name, version, _args = requirement(cfg) or ("", "", [])
+    name, version, program, _args = _npx(cfg.get("args", []))
     metadata = json.loads(_fetch(NPM_REGISTRY + quote(name, safe="@") + "/" + quote(version, safe=""), maximum=4 * 1024 * 1024))
-    if metadata.get("name") != name or not re.fullmatch(r"\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?", metadata.get("version", "")):
+    if (metadata.get("name") != name or not re.fullmatch(_NPM_VERSION, metadata.get("version", ""))
+            or re.fullmatch(_NPM_VERSION, version) and metadata["version"] != version):
         raise ValueError("mcp_package_invalid")
     dist = metadata.get("dist") or {}
     root = {"path": "", "name": name, "version": metadata["version"], "resolved": dist.get("tarball", ""),
@@ -247,7 +279,7 @@ def _npm_lock(cfg: dict, check: Callable[[], None]) -> dict:
     if len(items) > 4000:
         raise ValueError("mcp_package_too_large")
     return {"kind": "npm", "layout": layout, "name": name, "version": metadata["version"], "items": items,
-            "entry": "", "integrity": root["integrity"]}
+            "entry": program, "integrity": root["integrity"]}
 
 
 def _has_scripts(manifest: dict) -> bool:
@@ -257,7 +289,7 @@ def _has_scripts(manifest: dict) -> bool:
 def _shrinkwrap(root: dict) -> list[dict]:
     raw = _verified(root["resolved"], root["integrity"])
     with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as archive:
-        member = next((m for m in archive if m.name.removeprefix("./") == "package/npm-shrinkwrap.json" and m.isfile()), None)
+        member = next((m for m in archive if _member_name(m) == "package/npm-shrinkwrap.json" and m.isfile()), None)
         content = archive.extractfile(member) if member is not None and member.size <= 4 * 1024 * 1024 else None
         if content is None:
             raise ValueError("mcp_package_locked_dependencies_required")
@@ -342,6 +374,18 @@ def _uv_env() -> dict:
                 UV_PYTHON_PREFERENCE="only-managed", UV_NO_PROGRESS="1", PYTHONDONTWRITEBYTECODE="1")
 
 
+def python_download(cfg: dict) -> str:
+    """What preparing this app downloads besides its package, in words: Row-Bot's own Python, the first time only."""
+    from row_bot.mcp_client.requirements import runtimes_dir
+
+    found = kind(cfg)
+    if found != "pypi" and not (found == "mcpb" and str(cfg.get("command", "")).startswith("python")):
+        return ""
+    if any(runtimes_dir().glob(f"uv-python/cpython-{PYTHON}*")):
+        return ""
+    return f"Python {PYTHON} the first time (about {25 if sys.platform in {'win32', 'darwin'} else 35} MB)"
+
+
 def _venv_python(venv: Path) -> Path:
     return venv / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
 
@@ -375,9 +419,13 @@ def _pypi_lock(cfg: dict, check: Callable[[], None]) -> dict:
     for item in items:
         item["integrity"] = item["hashes"][0]
     name = spec.split("==", 1)[0].split("[", 1)[0].lower()
-    version = next((item["version"] for item in items if item["name"].split("[", 1)[0] == name), "")
-    return {"kind": "pypi", "name": name, "version": version, "items": items, "entry": entry,
-            "integrity": next((item["integrity"] for item in items if item["name"].split("[", 1)[0] == name), items[0]["integrity"])}
+
+    def called(value: str) -> str:  # As PyPI compares names: "Notes_MCP" is "notes-mcp".
+        return re.sub(r"[-_.]+", "-", value.split("[", 1)[0]).lower()
+    own = next((item for item in items if called(item["name"]) == called(name)), None)
+    if own is None:
+        raise ValueError("mcp_package_lock_invalid")  # What the person reviews is always about the package the recipe names.
+    return {"kind": "pypi", "name": name, "version": own["version"], "items": items, "entry": entry, "integrity": own["integrity"]}
 
 
 def _oci_lock(cfg: dict, check: Callable[[], None]) -> dict:
@@ -465,45 +513,98 @@ def review(lock: dict, *, remote: bool = False) -> dict:
 
 # --- Install exactly the lock --------------------------------------------------------------------------
 
-def _verified(url: str, integrity: str) -> bytes:
+def _intact(raw: bytes, integrity: str) -> bytes:
+    """RAW, if it is exactly what INTEGRITY names."""
     if not re.fullmatch(r"sha512-[A-Za-z0-9+/]{86}==", integrity):
         raise ValueError("mcp_package_integrity_required")
-    raw = _fetch(url)
     if base64.b64encode(hashlib.sha512(raw).digest()).decode() != integrity.removeprefix("sha512-"):
         raise ValueError("mcp_package_integrity_changed")
     return raw
 
 
-def _archive(url: str, integrity: str, root: Path) -> None:
-    raw = _verified(url, integrity)
+def _verified(url: str, integrity: str, check: Callable[[], None] | None = None, sharing: int = 1) -> bytes:
+    return _intact(_fetch(url, check=check, sharing=sharing), integrity)
+
+
+def _download(archives: list[tuple[str, str]], folder: Path, check: Callable[[], None]) -> None:
+    """Fetch every (address, integrity) into FOLDER, named by its place in the list, a few at a time. Each is checked
+    before it is written; the first that fails, or CHECK raising, ends them all. Only this thread writes, so FOLDER
+    can be deleted at once."""
+    over = threading.Event()
+
+    def going_on() -> None:
+        if over.is_set():
+            raise package_check.Stopped
+    left, running, held = deque(enumerate(archives)), {}, 0
+    try:
+        while left or running:
+            check()
+            while left and len(running) < _DOWNLOADS:
+                number, (url, integrity) = left.popleft()
+                running[package_check.apart(partial(_verified, url, integrity, going_on, _DOWNLOADS))] = number
+            for found in concurrent.futures.wait(running, timeout=0.2, return_when=concurrent.futures.FIRST_COMPLETED).done:
+                raw, number = found.result(), running.pop(found)
+                held += len(raw)
+                if held > _TREE["max_bytes"]:
+                    raise ValueError("mcp_package_too_large")
+                (folder / str(number)).write_bytes(raw)
+    finally:
+        over.set()
+
+
+def _member_name(member: tarfile.TarInfo) -> str:
+    """An archive member's name without its "." parts, which mean nothing: "./package/./a.js" is "package/a.js"."""
+    return "/".join(part for part in member.name.split("/") if part != ".")
+
+
+def _unpack(raw: bytes, root: Path, check: Callable[[], None]) -> None:
+    """Lay out one archive under ROOT. A file may be listed twice only as the very same file: the same name, case
+    included, and the same bytes. Anything else that would land on something already there is refused."""
     total = count = 0
-    seen = set()
+    seen: dict[str, tuple[str, str]] = {}  # By name whatever its case: its exact name, and its bytes' hash (a folder: "").
     root.mkdir(parents=True, exist_ok=True)
     with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as archive:
         for member in archive:
+            check()
             count += 1
             total += member.size
             if count > 8192 or total > _MAX:
                 raise ValueError("mcp_package_too_large")
-            parts = member.name.removeprefix("./").split("/", 1)
-            if len(parts) != 2 or not parts[0]:
+            parts = _member_name(member).split("/", 1)
+            if member.isdir() and len(parts) == 1:
+                continue  # The archive's own top folder, listed by itself (@types/trusted-types): nothing to write.
+            if len(parts) != 2 or parts[0] in {"", ".."}:
                 raise ValueError("unsafe_package_path")
             path = parts[1].rstrip("/") if member.isdir() else parts[1]
             if not path:
                 continue
             relative_package_path(path)
-            if path.casefold() in seen or not (member.isfile() or member.isdir()):
+            if not (member.isfile() or member.isdir()):
                 raise ValueError("package_link_or_collision")
-            seen.add(path.casefold())
-            destination = contained_path(root, path)
-            if member.isdir():
-                destination.mkdir(parents=True, exist_ok=True)
-            else:
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                content = archive.extractfile(member)
-                if content is None:
+            content = b""
+            if member.isfile():
+                file = archive.extractfile(member)
+                if file is None:
                     raise ValueError("mcp_package_invalid")
-                destination.write_bytes(content.read(_MAX + 1))
+                content = file.read(_MAX + 1)
+            this = path, hashlib.sha256(content).hexdigest() if member.isfile() else ""
+            before = seen.setdefault(path.casefold(), this)
+            if before is not this:
+                if member.isdir() or before != this:
+                    raise ValueError("package_link_or_collision")
+                continue  # The same file once more: it is there already.
+            destination = contained_path(root, path)
+            try:
+                if member.isdir():
+                    destination.mkdir(parents=True, exist_ok=True)
+                else:
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    if destination.exists():
+                        raise FileExistsError
+                    with destination.open("xb") as made:  # Never onto a file another name already made.
+                        made.write(content)
+            except (FileExistsError, NotADirectoryError):
+                raise ValueError("package_link_or_collision") from None
 
 
 def _manifest(root: Path) -> dict:
@@ -516,19 +617,27 @@ def _manifest(root: Path) -> dict:
     return data
 
 
-def _site_digest(root: Path) -> str:
-    """A Python install's whole tree; its launches never write byte-code (``PYTHONDONTWRITEBYTECODE``)."""
-    digest = hashlib.sha256()
-    for path in sorted(root.rglob("*")):
-        if path.is_file():
-            digest.update(path.relative_to(root).as_posix().encode() + b"\0" + path.read_bytes() + b"\0")
-    return "sha256:" + digest.hexdigest()
+def _digest_of(kind: str, root: Path, *, entry: str = "", check: Callable[[], None] = lambda: None,
+               progress: Callable[[int, int], None] = lambda done, total: None) -> str:
+    """A laid-out package's digest, every file read. A Python install's whole tree may hold links (to the Python it
+    was made with; what they lead to is read), but never the program that starts (ENTRY); its launches never write
+    byte-code (``PYTHONDONTWRITEBYTECODE``)."""
+    check = package_check.now_and_then(check)
 
+    def site() -> list[package_check.Entry]:
+        found = []
+        if entry:
+            contained_path(root, entry)
+        for number, path in enumerate(sorted((root / "site").rglob("*"))):
+            if number % 256 == 0:
+                check()
+            if path.is_file():
+                found.append((path, path.relative_to(root / "site").as_posix(), path.stat().st_size))
+        return found
 
-def _tree_digest(root: Path) -> str:
-    from row_bot.plugins.devtools import compute_plugin_checksum
-    check_package_tree(root, **_TREE)
-    return compute_plugin_checksum(root)
+    def tree() -> list[package_check.Entry]:
+        return package_tree(root, **_TREE, check=check)
+    return package_check.checksum(site if kind == "pypi" else tree, check=check, progress=progress)
 
 
 def inspect(owner_id: str, cfg: dict, lock: dict | None = None, *, check: Callable[[], None] = lambda: None) -> dict:
@@ -544,11 +653,11 @@ def inspect(owner_id: str, cfg: dict, lock: dict | None = None, *, check: Callab
     root.mkdir(parents=True)
     try:
         if lock["kind"] == "npm":
-            entry = _install_npm(lock, root)
-            digest = _tree_digest(root)
+            entry = _install_npm(lock, root, check)
+            digest = _digest_of("npm", root, check=check)
         elif lock["kind"] == "pypi":
             entry = _install_pypi(lock, root, check)
-            digest = _site_digest(root / "site")
+            digest = _digest_of("pypi", root, check=check)
         elif lock["kind"] == "mcpb":
             from row_bot.mcp_client import bundles
             bundle, data = _bundle(cfg)
@@ -568,6 +677,28 @@ def inspect(owner_id: str, cfg: dict, lock: dict | None = None, *, check: Callab
     return summary
 
 
+def forget(package_id: str, connections: Iterable[dict]) -> None:
+    """Delete a removed connection's own package folder, unless one of the CONNECTIONS left still starts from it.
+    Nothing the person made is in it: a package whose folder changed no longer starts."""
+    if (not _PACKAGE_ID.fullmatch(package_id)
+            or any((cfg.get("managed_launch") or {}).get("id") == package_id for cfg in connections)):
+        return
+    going = _staging_folder()
+    for wait in (0, 0.5, 1.5):  # Windows holds a program's folder for a moment after it stops.
+        time.sleep(wait)
+        try:
+            _folder(package_id).rename(going)  # All of it or nothing: never half a package under its own name.
+            break
+        except FileNotFoundError:
+            return
+        except OSError:
+            continue
+    else:
+        logger.warning("A removed app's package folder is still in use, so it was left in place")
+        return
+    shutil.rmtree(going, ignore_errors=True)
+
+
 def arguments(cfg: dict) -> list[str]:
     """The package's own arguments in a recipe (after the package or image)."""
     found = kind(cfg)
@@ -576,12 +707,23 @@ def arguments(cfg: dict) -> list[str]:
     return (requirement(cfg) or ("", "", []))[2] if found == "npm" else _pypi(cfg)[2] if found == "pypi" else _oci(cfg)[2]
 
 
-def _install_npm(lock: dict, root: Path) -> str:
-    for item in sorted(lock["items"], key=lambda item: item["path"].count("node_modules/")):
-        target = root if not item["path"] else contained_path(root, item["path"])
-        if item["path"] and target.exists():
-            raise ValueError("mcp_package_recipe_unsupported")  # Bundled files must not mix with the locked graph.
-        _archive(item["resolved"], item["integrity"], target)
+def _install_npm(lock: dict, root: Path, check: Callable[[], None]) -> str:
+    """Download and check every archive of the lock, and only then unpack them, outer packages first."""
+    check = package_check.now_and_then(check)
+    archives = list(dict.fromkeys((item["resolved"], item["integrity"]) for item in lock["items"]))
+    staging = _staging_folder()
+    staging.mkdir(parents=True)
+    try:
+        _download(archives, staging, check)
+        for item in sorted(lock["items"], key=lambda item: item["path"].count("node_modules/")):
+            check()
+            target = root if not item["path"] else contained_path(root, item["path"])
+            if item["path"] and target.exists():
+                raise ValueError("mcp_package_recipe_unsupported")  # Bundled files must not mix with the locked graph.
+            kept = staging / str(archives.index((item["resolved"], item["integrity"])))
+            _unpack(_intact(kept.read_bytes(), item["integrity"]), target, check)  # What is unpacked is what was checked.
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
     home = root if lock["layout"] == "package" else contained_path(root, "node_modules/" + lock["name"])
     manifest = _manifest(home)
     if manifest.get("name") != lock["name"] or manifest.get("version") != lock["version"]:
@@ -591,7 +733,9 @@ def _install_npm(lock: dict, root: Path) -> str:
         bins = {lock["name"].rsplit("/", 1)[-1]: bins}
     if type(bins) is not dict or not bins:
         raise ValueError("mcp_package_recipe_unsupported")
-    entry = str(bins.get(lock["name"].rsplit("/", 1)[-1]) or next(iter(bins.values()))).removeprefix("./")
+    if lock["entry"] and lock["entry"] not in bins:
+        raise ValueError("mcp_package_entry_missing")  # Only the program the recipe names, never another one of its own.
+    entry = str(bins.get(lock["entry"] or lock["name"].rsplit("/", 1)[-1]) or next(iter(bins.values()))).removeprefix("./")
     entry = entry if lock["layout"] == "package" else "node_modules/" + lock["name"] + "/" + entry
     if not contained_path(root, entry).is_file():
         raise ValueError("mcp_package_invalid")
@@ -633,8 +777,7 @@ def reviewed_launch(owner_id: str, preview_id: str, cfg: dict, digest: str) -> d
     if not value:
         raise ValueError("mcp_package_preview_expired")
     summary = value["summary"]
-    current = (summary["digest"] if summary["kind"] == "oci" else _site_digest(value["root"] / "site")
-               if summary["kind"] == "pypi" else _tree_digest(value["root"]))
+    current = summary["digest"] if summary["kind"] == "oci" else _digest_of(summary["kind"], value["root"])
     if binding("", cfg) != binding("", value["cfg"]) or digest != summary["digest"] or current != digest:
         raise ValueError("mcp_package_integrity_changed")
     return {"id": preview_id, "kind": summary["kind"], "digest": digest, "binding": binding("", cfg), "entry": value["entry"],
@@ -648,9 +791,23 @@ def bundle_root(cfg: dict) -> str:
     return str(_folder(launch["id"])) if kind(cfg) == "mcpb" and _PACKAGE_ID.fullmatch(str(launch.get("id", ""))) else ""
 
 
-def resolve_launch(cfg: dict, *, args: list[str] | None = None) -> tuple[str, list[str]] | None:
-    """Read-only launch gate: never acquire dependencies during a connection. ``args`` are the
-    reviewed arguments with the person's declared inputs filled in."""
+def check_launch(cfg: dict, *, check: Callable[[], None] = lambda: None,
+                 progress: Callable[[int, int], None] = lambda done, total: None) -> None:
+    """The launch gate: read every file of a reviewed package again and refuse one that isn't as reviewed. It comes
+    last, right before the program ``launch_command`` names starts. An image runs by its digest: nothing to read."""
+    found, launch = kind(cfg), cfg.get("managed_launch") or {}
+    if found is None or found == "oci":
+        return
+    if not _PACKAGE_ID.fullmatch(str(launch.get("id", ""))):
+        raise ValueError("mcp_package_preparation_required")
+    if _digest_of(found, _folder(launch["id"]), entry=launch["entry"] if found == "pypi" else "",
+                  check=check, progress=progress) != launch.get("digest"):
+        raise ValueError(package_check.CHANGED)
+
+
+def launch_command(cfg: dict, *, args: list[str] | None = None) -> tuple[str, list[str]] | None:
+    """What starts a reviewed package, once ``check_launch`` has passed: read-only, never acquiring dependencies
+    during a connection. ``args`` are the reviewed arguments with the person's declared inputs filled in."""
     from row_bot.mcp_client.auth import binding
     from row_bot.mcp_client.requirements import managed_command_path
     found = kind(cfg)
@@ -671,8 +828,6 @@ def resolve_launch(cfg: dict, *, args: list[str] | None = None) -> tuple[str, li
         return docker, ["run", "-i", "--rm", "--pull=never", *flags, launch["entry"], *extra]
     root = _folder(launch["id"])
     if found == "mcpb":
-        if _tree_digest(root) != launch.get("digest"):
-            raise ValueError("mcp_package_integrity_changed")
         command = str(cfg.get("command", ""))
         filled = [str(arg).replace("{bundle}", str(root)) for arg in extra]
         if command == "node":
@@ -686,11 +841,7 @@ def resolve_launch(cfg: dict, *, args: list[str] | None = None) -> tuple[str, li
             return str(launch["entry"]), ["-B", "-s", *filled]
         return str(contained_path(root, command.removeprefix("{bundle}/"))), filled
     if found == "pypi":
-        if _site_digest(root / "site") != launch.get("digest"):
-            raise ValueError("mcp_package_integrity_changed")
         return str(contained_path(root, launch["entry"])), list(extra)
-    if _tree_digest(root) != launch.get("digest"):
-        raise ValueError("mcp_package_integrity_changed")
     node = managed_command_path("node", "node") or shutil.which("node")
     if not node:
         raise ValueError("mcp_package_node_required")

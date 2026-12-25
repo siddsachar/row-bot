@@ -33,6 +33,7 @@ import {
   Send,
   Smartphone,
   Terminal,
+  Trash2,
   Video,
   Wrench,
   Zap,
@@ -204,6 +205,7 @@ const EXACT: Record<string, Verb> = {
   save_memory: verb('Saved a memory', 'Saving a memory', Brain),
   search_memory: verb('Searched memory', 'Searching memory', Brain),
   update_memory: verb('Updated a memory', 'Updating a memory', Brain),
+  media_delete: verb('Deleted a file', 'Deleting a file', Trash2),
   delete_memory: verb('Deleted a memory', 'Deleting a memory', Brain),
   link_memories: verb('Linked memories', 'Linking memories', Brain),
   list_memories: verb('Listed memories', 'Listing memories', Brain),
@@ -949,6 +951,8 @@ function withArticle(phrase: string): string {
 /** "Allow Stripe to create a product?" for an app's tool, or "Allow Stripe to use “Balance”?". */
 function appQuestion(app: string, tool: string): string {
   const phrase = midSentence(tool);
+  // A verb alone says nothing about what ("Allow Redis to set?"): the action is named instead.
+  if (!phrase.includes(' ')) return `Allow ${app} to use “${tool}”?`;
   return TOOL_VERBS.has(phrase.split(' ')[0].toLowerCase())
     ? `Allow ${app} to ${withArticle(phrase)}?`
     : `Allow ${app} to use “${tool}”?`;

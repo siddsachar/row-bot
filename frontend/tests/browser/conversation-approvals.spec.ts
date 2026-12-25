@@ -75,6 +75,7 @@ test('Hands-off is turned on once, on purpose, and reads in words while on', asy
   await expect(dialog).toContainText(
     'Payments: only you can approve them, apart from an allowance you set yourself',
   );
+  await expect(dialog).toContainText('turning memory back on');
   await views(page, info, 'hands-off-dialog');
   const size = page.viewportSize();
   await page.setViewportSize(PHONE);
@@ -494,6 +495,20 @@ test('a one-time download asks in plain words, with Download and Not now', async
   await page.setViewportSize({ width: 375, height: 812 });
   await expect(card.getByRole('button', { name: 'Download' })).toBeVisible();
   await views(page, info, 'download-card-phone');
-  await card.getByRole('button', { name: 'Not now' }).click();
-  await expect(card).toHaveCount(0);
+
+  // The same card on the phone's Home, answered there.
+  await page.goto('/app-v2/');
+  const waiting = page
+    .getByRole('listitem')
+    .filter({ hasText: 'one-time 486 MB speech download' });
+  await expect(
+    waiting.getByRole('button', { name: /^Download: To transcribe this/ }),
+  ).toBeVisible();
+  await views(page, info, 'download-card-phone-home');
+  await waiting
+    .getByRole('button', { name: /^Not now: To transcribe this/ })
+    .click();
+  await expect(
+    page.getByRole('button', { name: /^Download: To transcribe this/ }),
+  ).toHaveCount(0);
 });

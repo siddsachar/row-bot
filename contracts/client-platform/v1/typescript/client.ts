@@ -1194,6 +1194,11 @@ export type ConversationDeleteCommand = {
   "payload": DeletePayload;
   "type": "conversation.delete";
 };
+export type ConversationDocument = {
+  "id": string;
+  "name": string;
+  "state": "ready" | "reading" | "waiting" | "failed";
+};
 export type ConversationExportConversationActionCommand = {
   "client_session_id": string;
   "command_id": string;
@@ -1612,6 +1617,16 @@ export type DelegatedStep = {
 export type DeletePayload = {
   "undo"?: boolean;
 };
+export type DeletedChatFile = {
+  "conversation_id": string;
+  "hold_id": string;
+  "kind": "video" | "image" | "audio" | "document" | "file";
+  "parts": number;
+  "seconds_left": number;
+  "size_bytes": number;
+  "title": string;
+  "versions": number;
+};
 export type DeliveryFile = {
   "downloadable": boolean;
   "index": number;
@@ -1978,8 +1993,22 @@ export type DocumentJobsClearFinishedCommand = {
   "payload": DocumentClearPayload;
   "type": "document.jobs.clear_finished";
 };
+export type DocumentKeepCommand = {
+  "client_session_id": string;
+  "command_id": string;
+  "expected_revision": string;
+  "payload": DocumentKeepPayload;
+  "type": "document.keep";
+};
+export type DocumentKeepPayload = {
+  "attachment_ref": string;
+  "conversation_id": string;
+  "depth": "read" | "search";
+  "review_id": string;
+};
 export type DocumentProcessingChat = {
-  "execution_location": string;
+  "connection"?: string;
+  "execution_location": "local" | "remote" | "cloud" | "unknown";
   "model_ref": string;
   "provider_id": string;
 };
@@ -1990,6 +2019,7 @@ export type DocumentProcessingEmbedding = {
 export type DocumentProcessingPayload = {
   "batch_id": string;
   "conversation_id": string;
+  "depth"?: "read" | "search";
   "review_id": string;
   "revision": string;
 };
@@ -2015,6 +2045,12 @@ export type DocumentQueueItem = {
   "stage": string | null;
   "status": string;
 };
+export type DocumentReader = {
+  "connection"?: string;
+  "execution_location": "local" | "remote" | "cloud" | "unknown";
+  "model_ref": string;
+  "provider_id": string;
+};
 export type DocumentRemovalOutcome = {
   "derived_entities_removed": number;
   "document_id": string | null;
@@ -2022,7 +2058,7 @@ export type DocumentRemovalOutcome = {
   "removal_id": string;
   "removed": boolean;
   "retained_copy_count": number;
-  "retained_kinds": Array<"raw_copy" | "document_source" | "document_index" | "legacy_index" | "externally_edited_raw" | "wiki_external_and_recovery_copies" | "interrupted_source_copies" | "legacy_index_created_after_request">;
+  "retained_kinds": Array<"raw_copy" | "unverified_raw_copy" | "shared_raw_copy" | "document_source" | "document_index" | "legacy_index" | "externally_edited_raw" | "wiki_external_and_recovery_copies" | "interrupted_source_copies" | "legacy_index_created_after_request">;
   "stage_counts": DocumentRemovalStageCounts;
   "stages": Array<DocumentRemovalStage>;
   "status": "complete" | "pending" | "partial";
@@ -2063,6 +2099,19 @@ export type DocumentRuntimeStatus = {
   "detail": string;
   "state": "current" | "stale" | "partial" | "inactive" | "idle" | "loading" | "ready" | "cached" | "missing" | "pending" | "failed" | "not_checked" | "unavailable";
 };
+export type DocumentSection = {
+  "index": number;
+  "summary": string;
+  "truncated": boolean;
+};
+export type DocumentSectionPage = {
+  "availability": "available" | "missing" | "unavailable";
+  "items": Array<DocumentSection>;
+  "next_cursor": string | null;
+  "revision": string;
+  "schema_version": 1;
+  "total": number | null;
+};
 export type DocumentSettingsSnapshot = {
   "active_embedding"?: string;
   "availability": "available" | "unavailable";
@@ -2074,6 +2123,7 @@ export type DocumentSettingsSnapshot = {
   "processing_model"?: string;
 };
 export type DocumentSummary = {
+  "batch_id"?: string | null;
   "error_code"?: string | null;
   "extraction_current": number | null;
   "extraction_total": number | null;
@@ -2151,6 +2201,14 @@ export type EntitySummary = {
   "subject": string;
   "truncated": boolean;
   "updated_at": string;
+};
+export type EntitySummaryPage = {
+  "availability": "available" | "missing" | "unavailable";
+  "items": Array<EntitySummary>;
+  "next_cursor": string | null;
+  "revision": string;
+  "schema_version": 1;
+  "total": number | null;
 };
 export type EventRecord = {
   "cursor": string;
@@ -2434,6 +2492,7 @@ export type InstallCountSnapshot = {
   "version": string;
 };
 export type InstallPlan = {
+  "blocked_by"?: PlanBlockedBy | null;
   "consent": PlanConsent;
   "consent_token"?: string;
   "current_step": string | null;
@@ -2661,7 +2720,7 @@ export type KnowledgeGraphNode = {
   "id": string;
   "is_user": boolean;
   "orphan": boolean;
-  "project_id"?: string;
+  "project_ids"?: Array<string> | null;
   "relation_count": number;
   "revision": string;
   "source": "manual" | "extraction" | "document" | "wiki" | "import" | "other";
@@ -2843,6 +2902,19 @@ export type KnowledgeSupersedePayload = {
 export type KnowledgeTypeCount = {
   "count": number;
   "kind": string;
+};
+export type KnowledgeVaultLeaves = {
+  "away": Array<string>;
+  "away_count": number;
+  "folder": string;
+  "notes": Array<string>;
+  "notes_count": number;
+  "synced": Array<string>;
+  "synced_count": number;
+  "unsynced": Array<string>;
+  "unsynced_count": number;
+  "whole": Array<string>;
+  "whole_count": number;
 };
 export type KnowledgeWritePayload = {
   "entity_id": string | null;
@@ -3507,6 +3579,11 @@ export type Limits = {
   "upload_chunks_in_flight"?: 4;
   "upload_ttl_seconds"?: 1800;
 };
+export type LinkedChatName = {
+  "id": string;
+  "name": string;
+  "state": "present" | "deleted" | "unknown";
+};
 export type LinkedFrom = {
   "id": string;
   "kind"?: "message" | "reply";
@@ -3858,6 +3935,7 @@ export type MediaItem = {
   "kind": "image" | "video" | "audio";
   "mime_type": string;
   "name": string;
+  "parts"?: number;
   "ref": string;
   "size": number;
   "tags"?: Array<string>;
@@ -4298,6 +4376,7 @@ export type OutputView = {
   "file_name": string;
   "id": string;
   "kind": "video" | "image" | "audio" | "document" | "file";
+  "later_parts"?: Array<string>;
   "mime_type": string;
   "name": string;
   "ref": string;
@@ -4401,12 +4480,20 @@ export type PlanAccess = {
   "tools": Array<PlanTool>;
   "tools_digest": string;
 };
+export type PlanBlockedBy = {
+  "item_id": string;
+  "name": string;
+};
 export type PlanConsent = {
   "access_preset": "read_only" | "ask" | "full";
   "cleanup"?: boolean;
   "destinations": Array<string>;
   "downloads": Array<string>;
+  "makes"?: boolean;
+  "permissions"?: Array<PlanPermission>;
   "runs_locally": boolean;
+  "signed_before"?: PlanSignedBefore | null;
+  "signed_in"?: PlanSignedIn | null;
   "turns_on_chats"?: boolean;
   "turns_on_mcp"?: boolean;
 };
@@ -4435,6 +4522,11 @@ export type PlanLocalApp = {
   "help_url": string;
   "label": string;
 };
+export type PlanPermission = {
+  "kind": "reads" | "changes" | "spends" | "account";
+  "label": string;
+  "name": string;
+};
 export type PlanReview = {
   "digest": string;
   "items": Array<PlanReviewItem>;
@@ -4458,8 +4550,17 @@ export type PlanSignIn = {
   "method": "oauth_dcr" | "oauth_cimd" | "oauth_preregistered" | "oauth_client" | "api_key";
   "received"?: boolean;
 };
+export type PlanSignedBefore = {
+  "reads_only": boolean;
+  "spends": Array<string>;
+};
+export type PlanSignedIn = {
+  "allowed": Array<AppPermission>;
+  "limited": boolean;
+};
 export type PlanStep = {
   "access"?: PlanAccess | null;
+  "can_stop"?: boolean;
   "id": string;
   "inputs"?: Array<PlanInput> | null;
   "local_app"?: PlanLocalApp | null;
@@ -4475,11 +4576,13 @@ export type PlanStep = {
 };
 export type PlanTool = {
   "always_asks"?: boolean;
+  "beyond_sign_in"?: boolean;
   "description"?: string;
-  "effect": "read_only" | "mutation" | "interaction" | "unknown";
+  "effect": "read_only" | "mutation" | "interaction" | "unknown" | "spends";
   "name": string;
-  "state": "use" | "ask" | "off";
+  "state": "use" | "ask" | "first" | "off";
   "title": string;
+  "uses_credits"?: boolean;
   "view"?: boolean;
   "view_only"?: boolean;
 };
@@ -5195,12 +5298,14 @@ export type ReasoningView = {
 export type RecordingView = {
   "conversation_id": string;
   "ended_at": string | null;
+  "kept_bytes": number;
+  "kept_in": string;
   "kind": "browser" | "screen";
   "later_parts": Array<string>;
   "max_seconds": number;
   "media_ref": string | null;
   "mime_type": "video/mp4" | null;
-  "problem": "" | "not_saved" | "too_large" | "nothing_recorded";
+  "problem": "" | "not_saved" | "too_large" | "nothing_recorded" | "deleted";
   "recording_id": string;
   "seconds": number;
   "size_bytes": number | null;
@@ -5347,9 +5452,15 @@ export type RowBotSandboxView = {
   "row_bot_use"?: boolean;
   "sandbox_id": string;
   "saved_at"?: number | null;
+  "sign_in_problems"?: Array<RowBotSignInProblem>;
   "sign_ins": Array<string>;
   "status": "stopped" | "starting" | "running" | "failed";
   "url": string;
+};
+export type RowBotSignInProblem = {
+  "name": string;
+  "provider_id": string;
+  "why": "ended" | "unread";
 };
 export type RowBotSignInView = {
   "how"?: "copied" | "lent" | "own_app";
@@ -5973,14 +6084,19 @@ export type StorageAreaView = {
 };
 export type StorageFreeUpItem = {
   "kind"?: "finished" | "removed" | "interrupted" | "recovery" | null;
-  "note"?: string;
-  "optional"?: boolean;
   "size_bytes": number;
   "words": string;
 };
 export type StorageHeldItem = {
   "deleted_on": string;
   "hold_id": string;
+  "size_bytes": number;
+  "words": string;
+};
+export type StorageRemovedCopy = {
+  "copy_id": string;
+  "deleted_on"?: string;
+  "last_text"?: boolean;
   "size_bytes": number;
   "words": string;
 };
@@ -6454,8 +6570,9 @@ export type TraceSpecialization = {
   "edit_id"?: string;
   "error_code"?: string;
   "evicted_skill_id"?: string;
+  "hold_id"?: string;
   "job_id"?: string;
-  "kind": "skill_load" | "delegated_agent" | "media" | "resource_created" | "resource_bound" | "setup_needed" | "connect_apps" | "background_process" | "recording" | "video_edit" | "delivery" | "sandbox_job" | "sandbox_unprepared" | "question_answered" | "page" | "request_corrected" | "linked_conversation" | "video_project" | "setting_change" | "pinned_surface" | "row_bot_sandbox" | "sandbox_reply" | "computer_use_setup" | "memory_saved";
+  "kind": "skill_load" | "delegated_agent" | "media" | "resource_created" | "resource_bound" | "setup_needed" | "connect_apps" | "background_process" | "recording" | "video_edit" | "delivery" | "sandbox_job" | "sandbox_unprepared" | "question_answered" | "page" | "request_corrected" | "linked_conversation" | "video_project" | "setting_change" | "pinned_surface" | "row_bot_sandbox" | "sandbox_reply" | "computer_use_setup" | "memory_saved" | "file_deleted";
   "link_id"?: string;
   "media"?: Array<TraceMediaReference>;
   "media_kind"?: string;
@@ -6818,6 +6935,14 @@ export type VideoVersionView = {
   "note": string;
   "number": number;
 };
+export type VideoVoiceAsk = {
+  "characters": number;
+  "company": string;
+  "covers": number;
+  "others": boolean;
+  "scenes": number;
+  "voice": string;
+};
 export type VideoWatchRouteOption = {
   "available": boolean;
   "hint"?: string;
@@ -6931,6 +7056,8 @@ export type WatchView = {
   "workflow": WatchWorkflowDraft;
 };
 export type WatchWorkflowDraft = {
+  "approval_mode": "block" | "approve" | "auto" | "full";
+  "chat_project_id"?: string;
   "every_minutes": number;
   "name": string;
   "prompt": string;
@@ -6943,6 +7070,10 @@ export type WikiArticle = {
   "title": string;
   "vault_hash": string;
   "vault_text": string;
+};
+export type WikiArticleLeft = {
+  "reason": "unreadable" | "title" | "details" | "connection" | "both_changed" | "changed_meanwhile" | "forgotten" | "failed";
+  "title": string;
 };
 export type WikiArticleSummary = {
   "article_id": string;
@@ -6985,6 +7116,26 @@ export type WikiImportPayload = {
   "folder_grant": string;
   "review_id": string;
   "revision": string;
+};
+export type WikiKeptNote = {
+  "file": string;
+  "folder": string;
+  "id": string;
+  "name": string;
+  "whole": boolean;
+};
+export type WikiKeptNotes = {
+  "count": number;
+  "items": Array<WikiKeptNote>;
+};
+export type WikiOlderCopies = {
+  "count": number;
+  "folder": string;
+  "items": Array<WikiOlderCopy>;
+};
+export type WikiOlderCopy = {
+  "article": string;
+  "file": string;
 };
 export type WikiPublishCommand = {
   "client_session_id": string;
@@ -7809,6 +7960,24 @@ export type ChannelReceipt = {
   "pairing_code"?: string | null;
   "status": "completed" | "partial" | "rejected";
 };
+export type ChatFileDeletePlan = {
+  "parts": number;
+  "size_bytes": number;
+  "title": string;
+  "versions": number;
+  "why"?: string;
+};
+export type ChatFileDeleteResult = {
+  "back"?: boolean;
+  "item": DeletedChatFile | null;
+  "why"?: string;
+};
+export type ChatFileRef = {
+  "ref": string;
+};
+export type ChatFileUndo = {
+  "hold_id": string;
+};
 export type Choices = {
   "capabilities": Array<CapabilityChoice>;
   "catalog_stale"?: boolean;
@@ -7909,6 +8078,7 @@ export type Command =
   | DocumentJobCancelCommand
   | DocumentJobRetryCommand
   | DocumentJobsClearFinishedCommand
+  | DocumentKeepCommand
   | DocumentRemovalRetryCommand
   | DocumentRemoveCommand
   | DocumentUploadCommand
@@ -8116,6 +8286,17 @@ export type ConversationComposerQuery = {
   "command_limit"?: number;
   "command_query"?: string;
   "draft"?: string;
+};
+export type ConversationDocuments = {
+  "all": boolean;
+  "conversation_id": string;
+  "items": Array<ConversationDocument>;
+  "limit": number;
+  "schema_version": 1;
+};
+export type ConversationDocumentsRequest = {
+  "all"?: boolean;
+  "document_ids"?: Array<string>;
 };
 export type ConversationLinkPage = {
   "items": Array<ConversationLinkView>;
@@ -8376,6 +8557,47 @@ export type DocumentControlReviewRequest = {
   "action": "document.batch.pause" | "document.batch.resume" | "document.batch.cancel" | "document.job.cancel" | "document.job.retry" | "document.jobs.clear_finished";
   "payload": DocumentControlInput | DocumentClearInput;
 };
+export type DocumentDetail = {
+  "availability": "available" | "missing" | "unavailable";
+  "completed_at": string;
+  "created_at": string;
+  "document": DocumentSummary | null;
+  "extension": string;
+  "facts": EntitySummaryPage;
+  "read_with": DocumentReader | null;
+  "schema_version": 1;
+  "sections": DocumentSectionPage;
+  "size_bytes": number | null;
+  "summary": string;
+  "summary_id": string;
+  "summary_truncated": boolean;
+};
+export type DocumentKeepReceipt = {
+  "batch_id"?: string | null;
+  "code"?: "document_upload_uncertain" | null;
+  "command_id": string;
+  "document_id"?: string | null;
+  "processing"?: "admitted" | "paused" | "duplicate" | null;
+  "status": "completed" | "partial";
+};
+export type DocumentKeepReview = {
+  "action": "document.keep";
+  "attachment_ref": string;
+  "chat": DocumentProcessingChat | null;
+  "conversation_id": string;
+  "document_id": string | null;
+  "embedding": DocumentProcessingEmbedding | null;
+  "memory_off"?: boolean;
+  "name": string;
+  "reads": number | null;
+  "review_id": string | null;
+  "schema_version": 1;
+  "size_bytes": number;
+  "state": "ready" | "in_knowledge" | "adding" | "no_text" | "unreadable";
+};
+export type DocumentKeepReviewRequest = {
+  "attachment_ref": string;
+};
 export type DocumentProcessingReceipt = {
   "batch_id"?: string | null;
   "code"?: "document_processing_uncertain" | null;
@@ -8388,8 +8610,10 @@ export type DocumentProcessingReview = {
   "batch_id": string;
   "chat": DocumentProcessingChat;
   "conversation_id": string;
+  "depth"?: "read" | "search";
   "embedding": DocumentProcessingEmbedding;
   "knowledge_projection_scope": "saved_knowledge";
+  "memory_off"?: boolean;
   "policy_digest": string;
   "provider_work": true;
   "review_id": string;
@@ -8398,6 +8622,7 @@ export type DocumentProcessingReview = {
 };
 export type DocumentProcessingReviewRequest = {
   "batch_id": string;
+  "depth"?: "read" | "search";
   "revision": string;
 };
 export type DocumentQueuePage = {
@@ -8415,6 +8640,7 @@ export type DocumentRemovalReceipt = {
   "status": "completed" | "partial" | "rejected";
 };
 export type DocumentRemovalReview = {
+  "by_name_count"?: number;
   "document_id": string | null;
   "removal_id"?: string | null;
   "retains_copies": true;
@@ -8511,14 +8737,6 @@ export type DreamRunReview = {
   "review_id": string;
   "schema_version": 1;
   "snapshot_revision": string;
-};
-export type EntitySummaryPage = {
-  "availability": "available" | "missing" | "unavailable";
-  "items": Array<EntitySummary>;
-  "next_cursor": string | null;
-  "revision": string;
-  "schema_version": 1;
-  "total": number | null;
 };
 export type Event =
   | AgentActivityEvent
@@ -8756,7 +8974,7 @@ export type KnowledgeEntityDetail = {
   "last_evolved_at": string;
   "last_recalled_at": string;
   "last_user_modified_at": string;
-  "project_id"?: string;
+  "project_ids"?: Array<string> | null;
   "recall_count": number | null;
   "relation_count": number;
   "relations": Array<KnowledgeRelationPreview>;
@@ -8781,8 +8999,16 @@ export type KnowledgeForgetCopies = {
   "schema_version": 1;
 };
 export type KnowledgeForgetCopyDeleted = {
+  "away": Array<string>;
+  "away_count": number;
   "command_id": string;
   "status": "deleted";
+  "stays": Array<string>;
+  "stays_count": number;
+};
+export type KnowledgeForgetCopyReview = {
+  "command_id": string;
+  "vault"?: KnowledgeVaultLeaves | null;
 };
 export type KnowledgeForgetUndoReceipt = {
   "command_id": string;
@@ -8794,8 +9020,12 @@ export type KnowledgeGraphSnapshot = {
   "center_id": string | null;
   "edges": Array<KnowledgeGraphEdge>;
   "entity_types": Array<string>;
+  "left_out": number;
   "nodes": Array<KnowledgeGraphNode>;
+  "project": string;
+  "project_counts": { [key: string]: number };
   "revision": string;
+  "saved_entities": number;
   "schema_version": 1;
   "shown_entities": number;
   "shown_relations": number;
@@ -8846,6 +9076,7 @@ export type KnowledgeMaintenanceReview = {
   "subjects"?: Array<string>;
   "targets": Array<KnowledgeDeleteTarget>;
   "unrecorded_count"?: number;
+  "vault"?: KnowledgeVaultLeaves | null;
 };
 export type KnowledgeMemoryChangePage = {
   "availability": "available" | "missing" | "unavailable" | "corrupt";
@@ -8863,7 +9094,7 @@ export type KnowledgeMemoryProvenance = {
   "learned_at": string;
   "message_index": number | null;
   "origin": "chat" | "document" | "import" | "manual" | "dream_cycle" | "review" | "wiki" | "other";
-  "project_id": string;
+  "project_ids": Array<string> | null;
   "recall_count": number | null;
   "revision": string;
   "schema_version": 1;
@@ -9012,6 +9243,9 @@ export type LearningVersionDetails = {
   "runs": Array<LearningDetailsRun>;
   "version": number;
   "versions": Array<LearningNamedValue>;
+};
+export type LinkedChatNames = {
+  "items": Array<LinkedChatName>;
 };
 export type LiveFrame = {
   "baseline"?: LiveBaseline | null;
@@ -9546,6 +9780,7 @@ export type Outcome = {
 };
 export type OutputPage = {
   "counts"?: OutputCounts | null;
+  "deleted"?: Array<DeletedChatFile>;
   "items": Array<OutputView>;
   "next"?: string | null;
 };
@@ -9619,7 +9854,7 @@ export type PendingApprovalPage = {
 };
 export type PlanContinueRequest = {
   "inputs"?: { [key: string]: string };
-  "overrides"?: { [key: string]: "use" | "ask" | "off" } | null;
+  "overrides"?: { [key: string]: "use" | "ask" | "first" | "off" } | null;
   "preset"?: "read_only" | "ask" | "full" | "";
   "review_digest"?: string;
   "tools_digest"?: string;
@@ -9640,10 +9875,11 @@ export type PlanStartRequest = {
   "inputs"?: { [key: string]: string };
   "intent"?: "connect" | "add" | "turn_on" | "fix" | "access" | "settings" | "sign_in" | "turn_off" | "remove" | "update" | "";
   "item_id": string;
-  "overrides"?: { [key: string]: "use" | "ask" | "off" };
+  "overrides"?: { [key: string]: "use" | "ask" | "first" | "off" };
   "plan_id": string;
   "preset"?: "read_only" | "ask" | "full" | "";
   "revision"?: string;
+  "spends"?: Array<string>;
   "tools_digest"?: string;
 };
 export type PluginCatalogPage = {
@@ -10031,6 +10267,7 @@ export type RealtimeStart = {
 };
 export type RecordingPage = {
   "items": Array<RecordingView>;
+  "on_this_computer": boolean;
   "recording": number;
 };
 export type ResourceChoicePage = {
@@ -10315,21 +10552,27 @@ export type SpeechModelsView = {
 export type StorageFreeUp = {
   "area_id": "chats" | "models" | "learning" | "sandboxes" | "videos" | "backups" | "logs" | "documents" | "duplicates";
   "deleted_on"?: string;
+  "edited_in_vault"?: Array<string>;
   "goes": Array<StorageFreeUpItem>;
   "held"?: Array<StorageHeldItem>;
   "held_bytes"?: number;
-  "outcome"?: "" | "restored" | "taken" | "gone" | "deleted";
+  "outcome"?: "" | "restored" | "taken" | "gone" | "deleted" | "in_use" | "vault_away" | "last_text";
+  "removed"?: Array<StorageRemovedCopy>;
+  "removed_before_update"?: boolean;
+  "removed_bytes"?: number;
+  "removed_count"?: number;
   "sets_aside"?: boolean;
   "size_bytes": number;
-};
-export type StorageFreeUpRequest = {
-  "include"?: Array<"finished" | "removed" | "interrupted" | "recovery">;
 };
 export type StorageHeldRequest = {
   "hold_id": string;
 };
 export type StorageOpenResult = {
   "status": "opened" | "unavailable" | "not_found";
+};
+export type StorageRemovedRequest = {
+  "copy_id"?: string | null;
+  "last_text"?: boolean;
 };
 export type StorageView = {
   "areas": Array<StorageAreaView>;
@@ -10635,7 +10878,14 @@ export type VideoProjectChange = {
 export type VideoProjectExport = {
   "shape": "16:9" | "1:1" | "9:16" | "4:5" | "gif";
 };
+export type VideoProjectMake = {
+  "characters"?: number;
+  "voice"?: "" | "cloud" | "own";
+};
 export type VideoProjectRestore = {
+  "number": number;
+};
+export type VideoProjectStop = {
   "number": number;
 };
 export type VideoProjectView = {
@@ -10664,6 +10914,7 @@ export type VideoProjectView = {
   "narration"?: string;
   "number": number;
   "on_beat"?: boolean;
+  "own_voice_instead"?: boolean;
   "problem": string;
   "project_id": string;
   "publish"?: VideoPublishKit | null;
@@ -10675,6 +10926,7 @@ export type VideoProjectView = {
   "transitions"?: "cut" | "crossfade";
   "versions": Array<VideoVersionView>;
   "voice"?: string;
+  "voice_ask"?: VideoVoiceAsk | null;
   "voice_lines": boolean;
   "voice_speed"?: number;
 };
@@ -10718,6 +10970,15 @@ export type WikiArticlePage = {
   "scope_id": string;
   "total": number;
 };
+export type WikiCopies = {
+  "notes"?: WikiKeptNotes | null;
+  "older"?: WikiOlderCopies | null;
+  "schema_version": 1;
+};
+export type WikiKeptNoteDeleted = {
+  "id": string;
+  "status": "deleted";
+};
 export type WikiOpenFolderResult = {
   "status": "opened" | "unavailable" | "not_found" | "denied";
 };
@@ -10727,6 +10988,7 @@ export type WikiReceipt = {
   "command_id": string;
   "conflicts": number;
   "count": number;
+  "left"?: Array<WikiArticleLeft>;
   "status": "completed" | "partial";
 };
 export type WikiReview = {
@@ -13083,6 +13345,18 @@ const wireDefs: Record<string, any> = {
 "title": "ConversationDeleteCommand",
 "type": "object",
 },
+"ConversationDocument": {
+"additionalProperties": false,
+"description": "A document from Knowledge a chat is pointed at (5.6 H3); its ``documents`` search reads only those.",
+"properties": {
+"id": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Id","type":"string"},
+"name": {"maxLength":256,"title":"Name","type":"string"},
+"state": {"enum":["failed","reading","ready","waiting"],"title":"State","type":"string"},
+},
+"required": ["id","name","state"],
+"title": "ConversationDocument",
+"type": "object",
+},
 "ConversationExportConversationActionCommand": {
 "additionalProperties": false,
 "properties": {
@@ -13835,6 +14109,23 @@ const wireDefs: Record<string, any> = {
 "title": "DeletePayload",
 "type": "object",
 },
+"DeletedChatFile": {
+"additionalProperties": false,
+"description": "Something deleted from a chat's Files that Undo can still bring back, for this many more seconds.",
+"properties": {
+"conversation_id": {"maxLength":256,"minLength":1,"title":"Conversation Id","type":"string"},
+"hold_id": {"pattern":"^del-[0-9a-f]{12}$","title":"Hold Id","type":"string"},
+"kind": {"enum":["audio","document","file","image","video"],"title":"Kind","type":"string"},
+"parts": {"minimum":1,"title":"Parts","type":"integer"},
+"seconds_left": {"maximum":600,"minimum":0,"title":"Seconds Left","type":"integer"},
+"size_bytes": {"minimum":0,"title":"Size Bytes","type":"integer"},
+"title": {"maxLength":240,"minLength":1,"title":"Title","type":"string"},
+"versions": {"minimum":1,"title":"Versions","type":"integer"},
+},
+"required": ["conversation_id","hold_id","kind","parts","seconds_left","size_bytes","title","versions"],
+"title": "DeletedChatFile",
+"type": "object",
+},
 "DeliveryFile": {
 "additionalProperties": false,
 "description": "One file a delivery sent, or tried to (F7): its name and size, never where it came from.",
@@ -14521,10 +14812,36 @@ const wireDefs: Record<string, any> = {
 "title": "DocumentJobsClearFinishedCommand",
 "type": "object",
 },
+"DocumentKeepCommand": {
+"additionalProperties": false,
+"properties": {
+"client_session_id": {"format":"uuid","title":"Client Session Id","type":"string"},
+"command_id": {"format":"uuid","title":"Command Id","type":"string"},
+"expected_revision": {"pattern":"^(0|[1-9][0-9]{0,19})$","title":"Expected Revision","type":"string"},
+"payload": {"$ref":"#/$defs/DocumentKeepPayload"},
+"type": {"const":"document.keep","title":"Type","type":"string"},
+},
+"required": ["client_session_id","command_id","expected_revision","payload","type"],
+"title": "DocumentKeepCommand",
+"type": "object",
+},
+"DocumentKeepPayload": {
+"additionalProperties": false,
+"properties": {
+"attachment_ref": {"maxLength":256,"minLength":1,"title":"Attachment Ref","type":"string"},
+"conversation_id": {"pattern":"^[A-Za-z0-9_-]{1,128}$","title":"Conversation Id","type":"string"},
+"depth": {"enum":["read","search"],"title":"Depth","type":"string"},
+"review_id": {"maxLength":128,"minLength":1,"title":"Review Id","type":"string"},
+},
+"required": ["attachment_ref","conversation_id","depth","review_id"],
+"title": "DocumentKeepPayload",
+"type": "object",
+},
 "DocumentProcessingChat": {
 "additionalProperties": false,
 "properties": {
-"execution_location": {"maxLength":32,"minLength":1,"title":"Execution Location","type":"string"},
+"connection": {"default":"","maxLength":128,"title":"Connection","type":"string"},
+"execution_location": {"enum":["cloud","local","remote","unknown"],"title":"Execution Location","type":"string"},
 "model_ref": {"maxLength":512,"minLength":1,"title":"Model Ref","type":"string"},
 "provider_id": {"maxLength":128,"minLength":1,"title":"Provider Id","type":"string"},
 },
@@ -14547,6 +14864,7 @@ const wireDefs: Record<string, any> = {
 "properties": {
 "batch_id": {"pattern":"^[A-Za-z0-9_-]{1,128}$","title":"Batch Id","type":"string"},
 "conversation_id": {"pattern":"^[A-Za-z0-9_-]{1,128}$","title":"Conversation Id","type":"string"},
+"depth": {"default":"read","enum":["read","search"],"title":"Depth","type":"string"},
 "review_id": {"maxLength":128,"minLength":1,"title":"Review Id","type":"string"},
 "revision": {"pattern":"^[0-9a-f]{64}$","title":"Revision","type":"string"},
 },
@@ -14588,16 +14906,28 @@ const wireDefs: Record<string, any> = {
 "title": "DocumentQueueItem",
 "type": "object",
 },
+"DocumentReader": {
+"additionalProperties": false,
+"properties": {
+"connection": {"default":"","maxLength":128,"title":"Connection","type":"string"},
+"execution_location": {"enum":["cloud","local","remote","unknown"],"title":"Execution Location","type":"string"},
+"model_ref": {"maxLength":512,"minLength":1,"title":"Model Ref","type":"string"},
+"provider_id": {"maxLength":128,"minLength":1,"title":"Provider Id","type":"string"},
+},
+"required": ["execution_location","model_ref","provider_id"],
+"title": "DocumentReader",
+"type": "object",
+},
 "DocumentRemovalOutcome": {
 "additionalProperties": false,
 "properties": {
 "derived_entities_removed": {"maximum":9007199254740991,"minimum":0,"title":"Derived Entities Removed","type":"integer"},
-"document_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9_-]+$","type":"string"},{"type":"null"}],"title":"Document Id"},
+"document_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^(?:[A-Za-z0-9_-]+|legacy:[0-9a-f]{64})$","type":"string"},{"type":"null"}],"title":"Document Id"},
 "failure_codes": {"items":{"maxLength":64,"type":"string"},"maxItems":12,"title":"Failure Codes","type":"array"},
 "removal_id": {"pattern":"^[0-9a-f]{32}$","title":"Removal Id","type":"string"},
 "removed": {"title":"Removed","type":"boolean"},
 "retained_copy_count": {"maximum":9007199254740991,"minimum":0,"title":"Retained Copy Count","type":"integer"},
-"retained_kinds": {"items":{"enum":["document_index","document_source","externally_edited_raw","interrupted_source_copies","legacy_index","legacy_index_created_after_request","raw_copy","wiki_external_and_recovery_copies"],"type":"string"},"maxItems":8,"title":"Retained Kinds","type":"array"},
+"retained_kinds": {"items":{"enum":["document_index","document_source","externally_edited_raw","interrupted_source_copies","legacy_index","legacy_index_created_after_request","raw_copy","shared_raw_copy","unverified_raw_copy","wiki_external_and_recovery_copies"],"type":"string"},"maxItems":10,"title":"Retained Kinds","type":"array"},
 "stage_counts": {"$ref":"#/$defs/DocumentRemovalStageCounts"},
 "stages": {"items":{"$ref":"#/$defs/DocumentRemovalStage"},"maxItems":10,"title":"Stages","type":"array"},
 "status": {"enum":["complete","partial","pending"],"title":"Status","type":"string"},
@@ -14609,7 +14939,7 @@ const wireDefs: Record<string, any> = {
 "DocumentRemovalPayload": {
 "additionalProperties": false,
 "properties": {
-"document_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9_-]+$","type":"string"},{"type":"null"}],"title":"Document Id"},
+"document_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^(?:[A-Za-z0-9_-]+|legacy:[0-9a-f]{64})$","type":"string"},{"type":"null"}],"title":"Document Id"},
 "review_id": {"maxLength":128,"minLength":1,"title":"Review Id","type":"string"},
 "source_revision": {"pattern":"^[0-9a-f]{64}$","title":"Source Revision","type":"string"},
 },
@@ -14684,6 +15014,31 @@ const wireDefs: Record<string, any> = {
 "title": "DocumentRuntimeStatus",
 "type": "object",
 },
+"DocumentSection": {
+"additionalProperties": false,
+"properties": {
+"index": {"maximum":9007199254740991,"minimum":0,"title":"Index","type":"integer"},
+"summary": {"maxLength":2000,"title":"Summary","type":"string"},
+"truncated": {"title":"Truncated","type":"boolean"},
+},
+"required": ["index","summary","truncated"],
+"title": "DocumentSection",
+"type": "object",
+},
+"DocumentSectionPage": {
+"additionalProperties": false,
+"properties": {
+"availability": {"enum":["available","missing","unavailable"],"title":"Availability","type":"string"},
+"items": {"items":{"$ref":"#/$defs/DocumentSection"},"maxItems":100,"title":"Items","type":"array"},
+"next_cursor": {"anyOf":[{"maxLength":1024,"type":"string"},{"type":"null"}],"title":"Next Cursor"},
+"revision": {"maxLength":64,"minLength":64,"title":"Revision","type":"string"},
+"schema_version": {"const":1,"title":"Schema Version","type":"integer"},
+"total": {"anyOf":[{"minimum":0,"type":"integer"},{"type":"null"}],"title":"Total"},
+},
+"required": ["availability","items","next_cursor","revision","schema_version","total"],
+"title": "DocumentSectionPage",
+"type": "object",
+},
 "DocumentSettingsSnapshot": {
 "additionalProperties": false,
 "properties": {
@@ -14703,6 +15058,7 @@ const wireDefs: Record<string, any> = {
 "DocumentSummary": {
 "additionalProperties": false,
 "properties": {
+"batch_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},{"type":"null"}],"default":null,"title":"Batch Id"},
 "error_code": {"anyOf":[{"maxLength":64,"pattern":"^[a-z0-9_]+$","type":"string"},{"type":"null"}],"default":null,"title":"Error Code"},
 "extraction_current": {"anyOf":[{"maximum":9007199254740991,"minimum":0,"type":"integer"},{"type":"null"}],"title":"Extraction Current"},
 "extraction_total": {"anyOf":[{"maximum":9007199254740991,"minimum":0,"type":"integer"},{"type":"null"}],"title":"Extraction Total"},
@@ -14710,7 +15066,7 @@ const wireDefs: Record<string, any> = {
 "index_current": {"anyOf":[{"maximum":9007199254740991,"minimum":0,"type":"integer"},{"type":"null"}],"title":"Index Current"},
 "index_total": {"anyOf":[{"maximum":9007199254740991,"minimum":0,"type":"integer"},{"type":"null"}],"title":"Index Total"},
 "name": {"maxLength":256,"title":"Name","type":"string"},
-"projects": {"items":{"$ref":"#/$defs/DocumentProject"},"maxItems":20,"title":"Projects","type":"array"},
+"projects": {"items":{"$ref":"#/$defs/DocumentProject"},"maxItems":10000,"title":"Projects","type":"array"},
 "record_state": {"enum":["job_only","partial","record_only","removed","saved"],"title":"Record State","type":"string"},
 "searchability": {"const":"unknown","title":"Searchability","type":"string"},
 "stage": {"maxLength":64,"title":"Stage","type":"string"},
@@ -14849,6 +15205,20 @@ const wireDefs: Record<string, any> = {
 },
 "required": ["description","entity_type","id","saved_state","semantic_state","subject","truncated","updated_at"],
 "title": "EntitySummary",
+"type": "object",
+},
+"EntitySummaryPage": {
+"additionalProperties": false,
+"properties": {
+"availability": {"enum":["available","missing","unavailable"],"title":"Availability","type":"string"},
+"items": {"items":{"$ref":"#/$defs/EntitySummary"},"maxItems":100,"title":"Items","type":"array"},
+"next_cursor": {"anyOf":[{"maxLength":1024,"type":"string"},{"type":"null"}],"title":"Next Cursor"},
+"revision": {"maxLength":64,"minLength":64,"title":"Revision","type":"string"},
+"schema_version": {"const":1,"title":"Schema Version","type":"integer"},
+"total": {"anyOf":[{"minimum":0,"type":"integer"},{"type":"null"}],"title":"Total"},
+},
+"required": ["availability","items","next_cursor","revision","schema_version","total"],
+"title": "EntitySummaryPage",
 "type": "object",
 },
 "EventRecord": {
@@ -15356,6 +15726,7 @@ const wireDefs: Record<string, any> = {
 "InstallPlan": {
 "additionalProperties": false,
 "properties": {
+"blocked_by": {"anyOf":[{"$ref":"#/$defs/PlanBlockedBy"},{"type":"null"}],"default":null},
 "consent": {"$ref":"#/$defs/PlanConsent"},
 "consent_token": {"default":"","maxLength":256,"title":"Consent Token","type":"string"},
 "current_step": {"anyOf":[{"maxLength":32,"type":"string"},{"type":"null"}],"title":"Current Step"},
@@ -15734,7 +16105,7 @@ const wireDefs: Record<string, any> = {
 "id": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Id","type":"string"},
 "is_user": {"title":"Is User","type":"boolean"},
 "orphan": {"title":"Orphan","type":"boolean"},
-"project_id": {"default":"","pattern":"^[A-Za-z0-9_-]{0,128}$","title":"Project Id","type":"string"},
+"project_ids": {"anyOf":[{"items":{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},"maxItems":10000,"type":"array"},{"type":"null"}],"title":"Project Ids"},
 "relation_count": {"maximum":9007199254740991,"minimum":0,"title":"Relation Count","type":"integer"},
 "revision": {"pattern":"^[0-9a-f]{64}$","title":"Revision","type":"string"},
 "source": {"enum":["document","extraction","import","manual","other","wiki"],"title":"Source","type":"string"},
@@ -16068,6 +16439,26 @@ const wireDefs: Record<string, any> = {
 },
 "required": ["count","kind"],
 "title": "KnowledgeTypeCount",
+"type": "object",
+},
+"KnowledgeVaultLeaves": {
+"additionalProperties": false,
+"description": "What of the wiki vault stays when the reviewed memories go, by name: a person's own notes (in ``folder``),\narticles with edits no sync took, those with a copy whose text can't be told apart, and vault folders that\naren't connected (``away``). ``synced`` names memories with a section a sync may have taken from the vault: it\ngoes with them.",
+"properties": {
+"away": {"items":{"maxLength":512,"type":"string"},"maxItems":5,"title":"Away","type":"array"},
+"away_count": {"maximum":9007199254740991,"minimum":0,"title":"Away Count","type":"integer"},
+"folder": {"maxLength":64,"title":"Folder","type":"string"},
+"notes": {"items":{"maxLength":512,"type":"string"},"maxItems":5,"title":"Notes","type":"array"},
+"notes_count": {"maximum":9007199254740991,"minimum":0,"title":"Notes Count","type":"integer"},
+"synced": {"items":{"maxLength":512,"type":"string"},"maxItems":5,"title":"Synced","type":"array"},
+"synced_count": {"maximum":9007199254740991,"minimum":0,"title":"Synced Count","type":"integer"},
+"unsynced": {"items":{"maxLength":512,"type":"string"},"maxItems":5,"title":"Unsynced","type":"array"},
+"unsynced_count": {"maximum":9007199254740991,"minimum":0,"title":"Unsynced Count","type":"integer"},
+"whole": {"items":{"maxLength":512,"type":"string"},"maxItems":5,"title":"Whole","type":"array"},
+"whole_count": {"maximum":9007199254740991,"minimum":0,"title":"Whole Count","type":"integer"},
+},
+"required": ["away","away_count","folder","notes","notes_count","synced","synced_count","unsynced","unsynced_count","whole","whole_count"],
+"title": "KnowledgeVaultLeaves",
 "type": "object",
 },
 "KnowledgeWritePayload": {
@@ -17198,6 +17589,18 @@ const wireDefs: Record<string, any> = {
 "title": "Limits",
 "type": "object",
 },
+"LinkedChatName": {
+"additionalProperties": false,
+"description": "A chat an answer links to, as the chat it is read in may know it.",
+"properties": {
+"id": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Id","type":"string"},
+"name": {"maxLength":256,"title":"Name","type":"string"},
+"state": {"enum":["deleted","present","unknown"],"title":"State","type":"string"},
+},
+"required": ["id","name","state"],
+"title": "LinkedChatName",
+"type": "object",
+},
 "LinkedFrom": {
 "additionalProperties": false,
 "properties": {
@@ -17214,7 +17617,7 @@ const wireDefs: Record<string, any> = {
 "description": "The live revisions as the window signed in, before any of its screens read.",
 "properties": {
 "revision": {"maximum":9007199254740991,"minimum":0,"title":"Revision","type":"integer"},
-"topics": {"additionalProperties":{"maximum":9007199254740991,"minimum":0,"type":"integer"},"maxProperties":16,"propertyNames":{"enum":["appearance","approvals","conversations","helpers","learning","links","models","monitor","notices","proactive","processes","projects","runs","skill_offers","waits"]},"title":"Topics","type":"object"},
+"topics": {"additionalProperties":{"maximum":9007199254740991,"minimum":0,"type":"integer"},"maxProperties":16,"propertyNames":{"enum":["appearance","approvals","chat_documents","conversations","helpers","learning","links","models","monitor","notices","proactive","processes","projects","runs","skill_offers","waits"]},"title":"Topics","type":"object"},
 },
 "required": ["revision","topics"],
 "title": "LiveBaseline",
@@ -17833,6 +18236,7 @@ const wireDefs: Record<string, any> = {
 "kind": {"enum":["audio","image","video"],"title":"Kind","type":"string"},
 "mime_type": {"maxLength":64,"title":"Mime Type","type":"string"},
 "name": {"maxLength":240,"minLength":1,"title":"Name","type":"string"},
+"parts": {"default":1,"maximum":1001,"minimum":1,"title":"Parts","type":"integer"},
 "ref": {"maxLength":300,"minLength":3,"title":"Ref","type":"string"},
 "size": {"minimum":1,"title":"Size","type":"integer"},
 "tags": {"items":{"maxLength":40,"minLength":1,"type":"string"},"maxItems":12,"title":"Tags","type":"array"},
@@ -18633,6 +19037,7 @@ const wireDefs: Record<string, any> = {
 "file_name": {"maxLength":240,"minLength":1,"title":"File Name","type":"string"},
 "id": {"pattern":"^[0-9a-f]{24}$","title":"Id","type":"string"},
 "kind": {"enum":["audio","document","file","image","video"],"title":"Kind","type":"string"},
+"later_parts": {"items":{"type":"string"},"maxItems":1000,"title":"Later Parts","type":"array"},
 "mime_type": {"maxLength":64,"title":"Mime Type","type":"string"},
 "name": {"maxLength":240,"minLength":1,"title":"Name","type":"string"},
 "ref": {"maxLength":300,"minLength":3,"title":"Ref","type":"string"},
@@ -18819,6 +19224,17 @@ const wireDefs: Record<string, any> = {
 "title": "PlanAccess",
 "type": "object",
 },
+"PlanBlockedBy": {
+"additionalProperties": false,
+"description": "The app whose unfinished setup or sign-in this one has to wait for.",
+"properties": {
+"item_id": {"maxLength":512,"title":"Item Id","type":"string"},
+"name": {"maxLength":128,"title":"Name","type":"string"},
+},
+"required": ["item_id","name"],
+"title": "PlanBlockedBy",
+"type": "object",
+},
 "PlanConsent": {
 "additionalProperties": false,
 "properties": {
@@ -18826,7 +19242,11 @@ const wireDefs: Record<string, any> = {
 "cleanup": {"default":false,"title":"Cleanup","type":"boolean"},
 "destinations": {"items":{"type":"string"},"maxItems":16,"title":"Destinations","type":"array"},
 "downloads": {"items":{"type":"string"},"maxItems":16,"title":"Downloads","type":"array"},
+"makes": {"default":false,"title":"Makes","type":"boolean"},
+"permissions": {"items":{"$ref":"#/$defs/PlanPermission"},"maxItems":64,"title":"Permissions","type":"array"},
 "runs_locally": {"title":"Runs Locally","type":"boolean"},
+"signed_before": {"anyOf":[{"$ref":"#/$defs/PlanSignedBefore"},{"type":"null"}],"default":null},
+"signed_in": {"anyOf":[{"$ref":"#/$defs/PlanSignedIn"},{"type":"null"}],"default":null},
 "turns_on_chats": {"default":false,"title":"Turns On Chats","type":"boolean"},
 "turns_on_mcp": {"default":false,"title":"Turns On Mcp","type":"boolean"},
 },
@@ -18878,6 +19298,18 @@ const wireDefs: Record<string, any> = {
 "title": "PlanLocalApp",
 "type": "object",
 },
+"PlanPermission": {
+"additionalProperties": false,
+"description": "One thing an app's sign-in can allow, in the words of its reviewed way.",
+"properties": {
+"kind": {"enum":["account","changes","reads","spends"],"title":"Kind","type":"string"},
+"label": {"maxLength":128,"title":"Label","type":"string"},
+"name": {"maxLength":256,"title":"Name","type":"string"},
+},
+"required": ["kind","label","name"],
+"title": "PlanPermission",
+"type": "object",
+},
 "PlanReview": {
 "additionalProperties": false,
 "description": "What a step found that nobody could know before it ran (exact packages and their checksums, or\nwhat a recipe runs): shown in place, and the step continues only with this digest.",
@@ -18926,10 +19358,33 @@ const wireDefs: Record<string, any> = {
 "title": "PlanSignIn",
 "type": "object",
 },
+"PlanSignedBefore": {
+"additionalProperties": false,
+"description": "What the person chose for the sign-in that ended: signing in again starts from it, never from less.",
+"properties": {
+"reads_only": {"title":"Reads Only","type":"boolean"},
+"spends": {"items":{"type":"string"},"maxItems":64,"title":"Spends","type":"array"},
+},
+"required": ["reads_only","spends"],
+"title": "PlanSignedBefore",
+"type": "object",
+},
+"PlanSignedIn": {
+"additionalProperties": false,
+"description": "A sign-in saved before setup finished: what the service allowed, and whether it only looks things up.",
+"properties": {
+"allowed": {"items":{"$ref":"#/$defs/AppPermission"},"maxItems":200,"title":"Allowed","type":"array"},
+"limited": {"title":"Limited","type":"boolean"},
+},
+"required": ["allowed","limited"],
+"title": "PlanSignedIn",
+"type": "object",
+},
 "PlanStep": {
 "additionalProperties": false,
 "properties": {
 "access": {"anyOf":[{"$ref":"#/$defs/PlanAccess"},{"type":"null"}],"default":null},
+"can_stop": {"default":false,"title":"Can Stop","type":"boolean"},
 "id": {"pattern":"^[a-z_]{1,32}[0-9]{0,2}$","title":"Id","type":"string"},
 "inputs": {"anyOf":[{"items":{"$ref":"#/$defs/PlanInput"},"maxItems":32,"type":"array"},{"type":"null"}],"default":null,"title":"Inputs"},
 "local_app": {"anyOf":[{"$ref":"#/$defs/PlanLocalApp"},{"type":"null"}],"default":null},
@@ -18951,11 +19406,13 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "always_asks": {"default":true,"title":"Always Asks","type":"boolean"},
+"beyond_sign_in": {"default":false,"title":"Beyond Sign In","type":"boolean"},
 "description": {"default":"","maxLength":512,"title":"Description","type":"string"},
-"effect": {"enum":["interaction","mutation","read_only","unknown"],"title":"Effect","type":"string"},
+"effect": {"enum":["interaction","mutation","read_only","spends","unknown"],"title":"Effect","type":"string"},
 "name": {"maxLength":256,"title":"Name","type":"string"},
-"state": {"enum":["ask","off","use"],"title":"State","type":"string"},
+"state": {"enum":["ask","first","off","use"],"title":"State","type":"string"},
 "title": {"maxLength":128,"title":"Title","type":"string"},
+"uses_credits": {"default":false,"title":"Uses Credits","type":"boolean"},
 "view": {"default":false,"title":"View","type":"boolean"},
 "view_only": {"default":false,"title":"View Only","type":"boolean"},
 },
@@ -20229,12 +20686,14 @@ const wireDefs: Record<string, any> = {
 "properties": {
 "conversation_id": {"maxLength":256,"minLength":1,"title":"Conversation Id","type":"string"},
 "ended_at": {"anyOf":[{"maxLength":80,"type":"string"},{"type":"null"}],"title":"Ended At"},
+"kept_bytes": {"minimum":0,"title":"Kept Bytes","type":"integer"},
+"kept_in": {"maxLength":2048,"title":"Kept In","type":"string"},
 "kind": {"enum":["browser","screen"],"title":"Kind","type":"string"},
 "later_parts": {"items":{"type":"string"},"maxItems":1000,"title":"Later Parts","type":"array"},
 "max_seconds": {"minimum":0,"title":"Max Seconds","type":"integer"},
 "media_ref": {"anyOf":[{"maxLength":512,"type":"string"},{"type":"null"}],"title":"Media Ref"},
 "mime_type": {"anyOf":[{"const":"video/mp4","type":"string"},{"type":"null"}],"title":"Mime Type"},
-"problem": {"enum":["","not_saved","nothing_recorded","too_large"],"title":"Problem","type":"string"},
+"problem": {"enum":["","deleted","not_saved","nothing_recorded","too_large"],"title":"Problem","type":"string"},
 "recording_id": {"pattern":"^rec-[0-9a-f]{8}$","title":"Recording Id","type":"string"},
 "seconds": {"minimum":0,"title":"Seconds","type":"number"},
 "size_bytes": {"anyOf":[{"minimum":0,"type":"integer"},{"type":"null"}],"title":"Size Bytes"},
@@ -20242,7 +20701,7 @@ const wireDefs: Record<string, any> = {
 "status": {"enum":["failed","recording","saved","saving"],"title":"Status","type":"string"},
 "stopped_by": {"enum":["","agent","closed","conversation","disk","error","idle","limit","quit","size","turn_ended","you"],"title":"Stopped By","type":"string"},
 },
-"required": ["conversation_id","ended_at","kind","later_parts","max_seconds","media_ref","mime_type","problem","recording_id","seconds","size_bytes","started_at","status","stopped_by"],
+"required": ["conversation_id","ended_at","kept_bytes","kept_in","kind","later_parts","max_seconds","media_ref","mime_type","problem","recording_id","seconds","size_bytes","started_at","status","stopped_by"],
 "title": "RecordingView",
 "type": "object",
 },
@@ -20506,12 +20965,25 @@ const wireDefs: Record<string, any> = {
 "row_bot_use": {"default":false,"title":"Row Bot Use","type":"boolean"},
 "sandbox_id": {"pattern":"^box-[0-9a-f]{8}$","title":"Sandbox Id","type":"string"},
 "saved_at": {"anyOf":[{"type":"null"},{"type":"number"}],"default":null,"title":"Saved At"},
+"sign_in_problems": {"items":{"$ref":"#/$defs/RowBotSignInProblem"},"maxItems":64,"title":"Sign In Problems","type":"array"},
 "sign_ins": {"items":{"type":"string"},"maxItems":64,"title":"Sign Ins","type":"array"},
 "status": {"enum":["failed","running","starting","stopped"],"title":"Status","type":"string"},
 "url": {"maxLength":200,"title":"Url","type":"string"},
 },
 "required": ["name","pack","pack_name","problem","sandbox_id","sign_ins","status","url"],
 "title": "RowBotSandboxView",
+"type": "object",
+},
+"RowBotSignInProblem": {
+"additionalProperties": false,
+"description": "A sign-in lent to a sandbox that it can't use: it ``ended``, so the person signs in again, or it was ``unread``\njust now, when this computer's secret storage couldn't be read.",
+"properties": {
+"name": {"maxLength":80,"minLength":1,"title":"Name","type":"string"},
+"provider_id": {"maxLength":80,"minLength":1,"title":"Provider Id","type":"string"},
+"why": {"enum":["ended","unread"],"title":"Why","type":"string"},
+},
+"required": ["name","provider_id","why"],
+"title": "RowBotSignInProblem",
 "type": "object",
 },
 "RowBotSignInView": {
@@ -21633,8 +22105,6 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "kind": {"anyOf":[{"enum":["finished","interrupted","recovery","removed"],"type":"string"},{"type":"null"}],"default":null,"title":"Kind"},
-"note": {"default":"","maxLength":300,"title":"Note","type":"string"},
-"optional": {"default":false,"title":"Optional","type":"boolean"},
 "size_bytes": {"minimum":0,"title":"Size Bytes","type":"integer"},
 "words": {"maxLength":200,"title":"Words","type":"string"},
 },
@@ -21653,6 +22123,20 @@ const wireDefs: Record<string, any> = {
 },
 "required": ["deleted_on","hold_id","size_bytes","words"],
 "title": "StorageHeldItem",
+"type": "object",
+},
+"StorageRemovedCopy": {
+"additionalProperties": false,
+"description": "What Row-Bot keeps of a document the person removed, until ``deleted_on`` (\"\" while no clock agrees). An\nearlier search index with ``last_text`` may have text that is nowhere else: it stays until the person deletes it.",
+"properties": {
+"copy_id": {"pattern":"^([a-f0-9]{32}|vector_store\\.(retired-[a-f0-9]{32}|(retired|legacy-backup)-\\d{8}T\\d{6})|document_index\\.(retired-\\d{8}T\\d{6}|rebuild-backup-[a-f0-9]{32})|jobs\\.corrupt-\\d{8}T\\d{6}(-[a-f0-9]{8})?)$","title":"Copy Id","type":"string"},
+"deleted_on": {"default":"","pattern":"^(\\d{4}-\\d{2}-\\d{2})?$","title":"Deleted On","type":"string"},
+"last_text": {"default":false,"title":"Last Text","type":"boolean"},
+"size_bytes": {"minimum":0,"title":"Size Bytes","type":"integer"},
+"words": {"maxLength":200,"title":"Words","type":"string"},
+},
+"required": ["copy_id","size_bytes","words"],
+"title": "StorageRemovedCopy",
 "type": "object",
 },
 "SubmitPayload": {
@@ -22477,8 +22961,9 @@ const wireDefs: Record<string, any> = {
 "edit_id": {"default":"","maxLength":64,"pattern":"^(edit-[0-9a-f]{8})?$","title":"Edit Id","type":"string"},
 "error_code": {"default":"","maxLength":80,"title":"Error Code","type":"string"},
 "evicted_skill_id": {"default":"","maxLength":180,"title":"Evicted Skill Id","type":"string"},
+"hold_id": {"default":"","maxLength":16,"pattern":"^(del-[0-9a-f]{12})?$","title":"Hold Id","type":"string"},
 "job_id": {"default":"","maxLength":64,"pattern":"^(prep-[0-9a-f]{8})?$","title":"Job Id","type":"string"},
-"kind": {"enum":["background_process","computer_use_setup","connect_apps","delegated_agent","delivery","linked_conversation","media","memory_saved","page","pinned_surface","question_answered","recording","request_corrected","resource_bound","resource_created","row_bot_sandbox","sandbox_job","sandbox_reply","sandbox_unprepared","setting_change","setup_needed","skill_load","video_edit","video_project"],"title":"Kind","type":"string"},
+"kind": {"enum":["background_process","computer_use_setup","connect_apps","delegated_agent","delivery","file_deleted","linked_conversation","media","memory_saved","page","pinned_surface","question_answered","recording","request_corrected","resource_bound","resource_created","row_bot_sandbox","sandbox_job","sandbox_reply","sandbox_unprepared","setting_change","setup_needed","skill_load","video_edit","video_project"],"title":"Kind","type":"string"},
 "link_id": {"default":"","maxLength":32,"pattern":"^([0-9a-f]{32})?$","title":"Link Id","type":"string"},
 "media": {"items":{"$ref":"#/$defs/TraceMediaReference"},"maxItems":8,"title":"Media","type":"array"},
 "media_kind": {"default":"","maxLength":64,"title":"Media Kind","type":"string"},
@@ -23067,6 +23552,21 @@ const wireDefs: Record<string, any> = {
 "title": "VideoVersionView",
 "type": "object",
 },
+"VideoVoiceAsk": {
+"additionalProperties": false,
+"description": "What making a video would send to the person's cloud voice (5.6): its panel asks before it does.",
+"properties": {
+"characters": {"minimum":1,"title":"Characters","type":"integer"},
+"company": {"maxLength":40,"minLength":1,"title":"Company","type":"string"},
+"covers": {"minimum":1,"title":"Covers","type":"integer"},
+"others": {"title":"Others","type":"boolean"},
+"scenes": {"maximum":200,"minimum":1,"title":"Scenes","type":"integer"},
+"voice": {"maxLength":80,"minLength":1,"title":"Voice","type":"string"},
+},
+"required": ["characters","company","covers","others","scenes","voice"],
+"title": "VideoVoiceAsk",
+"type": "object",
+},
 "VideoWatchRouteOption": {
 "additionalProperties": false,
 "description": "One \"Watch videos with\" choice: what it sends and its approximate price, or the key it still needs; *summary*\nis the Settings row's one short line, the hint the whole of it.",
@@ -23261,11 +23761,13 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "description": "What \"Make this a workflow\" fills the workflow editor with (B4); the person reviews it and saves.",
 "properties": {
+"approval_mode": {"enum":["approve","auto","block","full"],"title":"Approval Mode","type":"string"},
+"chat_project_id": {"default":"","maxLength":128,"title":"Chat Project Id","type":"string"},
 "every_minutes": {"maximum":10080,"minimum":1,"title":"Every Minutes","type":"integer"},
 "name": {"maxLength":80,"minLength":1,"title":"Name","type":"string"},
 "prompt": {"maxLength":4000,"minLength":1,"title":"Prompt","type":"string"},
 },
-"required": ["every_minutes","name","prompt"],
+"required": ["approval_mode","every_minutes","name","prompt"],
 "title": "WatchWorkflowDraft",
 "type": "object",
 },
@@ -23282,6 +23784,17 @@ const wireDefs: Record<string, any> = {
 },
 "required": ["article_id","database_text","db_revision","entity_id","title","vault_hash","vault_text"],
 "title": "WikiArticle",
+"type": "object",
+},
+"WikiArticleLeft": {
+"additionalProperties": false,
+"description": "An edited article a sync left as it is, and why.",
+"properties": {
+"reason": {"enum":["both_changed","changed_meanwhile","connection","details","failed","forgotten","title","unreadable"],"title":"Reason","type":"string"},
+"title": {"maxLength":256,"title":"Title","type":"string"},
+},
+"required": ["reason","title"],
+"title": "WikiArticleLeft",
 "type": "object",
 },
 "WikiArticleSummary": {
@@ -23366,6 +23879,52 @@ const wireDefs: Record<string, any> = {
 },
 "required": ["article_ids","folder_grant","review_id","revision"],
 "title": "WikiImportPayload",
+"type": "object",
+},
+"WikiKeptNote": {
+"additionalProperties": false,
+"description": "A file with a person's own notes from a deleted memory's article. ``whole``: the memory's text is in it too,\nbecause Row-Bot couldn't tell the two apart.",
+"properties": {
+"file": {"maxLength":256,"title":"File","type":"string"},
+"folder": {"maxLength":512,"title":"Folder","type":"string"},
+"id": {"pattern":"^[0-9a-f]{64}$","title":"Id","type":"string"},
+"name": {"maxLength":256,"title":"Name","type":"string"},
+"whole": {"title":"Whole","type":"boolean"},
+},
+"required": ["file","folder","id","name","whole"],
+"title": "WikiKeptNote",
+"type": "object",
+},
+"WikiKeptNotes": {
+"additionalProperties": false,
+"properties": {
+"count": {"minimum":1,"title":"Count","type":"integer"},
+"items": {"items":{"$ref":"#/$defs/WikiKeptNote"},"maxItems":50,"title":"Items","type":"array"},
+},
+"required": ["count","items"],
+"title": "WikiKeptNotes",
+"type": "object",
+},
+"WikiOlderCopies": {
+"additionalProperties": false,
+"description": "Copies from before 5.6 with a person's own text that their article no longer has.",
+"properties": {
+"count": {"minimum":1,"title":"Count","type":"integer"},
+"folder": {"maxLength":512,"title":"Folder","type":"string"},
+"items": {"items":{"$ref":"#/$defs/WikiOlderCopy"},"maxItems":50,"title":"Items","type":"array"},
+},
+"required": ["count","folder","items"],
+"title": "WikiOlderCopies",
+"type": "object",
+},
+"WikiOlderCopy": {
+"additionalProperties": false,
+"properties": {
+"article": {"maxLength":512,"title":"Article","type":"string"},
+"file": {"maxLength":128,"title":"File","type":"string"},
+},
+"required": ["article","file"],
+"title": "WikiOlderCopy",
 "type": "object",
 },
 "WikiPublishCommand": {
@@ -25020,6 +25579,50 @@ const wireSchemas: Record<string, any> = {
 "title": "ChannelReceipt",
 "type": "object",
 },
+"ChatFileDeletePlan": {
+"additionalProperties": false,
+"description": "What deleting one tile of a chat's Files takes, or why it can't be deleted now (``why``: what uses it).",
+"properties": {
+"parts": {"minimum":1,"title":"Parts","type":"integer"},
+"size_bytes": {"minimum":0,"title":"Size Bytes","type":"integer"},
+"title": {"maxLength":240,"minLength":1,"title":"Title","type":"string"},
+"versions": {"minimum":1,"title":"Versions","type":"integer"},
+"why": {"default":"","maxLength":600,"title":"Why","type":"string"},
+},
+"required": ["parts","size_bytes","title","versions"],
+"title": "ChatFileDeletePlan",
+"type": "object",
+},
+"ChatFileDeleteResult": {
+"additionalProperties": false,
+"description": "What a delete or its Undo did: the item, or None and why it wasn't done, in words.",
+"properties": {
+"back": {"default":false,"title":"Back","type":"boolean"},
+"item": {"anyOf":[{"$ref":"#/$defs/DeletedChatFile"},{"type":"null"}]},
+"why": {"default":"","maxLength":600,"title":"Why","type":"string"},
+},
+"required": ["item"],
+"title": "ChatFileDeleteResult",
+"type": "object",
+},
+"ChatFileRef": {
+"additionalProperties": false,
+"properties": {
+"ref": {"maxLength":300,"minLength":3,"title":"Ref","type":"string"},
+},
+"required": ["ref"],
+"title": "ChatFileRef",
+"type": "object",
+},
+"ChatFileUndo": {
+"additionalProperties": false,
+"properties": {
+"hold_id": {"pattern":"^del-[0-9a-f]{12}$","title":"Hold Id","type":"string"},
+},
+"required": ["hold_id"],
+"title": "ChatFileUndo",
+"type": "object",
+},
 "Choices": {
 "additionalProperties": false,
 "properties": {
@@ -25167,6 +25770,7 @@ const wireSchemas: Record<string, any> = {
 "document.job.cancel": "#/$defs/DocumentJobCancelCommand",
 "document.job.retry": "#/$defs/DocumentJobRetryCommand",
 "document.jobs.clear_finished": "#/$defs/DocumentJobsClearFinishedCommand",
+"document.keep": "#/$defs/DocumentKeepCommand",
 "document.removal.retry": "#/$defs/DocumentRemovalRetryCommand",
 "document.remove": "#/$defs/DocumentRemoveCommand",
 "document.upload": "#/$defs/DocumentUploadCommand",
@@ -25313,6 +25917,7 @@ const wireSchemas: Record<string, any> = {
 {"$ref":"#/$defs/DocumentJobCancelCommand"},
 {"$ref":"#/$defs/DocumentJobRetryCommand"},
 {"$ref":"#/$defs/DocumentJobsClearFinishedCommand"},
+{"$ref":"#/$defs/DocumentKeepCommand"},
 {"$ref":"#/$defs/DocumentRemovalRetryCommand"},
 {"$ref":"#/$defs/DocumentRemoveCommand"},
 {"$ref":"#/$defs/DocumentUploadCommand"},
@@ -25602,6 +26207,32 @@ const wireSchemas: Record<string, any> = {
 "title": "ConversationComposerQuery",
 "type": "object",
 },
+"ConversationDocument": {
+"$ref": "#/$defs/ConversationDocument",
+},
+"ConversationDocuments": {
+"additionalProperties": false,
+"properties": {
+"all": {"title":"All","type":"boolean"},
+"conversation_id": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Conversation Id","type":"string"},
+"items": {"items":{"$ref":"#/$defs/ConversationDocument"},"maxItems":20,"title":"Items","type":"array"},
+"limit": {"maximum":20,"minimum":1,"title":"Limit","type":"integer"},
+"schema_version": {"const":1,"title":"Schema Version","type":"integer"},
+},
+"required": ["all","conversation_id","items","limit","schema_version"],
+"title": "ConversationDocuments",
+"type": "object",
+},
+"ConversationDocumentsRequest": {
+"additionalProperties": false,
+"description": "Point the chat at exactly these documents, at all of them, or (neither) at none in particular.",
+"properties": {
+"all": {"default":false,"title":"All","type":"boolean"},
+"document_ids": {"items":{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},"maxItems":20,"title":"Document Ids","type":"array"},
+},
+"title": "ConversationDocumentsRequest",
+"type": "object",
+},
 "ConversationLinkPage": {
 "additionalProperties": false,
 "properties": {
@@ -25834,6 +26465,9 @@ const wireSchemas: Record<string, any> = {
 },
 "DelegatedRun": {
 "$ref": "#/$defs/DelegatedRun",
+},
+"DeletedChatFile": {
+"$ref": "#/$defs/DeletedChatFile",
 },
 "DeliveryPage": {
 "additionalProperties": false,
@@ -26099,6 +26733,73 @@ const wireSchemas: Record<string, any> = {
 "title": "DocumentControlReviewRequest",
 "type": "object",
 },
+"DocumentDetail": {
+"additionalProperties": false,
+"description": "A document's page (5.6 C2): read only, its sections and facts paged.",
+"properties": {
+"availability": {"enum":["available","missing","unavailable"],"title":"Availability","type":"string"},
+"completed_at": {"maxLength":64,"title":"Completed At","type":"string"},
+"created_at": {"maxLength":64,"title":"Created At","type":"string"},
+"document": {"anyOf":[{"$ref":"#/$defs/DocumentSummary"},{"type":"null"}]},
+"extension": {"maxLength":16,"title":"Extension","type":"string"},
+"facts": {"$ref":"#/$defs/EntitySummaryPage"},
+"read_with": {"anyOf":[{"$ref":"#/$defs/DocumentReader"},{"type":"null"}]},
+"schema_version": {"const":1,"title":"Schema Version","type":"integer"},
+"sections": {"$ref":"#/$defs/DocumentSectionPage"},
+"size_bytes": {"anyOf":[{"maximum":9007199254740991,"minimum":0,"type":"integer"},{"type":"null"}],"title":"Size Bytes"},
+"summary": {"maxLength":20000,"title":"Summary","type":"string"},
+"summary_id": {"maxLength":128,"pattern":"^[A-Za-z0-9:_-]*$","title":"Summary Id","type":"string"},
+"summary_truncated": {"title":"Summary Truncated","type":"boolean"},
+},
+"required": ["availability","completed_at","created_at","document","extension","facts","read_with","schema_version","sections","size_bytes","summary","summary_id","summary_truncated"],
+"title": "DocumentDetail",
+"type": "object",
+},
+"DocumentKeepReceipt": {
+"additionalProperties": false,
+"properties": {
+"batch_id": {"anyOf":[{"pattern":"^[A-Za-z0-9_-]{1,128}$","type":"string"},{"type":"null"}],"default":null,"title":"Batch Id"},
+"code": {"anyOf":[{"const":"document_upload_uncertain","type":"string"},{"type":"null"}],"default":null,"title":"Code"},
+"command_id": {"format":"uuid","title":"Command Id","type":"string"},
+"document_id": {"anyOf":[{"pattern":"^[A-Za-z0-9_-]{1,128}$","type":"string"},{"type":"null"}],"default":null,"title":"Document Id"},
+"processing": {"anyOf":[{"enum":["admitted","duplicate","paused"],"type":"string"},{"type":"null"}],"default":null,"title":"Processing"},
+"status": {"enum":["completed","partial"],"title":"Status","type":"string"},
+},
+"required": ["command_id","status"],
+"title": "DocumentKeepReceipt",
+"type": "object",
+},
+"DocumentKeepReview": {
+"additionalProperties": false,
+"description": "What Keep in Knowledge would do with a chat's file (H2); nothing has happened yet.",
+"properties": {
+"action": {"const":"document.keep","title":"Action","type":"string"},
+"attachment_ref": {"maxLength":256,"minLength":1,"title":"Attachment Ref","type":"string"},
+"chat": {"anyOf":[{"$ref":"#/$defs/DocumentProcessingChat"},{"type":"null"}]},
+"conversation_id": {"pattern":"^[A-Za-z0-9_-]{1,128}$","title":"Conversation Id","type":"string"},
+"document_id": {"anyOf":[{"pattern":"^[A-Za-z0-9_-]{1,128}$","type":"string"},{"type":"null"}],"title":"Document Id"},
+"embedding": {"anyOf":[{"$ref":"#/$defs/DocumentProcessingEmbedding"},{"type":"null"}]},
+"memory_off": {"default":false,"title":"Memory Off","type":"boolean"},
+"name": {"maxLength":256,"minLength":1,"title":"Name","type":"string"},
+"reads": {"anyOf":[{"minimum":0,"type":"integer"},{"type":"null"}],"title":"Reads"},
+"review_id": {"anyOf":[{"maxLength":128,"type":"string"},{"type":"null"}],"title":"Review Id"},
+"schema_version": {"const":1,"title":"Schema Version","type":"integer"},
+"size_bytes": {"maximum":268435456,"minimum":1,"title":"Size Bytes","type":"integer"},
+"state": {"enum":["adding","in_knowledge","no_text","ready","unreadable"],"title":"State","type":"string"},
+},
+"required": ["action","attachment_ref","chat","conversation_id","document_id","embedding","name","reads","review_id","schema_version","size_bytes","state"],
+"title": "DocumentKeepReview",
+"type": "object",
+},
+"DocumentKeepReviewRequest": {
+"additionalProperties": false,
+"properties": {
+"attachment_ref": {"maxLength":256,"minLength":1,"title":"Attachment Ref","type":"string"},
+},
+"required": ["attachment_ref"],
+"title": "DocumentKeepReviewRequest",
+"type": "object",
+},
 "DocumentProcessingReceipt": {
 "additionalProperties": false,
 "properties": {
@@ -26119,8 +26820,10 @@ const wireSchemas: Record<string, any> = {
 "batch_id": {"pattern":"^[A-Za-z0-9_-]{1,128}$","title":"Batch Id","type":"string"},
 "chat": {"$ref":"#/$defs/DocumentProcessingChat"},
 "conversation_id": {"pattern":"^[A-Za-z0-9_-]{1,128}$","title":"Conversation Id","type":"string"},
+"depth": {"default":"read","enum":["read","search"],"title":"Depth","type":"string"},
 "embedding": {"$ref":"#/$defs/DocumentProcessingEmbedding"},
 "knowledge_projection_scope": {"const":"saved_knowledge","title":"Knowledge Projection Scope","type":"string"},
+"memory_off": {"default":false,"title":"Memory Off","type":"boolean"},
 "policy_digest": {"pattern":"^[0-9a-f]{64}$","title":"Policy Digest","type":"string"},
 "provider_work": {"const":true,"title":"Provider Work","type":"boolean"},
 "review_id": {"maxLength":128,"minLength":1,"title":"Review Id","type":"string"},
@@ -26135,6 +26838,7 @@ const wireSchemas: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "batch_id": {"pattern":"^[A-Za-z0-9_-]{1,128}$","title":"Batch Id","type":"string"},
+"depth": {"default":"read","enum":["read","search"],"title":"Depth","type":"string"},
 "revision": {"pattern":"^[0-9a-f]{64}$","title":"Revision","type":"string"},
 },
 "required": ["batch_id","revision"],
@@ -26173,7 +26877,8 @@ const wireSchemas: Record<string, any> = {
 "DocumentRemovalReview": {
 "additionalProperties": false,
 "properties": {
-"document_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9_-]+$","type":"string"},{"type":"null"}],"title":"Document Id"},
+"by_name_count": {"default":0,"maximum":9007199254740991,"minimum":0,"title":"By Name Count","type":"integer"},
+"document_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^(?:[A-Za-z0-9_-]+|legacy:[0-9a-f]{64})$","type":"string"},{"type":"null"}],"title":"Document Id"},
 "removal_id": {"anyOf":[{"pattern":"^[0-9a-f]{32}$","type":"string"},{"type":"null"}],"default":null,"title":"Removal Id"},
 "retains_copies": {"const":true,"title":"Retains Copies","type":"boolean"},
 "review_id": {"maxLength":128,"minLength":1,"title":"Review Id","type":"string"},
@@ -26190,7 +26895,7 @@ const wireSchemas: Record<string, any> = {
 "DocumentRemovalReviewRequest": {
 "additionalProperties": false,
 "properties": {
-"document_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9_-]+$","type":"string"},{"type":"null"}],"title":"Document Id"},
+"document_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^(?:[A-Za-z0-9_-]+|legacy:[0-9a-f]{64})$","type":"string"},{"type":"null"}],"title":"Document Id"},
 },
 "required": ["document_id"],
 "title": "DocumentRemovalReviewRequest",
@@ -26361,18 +27066,7 @@ const wireSchemas: Record<string, any> = {
 "type": "object",
 },
 "EntitySummaryPage": {
-"additionalProperties": false,
-"properties": {
-"availability": {"enum":["available","missing","unavailable"],"title":"Availability","type":"string"},
-"items": {"items":{"$ref":"#/$defs/EntitySummary"},"maxItems":100,"title":"Items","type":"array"},
-"next_cursor": {"anyOf":[{"maxLength":1024,"type":"string"},{"type":"null"}],"title":"Next Cursor"},
-"revision": {"maxLength":64,"minLength":64,"title":"Revision","type":"string"},
-"schema_version": {"const":1,"title":"Schema Version","type":"integer"},
-"total": {"anyOf":[{"minimum":0,"type":"integer"},{"type":"null"}],"title":"Total"},
-},
-"required": ["availability","items","next_cursor","revision","schema_version","total"],
-"title": "EntitySummaryPage",
-"type": "object",
+"$ref": "#/$defs/EntitySummaryPage",
 },
 "Event": {
 "discriminator": {
@@ -26853,7 +27547,7 @@ const wireSchemas: Record<string, any> = {
 "last_evolved_at": {"maxLength":128,"title":"Last Evolved At","type":"string"},
 "last_recalled_at": {"maxLength":128,"title":"Last Recalled At","type":"string"},
 "last_user_modified_at": {"maxLength":128,"title":"Last User Modified At","type":"string"},
-"project_id": {"default":"","pattern":"^[A-Za-z0-9_-]{0,128}$","title":"Project Id","type":"string"},
+"project_ids": {"anyOf":[{"items":{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},"maxItems":10000,"type":"array"},{"type":"null"}],"title":"Project Ids"},
 "recall_count": {"anyOf":[{"maximum":9007199254740991,"minimum":0,"type":"integer"},{"type":"null"}],"title":"Recall Count"},
 "relation_count": {"maximum":9007199254740991,"minimum":0,"title":"Relation Count","type":"integer"},
 "relations": {"items":{"$ref":"#/$defs/KnowledgeRelationPreview"},"maxItems":5,"title":"Relations","type":"array"},
@@ -26889,12 +27583,28 @@ const wireSchemas: Record<string, any> = {
 },
 "KnowledgeForgetCopyDeleted": {
 "additionalProperties": false,
+"description": "The kept copy is gone; by name, the vault's articles that stay for the person to delete, and the vault folders\nthat aren't connected, whose copies go once they are.",
 "properties": {
+"away": {"items":{"maxLength":512,"type":"string"},"maxItems":5,"title":"Away","type":"array"},
+"away_count": {"maximum":9007199254740991,"minimum":0,"title":"Away Count","type":"integer"},
 "command_id": {"format":"uuid","title":"Command Id","type":"string"},
 "status": {"const":"deleted","title":"Status","type":"string"},
+"stays": {"items":{"maxLength":512,"type":"string"},"maxItems":5,"title":"Stays","type":"array"},
+"stays_count": {"maximum":9007199254740991,"minimum":0,"title":"Stays Count","type":"integer"},
 },
-"required": ["command_id","status"],
+"required": ["away","away_count","command_id","status","stays","stays_count"],
 "title": "KnowledgeForgetCopyDeleted",
+"type": "object",
+},
+"KnowledgeForgetCopyReview": {
+"additionalProperties": false,
+"description": "What stays in the wiki vault when a forget's kept copy is deleted now; none when nothing does.",
+"properties": {
+"command_id": {"format":"uuid","title":"Command Id","type":"string"},
+"vault": {"anyOf":[{"$ref":"#/$defs/KnowledgeVaultLeaves"},{"type":"null"}],"default":null},
+},
+"required": ["command_id"],
+"title": "KnowledgeForgetCopyReview",
 "type": "object",
 },
 "KnowledgeForgetUndoReceipt": {
@@ -26915,8 +27625,12 @@ const wireSchemas: Record<string, any> = {
 "center_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},{"type":"null"}],"title":"Center Id"},
 "edges": {"items":{"$ref":"#/$defs/KnowledgeGraphEdge"},"maxItems":15000,"title":"Edges","type":"array"},
 "entity_types": {"items":{"maxLength":64,"type":"string"},"maxItems":64,"title":"Entity Types","type":"array"},
+"left_out": {"maximum":9007199254740991,"minimum":0,"title":"Left Out","type":"integer"},
 "nodes": {"items":{"$ref":"#/$defs/KnowledgeGraphNode"},"maxItems":5000,"title":"Nodes","type":"array"},
+"project": {"maxLength":64,"title":"Project","type":"string"},
+"project_counts": {"additionalProperties":{"type":"integer"},"maxProperties":1000,"title":"Project Counts","type":"object"},
 "revision": {"pattern":"^[0-9a-f]{64}$","title":"Revision","type":"string"},
+"saved_entities": {"maximum":9007199254740991,"minimum":0,"title":"Saved Entities","type":"integer"},
 "schema_version": {"const":1,"title":"Schema Version","type":"integer"},
 "shown_entities": {"maximum":5000,"minimum":0,"title":"Shown Entities","type":"integer"},
 "shown_relations": {"maximum":15000,"minimum":0,"title":"Shown Relations","type":"integer"},
@@ -26926,7 +27640,7 @@ const wireSchemas: Record<string, any> = {
 "total_relations": {"maximum":9007199254740991,"minimum":0,"title":"Total Relations","type":"integer"},
 "truncated": {"title":"Truncated","type":"boolean"},
 },
-"required": ["availability","center_id","edges","entity_types","nodes","revision","schema_version","shown_entities","shown_relations","sources","status_counts","total_entities","total_relations","truncated"],
+"required": ["availability","center_id","edges","entity_types","left_out","nodes","project","project_counts","revision","saved_entities","schema_version","shown_entities","shown_relations","sources","status_counts","total_entities","total_relations","truncated"],
 "title": "KnowledgeGraphSnapshot",
 "type": "object",
 },
@@ -26991,6 +27705,7 @@ const wireSchemas: Record<string, any> = {
 "subjects": {"items":{"maxLength":256,"type":"string"},"maxItems":5,"title":"Subjects","type":"array"},
 "targets": {"items":{"$ref":"#/$defs/KnowledgeDeleteTarget"},"maxItems":100,"title":"Targets","type":"array"},
 "unrecorded_count": {"default":0,"maximum":9007199254740991,"minimum":0,"title":"Unrecorded Count","type":"integer"},
+"vault": {"anyOf":[{"$ref":"#/$defs/KnowledgeVaultLeaves"},{"type":"null"}],"default":null},
 },
 "required": ["action","action_digest","catalog_revision","entity_count","review_id","schema_version","side_effects","targets"],
 "title": "KnowledgeMaintenanceReview",
@@ -27020,14 +27735,14 @@ const wireSchemas: Record<string, any> = {
 "learned_at": {"maxLength":128,"title":"Learned At","type":"string"},
 "message_index": {"anyOf":[{"maximum":2147483647,"minimum":0,"type":"integer"},{"type":"null"}],"title":"Message Index"},
 "origin": {"enum":["chat","document","dream_cycle","import","manual","other","review","wiki"],"title":"Origin","type":"string"},
-"project_id": {"pattern":"^[A-Za-z0-9_-]{0,128}$","title":"Project Id","type":"string"},
+"project_ids": {"anyOf":[{"items":{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},"maxItems":10000,"type":"array"},{"type":"null"}],"title":"Project Ids"},
 "recall_count": {"anyOf":[{"maximum":9007199254740991,"minimum":0,"type":"integer"},{"type":"null"}],"title":"Recall Count"},
 "revision": {"maxLength":64,"title":"Revision","type":"string"},
 "schema_version": {"const":1,"title":"Schema Version","type":"integer"},
 "uses": {"items":{"$ref":"#/$defs/KnowledgeMemoryUse"},"maxItems":5,"title":"Uses","type":"array"},
 "uses_availability": {"enum":["available","corrupt","missing","unavailable"],"title":"Uses Availability","type":"string"},
 },
-"required": ["app_label","availability","changed_at","conversation","document","entity_id","last_recalled_at","learned_at","message_index","origin","project_id","recall_count","revision","schema_version","uses","uses_availability"],
+"required": ["app_label","availability","changed_at","conversation","document","entity_id","last_recalled_at","learned_at","message_index","origin","project_ids","recall_count","revision","schema_version","uses","uses_availability"],
 "title": "KnowledgeMemoryProvenance",
 "type": "object",
 },
@@ -27280,6 +27995,15 @@ const wireSchemas: Record<string, any> = {
 "title": "LearningVersionDetails",
 "type": "object",
 },
+"LinkedChatNames": {
+"additionalProperties": false,
+"properties": {
+"items": {"items":{"$ref":"#/$defs/LinkedChatName"},"maxItems":20,"title":"Items","type":"array"},
+},
+"required": ["items"],
+"title": "LinkedChatNames",
+"type": "object",
+},
 "LiveFrame": {
 "additionalProperties": false,
 "description": "Which background state changed (B407): topic names and revisions only, never content.\n\nData of an app-wide live stream `live` frame, and a long poll's answer. A\nclient reads a topic again through its own API when its revision moves\non, and every topic when the epoch (the server process) changes.\n`baseline` comes only when asked for (`?baseline=1`), on a stream's first\nframe and a first poll: the topics that moved on since it changed while\nthe window's screens were reading.",
@@ -27287,7 +28011,7 @@ const wireSchemas: Record<string, any> = {
 "baseline": {"anyOf":[{"$ref":"#/$defs/LiveBaseline"},{"type":"null"}],"default":null},
 "epoch": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Epoch","type":"string"},
 "revision": {"maximum":9007199254740991,"minimum":0,"title":"Revision","type":"integer"},
-"topics": {"additionalProperties":{"maximum":9007199254740991,"minimum":0,"type":"integer"},"maxProperties":16,"propertyNames":{"enum":["appearance","approvals","conversations","helpers","learning","links","models","monitor","notices","proactive","processes","projects","runs","skill_offers","waits"]},"title":"Topics","type":"object"},
+"topics": {"additionalProperties":{"maximum":9007199254740991,"minimum":0,"type":"integer"},"maxProperties":16,"propertyNames":{"enum":["appearance","approvals","chat_documents","conversations","helpers","learning","links","models","monitor","notices","proactive","processes","projects","runs","skill_offers","waits"]},"title":"Topics","type":"object"},
 },
 "required": ["epoch","revision","topics"],
 "title": "LiveFrame",
@@ -28410,6 +29134,7 @@ const wireSchemas: Record<string, any> = {
 "description": "A chat's outputs, or every chat's (Library \u203a Media, the phone's Files): newest first.",
 "properties": {
 "counts": {"anyOf":[{"$ref":"#/$defs/OutputCounts"},{"type":"null"}],"default":null},
+"deleted": {"items":{"$ref":"#/$defs/DeletedChatFile"},"maxItems":200,"title":"Deleted","type":"array"},
 "items": {"items":{"$ref":"#/$defs/OutputView"},"maxItems":500,"title":"Items","type":"array"},
 "next": {"anyOf":[{"maxLength":64,"type":"string"},{"type":"null"}],"default":null,"title":"Next"},
 },
@@ -28602,7 +29327,7 @@ const wireSchemas: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "inputs": {"additionalProperties":{"maxLength":16384,"type":"string"},"maxProperties":16,"propertyNames":{"maxLength":128},"title":"Inputs","type":"object"},
-"overrides": {"anyOf":[{"additionalProperties":{"enum":["ask","off","use"],"type":"string"},"maxProperties":256,"propertyNames":{"maxLength":512,"minLength":1},"type":"object"},{"type":"null"}],"default":null,"title":"Overrides"},
+"overrides": {"anyOf":[{"additionalProperties":{"enum":["ask","first","off","use"],"type":"string"},"maxProperties":256,"propertyNames":{"maxLength":512,"minLength":1},"type":"object"},{"type":"null"}],"default":null,"title":"Overrides"},
 "preset": {"anyOf":[{"const":"","type":"string"},{"enum":["ask","full","read_only"],"type":"string"}],"default":"","title":"Preset"},
 "review_digest": {"default":"","maxLength":80,"title":"Review Digest","type":"string"},
 "tools_digest": {"default":"","maxLength":64,"title":"Tools Digest","type":"string"},
@@ -28662,10 +29387,11 @@ const wireSchemas: Record<string, any> = {
 "inputs": {"additionalProperties":{"maxLength":16384,"type":"string"},"maxProperties":16,"propertyNames":{"maxLength":128},"title":"Inputs","type":"object"},
 "intent": {"anyOf":[{"const":"","type":"string"},{"enum":["access","add","connect","fix","remove","settings","sign_in","turn_off","turn_on","update"],"type":"string"}],"default":"","title":"Intent"},
 "item_id": {"maxLength":512,"minLength":1,"title":"Item Id","type":"string"},
-"overrides": {"additionalProperties":{"enum":["ask","off","use"],"type":"string"},"maxProperties":256,"propertyNames":{"maxLength":512,"minLength":1},"title":"Overrides","type":"object"},
+"overrides": {"additionalProperties":{"enum":["ask","first","off","use"],"type":"string"},"maxProperties":256,"propertyNames":{"maxLength":512,"minLength":1},"title":"Overrides","type":"object"},
 "plan_id": {"format":"uuid","title":"Plan Id","type":"string"},
 "preset": {"anyOf":[{"const":"","type":"string"},{"enum":["ask","full","read_only"],"type":"string"}],"default":"","title":"Preset"},
 "revision": {"default":"","maxLength":64,"title":"Revision","type":"string"},
+"spends": {"items":{"maxLength":256,"minLength":1,"type":"string"},"maxItems":64,"title":"Spends","type":"array"},
 "tools_digest": {"default":"","maxLength":64,"title":"Tools Digest","type":"string"},
 },
 "required": ["consent_token","digest","item_id","plan_id"],
@@ -29484,9 +30210,10 @@ const wireSchemas: Record<string, any> = {
 "description": "Recordings: those running now first, then finished ones, newest first.",
 "properties": {
 "items": {"items":{"$ref":"#/$defs/RecordingView"},"maxItems":200,"title":"Items","type":"array"},
+"on_this_computer": {"title":"On This Computer","type":"boolean"},
 "recording": {"minimum":0,"title":"Recording","type":"integer"},
 },
-"required": ["items","recording"],
+"required": ["items","on_this_computer","recording"],
 "title": "RecordingPage",
 "type": "object",
 },
@@ -30140,14 +30867,19 @@ const wireSchemas: Record<string, any> = {
 },
 "StorageFreeUp": {
 "additionalProperties": false,
-"description": "What Free up deletes in an area by the clean-up rule: before (what will go) or after (what went).\n\nThe document processing copies are set aside for 30 days instead (``sets_aside``, until ``deleted_on``), and\nwhat is set aside is listed in ``held``; ``outcome`` says how a Put back or Delete now went.",
+"description": "What Free up deletes in an area by the clean-up rule: before (what will go) or after (what went).\n\nThe document processing copies are set aside for 30 days instead (``sets_aside``, until ``deleted_on``), and\nwhat is set aside is listed in ``held``. ``removed`` is what is kept of removed documents, each for 30 days;\n``outcome`` says how a Put back or a delete went.",
 "properties": {
 "area_id": {"enum":["backups","chats","documents","duplicates","learning","logs","models","sandboxes","videos"],"title":"Area Id","type":"string"},
 "deleted_on": {"default":"","pattern":"^(\\d{4}-\\d{2}-\\d{2})?$","title":"Deleted On","type":"string"},
+"edited_in_vault": {"items":{"maxLength":400,"type":"string"},"maxItems":20,"title":"Edited In Vault","type":"array"},
 "goes": {"items":{"$ref":"#/$defs/StorageFreeUpItem"},"maxItems":20,"title":"Goes","type":"array"},
 "held": {"items":{"$ref":"#/$defs/StorageHeldItem"},"maxItems":2000,"title":"Held","type":"array"},
 "held_bytes": {"default":0,"minimum":0,"title":"Held Bytes","type":"integer"},
-"outcome": {"default":"","enum":["","deleted","gone","restored","taken"],"title":"Outcome","type":"string"},
+"outcome": {"default":"","enum":["","deleted","gone","in_use","last_text","restored","taken","vault_away"],"title":"Outcome","type":"string"},
+"removed": {"items":{"$ref":"#/$defs/StorageRemovedCopy"},"maxItems":500,"title":"Removed","type":"array"},
+"removed_before_update": {"default":false,"title":"Removed Before Update","type":"boolean"},
+"removed_bytes": {"default":0,"minimum":0,"title":"Removed Bytes","type":"integer"},
+"removed_count": {"default":0,"minimum":0,"title":"Removed Count","type":"integer"},
 "sets_aside": {"default":false,"title":"Sets Aside","type":"boolean"},
 "size_bytes": {"minimum":0,"title":"Size Bytes","type":"integer"},
 },
@@ -30157,15 +30889,6 @@ const wireSchemas: Record<string, any> = {
 },
 "StorageFreeUpItem": {
 "$ref": "#/$defs/StorageFreeUpItem",
-},
-"StorageFreeUpRequest": {
-"additionalProperties": false,
-"description": "Free up: the optional kinds the person ticked (the recovery copies of removed documents).",
-"properties": {
-"include": {"items":{"enum":["finished","interrupted","recovery","removed"],"type":"string"},"maxItems":4,"title":"Include","type":"array"},
-},
-"title": "StorageFreeUpRequest",
-"type": "object",
 },
 "StorageHeldItem": {
 "$ref": "#/$defs/StorageHeldItem",
@@ -30186,6 +30909,19 @@ const wireSchemas: Record<string, any> = {
 },
 "required": ["status"],
 "title": "StorageOpenResult",
+"type": "object",
+},
+"StorageRemovedCopy": {
+"$ref": "#/$defs/StorageRemovedCopy",
+},
+"StorageRemovedRequest": {
+"additionalProperties": false,
+"description": "Delete the copy now: one removed document's, or all of them without an id. ``last_text``: the person was told\nthis earlier search index may have text that is nowhere else.",
+"properties": {
+"copy_id": {"anyOf":[{"pattern":"^([a-f0-9]{32}|vector_store\\.(retired-[a-f0-9]{32}|(retired|legacy-backup)-\\d{8}T\\d{6})|document_index\\.(retired-\\d{8}T\\d{6}|rebuild-backup-[a-f0-9]{32})|jobs\\.corrupt-\\d{8}T\\d{6}(-[a-f0-9]{8})?)$","type":"string"},{"type":"null"}],"default":null,"title":"Copy Id"},
+"last_text": {"default":false,"title":"Last Text","type":"boolean"},
+},
+"title": "StorageRemovedRequest",
 "type": "object",
 },
 "StorageView": {
@@ -30851,6 +31587,16 @@ const wireSchemas: Record<string, any> = {
 "title": "VideoProjectExport",
 "type": "object",
 },
+"VideoProjectMake": {
+"additionalProperties": false,
+"description": "Make a version: *voice* \"cloud\" agrees to *characters* going to the person's cloud voice, \"own\" uses Row-Bot's\nown voice for the whole film instead; left out, nothing was asked.",
+"properties": {
+"characters": {"default":0,"maximum":10000000,"minimum":0,"title":"Characters","type":"integer"},
+"voice": {"default":"","enum":["","cloud","own"],"title":"Voice","type":"string"},
+},
+"title": "VideoProjectMake",
+"type": "object",
+},
 "VideoProjectRestore": {
 "additionalProperties": false,
 "description": "Back to an earlier version, as a new version.",
@@ -30859,6 +31605,16 @@ const wireSchemas: Record<string, any> = {
 },
 "required": ["number"],
 "title": "VideoProjectRestore",
+"type": "object",
+},
+"VideoProjectStop": {
+"additionalProperties": false,
+"description": "Stop making a version: its lines still to say, or its edit.",
+"properties": {
+"number": {"minimum":1,"title":"Number","type":"integer"},
+},
+"required": ["number"],
+"title": "VideoProjectStop",
 "type": "object",
 },
 "VideoProjectView": {
@@ -30890,6 +31646,7 @@ const wireSchemas: Record<string, any> = {
 "narration": {"default":"","maxLength":200,"title":"Narration","type":"string"},
 "number": {"minimum":1,"title":"Number","type":"integer"},
 "on_beat": {"default":false,"title":"On Beat","type":"boolean"},
+"own_voice_instead": {"default":false,"title":"Own Voice Instead","type":"boolean"},
 "problem": {"maxLength":400,"title":"Problem","type":"string"},
 "project_id": {"pattern":"^vid-[0-9a-f]{8}$","title":"Project Id","type":"string"},
 "publish": {"anyOf":[{"$ref":"#/$defs/VideoPublishKit"},{"type":"null"}],"default":null},
@@ -30901,6 +31658,7 @@ const wireSchemas: Record<string, any> = {
 "transitions": {"default":"cut","enum":["crossfade","cut"],"title":"Transitions","type":"string"},
 "versions": {"items":{"$ref":"#/$defs/VideoVersionView"},"maxItems":50,"title":"Versions","type":"array"},
 "voice": {"default":"","maxLength":64,"title":"Voice","type":"string"},
+"voice_ask": {"anyOf":[{"$ref":"#/$defs/VideoVoiceAsk"},{"type":"null"}],"default":null},
 "voice_lines": {"title":"Voice Lines","type":"boolean"},
 "voice_speed": {"default":0.0,"maximum":1.25,"minimum":0,"title":"Voice Speed","type":"number"},
 },
@@ -31029,6 +31787,27 @@ const wireSchemas: Record<string, any> = {
 "title": "WikiArticlePage",
 "type": "object",
 },
+"WikiCopies": {
+"additionalProperties": false,
+"properties": {
+"notes": {"anyOf":[{"$ref":"#/$defs/WikiKeptNotes"},{"type":"null"}],"default":null},
+"older": {"anyOf":[{"$ref":"#/$defs/WikiOlderCopies"},{"type":"null"}],"default":null},
+"schema_version": {"const":1,"title":"Schema Version","type":"integer"},
+},
+"required": ["schema_version"],
+"title": "WikiCopies",
+"type": "object",
+},
+"WikiKeptNoteDeleted": {
+"additionalProperties": false,
+"properties": {
+"id": {"pattern":"^[0-9a-f]{64}$","title":"Id","type":"string"},
+"status": {"const":"deleted","title":"Status","type":"string"},
+},
+"required": ["id","status"],
+"title": "WikiKeptNoteDeleted",
+"type": "object",
+},
 "WikiOpenFolderResult": {
 "additionalProperties": false,
 "properties": {
@@ -31046,6 +31825,7 @@ const wireSchemas: Record<string, any> = {
 "command_id": {"format":"uuid","title":"Command Id","type":"string"},
 "conflicts": {"maximum":100000,"minimum":0,"title":"Conflicts","type":"integer"},
 "count": {"maximum":100000,"minimum":0,"title":"Count","type":"integer"},
+"left": {"items":{"$ref":"#/$defs/WikiArticleLeft"},"maxItems":50,"title":"Left","type":"array"},
 "status": {"enum":["completed","partial"],"title":"Status","type":"string"},
 },
 "required": ["action","code","command_id","conflicts","count","status"],
@@ -31575,11 +32355,11 @@ async function pace(proof: SessionProof | undefined, path: string, method: strin
     || method === 'GET' && path === '/boards'
     // A guide Row-Bot cited, the rest of a reply, a memory, a file or a workflow's runs: what the
     // person's click opened in place (OPENED_BY_CLICK in the generator).
-    || method === 'GET' && /^(?:\/guides\/page|\/conversations\/[^\/?]+\/text\/[^\/?]+|\/knowledge\/entities\/[^\/?]+|\/knowledge\/entities\/[^\/?]+\/provenance|\/knowledge\/entities\/editor|\/knowledge\/relations|\/knowledge\/review\/overview|\/knowledge\/import\/sources|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/preview|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/directory|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/file|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/diff|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/change\-sets\/[^\/?]+|\/tasks\/[^\/?]+\/run\-review|\/tasks\/[^\/?]+\/runs|\/tasks\/[^\/?]+\/editing|\/tasks\/[^\/?]+\/settings|\/proactive\/moments\/[^\/?]+|\/workspace\-folders|\/settings\/models\/local\-model|\/storage\/areas\/[^\/?]+\/free\-up|\/row\-bot\-sandboxes\/[^\/?]+\/items|\/outputs|\/settings\/snapshot)(?:\?|$)/.test(path)
+    || method === 'GET' && /^(?:\/guides\/page|\/conversations\/[^\/?]+\/text\/[^\/?]+|\/knowledge\/entities\/[^\/?]+|\/knowledge\/entities\/[^\/?]+\/provenance|\/knowledge\/entities\/editor|\/knowledge\/relations|\/knowledge\/review\/overview|\/knowledge\/import\/sources|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/preview|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/directory|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/file|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/diff|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/change\-sets\/[^\/?]+|\/tasks\/[^\/?]+\/run\-review|\/tasks\/[^\/?]+\/runs|\/tasks\/[^\/?]+\/editing|\/tasks\/[^\/?]+\/settings|\/proactive\/moments\/[^\/?]+|\/workspace\-folders|\/settings\/models\/local\-model|\/storage\/areas\/[^\/?]+\/free\-up|\/row\-bot\-sandboxes\/[^\/?]+\/items|\/outputs|\/settings\/snapshot|\/waits)(?:\?|$)/.test(path)
     // What a design's panel reads as it shows: the server counts these as views too (ARTIFACT_PANEL_READS).
     || method === 'GET' && /^(?:\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/editing|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/palette|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/lifecycle|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/design\-controls|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/design\-review|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/presentation|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/publication)(?:\?|$)/.test(path)
-    // A sandbox's card in a chat reads its sandbox, and again while it starts (§5).
-    || method === 'GET' && /^\/(?:deliveries\/[^/?]+|video-edits(?:\/[^/?]+)?|video-projects\/[^/?]+|pages\/page-[0-9a-f]{8}|monitor\/scheduled-posts|row-bot-sandboxes)(?:\?|$)/.test(path)
+    // A sandbox's card in a chat reads its sandbox, and again while it starts (§5). So do an app's card and page.
+    || method === 'GET' && /^\/(?:deliveries\/[^/?]+|video-edits(?:\/[^/?]+)?|video-projects\/[^/?]+|pages\/page-[0-9a-f]{8}|monitor\/scheduled-posts|row-bot-sandboxes|integrations\/detail)(?:\?|$)/.test(path)
     || method === 'GET' && /^(?:\/conversations\/[^/?]+)?\/buddy(?:\/packs(?:\/[^/?]+)?)?(?:\?|$)/.test(path);
   // Reads sent as a POST, read as they show: a surface's values filled in on this computer, and the
   // composer's state (its slash commands, what the draft can do). The server counts them as views, so they
@@ -31709,6 +32489,9 @@ export const getQueue = (base: string, proof: SessionProof, conversation: string
 /** The conversations this one started or proposed, with their state (5.3.1 C). */
 export const getConversationLinks = (base: string, proof: SessionProof, conversation: string, signal?: AbortSignal): Promise<ConversationLinkPage> =>
   jsonRequest(base, `/conversations/${id(conversation)}/links`, 'ConversationLinkPage', proof, 'GET', undefined, undefined, signal);
+/** The names of the chats an answer in this one links to. */
+export const getLinkedChats = (base: string, proof: SessionProof, conversation: string, ids: string[], signal?: AbortSignal): Promise<LinkedChatNames> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/linked-chats` + query({ids: ids.join(',')}), 'LinkedChatNames', proof, 'GET', undefined, undefined, signal);
 /** Messages that have not been sent or discarded yet, oldest first, in one page. */
 export const getWaitingMessages = (base: string, proof: SessionProof, conversation: string, signal?: AbortSignal): Promise<ClientQueueView> =>
   jsonRequest(base, `/conversations/${id(conversation)}/queue` + query({waiting:'true',limit:256}), 'ClientQueueView', proof, 'GET', undefined, undefined, signal);
@@ -31757,6 +32540,10 @@ export const deleteProject = (base: string, proof: SessionProof, project: string
 export const restoreProject = (base: string, proof: SessionProof, project: string, signal?: AbortSignal): Promise<ProjectRestoreResult> =>
   jsonRequest(base, `/projects/${id(project)}/restore`, 'ProjectRestoreResult', proof, 'POST', undefined, undefined, signal);
 /** A project's documents (5.6 P4): list, add from Knowledge, Always include on or off, take one out. */
+export const getConversationDocuments = (base: string, proof: SessionProof, conversation: string, signal?: AbortSignal): Promise<ConversationDocuments> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/documents`, 'ConversationDocuments', proof, 'GET', undefined, undefined, signal);
+export const pointConversationAt = (base: string, proof: SessionProof, conversation: string, body: ConversationDocumentsRequest, signal?: AbortSignal): Promise<ConversationDocuments> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/documents`, 'ConversationDocuments', proof, 'POST', body, undefined, signal);
 export const listProjectDocuments = (base: string, proof: SessionProof, project: string, signal?: AbortSignal): Promise<ProjectDocumentList> =>
   jsonRequest(base, `/projects/${id(project)}/documents`, 'ProjectDocumentList', proof, 'GET', undefined, undefined, signal);
 export const addProjectDocuments = (base: string, proof: SessionProof, project: string, body: ProjectDocumentsAddRequest, signal?: AbortSignal): Promise<ProjectDocumentList> =>
@@ -31801,10 +32588,10 @@ export const resizeClaudeSignIn = (base: string, proof: SessionProof, signIn: st
   jsonRequest(base, `/settings/providers/claude-plan/sign-in/${id(signIn)}/resize`, 'NativeTerminalChanged', proof, 'POST', body, undefined, signal);
 export const closeClaudeSignIn = (base: string, proof: SessionProof, signIn: string, signal?: AbortSignal): Promise<NativeTerminalClosed> =>
   jsonRequest(base, `/settings/providers/claude-plan/sign-in/${id(signIn)}`, 'NativeTerminalClosed', proof, 'DELETE', undefined, undefined, signal);
-export const getSavedEntities = (base: string, proof: SessionProof, search = '', entity_type?: string, status?: string, source?: string, tier?: string, limit = 25, cursor?: string, signal?: AbortSignal): Promise<EntitySummaryPage> =>
-  jsonRequest(base, '/knowledge/entities' + query({query:search, entity_type, status, source, tier, limit, cursor}), 'EntitySummaryPage', proof, 'GET', undefined, undefined, signal);
-export const getKnowledgeGraph = (base: string, proof: SessionProof, limit = 250, signal?: AbortSignal): Promise<KnowledgeGraphSnapshot> =>
-  jsonRequest(base, '/knowledge/graph' + query({limit}), 'KnowledgeGraphSnapshot', proof, 'GET', undefined, undefined, signal);
+export const getSavedEntities = (base: string, proof: SessionProof, search = '', entity_type?: string, status?: string, source?: string, tier?: string, limit = 25, cursor?: string, signal?: AbortSignal, project = ''): Promise<EntitySummaryPage> =>
+  jsonRequest(base, '/knowledge/entities' + query({query:search, entity_type, status, source, tier, limit, cursor, project: project || undefined}), 'EntitySummaryPage', proof, 'GET', undefined, undefined, signal);
+export const getKnowledgeGraph = (base: string, proof: SessionProof, limit = 250, signal?: AbortSignal, project = ''): Promise<KnowledgeGraphSnapshot> =>
+  jsonRequest(base, '/knowledge/graph' + query({limit, project: project || undefined}), 'KnowledgeGraphSnapshot', proof, 'GET', undefined, undefined, signal);
 export const getMonitorSnapshot = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<MonitorSnapshot> =>
   jsonRequest(base, '/monitor', 'MonitorSnapshot', proof, 'GET', undefined, undefined, signal);
 /** Every background process (F1, F6), or one conversation's: running ones first. */
@@ -31825,6 +32612,12 @@ export const getRecording = (base: string, proof: SessionProof, recording: strin
 /** Stop a recording; its video is saved to its conversation's files. It needs no approval. */
 export const stopRecording = (base: string, proof: SessionProof, recording: string, signal?: AbortSignal): Promise<RecordingView> =>
   jsonRequest(base, `/recordings/${id(recording)}/stop`, 'RecordingView', proof, 'POST', undefined, undefined, signal);
+/** Try again to save a recording whose video couldn't be saved to its chat and was kept. */
+export const saveRecording = (base: string, proof: SessionProof, recording: string, signal?: AbortSignal): Promise<RecordingView> =>
+  jsonRequest(base, `/recordings/${id(recording)}/save`, 'RecordingView', proof, 'POST', undefined, undefined, signal);
+/** Show a kept recording in its folder, on Row-Bot's own computer only. */
+export const revealRecording = (base: string, proof: SessionProof, recording: string, signal?: AbortSignal): Promise<ArtifactExportRevealResult> =>
+  jsonRequest(base, `/recordings/${id(recording)}/reveal`, 'ArtifactExportRevealResult', proof, 'POST', undefined, undefined, signal);
 /** The folders in one folder of the Developer workspace root (F19): folders only, checked against the root. */
 export const getWorkspaceFolders = (base: string, proof: SessionProof, path = '', signal?: AbortSignal): Promise<WorkspaceFolderPage> =>
   jsonRequest(base, '/workspace-folders' + query({path: path || undefined}), 'WorkspaceFolderPage', proof, 'GET', undefined, undefined, signal);
@@ -31862,6 +32655,8 @@ export const changeVideoProject = (base: string, proof: SessionProof, project: s
 /** Back to an earlier version, as a new version. */
 export const restoreVideoProject = (base: string, proof: SessionProof, project: string, body: VideoProjectRestore, signal?: AbortSignal): Promise<VideoProjectView> =>
   jsonRequest(base, `/video-projects/${id(project)}/restore`, 'VideoProjectView', proof, 'POST', validateWire('VideoProjectRestore', body), undefined, signal);
+export const stopVideoProject = (base: string, proof: SessionProof, project: string, body: VideoProjectStop, signal?: AbortSignal): Promise<VideoProjectView> =>
+  jsonRequest(base, `/video-projects/${id(project)}/stop`, 'VideoProjectView', proof, 'POST', validateWire('VideoProjectStop', body), undefined, signal);
 /** What conversations wait for (5.3.1); a stopped one starts nothing. */
 export const getWaits = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<WaitPage> =>
   jsonRequest(base, '/waits', 'WaitPage', proof, 'GET', undefined, undefined, signal);
@@ -31983,8 +32778,8 @@ export const saveAppearance = (base: string, proof: SessionProof, body: Appearan
 export const exportVideoProject = (base: string, proof: SessionProof, project: string, body: VideoProjectExport, signal?: AbortSignal): Promise<VideoProjectView> =>
   jsonRequest(base, `/video-projects/${id(project)}/export`, 'VideoProjectView', proof, 'POST', validateWire('VideoProjectExport', body), undefined, signal);
 /** Make the latest version's video again. */
-export const makeVideoProject = (base: string, proof: SessionProof, project: string, signal?: AbortSignal): Promise<VideoProjectView> =>
-  jsonRequest(base, `/video-projects/${id(project)}/make`, 'VideoProjectView', proof, 'POST', undefined, undefined, signal);
+export const makeVideoProject = (base: string, proof: SessionProof, project: string, body: VideoProjectMake, signal?: AbortSignal): Promise<VideoProjectView> =>
+  jsonRequest(base, `/video-projects/${id(project)}/make`, 'VideoProjectView', proof, 'POST', validateWire('VideoProjectMake', body), undefined, signal);
 export const approveVideoScenes = (base: string, proof: SessionProof, project: string, body: VideoSceneApproval, signal?: AbortSignal): Promise<VideoProjectView> =>
   jsonRequest(base, `/video-projects/${id(project)}/approve`, 'VideoProjectView', proof, 'POST', validateWire('VideoSceneApproval', body), undefined, signal);
 /** A product Row-Bot read in this chat (J3), for its card. */
@@ -32030,6 +32825,17 @@ export const setMediaTags = (base: string, proof: SessionProof, body: MediaTagsW
 /** The outputs list (W3): one chat's (its Outputs pane) or every chat's (Library › Media, the phone's Files), newest first. */
 export const getOutputs = (base: string, proof: SessionProof, filter: {conversation_id?: string; show?: 'made' | 'uploads' | 'working'; query?: string; kind?: string; before?: string} = {}, signal?: AbortSignal): Promise<OutputPage> =>
   jsonRequest(base, '/outputs' + query(filter), 'OutputPage', proof, 'GET', undefined, undefined, signal);
+/** What Delete on one tile of a chat's Files takes, or what uses it. */
+export const planChatFileDelete = (base: string, proof: SessionProof, conversation: string, body: ChatFileRef, signal?: AbortSignal): Promise<ChatFileDeletePlan> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/files/delete-plan`, 'ChatFileDeletePlan', proof, 'POST', validateWire<ChatFileRef>('ChatFileRef', body), undefined, signal);
+/** Delete it: gone in ten minutes, Undo until then. */
+export const deleteChatFile = (base: string, proof: SessionProof, conversation: string, body: ChatFileRef, signal?: AbortSignal): Promise<ChatFileDeleteResult> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/files/delete`, 'ChatFileDeleteResult', proof, 'POST', validateWire<ChatFileRef>('ChatFileRef', body), undefined, signal);
+export const undoChatFileDelete = (base: string, proof: SessionProof, conversation: string, body: ChatFileUndo, signal?: AbortSignal): Promise<ChatFileDeleteResult> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/files/undo-delete`, 'ChatFileDeleteResult', proof, 'POST', validateWire<ChatFileUndo>('ChatFileUndo', body), undefined, signal);
+/** What a step deleted, for its card: no item once Undo is over. */
+export const getDeletedFile = (base: string, proof: SessionProof, hold: string, signal?: AbortSignal): Promise<ChatFileDeleteResult> =>
+  jsonRequest(base, `/deleted-files/${id(hold)}`, 'ChatFileDeleteResult', proof, 'GET', undefined, undefined, signal);
 /** Pages the agent made (N5), or one conversation's: most recently changed first. */
 export const getPages = (base: string, proof: SessionProof, conversation_id?: string, signal?: AbortSignal): Promise<PagePage> =>
   jsonRequest(base, '/pages' + query({conversation_id}), 'PagePage', proof, 'GET', undefined, undefined, signal);
@@ -32160,8 +32966,10 @@ export const getKnowledgeRecalls = (base: string, proof: SessionProof, signal?: 
   jsonRequest(base, '/knowledge/recalls', 'KnowledgeRecallPage', proof, 'GET', undefined, undefined, signal);
 export const getKnowledgeChangeLog = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<KnowledgeMemoryChangePage> =>
   jsonRequest(base, '/knowledge/change-log', 'KnowledgeMemoryChangePage', proof, 'GET', undefined, undefined, signal);
-export const getSavedDocuments = (base: string, proof: SessionProof, search = '', status?: string, cursor?: string, signal?: AbortSignal): Promise<DocumentSummaryPage> =>
-  jsonRequest(base, '/knowledge/documents' + query({query:search, status, cursor}), 'DocumentSummaryPage', proof, 'GET', undefined, undefined, signal);
+export const getSavedDocuments = (base: string, proof: SessionProof, search = '', status?: string, cursor?: string, signal?: AbortSignal, project = ''): Promise<DocumentSummaryPage> =>
+  jsonRequest(base, '/knowledge/documents' + query({query:search, status, cursor, project: project || undefined}), 'DocumentSummaryPage', proof, 'GET', undefined, undefined, signal);
+export const getDocumentDetail = (base: string, proof: SessionProof, document: string, sectionsCursor?: string, factsCursor?: string, signal?: AbortSignal): Promise<DocumentDetail> =>
+  jsonRequest(base, `/knowledge/documents/${id(document)}` + query({sections_cursor:sectionsCursor, facts_cursor:factsCursor}), 'DocumentDetail', proof, 'GET', undefined, undefined, signal);
 export const getCachedTools = (base: string, proof: SessionProof, source?: 'core' | 'mcp' | 'plugin' | 'custom', search = '', cursor?: string, signal?: AbortSignal): Promise<ToolCatalogPage> =>
   jsonRequest(base, '/settings/tools' + query({source, query:search, cursor}), 'ToolCatalogPage', proof, 'GET', undefined, undefined, signal);
 export const getSettingsSnapshot = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<SettingsSnapshot> =>
@@ -32291,8 +33099,12 @@ export const claimFolder = (base: string, proof: SessionProof, body: FolderGrant
   jsonRequest(base, '/resources/folder-selection/claim', 'FolderGrantView', proof, 'POST', validateWire('FolderGrantClaim', body), undefined, signal);
 export const getWikiStatus = (base: string, proof: SessionProof, folder_grant?: string, signal?: AbortSignal): Promise<WikiStatus> =>
   jsonRequest(base, '/settings/wiki' + query({folder_grant}), 'WikiStatus', proof, 'GET', undefined, undefined, signal);
+export const getWikiCopies = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<WikiCopies> =>
+  jsonRequest(base, '/settings/wiki/copies', 'WikiCopies', proof, 'GET', undefined, undefined, signal);
 export const openWikiFolder = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<WikiOpenFolderResult> =>
   jsonRequest(base, '/settings/wiki/open-folder', 'WikiOpenFolderResult', proof, 'POST', undefined, undefined, signal);
+export const deleteWikiKeptNote = (base: string, proof: SessionProof, note: string, signal?: AbortSignal): Promise<WikiKeptNoteDeleted> =>
+  jsonRequest(base, `/settings/wiki/kept-notes/${id(note)}`, 'WikiKeptNoteDeleted', proof, 'DELETE', undefined, undefined, signal);
 export const getWikiArticles = (base: string, proof: SessionProof, folder_grant: string, cursor?: string, signal?: AbortSignal): Promise<WikiArticlePage> =>
   jsonRequest(base, '/settings/wiki/articles' + query({folder_grant,cursor}), 'WikiArticlePage', proof, 'GET', undefined, undefined, signal);
 export const getWikiArticle = (base: string, proof: SessionProof, folder_grant: string, article: string, signal?: AbortSignal): Promise<WikiArticle> =>
@@ -32387,12 +33199,14 @@ export const getStorage = (base: string, proof: SessionProof, signal?: AbortSign
   jsonRequest(base, '/storage', 'StorageView', proof, 'GET', undefined, undefined, signal);
 export const planStorageFreeUp = (base: string, proof: SessionProof, area: string, signal?: AbortSignal): Promise<StorageFreeUp> =>
   jsonRequest(base, `/storage/areas/${id(area)}/free-up`, 'StorageFreeUp', proof, 'GET', undefined, undefined, signal);
-export const freeUpStorage = (base: string, proof: SessionProof, area: string, body: StorageFreeUpRequest, signal?: AbortSignal): Promise<StorageFreeUp> =>
-  jsonRequest(base, `/storage/areas/${id(area)}/free-up`, 'StorageFreeUp', proof, 'POST', validateWire('StorageFreeUpRequest', body), undefined, signal);
+export const freeUpStorage = (base: string, proof: SessionProof, area: string, signal?: AbortSignal): Promise<StorageFreeUp> =>
+  jsonRequest(base, `/storage/areas/${id(area)}/free-up`, 'StorageFreeUp', proof, 'POST', undefined, undefined, signal);
 export const putBackStorageHeld = (base: string, proof: SessionProof, area: string, body: StorageHeldRequest, signal?: AbortSignal): Promise<StorageFreeUp> =>
   jsonRequest(base, `/storage/areas/${id(area)}/held/put-back`, 'StorageFreeUp', proof, 'POST', validateWire('StorageHeldRequest', body), undefined, signal);
 export const deleteStorageHeld = (base: string, proof: SessionProof, area: string, signal?: AbortSignal): Promise<StorageFreeUp> =>
   jsonRequest(base, `/storage/areas/${id(area)}/held/delete`, 'StorageFreeUp', proof, 'POST', undefined, undefined, signal);
+export const deleteStorageRemoved = (base: string, proof: SessionProof, area: string, body: StorageRemovedRequest, signal?: AbortSignal): Promise<StorageFreeUp> =>
+  jsonRequest(base, `/storage/areas/${id(area)}/removed/delete`, 'StorageFreeUp', proof, 'POST', validateWire('StorageRemovedRequest', body), undefined, signal);
 export const openStorageFolder = (base: string, proof: SessionProof, area: string, signal?: AbortSignal): Promise<StorageOpenResult> =>
   jsonRequest(base, `/storage/areas/${id(area)}/open`, 'StorageOpenResult', proof, 'POST', undefined, undefined, signal);
 export const removeProjectsPython = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<DownloadsLocationView> =>
@@ -32714,6 +33528,8 @@ export const undoKnowledgeForget = (base: string, proof: SessionProof, command: 
   jsonRequest(base, `/knowledge/maintenance/commands/${id(command)}/undo`, 'KnowledgeForgetUndoReceipt', proof, 'POST', undefined, undefined, signal);
 export const getKnowledgeForgetCopies = (base: string, proof: SessionProof, source: KnowledgeForgetSource, signal?: AbortSignal): Promise<KnowledgeForgetCopies> =>
   jsonRequest(base, '/knowledge/forget-copies' + query({kind: source.kind, source_id: source.id}), 'KnowledgeForgetCopies', proof, 'GET', undefined, undefined, signal);
+export const getKnowledgeForgetCopy = (base: string, proof: SessionProof, command: string, signal?: AbortSignal): Promise<KnowledgeForgetCopyReview> =>
+  jsonRequest(base, `/knowledge/maintenance/commands/${id(command)}/copy`, 'KnowledgeForgetCopyReview', proof, 'GET', undefined, undefined, signal);
 export const deleteKnowledgeForgetCopy = (base: string, proof: SessionProof, command: string, signal?: AbortSignal): Promise<KnowledgeForgetCopyDeleted> =>
   jsonRequest(base, `/knowledge/maintenance/commands/${id(command)}/copy`, 'KnowledgeForgetCopyDeleted', proof, 'DELETE', undefined, undefined, signal);
 export const getKnowledgeRelations = (base: string, proof: SessionProof, entity: string, cursor?: string, signal?: AbortSignal): Promise<KnowledgeRelationPage> =>
@@ -32738,6 +33554,12 @@ export const executeDocumentProcessing = (base: string, proof: SessionProof, con
   jsonRequest(base, `/conversations/${id(conversation)}/documents/processing/commands`, 'DocumentProcessingReceipt', proof, 'POST', validateWire('Command', body), body.command_id, signal);
 export const getDocumentProcessingReceipt = (base: string, proof: SessionProof, conversation: string, command: string, signal?: AbortSignal): Promise<DocumentProcessingReceipt> =>
   jsonRequest(base, `/conversations/${id(conversation)}/documents/processing/commands/${id(command)}`, 'DocumentProcessingReceipt', proof, 'GET', undefined, undefined, signal);
+export const reviewDocumentKeep = (base: string, proof: SessionProof, conversation: string, body: DocumentKeepReviewRequest, signal?: AbortSignal): Promise<DocumentKeepReview> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/documents/keep/review`, 'DocumentKeepReview', proof, 'POST', validateWire('DocumentKeepReviewRequest', body), undefined, signal);
+export const executeDocumentKeep = (base: string, proof: SessionProof, conversation: string, body: Command, signal?: AbortSignal): Promise<DocumentKeepReceipt> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/documents/keep/commands`, 'DocumentKeepReceipt', proof, 'POST', validateWire('Command', body), body.command_id, signal);
+export const getDocumentKeepReceipt = (base: string, proof: SessionProof, conversation: string, command: string, signal?: AbortSignal): Promise<DocumentKeepReceipt> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/documents/keep/commands/${id(command)}`, 'DocumentKeepReceipt', proof, 'GET', undefined, undefined, signal);
 export async function uploadDocuments(base: string, proof: SessionProof, command: Command, files: readonly File[], signal?: AbortSignal): Promise<DocumentUploadReceipt> {
   validateWire('Command', command);
   if (command.type !== 'document.upload') throw new Error('invalid_command');
@@ -32816,6 +33638,8 @@ export const resolveIntegrationReference = (base: string, proof: SessionProof, b
   jsonRequest(base, '/integrations/items/resolve', 'IntegrationEntryPage', proof, 'POST', validateWire('IntegrationResolveRequest', body), undefined, signal);
 export const settleIntegrationItem = (base: string, proof: SessionProof, body: IntegrationSettleRequest, signal?: AbortSignal): Promise<IntegrationDetail> =>
   jsonRequest(base, '/integrations/items/settle', 'IntegrationDetail', proof, 'POST', validateWire('IntegrationSettleRequest', body), undefined, signal);
+export const stopIntegrationItem = (base: string, proof: SessionProof, body: IntegrationSettleRequest, signal?: AbortSignal): Promise<IntegrationDetail> =>
+  jsonRequest(base, '/integrations/items/stop', 'IntegrationDetail', proof, 'POST', validateWire('IntegrationSettleRequest', body), undefined, signal);
 export async function uploadIntegrationFile(base: string, proof: SessionProof, file: Blob, name: string, signal?: AbortSignal): Promise<IntegrationEntryPage> {
   const response = await fetch(`${base}/api/v1/integrations/uploads`, {
     method: 'POST', credentials: 'same-origin', cache: 'no-store', signal, body: file,

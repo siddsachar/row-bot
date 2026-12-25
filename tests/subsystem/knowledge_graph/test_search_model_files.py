@@ -306,7 +306,7 @@ def test_every_fix_for_search_names_the_search_models_page(code):
     ({}, 1, False),
 ])
 def test_a_check_links_to_the_page_its_words_name(tmp_path, monkeypatch, vectors, missing_sources, rebuild):
-    """After the search model moved, an index to rebuild still sent people to Documents, which has no Rebuild."""
+    """After the search model moved, an index to rebuild still sent people to the documents, which have no Rebuild."""
     from row_bot import document_jobs, documents, status_checks
     from row_bot.application.client_diagnosis import fix_for_check, settings_href
     from row_bot.search_model_files import SEARCH_MODEL_PAGE
@@ -328,10 +328,14 @@ def test_a_check_links_to_the_page_its_words_name(tmp_path, monkeypatch, vectors
     assert check.status == "warn"
     fix = fix_for_check("documents", {"status": check.status, "name": check.name, "detail": check.detail,
                                       "settings_tab": check.settings_tab})
-    route, name = SEARCH_MODEL_PAGE if rebuild else ("documents", "Documents")
-    assert check.settings_tab == fix["name"] == name
-    assert fix["href"].partition("#")[0] == f"/settings/{route}"
-    assert settings_href("documents", check.settings_tab) == fix["href"]
+    if rebuild:
+        route, name = SEARCH_MODEL_PAGE
+        assert check.settings_tab == fix["name"] == name
+        assert fix["href"].partition("#")[0] == f"/settings/{route}"
+        assert settings_href("documents", check.settings_tab) == fix["href"]
+    else:  # The library is in Knowledge; its settings are on Memory & documents.
+        assert (fix["name"], fix["href"]) == ("Documents", "/?tab=knowledge&view=documents")
+        assert settings_href("documents", check.settings_tab) == "/settings/knowledge"
     memory = fix_for_check("memory-index", {"status": "warn", "name": "Memory Index", "detail": "",
                                             "settings_tab": SEARCH_MODEL_PAGE[1]})
     assert rebuild == (fix["href"] == memory["href"])  # The memory index's Rebuild is there too.

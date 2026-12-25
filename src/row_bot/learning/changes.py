@@ -58,7 +58,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from row_bot import learning as gate
+from row_bot import learning as gate, memory_traces
 from row_bot.learning import kinds
 
 logger = logging.getLogger(__name__)
@@ -87,7 +87,7 @@ _TYPES = {"lesson": "lesson", "behaviour": "way_of_working", "create_skill": "sk
 class ChangeError(ValueError):
     """A refused action; ``code`` is stable (``not_found``, ``not_ready``, ``edited``, ``not_in_use``,
     ``e9``, ``never_automatic``, ``running``, ``claude_plan``, ``empty``, ``too_long``, ``unknown_slot``,
-    ``slot_full``, ``apply_failed``, ``skill_changed``, ``skill_changed_since_use``)."""
+    ``slot_full``, ``apply_failed``, ``skill_changed``, ``skill_changed_since_use``, ``memory_off``)."""
 
     def __init__(self, code: str, detail: str = "") -> None:
         self.code = code
@@ -993,7 +993,10 @@ def use(change_id: str, *, by: str = "person", store: Any = None, clock: Callabl
     payload = proposal.get("payload") or {}
     values: dict[str, Any] = {"used_at": now, "used_by": "automatic" if by == "automatic" else "person"}
     if kind == "lesson":
-        from row_bot import knowledge_graph
+        from row_bot import knowledge_graph, memory_switch
+
+        if by == "automatic" and not memory_switch.memory_on():
+            raise ChangeError("memory_off")  # A lesson is a memory: it waits for the person.
 
         memory_id = str(meta.get("memory_id") or "") if meta.get("origin") == "agent_saved" else ""
         if not memory_id or knowledge_graph.get_entity(memory_id) is None:
@@ -1031,6 +1034,7 @@ def use(change_id: str, *, by: str = "person", store: Any = None, clock: Callabl
     return updated or proposal
 
 
+@memory_traces.together()  # A lesson's memory goes first: until it is marked undone it looks deleted.
 def undo(change_id: str, *, store: Any = None, clock: Callable[[], float] = time.time) -> dict[str, Any]:
     """Take a change in use back out at once (Undo, Turn off)."""
 
