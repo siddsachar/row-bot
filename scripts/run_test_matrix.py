@@ -596,6 +596,12 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     changed_files = args.changed_file or (changed_files_from_git(args.base) if args.tier == "changed" else [])
     commands = commands_for_tier(args.tier, changed_files=changed_files)
+    if args.tier == "changed":
+        from scripts.browser_near_specs import describe, pick
+
+        # Only said: CI's "Nearby browser specs" job runs them. On stderr, beside --json-plan's output.
+        for line in describe(pick(changed_files)):
+            print(line, file=sys.stderr, flush=True)
 
     if args.json_plan:
         print(json.dumps({"tier": args.tier, "commands": [spec.as_dict() for spec in commands]}, indent=2))
