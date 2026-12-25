@@ -459,8 +459,20 @@ def _without_thinking(message: Any) -> Any:
         kept = [block for block in message.content
                 if not (isinstance(block, dict) and block.get("type") in _THINKING_BLOCKS)]
         if len(kept) < len(message.content):
-            update["content"] = kept or ""
+            update["content"] = _without_item_ids(kept, message) or ""
     return message.model_copy(update=update) if update else message
+
+
+def _without_item_ids(blocks: list[Any], message: Any) -> Any:
+    """OpenAI's Responses API refuses a reply or a tool call sent under its own id without the reasoning it was made
+    with. Without the id it is taken as ordinary input: words as plain text, a call from the message's tool calls."""
+    calls = {call.get("id") for call in getattr(message, "tool_calls", None) or []}
+    kept = [block for block in blocks if not (isinstance(block, dict) and block.get("type") == "function_call"
+                                              and block.get("call_id") in calls)]
+    texts = [block for block in kept if isinstance(block, dict) and block.get("type") in ("text", "output_text")]
+    if len(texts) == len(kept) and any(block.get("id") for block in texts):
+        return "".join(str(block.get("text") or "") for block in texts)
+    return kept
 
 
 def _without_recalled(text: str, gone: set[str]) -> str:

@@ -5,6 +5,8 @@ from __future__ import annotations
 from contextlib import closing
 import json
 import sqlite3
+import threading
+import time
 
 import pytest
 
@@ -355,3 +357,45 @@ def test_words_deleted_before_this_version_leave_the_files_once_and_a_busy_one_i
         with closing(sqlite3.connect(data() / name)) as conn:
             assert conn.execute(f"PRAGMA {marker}").fetchone()[0] == 1
     assert tasks._get_conn().execute("PRAGMA user_version").fetchone()[0] == schema
+
+
+@pytest.mark.slow
+def test_a_workflow_at_work_is_never_refused_by_the_daily_tidy_which_tries_again_later(everywhere):
+    _kg, tasks, _proactive, _learning = everywhere
+
+    def approval() -> None:
+        tasks.create_approval_request("run", "", "conversation", "Zanzibarquux?", resume_kind="conversation",
+                                      source_thread_id="chat-b")
+
+    def compacted() -> bool:
+        with closing(sqlite3.connect(data() / "tasks.db")) as conn:
+            return conn.execute("PRAGMA application_id").fetchone()[0] == 1
+
+    approval()
+    with closing(sqlite3.connect(data() / "tasks.db", isolation_level=None)) as workflow:
+        workflow.execute("BEGIN IMMEDIATE")  # It is writing: the tidy leaves the file for the next sweep.
+        workflow.execute("UPDATE approval_requests SET message = 'Written'")
+        kept_copies.sweep()
+        workflow.execute("COMMIT")
+    assert not compacted()
+
+    with closing(sqlite3.connect(data() / "tasks.db", isolation_level=None)) as reader:
+        reader.execute("BEGIN")
+        reader.execute("SELECT count(*) FROM approval_requests").fetchone()
+        approval()  # So the write-ahead log can't be emptied while the reader stays.
+        tidy = threading.Thread(target=kept_copies.sweep)
+        tidy.start()
+        waits = []
+        while tidy.is_alive():
+            began = time.monotonic()
+            approval()
+            waits.append(time.monotonic() - began)
+        tidy.join()
+    assert waits and max(waits) < 4  # A write waits at most 5 s before it fails.
+    assert not compacted()
+
+    kept_copies.sweep()
+    assert compacted()
+    with closing(tasks._get_conn()) as conn:
+        assert conn.execute("SELECT count(*), sum(message = 'Written') FROM approval_requests").fetchone()[:] == (
+            len(waits) + 2, 1)

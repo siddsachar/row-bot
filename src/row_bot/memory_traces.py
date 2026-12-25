@@ -160,14 +160,17 @@ _STORES = (("activity.db", _in_activity), ("tasks.db", _in_approvals), ("proacti
 
 def tidy_files() -> None:
     """Take what these stores already deleted out of their files too: their unused space once, and their write-ahead
-    logs. ``learning.db`` overwrites what it deletes since it was made, and only needs its log emptied."""
+    logs. ``learning.db`` overwrites what it deletes since it was made, and only needs its log emptied.
+
+    Emptying a log keeps other writers out while it waits for a reader, so it waits far less than the 5 s a workflow's
+    own write does; a file in use then is done at the next sweep."""
     for name, marker in (("activity.db", "user_version"), ("tasks.db", "application_id"),  # Its schema has the other.
                          ("proactive.db", "user_version"), ("learning.db", "")):
         path = _path(name)
         if not path.is_file():
             continue
         try:
-            with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=rw", uri=True, timeout=5)) as connection:
+            with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=rw", uri=True, timeout=1)) as connection:
                 if marker:
                     sqlite_cleanup.compact_once(connection, path, 1, marker=marker)
                 sqlite_cleanup.empty_log(connection)

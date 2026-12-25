@@ -2795,8 +2795,6 @@ def stop_task(thread_id: str) -> bool:
     return registered
 
 
-@_publishes_live("runs", "approvals", "conversations")
-@_schema_retry
 def forget_deleted_memories(gone: Callable[[str], bool]) -> int:
     """Take the memory's words out of the answered requests to delete it (5.6 F2), and out of what an agent run that
     asked for one kept to go on from. A request still waiting keeps them: it is answered by what it says. Returns how
@@ -2823,6 +2821,8 @@ def forget_deleted_memories(gone: Callable[[str], bool]) -> int:
                 if table == "approval_requests":
                     conn.execute("UPDATE approval_requests SET message = 'Delete memory' WHERE id = ?", (row[0],))
                 changed += 1
+    if changed:  # An answered request says less now, wherever it is listed.
+        _publish_live("approvals")
     return changed
 
 
@@ -2860,6 +2860,8 @@ def _asks_to_delete(held: Any, gone: Callable[[str], bool]) -> bool:
     return any(_asks_to_delete(value, gone) for value in held.values() if isinstance(value, (dict, list)))
 
 
+@_publishes_live("runs", "approvals", "conversations")
+@_schema_retry
 def cleanup_thread_state(thread_id: str) -> dict[str, int]:
     """Remove queued/thread-owned workflow state while retaining run audits."""
 
