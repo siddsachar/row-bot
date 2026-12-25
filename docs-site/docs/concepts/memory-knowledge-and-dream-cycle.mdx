@@ -23,7 +23,7 @@ Search combines the available lexical, vector, and graph signals to choose candi
 
 Vector search uses an embedding model, which is separate from the chat model. The recommended local one is Mixedbread Embed Large v1, a 671 MB download you install from Settings › Models, under **Search model**. Until it is installed, or while it is unavailable or still loading, Row-Bot continues with bounded lexical and graph fallback instead of silently downloading during a chat. Install, retry, or repair the local model later in [Models Settings](/docs/settings/models#search-model), then rebuild document and memory vectors after changing models. Cloud embeddings are an explicit alternative that sends the text of your documents and memories, and the words of each search, to the selected provider.
 
-The source record matters. A graph relation or memory should remain traceable to the conversation, document, or process that produced it. Correct the underlying Knowledge record before rebuilding derived indexes or Wiki Vault pages.
+The source record matters. A graph relation or memory should remain traceable to the conversation, document, or process that produced it. A memory's details name where it came from and the last chats that recalled it, and a reply lists the memories it brought in (see [Memory In A Chat](/docs/chat/#memory-in-a-chat)). Correct the underlying Knowledge record before rebuilding derived indexes or Wiki Vault pages.
 
 An [incognito chat](/docs/chat/#incognito-chats) is left out of all this: nothing in it is read for memory, and a memory is saved from it only when you choose **Save** on the card that asks. Row-Bot can still use what it already remembers there.
 
@@ -46,8 +46,8 @@ Wiki Vault writes a readable view of selected graph material. The graph remains 
 ## Configure And Review It
 
 - Review memories in [Knowledge](/docs/knowledge/) (Home › Knowledge) and investigate changes in [Monitor](/docs/monitor/).
-- Turn memory on or off, check graph health and configure Wiki output in [Memory Settings](/docs/settings/knowledge); Dream Cycle's hours are there too, and Learning uses the same hours.
+- Turn memory on or off, choose what reads documents and keep a Markdown copy in [Memory & documents Settings](/docs/settings/knowledge); Dream Cycle's hours are there too, and Learning uses the same hours.
 - Review the lessons Learning uses in [Lessons](/docs/learning/lessons), and set Learning up in [Learning Settings](/docs/settings/learning).
-- Configure indexed files in [Documents Settings](/docs/settings/documents).
+- Add and remove indexed files in [Knowledge › Documents](/docs/knowledge/#documents).
 - Set up the export folder in [Wiki Vault](/docs/knowledge/wiki-vault) and correct mistakes with [Provenance And Repair](/docs/knowledge/provenance-repair).
 - Back up the related local data as one set using [Operations, Data, And Recovery](/docs/operations/).
