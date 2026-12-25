@@ -634,6 +634,9 @@ it('renders real voice controls without probing a device or provider', async () 
   expect(screen.queryByText('Whisper base')).toBeNull();
   // SenseVoice, not installed, is a model row like Moonshine's.
   expect(screen.getByText('SenseVoice Small')).toBeVisible();
+  expect(
+    screen.getByText(/About 940 MB download from ModelScope/),
+  ).toBeVisible();
   // Live voice: each front's price, who hears the audio, and whether its key is saved.
   expect(screen.getByText('Key saved')).toBeVisible();
   expect(screen.getByText('Needs your Google API key')).toBeVisible();

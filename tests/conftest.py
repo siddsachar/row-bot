@@ -509,6 +509,18 @@ def _fresh_builtin_ways():
 
 
 @pytest.fixture(autouse=True)
+def _fresh_reviewed_ways():
+    # Apps remembers which reviewed way each catalog row opens. A test that fakes the directory's lookups for its own
+    # app left "Notion has no reviewed way" behind, and the next test on the worker offered to add Notion once more.
+    apps = sys.modules.get("row_bot.integrations.apps")
+    for name in ("way_at", "signs_in_at"):
+        forget = getattr(getattr(apps, name, None), "cache_clear", None)
+        if callable(forget):
+            forget()
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _fresh_provider_catalog_reads():
     # The Models catalog's rows are built once per change of the files and secrets they're read from;
     # tests share a folder and fake those readers differently, so each one builds from them again.

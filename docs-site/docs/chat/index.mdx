@@ -111,7 +111,7 @@ What a fork does not do:
   - **Block**: nothing that makes changes runs.
 
   See [Approvals](/docs/chat/tools-approvals-and-terminal).
-- The **+** menu (**Add files and more**) holds **Attach file**, **Add resource…** (a design or code folder), **Skills…**, **Apps**, **Agent** (each agent with a line on what it does), and **Mode**: **Agent** uses tools and agents, **Chat only** answers without tools.
+- The **+** menu (**Add files and more**) holds **Attach file**, **Add resource…** (a design, a code folder, or a document from Knowledge), **Skills…**, **Apps**, **Agent** (each agent with a line on what it does), and **Mode**: **Agent** uses tools and agents, **Chat only** answers without tools.
 - **Skills…** (or `/skills`) lists the skills. Row-Bot finds the right one by itself, so you rarely need it. Turn a skill on to use it in every reply of this conversation, or off again: the ones that are on come first. **Find more skills** opens Settings › Skills.
 - **Voice** buttons: the microphone dictates into the draft, and **Talk** opens the voice bar for a spoken conversation (its menu also offers Live voice). One stretch of speech can run up to five minutes. See [Voice And Buddy](/docs/voice-and-buddy/).
 
@@ -127,11 +127,15 @@ The apps you connect in [Settings › Apps](/docs/settings/apps) can be used in 
 
 ### Mention An App Or A Skill
 
-- Type `@` to mention something. The list's **Apps** group shows this chat's apps with their logos ("Use only this app for this message"), beside **Agents**, **Resources** and **Files**. Mentioning an app focuses that message on it: for that turn Row-Bot uses only the apps you mentioned.
+- Type `@` to mention something. The list's **Apps** group shows this chat's apps with their logos ("Use only this app for this message"), beside **Agents**, **Resources**, **Documents** and **Files**. Choosing a document points the chat at it. Mentioning an app focuses that message on it: for that turn Row-Bot uses only the apps you mentioned.
 - Type `/` and choose a skill from the **Skills** group. Chosen while your message has other text, `/skill-name` stays in the message and focuses that turn on the skill. Chosen in an empty message, it turns the skill on for the whole chat, and a notice says so, with **Undo**.
 - A message can mention up to 8 apps and 8 skills.
 
 Switches and mentions only narrow what a chat can use; they never widen it. The chat's agent profile sets the limit. A mention never turns on an app that is off in this chat, not connected, or outside the profile; a mentioned skill must already be on and allowed by the profile; and approvals still apply as usual.
+
+### Ask About A Document
+
+Point a chat at documents in Knowledge with **+ › Add resource… › Document** (on a phone, **+ › Ask about a document**), or type `@` and part of a name. **Ask about this** on a document's page starts a chat that is already pointed at it. Each document shows as a chip above the message box, and Row-Bot then searches only those documents in this chat, instead of everything in Knowledge or in the chat's project. Click a chip to open the document's page, or × to stop asking about it. Choose **All documents** to search everything you've saved. The choice stays with the chat, and a document you remove from Knowledge drops its chip.
 
 ### When No App Can Do It Yet
 

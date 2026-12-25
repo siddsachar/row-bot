@@ -48,6 +48,7 @@ export type StorageView = Wire.StorageView;
 export type ProjectView = Wire.ProjectView;
 export type ProjectDocument = Wire.ProjectDocument;
 export type ProjectDocumentList = Wire.ProjectDocumentList;
+export type ConversationDocuments = Wire.ConversationDocuments;
 export type StorageAreaView = Wire.StorageAreaView;
 export type StorageFreeUp = Wire.StorageFreeUp;
 /** What the outputs list shows (W3): one chat's or every chat's, made, uploads or working files. */
@@ -1255,6 +1256,16 @@ export interface ClientTransport {
     signal?: AbortSignal,
   ): Promise<Wire.ProjectRestoreResult>;
   /** A project's documents (5.6 P4): documents from Knowledge its chats search. */
+  /** The documents a chat is pointed at (H3), and pointing it at others. */
+  conversationDocuments?(
+    conversation: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.ConversationDocuments>;
+  pointConversationAt?(
+    conversation: string,
+    body: Wire.ConversationDocumentsRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.ConversationDocuments>;
   listProjectDocuments?(
     project: string,
     signal?: AbortSignal,
