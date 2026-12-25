@@ -535,6 +535,37 @@ def test_connecting_shows_settings_it_could_do_without_before_it_uses_their_defa
         secret_store._set_backend_for_tests(None)
 
 
+def test_continuing_a_setup_that_stopped_before_its_settings_still_shows_them(owner, monkeypatch):
+    """Redis's setup stopped at what it would install. Continue setup called its settings done, then used this
+    computer's own address, which nobody had been shown."""
+    secret_store._set_backend_for_tests(MemoryKeyring())
+    try:
+        facts.invalidate()
+        item = "mcp:curated:redis-mcp"
+        _, plan = api.read_item(owner_id="owner", item_id=item)
+        first = str(uuid4())
+        stopped = api.start_plan(context(), plan_id=first, item_id=item, digest=plan["digest"])
+        assert stopped["pause"] == "digest_changed"
+        plans.cancel(context(), first)
+
+        def carried_on():
+            facts.invalidate()
+            _, again = api.read_item(owner_id="owner", item_id=stopped["installed_id"])
+            return again["intent"], next(s for s in again["steps"] if s["type"] == "inputs")["state"]
+        assert carried_on() == ("fix", "pending")
+        monkeypatch.setitem(plans._HANDLERS, ("mcp", "runtime"), lambda ctx, record, step: "done")
+        _, again = api.read_item(owner_id="owner", item_id=stopped["installed_id"])
+        shown = api.start_plan(context(), plan_id=str(uuid4()), item_id=stopped["installed_id"], digest=again["digest"])
+        step = next(s for s in shown["steps"] if s["type"] == "inputs")
+        assert (shown["pause"], step["message"]) == ("inputs", "Check these settings, then continue.")
+        monkeypatch.setitem(plans._HANDLERS, ("mcp", "test"), lambda ctx, record, step: "sign_in")
+        plans.resume(context(), shown["plan_id"])  # Continued as they are: seen, so never asked for again.
+        plans.cancel(context(), shown["plan_id"])
+        assert carried_on() == ("fix", "done")
+    finally:
+        secret_store._set_backend_for_tests(None)
+
+
 ELEVENLABS_RECORD = {"server": {"name": "io.elevenlabs/mcp", "title": "ElevenLabs", "version": "1.0.0",
                                 "description": "Manage ElevenLabs voice agents and generate speech, music, sound effects, images, and video.",
                                 "remotes": [{"type": "streamable-http", "url": "https://api.us.elevenlabs.io/v1/mcp"}]},

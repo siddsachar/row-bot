@@ -184,7 +184,8 @@ def _mcp_steps(row: dict, cfg: dict, intent: str) -> tuple[list[dict], dict, dic
     if fields:
         done = (not (setup["auth_mode"] == "api_key" and not signed_in) and not setup["inputs_missing"]
                 and (signed_in or not inputs.places(cfg)))
-        if done and not signed_in and any(f["secret"] for f in fields) and row["lifecycle"] == "available":
+        if done and not signed_in and any(f["secret"] for f in fields) and (row["lifecycle"] == "available"
+                                                                            or intent == "fix" and _unseen(cfg, setup)):
             done = False  # A key it can do without is still offered once, while connecting.
         steps.append(_step("inputs", "done" if done else "pending",
                            "Add your key" if all(f["secret"] for f in fields) else "Add your settings", inputs=fields,
@@ -319,6 +320,13 @@ def _fields(cfg: dict, setup: dict, app: apps.App | None) -> list[dict]:
                       "description": description, "format": item.get("format", "string"),
                       "saved": item["secret"] and stored})
     return found[:32]
+
+
+def _unseen(cfg: dict, setup: dict) -> bool:
+    """Whether an earlier setup stopped before its settings were ever saved: Redis would then use this computer's own
+    address, which nobody was shown."""
+    return (not cfg.get("input_values") and not setup["catalog_accepted"]
+            and any(not item["secret"] for item in setup["inputs"]))
 
 
 def _shown(item: dict, keep: tuple[str, ...]) -> tuple[str, str]:
@@ -1232,7 +1240,7 @@ def _save_inputs(ctx: Context, record: dict, step: dict) -> str:
                                                     and not setup["credential_configured"])):
         step["message"] = "Paste your key to continue." if record["intent"] != "settings" else "Enter each key again to replace them."
         return "inputs"
-    if record["intent"] == "connect" and not given and not record.get("_offered"):
+    if (record["intent"] == "connect" or record["intent"] == "fix" and _unseen(cfg, setup)) and not given and not record.get("_offered"):
         # Defaults would do (a Redis on this computer with no password), but only the person knows whether they are right.
         record["_offered"] = True
         step["message"] = "Check these settings, then continue."
