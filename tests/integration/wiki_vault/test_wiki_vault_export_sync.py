@@ -271,6 +271,40 @@ def test_the_sync_check_rehashes_only_files_whose_size_or_time_moved(wiki_stack:
     assert read == ["HashCarol.md"], "only the edited file is read again"
 
 
+@pytest.mark.parametrize("order", [sorted, lambda paths: sorted(paths, reverse=True),
+                                   lambda paths: sorted(paths, key=lambda path: path.name[::-1])],
+                         ids=["listed", "backwards", "mixed"])
+def test_search_puts_the_named_article_first_whatever_order_the_disk_lists(
+    wiki_stack: dict[str, Any], monkeypatch: pytest.MonkeyPatch, order: Any,
+) -> None:
+    wiki_vault, kg = wiki_stack["wiki_vault"], wiki_stack["kg"]
+    wiki_vault.set_enabled(True)
+    entities = [_entity(id="bob"), _entity(id="boat", subject="A boat of Bob's", aliases="")]
+    entities += [_entity(id=f"friend-{number:02}", subject=f"Aaron {number:02}", aliases="",
+                         description=f"Aaron {number:02} met Bob at the harbour and they still write.")
+                 for number in range(12)]
+    # A heading in the text is not the article's title.
+    entities.append(_entity(id="notes", subject="Zoe", aliases="", description=(
+        "Zoe wrote this down about the harbour.\n\n# Bob\n\nMet him there, more than once.")))
+    kg.restore_entities(entities)
+    wiki_vault.rebuild_vault()
+    wiki = wiki_stack["vault"] / "wiki"
+    assert "Bob" in (wiki / "person" / "_index.md").read_text(encoding="utf-8")
+    own = wiki / "Boats"
+    own.mkdir()
+    (own / "_index.md").write_text("# My boats\n\nBob mends them.\n", encoding="utf-8")  # The person's own page.
+
+    listed = pathlib.Path.rglob
+    monkeypatch.setattr(pathlib.Path, "rglob", lambda path, pattern: iter(order(list(listed(path, pattern)))))
+
+    everything = [hit["title"] for hit in wiki_vault.search_vault("Bob", max_results=100)]
+    friends = [f"Aaron {number:02}" for number in range(12)]
+    assert everything == ["Bob", "A boat of Bob's", *friends, "My boats", "Zoe"]
+    assert [hit["title"] for hit in wiki_vault.search_vault("Bob")] == everything[:10]
+    assert [hit["entity_id"] for hit in wiki_vault.search_vault("Bob", max_results=1)] == ["bob"]
+    assert wiki_vault.search_vault("Knowledge Base") == []  # Only the list of everything says so.
+
+
 def test_wiki_tool_contract_and_removed_search_tool(wiki_stack: dict[str, Any]) -> None:
     kg = wiki_stack["kg"]
     wiki_vault = wiki_stack["wiki_vault"]

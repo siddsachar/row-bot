@@ -70,6 +70,36 @@ function open(empty: boolean | 'missing' = false, vault = false, id = 'one') {
               ]) as DocumentSummaryPage['items'],
         }) as DocumentSummaryPage,
     ),
+    // A document's page (C2): the same document, as removed as the list says.
+    documentDetail: vi.fn(async (id: string) => ({
+      schema_version: 1,
+      availability: 'available',
+      document: {
+        id,
+        name: 'report.pdf',
+        status: 'completed',
+        stage: 'finalize',
+        record_state: removed.has(id) ? 'removed' : 'saved',
+        index_current: null,
+        index_total: null,
+        extraction_current: null,
+        extraction_total: null,
+        updated_at: '',
+        truncated: false,
+        searchability: 'unknown',
+        error_code: null,
+      },
+      extension: '.pdf',
+      size_bytes: 10,
+      created_at: '',
+      completed_at: '',
+      read_with: null,
+      summary_id: '',
+      summary: '',
+      summary_truncated: false,
+      sections: { items: [], total: 0, next_cursor: null },
+      facts: { items: [], total: 0, next_cursor: null },
+    })),
     documentQueue: vi.fn(
       async () =>
         ({
@@ -464,6 +494,28 @@ it('shows only the documents in the chosen scope', async () => {
   expect(await screen.findByText('plan.pdf')).toBeVisible();
   expect(screen.queryByText('recipes.md')).toBeNull();
   expect(screen.getByText('Documents in Garden')).toBeVisible();
-  expect(screen.getByText('1 match')).toBeVisible();
+  expect(screen.getByText('1 document')).toBeVisible();
   expect(controller.savedDocuments.mock.lastCall?.[4]).toBe('garden');
+});
+
+it("opens a document's page from its row, removes it there, and goes back to the list", async () => {
+  const { controller, transport, row } = open();
+  fireEvent.click((await row()).getByRole('link', { name: 'report.pdf' }));
+  const document = await screen.findByRole('region', { name: 'report.pdf' });
+  expect(controller.documentDetail).toHaveBeenCalledWith(
+    'one',
+    undefined,
+    undefined,
+    expect.anything(),
+  );
+  fireEvent.click(within(document).getByRole('button', { name: 'Remove' }));
+  fireEvent.click(
+    within(
+      await screen.findByRole('alertdialog', { name: 'Remove report.pdf?' }),
+    ).getByRole('button', { name: 'Remove' }),
+  );
+  expect(await within(document).findByText('Removed')).toBeVisible();
+  expect(transport.execute).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Documents' }));
+  expect((await row()).getByText('Removed')).toBeVisible();
 });

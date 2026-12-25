@@ -653,6 +653,11 @@ def _commit_knowledge_rows(
         "summary_count": summary_count,
         "actor": "document_extraction",
     }
+    policy = _worker_policy.get()
+    read_with = getattr(policy, "read_with", None) if policy is not None else None
+    if isinstance(read_with, dict):
+        # The document's page says which model read it (C2).
+        context["read_with"] = dict(read_with)
     properties = memory_evolution.merge_properties(
         {},
         {

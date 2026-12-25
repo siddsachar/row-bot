@@ -3327,10 +3327,10 @@ progress {
   padding: 2px 4px;
   border-bottom: 1px solid var(--border-subtle);
 }
-.settings-document-result > details {
+.settings-document-body > details {
   min-width: 0;
 }
-.settings-document-result > details > summary {
+.settings-document-body > details > summary {
   display: grid;
   grid-template-columns: 20px minmax(0, 1fr);
   align-items: center;
@@ -3339,10 +3339,10 @@ progress {
   list-style: none;
   overflow-wrap: anywhere;
 }
-.settings-document-result > details > summary::-webkit-details-marker {
+.settings-document-body > details > summary::-webkit-details-marker {
   display: none;
 }
-.settings-document-result > details > summary::marker {
+.settings-document-body > details > summary::marker {
   content: '';
 }
 .settings-document-detail {

@@ -867,6 +867,17 @@ export default function Home({
                   initialProject={memoryProject}
                   initialView={knowledgeView}
                   initialDocument={knowledgeDocument}
+                  onDocument={(id) =>
+                    setSearch(
+                      (current) => {
+                        const next = new URLSearchParams(current);
+                        if (id) next.set('doc', id);
+                        else next.delete('doc');
+                        return next;
+                      },
+                      { replace: !id },
+                    )
+                  }
                   loading={knowledgeLoading}
                   error={knowledgeError}
                   reload={() => setKnowledgeReload((value) => value + 1)}

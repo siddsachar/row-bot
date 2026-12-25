@@ -10,6 +10,7 @@ import {
   Input,
   Skeleton,
 } from '../../ui/primitives';
+import { plural } from '../home/home-format';
 
 type SavedPage = {
   revision: string;
@@ -274,7 +275,10 @@ export function SavedCatalog<P extends SavedPage>({
                 ? 'Matching count unknown'
                 : initialPageSize
                   ? `Showing ${Math.min(page.items.length, visibleLimit).toLocaleString()} of ${page.total.toLocaleString()}`
-                  : `${page.total.toLocaleString()} ${page.total === 1 ? 'match' : 'matches'}`}
+                  : applied.query || applied.selected
+                    ? plural(page.total, 'match', 'matches')
+                    : // Nothing searched for: how many there are.
+                      plural(page.total, noun.replace(/s$/, ''), noun)}
             </p>
           )}
           {earlierCount > 0 && (

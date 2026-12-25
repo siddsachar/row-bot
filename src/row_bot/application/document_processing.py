@@ -44,6 +44,49 @@ class DocumentWorkerPolicy:
     add_source_guard: Callable[[Callable[[], None]], None]
     # How much input the captured model takes: it sizes the map windows (WP C3).
     usable_input_tokens: int | None = None
+    # The model that reads, for the document's page: "Read with <model> on this computer" (C2).
+    read_with: dict | None = None
+
+
+def _where_it_reads(resolved: Any) -> str:
+    """Where the model runs, as far as Row-Bot knows: ``local`` only for this computer, ``cloud`` only for a
+    known cloud provider, and ``remote`` for a server the person connected, wherever that is."""
+    from row_bot.browser.addresses import url_host_kind
+    from row_bot.providers.catalog import get_provider_definition
+
+    location = getattr(resolved, "execution_location", None)
+    location = str(getattr(location, "value", location) or "")
+    provider = str(getattr(resolved, "provider_id", "") or "")
+    if provider.startswith("custom_openai_"):
+        # Marked local means private, which may be another computer on the person's network.
+        return "local" if url_host_kind(getattr(resolved, "base_url", "")) == "this_computer" else "remote"
+    if location == "local" and provider == "ollama":
+        from row_bot.hosting import docker_host
+        from row_bot.models import _ollama_endpoint_parts
+
+        host = _ollama_endpoint_parts()[0]
+        here = url_host_kind(f"http://{f'[{host}]' if ':' in host else host}") == "this_computer"
+        return "local" if here or host == docker_host() else "remote"
+    if location == "local":
+        return "local"
+    known = get_provider_definition(provider) is not None
+    return "cloud" if known and location in {"remote", "cloud"} else "unknown"
+
+
+def _read_with(chat: Any) -> dict | None:
+    """Which model reads, in words the document's page can show: never a key, a URL or a path."""
+    resolved = getattr(chat, "resolved", None)
+    model_ref, provider = getattr(resolved, "selection_ref", None), getattr(resolved, "provider_id", None)
+    if not (isinstance(model_ref, str) and isinstance(provider, str) and model_ref and provider):
+        return None
+    try:
+        location = _where_it_reads(resolved)
+    except Exception:
+        location = "unknown"
+    found = {"model_ref": model_ref[:512], "provider_id": provider[:128], "execution_location": location}
+    if location == "remote":
+        found["connection"] = str(getattr(resolved, "provider_display_name", "") or "")[:128]
+    return found
 
 
 def _usable_input_tokens(chat: Any) -> int | None:
@@ -198,7 +241,7 @@ class DocumentProcessingPolicy:
                 validate()
                 return response.content
             yield DocumentWorkerPolicy(deepcopy(captured.embedding.config), embedding, invoke, validate, source_guards.append,
-                                       _usable_input_tokens(captured.chat))
+                                       _usable_input_tokens(captured.chat), _read_with(captured.chat))
 
 
 def read_document_processing_command(*, command_id: str, policy: DocumentProcessingPolicy) -> dict:
