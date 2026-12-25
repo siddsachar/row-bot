@@ -92,7 +92,8 @@ export default function DocumentPage({
   id: string;
   /** Counts up when the documents changed elsewhere on the page. */
   changes?: number;
-  onBack: () => void;
+  /** Left out where the screen around it has the way back (a phone). */
+  onBack?: () => void;
   onRemove?: (item: Summary) => void;
   onRetry?: (item: Summary) => void;
 }) {
@@ -207,7 +208,7 @@ export default function DocumentPage({
     }
   };
 
-  const back = (
+  const back = onBack && (
     <Button variant="ghost" className="document-page-back" onClick={onBack}>
       <ArrowLeft size={16} aria-hidden />
       Documents

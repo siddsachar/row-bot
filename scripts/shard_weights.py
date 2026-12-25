@@ -2,9 +2,9 @@
 
 CI deals test files to the Python shards by these weights (``tests/conftest.py``,
 ``shard_files``). Refresh them from the JUnit files a CI run keeps (the
-``coverage-python-*`` artifacts' ``python-tests.xml``) when the shards drift apart:
+``python-test-times-*`` artifacts) when the shards drift apart:
 
-    gh run download <run id> -p "coverage-python-*" -D .tmp/ci-times
+    gh run download <run id> -p "python-test-times-*" -D .tmp/ci-times
     uv run python scripts/shard_weights.py .tmp/ci-times/*/python-tests.xml
 """
 

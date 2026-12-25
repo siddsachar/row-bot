@@ -1220,18 +1220,18 @@
       "sketches"
     ],
     "overlaps_native": [],
-    "last_reviewed": "2026-10-04",
+    "last_reviewed": "2026-12-25",
     "notes": [
       "Requests and the data you choose go to Excalidraw under its terms."
     ],
     "install": {
       "transport": "streamable_http",
-      "url": "https://mcp.excalidraw.com"
+      "url": "https://mcp.excalidraw.com/mcp"
     },
     "metadata": {
       "version_policy": "Vendor-managed HTTPS endpoint; re-test and accept tools after changes.",
       "license": "Hosted service terms apply",
-      "evidence": "Vendor documentation reviewed 2026-10-04; live account untested.",
+      "evidence": "Vendor documentation reviewed 2026-12-25; live account untested.",
       "auth_mode": "none"
     }
   },
@@ -1256,9 +1256,9 @@
       "notebooks"
     ],
     "overlaps_native": [],
-    "last_reviewed": "2026-10-04",
+    "last_reviewed": "2026-12-25",
     "notes": [
-      "Uses a Kaggle API key, kept in your system keychain.",
+      "Uses a Kaggle API token, kept in your system keychain. In Kaggle, open Settings and Generate New Token: it starts with KGAT.",
       "Requests and the data you choose go to Kaggle under its terms."
     ],
     "install": {
@@ -1268,7 +1268,7 @@
     "metadata": {
       "version_policy": "Vendor-managed HTTPS endpoint; re-test and accept tools after changes.",
       "license": "Hosted service terms apply",
-      "evidence": "Vendor documentation reviewed 2026-10-04; live account untested.",
+      "evidence": "Vendor documentation reviewed 2026-12-25; live account untested.",
       "auth_mode": "api_key",
       "auth_bindings": [
         {

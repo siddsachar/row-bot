@@ -4746,7 +4746,7 @@ class GoalCommandPayload(WireModel):
     operation: GoalOperation
     objective: str | None = Field(max_length=4096)
     reason: str | None = Field(max_length=1024)
-    # A start (B3): what done means, and the command that must exit 0 first. An edit changes what done means.
+    # A start (B3): what done means, and the command that must exit 0 first. An edit changes one of them.
     done_means: str | None = Field(default=None, max_length=1000)
     check_command: str | None = Field(default=None, max_length=500)
 
@@ -13601,7 +13601,8 @@ class PlanPermission(WireModel):
 
     name: str = Field(max_length=256)
     label: str = Field(max_length=128)
-    kind: Literal["reads", "changes", "spends"]
+    # ``account``: only about signing in (who you are, staying signed in), so it lets the app read nothing.
+    kind: Literal["reads", "changes", "spends", "account"]
 
 
 class AppPermission(WireModel):
@@ -13614,6 +13615,13 @@ class PlanSignedIn(WireModel):
 
     allowed: list[AppPermission] = Field(max_length=200)
     limited: bool
+
+
+class PlanSignedBefore(WireModel):
+    """What the person chose for the sign-in that ended: signing in again starts from it, never from less."""
+
+    reads_only: bool
+    spends: list[str] = Field(max_length=64)
 
 
 class PlanConsent(WireModel):
@@ -13630,6 +13638,7 @@ class PlanConsent(WireModel):
     makes: bool = False
     # Signed in already: what to allow was chosen then, so the sheet shows it instead of asking.
     signed_in: PlanSignedIn | None = None
+    signed_before: PlanSignedBefore | None = None
 
 
 class InstallPlan(WireModel):

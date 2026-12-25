@@ -2412,9 +2412,8 @@ test('A document is removed from its row, and one that stopped part way is finis
     await screenshot(page, info, `document-page-${appearance}`);
     await accessibility(page, info, `document-page-${appearance}`);
   }
-  await documentPage
-    .getByRole('button', { name: 'Documents', exact: true })
-    .click();
+  // One way back: the page's own on a computer, Home's bar on a phone.
+  await page.getByRole('button', { name: 'Documents', exact: true }).click();
   await expect(page).not.toHaveURL(/[?&]doc=/);
   row = await findDocumentRow(page, target);
   // Removing every document says how many, and can still be called off.

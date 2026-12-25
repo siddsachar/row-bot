@@ -240,6 +240,29 @@ def test_a_way_that_does_not_hold_together_is_refused(tmp_path, monkeypatch, way
         load(ways)
 
 
+def test_looking_things_up_asks_every_app_for_enough_to_read_and_the_sheet_says_the_same(monkeypatch):
+    """Salesforce's only permission marked as reading was staying signed in: looking things up asked for that alone.
+    For every app in the directory, what the sheet calls reading and what the sign-in asks for agree."""
+    from row_bot.integrations import permissions
+    from row_bot.mcp_client.auth import read_scope
+    signing_in, unsplit = {"openid", "profile", "email", "offline_access", "refresh_token"}, set()
+    for app in apps.catalog()[0].values():
+        for way in app.ways:
+            if not way.scopes:
+                continue
+            monkeypatch.setattr(apps, "way_of", lambda cfg, found=(app, way): found)
+            kinds = {item["name"]: item["kind"] for item in permissions.offered({})}
+            assert not [name for name, kind in kinds.items() if kind == "reads" and name.lower() in signing_in], app.id
+            asked = set(read_scope(" ".join(kinds), permissions.reads({})).split()) or set(kinds)  # "" asks for all.
+            if "reads" in kinds.values():
+                assert {name for name in asked if kinds[name] == "reads"}, app.id
+                assert not {name for name in asked if kinds[name] in {"changes", "spends"}}, app.id
+            else:
+                assert asked == set(kinds), app.id  # Nothing that only reads: asked for whole, never for signing in alone.
+                unsplit.add(app.id)
+    assert {"salesforce", "gitlab"} <= unsplit and "paypal" not in unsplit
+
+
 def test_a_thousand_tools_never_search_the_whole_directory_a_thousand_times(monkeypatch):
     """An app's reviewed way is asked about for each of its tools, on the thread every connected app shares."""
     from row_bot.mcp_client import runtime

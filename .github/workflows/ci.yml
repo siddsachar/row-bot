@@ -114,6 +114,8 @@ jobs:
 
       - name: Deterministic tests (one shard)
         env:
+          # The runner has 4 CPUs on 2 cores, and `-n auto` counts the cores.
+          PYTEST_XDIST_AUTO_NUM_WORKERS: "4"
           ROW_BOT_TEST_SHARD: ${{ matrix.shard }}
         run: uv run python scripts/run_test_matrix.py python
 
@@ -121,14 +123,12 @@ jobs:
         if: matrix.shard == '1/4'
         run: uv run python scripts/run_test_matrix.py app-smoke
 
-      - name: Upload coverage report
+      - name: Upload each test's time
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: coverage-python-${{ strategy.job-index }}
-          path: |
-            .tmp/coverage/python.xml
-            .tmp/coverage/python-tests.xml
+          name: python-test-times-${{ strategy.job-index }}
+          path: .tmp/test-times/python-tests.xml
           if-no-files-found: ignore
           retention-days: 14
 

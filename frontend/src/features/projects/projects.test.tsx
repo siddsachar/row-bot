@@ -1175,7 +1175,10 @@ it('deletes a project keeping its chats unless asked, and Undo brings it back', 
   const user = userEvent.setup();
   const { transport, nav } = await setup(
     (fixture) => {
-      fixture.projectsData.push(project('p-writing', 'Writing', 1));
+      fixture.projectsData.push({
+        ...project('p-writing', 'Writing', 1),
+        instructions: 'British English.',
+      });
       fixture.conversations[2].project_id = 'p-writing';
     },
     { path: '/projects/p-writing' },
@@ -1189,6 +1192,10 @@ it('deletes a project keeping its chats unless asked, and Undo brings it back', 
   const dialog = await screen.findByRole('dialog', {
     name: "Delete 'Writing'?",
   });
+  // What happens to the rest of it, before it is deleted.
+  expect(dialog).toHaveAccessibleDescription(
+    'Its instructions go with it. Its documents stay in Knowledge, and what Row-Bot learned here becomes general memory.',
+  );
   expect(
     within(dialog).getByRole('radio', {
       name: /^Move the chats out and keep them/,

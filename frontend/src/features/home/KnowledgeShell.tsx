@@ -438,7 +438,8 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
 
   const addDocuments = knowledgeDocumentsReady
     ? () => {
-        setView('documents');
+        // The desktop alone remembers the view it opens on.
+        (phone ? setViewState : setView)('documents');
         setDocumentAdds((value) => value + 1);
       }
     : onDocuments;
@@ -516,6 +517,9 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
         <PhoneKnowledge
           {...props}
           cleanUp={cleanUpSlot}
+          onDocuments={addDocuments}
+          documentAdds={documentAdds}
+          documentFocus={documentFocus}
           projectNames={projectNames}
           project={project}
           onProjectChange={chooseProject}

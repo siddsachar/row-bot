@@ -35,6 +35,8 @@ _ROUTINE_RE = re.compile(
 # Words that are also nouns are changes only as the name's verb: tag_issue, not get_tag.
 _ROUTINE_FIRST_RE = re.compile(r"^(tag|label|mark|archive|close|star|link|attach|copy)(_|$)", re.IGNORECASE)
 _READ_RE = re.compile(r"^(read|get|list|search|find|inspect|describe|count|query|fetch|status|lookup)(_|$)", re.IGNORECASE)
+# Redis's own names for reading one thing. Whole names only: hset, hdel and json_set are one letter or word away.
+_REDIS_READS = {"hget", "hgetall", "hexists", "json_get"}
 # A read that says it runs a read ("Execute a SELECT query", "Run a search") is still a read (B306).
 _RUNS_A_READ = re.compile(r"(^|_)(run|exec|execute)s?_(an?_|the_)?(select|search|read_only|readonly)(?!_into)(_|$)",
                           re.IGNORECASE)
@@ -231,6 +233,9 @@ def _classify(tool_name: str, description: str, tool: Any) -> str:
         return "high_impact" if said else "mutation"
     read_only = _annotation_value(tool, "readOnlyHint")
     if read_only is True:
+        return "read_only"
+    says_a_change = _SAYS_HIGH_IMPACT.search(words) or _SAYS_A_CHANGE.search(words)
+    if read_only is not False and name in _REDIS_READS and not says_a_change:
         return "read_only"
     if read_only is not False and _READ_RE.match(name):
         # Any other change or high-impact word in its description and it asks first (never runs on its own).

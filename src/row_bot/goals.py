@@ -393,9 +393,7 @@ def start_goal(
     goal_id = uuid.uuid4().hex[:12]
     done_means = str(done_means or "").strip()
     check_command = str((check or {}).get("command") or "").strip()
-    approval = ({"level": str(check.get("level") or ""), "classification": dict(check.get("classification") or {}),
-                 "runs_in": str(check.get("runs_in") or ""), "approved_by": "person", "at": now}
-                if check and check_command else {})
+    approval = _approved_check(check, now) if check and check_command else {}
     if replace:
         conn = _get_conn()
         try:
@@ -1160,6 +1158,35 @@ def set_done_means(goal_id: str, done_means: str, *, expected_revision: int | No
             "UPDATE thread_goals SET done_means = ?, updated_at = ?, revision = revision + 1 "
             "WHERE id = ? AND (? IS NULL OR revision = ?)",
             (str(done_means or "").strip(), _now(), str(goal_id), expected_revision, expected_revision),
+        ).rowcount
+        conn.commit()
+    finally:
+        conn.close()
+    return get_goal(goal_id) if changed else None
+
+
+def _approved_check(check: Mapping[str, Any], at: str) -> dict[str, Any]:
+    """What the person approved when they confirmed a reviewed check (``goal_checks.review_check``)."""
+    return {"level": str(check.get("level") or ""), "classification": dict(check.get("classification") or {}),
+            "runs_in": str(check.get("runs_in") or ""), "approved_by": "person", "at": at}
+
+
+def set_check(goal_id: str, check: Mapping[str, Any], *, expected_revision: int | None = None) -> dict[str, Any] | None:
+    """The check the person confirmed for a run that is going on (B3); ``None`` when the goal changed meanwhile.
+
+    It decides when the goal is done from now on. A check that runs now finishes first: it is never swapped."""
+    _ensure_goal_schema()
+    now = _now()
+    conn = _get_conn()
+    try:
+        changed = conn.execute(
+            "UPDATE thread_goals SET check_command = ?, check_workspace_id = ?, check_approval = ?, check_state = '', "
+            "check_result_json = '', updated_at = ?, revision = revision + 1 "
+            "WHERE id = ? AND (? IS NULL OR revision = ?) "
+            "AND COALESCE(check_state, '') NOT IN ('pending', 'running')",
+            (str(check["command"]), str(check.get("workspace_id") or ""),
+             json.dumps(_approved_check(check, now), sort_keys=True), now, str(goal_id), expected_revision,
+             expected_revision),
         ).rowcount
         conn.commit()
     finally:

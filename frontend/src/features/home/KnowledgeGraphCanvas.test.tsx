@@ -1091,6 +1091,40 @@ describe('KnowledgeGraphCanvas with a renderer', () => {
     }
   });
 
+  it('starts a memory that joins a settled graph beside the one it links to', async () => {
+    const settled = crowd('joins', 40);
+    const { container, rerender, props } = await renderCanvas(settled);
+    settleAll(container);
+    const peer = settled.nodes[5].id;
+    const joining = [...settled.nodes, node('joined')];
+    rerender(
+      <KnowledgeGraphCanvas
+        {...props}
+        nodes={joining}
+        edges={[
+          ...settled.edges,
+          {
+            ...settled.edges[0],
+            id: 'joined-edge',
+            source_id: peer,
+            target_id: 'joined',
+          },
+        ]}
+        visible={new Set(joining.map((item) => item.id))}
+      />,
+    );
+    await waitFor(() => expect(renderer.instances).toHaveLength(2), {
+      timeout: 5000,
+    });
+    const { graph } = renderer.instances[1];
+    const at = (key: string) => graph.getNodeAttributes(key);
+    const far = Math.hypot(
+      at('joined').x - at(peer).x,
+      at('joined').y - at(peer).y,
+    );
+    expect(far).toBeLessThan(width(extentOf(graph)) / 20);
+  });
+
   it('rebuilds only when the memories themselves change', async () => {
     const { sigma, rerender, props } = await renderCanvas();
     rerender(<KnowledgeGraphCanvas {...props} selectedId="quiet" />);
