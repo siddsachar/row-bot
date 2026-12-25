@@ -5633,6 +5633,10 @@ _current_selected_runtime_mode_var: _contextvars.ContextVar[str] = _contextvars.
 _approval_mode_var: _contextvars.ContextVar[str] = _contextvars.ContextVar(
     "approval_mode", default=DEFAULT_APPROVAL_MODE
 )
+# When the choices the person makes began to count for this turn, and whether it follows them both ways; and the
+# level the action running now was started under (one reading for each action).
+_approval_turn_var: _contextvars.ContextVar[dict | None] = _contextvars.ContextVar("approval_turn", default=None)
+_approval_action_var: _contextvars.ContextVar[str] = _contextvars.ContextVar("approval_action", default="")
 _current_runtime_reason_var: _contextvars.ContextVar[str] = _contextvars.ContextVar(
     "current_runtime_reason", default=""
 )
@@ -5952,6 +5956,7 @@ def get_active_runtime_context() -> dict:
         "requested_runtime_mode": _current_requested_runtime_mode_var.get(""),
         "selected_runtime_mode": _current_selected_runtime_mode_var.get(""),
         "approval_mode": get_approval_mode(),
+        "approval_turn": _approval_turn_var.get(),
         "runtime_reason": _current_runtime_reason_var.get(""),
         "generation_id": _current_generation_id_var.get(""),
         "root_objective": _current_root_objective_var.get(""),
@@ -5990,13 +5995,19 @@ def _set_active_runtime_context(
     person_rules: dict | None = None,
     device_zone: str = "",
     turn_kind: str = "",
+    level_from: dict | None = None,
 ) -> None:
     _current_thread_id_var.set(thread_id or "")
     _current_runtime_surface_var.set(runtime_surface or "")
     _current_prompt_cache_ttl_var.set("")
     _current_requested_runtime_mode_var.set(requested_runtime_mode or "")
     _current_selected_runtime_mode_var.set(selected_runtime_mode or "")
-    _approval_mode_var.set(normalize_approval_mode(approval_mode, DEFAULT_APPROVAL_MODE))
+    from row_bot import turn_approval
+
+    turn = turn_approval.starting(approval_mode, level_from)
+    _approval_mode_var.set(turn.level)
+    _approval_turn_var.set({"since": turn.since, "follows": turn.follows})
+    _approval_action_var.set("")
     _current_runtime_reason_var.set(runtime_reason or "")
     _current_generation_id_var.set(generation_id or "")
     _current_root_objective_var.set(root_objective or "")
@@ -6150,9 +6161,21 @@ _safety_mode_var = _approval_mode_var
 
 
 def get_approval_mode() -> str:
-    """Return the active shared approval mode for the current execution context."""
+    """Return the active shared approval mode for the current execution context.
 
-    return normalize_approval_mode(_approval_mode_var.get(DEFAULT_APPROVAL_MODE), DEFAULT_APPROVAL_MODE)
+    The level the turn started on, moved by what the person has picked in the chat's own control since
+    (``turn_approval``). It is read once for each action: a change counts from the next one."""
+
+    if action := _approval_action_var.get():
+        return action
+    level = normalize_approval_mode(_approval_mode_var.get(DEFAULT_APPROVAL_MODE), DEFAULT_APPROVAL_MODE)
+    turn = _approval_turn_var.get()
+    if turn is None:
+        return level
+    from row_bot import turn_approval
+
+    return turn_approval.level_now(turn_approval.TurnLevel(level, turn["since"], turn["follows"]),
+                                   _current_thread_id_var.get(""), _current_agent_profile_snapshot_var.get())
 
 
 def get_safety_mode() -> str:
@@ -8024,6 +8047,7 @@ def _invoke_agent_graph(user_input: str, enabled_tool_names: list[str], config: 
         person_rules=configurable.get("person_rules"),
         device_zone=str(configurable.get("device_time_zone") or ""),
         turn_kind=str(configurable.get("turn_kind") or ""),
+        level_from=configurable,
     )
     set_active_model_override(_model_ov or "")
     _log_runtime_decision(
@@ -8569,6 +8593,7 @@ def _wrap_platform_tool_call(request: Any, execute: Any) -> Any:
     messages = state if isinstance(state, list) else (
         state.get("messages") if isinstance(state, dict) else getattr(state, "messages", None))
     messages_token = _current_turn_messages_var.set(tuple(messages or ()))
+    level_token = _approval_action_var.set(get_approval_mode())
     # The repeat stop knows which call this is: an approved call's replay, and a poll's result (5.6).
     execute = counted_tool_call(str((request.tool_call or {}).get("id") or ""), execute)
     try:
@@ -8582,6 +8607,7 @@ def _wrap_platform_tool_call(request: Any, execute: Any) -> Any:
             finally:
                 _current_learning_tool_call_var.reset(token)
     finally:
+        _approval_action_var.reset(level_token)
         _current_turn_messages_var.reset(messages_token)
 
 
@@ -9147,6 +9173,7 @@ def _stream_chat_only_events(
         person_rules=configurable.get("person_rules"),
         device_zone=str(configurable.get("device_time_zone") or ""),
         turn_kind=str(configurable.get("turn_kind") or ""),
+        level_from=configurable,
     )
     set_active_model_override(model_label)
     _current_prompt_cache_ttl_var.set(_prompt_cache_ttl_for(configurable))
@@ -9604,6 +9631,7 @@ def stream_agent_without_backup(user_input: str, enabled_tool_names: list[str], 
         person_rules=configurable.get("person_rules"),
         device_zone=str(configurable.get("device_time_zone") or ""),
         turn_kind=str(configurable.get("turn_kind") or ""),
+        level_from=configurable,
     )
     # A chat on another of the owner's devices runs like one on this computer.
     auto_allowed = runtime_mode == "auto" and runtime_surface in {"normal_chat", "remote_client", "channel"}
@@ -9711,6 +9739,7 @@ def stream_agent_without_backup(user_input: str, enabled_tool_names: list[str], 
         person_rules=configurable.get("person_rules"),
         device_zone=str(configurable.get("device_time_zone") or ""),
         turn_kind=str(configurable.get("turn_kind") or ""),
+        level_from=configurable,
     )
     set_active_model_override(_model_ov or "")
     _graph_build_started = time.perf_counter()
@@ -9944,6 +9973,7 @@ def _resume_stream_agent_turn(enabled_tool_names: list[str], config: dict, appro
         person_rules=configurable.get("person_rules"),
         device_zone=str(configurable.get("device_time_zone") or ""),
         turn_kind=str(configurable.get("turn_kind") or ""),
+        level_from=configurable,
     )
     set_active_model_override(_model_ov or "")
     try:
@@ -10044,6 +10074,7 @@ def _resume_invoke_agent_graph(enabled_tool_names: list[str], config: dict, appr
         person_rules=configurable.get("person_rules"),
         device_zone=str(configurable.get("device_time_zone") or ""),
         turn_kind=str(configurable.get("turn_kind") or ""),
+        level_from=configurable,
     )
     set_active_model_override(_model_ov or "")
     try:

@@ -26,6 +26,8 @@ const mock = vi.hoisted(() => ({
   controller: {
     intent: vi.fn(),
     getSelectionVersion: vi.fn(),
+    getSnapshot: vi.fn(),
+    refreshWorkspace: vi.fn(),
     skills: vi.fn(),
     getDraft: vi.fn(),
     setDraft: vi.fn(),
@@ -44,6 +46,8 @@ beforeEach(() => {
   mock.version = 1;
   mock.controller.getSelectionVersion.mockImplementation(() => mock.version);
   mock.controller.intent.mockResolvedValue({ status: 'completed' });
+  mock.controller.getSnapshot.mockImplementation(() => mock.state);
+  mock.controller.refreshWorkspace.mockResolvedValue(undefined);
   mock.controller.skills.mockResolvedValue({
     schema_version: 1,
     revision: 'skills-a',
@@ -388,14 +392,11 @@ it('says in one line under each agent what it is for', async () => {
   expect(custom.querySelector('small')).toBeNull();
 });
 
-it('blocks running and disconnected controls without removing their current values', () => {
-  const view = render(<ComposerControls disabled onError={vi.fn()} />);
-  // Attaching and adding resources stay available while a reply runs.
-  for (const button of screen.getAllByRole('button'))
-    if (button.getAttribute('aria-label') !== 'Add files and more')
-      expect(button).toBeDisabled();
+const WAITS = 'You can change this when Row-Bot is done.';
+
+it('keeps every value on show without a connection, and changes none', () => {
   mock.state.status = 'disconnected';
-  view.rerender(<ComposerControls onError={vi.fn()} />);
+  render(<ComposerControls onError={vi.fn()} />);
   for (const button of screen.getAllByRole('button'))
     expect(button).toBeDisabled();
   expect(screen.getByRole('button', { name: 'Model' })).toHaveTextContent(
@@ -404,9 +405,153 @@ it('blocks running and disconnected controls without removing their current valu
   expect(mock.controller.intent).not.toHaveBeenCalled();
 });
 
+it('says why the model has to wait when it is pressed while Row-Bot works', async () => {
+  const onError = vi.fn();
+  render(<ComposerControls waits={WAITS} working onError={onError} />);
+  const model = screen.getByRole('button', { name: 'Model' });
+  expect(model).toBeEnabled();
+  await act(async () => fireEvent.click(model));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(onError).toHaveBeenLastCalledWith(WAITS);
+  expect(mock.controller.intent).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['a computer', false],
+  ['a phone', true],
+])(
+  'answers each row that has to wait with why, on %s',
+  async (_where, phone) => {
+    render(
+      <ComposerControls
+        waits={WAITS}
+        working
+        onError={vi.fn()}
+        phone={phone}
+        singleLine={phone}
+      />,
+    );
+    let rows = await menu('Add files and more');
+    if (phone) rows = await chatSettings(rows);
+    for (const name of [/^Agent/, /^Mode/]) {
+      const row = rows.getByRole('menuitem', { name });
+      expect(row).toHaveAttribute('aria-disabled', 'true');
+      expect(row).not.toHaveTextContent(WAITS);
+      await act(async () => fireEvent.click(row));
+      expect(row).toHaveTextContent(WAITS);
+    }
+    expect(mock.controller.intent).not.toHaveBeenCalled();
+  },
+);
+
+it("changes the level while Row-Bot works, from the phone's Chat settings, and says what it counts for", async () => {
+  render(
+    <ComposerControls
+      waits={WAITS}
+      working
+      onError={vi.fn()}
+      phone
+      singleLine
+    />,
+  );
+  const settings = await chatSettings(await menu('Add files and more'));
+  const levels = await below(settings, /^Approvals/);
+  expect(
+    levels.getByText(/^Counts from Row-Bot's next action\./),
+  ).toBeVisible();
+  let done!: () => void;
+  mock.controller.intent.mockImplementationOnce(
+    () => new Promise<void>((resolve) => (done = resolve)),
+  );
+  await act(async () =>
+    fireEvent.click(levels.getByRole('menuitemradio', { name: /^Block/ })),
+  );
+  // Back in Chat settings, which shows the choice on its way.
+  const back = within(screen.getByRole('menu', { name: 'Chat settings' }));
+  expect(back.getByRole('menuitem', { name: /^Approvals/ })).toHaveTextContent(
+    'Block…',
+  );
+  expect(mock.controller.intent).toHaveBeenCalledWith(
+    'conversation-a',
+    'conversation.controls',
+    expect.objectContaining({ approval_mode: 'block' }),
+    '17',
+  );
+  await act(async () => done());
+});
+
+it("shows a level that couldn't be saved in the phone's sheet too", async () => {
+  mock.controller.intent.mockRejectedValue({ code: 'not_found' });
+  const onError = vi.fn();
+  render(<ComposerControls onError={onError} phone singleLine />);
+  const levels = await below(
+    await chatSettings(await menu('Add files and more')),
+    /^Approvals/,
+  );
+  await act(async () =>
+    fireEvent.click(levels.getByRole('menuitemradio', { name: /^Auto/ })),
+  );
+  const [text] = onError.mock.lastCall!;
+  expect(text).not.toBe('');
+  expect(
+    within(screen.getByRole('menu', { name: 'Chat settings' })).getByRole(
+      'alert',
+    ),
+  ).toHaveTextContent(text);
+});
+
+it('saves a second choice after the first, on what the chat is by then', async () => {
+  let done!: () => void;
+  mock.controller.intent.mockImplementationOnce(
+    () => new Promise<void>((resolve) => (done = resolve)),
+  );
+  render(<ComposerControls onError={vi.fn()} phone singleLine />);
+  let levels = await below(
+    await chatSettings(await menu('Add files and more')),
+    /^Approvals/,
+  );
+  await act(async () =>
+    fireEvent.click(levels.getByRole('menuitemradio', { name: /^Auto/ })),
+  );
+  levels = await below(
+    within(screen.getByRole('menu', { name: 'Chat settings' })),
+    /^Approvals/,
+  );
+  await act(async () =>
+    fireEvent.click(levels.getByRole('menuitemradio', { name: /^Block/ })),
+  );
+  expect(mock.controller.intent).toHaveBeenCalledTimes(1);
+  mock.state.workspace!.revision = '18';
+  await act(async () => done());
+  expect(mock.controller.intent).toHaveBeenLastCalledWith(
+    'conversation-a',
+    'conversation.controls',
+    expect.objectContaining({ approval_mode: 'block' }),
+    '18',
+  );
+});
+
+it('saves a choice made on a chat that changed since it was read', async () => {
+  mock.controller.intent.mockRejectedValueOnce({ code: 'revision_conflict' });
+  mock.controller.refreshWorkspace.mockImplementation(async () => {
+    mock.state.workspace!.revision = '18';
+  });
+  const onError = vi.fn();
+  render(<ComposerControls onError={onError} />);
+  const levels = await menu('Approvals: Ask');
+  await act(async () =>
+    fireEvent.click(levels.getByRole('menuitem', { name: /^Auto/ })),
+  );
+  expect(mock.controller.intent.mock.calls.map((call) => call[3])).toEqual([
+    '17',
+    '18',
+  ]);
+  expect(onError.mock.calls.every(([text]) => text === '')).toBe(true);
+});
+
 it('retains an error on rejected controls and ignores a late failure from another conversation', async () => {
   const onError = vi.fn();
-  mock.controller.intent.mockRejectedValueOnce({ code: 'revision_conflict' });
+  mock.controller.intent.mockRejectedValueOnce({ code: 'not_found' });
   render(<ComposerControls onError={onError} />);
   const models = await picker();
   await act(async () =>
@@ -917,7 +1062,7 @@ it("changes Approvals from the phone's Chat settings, asking once before Hands-o
     '17',
   );
   mock.controller.intent.mockClear();
-  settings = await chatSettings(await menu('Add files and more'));
+  settings = within(screen.getByRole('menu', { name: 'Chat settings' }));
   levels = await below(settings, /^Approvals/);
   await act(async () =>
     fireEvent.click(levels.getByRole('menuitemradio', { name: /^Hands-off/ })),

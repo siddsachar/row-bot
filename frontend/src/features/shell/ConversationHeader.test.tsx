@@ -133,7 +133,7 @@ it('shows the model under a phone title as the button that opens the model sheet
     screen.queryByRole('textbox', { name: 'Conversation title' }),
   ).toBeNull();
 
-  // While a reply runs the model can't change.
+  // While a reply runs the model can't change; the press still gets an answer.
   rerender(
     <ConversationHeader
       title="Trip ideas"
@@ -141,14 +141,14 @@ it('shows the model under a phone title as the button that opens the model sheet
       onRename={onRename}
       model=""
       onModel={onModel}
-      modelDisabled
+      modelWaits
       menuActions={[]}
     />,
   );
   const none = screen.getByRole('button', { name: 'Choose a model' });
-  expect(none).toBeDisabled();
+  expect(none).toHaveAttribute('aria-disabled', 'true');
   fireEvent.click(none);
-  expect(onModel).toHaveBeenCalledOnce();
+  expect(onModel).toHaveBeenCalledTimes(2);
 });
 
 it('puts a phone chat’s Working on in a row under the header', () => {

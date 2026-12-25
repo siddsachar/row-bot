@@ -76,6 +76,9 @@ one chat can run a whole project.
 
 - **Your answer decides the card** - an approval card is decided by what you answer, also when you change the chat's
   approval level while it waits. The new level counts for what comes after, and Block lets nothing through.
+- **Change the approval level while Row-Bot works** - it counts from Row-Bot's next action. Work Row-Bot does by itself,
+  like a workflow or a helper agent, only gets stricter. Activity shows each change. Settings that must wait until
+  Row-Bot is done now say so when you tap them, on the phone and on the computer.
 
 ### Chats, Tools And Answers
 

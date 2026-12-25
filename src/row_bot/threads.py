@@ -45,6 +45,8 @@ _THREAD_META_COLUMNS = {
     "developer_workspace_id": "TEXT DEFAULT ''",
     "project_workspace_id": "TEXT DEFAULT ''",
     "approval_mode": "TEXT DEFAULT ''",
+    # The person's latest pick in the chat's own level control, "<number>:<level>" (turn_approval).
+    "level_choice": "TEXT NOT NULL DEFAULT ''",
     "name_source": "TEXT DEFAULT ''",
     "agent_profile_id": "TEXT DEFAULT ''",
     "agent_profile_slug": "TEXT DEFAULT ''",
@@ -485,6 +487,19 @@ def _get_thread_approval_mode(thread_id: str) -> str:
 
     raw = _get_thread_approval_mode_raw(thread_id)
     return cap_for_conversation(thread_id, normalize_approval_mode(raw, DEFAULT_APPROVAL_MODE))
+
+
+def _load_level_choice(thread_id: str) -> str:
+    _ensure_thread_db()
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        row = conn.execute("SELECT level_choice FROM thread_meta WHERE thread_id = ?", (thread_id,)).fetchone()
+    return str(row[0] or "") if row else ""
+
+
+def _save_level_choice(thread_id: str, choice: str) -> None:
+    _ensure_thread_db()
+    with closing(sqlite3.connect(DB_PATH)) as conn, conn:
+        conn.execute("UPDATE thread_meta SET level_choice = ? WHERE thread_id = ?", (choice, thread_id))
 
 
 def _set_thread_approval_mode(thread_id: str, mode: str) -> None:

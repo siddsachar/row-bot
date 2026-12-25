@@ -458,11 +458,16 @@ def _settled_denial(events: Iterable[tuple], *, conversation_id: str, identity: 
     yield ("done", message)
 
 
-def _accepted_app_scope(conversation_id: str) -> dict | None:
-    """What the turn being continued left out (see integrations.scope); continuing never widens it."""
+def _accepted_config(conversation_id: str) -> dict:
+    """What the turn being continued was started with."""
     from row_bot.application.client_queue import _staged
     _, values = _staged(conversation_id)
-    scope = ((values.get("accepted_context") or {}).get("configurable") or {}).get("app_scope")
+    return (values.get("accepted_context") or {}).get("configurable") or {}
+
+
+def _accepted_app_scope(conversation_id: str) -> dict | None:
+    """What the turn being continued left out (see integrations.scope); continuing never widens it."""
+    scope = _accepted_config(conversation_id).get("app_scope")
     return scope if isinstance(scope, dict) else None
 
 
@@ -1695,7 +1700,7 @@ class ClientPlatformService:
             _publish_live("conversations")
             return {"conversation_id": target, "revision": str(row["client_revision"] + 1), "status": "completed"}
         if kind == "conversation.controls":
-            if self.registry.active(target):
+            if self.registry.active(target) and not self._only_the_level_changes(target, row, payload):
                 raise ClientPlatformError("generation_active")
             from row_bot.providers.selection import parse_model_ref
             selection = payload.get("model_selection")
@@ -1734,7 +1739,11 @@ class ClientPlatformService:
                 if not changed:
                     raise ClientPlatformError("revision_conflict")
             if normalize_approval_mode(payload["approval_mode"]) != normalize_approval_mode(row.get("approval_mode")):
-                # The person's choice: new conversations start there.
+                # The person's choice: what works in this chat now uses it from its next action (turn_approval), the
+                # activity log says when, and new conversations start there.
+                from row_bot import activity_log, turn_approval
+                turn_approval.person_chose(target, payload["approval_mode"])
+                activity_log.level_changed(target, row.get("approval_mode"), payload["approval_mode"])
                 full_autonomy.remember_level(payload["approval_mode"])
             if reasoning_selection is not None:
                 from row_bot.providers.reasoning import clear_reasoning_suppression, remember_reasoning_choice
@@ -1990,13 +1999,27 @@ class ClientPlatformService:
         if parsed and parsed[0] != provider_id:
             raise ClientPlatformError("model_selection_mismatch")
         model_ref = model_choice_value(model_ref, provider_id=provider_id)
-        from row_bot.approval_policy import normalize_approval_mode
+        from row_bot import turn_approval
+        from row_bot.approval_policy import normalize_approval_mode, stricter_approval_mode
         from row_bot.full_autonomy import cap_for_conversation
+        level_since = turn_approval.number()  # Before the chat's level is read: no later choice is missed.
         row = self._metadata(conversation_id)
         if frozen_context is not None:
-            row = {**row, "approval_mode": frozen_config.get("approval_mode"),
+            # A queued message runs at the chat's level as it is when it starts, never past its own agent's.
+            level = (turn_approval.capped_by_agent(row.get("approval_mode"), frozen_config.get("agent_profile_snapshot"))
+                     if queue_record is not None else frozen_config.get("approval_mode"))
+            row = {**row, "approval_mode": level,
                    "agent_profile_id": frozen_config.get("agent_profile_id"),
                    "client_runtime_mode": frozen_config.get("runtime_mode")}
+        from row_bot.workflow_turns import person_rules, turn_kind
+        # What started this turn goes with it to its tools, its cards and its helpers: a run is never taken for
+        # the person, nor the person writing in a workflow's chat for a run. None: its card didn't say.
+        started_by = ((approval_context or {}).get("turn_kind") if resume
+                      else turn_kind(conversation_id, followup.kind if followup is not None else ""))
+        if resume and started_by != "":
+            # What the person didn't start (a workflow, a goal's step) goes on at the level it had, or a stricter one.
+            row = {**row, "approval_mode": stricter_approval_mode(row.get("approval_mode"),
+                                                                  _accepted_config(conversation_id).get("approval_mode"))}
         runtime_mode = row.get("client_runtime_mode") or "agent"
         # Designs and code folders are created by the assistant's own tools
         # when the work needs one (conversation_setup_tool), never from the
@@ -2089,6 +2112,7 @@ class ClientPlatformService:
                   "runtime_mode": runtime_mode, "generation_id": generation_id,
                   # A conversation other people share runs on Auto at most, never Hands-off.
                   "approval_mode": cap_for_conversation(conversation_id, normalize_approval_mode(row.get("approval_mode"))),
+                  "approval_turn": {"since": level_since},
                   "agent_profile_id": row.get("agent_profile_id") or "",
                   "platform_submission_id": submission_id,
                   "platform_command_id": command_id,
@@ -2098,12 +2122,8 @@ class ClientPlatformService:
             # Row-Bot's other follow-ups (Learning scopes those as their conversation).
             config["configurable"]["internal_goal_continuation"] = True
             config["configurable"]["followup_kind"] = followup.kind
-        from row_bot.workflow_turns import person_rules, turn_kind
-        # What started this turn goes with it to its tools, its cards and its helpers: a run is never taken for
-        # the person, nor the person writing in a workflow's chat for a run.
-        started_by = (str((approval_context or {}).get("turn_kind") or "") if resume
-                      else turn_kind(conversation_id, followup.kind if followup is not None else ""))
-        config["configurable"]["turn_kind"] = started_by
+        if started_by is not None:
+            config["configurable"]["turn_kind"] = started_by
         # A workflow's "Always ask me" apps and tools wait for the person in every turn of its
         # conversation, under every approval level (N9).
         if rules := person_rules(conversation_id):
@@ -2755,6 +2775,18 @@ class ClientPlatformService:
                 "policy_revision": "1", "action_digest": admissions.keyed_digest(dict(row)),
                 **public_context}
 
+    @staticmethod
+    def _only_the_level_changes(conversation_id: str, row: dict, payload: dict) -> bool:
+        """Whether a chat's controls are saved with nothing changed but the approval level: a running turn can take
+        that up, never another model, agent, mode or thinking."""
+        from row_bot.application.workspace_setup import conversation_controls
+        controls = conversation_controls(conversation_id, row)
+        selection, current = payload.get("model_selection"), controls.get("model_selection")
+        return (payload.get("reasoning") is None
+                and (not selection or (current or {}).get("model_ref") == selection["model_ref"])
+                and str(payload.get("profile_id") or "") == str(controls.get("profile_id") or "")
+                and payload["runtime_mode"] == controls["runtime_mode"])
+
     def claim_legacy_approval(self, approval_id: str, conversation_id: str, approved: bool) -> dict:
         """Consume the same durable approval before the retained renderer resumes."""
         from row_bot.tasks import _get_conn, claim_conversation_approval
@@ -2886,10 +2918,13 @@ class ClientPlatformService:
         """The turn goes on with the person's answer. When it can't start, the answer wasn't used: the card waits
         again, so they can answer it again."""
         from row_bot.workflow_turns import paused_turn_kind
+        kind: str | None = paused_turn_kind(conversation_id, context)
+        if not kind and not isinstance(context.get("turn_kind"), str):
+            kind = None  # Asked before Row-Bot 5.6: the card doesn't say who started its turn.
         try:
             return self._start(conversation_id, {"model_selection": context["model_selection"]}, resume=True,
                                approval_context={**approval_context,
-                                                 "turn_kind": paused_turn_kind(conversation_id, context)})
+                                                 "turn_kind": kind})
         except ClientPlatformError as exc:
             if exc.code != "generation_failed":  # That one had begun: its turn has ended.
                 from row_bot.tasks import unclaim_conversation_approval
