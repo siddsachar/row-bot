@@ -198,7 +198,8 @@ def test_the_only_index_there_is_stays(kept):
     from row_bot import removed_copies
 
     service, clock, _notes = kept
-    backup = _index(_data(service) / f"document_index.rebuild-backup-{uuid.uuid4().hex}")
+    backup = _data(service) / f"document_index.rebuild-backup-{uuid.uuid4().hex}"
+    backup.mkdir()
     (backup / "manifest.json").write_text('{"version": 1, "documents": []}', encoding="utf-8")
     _sweep()
     assert removed_copies.kept() == []
