@@ -32,6 +32,7 @@ import {
 } from '../../ui/primitives';
 import { ModalTask } from '../../ui/overlays';
 import { SettingsGroup, StatusLine } from '../settings/anatomy';
+import { APP_APPROVALS } from '../shell/approval-levels';
 import { useWorkspaceActions } from '../shell/workspace-actions';
 import AccessSheet, { ToolGroups } from './AccessSheet';
 import { TryInSandbox, useSandboxesOpenHere } from '../settings/TryInSandbox';
@@ -52,6 +53,7 @@ import {
   ItemCard,
   placedName,
   Publisher,
+  starting,
   statusOf,
   useAppCatalog,
   useYourApps,
@@ -332,7 +334,7 @@ function ViewsSwitch({
         label="Show views in chat"
         hint={
           views.everywhere
-            ? 'Its results can open as an interactive view. A view runs apart from Row-Bot and asks before it changes anything.'
+            ? 'Its results can open as an interactive view. A view runs apart from Row-Bot, and what it changes needs approval as in the chat.'
             : 'App views are off for every app in Apps › Advanced.'
         }
         layout="row"
@@ -457,15 +459,16 @@ function Detail({
   const checking = detail?.entry.blockers.find(
     (b) => b.code === 'checking_files',
   )?.message;
+  const waiting = Boolean(detail && starting(detail.entry));
   useEffect(() => {
-    if (!checking) return;
+    if (!waiting) return;
     const abort = new AbortController();
     const timer = setInterval(() => void load(abort.signal), 1000);
     return () => {
       clearInterval(timer);
       abort.abort();
     };
-  }, [Boolean(checking), load]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [waiting, load]);
   const stopChecking = async () => {
     setStopping(true);
     try {
@@ -877,7 +880,16 @@ function Detail({
           )}
         </div>
       </SettingsGroup>
-      {about.access && (
+      {about.access && !about.access.tools.length && (
+        <SettingsGroup title="Access">
+          <div className="app-section">
+            <p className="settings-help">
+              What it can do shows here once Row-Bot has connected to it.
+            </p>
+          </div>
+        </SettingsGroup>
+      )}
+      {about.access && about.access.tools.length > 0 && (
         <SettingsGroup title="Access">
           <div className="app-section">
             <StatusLine
@@ -903,6 +915,9 @@ function Detail({
             </StatusLine>
             {about.access.note && (
               <p className="settings-help">{about.access.note}</p>
+            )}
+            {about.access.preset !== 'read_only' && (
+              <p className="settings-help">{APP_APPROVALS}</p>
             )}
             <ToolGroups tools={about.access.tools} />
             {about.permissions && (

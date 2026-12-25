@@ -7356,6 +7356,25 @@ class VideoBrand(WireModel):
     titles: Literal["studio", "minimal", "bold"] = "studio"
 
 
+class VideoVoiceAsk(WireModel):
+    """What making a video would send to the person's cloud voice (5.6): its panel asks before it does."""
+    company: str = Field(min_length=1, max_length=40)
+    voice: str = Field(min_length=1, max_length=80)
+    characters: int = Field(ge=1)
+    scenes: int = Field(ge=1, le=200)
+    # The chat asks again after about this many characters.
+    covers: int = Field(ge=1)
+    # Its characters' lines keep their own voices, on this computer.
+    others: bool
+
+
+class VideoProjectMake(WireModel):
+    """Make a version: *voice* "cloud" agrees to *characters* going to the person's cloud voice, "own" uses Row-Bot's
+    own voice for the whole film instead; left out, nothing was asked."""
+    voice: Literal["", "cloud", "own"] = ""
+    characters: int = Field(default=0, ge=0, le=10_000_000)
+
+
 class VideoProjectView(WireModel):
     """A video project at one version (5.3.1 B3), shared by the Video panel and Row-Bot."""
     project_id: VideoProjectId
@@ -7401,6 +7420,9 @@ class VideoProjectView(WireModel):
     # Its own voice and speed for its lines ("" and 0: the brand kit's).
     voice: str = Field(default="", max_length=64)
     voice_speed: float = Field(default=0.0, ge=0, le=1.25)
+    voice_ask: VideoVoiceAsk | None = None
+    # It stopped with lines the cloud voice hasn't said: Row-Bot's own voice can say the film instead.
+    own_voice_instead: bool = False
     # Its look as it's made (C5): its kind ("" none), and its grade, grain, letterbox and transitions (its own, else
     # its kind's); its footage's colour is matched to one look first.
     recipe: VideoRecipe = ""
@@ -7450,6 +7472,11 @@ class VideoSceneApproval(WireModel):
 
 class VideoProjectRestore(WireModel):
     """Back to an earlier version, as a new version."""
+    number: int = Field(ge=1)
+
+
+class VideoProjectStop(WireModel):
+    """Stop making a version: its lines still to say, or its edit."""
     number: int = Field(ge=1)
 
 
@@ -13659,6 +13686,13 @@ class PlanConsent(WireModel):
     signed_before: PlanSignedBefore | None = None
 
 
+class PlanBlockedBy(WireModel):
+    """The app whose unfinished setup or sign-in this one has to wait for."""
+
+    item_id: str = Field(max_length=512)
+    name: str = Field(max_length=128)
+
+
 class InstallPlan(WireModel):
     schema_version: Literal[1]
     plan_id: UUID | None
@@ -13677,6 +13711,7 @@ class InstallPlan(WireModel):
     supported: bool
     unsupported_reason: str = Field(max_length=512)
     message: str = Field(max_length=512)
+    blocked_by: PlanBlockedBy | None = None
     next_action: IntegrationNextAction
     consent_token: str = Field(default="", max_length=256)
 

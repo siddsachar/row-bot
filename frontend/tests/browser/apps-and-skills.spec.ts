@@ -10,6 +10,7 @@ import {
   composer,
   fixtureState,
 } from './unified-helpers';
+import { onPhone, PHONES } from './phone-helpers';
 import { signInPage } from './sign-in-helpers';
 import type { BrowserContext, Page, TestInfo } from '@playwright/test';
 
@@ -150,7 +151,7 @@ test('connect a hosted app with sign-in, then turn it off and remove it', async 
     access.locator('summary', { hasText: 'Looks things up' }),
   ).toBeVisible();
   await expect(
-    access.locator('summary', { hasText: 'Always asks first' }),
+    access.locator('summary', { hasText: 'Always needs approval' }),
   ).toBeVisible();
   // Asked once, in the consent: the sheet shows that choice rather than asking again.
   await expect(access.getByRole('radio')).toHaveCount(0);
@@ -840,4 +841,74 @@ test('a picked bundle is checked, reviewed and asks for its own settings', async
     'password',
   );
   await expect(page.getByLabel('Notes folder (optional)')).toHaveValue('notes');
+});
+
+/** The ⋯ menu is beside the app's name, which wraps, and a main button has the row below to itself. */
+async function phoneHeader(page: Page, name: string, main?: string) {
+  const heading = page.getByRole('heading', { name, exact: true });
+  const menu = page.getByRole('button', { name: `More for ${name}` });
+  await expect(heading).toBeVisible();
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    await assertNoOverflow(page);
+    const title = (await heading.boundingBox())!;
+    const about = (await heading.locator('..').boundingBox())!;
+    const more = (await menu.boundingBox())!;
+    expect(Math.min(more.width, more.height)).toBeGreaterThanOrEqual(44);
+    expect(more.x).toBeGreaterThanOrEqual(title.x + title.width);
+    expect(more.x + more.width).toBeLessThanOrEqual(width);
+    const middle = more.y + more.height / 2;
+    expect(middle).toBeGreaterThan(about.y);
+    expect(middle).toBeLessThan(about.y + about.height);
+    if (!main) continue;
+    const button = (await page
+      .getByRole('article')
+      .getByRole('button', { name: main, exact: true })
+      .boundingBox())!;
+    expect(button.y).toBeGreaterThanOrEqual(more.y + more.height);
+    expect(button.y).toBeGreaterThanOrEqual(about.y + about.height);
+    expect(button.width).toBeGreaterThan(width * 0.8);
+  }
+}
+
+test.describe('on a phone', () => {
+  onPhone(PHONES[1]!);
+
+  test("an app's menu stays beside its name, however long", async ({
+    page,
+    context,
+  }) => {
+    await seed(page, '/__p5_fixture/connect-anything');
+    await openApps(page, context);
+    await page
+      .getByRole('link', { name: /^Blender Build/ })
+      .first()
+      .click();
+    const long = 'Blender for Architecture, Engineering and Construction Teams';
+    // Earlier journeys leave this app in a state of their own: the page shows the one it's given here.
+    for (const [name, label] of [
+      ['Blender', 'Continue setup'],
+      [long, 'Continue setup'],
+      [long, ''],
+    ] as const) {
+      const item = (url: URL) => url.pathname.endsWith('/integrations/detail');
+      await page.route(item, async (route) => {
+        const response = await route.fetch();
+        const text = await response.text();
+        const view = JSON.parse(
+          text.replaceAll(/"name": ?"Blender"/g, `"name":"${name}"`),
+        );
+        view.plan = null;
+        view.entry.blockers = [];
+        view.entry.next_action = {
+          kind: label ? 'continue_setup' : 'none',
+          label,
+        };
+        await route.fulfill({ response, json: view });
+      });
+      await page.reload();
+      await phoneHeader(page, name, label);
+      await page.unroute(item);
+    }
+  });
 });

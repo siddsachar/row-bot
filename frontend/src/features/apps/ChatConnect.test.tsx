@@ -463,6 +463,127 @@ it('names the publisher even while, or when, the app’s details can’t be read
   expect(await screen.findByText('by elevenlabs.io')).toBeVisible();
 });
 
+it('reads the app again when its details didn’t load, and meanwhile offers a way on', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const integrationDetail = vi
+    .fn(async () => detail(entry()))
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockRejectedValueOnce(new Error('offline'));
+  show({ integrationDetail });
+  expect(
+    await screen.findByRole('button', { name: 'Try again' }),
+  ).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Open in Apps' })).toHaveAttribute(
+    'href',
+    expect.stringContaining('/settings/apps/item?id='),
+  );
+  expect(
+    screen.getByText('Row-Bot couldn’t read this app just now.'),
+  ).toBeVisible();
+  // Nobody presses anything: it is read again by itself.
+  await act(() => vi.advanceTimersByTimeAsync(4_000));
+  expect(await screen.findByRole('button', { name: 'Connect' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  expect(screen.getByRole('link', { name: 'Details' })).toBeVisible();
+  vi.useRealTimers();
+});
+
+it('stops reading by itself after a few tries, and Try again reads it once more', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const integrationDetail = vi.fn((): Promise<IntegrationDetail> =>
+    Promise.reject(new Error('offline')),
+  );
+  show({ integrationDetail });
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(integrationDetail).toHaveBeenCalledTimes(4);
+  integrationDetail.mockResolvedValue(detail(entry()));
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(await screen.findByRole('button', { name: 'Connect' })).toBeVisible();
+  vi.useRealTimers();
+});
+
+it('offers a way on while its details are slow to come', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  show({ integrationDetail: vi.fn(() => new Promise(() => {})) });
+  expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(5_000));
+  expect(screen.getByRole('button', { name: 'Try again' })).toBeVisible();
+  vi.useRealTimers();
+});
+
+it('follows an app Row-Bot is still connecting to, with nothing to press until it is ready', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const added = { installed: true, lifecycle: 'installed' as const };
+  show({
+    integrationDetail: vi
+      .fn(async () =>
+        detail(
+          entry({
+            ...added,
+            readiness: 'ready',
+            next_action: { kind: 'try', label: 'Try it' },
+          }),
+        ),
+      )
+      .mockResolvedValueOnce(
+        detail(
+          entry({
+            ...added,
+            readiness: 'working',
+            blockers: [
+              {
+                code: 'connecting',
+                severity: 'blocking',
+                message: 'Row-Bot is connecting to it.',
+                subject: '',
+              },
+            ],
+            next_action: { kind: 'none', label: '' },
+          }),
+        ),
+      ),
+  });
+  expect(await screen.findByText('Connecting…')).toBeVisible();
+  expect(screen.queryByRole('button')).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
+  expect(await screen.findByRole('button', { name: 'Continue' })).toBeVisible();
+  vi.useRealTimers();
+});
+
+it('offers a way on when an app that was connecting can’t be read any more', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  show({
+    integrationDetail: vi
+      .fn((): Promise<IntegrationDetail> =>
+        Promise.reject(new Error('offline')),
+      )
+      .mockResolvedValueOnce(
+        detail(
+          entry({
+            installed: true,
+            lifecycle: 'installed',
+            readiness: 'working',
+            blockers: [
+              {
+                code: 'connecting',
+                severity: 'blocking',
+                message: 'Row-Bot is connecting to it.',
+                subject: '',
+              },
+            ],
+            next_action: { kind: 'none', label: '' },
+          }),
+        ),
+      ),
+  });
+  expect(await screen.findByText('Connecting…')).toBeVisible();
+  await act(() => vi.advanceTimersByTimeAsync(3_000));
+  expect(
+    await screen.findByRole('button', { name: 'Try again' }),
+  ).toBeVisible();
+  vi.useRealTimers();
+});
+
 it('opens Advanced for a vendor’s app Row-Bot can’t set up by itself', async () => {
   show({
     integrationDetail: vi.fn(async () =>

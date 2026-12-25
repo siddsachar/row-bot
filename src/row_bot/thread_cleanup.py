@@ -252,6 +252,13 @@ def _request_thread_cancellation(thread_id: str, *, deletion_token: str = "",
         logger.debug("Could not stop recordings for %s", thread_id, exc_info=True)
 
     try:
+        from row_bot import video_projects
+
+        video_projects.stop_conversation(thread_id)  # No line of its videos is said after this one (5.6).
+    except Exception:
+        logger.debug("Could not stop voicing videos for %s", thread_id, exc_info=True)
+
+    try:
         from row_bot import video_edits
 
         video_edits.stop_conversation(thread_id)  # Its video edits stop with it (F3).

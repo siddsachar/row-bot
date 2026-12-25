@@ -103,6 +103,15 @@ def _conversation(conversation_id: str) -> None:
         raise AttachmentError("action_denied")
 
 
+def conversation_open(conversation_id: str) -> bool:
+    """Whether the conversation is there and isn't being deleted: only then is anything written for it."""
+    try:
+        _conversation(conversation_id)
+    except AttachmentError:
+        return False
+    return True
+
+
 def _safe_path(root: Path, path: Path) -> Path:
     root = root.absolute()
     if root.is_symlink() or (hasattr(root, "is_junction") and root.is_junction()):
