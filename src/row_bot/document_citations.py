@@ -41,7 +41,7 @@ def cited(metadata: dict[str, Any]) -> tuple[str, str]:
 
 @dataclass(frozen=True)
 class Passage:
-    """The words at an address. ``text`` is empty when the document has no such place, or can't be read."""
+    """The words at an address. ``text`` is empty when the document was read and has no such place."""
 
     schema_version: int
     page: int | None
@@ -50,28 +50,30 @@ class Passage:
 
 
 def read_passage(document_id: str, *, page: int | None = None, part: int | None = None) -> Passage:
-    """A PDF page's text, or a part of another file with the parts beside it. Read only."""
+    """A PDF page's text, or a part of another file with the parts beside it. Read only.
+
+    Raises ``DocumentSearchUnavailable`` when the document's text can't be read: what it holds isn't known then."""
     from row_bot.document_index import DocumentSearchUnavailable, document_passages
 
+    passages = document_passages(document_id)
+    if passages is None:
+        raise DocumentSearchUnavailable("document_index_unreadable", "Row-Bot couldn't read this document's index.")
     found: list[str] = []
     size = 0
-    try:
-        for index, (at, text) in enumerate(document_passages(document_id) or ()):
-            if page is not None:
-                if at != page - 1:
-                    if found:
-                        break
-                    continue
-            elif part is None or index > part + 1:
-                break
-            elif index < part - 1:
+    for index, (at, text) in enumerate(passages):
+        if page is not None:
+            if at != page - 1:
+                if found:
+                    break
                 continue
-            found.append(text)
-            size += len(text)
-            if size > PASSAGE_CHARS:
-                break
-    except DocumentSearchUnavailable:
-        found = []
+        elif part is None or index > part + 1:
+            break
+        elif index < part - 1:
+            continue
+        found.append(text)
+        size += len(text)
+        if size > PASSAGE_CHARS:
+            break
     text = "".join(found).strip()
     return Passage(1, page, text[:PASSAGE_CHARS], len(text) > PASSAGE_CHARS)
 

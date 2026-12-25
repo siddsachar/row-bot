@@ -885,7 +885,7 @@ class DocumentPassage(WireModel):
 
     schema_version: Literal[1]
     page: int | None = Field(ge=1)
-    # Empty when the document has no such place, or its text can't be read.
+    # Empty when the document was read and has no such place; one that can't be read is a 503.
     text: str = Field(max_length=12_000)
     truncated: bool
 

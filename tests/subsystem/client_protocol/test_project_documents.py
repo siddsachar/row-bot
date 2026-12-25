@@ -526,6 +526,8 @@ def test_a_documents_page_reads_over_the_api_with_its_projects_and_a_missing_one
     assert words.status_code == 200 and words.json()["text"] and words.json()["page"] is None
     nowhere = client.get("/api/v1/knowledge/documents/doc-garden/passage?page=40", headers=headers)
     assert nowhere.status_code == 200 and nowhere.json()["text"] == ""
+    unread = client.get("/api/v1/knowledge/documents/not-indexed/passage?page=1", headers=headers)
+    assert unread.status_code == 503 and "text" not in unread.json()
     assert client.get("/api/v1/knowledge/documents/doc-garden/passage?part=0").status_code in {401, 403}
     missing = client.get("/api/v1/knowledge/documents/not-here", headers=headers)
     assert missing.status_code == 200 and missing.json()["document"] is None

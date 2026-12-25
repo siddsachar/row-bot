@@ -127,6 +127,16 @@ button.document-page-fact:hover {
   }
 }
 
+/* A cited place that couldn't be read just now, with Try again. */
+.document-page-unread {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-3, 12px);
+}
+.document-page-unread > p {
+  margin: 0;
+}
+
 /* The words a citation points at (H5): as the file has them, a page at most. */
 .document-page-passage {
   margin: 0;

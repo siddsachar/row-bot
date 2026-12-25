@@ -131,7 +131,7 @@ function show(
   const editor = { open: vi.fn() };
   const newChat = vi.fn();
   const onBack = vi.fn();
-  render(
+  const drawn = (now: typeof props) => (
     <RuntimeContext.Provider
       value={
         { controller, platform: {}, knowledgeOwner: owner(editor) } as never
@@ -141,12 +141,14 @@ function show(
         value={{ resetLayout: vi.fn(), newChat }}
       >
         <MemoryRouter>
-          <DocumentPage id="guide" onBack={onBack} {...props} />
+          <DocumentPage id="guide" onBack={onBack} {...now} />
         </MemoryRouter>
       </WorkspaceActionsContext.Provider>
-    </RuntimeContext.Provider>,
+    </RuntimeContext.Provider>
   );
-  return { controller, editor, newChat, onBack };
+  const view = render(drawn(props));
+  const rerender = (next: typeof props) => view.rerender(drawn(next));
+  return { controller, editor, newChat, onBack, rerender };
 }
 
 it('shows what the document is, who read it, its summary, sections and facts', async () => {
@@ -374,6 +376,66 @@ it('says when the cited page has no text, and shows no passage without a citatio
   expect(
     await screen.findByText('Row-Bot has no text for page 99.'),
   ).toBeVisible();
+});
+
+it("never shows one page's words under another page's title", async () => {
+  const { controller, rerender } = show(detail(), { at: { page: 3 } });
+  expect(
+    await screen.findByText('Grey herons nest in the reeds.'),
+  ).toBeVisible();
+  let answer = (_text: string) => {};
+  controller.documentPassage.mockImplementationOnce(
+    (_id, at) =>
+      new Promise((resolve) => {
+        answer = (text) =>
+          resolve({
+            schema_version: 1,
+            page: at.page ?? null,
+            text,
+            truncated: false,
+          });
+      }),
+  );
+
+  rerender({ at: { page: 7 } });
+
+  const cited = screen.getByRole('region', { name: 'Page 7' });
+  expect(within(cited).getByText('Finding it…')).toBeVisible();
+  expect(screen.queryByText('Grey herons nest in the reeds.')).toBeNull();
+  await act(async () => answer('Owls hunt at night.'));
+  expect(within(cited).getByText('Owls hunt at night.')).toBeVisible();
+});
+
+it.each([
+  [
+    { page: 3 },
+    "Row-Bot couldn't read page 3 right now.",
+    'Row-Bot has no text for page 3.',
+  ],
+  [
+    { part: 2 },
+    "Row-Bot couldn't read this passage right now.",
+    "This passage isn't in the document any more.",
+  ],
+])('says %o could not be read, and tries again', async (at, unread, absent) => {
+  const { controller } = show(detail(), { at });
+  controller.documentPassage
+    .mockRejectedValueOnce({ code: 'dependency_unavailable' })
+    .mockRejectedValueOnce({ code: 'dependency_unavailable' });
+
+  expect(await screen.findByText(unread)).toBeVisible();
+  expect(screen.queryByText(absent)).toBeNull();
+  // A second failure says the same, with the button ready again.
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(
+    await screen.findByRole('button', { name: 'Try again' }),
+  ).toBeEnabled();
+  expect(screen.getByText(unread)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(
+    await screen.findByText('Grey herons nest in the reeds.'),
+  ).toBeVisible();
+  expect(screen.queryByText(unread)).toBeNull();
 });
 
 it('reads only a plain page or part from the address', () => {

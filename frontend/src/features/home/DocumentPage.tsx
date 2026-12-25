@@ -87,42 +87,64 @@ export function citedPlace(search: URLSearchParams): CitedPlace {
   return {};
 }
 
-/** The words the citation points at, first on the page. */
+/** The words the citation points at, first on the page. Keyed by its place, so
+ * one place's words never stand under another's title. */
 function CitedPassage({ id, page, part }: { id: string } & CitedPlace) {
   const { controller } = useRuntime();
   const [found, setFound] = useState<{ text: string; truncated: boolean }>();
+  const [failed, setFailed] = useState(false);
+  const [trying, setTrying] = useState(false);
+  const [tries, setTries] = useState(0);
   useEffect(() => {
     const abort = new AbortController();
     controller
       .documentPassage(id, { page, part }, abort.signal)
       .then((read) => {
-        if (!abort.signal.aborted)
-          setFound(read ?? { text: '', truncated: false });
+        if (!abort.signal.aborted) setFound(read);
       })
       .catch(() => {
-        if (!abort.signal.aborted) setFound({ text: '', truncated: false });
+        if (abort.signal.aborted) return;
+        setFailed(true);
+        setTrying(false);
       });
     return () => abort.abort();
-  }, [controller, id, page, part]);
+  }, [controller, id, page, part, tries]);
   return (
-    <>
-      <PagePart title={page ? `Page ${page}` : 'Cited passage'}>
-        {!found ? (
-          <p className="muted">Finding it…</p>
-        ) : found.text ? (
-          <p className="document-page-passage" tabIndex={0}>
-            {found.text}
-            {found.truncated ? '…' : ''}
-          </p>
-        ) : (
-          <p className="muted">
+    <PagePart title={page ? `Page ${page}` : 'Cited passage'}>
+      {found?.text ? (
+        <p className="document-page-passage" tabIndex={0}>
+          {found.text}
+          {found.truncated ? '…' : ''}
+        </p>
+      ) : found ? (
+        <p className="muted">
+          {page
+            ? `Row-Bot has no text for page ${page}.`
+            : "This passage isn't in the document any more."}
+        </p>
+      ) : failed ? (
+        <div className="document-page-unread">
+          <p role="alert">
             {page
-              ? `Row-Bot has no text for page ${page}.`
-              : "This passage isn't in the document any more."}
+              ? `Row-Bot couldn't read page ${page} right now.`
+              : "Row-Bot couldn't read this passage right now."}
           </p>
-        )}
-      </PagePart>
-    </>
+          <Button
+            variant="secondary"
+            className="small"
+            disabled={trying}
+            onClick={() => {
+              setTrying(true);
+              setTries((value) => value + 1);
+            }}
+          >
+            {trying ? 'Trying…' : 'Try again'}
+          </Button>
+        </div>
+      ) : (
+        <p className="muted">Finding it…</p>
+      )}
+    </PagePart>
   );
 }
 
@@ -370,7 +392,11 @@ export default function DocumentPage({
       </header>
 
       {!removed && (at.page != null || at.part != null) && (
-        <CitedPassage id={item.id} {...at} />
+        <CitedPassage
+          key={at.page != null ? `page-${at.page}` : `part-${at.part}`}
+          id={item.id}
+          {...at}
+        />
       )}
 
       <PagePart

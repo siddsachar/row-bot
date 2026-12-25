@@ -86,9 +86,22 @@ def test_the_words_at_an_address(service, knowledge) -> None:
 
     assert read_passage("doc-guide", page=2).text == "Page two."
     assert read_passage("doc-notes", part=1).text == "One.\n\nTwo.\n\nThree."
-    assert read_passage("doc-guide", page=9).text == "" and read_passage("gone", page=1).text == ""
+    assert read_passage("doc-guide", page=9).text == "" and read_passage("doc-notes", part=9).text == ""
     # An id that can't be in an address has none: the document's name is cited instead.
     assert address("legacy:notes.txt") == ""
+
+
+def test_a_document_that_cant_be_read_is_never_said_to_lack_the_place(service, knowledge) -> None:
+    from row_bot.document_citations import read_passage
+    from row_bot.document_index import DocumentSearchUnavailable
+
+    knowledge.read("doc-guide", "Guide.pdf", ["Page one.", "Page two."], pages=True)
+    for file in (knowledge.index_root / "documents" / "doc-guide").rglob("segment-0000/*"):
+        file.write_bytes(b"damaged")
+
+    for unread in ("doc-guide", "not-indexed"):
+        with pytest.raises(DocumentSearchUnavailable):
+            read_passage(unread, page=9)
 
 
 def test_a_chat_app_gets_a_citations_words_and_no_address() -> None:

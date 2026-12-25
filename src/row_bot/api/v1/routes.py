@@ -8685,10 +8685,14 @@ def create_router(
         """The words an answer's citation points at (H5)."""
         await session(request, lane="view")
         from row_bot.document_citations import read_passage
+        from row_bot.document_index import DocumentSearchUnavailable
 
-        return await respond(request, dto.DocumentPassage, asdict(
-            await call(read_passage, document_id[:128], page=page if page and page > 0 else None,
-                       part=part if part is not None and part >= 0 else None)))
+        try:
+            passage = await call(read_passage, document_id[:128], page=page if page and page > 0 else None,
+                                 part=part if part is not None and part >= 0 else None)
+        except DocumentSearchUnavailable:
+            raise ProtocolError("dependency_unavailable", 503) from None
+        return await respond(request, dto.DocumentPassage, asdict(passage))
 
     @router.get("/knowledge/documents/{document_id}")
     async def saved_document_detail(
