@@ -173,11 +173,23 @@ def take_back(conversation_id: str, voice: sound.CloudVoice) -> None:
     _change(_chat(conversation_id), change)
 
 
+def _still_asked(chat: str) -> None:
+    """Refuse a line whose turn was stopped, or whose chat was deleted, before it was sent."""
+    from row_bot.application.attachments import conversation_open
+    from row_bot.cancellation import current_cancellation_scope
+
+    scope = current_cancellation_scope()
+    if (scope is not None and scope.is_cancelled()) or not conversation_open(chat):
+        raise sound.SoundError("It was stopped. Nothing was sent.")
+
+
 def say(conversation_id: str, name: str, text: str, *, voice: sound.CloudVoice, speed: float = 0.0,
-        pronunciations: dict[str, str] | None = None, agreed_to: bool = False) -> tuple[dict[str, Any], sound.Speech]:
+        pronunciations: dict[str, str] | None = None, agreed_to: bool = False,
+        go_on: Callable[[], None] | None = None) -> tuple[dict[str, Any], sound.Speech]:
     """*text* in *voice* as one of the chat's files: (the file, its sound). A line already paid for in this chat is
     that same file; otherwise it is said, saved at once as *name*, and remembered. Nothing is sent unless the person
-    agreed (*agreed_to*)."""
+    agreed (*agreed_to*), nor once it isn't wanted any more: a line may have waited here for another to be said, so
+    that is asked last of all. *go_on* raises when the video it's for was stopped."""
     from row_bot.application.attachments import AttachmentError, read_attachment, register_attachment
 
     words = sound.words_sent(text, pronunciations)
@@ -195,6 +207,9 @@ def say(conversation_id: str, name: str, text: str, *, voice: sound.CloudVoice, 
                 return kept, sound.Speech(wav, sound.wav_seconds(wav), voice.label)
             except AttachmentError:
                 logger.info("A paid voice line can't be read any more; saying it again")
+        if go_on is not None:
+            go_on()
+        _still_asked(chat)
         try:
             speech = sound.speak(text, speed=speed, pronunciations=pronunciations, cloud=voice, cloud_agreed=agreed_to)
         except sound.CloudVoiceError as error:

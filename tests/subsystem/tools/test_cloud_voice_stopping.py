@@ -163,6 +163,86 @@ def test_a_newer_make_ends_an_older_one_still_saying_its_lines(chat):  # noqa: F
     assert _wait(project.project_id, 2).edit_id and len(chat["started"]) == 1
 
 
+class _Queue:
+    """The chat's own lock on saying lines, which also tells how many wait for it."""
+
+    def __init__(self) -> None:
+        self.lock, self.waiting = threading.Lock(), 0
+
+    def __enter__(self):
+        self.waiting += 1
+        self.lock.acquire()
+        self.waiting -= 1
+
+    def __exit__(self, *_error) -> None:
+        self.lock.release()
+
+
+@pytest.fixture
+def queue(chat, monkeypatch):  # noqa: F811
+    from row_bot import cloud_narration
+
+    made = _Queue()
+    monkeypatch.setitem(cloud_narration._SAYING, CHAT, made)
+    return made
+
+
+@pytest.mark.parametrize("how", ["stop", "deleted chat", "quit"])
+def test_a_line_waiting_its_turn_is_not_sent_once_nobody_waits_for_it(chat, queue, tmp_path, monkeypatch, how):  # noqa: F811
+    """Version 1 is saying a line and version 2 waits to say its first: ending both sends nothing after that line."""
+    from row_bot import video_projects
+    from row_bot.thread_cleanup import delete_thread
+
+    monkeypatch.setattr(video_projects, "LINE_SECONDS", 0.1)
+    project = video_projects.create(CHAT, "Plans", SCENES, by="row-bot")
+    with _saying(chat, lambda: video_projects.make(project, cloud_agreed=True)):
+        first = _project().latest.scenes[0]
+        number = video_projects.change(_project(), by="you", scenes=[
+            {"scene_id": first.scene_id, "source": first.source, "line": "Pick yours."}]).number
+        video_projects.make(_project(), number, cloud_agreed=True)
+        _until(lambda: queue.waiting == 1)
+        if how == "stop":
+            video_projects.stop(_project(), number)
+        elif how == "quit":
+            video_projects.stop_all()
+        else:
+            assert delete_thread(CHAT).deleted
+    assert chat["eleven"].words == LINES[:1] and chat["started"] == []
+    if how == "deleted chat":
+        assert _left(tmp_path) == []
+    else:
+        assert video_projects.view(_project(), number)["status"] == "stopped"
+
+
+@pytest.mark.parametrize("how", ["stop", "deleted chat"])
+def test_a_voice_file_waiting_its_turn_is_not_sent_either(chat, queue, tmp_path, monkeypatch, how):  # noqa: F811
+    from row_bot import video_projects
+    from row_bot.cancellation import CancellationScope, use_cancellation_scope
+    from row_bot.thread_cleanup import delete_thread
+
+    monkeypatch.setattr(video_projects, "LINE_SECONDS", 0.1)
+    scope = CancellationScope()
+
+    def voice_file():
+        with use_cancellation_scope(scope):
+            return _speak(text="Welcome.")
+
+    project = video_projects.create(CHAT, "Plans", SCENES[:1], by="row-bot")
+    with ThreadPoolExecutor(1) as pool:
+        with _saying(chat, lambda: video_projects.make(project, cloud_agreed=True)):
+            waiting = pool.submit(voice_file)
+            _until(lambda: queue.waiting == 1)
+            if how == "stop":
+                scope.cancel("user")
+            else:
+                assert delete_thread(CHAT).deleted
+        said = waiting.result(30)
+    assert chat["eleven"].words == LINES[:1]
+    assert said.startswith("Not made: ") and "Nothing was sent" in said
+    if how == "deleted chat":
+        assert _left(tmp_path) == []
+
+
 def test_making_the_same_version_twice_makes_it_once(chat):  # noqa: F811
     from row_bot import video_projects
 

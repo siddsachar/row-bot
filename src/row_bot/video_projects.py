@@ -1713,7 +1713,7 @@ def _make_until_stopped(making: _Making, download: bool, cloud_agreed: bool) -> 
             named = _file_name(project.title, ".wav", scene.scene_id)
             if cloud is not None and not voice:
                 kept, _speech = cloud_narration.say(conversation_id, named, scene.line, voice=cloud, speed=speed,
-                                                    agreed_to=cloud_agreed)
+                                                    agreed_to=cloud_agreed, go_on=lambda: _go_on(making))
                 scene.voice = str(kept["name"])
             else:
                 scene.voice = save_sound(named, sound.speak(scene.line, voice=voice, speed=speed).wav, conversation_id)
