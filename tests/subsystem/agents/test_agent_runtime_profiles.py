@@ -151,10 +151,10 @@ def test_a_workflow_run_can_find_and_load_the_persons_skills_as_a_chat_can(tmp_p
                                      instructions=f"{skill_id.upper()}_BODY", source="manual", root=Path(tmp_path))
 
     monkeypatch.setattr(discovery, "collect_enabled_skill_records", lambda: [skill("my_x_voice"), skill("pinned_one")])
-    monkeypatch.setattr(agent, "is_background_workflow", lambda: True)
     thread_id = threads.create_thread("⚡ X content")
     threads.set_thread_skills_override(thread_id, ["pinned_one"])
-    agent._set_active_runtime_context(thread_id=thread_id, runtime_surface="agent", agent_profile_snapshot={
+    agent._set_active_runtime_context(thread_id=thread_id, runtime_surface="agent", turn_kind="workflow",
+                                      agent_profile_snapshot={
         "id": "builtin:row_bot_default", "enabled": True, "skill_policy_json": {"skills_override": []}})
 
     authorized, active_ids, discoverable, _fingerprint = agent._build_runtime_skill_snapshot()

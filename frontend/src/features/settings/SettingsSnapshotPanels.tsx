@@ -2790,9 +2790,15 @@ export function VoiceSnapshotPanel({
         title="Read aloud"
         anchor="read-aloud"
         note={
-          cloudSpeak?.key_saved
-            ? `Replies you read aloud, Talk’s answers and voice-note replies in chat apps are spoken by ${cloudSpeak.company}: their text goes to ${cloudSpeak.company}.`
-            : `Replies you read aloud, Talk’s answers and voice-note replies speak with Kokoro, ${place.onAgain}.`
+          cloudSpeak?.key_saved ? (
+            <span className="settings-note-sentences">{`Replies you read aloud, Talk’s answers and voice-note replies in chat apps are spoken by ${cloudSpeak.company}: their text goes to ${cloudSpeak.company}. ${
+              cloudSpeak.id === 'elevenlabs'
+                ? 'Voice files and videos use this voice too, and Row-Bot asks first in each chat, except on Hands-off.'
+                : `Voice files and videos speak with Kokoro, ${place.onAgain}.`
+            }`}</span>
+          ) : (
+            `Replies you read aloud, Talk’s answers and voice-note replies speak with Kokoro, ${place.onAgain}.`
+          )
         }
       >
         {snapshot.speech_output_providers.length > 1 && (

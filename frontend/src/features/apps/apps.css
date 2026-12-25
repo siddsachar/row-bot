@@ -455,11 +455,19 @@
   min-width: 0;
 }
 @media (max-width: 480px) {
+  /* The menu stays beside the name, which wraps; the main button has the row below to itself. */
+  .app-detail-title {
+    flex-basis: 0;
+  }
   .app-detail-actions {
-    width: 100%;
+    display: contents;
+  }
+  .app-detail-actions > * {
+    flex: none;
   }
   .app-detail-actions > .button.primary {
-    flex: 1;
+    order: 1;
+    flex: 1 0 100%;
   }
   .app-facts-list > div {
     grid-template-columns: 1fr;

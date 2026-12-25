@@ -37,7 +37,8 @@ import { OnYourComputer, usePhone } from '../../ui/on-your-computer';
 import '../../ui/styles/phone-panels.css';
 import {
   onWorkspaceFileRequest,
-  takeWorkspaceFile,
+  requestedWorkspaceFile,
+  settleWorkspaceFile,
 } from './workspace-file-requests';
 type WorkspaceChangeSet = WorkspaceChangeSetPage['items'][number];
 import { humanizeToken } from '../../ui/format';
@@ -405,6 +406,7 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
     lane: string,
     operation: (signal: AbortSignal) => Promise<T>,
     accept: (result: T) => void,
+    refused?: () => void,
   ) {
     if (!callbacks.current.visible) return;
     requests.current[lane]?.abort();
@@ -426,6 +428,7 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
       if (current()) accept(result);
     } catch (error) {
       if (!current()) return;
+      refused?.();
       if (scopeUnavailable(error)) {
         cancelQueries();
         clearPages();
@@ -508,6 +511,10 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
   ) {
     if (nextPath !== filePath) setPreview(null);
     setFilePath(nextPath);
+    // A file asked for from outside waits until it is shown or can't be; one
+    // the person picks here takes its place.
+    const settle = () => settleWorkspaceFile(props.resourceId);
+    if (requestedWorkspaceFile(props.resourceId) !== nextPath) settle();
     return query(
       'file',
       (signal) => callbacks.current.file(nextPath, offset, revision, signal),
@@ -518,7 +525,9 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
           setFileOffsets((value) => [...value, fileOffset].slice(-32));
         setFileOffset(offset);
         setPreview(result);
+        settle();
       },
+      settle,
     );
   }
 
@@ -642,7 +651,7 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
   // A file asked for from outside (the details card's project notes) opens
   // in the Files tab once the summary is read.
   function openRequestedFile() {
-    const path = takeWorkspaceFile(callbacks.current.resourceId);
+    const path = requestedWorkspaceFile(callbacks.current.resourceId);
     if (!path) return;
     setTab({
       owner: callbacks.current.resourceId,

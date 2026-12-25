@@ -63,6 +63,7 @@ class WaitError(ValueError):
 class Outcome:
     met: bool
     words: str  # What happened, for the turn it starts.
+    quiet: bool = False  # It ends without a turn: the person stopped it, or Row-Bot closed.
 
 
 # --- Storage -----------------------------------------------------------------------------------------------
@@ -333,7 +334,9 @@ def _check_video(record: dict[str, Any]) -> Outcome:
         return Outcome(True, "That video isn't kept any more.")
     if not video_projects.render_of(version, str(spec.get("shape") or ""))[1]:
         return Outcome(False, "")
-    return Outcome(True, video_projects.summary(project, version.number))
+    # Stopped before its edit: nothing starts it again (its lines may cost credits) but the person.
+    quiet = version.status == "stopped" and not spec.get("shape")
+    return Outcome(True, "It was stopped." if quiet else video_projects.summary(project, version.number), quiet)
 
 
 def check(record: dict[str, Any], now: float) -> Outcome:
@@ -398,6 +401,9 @@ def tick(now: float | None = None) -> int:
                     if not outcome.met and not ran_out:
                         _update(record["id"], next_at=now + (record["every"] or TICK_SECONDS))
                         continue
+                    if outcome.quiet:
+                        _update(record["id"], status="stopped", result=words, ended_at=now)
+                        continue
                 if _start_turn(record, words, ran_out=ran_out):
                     _update(record["id"], status="ran_out" if ran_out else "done", result=words, ended_at=now)
                     started += 1
@@ -430,6 +436,9 @@ def next_turn(conversation_id: str, now: float | None = None) -> tuple[str, dict
         if not outcome.met and not ran_out:
             if record["every"]:
                 _update(record["id"], next_at=now + record["every"])
+            continue
+        if outcome.quiet:
+            _update(record["id"], status="stopped", result=outcome.words, ended_at=now)
             continue
         _update(record["id"], status="ran_out" if ran_out else "done", result=outcome.words, ended_at=now)
         return _prompt(record, outcome.words, ran_out=ran_out)[0], get(record["id"]) or record
@@ -873,8 +882,8 @@ def check_prompt(record: dict[str, Any], state: dict[str, Any]) -> str:
 
 def _check_thread(record: dict[str, Any], state: dict[str, Any], model: str) -> str:
     """The watch's hidden check thread, with its history cleared: each check starts from nothing, on the documents
-    its chat is about now (5.6 H3)."""
-    from row_bot import conversation_documents, threads
+    its chat is about now (5.6 H3) and in the project the chat is in now: its documents, memories and instructions."""
+    from row_bot import chat_projects, conversation_documents, threads
 
     thread = str(state.get("check_thread") or "")
     if not thread or not threads._thread_exists(thread):
@@ -884,6 +893,10 @@ def _check_thread(record: dict[str, Any], state: dict[str, Any], model: str) -> 
                                        incognito=incognito)
         state["check_thread"] = thread
     conversation_documents.inherit(record["conversation_id"], thread)
+    try:
+        chat_projects.follow_project_of(thread, record["conversation_id"])
+    except Exception as error:  # No check runs then: it could read more than its chat.
+        raise RuntimeError("this chat's project couldn't be read") from error
     _clear_thread(thread)
     return thread
 
@@ -1013,7 +1026,10 @@ def _usage(state: dict[str, Any]) -> tuple[int, float | None]:
 
 
 def _workflow_draft(record: dict[str, Any]) -> dict[str, Any]:
-    """What "Make this a workflow" fills the workflow editor with; the person reviews and saves it."""
+    """What "Make this a workflow" fills the workflow editor with, the chat's project included (5.6); the person
+    reviews and saves it."""
+    from row_bot.chat_projects import open_project_of
+
     spec = record["spec"]
     focus = f" Only lines containing “{spec['focus']}” count." if spec.get("focus") else ""
     then = f"\n\nThen: {spec['then']}" if spec.get("then") else ""
@@ -1025,7 +1041,8 @@ def _workflow_draft(record: dict[str, Any]) -> dict[str, Any]:
         prompt = f"Read {spec.get('url')} and compare it with the last run in this conversation.{focus}"
     prompt += " Tell me only what changed; if nothing did, say so in a line." + then
     return {"name": f"Watch: {record['label']}"[:80], "prompt": prompt[:4_000],
-            "every_minutes": max(1, round(_interval(record) / 60))}
+            "every_minutes": max(1, round(_interval(record) / 60)),
+            "chat_project_id": open_project_of(record["conversation_id"])}
 
 
 def _watch_view(record: dict[str, Any], now: float) -> dict[str, Any]:

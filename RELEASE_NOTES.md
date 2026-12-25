@@ -38,8 +38,10 @@ one chat can run a whole project.
   the memories before you decide, and you can bring them back for 30 days or delete the copy sooner. Some memories
   saved before 5.6 don't record their chat, and the review says how many. The chat itself, earlier backups and notes you
   wrote in your wiki vault stay.
-- **Less is left of a deleted memory** - its words now go from Dream Cycle's history and the memory database too,
-  also for memories you deleted before 5.6. After a Forget, that happens once its 30-day Undo copy goes, or when you
+- **Less is left of a deleted memory** - its words now go from Dream Cycle's history, the memory database, the
+  Activity log, answered approvals, reminders and Learning's lessons too, also for memories you deleted before 5.6. A
+  chat that used the memory no longer hands it to the model again, though its messages stay as they are until you
+  delete the chat. After a Forget, the words go once its 30-day Undo copy goes, or when you
   choose **Delete the copy now**, which takes it out of your wiki vault too and says first what stays there. The log no
   longer names memories, and the backups Row-Bot makes of your memory before a clean-up review or the first Dream
   Cycle go after 30 days. Your own backups and the newest three copies set aside by a restore stay on purpose, and can
@@ -61,6 +63,11 @@ one chat can run a whole project.
 - **Removed documents stay out of search** - with the wiki vault on, rebuilding the document index could bring back
   documents you had removed, or keep one you removed afterwards. If you use the wiki vault and rebuilt the document
   index before 5.6, rebuild it once more: documents you removed since then leave search.
+
+### Approvals
+
+- **Your answer decides the card** - an approval card is decided by what you answer, also when you change the chat's
+  approval level while it waits. The new level counts for what comes after, and Block lets nothing through.
 
 ### Chats, Tools And Answers
 

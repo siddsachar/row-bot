@@ -21,8 +21,9 @@ import {
   type WorkspaceInspectorProps,
 } from './WorkspaceInspector';
 import {
+  requestedWorkspaceFile,
   requestWorkspaceFile,
-  takeWorkspaceFile,
+  settleWorkspaceFile,
 } from './workspace-file-requests';
 import { PHONE_LAYOUT } from '../../ui/use-media';
 
@@ -395,8 +396,94 @@ describe('Developer inspector', () => {
     // Another folder's request waits for that folder's inspector.
     act(() => requestWorkspaceFile({ resourceId: 'other', path: 'AGENTS.md' }));
     expect(options.file).toHaveBeenCalledTimes(2);
-    expect(takeWorkspaceFile('other')).toBe('AGENTS.md');
+    expect(requestedWorkspaceFile('other')).toBe('AGENTS.md');
+    settleWorkspaceFile('other');
   });
+
+  it.each(['reads the folder again', 'is drawn anew'])(
+    'still opens the file asked for when it %s before the file is there',
+    async (interruption) => {
+      const first =
+        pending<Awaited<ReturnType<WorkspaceInspectorProps['file']>>>();
+      const options = props();
+      const answer = options.file;
+      const file = vi.fn(answer).mockReturnValueOnce(first.promise);
+      const view = render(
+        <WorkspaceInspector {...options} file={file} key="one" />,
+      );
+      await screen.findByRole('group', { name: 'Repository status' });
+      act(() =>
+        requestWorkspaceFile({ resourceId: 'workspace', path: 'AGENTS.md' }),
+      );
+      expect(file).toHaveBeenCalledTimes(1);
+
+      // An agent's turn ends, or the window changes between phone and desktop.
+      const anew = interruption === 'is drawn anew';
+      view.rerender(
+        <WorkspaceInspector
+          {...options}
+          file={file}
+          key={anew ? 'two' : 'one'}
+          refreshToken={anew ? undefined : 1}
+        />,
+      );
+
+      expect(
+        await screen.findByRole('region', { name: 'File text' }),
+      ).toBeVisible();
+      expect(file).toHaveBeenLastCalledWith(
+        'AGENTS.md',
+        0,
+        undefined,
+        expect.any(AbortSignal),
+      );
+      expect(requestedWorkspaceFile('workspace')).toBeUndefined();
+    },
+  );
+
+  it.each(['opens', "can't be read", 'gives way to one picked in the panel'])(
+    'asks for the file once: not again after it %s',
+    async (outcome) => {
+      const options = props();
+      const file = vi.fn(options.file);
+      if (outcome === "can't be read")
+        file.mockRejectedValueOnce(new Error('unreadable'));
+      if (outcome === 'gives way to one picked in the panel')
+        file.mockReturnValue(new Promise(() => {}));
+      const view = render(<WorkspaceInspector {...options} file={file} />);
+      await screen.findByRole('group', { name: 'Repository status' });
+      act(() =>
+        requestWorkspaceFile({ resourceId: 'workspace', path: 'AGENTS.md' }),
+      );
+      if (outcome === "can't be read")
+        await screen.findByText('File unavailable');
+      else if (outcome === 'opens')
+        await screen.findByRole('region', { name: 'File text' });
+      else {
+        chooseTab('Changes');
+        fireEvent.click(
+          await screen.findByRole('button', {
+            name: 'Show changes in file-1.txt',
+          }),
+        );
+        fireEvent.click(
+          await screen.findByRole('button', {
+            name: 'Open file-1.txt in Files',
+          }),
+        );
+        expect(file.mock.lastCall?.[0]).toBe('file-1.txt');
+      }
+      const asked = file.mock.calls.length;
+
+      view.rerender(
+        <WorkspaceInspector {...options} file={file} refreshToken={1} />,
+      );
+      await waitFor(() => expect(options.load).toHaveBeenCalledTimes(2));
+      await screen.findByRole('button', { name: 'Refresh inspector' });
+      await act(async () => {});
+      expect(file).toHaveBeenCalledTimes(asked);
+    },
+  );
 
   it('shows a status strip and opens on Changes when a repository has changes', async () => {
     const options = props();

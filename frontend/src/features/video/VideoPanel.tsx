@@ -11,12 +11,14 @@ import {
   Download,
   Repeat,
   RotateCcw,
+  Square,
   StepBack,
   StepForward,
 } from 'lucide-react';
 import { clientError } from '../../api/errors';
 import type {
   VideoPanelRequest,
+  VideoProjectMake,
   VideoProjectView,
   VideoSceneWrite,
 } from '../../api/types';
@@ -38,7 +40,7 @@ import {
   StatusDot,
   Toggle,
 } from '../../ui/primitives';
-import { useNotify } from '../../ui/overlays';
+import { useNotify, useOverlay } from '../../ui/overlays';
 import { shortTime } from '../shell/conversation-groups';
 import { announceSaved } from '../shell/save-file';
 import { editLive } from '../shell/video-edits';
@@ -49,6 +51,7 @@ import { StoryboardCard } from './StoryboardCard';
 import { useVoiceChoices, VideoBrandEditor } from './VideoBrandEditor';
 import { VideoMusic } from './VideoMusic';
 import { VideoTimeline } from './VideoTimeline';
+import { VoiceAsk, voiceAskWords } from './VoiceAsk';
 import {
   CAPTION_STYLES,
   type CaptionStyle,
@@ -128,6 +131,7 @@ export default function VideoPanel({
 }) {
   const { controller, platform } = useRuntime();
   const notify = useNotify();
+  const overlay = useOverlay();
   const [view, setView] = useState<VideoProjectView | null>(null);
   const [shown, setShown] = useState<number | undefined>();
   const [draft, setStoredDraft] = useState<Draft | null>(null);
@@ -277,11 +281,44 @@ export default function VideoPanel({
         // Being made now (the video, or another shape of it): read it again until it's made.
         if (beingMade(next)) setAttempt((value) => value + 1);
       }
+      return next;
     } catch (cause) {
-      setError(clientError(cause).message);
+      const failure = clientError(cause);
+      setError(failure.message);
+      // More would go to the cloud voice than was shown: read what it is now, to ask again.
+      if (failure.code === 'video_project_asks_voice')
+        setAttempt((value) => value + 1);
     } finally {
       setBusy(false);
     }
+    return undefined;
+  }
+  const makeWith = (...choice: [VideoProjectMake?]) =>
+    act(() => controller.makeVideoProject?.(projectId, ...choice));
+  /** The person's yes before its lines go to their cloud voice; closing it sends nothing. */
+  function askVoice(ask: NonNullable<VideoProjectView['voice_ask']>) {
+    overlay.open({
+      title: `Send the words to ${ask.company}?`,
+      description: voiceAskWords(ask),
+      content: (
+        <VoiceAsk
+          ask={ask}
+          onChoose={(voice) =>
+            void makeWith(
+              voice === 'cloud'
+                ? { voice, characters: ask.characters }
+                : { voice },
+            )
+          }
+        />
+      ),
+    });
+  }
+  /** A change to a made video is made at once, so one that waits for that yes asks now. */
+  async function actThenMake(run: () => Promise<VideoProjectView | undefined>) {
+    const drafted = view?.status === 'draft';
+    const next = await act(run);
+    if (next?.voice_ask && !drafted) askVoice(next.voice_ask);
   }
   const save = () => {
     if (!view || !edited) return undefined;
@@ -290,7 +327,7 @@ export default function VideoPanel({
     const cast = Object.entries(edited.cast)
       .filter(([name, voice]) => voice && before[name] !== voice)
       .map(([name, voice]) => ({ name, voice }));
-    return act(() =>
+    return actThenMake(() =>
       controller.changeVideoProject(projectId, {
         base: view.number,
         scenes: edited.scenes,
@@ -309,7 +346,7 @@ export default function VideoPanel({
     );
   };
   const restore = (number: number) =>
-    act(() => controller.restoreVideoProject(projectId, number));
+    actThenMake(() => controller.restoreVideoProject(projectId, number));
 
   /**
    * The person's request, sent to Row-Bot as their message in this chat; a
@@ -438,7 +475,9 @@ export default function VideoPanel({
           `Make the video "${view.title}" (${view.project_id}) from its storyboard, version ${view.number}.`,
           'make',
         )
-      : void act(() => controller.makeVideoProject?.(projectId));
+      : view.voice_ask
+        ? askVoice(view.voice_ask)
+        : void makeWith();
   const versionLabel = (number: number) => {
     const item = view.versions.find((entry) => entry.number === number);
     return item ? versionWords(item) : `Version ${number}`;
@@ -571,9 +610,44 @@ export default function VideoPanel({
                         value={view.edit.progress}
                       />
                     )}
+                  <Button
+                    disabled={busy}
+                    onClick={() =>
+                      void act(() =>
+                        controller.stopVideoProject(projectId, view.number),
+                      )
+                    }
+                  >
+                    <Square size={12} aria-hidden />
+                    {busy ? 'Stopping…' : 'Stop'}
+                  </Button>
                 </>
               ) : (
-                <span>{words.detail}</span>
+                <>
+                  <span>{words.detail}</span>
+                  {status === 'failed' && latest && !planned && (
+                    <div className="video-player-retry">
+                      {view.own_voice_instead && (
+                        <Button
+                          disabled={busy}
+                          onClick={() => void makeWith({ voice: 'own' })}
+                        >
+                          Use Row-Bot’s voice
+                        </Button>
+                      )}
+                      <Button disabled={busy} onClick={make}>
+                        <RotateCcw size={16} aria-hidden />
+                        Try again
+                      </Button>
+                    </div>
+                  )}
+                  {status === 'stopped' && latest && !planned && (
+                    <Button disabled={busy} onClick={make}>
+                      <Clapperboard size={16} aria-hidden />
+                      Make video
+                    </Button>
+                  )}
+                </>
               )}
             </div>
           )}

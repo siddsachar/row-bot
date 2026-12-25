@@ -1303,6 +1303,21 @@ def get_agent_run(run_id: str) -> dict[str, Any] | None:
     return _run_from_row(row)
 
 
+def level_to_resume_on(conversation_id: str, level: Any) -> str:
+    """The *level* work paused on a card had, or a stricter one its conversation (or one behind that, when it is a
+    helper's) was put on since."""
+    from row_bot.approval_policy import known_approval_mode, normalize_approval_mode, stricter_approval_mode
+    from row_bot.threads import _get_thread_approval_mode_raw
+
+    found, seen = normalize_approval_mode(level), set()
+    while conversation_id and conversation_id not in seen:
+        seen.add(conversation_id)
+        if saved := known_approval_mode(_get_thread_approval_mode_raw(conversation_id)):
+            found = stricter_approval_mode(found, saved)
+        conversation_id = str((get_agent_run_for_thread(conversation_id) or {}).get("parent_thread_id") or "")
+    return found
+
+
 def get_agent_run_for_thread(thread_id: str) -> dict[str, Any] | None:
     """Return the child Agent run that owns a child thread, if any."""
     ensure_agent_run_schema()

@@ -80,6 +80,8 @@ PRESETS: dict[str, ProviderPreset] = {
                        "credits", "VG", risk_label="third_party_router"),
         ProviderPreset("orcarouter", "OrcaRouter", "https://api.orcarouter.ai/v1", "ORCAROUTER_API_KEY",
                        "credits", "OC", risk_label="third_party_router"),
+        ProviderPreset("martllm", "MartLLM", "https://api.martllm.com/v1", "MARTLLM_API_KEY",
+                       "credits", "ML", risk_label="third_party_router"),
     )
 }
 
@@ -183,6 +185,7 @@ def row_metadata(preset: ProviderPreset, row: dict[str, Any]) -> dict[str, Any]:
     vision = (
         row.get("supports_image_input") is True
         or row.get("supports_image_in") is True
+        or row.get("supports_vision") is True
         or (capabilities is not None and capabilities.get("vision") is True)
         or (tags is not None and "vision" in tags)
         or (capabilities is None and tags is None and known is not None and known.vision)

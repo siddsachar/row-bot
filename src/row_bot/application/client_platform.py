@@ -409,7 +409,7 @@ def _denied_reply(conversation_id: str, model_ref: str) -> str:
 
 def _settled_denial(events: Iterable[tuple], *, conversation_id: str, identity: str,
                     expected_results: int, computer: bool, memory: bool = False,
-                    model_ref: str = "") -> Iterator[tuple]:
+                    model_ref: str = "", way_on: str = "") -> Iterator[tuple]:
     """A denied approval ends the turn once the denied calls have their results.
 
     The model is not asked to go on, so it cannot retry the action or reach for
@@ -417,7 +417,8 @@ def _settled_denial(events: Iterable[tuple], *, conversation_id: str, identity: 
     Closing it before LangGraph saves the tool step leaves the results unsaved,
     so they are recorded before the reply (B234). The reply never claims nothing
     happened: earlier steps of the turn may have acted (U13), and what they found
-    is reported (U19).
+    is reported (U19). *way_on*: the card's own sentence on what the person can
+    ask for instead (its ``after_no``), since the model isn't there to offer it.
     """
     message = ("You said no, so Row-Bot didn't use the computer for that." if computer
                else "You chose not to save that, so Row-Bot didn't." if memory
@@ -449,6 +450,7 @@ def _settled_denial(events: Iterable[tuple], *, conversation_id: str, identity: 
         # The denied calls get their results first, so the reply is written from the turn as it ended.
         threads.answer_open_tool_calls(conversation_id, APPROVAL_DENIED)
         message = _denied_reply(conversation_id, model_ref) or message
+    message = f"{message} {way_on}" if way_on else message
     if threads.answer_open_tool_calls(conversation_id, APPROVAL_DENIED,
                                       then=[AIMessage(id=identity, content=message)]):
         yield ("output_binding", {"native_message_id": identity,
@@ -2096,7 +2098,12 @@ class ClientPlatformService:
             # Row-Bot's other follow-ups (Learning scopes those as their conversation).
             config["configurable"]["internal_goal_continuation"] = True
             config["configurable"]["followup_kind"] = followup.kind
-        from row_bot.workflow_turns import person_rules
+        from row_bot.workflow_turns import person_rules, turn_kind
+        # What started this turn goes with it to its tools, its cards and its helpers: a run is never taken for
+        # the person, nor the person writing in a workflow's chat for a run.
+        started_by = (str((approval_context or {}).get("turn_kind") or "") if resume
+                      else turn_kind(conversation_id, followup.kind if followup is not None else ""))
+        config["configurable"]["turn_kind"] = started_by
         # A workflow's "Always ask me" apps and tools wait for the person in every turn of its
         # conversation, under every approval level (N9).
         if rules := person_rules(conversation_id):
@@ -2202,6 +2209,7 @@ class ClientPlatformService:
                 pages.release(page_id, submission_id)
             raise
         handle.followups = True
+        handle.turn_kind = started_by
         if resume:
             from row_bot import linked_conversations
             from row_bot.agent_orchestrator import turn_goes_on
@@ -2348,7 +2356,8 @@ class ClientPlatformService:
                             identity=str(uuid.uuid5(uuid.NAMESPACE_URL, f"row-bot:denied:{handle.pass_id}")),
                             expected_results=len(approval_context.get("interrupt_ids") or ()),
                             computer=bool(approval_context.get("computer")),
-                            memory=bool(approval_context.get("memory")), model_ref=handle.model_ref)
+                            memory=bool(approval_context.get("memory")), model_ref=handle.model_ref,
+                            way_on=str(approval_context.get("way_on") or ""))
                     for event in events:
                         if event[0] in _MODEL_OUTPUT:
                             model_waits.set()
@@ -2689,7 +2698,7 @@ class ClientPlatformService:
             context = {"model_selection": {"provider_id": parsed[0] if parsed else "", "model_ref": handle.model_ref},
                        "interrupt_ids": interrupt_ids, "interrupt": payload,
                        "checkpoint_revision": threads.get_latest_checkpoint_revision(conversation_id), "pass_id": handle.pass_id,
-                       "generation_id": handle.generation_id}
+                       "generation_id": handle.generation_id, "turn_kind": handle.turn_kind}
             public_approval = project_approval_context(payload)
             _, handle.approval_id = create_approval_request(
                 handle.pass_id, "", "conversation", public_approval["reason"], resume_kind="conversation",
@@ -2861,7 +2870,12 @@ class ClientPlatformService:
                                                    # An incognito chat's memory write (N11): Don't save.
                                                    "memory": any(
                                                        isinstance(item, dict) and isinstance(item.get("memory_save"), dict)
-                                                       for item in (interrupt if isinstance(interrupt, list) else [interrupt]))})
+                                                       for item in (interrupt if isinstance(interrupt, list) else [interrupt])),
+                                                   # What the person can ask for instead, said after a no (5.6).
+                                                   "way_on": next((
+                                                       str(item["after_no"])
+                                                       for item in (interrupt if isinstance(interrupt, list) else [interrupt])
+                                                       if isinstance(item, dict) and item.get("after_no")), "")})
             return {**result, "approval_id": approval_id}
         if not respond_to_approval(row["resume_token"], payload.get("decision") == "approve", answer=answer,
                                    source=APP_SOURCE):
@@ -2871,9 +2885,11 @@ class ClientPlatformService:
     def _go_on(self, approval_id: str, conversation_id: str, context: dict, *, approval_context: dict) -> dict:
         """The turn goes on with the person's answer. When it can't start, the answer wasn't used: the card waits
         again, so they can answer it again."""
+        from row_bot.workflow_turns import paused_turn_kind
         try:
             return self._start(conversation_id, {"model_selection": context["model_selection"]}, resume=True,
-                               approval_context=approval_context)
+                               approval_context={**approval_context,
+                                                 "turn_kind": paused_turn_kind(conversation_id, context)})
         except ClientPlatformError as exc:
             if exc.code != "generation_failed":  # That one had begun: its turn has ended.
                 from row_bot.tasks import unclaim_conversation_approval

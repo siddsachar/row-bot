@@ -1419,6 +1419,7 @@ class ComputerUseService:
             ASKED_DOWNLOAD_RISK,
             PAYMENT_RISK,
             approval_check,
+            card_was_shown,
             current_approval_mode,
             payment_approval,
         )
@@ -1429,7 +1430,8 @@ class ComputerUseService:
             question = payload.get("question") or payload.get("label") or "This step"
             raise ComputerError(f'"{question}" needs the person\'s OK. Call computer with that step on its own; it '
                                 "asks them.", code="needs_ok")
-        waits = bool(payment) or mode != "full"
+        # Also on Hands-off when its card was shown before the person turned that on: the session still waits on it.
+        waits = bool(payment) or mode != "full" or card_was_shown()
         with self._lock:
             session.mark = mark
         if waits:

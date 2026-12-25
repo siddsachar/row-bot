@@ -116,6 +116,16 @@ def _days_words(days: int, occurrence: date) -> str:
     return "today" if days == 0 else "tomorrow" if days == 1 else f"on {occurrence:%A %d %B}"
 
 
+def remembered(moments: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """*moments* without the reminders whose memory isn't saved any more: a Forget keeps their words until its Undo
+    ends, but nothing shows them meanwhile."""
+    from row_bot import knowledge_graph
+
+    return [moment for moment in moments if all(
+        knowledge_graph.get_entity(str(item.get("id") or "")) is not None
+        for item in moment["evidence"] if item.get("source") == "memory")]
+
+
 class DatesWatcher(Watcher):
     name = "dates"
     source = "memory"

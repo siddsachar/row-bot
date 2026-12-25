@@ -1344,6 +1344,12 @@ async def _run_startup_sequence():
         clear_replaced_in_background()
     except Exception as exc:
         logger.warning("Replaced app sign-ins were not checked (%s)", type(exc).__name__)
+    # What an app install cut short left on disk goes, in the background, once Row-Bot has been up a minute.
+    try:
+        from row_bot.mcp_client import package_leftovers
+        package_leftovers.start()
+    except Exception as exc:
+        logger.warning("Could not schedule the clean-up of unfinished app installs: %s", exc)
     _app_boot_event("startup_sequence_complete")
     logger.info("%s startup complete", APP_DISPLAY_NAME)
     # Full garbage collections stop every thread while they walk the heap: start-up's objects leave it (P2).
@@ -1553,6 +1559,13 @@ async def _cleanup_runtime(reason: str = "shutdown") -> bool:
             _safe_console_print(f"[shutdown] Stopped {_recorded} recording(s)")
     except Exception as exc:
         _safe_console_print(f"[shutdown] Recording cleanup error: {exc}")
+    try:
+        # Videos still being voiced say no more lines; the one being said is kept when it ends in time (5.6).
+        _projects = sys.modules.get("row_bot.video_projects")
+        if _projects is not None:
+            await asyncio.to_thread(_projects.stop_all)
+    except Exception as exc:
+        _safe_console_print(f"[shutdown] Video project cleanup error: {exc}")
     try:
         # Video edits stop before the background processes they run in (F3); nothing half-made is kept.
         from row_bot.video_edits import stop_all as _stop_video_edits

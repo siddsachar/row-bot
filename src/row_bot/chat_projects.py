@@ -195,6 +195,17 @@ def project_of(conversation_id: str) -> str:
     return str(row[0]) if row else ""
 
 
+def open_project_of(conversation_id: str) -> str:
+    """The project a workflow made from this chat joins (5.6 P7): the chat's, or ``""`` when that is archived."""
+    project_id = project_of(conversation_id)
+    if project_id:
+        try:
+            require_open_project(project_id)
+        except ChatProjectError:
+            return ""
+    return project_id
+
+
 def coordinated_by(conversation_id: str) -> str:
     """The project *conversation_id* coordinates (P9), or ``""``."""
     project_id = project_of(conversation_id)
@@ -352,6 +363,17 @@ def join_project_of(conversation_id: str, source_id: str) -> str:
     return project_id
 
 
+def follow_project_of(thread_id: str, conversation_id: str) -> None:
+    """Put a chat's hidden thread (a watch's check) in the project the chat is in now, or in none, in one write.
+    Raises when that can't be read or saved: the thread's work must not start then, as it could read more than
+    the chat does. No list shows such a thread, so nothing is published."""
+    with closing(_connect()) as conn, conn:
+        conn.execute(
+            "UPDATE thread_meta SET chat_project_id = COALESCE((SELECT c.chat_project_id FROM thread_meta c "
+            "JOIN chat_projects p ON p.id = c.chat_project_id AND p.deleted_at = '' WHERE c.thread_id = ?), '') "
+            "WHERE thread_id = ?", (str(conversation_id or ""), str(thread_id or "")))
+
+
 @_publishes_live("projects", "conversations")
 def hold_deletion(project_id: str) -> list[str]:
     """Delete a project with Undo on offer; returns its chats' ids, for a caller that deletes them too."""
@@ -364,8 +386,8 @@ def hold_deletion(project_id: str) -> list[str]:
         if not held:
             raise ChatProjectError("not_found")
         chats = [row[0] for row in conn.execute(
-            "SELECT thread_id FROM thread_meta WHERE chat_project_id = ? AND COALESCE(deleted_at, '') = ''",
-            (project_id,))]
+            "SELECT thread_id FROM thread_meta WHERE chat_project_id = ? AND COALESCE(deleted_at, '') = '' "
+            "AND COALESCE(thread_type, '') <> 'proactive'", (project_id,))]
     start_purge_timer()
     return chats
 

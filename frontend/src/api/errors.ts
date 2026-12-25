@@ -2131,6 +2131,10 @@ const CATALOG: Record<string, Entry> = {
     'Make this version first: its other shapes come from it.',
     'none',
   ],
+  video_project_asks_voice: [
+    'Its words haven’t been sent yet. Check how many characters would go, then make it again.',
+    'none',
+  ],
   video_project_needs_ffmpeg: [
     'Making the video needs ffmpeg. Ask Row-Bot to make it once, and it offers to download ffmpeg.',
     'none',

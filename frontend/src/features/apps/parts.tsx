@@ -205,6 +205,13 @@ const readiness: Record<string, [Tone, string]> = {
   attention: ['danger', 'Needs attention'],
 };
 
+/** Row-Bot is getting it going by itself (when it opens, say): nothing for the person to do but wait. */
+export function starting(entry: IntegrationEntry) {
+  return entry.blockers.some((b) =>
+    ['connecting', 'checking_files'].includes(b.code),
+  );
+}
+
 /** One plain status for an installed item, or null when it is only listed. */
 export function statusOf(entry: IntegrationEntry): [Tone, string] | null {
   if (entry.lifecycle === 'available') return null;
@@ -214,6 +221,11 @@ export function statusOf(entry: IntegrationEntry): [Tone, string] | null {
   // The person stopped it while it was starting: nothing is wrong with it.
   if (entry.blockers.some((b) => b.code === 'start_stopped'))
     return ['neutral', 'Stopped'];
+  if (
+    entry.readiness === 'working' &&
+    entry.blockers.some((b) => b.code === 'connecting')
+  )
+    return ['info', 'Connecting…'];
   return readiness[entry.readiness ?? 'ready'] ?? ['neutral', 'Off'];
 }
 
