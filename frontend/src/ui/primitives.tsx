@@ -189,14 +189,17 @@ export function Field({
     </label>
   );
 }
-// Whether the last press was a finger. Focus then comes from the app (back to
-// a button once its sheet closes), not from the keyboard, and a label opened
-// by it would sit over the composer until the next tap.
+// Whether the last input was a press, and a finger's. Focus then comes from the
+// app (back to a button once its menu closes), not from the keyboard, and a
+// label opened by it would sit over the page until the next press. A mouse
+// still opens a label by resting on its button; a finger can't rest.
+let pressedLast = false;
 let touchedLast = false;
 if (typeof document !== 'undefined') {
   document.addEventListener(
     'pointerdown',
     (event) => {
+      pressedLast = true;
       touchedLast = event.pointerType === 'touch';
     },
     true,
@@ -204,6 +207,7 @@ if (typeof document !== 'undefined') {
   document.addEventListener(
     'keydown',
     () => {
+      pressedLast = false;
       touchedLast = false;
     },
     true,
@@ -245,12 +249,15 @@ export function Hint({
       >
         <Tooltip.Trigger
           asChild
-          onFocus={() => {
-            if (!pointerDown.current && !touchedLast) {
-              focusOwned.current = true;
-              setFromFocus(true);
-              setOpen(true);
+          onFocus={(event) => {
+            if (pointerDown.current || pressedLast) {
+              // Radix opens its label on any focus but its own press's.
+              event.preventDefault();
+              return;
             }
+            focusOwned.current = true;
+            setFromFocus(true);
+            setOpen(true);
           }}
           onBlur={() => {
             pointerDown.current = false;

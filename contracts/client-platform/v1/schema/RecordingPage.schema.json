@@ -72,7 +72,8 @@
             "",
             "not_saved",
             "too_large",
-            "nothing_recorded"
+            "nothing_recorded",
+            "deleted"
           ],
           "title": "Problem",
           "type": "string"

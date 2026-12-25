@@ -7075,7 +7075,8 @@ class RecordingView(WireModel):
     # Every part together.
     size_bytes: int | None = Field(ge=0)
     # Why there is no video: not saved, too large for the chat, or nothing was recorded.
-    problem: Literal["", "not_saved", "too_large", "nothing_recorded"]
+    # deleted: the person deleted its video.
+    problem: Literal["", "not_saved", "too_large", "nothing_recorded", "deleted"]
 
 
 class RecordingPage(WireModel):
@@ -8025,7 +8026,9 @@ class MediaItem(WireModel):
     name: str = Field(min_length=1, max_length=240)
     kind: Literal["image", "video", "audio"]
     mime_type: str = Field(max_length=64)
+    # Every part together, for a long recording saved in several files.
     size: int = Field(ge=1)
+    parts: int = Field(default=1, ge=1, le=1001)
     added_at: str = Field(max_length=40)
     conversation_id: str = Field(min_length=1, max_length=256)
     conversation_title: str = Field(default="", max_length=256)
@@ -8074,6 +8077,8 @@ class OutputView(OutputVersionView):
     version_count: int = Field(ge=1)
     working_count: int = Field(ge=0)
     updated_at: str = Field(max_length=40)
+    # A long recording's later parts, in order, after its first (``ref``); ``size`` is every part together.
+    later_parts: list[str] = Field(default_factory=list, max_length=1000)
     tags: list[MediaTag] = Field(default_factory=list, max_length=12)
 
 
@@ -8084,9 +8089,51 @@ class OutputCounts(WireModel):
     working: int = Field(ge=0)
 
 
+ChatFileHoldId = Annotated[str, StringConstraints(pattern=r"^del-[0-9a-f]{12}$")]
+
+
+class ChatFileRef(WireModel):
+    ref: str = Field(min_length=3, max_length=300)
+
+
+class ChatFileDeletePlan(WireModel):
+    """What deleting one tile of a chat's Files takes, or why it can't be deleted now (``why``: what uses it)."""
+    title: str = Field(min_length=1, max_length=240)
+    parts: int = Field(ge=1)
+    versions: int = Field(ge=1)
+    size_bytes: int = Field(ge=0)
+    why: str = Field(default="", max_length=600)
+
+
+class DeletedChatFile(WireModel):
+    """Something deleted from a chat's Files that Undo can still bring back, for this many more seconds."""
+    hold_id: ChatFileHoldId
+    conversation_id: str = Field(min_length=1, max_length=256)
+    title: str = Field(min_length=1, max_length=240)
+    kind: Literal["video", "image", "audio", "document", "file"]
+    parts: int = Field(ge=1)
+    versions: int = Field(ge=1)
+    size_bytes: int = Field(ge=0)
+    seconds_left: int = Field(ge=0, le=600)
+
+
+class ChatFileUndo(WireModel):
+    hold_id: ChatFileHoldId
+
+
+class ChatFileDeleteResult(WireModel):
+    """What a delete or its Undo did: the item, or None and why it wasn't done, in words."""
+    item: DeletedChatFile | None
+    why: str = Field(default="", max_length=600)
+    # A deleted file a step's card asks about: Undo brought it back, and it is still there.
+    back: bool = False
+
+
 class OutputPage(WireModel):
     """A chat's outputs, or every chat's (Library › Media, the phone's Files): newest first."""
     items: list[OutputView] = Field(max_length=500)
+    # One chat's: what was deleted from it and can still be undone, newest first.
+    deleted: list[DeletedChatFile] = Field(default_factory=list, max_length=200)
     counts: OutputCounts | None = None
     # The page after this one (pass it as ``before``); None on the last page.
     next: str | None = Field(default=None, max_length=64)
@@ -11674,6 +11721,8 @@ class TraceSpecialization(WireModel):
         "computer_use_setup",
         # A memory a save_memory step saved (G1): the Remembered chip, with Edit and (for a new one) Undo.
         "memory_saved",
+        # Something a media_delete step deleted from a chat's Files: its card offers Undo while it still works.
+        "file_deleted",
     ]
     skill_id: str = Field(default="", max_length=180)
     display_name: str = Field(default="", max_length=180)
@@ -11727,6 +11776,8 @@ class TraceSpecialization(WireModel):
     # Redo send the step's result message id; only "added" can be undone.
     memory_id: str = Field(default="", max_length=128, pattern=r"^[A-Za-z0-9_-]{0,128}$")
     memory_action: Literal["", "added", "updated", "replaced", "unchanged"] = ""
+    # file_deleted: what was deleted (its title in display_name), re-read by this id until it's gone for good.
+    hold_id: str = Field(default="", max_length=16, pattern=r"^(del-[0-9a-f]{12})?$")
 
 
 class TranscriptTraceItem(WireModel):
