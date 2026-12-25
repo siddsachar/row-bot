@@ -1,5 +1,26 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Plus, Search, Trash2 } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  BookOpen,
+  Bot,
+  Building2,
+  CalendarDays,
+  Folder,
+  Image,
+  Import,
+  Layers,
+  Lightbulb,
+  MapPin,
+  Plus,
+  Search,
+  SlidersHorizontal,
+  Tag,
+  Trash2,
+  User,
+  Wrench,
+  type LucideIcon,
+} from 'lucide-react';
 import type { EntitySummaryPage } from '../../api/types';
 import type { KnowledgeGraphNode, MemorySummary } from './KnowledgeHome';
 import { SEARCH_FAILED, useSavedSearch } from './knowledge-scope';
@@ -53,11 +74,29 @@ const TYPE_CHIPS: Record<string, string> = {
   skill: 'Skills',
 };
 
+/** A kind's icon on its chip; the chosen chip says the name too. */
+const TYPE_ICONS: Record<string, LucideIcon> = {
+  person: User,
+  project: Folder,
+  preference: SlidersHorizontal,
+  fact: BookOpen,
+  organisation: Building2,
+  organization: Building2,
+  place: MapPin,
+  location: MapPin,
+  event: CalendarDays,
+  concept: Lightbulb,
+  skill: Wrench,
+  media: Image,
+  self_knowledge: Bot,
+};
+const chipIcon = (Icon: LucideIcon) => <Icon size={18} aria-hidden />;
+
 /** "" for every memory, "type:<kind>" for one kind, "source:import" for imported ones. */
 type PhoneFilter = string;
 
 /**
- * Memory on a phone (D12 A): a searchable list. Search on top, a labelled
+ * Memory on a phone (D12 A): a searchable list. Search on top, an icon
  * chip per kind (and Imported, when there are imported memories), and one
  * row per memory: a tap opens it in the editor, the bin deletes it after the
  * usual confirmation. Import and clean-up are in Knowledge's menu.
@@ -119,10 +158,20 @@ export function PhoneMemoryList({
           right.count - left.count || left.label.localeCompare(right.label),
       );
     return [
-      { value: '', label: 'All' },
-      ...kinds.map(({ kind, label }) => ({ value: `type:${kind}`, label })),
+      { value: '', label: 'All', icon: chipIcon(Layers) },
+      ...kinds.map(({ kind, label }) => ({
+        value: `type:${kind}`,
+        label,
+        icon: chipIcon(TYPE_ICONS[kind] ?? Tag),
+      })),
       ...(sources.includes('import')
-        ? [{ value: 'source:import', label: 'Imported' }]
+        ? [
+            {
+              value: 'source:import',
+              label: 'Imported',
+              icon: chipIcon(Import),
+            },
+          ]
         : []),
     ];
   }, [nodes, sources]);

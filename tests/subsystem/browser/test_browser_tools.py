@@ -356,8 +356,8 @@ def test_without_chrome_or_edge_the_browser_asks_once_to_download_its_own_then_g
     assert "The person didn't allow downloading Row-Bot's browser; nothing was downloaded." in refused
     assert "Settings › System › Browser and computer use" in refused and downloads == []
     [card] = browser.asked
-    assert card["question"] == ("Using websites needs a browser, and this computer has no Chrome or Edge. "
-                                "Download Row-Bot's own (about 300 MB) now?")
+    assert card["question"] == ("To use websites, Row-Bot needs a browser, and this computer has no Chrome or "
+                                "Edge: a one-time 300 MB download of Row-Bot's own.")
     # What it downloads, from where, and the room it takes once unpacked (U29).
     assert card["description"] == ("Row-Bot will download Chromium, the open-source browser Chrome is built on: "
                                    "about 300 MB from cdn.playwright.dev, about 550 MB once unpacked in Row-Bot's "

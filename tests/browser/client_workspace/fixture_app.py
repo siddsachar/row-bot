@@ -4907,6 +4907,30 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         finally:
             call["quiesced"] = True
         return
+    if "speech download fixture" in text:
+        # A one-time download's card: plain words first, the model's name under Details, Download and Not now.
+        from row_bot.threads import append_checkpoint_messages
+        call = predecessor._record("submit", config, "speech-download")
+        thread = call["conversation_id"]
+        identity = f"speech-download:{call['generation_id']}"
+        tool_id = fixture_id(identity + ":tool")
+        args = {"file": "interview.mp4"}
+        try:
+            append_checkpoint_messages(thread, [AIMessage(id=fixture_id(identity + ":tool-call"), content="",
+                tool_calls=[{"id": tool_id, "name": "transcribe", "args": args}])])
+            yield "tool_call", {"tool_call_id": tool_id, "name": "transcribe", "args": args}
+            yield "interrupt", [{
+                "__interrupt_id": fixture_id(identity + ":approval"), "tool": "transcribe",
+                "label": "Download the speech model",
+                "question": "To transcribe this, Row-Bot needs a one-time 486 MB speech download.",
+                "description": ("Row-Bot will download the Whisper small speech model (about 486 MB) from Hugging Face "
+                                "and keep it in Row-Bot's models folder. It runs on this computer, so the sound never "
+                                "leaves it. This happens once."),
+                "risk_class": "medium", "approve_verb": "Download",
+                "args": {"download": "Whisper small (about 486 MB)", "from": "huggingface.co"}}]
+        finally:
+            call["quiesced"] = True
+        return
     if "paid picture fixture" in text:
         # D4: a picture on an API key asks, and its card says what it costs (or that the price is unknown).
         from row_bot.providers.media_prices import price_for

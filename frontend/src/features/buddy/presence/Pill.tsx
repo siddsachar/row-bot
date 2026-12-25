@@ -109,7 +109,7 @@ export function Pill({
             disabled={approval.busy}
             onClick={() => approval.decide('reject')}
           >
-            Deny
+            {approval.answers.reject}
           </Button>
           <Button
             className="pill-answer-button"
@@ -117,7 +117,7 @@ export function Pill({
             disabled={approval.busy}
             onClick={() => approval.decide('approve')}
           >
-            Approve
+            {approval.answers.approve}
           </Button>
         </div>
       )}

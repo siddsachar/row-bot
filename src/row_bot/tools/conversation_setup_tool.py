@@ -372,7 +372,10 @@ def suggest_apps(need: str, changes: bool = False) -> str:
     names = [app["name"] for app in [*allow, *found]]
     offer = [f"{app['name']} is already connected, but isn't allowed to do that yet: the button on its card is Allow "
              "more, which may ask the person to sign in again. Changes still need approval." for app in allow]
-    offer += [f"{app['name']} is already added: its card offers {app['action']}." for app in found if app.get("action")]
+    offer += [f"{app['name']} is already added: its card offers {app['action']}." for app in found
+              if app.get("action") and not app.get("ended")]
+    offer += [f"{app['name']} is already added, but as an old server that is no longer kept up ({app['ended']}): its card "
+              "offers Switch, which sets up the one that replaces it." for app in found if app.get("ended")]
     offer += [f"{app['name']} is already added and Row-Bot is still getting it ready: its card shows Continue once it is."
               for app in found if app.get("starting")]
     offer += [f"Row-Bot can't set up {app['name']} by itself: its card offers Set up in Advanced, where the person "

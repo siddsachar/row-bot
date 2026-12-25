@@ -89,6 +89,55 @@
   color: var(--text-primary);
   background: var(--canvas);
 }
+/*
+ * A phone's own scale. Text is in rem, so it follows the person's font size;
+ * at the default size every --text-* is the size it is on a desktop.
+ */
+@media (max-width: 767px) {
+  :root {
+    /* 14px at the default font size. */
+    font-size: 87.5%;
+    /* One pixel at the default font size. */
+    --text-px: calc(1rem / 14);
+    --text-12: calc(12 * var(--text-px));
+    --leading-12: calc(18 * var(--text-px));
+    --text-13: calc(13 * var(--text-px));
+    --leading-13: calc(20 * var(--text-px));
+    --text-14: calc(14 * var(--text-px));
+    --leading-14: calc(21 * var(--text-px));
+    --text-15: calc(15 * var(--text-px));
+    --leading-15: calc(24 * var(--text-px));
+    --text-17: calc(17 * var(--text-px));
+    --leading-17: calc(24 * var(--text-px));
+    --text-20: calc(20 * var(--text-px));
+    --leading-20: calc(28 * var(--text-px));
+    --text-26: calc(26 * var(--text-px));
+    --leading-26: calc(32 * var(--text-px));
+
+    /* The phone look: 22 greeting, 17 page title, 15 rows, chat text and
+       buttons, 13 second lines, 12 times, headings and tabs. What the person
+       types in is 16, which keeps iOS from zooming in on focus. */
+    --phone-title: calc(22 * var(--text-px));
+    --phone-title-line: calc(28 * var(--text-px));
+    --phone-heading: calc(17 * var(--text-px));
+    --phone-heading-line: calc(22 * var(--text-px));
+    --phone-body: calc(15 * var(--text-px));
+    --phone-body-line: calc(22 * var(--text-px));
+    --phone-row-line: calc(20 * var(--text-px));
+    --phone-meta: calc(13 * var(--text-px));
+    --phone-meta-line: calc(18 * var(--text-px));
+    --phone-label: calc(12 * var(--text-px));
+    --phone-label-line: calc(16 * var(--text-px));
+    --phone-input: max(16px, 16 * var(--text-px));
+    /* What a finger hits, however small the drawing in it. */
+    --phone-tap: 44px;
+    --phone-tab-bar: 52px;
+    --phone-icon: 18px;
+    /* The width a row keeps for its icon, so every row's text lines up. */
+    --phone-icon-column: 20px;
+    --phone-radius-card: 12px;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   :root {
     --motion-popover: 0ms;

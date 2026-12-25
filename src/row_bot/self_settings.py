@@ -877,6 +877,21 @@ def _failed(what: str, error: Exception) -> str:
     return f"{what} couldn't be downloaded: {error}"
 
 
+def _once(size: str) -> str:
+    """A download's size as its card says it: "a one-time 486 MB"."""
+    return f"a one-time {size.removeprefix('about ')}"
+
+
+def _voice_question(parts: list) -> str:
+    """What Set up voice asks, in plain words: each part's own name is in the card's details."""
+    kinds = ["voice" if part.id == "kokoro" else "speech model" for part in parts]
+    if len(parts) == 1:
+        return f"To set up voice, Row-Bot needs a one-time download: a {kinds[0]} ({parts[0].size})."
+    each = [f"a {kind} ({part.size})" for kind, part in zip(kinds, parts)]
+    count = {2: "two", 3: "three"}.get(len(parts), str(len(parts)))
+    return f"To set up voice, Row-Bot needs {count} one-time downloads: {', '.join(each[:-1])} and {each[-1]}."
+
+
 def _prepare_voice_setup(setting: Setting, value: str) -> Change:
     from row_bot.data_paths import models_folder_words
     from row_bot.voice import setup as voice_setup
@@ -896,8 +911,7 @@ def _prepare_voice_setup(setting: Setting, value: str) -> Change:
         return " ".join(done) + " The person can press Talk now."
 
     return _download(setting, apply, title="Set up voice",
-                     question="Set up voice? Row-Bot downloads " + " and ".join(
-                         f"the {part.name} ({part.size})" for part in parts) + ".",
+                     question=_voice_question(parts),
                      description=(f"Row-Bot will download {voice_setup.describe(parts)}, and keep "
                                   f"{'it' if len(parts) == 1 else 'them'} in {models_folder_words()}. "
                                   "Voice then runs on this computer, so what you say never leaves it."))
@@ -924,7 +938,7 @@ def _prepare_browser_runtime(setting: Setting, value: str) -> Change:
         return "Row-Bot's browser is installed: websites work in the next step."
 
     return _download(setting, apply, title="Download Row-Bot's browser",
-                     question=f"Download Row-Bot's own browser ({OWN_BROWSER_SIZE}) now?",
+                     question=f"To use its own browser, Row-Bot needs {_once(OWN_BROWSER_SIZE)} download.",
                      description=(f"Row-Bot will download Chromium, the open-source browser Chrome is built on: "
                                   f"{OWN_BROWSER_SIZE} from {OWN_BROWSER_HOST}, {OWN_BROWSER_DISK} once unpacked in "
                                   "Row-Bot's data folder. Row-Bot uses it when this computer has no Chrome or "
@@ -960,7 +974,7 @@ def _prepare_search_model(setting: Setting, value: str) -> Change:
         return f"The search model ({status['label']}) is downloaded."
 
     return _download(setting, apply, title="Download the search model",
-                     question=f"Download the search model ({status['label']}, {size}) now?",
+                     question=f"To search your documents and memory, Row-Bot needs {_once(size)} download.",
                      description=(f"Row-Bot will download {status['label']} ({size}, from Hugging Face, "
                                   f"{model['model']}) and keep it in {models_folder_words()}. It finds things in "
                                   "your documents and memory on this computer."))
@@ -1014,7 +1028,7 @@ def _prepare_local_model(setting: Setting, value: str) -> Change:
                 f"main model: default_model {row['model_ref']}.")
 
     return _download(setting, apply, title=f"Download {row['name']}",
-                     question=f"Download {row['name']} ({size}) to run on this computer?",
+                     question=f"To run {row['name']} on this computer, Row-Bot needs {_once(size)} download.",
                      description=(f"Row-Bot will download {row['name']} ({size}, from {sources}). It runs on this "
                                   "computer, without sending your chats anywhere. Models in Settings shows the "
                                   "download and can remove it."))
@@ -1056,7 +1070,7 @@ def _prepare_speech_model(setting: Setting, value: str) -> Change:
                 "progress. Once it's in, Talk listens with it.")
 
     return _download(setting, apply, title=f"Download {row['name']}",
-                     question=f"Download {row['name']} ({size}) for Talk?",
+                     question=f"To use {row['name']} for Talk, Row-Bot needs {_once(size)} download.",
                      description=(f"Row-Bot will download {row['name']} ({size}, from {row['source']}; licence "
                                   f"{row['licence']}). It listens on this computer, so what you say stays here. "
                                   "Once it's in, Talk uses it. Voice in Settings shows the download and can "
@@ -2100,7 +2114,7 @@ def approval_payload(change: Change) -> dict:
     }
     if change.question:
         # A download reads as Row-Bot's other download cards do: what, how big, from where, kept where.
-        payload.update(question=change.question, risk_class="medium")
+        payload.update(question=change.question, approve_verb="Download", risk_class="medium")
         return payload
     payload["change"] = {"label": change.label, "where": change.where, "href": change.href,
                          "before": change.before.words if change.before else "", "after": change.after.words,

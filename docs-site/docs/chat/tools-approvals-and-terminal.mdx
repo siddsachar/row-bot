@@ -273,7 +273,7 @@ With **ElevenLabs Flash** chosen under **Speak with** in **Settings › Voice** 
 
 ### ffmpeg
 
-Video editing uses [ffmpeg](https://ffmpeg.org). Row-Bot doesn't include it: it uses the ffmpeg already on this computer (on `PATH`) when there is one. Otherwise, the first time it's needed, Row-Bot asks "Video editing needs ffmpeg (about 30 MB) from PyPI. Download it now?" (about 20 MB on a Mac) as a network download: **Ask** asks, **Auto**'s reviewer may approve it when you asked for an edit, **Hands-off** allows it, and **Block** refuses.
+Video editing uses [ffmpeg](https://ffmpeg.org). Row-Bot doesn't include it: it uses the ffmpeg already on this computer (on `PATH`) when there is one. Otherwise, the first time it's needed, Row-Bot asks "To edit videos, Row-Bot needs a one-time 30 MB video tool download." (about 20 MB on a Mac), with **Download** and **Not now**; the card also says where it comes from and its licence. It counts as a network download: **Ask** asks, **Auto**'s reviewer may approve it when you asked for an edit, **Hands-off** allows it, and **Block** refuses.
 
 - It downloads the `imageio-ffmpeg` 0.6.0 package for this computer from PyPI (`files.pythonhosted.org`) by its exact address, checks it against fingerprints saved in Row-Bot, and keeps only its ffmpeg program in Row-Bot's data folder. Nothing is installed with pip, and Row-Bot's own files aren't changed.
 - **Licence**: these ffmpeg programs are free software under the GNU GPL (version 3 or later on Windows and Linux, version 2 or later on Macs with Apple silicon). Row-Bot runs ffmpeg as a separate program; the source is at [ffmpeg.org](https://ffmpeg.org/download.html).

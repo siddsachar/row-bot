@@ -64,21 +64,22 @@ export const Button = forwardRef<
       onPointerDown={(event) => {
         props.onPointerDown?.(event);
         pointerFocusPrevented.current = event.defaultPrevented;
-        // WebKit does not focus pointer-clicked buttons. Record a real opener
-        // before imperative dialogs run, respecting Radix's focus decisions.
-        if (event.button === 0 && !event.defaultPrevented && !props.disabled)
-          event.currentTarget.focus({ preventScroll: true });
       }}
       onClick={(event) => {
-        // WebKit's native mousedown can blur the pointerdown focus. Capture
-        // the opener at click time before an imperative overlay opens.
+        // WebKit does not focus a pressed button: do it before an overlay opens
+        // and records its opener. Other browsers already have, and focus moved
+        // by a script instead can draw a keyboard's ring, here and on Close.
         if (
+          document.activeElement !== event.currentTarget &&
           event.detail > 0 &&
           event.button === 0 &&
           !pointerFocusPrevented.current &&
           !props.disabled
         )
-          event.currentTarget.focus({ preventScroll: true });
+          event.currentTarget.focus({
+            preventScroll: true,
+            focusVisible: false,
+          } as FocusOptions);
         props.onClick?.(event);
       }}
     />

@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import {
   accessibility,
   assertNoOverflow,
@@ -7,7 +7,13 @@ import {
   screenshot,
   test,
 } from './evidence';
-import { asPairedPhone, onPhone, PHONES, tapPath } from './phone-helpers';
+import {
+  asPairedPhone,
+  onPhone,
+  PHONES,
+  smallControls,
+  tapPath,
+} from './phone-helpers';
 import { fixtureHeaders } from './surface-helpers';
 import { composer, openConversation } from './unified-helpers';
 
@@ -162,6 +168,64 @@ for (const phone of PHONES)
       await sheet.getByRole('button', { name: 'Deny', exact: true }).tap();
       await expect(sheet).toBeHidden();
       await expect(card(page, title)).toHaveCount(0);
+    });
+
+    test('Home keeps a finger’s 44 px everywhere, the Ask box is one line until there are words, and the text follows the person’s font size', async ({
+      page,
+    }, info) => {
+      const title = `Seed order ${width}`;
+      await waitingCommit(page, title);
+      await openHome(page);
+      await expect(
+        card(page, title).getByRole('button', {
+          name: 'Approve: Commit changes?',
+        }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole('list', { name: 'Recent' }).getByRole('button').first(),
+      ).toBeVisible();
+      expect(await smallControls(page)).toEqual([]);
+
+      // Empty, + · words · mic · Talk share a line.
+      const ask = page.getByRole('textbox', { name: 'Ask Row-Bot' });
+      const add = page.getByRole('button', {
+        name: 'Add photos or files in a new chat',
+      });
+      const top = async (part: Locator) => (await part.boundingBox())!.y;
+      const wide = async () => (await ask.boundingBox())!.width;
+      expect(await top(add)).toBeCloseTo(await top(ask), 0);
+      expect(
+        await top(page.getByRole('button', { name: 'Talk', exact: true })),
+      ).toBeCloseTo(await top(ask), 0);
+      const narrow = await wide();
+      // Words get the whole width, over + and Start chat.
+      await ask.fill('Order more tomato seeds');
+      expect(await wide()).toBeGreaterThan(narrow + 100);
+      expect(await top(add)).toBeGreaterThanOrEqual((await top(ask)) + 44);
+      await expect(
+        page.getByRole('button', { name: 'Start chat' }),
+      ).toBeInViewport();
+      expect(await smallControls(page)).toEqual([]);
+      await screenshot(page, info, `phone-look-home-asking-${width}`);
+      await ask.fill('');
+      expect(await wide()).toBeCloseTo(narrow, 0);
+
+      // A larger font size, as a browser's own setting gives: rem follows it.
+      const size = () =>
+        page
+          .getByRole('heading', { level: 2, name: /^Good / })
+          .evaluate((node) => parseFloat(getComputedStyle(node).fontSize));
+      expect(await size()).toBe(22);
+      await page.addStyleTag({
+        content: ':root { font-size: 140% !important }',
+      });
+      expect(await size()).toBeCloseTo(35, 0);
+      await assertNoOverflow(page);
+      expect(await smallControls(page)).toEqual([]);
+      await screenshot(page, info, `phone-look-home-large-text-${width}`);
+      await card(page, title)
+        .getByRole('button', { name: 'Deny: Commit changes?' })
+        .tap();
     });
 
     test('Now lists a chat at work and opens it in one tap; Recent opens a chat in one tap', async ({

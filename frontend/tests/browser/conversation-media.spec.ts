@@ -64,7 +64,7 @@ test('the first edit asks once to download ffmpeg, then shows the download with 
   await send(page, 's4 consent fixture');
 
   const question =
-    'Video editing needs ffmpeg (about 30 MB) from PyPI. Download it now?';
+    'To edit videos, Row-Bot needs a one-time 30 MB video tool download.';
   const card = page.getByRole('complementary', {
     name: `Approval required: ${question}`,
   });
@@ -73,7 +73,7 @@ test('the first edit asks once to download ffmpeg, then shows the download with 
   await everywhere(page, info, 'ffmpeg-consent', () =>
     card.scrollIntoViewIfNeeded(),
   );
-  await card.getByRole('button', { name: 'Approve', exact: true }).click();
+  await card.getByRole('button', { name: 'Download', exact: true }).click();
 
   const transcript = page.getByRole('log', { name: 'Conversation' });
   const download = transcript.getByRole('group', {

@@ -1,0 +1,74 @@
+"""Whether a way to connect is still kept up: archived, deprecated, moved, or in early access.
+
+Read from what ships with Row-Bot only (the app directory, the Registry index and its signals), never the network.
+A reviewed way decides for itself: a vendor's hosted server is not archived because the repository it came from is.
+"""
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+from row_bot.integrations import apps
+
+ENDED = frozenset({"archived", "deprecated", "moved"})  # Never suggested or leading; adding one is "Install anyway".
+FINISHES = frozenset({"continue_setup", "fix", "turn_on"})  # Not worth doing for an ended one that has a successor.
+_REGISTRY = "Its publisher marked it deprecated in the MCP Registry."
+_REPOSITORY = "Its source repository is archived, so it gets no more updates."
+
+
+def _state(state: str, note: str, *, since: str = "", no_fixes: bool = False) -> dict:
+    return {"state": state, "note": note[:256], "since": since, "no_fixes": no_fixes}
+
+
+def successor(app: apps.App, way: apps.Way) -> apps.Way | None:
+    """The way of the same app that replaces an ended one."""
+    return next((other for other in app.ways if way.successor and way.successor in other.refs()), None)
+
+
+def of_way(app: apps.App, way: apps.Way) -> dict | None:
+    """A reviewed way's own state. One replaced by the same kind of server moved (a package's new name); one replaced
+    by another kind (a local server by the vendor's hosted one) ended as its vendor says."""
+    if way.lifecycle == "early_access":
+        return _state("early_access", way.note, since=way.since)
+    if way.lifecycle not in apps.ENDED:
+        return None
+    after = successor(app, way)
+    return _state("moved" if after is not None and after.kind == way.kind else way.lifecycle, way.note, since=way.since,
+                  no_fixes=way.no_fixes)
+
+
+def _way_state(way: apps.Way) -> dict | None:
+    return next((of_way(app, way) for app in apps.catalog()[0].values() if way in app.ways), None)
+
+
+def listed(row: dict, status: str = "") -> dict | None:
+    """A catalog entry's state. ``status``: the Registry's word on its record."""
+    # A package is its vendor's whoever lists it; a stranger's record of a vendor's address is judged by itself.
+    way = (apps.way_at(row["id"], row["canonical_identity"])
+           if row["app"] or not row["canonical_identity"].startswith("mcp:endpoint:") else None)
+    if way is not None:
+        return _way_state(way)
+    return _signals(status, row["archived"])
+
+
+def _signals(status: str, archived: bool) -> dict | None:
+    return _state("deprecated", _REGISTRY) if status == "deprecated" else _state("archived", _REPOSITORY) if archived else None
+
+
+def saved(cfg: Mapping[str, Any]) -> dict | None:
+    """A saved connection's state: its reviewed way's, else what its Registry record and repository say."""
+    from row_bot.integrations import facts, index
+    from row_bot.mcp_client import registry_signals
+    found = apps.way_of(cfg)
+    if found is not None:
+        return of_way(*found)
+    source = cfg.get("source") if isinstance(cfg.get("source"), Mapping) else {}
+    if source.get("marketplace") != "official":
+        return None
+    name = str(source.get("registry_name") or "")
+    repository = registry_signals.repository(facts.repository(str(source.get("url") or "")))
+    return _signals(index.status_of(name) if name else "", bool(repository and repository.archived))
+
+
+def ended(row: Mapping[str, Any]) -> bool:
+    return bool(row.get("upkeep")) and row["upkeep"]["state"] in ENDED

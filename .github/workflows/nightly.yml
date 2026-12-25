@@ -56,6 +56,10 @@ concurrency:
 env:
   # Every Row-Bot these jobs start keeps install stats off: nothing reaches the real stats service.
   ROW_BOT_INSTALL_COUNT: "0"
+  # A fetch from GitHub sometimes goes silent for 7 to 21 minutes. After a silent minute git gives up, and
+  # actions/checkout tries again (three times in all).
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "60"
 
 jobs:
   python-linux:

@@ -2487,6 +2487,26 @@ class _DeletionAwareSqliteSaver(SqliteSaver):
         if _thread_write_blocked(_checkpoint_config_thread_id(config)):
             return
         super().put_writes(config, writes, task_id, task_path)
+        self._drop_late_writes(config)
+
+    def _drop_late_writes(self, config) -> None:
+        """Delete the writes just saved when their checkpoint is already gone as superseded.
+
+        LangGraph saves a step's writes on other threads, so on a busy computer they can come after
+        ``_drop_superseded``. Writes that come before their own checkpoint are for a newer one, and stay."""
+        configurable = config.get("configurable", {})
+        key = (str(configurable.get("thread_id") or ""), str(configurable.get("checkpoint_ns") or ""))
+        own = (*key, str(configurable.get("checkpoint_id") or ""))
+        with self.cursor(transaction=False) as cur:
+            late = cur.execute(
+                "SELECT ? < (SELECT checkpoint_id FROM checkpoints WHERE thread_id = ? AND checkpoint_ns = ? "
+                "ORDER BY checkpoint_id DESC LIMIT 1 OFFSET ?) AND NOT EXISTS (SELECT 1 FROM checkpoints "
+                "WHERE thread_id = ? AND checkpoint_ns = ? AND checkpoint_id = ?)",
+                (own[2], *key, CHECKPOINTS_KEPT - 1, *own),
+            ).fetchone()[0]
+        if late:
+            with self.cursor() as cur:
+                cur.execute("DELETE FROM writes WHERE thread_id = ? AND checkpoint_ns = ? AND checkpoint_id = ?", own)
 
     async def aput(self, config, checkpoint, metadata, new_versions):
         if _thread_write_blocked(_checkpoint_config_thread_id(config)):
