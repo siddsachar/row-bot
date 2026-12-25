@@ -10588,6 +10588,11 @@ def l2c_learning(action: str, name: str = "", x_fixture_token: str = Header(defa
         if not isinstance(current, _FixtureDownloads):
             raise HTTPException(409, "Install the L1a stand-ins first")
         current.set("installed")
+        # A running Row-Bot with Learning on by default has its store: start-up makes it (O195), and this
+        # fixture never runs start-up. The count needs it, whichever spec runs first.
+        from row_bot import learning
+
+        learning.ensure_store()
         planner, makes, engine = _FixturePlanner(), _FixtureReleases(), FakeEngine(seconds_per_step=_L2C_SECONDS)
         lease = FakeLease(since_activity=3600.0)
         runner.configure(engine=engine, dataset=FakeDataset(examples=_L2C_EXAMPLES), lease=lease, planner=planner,
@@ -10603,11 +10608,6 @@ def l2c_learning(action: str, name: str = "", x_fixture_token: str = Header(defa
     supervisor = runner.get().supervisor
     if action == "examples":  # name: "37" (needs more), "154" (enough) or "counting" (not counted yet, L-4)
         if name == "counting":
-            # A running Row-Bot with Learning on by default has its store: start-up makes it (O195), and this
-            # fixture never runs start-up. The count needs it.
-            from row_bot import learning
-
-            learning.ensure_store()
             planner.counts = None
         else:
             counted = planner.counts is None
