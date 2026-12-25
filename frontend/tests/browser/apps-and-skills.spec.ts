@@ -573,7 +573,10 @@ test('Apps works with the keyboard and names everything for screen readers', asy
   await openApps(page, context);
   await page.getByRole('searchbox', { name: 'Search apps' }).focus();
   await page.keyboard.type('context7');
-  const card = page.getByRole('link', { name: /^Context7/ }).first();
+  // The search's own result: the list shown before it goes as the results come, and the focus with it.
+  const card = page
+    .getByRole('region', { name: 'Best match' })
+    .getByRole('link', { name: /^Context7/ });
   await expect(card).toBeVisible();
   await card.focus();
   await page.keyboard.press('Enter');
