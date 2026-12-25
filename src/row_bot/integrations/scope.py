@@ -388,7 +388,9 @@ def suggestions(need: str, message: str = "") -> list[dict]:
     plain = {app.id for app in apps.only_words(need)} - {app.id for app in guessed}
     listed = [row for row in listed if (row.get("app") or {}).get("id") not in plain]  # "A sanity check" isn't Sanity.
     backed = [row for row in listed if row["label"] != "community"]
-    backed = [row for row in backed if row["match"] != "description"] or backed  # A mention alone never pads the card.
+    said = [row for row in backed if row["match"] != "description"]
+    # A mention alone never pads the card, and one word of an everyday request isn't enough: "find a job" isn't CircleCI.
+    backed = said or ([] if apps.asks_for_one_thing(need) else backed)
     if backed:  # An app perhaps named ("tickets in plain") comes first, never instead of what the words ask for.
         found = [card for app in guessed if apps.on_topic(app, need) for card in own(app)]
         return _fitting(_once([*found, *filter(None, (app_card(row["id"]) for row in backed))], *asked))

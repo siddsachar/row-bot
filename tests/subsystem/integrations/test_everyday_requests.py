@@ -99,6 +99,7 @@ REQUESTS = [
     ("who is on call", "pagerduty", "google"),
     ("scrape a web page", "firecrawl", ""),
     ("solve an equation", "wolfram-alpha", ""),
+    ("report a bug", "linear", ""), ("find a vulnerability in my code", "snyk", "circleci"),
     # Told by name, however it is typed
     ("connect my box account", "box", ""),
     ("trello cards", "trello", ""),
@@ -216,6 +217,14 @@ def test_both_spellings_ask_for_the_same(british, american):
 @pytest.mark.parametrize("need", NOTHING)
 def test_a_request_no_app_does_brings_none(need):
     assert offered(need) == []
+
+
+def test_one_everyday_word_in_a_vendors_listing_is_not_enough(tmp_path, monkeypatch):
+    """Found on the real index: "find a job" offered CircleCI, whose listing speaks of failed jobs."""
+    use_registry(monkeypatch, tmp_path, [listing("com.circleci/mcp", "CircleCI", url="https://mcp.circleci.com/mcp",
+                                                 description="Read the logs of a failed job.")])
+    assert offered("find a job") == []
+    assert offered("logs of a failed job") == ["CircleCI"]  # What the listing says, asked for in full.
 
 
 @pytest.mark.parametrize("need", MADE_HERE)

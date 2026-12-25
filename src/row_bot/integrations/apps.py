@@ -848,6 +848,11 @@ def doing(text: str, *, sure: bool = False) -> list[App]:
                   key=lambda app: (app.featured_rank is None, app.featured_rank or 0, app.name))
 
 
+def asks_for_one_thing(text: str) -> bool:
+    """Whether a request is an action and one word for the thing ("find a job"): too little to match a listing's text on."""
+    return any(kind and len(things) == 1 for kind, things, _ in map(_asked, _CLAUSES.split(text.casefold())))
+
+
 def made_here(text: str) -> bool:
     """Whether a request is to make what Row-Bot makes itself (a presentation, a picture, a letter), so no app is needed."""
     return any(kind == "make" and things & _MADE_HERE for kind, things, _ in map(_asked, _CLAUSES.split(text.casefold())))
