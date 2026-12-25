@@ -167,8 +167,8 @@ tiers.
   Linux PR lane in one command: `quality` (lock files, ruff safety and
   deserialization lint, dependency and client-platform checks),
   `client-foundation`, runtime dependencies, one deterministic pytest pass
-  without the `slow` tests (coverage recorded, not gated) and the strict app
-  smoke.
+  without the `slow` tests and the strict app smoke. It records no coverage;
+  the nightly's Linux run does.
 - OS-sensitive code: `uv run python scripts/run_test_matrix.py platform` (the
   `platform` tests and a launcher smoke) on your own OS; CI runs it on Windows
   (Python 3.13, as shipped) and macOS for every pull request.
