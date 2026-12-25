@@ -5,12 +5,13 @@ folder and its half-made package stay, and so does a finished package whose app 
 start, in the background, a folder goes only when all of this holds:
 
 1. Its name is one this code gives, and it is a real folder: never a file, a link or a junction.
-2. Nothing Row-Bot keeps names it: the settings, a copy of them it may put back, or an unfinished setup. When
+2. Nothing names it: the settings in use, nor anything the person can still go back to (``kept_settings``). When
    any of those can't be read, every package stays. A throwaway folder is never named anywhere.
 3. Nothing directly in it is newer than a day, so an install still running keeps its folders.
 
 What's removed is renamed first, all of it or nothing, so a folder in use stays whole. Two starts at once don't
-share the work: the second leaves it to the first. The log says how many went and how much space, never a path or an app's name.
+share the work: the second leaves it to the first. The log says how many went and how much space, never a path or
+an app's name. A new install always gets a folder of its own: a new random name, never one that is there already.
 """
 from __future__ import annotations
 
@@ -19,7 +20,6 @@ import logging
 import os
 import re
 import shutil
-import sqlite3
 import stat
 import threading
 import time
@@ -28,18 +28,13 @@ from pathlib import Path
 
 from row_bot.data_folder_lock import DataFolderLock
 from row_bot.data_paths import get_row_bot_data_dir
-from row_bot.mcp_client import packages
+from row_bot.mcp_client import kept_settings, packages
 
 logger = logging.getLogger(__name__)
 
 _STAGING = re.compile(r"\.r[a-f0-9]{10}")
 _DAY = 24 * 60 * 60.0
 _DELAY = 60.0  # Seconds after start-up, when apps have started.
-_COPY_BYTES = 64 * 1024 * 1024
-
-
-class _Unreadable(Exception):
-    """Something that may name a package can't be read, so no package may go."""
 
 
 def _real_folder(path: Path) -> bool:
@@ -76,50 +71,25 @@ def _size(folder: Path) -> int:
     return total
 
 
-def _kept_copies(data: Path) -> list[Path]:
-    """Copies of the settings Row-Bot may put back: of a save (all of it, whatever its name), of a move from
-    another app, and of the profile a restore set aside. A backup file holds its own packages."""
-    copies = []
-    saves = data / ".row-bot-edit-recovery"
-    if os.path.lexists(saves):
-        if not _real_folder(saves):
-            raise _Unreadable
-        copies += _inside(saves)
-    for name in ("mcp_servers.json", "plugin_state.json"):
-        copies += [*data.glob("migration-backups/*/" + name), *data.glob("before-restore-*/" + name)]
-    return copies
-
-
 def _named(wanted: set[str]) -> set[str]:
-    """Which of the WANTED package folders the settings, their kept copies or an unfinished setup name. Any text
+    """Which of the WANTED package folders the settings name, or anything the person can still go back to. Any text
     with the folder's name in it counts, so a doubt keeps the folder."""
     from row_bot.mcp_client import config
     from row_bot.plugins import state
-    from row_bot.runtime import admissions
     data = get_row_bot_data_dir(create=False)
-    texts: list[bytes] = []
     try:
         if Path(config.CONFIG_PATH).parent != data or Path(state._STATE_PATH).parent != data:
-            raise _Unreadable
+            raise kept_settings.Unreadable
         if config.configuration_recovery_required():
-            raise _Unreadable
+            raise kept_settings.Unreadable
         saved = config.read_saved_configuration()
         if not saved.exists:  # A package is only ever made for a saved app: its settings are missing.
-            raise _Unreadable
+            raise kept_settings.Unreadable
         plugins = config.read_saved_document(state._STATE_PATH, configuration=False)
-        texts += [json.dumps(document).encode() for document in (saved.document, plugins.document)]
-        for copy in _kept_copies(data):
-            if copy.is_symlink() or not copy.is_file() or copy.stat().st_size > _COPY_BYTES:
-                raise _Unreadable
-            texts.append(copy.read_bytes())
-        unfinished = admissions.read_unfinished_commands(prefixes=("settings:mcp", "settings:plugin:", "integrations:plan:"))
-        if unfinished["overflow"]:
-            raise _Unreadable
-        for row in unfinished["items"]:
-            texts.append(json.dumps(admissions.receipt(row["owner_id"], row["command_id"])).encode())
-    except (OSError, ValueError, sqlite3.Error, config.McpConfigurationError, admissions.AdmissionError) as error:
-        raise _Unreadable from error
-    return {name for name in wanted if any(name.encode() in text for text in texts)}
+    except config.McpConfigurationError as error:
+        raise kept_settings.Unreadable from error
+    texts = [json.dumps(saved.document), json.dumps(plugins.document), *kept_settings.read()]
+    return {name for name in wanted if any(name in text for text in texts)}
 
 
 def _remove(folder: Path) -> int | None:
@@ -171,7 +141,7 @@ def _clear(old: list[Path]) -> tuple[int, int]:
     made = {folder.name for folder in old if packages._PACKAGE_ID.fullmatch(folder.name)}
     try:
         kept = _named(made) if made else set()
-    except _Unreadable:
+    except kept_settings.Unreadable:
         logger.info("Unfinished app installs weren't cleared: Row-Bot's app settings can't all be read right now")
         kept = made
     freed = [size for folder in old if folder.name not in kept and (size := _remove(folder)) is not None]

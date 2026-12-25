@@ -9,6 +9,7 @@ import subprocess
 import sys
 import threading
 import time
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -161,22 +162,25 @@ def test_a_plugins_app_keeps_its_package_even_while_the_plugin_is_off(data):
 
 
 @pytest.mark.parametrize("copy", [".row-bot-edit-recovery/{id}/previous", "migration-backups/20261201/mcp_servers.json",
-                                  "before-restore-20261201/mcp_servers.json", "before-restore-20261201/plugin_state.json"])
-def test_a_package_named_in_a_copy_of_the_settings_stays(data, copy):
+                                  "before-restore-20261201/mcp_servers.json", "before-restore-20261201/plugin_state.json",
+                                  "before-restore-20261201/.row-bot-edit-recovery/{id}/candidate",
+                                  ".restore-pending/files/mcp_servers.json", "mcp_servers.json.bak", "plugin_state-old.json"])
+def test_a_package_named_in_anything_the_person_can_go_back_to_stays(data, copy):
     folder(data, PACKAGE)
     kept = data / copy.format(id=uuid4())
-    kept.parent.mkdir(parents=True)
+    kept.parent.mkdir(parents=True, exist_ok=True)
     kept.write_text(json.dumps({"version": 1, "servers": {"Notes": app(PACKAGE)}}))
     assert package_leftovers.clear() == (0, 0) and left(data) == [PACKAGE]
     kept.unlink()
     assert package_leftovers.clear() == (1, 1000)
 
 
-def test_a_package_an_unfinished_setup_names_stays_until_the_setup_ends(data):
+@pytest.mark.parametrize("target", ["integrations:plan:owner:item", "settings:anything", "something else"])
+def test_a_package_an_unfinished_command_names_stays_until_the_command_ends(data, target):
     folder(data, PACKAGE)
     plan = str(uuid4())
     record = {"_commands": {"runtime:package": {"preview_id": PACKAGE}}, "_locks": "x" * 300_000}  # A big app's lock.
-    admissions.claim_command("owner", plan, {"command_id": plan, "type": "integrations.plan"}, "integrations:plan:owner:item")
+    admissions.claim_command("owner", plan, {"command_id": plan, "type": "integrations.plan"}, target)
     admissions.command_progress("owner", plan, {"plan": record})
     assert package_leftovers.clear() == (0, 0) and left(data) == [PACKAGE]
     admissions.complete_command("owner", plan, {"command_id": plan, "status": "completed"})
@@ -197,7 +201,9 @@ def unreadable_plugins(data):
 
 def unreadable_copy(data):
     (data / ".row-bot-edit-recovery").mkdir()
-    link(data / ".row-bot-edit-recovery" / "copy", data / "mcp_packages")
+    (data / "gone").mkdir()
+    link(data / ".row-bot-edit-recovery" / str(uuid4()), data / "gone")
+    (data / "gone").rmdir()
 
 
 def recovering_settings(data):
@@ -264,6 +270,37 @@ def test_two_starts_that_race_take_every_folder_between_them(data):
     with ThreadPoolExecutor(2) as starts:
         found = [run.result(30) for run in [starts.submit(start) for _ in range(2)]]
     assert sum(count for count, _ in found) == 20 and left(data) == []
+
+
+def test_a_set_up_during_the_clean_up_gets_a_folder_of_its_own(data, monkeypatch):
+    """A package's folder has a new random name every time, never one that is there already."""
+    Tools(monkeypatch, data)
+    self_contained(monkeypatch)
+    lock, made, remove = packages.resolve(NPM), [], package_leftovers._remove
+    leftovers = [f"{number:012x}" for number in range(5)]
+    for name in leftovers:
+        folder(data, name)
+
+    def during(path):
+        made.append(packages.inspect("owner", NPM, lock)["preview_id"])
+        return remove(path)
+    monkeypatch.setattr(package_leftovers, "_remove", during)
+    assert package_leftovers.clear() == (5, 5000)
+    assert len(set(made)) == 5 and not set(made) & set(leftovers) and left(data) == sorted(made)
+    assert all((data / "mcp_packages" / name / "main.js").exists() for name in made)
+
+
+@pytest.mark.parametrize("name", [STAGING, PACKAGE])
+def test_even_the_same_name_by_chance_never_reuses_a_folder(data, monkeypatch, name):
+    Tools(monkeypatch, data)
+    self_contained(monkeypatch)
+    lock = packages.resolve(NPM)
+    folder(data, name)
+    names = iter(["f" * 32, "0123456789" * 3] if name == STAGING else ["0123456789ab" * 3])
+    monkeypatch.setattr(packages, "uuid4", lambda: SimpleNamespace(hex=next(names)))
+    with pytest.raises(FileExistsError):
+        packages.inspect("owner", NPM, lock)
+    assert left(data) == [name] and (data / "mcp_packages" / name / "main.js").read_text() == "x" * 400
 
 
 def test_start_up_never_waits_for_it_and_its_errors_never_show(data, monkeypatch, caplog):

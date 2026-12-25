@@ -14,7 +14,7 @@ import pytest
 from row_bot import secret_store
 from row_bot.application import capability_configuration_controls as controls
 from row_bot.application import left_sign_ins
-from row_bot.mcp_client import auth, config
+from row_bot.mcp_client import auth, config, kept_settings
 from row_bot.runtime import admissions
 from tests.subsystem.mcp.test_capability_catalog_controls import owner  # noqa: F401
 from tests.subsystem.plugins.conftest import MemoryKeyring
@@ -332,7 +332,7 @@ def test_a_start_deletes_nothing_while_a_copy_of_the_settings_is_in_doubt(keycha
     _copy_of_settings("the profile a restore set aside", uuid4().hex)
     with monkeypatch.context() as doubt:
         if problem == "is far too big":
-            doubt.setattr(left_sign_ins, "_COPY_BYTES", 10)
+            doubt.setattr(kept_settings, "_COPY_BYTES", 10)
         else:
             name = "read_bytes" if problem == "can't be read" else "iterdir"
             real = getattr(Path, name)
