@@ -2,13 +2,23 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from functools import lru_cache
 from typing import Any, Sequence
 
+import httpx
 from pydantic import model_validator
 
 from row_bot.providers.tool_schema import gemini_tools
 from row_bot.providers.transports.cancellable_http import cancellable_http_client, stop_ends_retry_waits
+
+# Google's SDK gives its requests no limit, so one on a dead connection would never end. A model may think for minutes
+# before it answers: the limit is on silence, not on the answer, as OpenAI's and Anthropic's SDKs have it.
+GOOGLE_TIMEOUT = httpx.Timeout(600, connect=5.0)
+
+
+class GoogleTimeout(TimeoutError):
+    """Google sent nothing for as long as ``GOOGLE_TIMEOUT`` allows. Google's SDK doesn't ask again after it."""
 
 
 @lru_cache(maxsize=4)
@@ -32,6 +42,32 @@ def _gemini_class(base: type) -> type:
     return ChatGemini
 
 
+def _limit_silence(request: httpx.Request) -> None:
+    # The SDK sends each request with no limit, whatever its client's is. Its own setting (``http_options.timeout``)
+    # would also tell Google to give up then (``X-Server-Timeout``).
+    limits: Mapping[str, Any] = request.extensions.get("timeout") or {}
+    if all(limit is None for limit in limits.values()):
+        request.extensions["timeout"] = GOOGLE_TIMEOUT.as_dict()
+
+
+def google_http_client(**kwargs: Any) -> httpx.Client:
+    """The HTTP client for a Google SDK client (its ``http_options`` take it as ``httpx_client``): Stop ends its
+    requests at once, and one Google leaves silent ends after ``GOOGLE_TIMEOUT``."""
+    return cancellable_http_client(unanswered=GoogleTimeout, **{
+        "follow_redirects": True, "timeout": GOOGLE_TIMEOUT, "event_hooks": {"request": [_limit_silence]}, **kwargs})
+
+
+def google_media_client(api_key: str, *, http_options: Mapping[str, Any] | None = None, **kwargs: Any) -> Any:
+    """Google's SDK client for pictures and videos. It asks once: each answer may be paid for."""
+    from google import genai
+
+    client = genai.Client(api_key=api_key, http_options={
+        "httpx_client": google_http_client(), "retry_options": {"attempts": 1}, **(http_options or {})}, **kwargs)
+    # The SDK's interactions read ``attempts`` as tries after the first, and its constructor makes 0 a 1.
+    client._api_client._http_options.retry_options.attempts = 0
+    return client
+
+
 def _let_stop_end_requests(client: Any) -> None:
     """Send this Google SDK client's requests through Row-Bot's HTTP client, and let Stop end its retry waits."""
     from tenacity import nap  # Google's SDK waits with tenacity
@@ -39,7 +75,7 @@ def _let_stop_end_requests(client: Any) -> None:
     # LangChain builds the SDK client and takes no HTTP client for it.
     requests = client._api_client
     requests._httpx_client.close()
-    requests._httpx_client = cancellable_http_client(follow_redirects=True)
+    requests._httpx_client = google_http_client()
     stop_ends_retry_waits(nap)
 
 

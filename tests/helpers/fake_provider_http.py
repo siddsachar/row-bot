@@ -111,6 +111,10 @@ class FakeProviderServer:
             raise AssertionError(f"request {index} was never held")
         return request
 
+    def answer_with(self, replies: Sequence[Hold | Reply]) -> None:
+        """A new script, for replies that name this server's own address."""
+        self._replies = list(replies)
+
     def start(self) -> None:
         self._spawn(self._accept)
 

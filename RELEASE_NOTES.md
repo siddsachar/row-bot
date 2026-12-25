@@ -311,6 +311,13 @@ once.
 
 - **Stop ends a Gemini reply at once** - with a Gemini model, Stop did nothing until Google answered. It now ends the
   request straight away, as with the other providers.
+- **Stop ends a picture or video being made** - Stop waited until the provider had finished, for up to minutes, with
+  every provider except ChatGPT. It now ends the request, the wait for a video and its download at once, and the watching
+  of a video too. A video the provider has already started may still be finished, and charged, there.
+- **Pictures and videos are asked for once** - when OpenAI, Requesty or Gemini Omni was busy, Row-Bot asked for the same
+  picture or video up to four times by itself, and each one may be paid for.
+- **A silent Gemini no longer holds a chat forever** - when nothing arrives for 10 minutes, the reply ends and says so.
+  Before, a workflow could wait on a dead connection until someone stopped it.
 - **Stop while a provider is busy** - when a provider is overloaded, Row-Bot waits before it tries again. Stop now ends
   that wait too, which could last a minute.
 - **Slow OpenRouter models are asked once** - when OpenRouter sent nothing for 5 seconds, Row-Bot sent the request again,

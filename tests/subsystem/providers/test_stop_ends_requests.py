@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any
 
+import httpx
 import pytest
 from langchain_core.messages import HumanMessage
 
@@ -307,3 +308,19 @@ def test_a_call_stopped_before_it_starts_sends_nothing(name: str, monkeypatch) -
         assert not worker.is_alive()  # a request sent would be held open
         assert server.seen == []
         assert received == []
+
+
+@pytest.mark.parametrize("reply", [HOLD, Hold(chunks=(GEMINI_FIRST,))], ids=["no-answer", "mid-answer"])
+def test_a_gemini_request_left_silent_ends_and_is_not_sent_again(reply, monkeypatch) -> None:
+    from row_bot.providers.transports import google_gemini
+
+    monkeypatch.setattr(google_gemini, "GOOGLE_TIMEOUT", httpx.Timeout(0.3, connect=5.0))
+    with fake_provider_http([reply]) as server:
+        model = FAMILIES["google"].build(server.url, monkeypatch)
+
+        with pytest.raises((google_gemini.GoogleTimeout, httpx.ReadTimeout), match="timed out"):
+            list(model.stream(PROMPT))
+
+        assert len(server.seen) == 1
+        # Google's own time limit is its to choose: nothing about ours is sent.
+        assert "x-server-timeout" not in server.seen[0].headers

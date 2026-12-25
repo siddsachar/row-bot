@@ -64,9 +64,9 @@ def test_qwen_gets_the_size_asked(media):
 @pytest.mark.parametrize(("model", "sent"), [("gpt-image-2", "2560x1440"), ("gpt-image-1.5", "1536x1024")])
 def test_openai_gets_the_size_asked_or_a_fixed_size_models_nearest(media, monkeypatch, model, sent):
     requests = []
-    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(OpenAI=lambda **kwargs: SimpleNamespace(
+    monkeypatch.setattr("openai.OpenAI", lambda **kwargs: SimpleNamespace(
         images=SimpleNamespace(generate=lambda **request: requests.append(request) or SimpleNamespace(
-            data=[SimpleNamespace(b64_json=_png(160, 90))])))))
+            data=[SimpleNamespace(b64_json=_png(160, 90))]))))
     media.image = f"openai/{model}"
 
     media.image_tool._generate_image("a lighthouse", size="2560x1440")

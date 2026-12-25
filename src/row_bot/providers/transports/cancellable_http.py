@@ -60,6 +60,15 @@ def _shut(sock: Any) -> None:
         pass  # already closed
 
 
+def sleep_until_stop(seconds: float, *, stopped: type[RequestStopped] = RequestStopped) -> None:
+    """``time.sleep``, but Stop ends it at once: the run it is in raises ``stopped``. Outside a run it only sleeps."""
+    scope = current_cancellation_scope()
+    if scope is None:
+        time.sleep(seconds)
+    elif scope.stop_event.wait(seconds):
+        raise stopped("execution_cancelled")
+
+
 class _TimeUntilStop:
     """``time``, but a sleep ends when the run it is in is stopped."""
 
@@ -70,11 +79,7 @@ class _TimeUntilStop:
         return getattr(time, name)
 
     def sleep(self, seconds: float) -> None:
-        scope = current_cancellation_scope()
-        if scope is None:
-            time.sleep(seconds)
-        elif scope.stop_event.wait(seconds):
-            raise self._stopped("execution_cancelled")
+        sleep_until_stop(seconds, stopped=self._stopped)
 
 
 def stop_ends_retry_waits(sdk: ModuleType, *, stopped: type[RequestStopped] = RequestStopped) -> None:
@@ -165,15 +170,18 @@ def _raise_if_stopped(stopped: type[RequestStopped], error: Exception) -> None:
 
 
 class _StoppableClient(httpx.Client):
-    def __init__(self, *, stopped: type[RequestStopped], **kwargs: Any) -> None:
+    def __init__(self, *, stopped: type[RequestStopped], unanswered: type[Exception] | None, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._stopped = stopped
+        self._unanswered = unanswered
 
     def send(self, request: httpx.Request, **kwargs: Any) -> httpx.Response:
         try:
             return super().send(request, **kwargs)
         except Exception as error:
             _raise_if_stopped(self._stopped, error)
+            if self._unanswered is not None and isinstance(error, httpx.ReadTimeout):
+                raise self._unanswered("The provider sent no answer: the request timed out.") from error
             raise
 
 
@@ -219,13 +227,17 @@ def _client_kwargs(kwargs: dict[str, Any], *, asynchronous: bool, stopped: type[
     return {**kwargs, "event_hooks": hooks}
 
 
-def cancellable_http_client(*, stopped: type[RequestStopped] = RequestStopped, **kwargs: Any) -> httpx.Client:
+def cancellable_http_client(*, stopped: type[RequestStopped] = RequestStopped,
+                            unanswered: type[Exception] | None = None, **kwargs: Any) -> httpx.Client:
     """An ``httpx.Client`` whose requests Stop ends at once (see the module docstring).
 
     ``stopped`` is the error a stopped request raises: an SDK's own subclass of ``RequestStopped``, so the SDK
-    doesn't retry it. A caller's event hooks run first.
+    doesn't retry it. ``unanswered`` is the error for a request that was sent and got no answer in time, for an SDK
+    that would send it again: the provider may still be working on it, and charge for each. A caller's event hooks
+    run first.
     """
-    return _StoppableClient(stopped=stopped, **_client_kwargs(kwargs, asynchronous=False, stopped=stopped))
+    return _StoppableClient(stopped=stopped, unanswered=unanswered,
+                            **_client_kwargs(kwargs, asynchronous=False, stopped=stopped))
 
 
 def cancellable_async_http_client(

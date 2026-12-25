@@ -110,6 +110,14 @@ def media_api_key(provider_id: str) -> str:
         return ""
 
 
+def media_request(method: str, url: str, **kwargs: Any) -> Any:
+    """``httpx.request`` for a picture or video, which Stop ends at once."""
+    from row_bot.providers.transports.cancellable_http import cancellable_http_client
+
+    with cancellable_http_client() as client:
+        return client.request(method, url, **kwargs)
+
+
 def bills_per_call(surface: str, selection: str) -> bool:
     """Whether one image or video on *selection* ("provider/model") is charged for that call.
 

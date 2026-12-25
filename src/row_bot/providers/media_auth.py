@@ -110,19 +110,19 @@ def register_media_client(client):
 
 
 def google_client():
-    from google import genai
+    from row_bot.providers.transports.google_gemini import google_http_client, google_media_client
 
     auth = current_media_auth("google")
     if auth is None:
         raise ValueError("media_auth_unavailable")
+    transport = register_media_client(google_http_client(trust_env=False, follow_redirects=False))
     return register_media_client(
-        genai.Client(
-            api_key=auth.credential,
+        google_media_client(
+            auth.credential,
             vertexai=False,
             http_options={
                 "base_url": auth.base_url,
-                "retry_options": {"attempts": 1},
-                "client_args": {"trust_env": False, "follow_redirects": False},
+                "httpx_client": transport,
                 "async_client_args": {"trust_env": False, "follow_redirects": False},
             },
         )

@@ -98,13 +98,14 @@ def _post(body: dict[str, Any]) -> dict[str, Any]:
     """One Responses request on the person's OpenAI key; failures in a few words."""
     import httpx
 
-    from row_bot.providers.media import media_api_key, media_error_text
+    from row_bot.providers.media import media_api_key, media_error_text, media_request
 
     key = media_api_key("openai")
     if not key:
         raise NativeError("the OpenAI key isn't connected")
     try:
-        response = httpx.post(URL, json=body, timeout=REQUEST_SECONDS, headers={"Authorization": f"Bearer {key}"})
+        response = media_request("POST", URL, json=body, timeout=REQUEST_SECONDS,
+                                 headers={"Authorization": f"Bearer {key}"})
     except httpx.HTTPError:
         raise NativeError("OpenAI couldn't be reached") from None
     if response.status_code in {401, 403}:
