@@ -664,9 +664,10 @@
   align-items: center;
   justify-content: center;
   gap: 2px;
-  min-height: 56px;
+  min-height: var(--phone-tab-bar);
   color: var(--text-muted);
-  font-size: var(--text-12);
+  font-size: var(--phone-label);
+  line-height: var(--phone-label-line);
   font-weight: var(--weight-medium);
   text-decoration: none;
   -webkit-tap-highlight-color: transparent;
@@ -699,10 +700,12 @@
   text-align: center;
 }
 html[data-phone-tabs] .notification-layer {
-  --notice-floor: calc(56px + env(safe-area-inset-bottom) + 8px);
+  --notice-floor: calc(
+    var(--phone-tab-bar) + env(safe-area-inset-bottom) + 8px
+  );
 }
 html[data-phone-tabs] .pwa-status {
-  bottom: calc(56px + env(safe-area-inset-bottom) + 8px);
+  bottom: calc(var(--phone-tab-bar) + env(safe-area-inset-bottom) + 8px);
 }
 
 /* ------------------------------------------------ long-press a message */
