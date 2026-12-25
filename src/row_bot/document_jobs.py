@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Callable, Iterator
 
-from row_bot import sqlite_cleanup
+from row_bot import file_replace, sqlite_cleanup
 from row_bot.data_paths import get_row_bot_data_dir, under_present_name
 
 logger = logging.getLogger(__name__)
@@ -110,7 +110,7 @@ def _database_write_lock(path: pathlib.Path):
 def _rename_source_no_replace(source: pathlib.Path, destination: pathlib.Path) -> None:
     """Retain a source name atomically without overwriting a recovery entry."""
     if sys.platform == "win32":
-        os.rename(source, destination)  # Windows rename rejects existing destinations.
+        file_replace.rename(source, destination)  # Windows rename rejects existing destinations.
         return
     import ctypes
 
@@ -1416,7 +1416,7 @@ class DocumentJobService:
         intermediate = retired.with_name(f".{stored_name}.{uuid.uuid4().hex}.retiring")
         if validate is not None:
             validate()
-        os.rename(source, intermediate)
+        file_replace.rename(source, intermediate)
         if validate is not None:
             validate()
         os.link(intermediate, retired)
@@ -2826,7 +2826,7 @@ class DocumentJobService:
         if path == owner or owner not in path.parents:
             raise DocumentJobError(f"Refusing cleanup outside {owner}")
         if path.exists():
-            shutil.rmtree(path)
+            file_replace.remove_tree(path)
 
 
 class _SupervisorProcessLock:

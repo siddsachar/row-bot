@@ -98,3 +98,26 @@ def test_a_settings_save_gets_through_while_the_file_is_held_for_a_moment(tmp_pa
 
     assert len(tries) == 3 and agent_settings.load_agent_runtime_settings() == saved
     assert [path.name for path in agent_settings.agent_runtime_settings_path().parent.iterdir()] == [name]
+
+
+@pytest.mark.parametrize("winerror", [5, 32])
+def test_a_file_or_folder_held_for_a_moment_is_deleted_once_it_is_free(tmp_path, monkeypatch, waited, winerror):
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    for path in (folder / "one", folder / "two", tmp_path / "file"):
+        path.write_bytes(b"x")
+    real, tries = os.unlink, []
+
+    def refuse(path, *args, **kwargs):
+        name = Path(path).name
+        tries.append(name)
+        if name in ("two", "file") and tries.count(name) == 1:
+            raise _error(winerror)
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "unlink", refuse)
+    file_replace.remove_tree(folder)
+    file_replace.unlink(tmp_path / "file")
+
+    assert not list(tmp_path.iterdir())
+    assert tries.count("two") == tries.count("file") == 2

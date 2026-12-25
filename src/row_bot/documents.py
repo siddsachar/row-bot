@@ -764,7 +764,7 @@ def _retire_raw_copy(service: DocumentJobService, snapshot: dict, result: dict, 
     intermediate = retained.with_name(f".{stored_name}.{uuid.uuid4().hex}.retiring")
     if validate is not None:
         validate()
-    os.rename(raw, intermediate)
+    file_replace.rename(raw, intermediate)
     _retained(result, kind, intermediate)
     if validate is not None:
         validate()
@@ -1089,10 +1089,10 @@ def clear_documents_details(*, removal_id: str | None = None,
                         if retained.exists():
                             raise ValueError("Both live and retired legacy indexes exist; preserve for review")
                         checked()
-                        os.rename(VECTOR_STORE_DIR, retained)
+                        file_replace.rename(VECTOR_STORE_DIR, retained)
                         if _legacy_index_revision(retained) != expected_legacy:
                             if not VECTOR_STORE_DIR.exists():
-                                os.rename(retained, VECTOR_STORE_DIR)
+                                file_replace.rename(retained, VECTOR_STORE_DIR)
                             raise ValueError("Legacy index changed during retirement; preserve for review")
                     elif not retained.exists() or _legacy_index_revision(retained) != expected_legacy:
                         raise ValueError("Captured legacy index is missing or changed; preserve for review")
