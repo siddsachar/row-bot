@@ -64,6 +64,12 @@ class _ChatReader:
     def recallable(self, entity: dict) -> bool:
         return self.memory_on and not self._scopes.left_out(entity, self.project_id)
 
+    def not_found(self, text: str) -> str:
+        """What to answer when nothing was found: with memory off, also why a memory's article wasn't looked at."""
+        from row_bot.memory_switch import MEMORY_OFF
+
+        return text if self.memory_on else f"{text} Only the person's own notes were looked at: {MEMORY_OFF}"
+
     def may_show(self, entity_id: str) -> bool:
         """Whether an article may be shown: one that is about no memory, or about one this chat may recall. A memory
         that's gone can't be placed, so its article is left out."""
@@ -121,7 +127,7 @@ def _search_wiki(query: str, max_results: int = 10) -> str:
         results = [found for found in wiki_vault.search_vault(query, max_results=100_000)
                    if PurePath(found["path"]).stem not in _LISTS and reader.may_show(found["entity_id"])][:max_results]
     if not results:
-        return f"No wiki articles found matching '{query}'."
+        return reader.not_found(f"No wiki articles found matching '{query}'.")
 
     lines = [f"Found {len(results)} result(s):\n"]
     for r in results:
@@ -151,7 +157,9 @@ def _read_article(subject: str) -> str:
         entity_id = _article_id(content or "")
         content = reader.without_left_out_links(content, entity_id) if content and reader.may_show(entity_id) else None
     if content is None:
-        return f"No wiki article found for '{subject}'. The entity may not exist or may be too sparse for a full article."
+        return reader.not_found(f"No wiki article found for '{subject}'."
+                                + (" The entity may not exist or may be too sparse for a full article."
+                                   if reader.memory_on else ""))
     from row_bot.tool_outputs import bounded
 
     # A very long article keeps its head and tail here; the rest stays readable by handle.

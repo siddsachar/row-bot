@@ -470,6 +470,46 @@ def test_what_the_person_does_themself_still_works(world) -> None:
     assert saved and _subjects(world) >= {"Dana"} and world.kg.get_entity(world.theme["id"]) is None
 
 
+@pytest.mark.parametrize("small_context", [False, True])
+def test_the_model_is_told_that_memory_is_off_and_not_to_save(world, small_context) -> None:
+    """Without it, it told a person "it's not in your memory" and offered to remember (qwen3.8:27b, 25 Dec)."""
+    from row_bot import prompts
+
+    on = prompts.get_agent_system_prompt(small_context=small_context)
+    world.switch(False)
+    off = prompts.get_agent_system_prompt(small_context=small_context)
+    world.switch(True)
+
+    assert "MEMORY IS OFF" in off and "MEMORY IS OFF" not in on
+    assert "save_memory" not in off
+    # How to turn it on again: a model that wasn't told said Row-Bot can't.
+    assert "'memory:on'" in off
+    assert prompts.get_agent_system_prompt(small_context=small_context) == on
+
+
+def test_with_memory_off_the_model_reads_it_in_a_chats_request(world) -> None:
+    from row_bot import agent
+
+    turn = AgentConversation(agent, world.monkeypatch)
+    turn.say(QUESTION)
+    world.switch(False)
+
+    assert "MEMORY IS OFF" in str(turn.request()[0].content)
+
+
+def test_the_wiki_says_memory_is_off_instead_of_that_nothing_is_there(world) -> None:
+    from row_bot import memory_switch
+
+    (wiki,) = world.reload(None, "row_bot.wiki_vault")
+    wiki.set_vault_path(str(world.tmp / "vault"))
+    wiki.set_enabled(True)
+    from row_bot.tools import wiki_tool
+
+    world.switch(False)
+    for said in (wiki_tool._read_article("App recordings theme"), wiki_tool._search_wiki("dark theme")):
+        assert memory_switch.MEMORY_OFF in said
+
+
 def test_row_bot_tells_the_person_what_off_means_from_the_tools_result(world) -> None:
     from row_bot import self_settings
 

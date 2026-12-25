@@ -234,6 +234,21 @@ _SMALL_WINDOW_MEMORY_GUIDELINES = (
     "  recalled, say you knew.\n\n"
 )
 
+# In their place, on every window, while the person has memory off (memory_switch): without it the model takes
+# what it can't see for something it was never told, and offers to remember.
+_MEMORY_OFF_GUIDELINES = (
+    "MEMORY IS OFF:\n"
+    "- Memory is off in [Settings › Memory & documents](/settings/knowledge). What was remembered before is\n"
+    "  kept, but none of it is shown to you and no tool can look it up. Nothing said now is saved for later.\n"
+    "- When the answer may be a saved memory, say memory is off, so you can't check. Never say it isn't saved\n"
+    "  or that they never told you.\n"
+    "- Never offer or promise to remember something for another chat. Asked to, say memory is off and offer to\n"
+    "  turn it on.\n"
+    "- You can turn it on when they ask: row_bot_update_setting, setting 'tool_toggle', value 'memory:on'.\n"
+    "- After finishing a request, offer at most one next step, in one line, and only\n"
+    "  when it is obviously useful.\n\n"
+)
+
 _GUIDELINES_TAIL = (
     "SEARCH ROUTING:\n"
     "- search_conversations: past chat messages ('what did we discuss about X?')\n"
@@ -278,6 +293,9 @@ _GUIDELINES_TAIL = (
 # Everything after the head, so a command-line run can end the head's tool-use rules with its own line.
 _AGENT_GUIDELINES_REST = (
     _ABILITIES_GUIDELINES + _INTERFACES_GUIDELINES + _TASKS_GUIDELINES + _MEMORY_GUIDELINES + _GUIDELINES_TAIL
+)
+_AGENT_GUIDELINES_REST_MEMORY_OFF = (
+    _ABILITIES_GUIDELINES + _INTERFACES_GUIDELINES + _TASKS_GUIDELINES + _MEMORY_OFF_GUIDELINES + _GUIDELINES_TAIL
 )
 _AGENT_GUIDELINES = _GUIDELINES_HEAD + _AGENT_GUIDELINES_REST
 
@@ -327,7 +345,7 @@ def in_a_command_line_run() -> bool:
     return _command_line_run
 
 
-def get_agent_system_prompt(*, small_context: bool = False) -> str:
+def get_agent_system_prompt(*, small_context: bool = False, memory: bool | None = None) -> str:
     """Build the agent system prompt with the user's configured identity.
 
     Returns the dynamic identity line (name + personality from preferences)
@@ -336,9 +354,17 @@ def get_agent_system_prompt(*, small_context: bool = False) -> str:
 
     *small_context* (a window of 32K or less) leaves out the TASKS and MEMORY parts: they are sent
     as guides (``ROOT_TOOL_GUIDES``), and only when their tools are bound.
+    *memory* says whether memory is on (None: as the person has it now); off, the prompt says so instead.
     """
+    if memory is None:
+        from row_bot.memory_switch import memory_on
+
+        memory = memory_on()
     head = _GUIDELINES_HEAD + (COMMAND_LINE_RUN_GUIDELINE if _command_line_run else "")
-    guidelines = head + (_GUIDELINES_TAIL if small_context else _AGENT_GUIDELINES_REST)
+    if small_context:
+        guidelines = head + ("" if memory else _MEMORY_OFF_GUIDELINES) + _GUIDELINES_TAIL
+    else:
+        guidelines = head + (_AGENT_GUIDELINES_REST if memory else _AGENT_GUIDELINES_REST_MEMORY_OFF)
     try:
         from row_bot.self_knowledge import build_identity_line
         return build_identity_line() + "\n" + guidelines
