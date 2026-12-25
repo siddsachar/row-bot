@@ -9,6 +9,7 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from row_bot import agent
 from row_bot.integrations import apps, asked, builtin, facts, plans, scope
 from row_bot.mcp_client import config
+from row_bot.tools.conversation_setup_tool import suggest_apps
 
 CATALOG = apps.catalog()[0]
 NOT_READY = "APPS THIS MESSAGE ASKS FOR, ADDED BUT NOT READY YET"
@@ -25,7 +26,7 @@ def chat(tmp_path, monkeypatch):
     facts.invalidate()
     reset = [(var, var.set(value)) for var, value in (
         (agent._current_effective_tool_parent_names_var, ("conversation_setup", "browser", "shell")),
-        (agent._current_runtime_surface_var, "remote_client"), (agent._background_workflow_var, False))]
+        (agent._current_runtime_surface_var, "remote_client"), (agent._current_turn_kind_var, ""))]
 
     def told(message, before=(), **kwargs):
         return agent._apps_asked_field([*before, HumanMessage(content=message, **kwargs)]).text
@@ -175,6 +176,17 @@ def test_an_added_app_that_isnt_ready_is_told_as_that(chat, monkeypatch, message
     assert chat(message).startswith(f"{NOT_READY}: Langfuse. ") and "NOT CONNECTED" not in chat(message)
 
 
+@pytest.mark.parametrize(("code", "card"), [("connecting", "still getting it ready"), ("sign_in_required", "its card offers Sign in")])
+def test_the_line_and_the_card_say_the_same_of_an_app_that_isnt_ready(chat, monkeypatch, code, card):
+    _add_notion()
+    monkeypatch.setattr(facts, "mcp_blockers", lambda *_a, **_k: [facts.blocker(code)])
+    facts.invalidate()
+    assert chat("Tidy my Notion pages").startswith(f"{NOT_READY}: Notion. ")
+    answer = json.loads(suggest_apps("Notion"))
+    assert answer["names"] == ["Notion"]
+    assert "Notion is already added" in answer["next"] and card in answer["next"] and "card to connect" not in answer["next"]
+
+
 @pytest.mark.parametrize("states", [
     [("installed", "ready")], [("installed", "ready"), ("installed", "needs_sign_in")], [("off", None)], [("available", None)]])
 def test_only_an_app_with_no_ready_way_is_told_as_not_ready(chat, monkeypatch, states):
@@ -230,9 +242,10 @@ def test_no_line_where_nobody_can_press_the_card(chat, surface):
     assert chat(asks)
 
 
-def test_no_line_in_a_workflow_a_code_folder_or_without_the_tool_that_shows_the_card(chat, monkeypatch):
+def test_no_line_in_a_turn_row_bot_starts_a_code_folder_or_without_the_tool_that_shows_the_card(chat, monkeypatch):
     asks = "List the open merge requests in GitLab"
-    for var, value in ((agent._background_workflow_var, True), (agent._current_effective_tool_parent_names_var, ("browser",))):
+    for var, value in (*((agent._current_turn_kind_var, kind) for kind in ("workflow", "goal", "watch", "wait", "resource", "carry_on")),
+                       (agent._current_effective_tool_parent_names_var, ("browser",))):
         token = var.set(value)
         try:
             assert chat(asks) == ""

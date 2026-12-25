@@ -1647,8 +1647,9 @@ def _runtime_turn_fields(tool_names: list[str]) -> list:
     return fields
 
 
-# Where the person is at the chat and can press its cards. A workflow run, a helper agent, a goal or Proactive has
-# nobody there, and a messaging app doesn't show the card: each keeps to the standing rule.
+# Where the person is at the chat and can press its cards. A helper agent or Proactive has nobody there, and a
+# messaging app doesn't show the card: each keeps to the standing rule. So does every turn Row-Bot starts by itself in
+# such a chat (a workflow's run, a goal, a watch, a wait, another chat's answer): it repeats no message of the person's.
 _CARD_SURFACES = frozenset({"normal_chat", "remote_client"})
 
 
@@ -1663,7 +1664,7 @@ def _apps_asked_field(messages: list) -> Any:
     offered = set(_current_effective_tool_parent_names_var.get()) | {
         str(parent) for parent, _tool in _current_on_demand_tools_var.get().values()}
     if ("conversation_setup" in offered and _current_runtime_surface_var.get("") in _CARD_SURFACES
-            and not is_background_workflow() and not _code_folder()):  # A code folder has its own git and CLIs.
+            and not current_turn_kind() and not _code_folder()):  # A code folder has its own git and CLIs.
         try:
             from row_bot.approval_review import person_messages
             from row_bot.integrations.scope import apps_not_ready, apps_to_connect
@@ -1682,7 +1683,7 @@ def _apps_asked_field(messages: list) -> Any:
         lines.append(
             f"APPS THIS MESSAGE ASKS FOR, ADDED BUT NOT READY YET: {', '.join(waiting)}. None of its tools are in this turn. "
             "If the person wants something looked up or done there, or asks if it is ready, your first tool call is "
-            "suggest_apps with that name: its card shows where it stands and what to do. No website, command, memory or "
+            "suggest_apps with that name: its card shows where it stands and anything left to do. No website, command, memory or "
             "tool search before it.")
     return ContextField("apps_asked", "\n".join(lines))
 
