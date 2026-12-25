@@ -312,19 +312,22 @@ def get_current_goal(thread_id: str, *, include_terminal: bool = False) -> dict[
 
 
 def _get_current_goal_for_statuses(thread_id: str, statuses: tuple[str, ...]) -> dict[str, Any] | None:
-    if not statuses:
-        return None
-    placeholders = ", ".join("?" for _ in statuses)
+    """The thread's newest goal, when it has one of these statuses. An older one never stands in for it: after
+    Stop, the run that finished before it would read as this one's result."""
     conn = _get_conn()
     try:
-        row = conn.execute(
-            f"SELECT * FROM thread_goals WHERE thread_id = ? AND status IN ({placeholders}) "
-            "ORDER BY updated_at DESC LIMIT 1",
-            (str(thread_id or ""), *statuses),
-        ).fetchone()
-        return _goal_from_row(row)
+        goal = _newest_goal(conn, thread_id)
     finally:
         conn.close()
+    return goal if goal and goal["status"] in statuses else None
+
+
+def _newest_goal(conn: sqlite3.Connection, thread_id: str) -> dict[str, Any] | None:
+    """The goal started last, in the order they were saved: the times are local, so a clock change can swap them."""
+    return _goal_from_row(conn.execute(
+        "SELECT * FROM thread_goals WHERE thread_id = ? ORDER BY rowid DESC LIMIT 1",
+        (str(thread_id or ""),),
+    ).fetchone())
 
 
 def list_goals(
@@ -1615,14 +1618,8 @@ def _claim_turn(thread_id: str, turn_id: str, ended_at: str = "") -> dict[str, A
     conn = _get_conn()
     try:
         conn.execute("BEGIN IMMEDIATE")
-        row = conn.execute(
-            "SELECT * FROM thread_goals WHERE thread_id = ? "
-            "AND status IN ('active', 'waiting_approval', 'paused', 'completed', 'blocked') "
-            "ORDER BY updated_at DESC LIMIT 1",
-            (str(thread_id),),
-        ).fetchone()
-        goal = _goal_from_row(row)
-        if not goal or (ended_at and str(goal["created_at"]) > ended_at):
+        goal = _newest_goal(conn, thread_id)
+        if not goal or goal["status"] not in GOAL_VISIBLE_STATUSES or (ended_at and str(goal["created_at"]) > ended_at):
             return None
         if conn.execute("INSERT OR IGNORE INTO goal_turn_claims(goal_id,turn_id) VALUES(?,?)",
                         (goal["id"], str(turn_id))).rowcount != 1:

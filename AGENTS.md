@@ -161,7 +161,8 @@ tiers.
   `frontend/`; `npm exec` would run vitest from the checkout root).
 - Small focused change: `uv run python scripts/run_test_matrix.py fast`
   (static checks and contracts, under 2 minutes).
-- The tests for what changed, by convention:
+- The tests for what changed, by convention, with the quick checks CI runs over
+  the whole tree (ruff safety, client-platform, the `platform` marker):
   `uv run python scripts/run_test_matrix.py changed --base origin/main`
 - Before a pull request: `uv run python scripts/run_test_matrix.py pr`, the
   Linux PR lane in one command: `quality` (lock files, ruff safety and
