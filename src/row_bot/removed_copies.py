@@ -285,7 +285,20 @@ def kept() -> list[Copy]:
 
 
 def delete_now(copy_id: str | None = None) -> tuple[list[Copy], int]:
-    """"Delete the copy now", for one or (``None``) all of them: what went, and how many of those asked for stay."""
+    """"Delete the copy now", for one or (``None``) all of them: what went, and how many of those asked for stay. One
+    that can't go now (open in another app, say) is due at once, so the next sweeps try it again."""
     asked = [copy for copy in kept() if copy_id is None or copy.copy_id == copy_id]
     gone = [copy for copy in asked if kept_copies.remove(_record(copy.copy_id))]
+    for copy in asked:
+        if copy not in gone:
+            _due_now(_record(copy.copy_id))
     return gone, len(asked) - len(gone)
+
+
+def _due_now(record: Path) -> None:
+    try:
+        held = kept_copies.read(record)
+        if held is not None and not kept_copies.is_over(held):
+            kept_copies.write(record, {**held, "undo_until": kept_copies.now()})
+    except OSError as error:
+        logger.warning("A removed document's copy keeps its date (%s)", type(error).__name__)

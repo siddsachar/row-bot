@@ -575,7 +575,7 @@ function dateWords(iso: string): string {
 /** How a Put back or a delete went, when it needs saying. */
 function outcomeNote(plan: StorageFreeUp): string {
   if (plan.outcome === 'in_use')
-    return 'Not everything could be deleted: something is using it. Try again, or Row-Bot deletes it on its date.';
+    return 'Not everything could be deleted: something is using it. Row-Bot tries again by itself.';
   if (plan.outcome === 'taken')
     return 'It couldn’t be put back: something else has its place now. It stays set aside.';
   if (plan.outcome === 'gone') return 'It was already gone.';

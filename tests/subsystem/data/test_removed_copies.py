@@ -367,6 +367,22 @@ def test_the_storage_area_counts_what_is_kept(kept):
     assert source.parent in leave and _data(service) / "document_ingestion" in own
 
 
+def test_delete_the_copy_now_is_tried_again_by_itself(kept, monkeypatch):
+    from row_bot import file_replace, storage_areas
+
+    service, _clock, notes = kept
+    source, other = _source(service), _source(service, name="Other.txt")
+    _sweep()
+    with monkeypatch.context() as patch:
+        patch.setattr(file_replace, "unlink", lambda path: (_ for _ in ()).throw(PermissionError(13, "held", str(path))))
+        plan = storage_areas.delete_removed(source.parent.name)
+    assert plan["outcome"] == "in_use" and source.exists() and notes == []
+    assert {item["copy_id"]: item["deleted_on"] for item in plan["removed"]} == {
+        source.parent.name: "2026-12-24", other.parent.name: "2027-01-23"}
+    _sweep()
+    assert not source.exists() and other.exists()
+
+
 def test_dating_a_removal_never_stops_it(kept, monkeypatch):
     from row_bot import kept_copies, removed_copies
 
