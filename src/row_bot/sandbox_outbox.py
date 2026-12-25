@@ -17,6 +17,7 @@ from datetime import datetime
 from pathlib import Path
 
 from row_bot.channels.base import Channel, ChannelCapabilities
+from row_bot.new_files import write_new
 
 FOLDER = "outbox"
 SENT = "Sent to the outbox"
@@ -51,13 +52,8 @@ def write(kind: str, to: str, subject: str, body: str) -> str:
     now = datetime.now()
     stamp = now.strftime("%Y-%m-%d %H%M%S")  # Sorts in the folder; the file itself says when in words (F21).
     slug = re.sub(r"[^a-z0-9]+", "-", f"{kind} {subject}".lower()).strip("-")[:60] or "message"
-    path = outbox / f"{stamp} {slug}.md"
-    count = 1
-    while path.exists():
-        count += 1
-        path = outbox / f"{stamp} {slug} {count}.md"
-    path.write_text(f"# {subject or '(no subject)'}\n\n{kind} · to {to or 'you'} · {now.day} {now:%b %Y, %H:%M}\n\n{body}\n",
-                    encoding="utf-8", newline="\n")
+    text = f"# {subject or '(no subject)'}\n\n{kind} · to {to or 'you'} · {now.day} {now:%b %Y, %H:%M}\n\n{body}\n"
+    path = write_new(outbox, f"{stamp} {slug}", text.encode("utf-8"), suffix=".md")
     name = f"{FOLDER}/{path.name}"
     written = _written.get()
     if written is not None:
