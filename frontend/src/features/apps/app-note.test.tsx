@@ -8,8 +8,8 @@ import { RuntimeContext } from '../../runtime';
 import { WorkspaceActionsContext } from '../shell/workspace-actions';
 import AppsArea from './AppsArea';
 
-// B398: Microsoft 365 needs an admin and Copilot Credits; its page says so
-// before anyone starts, and points one mailbox to Outlook. (Its own file: the
+// Row-Bot can't sign in to Microsoft's own Microsoft 365 server yet; its page
+// says so before anyone starts, and points mail and calendar to Outlook. (Its own file: the
 // app catalog is read once per page load.)
 
 function app(id: string, name: string, extra: Partial<AppView> = {}): AppView {
@@ -96,7 +96,7 @@ function Area() {
   );
 }
 
-it('says what Microsoft 365 needs before anyone starts, and points one mailbox to Outlook', async () => {
+it('says what an app cannot do yet before anyone starts, and points to the app that can', async () => {
   const controller = {
     // The client's store: Row-Bot on this computer, not a sandbox.
     subscribe: () => () => undefined,
@@ -108,7 +108,7 @@ it('says what Microsoft 365 needs before anyone starts, and points one mailbox t
       schema_version: 1,
       items: [
         app('microsoft-365', 'Microsoft 365', {
-          note: 'Needs a Microsoft 365 admin to turn on Work IQ, and Copilot Credits. For one mailbox, use Outlook (your own Microsoft app).',
+          note: "Row-Bot can't sign in to Microsoft's own Microsoft 365 server (Work IQ) yet. For your mail and calendar, use Outlook: sign in with your Microsoft account.",
           see_also: 'outlook',
         }),
         app('outlook', 'Outlook', { variants: ['account'] }),
@@ -147,7 +147,9 @@ it('says what Microsoft 365 needs before anyone starts, and points one mailbox t
     </RuntimeContext.Provider>,
   );
   expect(
-    await screen.findByText(/Needs a Microsoft 365 admin to turn on Work IQ/),
+    await screen.findByText(
+      /can't sign in to Microsoft's own Microsoft 365 server/,
+    ),
   ).toBeVisible();
   expect(screen.getByRole('link', { name: 'Open Outlook' })).toHaveAttribute(
     'href',
