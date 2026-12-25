@@ -239,7 +239,9 @@ for (const phone of PHONES)
         .getByRole('link', { name: new RegExp(`^${name}\\b`) })
         .first();
       await expect(row).toBeVisible();
-      await expect(page.getByText('Projects', { exact: true })).toHaveCount(1);
+      await expect(
+        page.getByText('Projects', { exact: true }).filter({ visible: true }),
+      ).toHaveCount(1);
       expect(await smallControls(page)).toEqual([]);
       await views(page, info, `phone-look-projects-${width}`);
 

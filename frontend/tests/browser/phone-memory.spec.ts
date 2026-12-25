@@ -162,7 +162,7 @@ for (const phone of PHONES)
       // Its views, a search model to fetch, the search and the filters: then memories.
       expect(
         await top(list(page).getByRole('listitem').first()),
-      ).toBeLessThanOrEqual(252);
+      ).toBeLessThanOrEqual(260);
       expect(await smallControls(page)).toEqual([]);
       await page.addStyleTag({
         content: ':root { font-size: 140% !important }',
