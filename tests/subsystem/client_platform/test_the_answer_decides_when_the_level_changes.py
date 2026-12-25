@@ -17,7 +17,7 @@ from langchain_core.tools import StructuredTool
 from tests.contracts.client_platform.test_headless_lifecycle import command, platform  # noqa: F401
 from tests.helpers.learning_turns import AgentTurns, ScriptedModel, asks, call, says
 
-pytestmark = pytest.mark.subsystem
+pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
 
 CHAT = "conversation-a"
 DELETE = call("workspace_delete_file", "c1", file_path="old.txt")
