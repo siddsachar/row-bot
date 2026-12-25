@@ -46,6 +46,7 @@ _LOCK = threading.RLock()  # Guards the sets below; held only briefly.
 _PLAN_LOCKS: dict[str, threading.RLock] = {}
 _RUNNING: set[str] = set()
 _CANCELLED: set[str] = set()
+_STOP_WAIT = 8.0  # Seconds a Stop waits for the step under way to end.
 # What a server that failed to start wrote, by plan: (step id, masked lines). Only in memory, never in a plan's
 # record, and shown only to the owner at this computer (F22).
 _LOGS: dict[str, tuple[str, list[str]]] = {}
@@ -509,6 +510,17 @@ def view(plan: dict) -> dict:
         if sign_in is not None:  # How long its link or code still works, by this computer's clock, never the device's.
             ends = sign_in.pop("expires_at", None)
             sign_in["expires_in"] = max(0, min(3600, int(ends - _now()))) if ends and step["state"] == "waiting" else None
+        if plan["state"] != "running" or step["state"] != "running" or plan.get("kind") != "mcp":
+            continue
+        # Installing a package or checking an app's files can take a while: it can be stopped, and says how far it is.
+        if step["type"] == "runtime" and (step.get("runtime") or {}).get("id") in PACKAGES:
+            # What it said before was the question the person has just answered.
+            step.update(message="Installing it. A large app can take a minute." if step.get("review") else "", can_stop=True)
+        elif plan.get("server_id") and step["type"] in {"test", "enable"}:
+            from row_bot.application.capability_runtime_controls import checking
+            progress = checking(plan["server_id"])
+            if progress is not None:
+                step.update(message=facts.checking(progress), can_stop=True)
     value["next_action"] = next_action(plan)
     value["consent_token"] = ""
     return value
@@ -647,19 +659,36 @@ def _stop(ctx: Context, record: dict, state: str, message: str) -> None:
     _save(record, terminal=True)
 
 
+def _stop_starting(ctx: Context, record: dict) -> None:
+    """End the test or connection this plan sent that isn't up yet: its files are being checked, say."""
+    from row_bot.application.capability_runtime_controls import stop_command
+    for name in ("test:probe", "enable:connect"):
+        command = record["_commands"].get(name)
+        if command and command.get("command_id"):
+            stop_command(ctx.mcp_owner_id, command["command_id"], validate=ctx.validate)
+
+
 def cancel(ctx: Context, plan_id: str) -> dict:
-    """Stop a plan. A pending sign-in is cancelled; finished steps are kept, never undone."""
-    record, open_ = _load(ctx.owner_id, plan_id)
-    if not open_:
-        return view(record)
-    with _plan_lock(plan_id), _LOCK:
-        if plan_id in _RUNNING:
-            _CANCELLED.add(plan_id)
+    """Stop a plan. A pending sign-in is cancelled, and so is a connection still starting; finished steps are kept,
+    never undone. A step under way ends at its next safe point, waited for here for a few seconds."""
+    until = time.monotonic() + _STOP_WAIT
+    while True:
+        record, open_ = _load(ctx.owner_id, plan_id)
+        if not open_:
+            return view(record)
+        with _plan_lock(plan_id), _LOCK:
+            running = plan_id in _RUNNING
+            (_CANCELLED if running else _RUNNING).add(plan_id)  # No run starts while the plan is being cancelled.
+        if not running:
+            break
+        _stop_starting(ctx, record)
+        if time.monotonic() > until:
             raise PlanError("operation_pending")
-        _RUNNING.add(plan_id)  # No run starts while the plan is being cancelled.
+        time.sleep(0.05)
     try:
         record, open_ = _load(ctx.owner_id, plan_id)
         if open_:
+            _stop_starting(ctx, record)
             _stop(ctx, record, "cancelled", _MESSAGES["plan_cancelled"])
     finally:
         with _LOCK:
@@ -838,6 +867,9 @@ def _run(ctx: Context, record: dict) -> dict:
             record.update(state="uncertain", pause=None, message=_MESSAGES["change_unconfirmed"])
             _save(record)
         else:
+            if plan_id in _CANCELLED:  # Whatever the step says of itself, it ended because the person stopped it.
+                error = PlanError("plan_cancelled")
+                code = error.code
             message = getattr(error, "message", "") or _MESSAGES.get(code) or _failure(record, step, code)
             if code != "plan_cancelled":  # The code only (never a value): what support needs when the message is general.
                 logger.warning("A %s step stopped: %s", step["type"] if step else "plan", str(code)[:80],
@@ -933,8 +965,8 @@ def finish_sign_in(ctx: Context, plan_id: str, address: str) -> dict:
             # Not waiting for a sign-in any more: it got its answer (the address was used), or it ended.
             def signed_in(item: dict) -> bool:
                 try:
-                    return auth_status(owner_id=ctx.owner_id, command_id=record[_auth_key(item)],
-                                       validate=ctx.validate)["state"] == "signed_in"
+                    status = auth_status(owner_id=ctx.owner_id, command_id=record[_auth_key(item)], validate=ctx.validate)
+                    return status["state"] == "signed_in" or bool(status.get("received"))
                 except McpAuthError:
                     return False
             used = any(s["state"] == "done" or signed_in(s) for s in signing)
@@ -945,7 +977,7 @@ def finish_sign_in(ctx: Context, plan_id: str, address: str) -> dict:
 
 
 def _observe_sign_in(ctx: Context, record: dict, step: dict) -> str:
-    from row_bot.application.client_mcp_auth import auth_status
+    from row_bot.application.client_mcp_auth import _settle_recovered, auth_status
     from row_bot.runtime import admissions
     key = _auth_key(step)
     if not record.get(key):
@@ -957,6 +989,10 @@ def _observe_sign_in(ctx: Context, record: dict, step: dict) -> str:
     result = auth_status(owner_id=ctx.owner_id, command_id=record[key], validate=ctx.validate)
     _show_sign_in(step, result)
     if result["state"] == "signed_in":
+        if metadata["status"] != "completed":
+            # Its end was never recorded (a restart, or saving it failed), but the saved connection shows it worked.
+            # Closed here (nothing is sent): the next step is a change too, and an open one would refuse it.
+            _settle_recovered(ctx.owner_id, record[key], result)
         return "resume"
     if result["state"] == "expired":
         # Left past its time, or a restart ended it: it can never finish. Ending it here (nothing is sent) keeps it
@@ -985,6 +1021,7 @@ def _package_problem(code: str, remote: bool = False) -> str:
             "mcp_package_docker_credentials": ("Docker couldn't use its sign-in helper to get this image. Open Docker "
                                                "Desktop (and sign in there if the image is private), then try again."),
             "mcp_package_integrity_changed": "The package changed since you checked it. Try again to review the new version.",
+            "mcp_package_unreadable": "Row-Bot couldn't read one of its files to check it. Try again.",
             "mcp_package_version_required": "It doesn't name an exact version to review.",
             "mcp_package_container_access_unsupported": (f"It asks Docker for access to {where_row_bot_runs(remote=remote)} "
                                                          "that Row-Bot doesn't grant."),
@@ -1574,7 +1611,11 @@ def _connection_failed(record: dict) -> PlanError:
                          "version of the mcp package. Pin its mcp dependency to an earlier version, or ask its maker "
                          "for an update.", log)
     name = _saved(record["target"], record["server_id"])[0]
-    if runtime is not None and name and runtime.get_passive_server_statuses((name,)).get(name, {}).get("sign_in_failed"):
+    status = runtime.get_passive_server_statuses((name,)).get(name, {}) if runtime is not None and name else {}
+    problem = facts.START_PROBLEMS.get(status.get("start_problem") or "")
+    if problem:
+        return PlanError("mcp_connection_failed", problem + (" What it wrote last is below." if log else ""), log)
+    if status.get("sign_in_failed"):
         if any(s["type"] == "sign_in" for s in record["steps"]):
             return PlanError("mcp_connection_failed", f"{record['name']} didn't accept the sign-in. Close this, then sign "
                              "in again.")

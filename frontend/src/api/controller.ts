@@ -3043,6 +3043,11 @@ export class ClientController {
     body: import('./types').IntegrationSettleRequest,
     signal?: AbortSignal,
   ) => this.query(() => this.transport.settleIntegration?.(body, signal));
+  /** Stop an app that is still starting (its files are being checked). */
+  stopIntegration = (
+    body: import('./types').IntegrationSettleRequest,
+    signal?: AbortSignal,
+  ) => this.query(() => this.transport.stopIntegration?.(body, signal));
   uploadIntegration = (file: Blob, name: string, signal?: AbortSignal) =>
     this.query(() => this.transport.uploadIntegration?.(file, name, signal));
   integrationDetail = (
@@ -4095,6 +4100,12 @@ export class ClientController {
       if (!this.transport.knowledgeForgetCopies)
         throw clientError({ code: 'unsupported_command' });
       return this.transport.knowledgeForgetCopies(source, signal);
+    });
+  knowledgeForgetCopy = (command: string) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.knowledgeForgetCopy)
+        throw clientError({ code: 'unsupported_command' });
+      return this.transport.knowledgeForgetCopy(command, signal);
     });
   deleteKnowledgeForgetCopy = (command: string) =>
     this.authenticatedResult((signal) => {

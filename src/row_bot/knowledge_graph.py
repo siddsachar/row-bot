@@ -3347,19 +3347,47 @@ def forgotten_copies(kind: str, source_id: str) -> list[dict[str, Any]]:
     return sorted(found, key=lambda item: item["forgotten_at"], reverse=True)
 
 
-def delete_forgotten_copy(hold_id: str) -> dict[str, Any]:
-    """Delete a forget's kept copy now, before its 30 days: what was forgotten can't be brought back after this.
-    Twice is once."""
+def forgotten_copy_entities(hold_id: str) -> list[dict[str, Any]] | None:
+    """The memories one kept copy holds, or ``None`` when it is gone. Reads only."""
     if not isinstance(hold_id, str) or not _FORGET_ID.fullmatch(hold_id):
         raise ValueError("knowledge_operation_unavailable")
     path = _held_path(hold_id)
     if path is None:
-        return {"status": "deleted"}
+        return None
+    return [row for row in (kept_copies.read(path) or {}).get("entities") or []
+            if isinstance(row, dict) and row.get("id")]
+
+
+def _delete_vault_copies_now(entities: list[dict[str, Any]]) -> dict[str, list[str]]:
+    """The wiki vault's copies of forgotten memories go today too. Names what stays for the person to delete, and the
+    vault folders that aren't connected. Raises when a copy that should go is still there."""
+    if not entities:
+        return {"stays": [], "away": []}
+    from row_bot import wiki_vault
+
+    left = wiki_vault.delete_copies_now([str(row["id"]) for row in entities])
+    if left.failed:
+        raise OSError("A vault copy is in use")
+    return {"stays": list(dict.fromkeys(left.stay + left.edited)), "away": left.away}
+
+
+def delete_forgotten_copy(hold_id: str) -> dict[str, Any]:
+    """Delete a forget's kept copy now, before its 30 days, and what the wiki vault kept of the same memories: what
+    was forgotten can't be brought back after this. Twice is once.
+
+    The vault goes first: while anything there is still in use, the copy here stays and is offered again."""
+    if not isinstance(hold_id, str) or not _FORGET_ID.fullmatch(hold_id):
+        raise ValueError("knowledge_operation_unavailable")
+    path = _held_path(hold_id)
+    if path is None:
+        return {"status": "deleted", "stays": [], "away": []}
     try:
         held = kept_copies.read(path) or {}
-    except OSError:
-        held = {}
-    # Row-Bot's own records first: when they can't be written now, the copy stays and the person can try again.
+        vault = _delete_vault_copies_now(forgotten_copy_entities(hold_id) or [])
+    except Exception as error:
+        logger.warning("The copy of a forget couldn't be deleted yet (%s)", type(error).__name__)
+        raise ValueError("knowledge_copy_not_deleted") from None
+    # Then Row-Bot's own records: when they can't be written now, the copy stays and the person can try again.
     if not memory_traces.clean_up(releasing=hold_id) or not kept_copies.remove(path):
         raise ValueError("knowledge_copy_not_deleted")
     try:
@@ -3371,7 +3399,7 @@ def delete_forgotten_copy(hold_id: str) -> dict[str, Any]:
             details={"hold_id": hold_id})
     except Exception:
         logger.debug("The copy's deletion couldn't be journaled", exc_info=True)
-    return {"status": "deleted"}
+    return {"status": "deleted", **vault}
 
 
 def delete_entities_by_source(source: str, *, retry_entities: list[dict] | None = None,

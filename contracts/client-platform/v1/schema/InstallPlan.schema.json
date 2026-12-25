@@ -624,6 +624,11 @@
           ],
           "default": null
         },
+        "can_stop": {
+          "default": false,
+          "title": "Can Stop",
+          "type": "boolean"
+        },
         "id": {
           "pattern": "^[a-z_]{1,32}[0-9]{0,2}$",
           "title": "Id",

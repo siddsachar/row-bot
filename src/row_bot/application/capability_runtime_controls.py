@@ -100,6 +100,32 @@ def _in_flight(server_id: str, runtime_id: object, operation: object) -> bool:
     return owner._launch_future is not None and not owner._launch_future.done()
 
 
+def checking(server_id: str) -> tuple[int, int] | None:
+    """How far the check of an app's files is while it starts (done, of how many), or None when none runs."""
+    owner = _owned(server_id)
+    return owner.checking if owner is not None and not owner._stop_requested.is_set() else None
+
+
+def stop_start(server_id: str, *, validate: Callable[[], None] = lambda: None) -> bool:
+    """End an app's start that isn't up yet, whoever asked for it; one that is connected is left as it is."""
+    owner = _owned(server_id)
+    validate()
+    if owner is None:
+        return False
+    from row_bot.mcp_client import runtime
+    return runtime.stop_start_owned(owner.name, owner.runtime_id)
+
+
+def stop_command(owner_id: str, command_id: str, *, validate: Callable[[], None] = lambda: None) -> bool:
+    """End the test or connection this command started, if it isn't up yet. Its own receipt records how it ended."""
+    launched = (admissions.receipt(owner_id, command_id) or {}).get("_mcp_runtime") or {}
+    server_id = ((launched.get("command") or {}).get("payload") or {}).get("server_id")
+    if (launched.get("operation") not in {"test", "connect"} or type(server_id) is not str
+            or not _in_flight(server_id, launched.get("runtime_id"), launched["operation"])):
+        return False
+    return stop_start(server_id, validate=validate)
+
+
 def _connected_since(server_id: str) -> bool:
     """Whether this server is connected now, its tools read and accepted. A server has one runtime at a time, so
     beside a connected one, a command that names another (or never named one) has nothing left running."""

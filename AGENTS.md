@@ -176,11 +176,16 @@ tiers.
   desktop; set `ROW_BOT_BROWSER_CHANNEL=msedge` to use an installed Edge) runs
   on every pull request; `browser-nightly` runs nightly; `browser-budgets`
   (performance budgets and Windows pixel baselines) needs a quiet local machine.
+- A pull request that changes the client also runs up to two nightly specs that look for the words the changed
+  files show (`scripts/browser_near_specs.py`; `changed` prints them). That job only warns, in its summary and on the
+  spec's line, and is always green: read a warning before merging.
 - Nightly (`.github/workflows/nightly.yml`): the whole deterministic suite with
   the slow tests on Linux (with coverage), Windows and macOS, the browser
   nightly set at desktop and phone and a Linux package smoke; weekly,
   installer-verify on Windows and macOS and the browser smoke on Firefox and
-  WebKit. Locally: `uv run python scripts/run_test_matrix.py nightly`.
+  WebKit. Started by hand it runs everything unless told to leave a part out
+  (`-f without_windows=true`, …; `docs/RELEASING.md`); a release counts only a
+  whole run. Locally: `uv run python scripts/run_test_matrix.py nightly`.
 - `tests/docs` and `tests/marketing` belong to `.github/workflows/docs.yml`
   (`run_test_matrix.py docs` locally).
 - The published docs site in `docs/` (its `docs/`, `assets/`, `pagefind/`,
