@@ -636,8 +636,10 @@
     animation: sheet-up var(--motion-panel) var(--ease-out);
     touch-action: pan-y;
   }
-  /* A menu's rows are the app's rows. */
-  [data-radix-popper-content-wrapper] > .menu .menu-item {
+  /* A menu's rows are the app's rows. The composer's + sheet has its own. */
+  [data-radix-popper-content-wrapper]
+    > .menu:not(.composer-plus-sheet)
+    .menu-item {
     gap: 12px;
     min-height: var(--phone-tap);
     padding: 5px 12px;
@@ -645,20 +647,30 @@
     font-size: var(--phone-body);
     line-height: var(--phone-row-line);
   }
-  [data-radix-popper-content-wrapper] > .menu .menu-item-icon {
+  [data-radix-popper-content-wrapper]
+    > .menu:not(.composer-plus-sheet)
+    .menu-item-icon {
     justify-content: center;
     width: var(--phone-icon-column);
   }
-  [data-radix-popper-content-wrapper] > .menu .menu-item-icon > svg {
+  [data-radix-popper-content-wrapper]
+    > .menu:not(.composer-plus-sheet)
+    .menu-item-icon
+    > svg {
     width: var(--phone-icon);
     height: var(--phone-icon);
     stroke-width: 1.75;
   }
-  [data-radix-popper-content-wrapper] > .menu .menu-item-label small {
+  [data-radix-popper-content-wrapper]
+    > .menu:not(.composer-plus-sheet)
+    .menu-item-label
+    small {
     font-size: var(--phone-meta);
     line-height: var(--phone-meta-line);
   }
-  [data-radix-popper-content-wrapper] > .menu > .menu-separator {
+  [data-radix-popper-content-wrapper]
+    > .menu:not(.composer-plus-sheet)
+    > .menu-separator {
     margin: 4px 12px;
   }
   /* The handle: a visual cue for the swipe; the scrim and Escape close too. */

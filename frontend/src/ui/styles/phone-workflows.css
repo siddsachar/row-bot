@@ -121,7 +121,7 @@
   min-height: 44px;
 }
 .phone-workflow-state .toggle-control {
-  margin: 0 4px 0 0;
+  margin: 0;
 }
 .phone-workflow-state-line {
   flex: 1;
@@ -221,8 +221,14 @@
   line-height: var(--phone-row-line);
   font-weight: var(--weight-semibold);
 }
+/* The shared fills and shadow would paint the see-through border too. */
+.phone-workflow-actions > .button.primary,
 .phone-workflow-actions > .button:hover:not(:disabled) {
   background-clip: padding-box;
+}
+.phone-workflow-actions > .button.primary:not(:disabled) {
+  border-color: transparent;
+  box-shadow: none;
 }
 .phone-workflow-actions > .button:not(.primary) {
   box-shadow: inset 0 0 0 1px var(--border-subtle);
@@ -265,7 +271,7 @@
 .phone-workflow-note {
   display: flex;
   gap: 8px;
-  margin: 0 4px;
+  margin: 0;
   color: var(--text-muted);
   font-size: var(--phone-meta);
   line-height: var(--phone-meta-line);
