@@ -173,7 +173,7 @@ def test_delete_the_copy_now_clears_the_wiki_vault_and_these_stores_at_once(ever
     boat, _moment = dated(kg, proactive, clock)
     asked_to_delete(tasks, boat, "call-1", outcome="deny")
     wiki_vault.rebuild_vault()
-    kept_copies.sweep()  # The daily one has compacted these files once.
+    kept_copies.sweep()  # An earlier one has compacted these files once.
     held = files_with_the_word()
     assert {"activity.db", "tasks.db", "proactive.db"} <= held and any(name.startswith("vault/") for name in held)
 
@@ -360,7 +360,7 @@ def test_words_deleted_before_this_version_leave_the_files_once_and_a_busy_one_i
 
 
 @pytest.mark.slow
-def test_a_workflow_at_work_is_never_refused_by_the_daily_tidy_which_tries_again_later(everywhere):
+def test_a_workflow_at_work_is_never_refused_by_the_sweep_which_tries_again_later(everywhere):
     _kg, tasks, _proactive, _learning = everywhere
 
     def approval() -> None:

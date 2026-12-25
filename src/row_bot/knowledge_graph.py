@@ -2949,8 +2949,16 @@ def compact_once() -> bool:
         return False
 
 
+#: For a reader, in ms.
+_LOG_WAIT = 1000
+
+
 def _empty_write_ahead_log(conn: sqlite3.Connection) -> None:
-    """The write-ahead log still holds the pages as they were, for as long as anything has the database open."""
+    """The write-ahead log still holds the pages as they were, for as long as anything has the database open.
+
+    While this waits for a reader (a memory export reads in one piece) no one else can write, and a memory save gives
+    up after 5 s. So it waits far less, and the next sweep tries again."""
+    conn.execute(f"PRAGMA busy_timeout={_LOG_WAIT}")
     if conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
         raise sqlite3.OperationalError("memory.db is being read")
 
