@@ -10,13 +10,14 @@ import time
 
 import pytest
 
-from row_bot import video_edits
+from row_bot import sound, video_edits
 from tests.subsystem.client_protocol.test_protocol_application import _client, service  # noqa: F401
 from tests.subsystem.client_protocol.test_protocol_security import bootstrap
 
 pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
 
 _MP4 = b"\x00\x00\x00\x18ftypisom" + b"\x00" * 64
+_REAL_SPEAK = sound.speak
 
 
 @pytest.fixture
@@ -473,3 +474,32 @@ def test_an_export_that_cannot_start_says_why_in_plain_words_until_it_is_made_ag
         starting, problems, exports = asked("9:16")
         assert (starting, exports) == ([], ["9:16"]), "asked for again, it's made"
         assert [item["shape"] for item in problems] == ["1:1", "gif"], "its own reason goes, the others' stay"
+
+
+def test_the_panel_agrees_before_a_films_words_go_to_elevenlabs(service, studio, monkeypatch, tmp_path):  # noqa: F811
+    """5.6: the view says what would be sent; making it without that yes is refused, and a page opened before the
+    update, which sends no body, agrees to nothing."""
+    from row_bot import sound, threads, video_projects
+    from row_bot.application.attachments import register_attachment
+    from tests.fixtures import elevenlabs
+
+    monkeypatch.setattr(sound, "_pronunciations_path", lambda: tmp_path / "pronunciations.json")
+    monkeypatch.setattr(sound, "speak", _REAL_SPEAK)
+    chat = threads.create_thread("Launch", seed_default_skills=False)
+    register_attachment(chat, "signup.mp4", _MP4)
+    with elevenlabs.chosen(monkeypatch) as eleven:
+        project = video_projects.create(chat, "Launch", [{"source": "signup.mp4", "line": "First, sign up."}])
+        path = f"/api/v1/video-projects/{project.project_id}"
+        with _client(service) as client:
+            _, headers = bootstrap(client)
+            assert client.get(path, headers=headers).json()["voice_ask"] == {
+                "company": "ElevenLabs", "voice": "George", "characters": 15, "scenes": 1, "covers": 2000,
+                "others": False}
+            for choice in ({}, {"json": {}}, {"json": {"voice": "cloud", "characters": 14}}):
+                refused = client.post(f"{path}/make", headers=headers, **choice)
+                assert (refused.status_code, refused.json()["code"]) == (409, "video_project_asks_voice")
+            assert eleven.asked == []
+            agreed = client.post(f"{path}/make", headers=headers, json={"voice": "cloud", "characters": 15})
+            assert agreed.status_code == 200, agreed.text
+            made = _made(client, headers, project.project_id)
+        assert (made["status"], made["voice_ask"], eleven.words) == ("made", None, ["First, sign up."])

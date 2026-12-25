@@ -28,6 +28,7 @@ import type {
   RowBotSandboxCreate,
   VideoBrand,
   VideoProjectChange,
+  VideoProjectMake,
   VideoSceneApproval,
   VideoProjectExport,
   DictationScope,
@@ -3585,8 +3586,8 @@ export class ClientController {
     this.query(() => this.transport.changeVideoProject?.(projectId, change));
   restoreVideoProject = (projectId: string, number: number) =>
     this.query(() => this.transport.restoreVideoProject?.(projectId, number));
-  makeVideoProject = (projectId: string) =>
-    this.query(() => this.transport.makeVideoProject?.(projectId));
+  makeVideoProject = (projectId: string, choice?: VideoProjectMake) =>
+    this.query(() => this.transport.makeVideoProject?.(projectId, choice));
   approveVideoScenes = (projectId: string, approval: VideoSceneApproval) =>
     this.query(() => this.transport.approveVideoScenes?.(projectId, approval));
   videoSceneFrame = (

@@ -33505,6 +33505,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "./VideoProjectMake.schema.json"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {

@@ -218,7 +218,7 @@ BROWSER_NIGHTLY_SPECS = (
     "terminal", "theme", "visual-alignment", "voice", "workflows", "hosted-first-run", "place-words",
     "memory-guidance", "hosted-settings", "backup-model", "hermes-import", "storage", "conversation-reconnect",
     "home-overview", "learning-jobs", "learning-practice", "learning-runs-in", "library-loading", "local-model-sheet",
-    "memory-import", "memory-review", "pasted-keys", "payments", "sandbox-outbox", "voice-cloud-speech",
+    "memory-import", "memory-review", "narration", "pasted-keys", "payments", "sandbox-outbox", "voice-cloud-speech",
     "evidence-safety", "copy-diagnostics",
 )
 # Apps in chat connect fake apps and run fake turns: a backend of their own, so no other spec sees them.

@@ -97,7 +97,7 @@ save_memory: 631
 search_conversations: 538
 search_memory: 506
 send_file: 1002
-speak: 1045
+speak: 1186
 start_process: 856
 stop_process: 306
 suggest_apps: 666
@@ -111,7 +111,7 @@ tracker_log: 1539
 tracker_query: 597
 transcribe: 432
 update_memory: 921
-video: 9092
+video: 9184
 wait_for: 1743
 wait_stop: 252
 waits: 160
@@ -129,4 +129,4 @@ workspace_read_file: 628
 workspace_write_file: 680
 youtube_search: 665
 youtube_transcript: 720
-TOTAL (131 tools): 91784
+TOTAL (131 tools): 92017

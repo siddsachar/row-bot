@@ -434,6 +434,9 @@ def _n12_resume(enabled_tools: list[str], config: dict, approved: bool, *, inter
     if thread in _PAY4_PENDING:
         yield from _pay4_resume(config, approved)
         return
+    if thread in _NARRATION_PENDING:
+        yield from _narration_run(config, resumes=[next(iter((resume_values or {}).values()), approved)])
+        return
     pending = _N12_PENDING.pop(thread, None)
     if pending is None:
         yield from _n4_resume(enabled_tools, config, approved, interrupt_ids=interrupt_ids,
@@ -4483,6 +4486,10 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         # A whole video made in a chat (W8): generate, record with beats, make, review, change and present.
         yield from _w8_stream(text, config)
         return
+    if text.strip() == "narration voice file fixture":
+        # A voice file in the person's ElevenLabs voice (5.6): the real tool and card, a stand-in on loopback.
+        yield from _narration_run(config, resumes=[])
+        return
     if text.strip() in {"b3 video fixture", "b3 title card fixture"}:
         # A video project Row-Bot made (5.3.1 B3): its card opens the Video panel.
         yield from _b3_stream(text, config)
@@ -7633,6 +7640,96 @@ def v5_cloud_speech(state: str, x_fixture_token: str = Header(default="")) -> di
     else:
         raise HTTPException(status_code=422, detail="Unknown cloud speech state")
     return {"keys": sorted(name for name in _V5_KEYS if name in api_keys._session_keys)}
+
+
+# ── Narration with ElevenLabs (5.6) ─────────────────────────────────────────
+# George is chosen with a synthetic key, and a stand-in for ElevenLabs on loopback answers: the real tools, cards,
+# panel and counts run, and nothing leaves this computer. A spec says what the next lines meet ("ok", "cut", or a
+# refusal such as "402:insufficient_credits"), "offline" or "no-key"; "off" puts everything back.
+_NARRATION: dict = {}
+_NARRATION_PENDING: dict[str, dict] = {}
+_NARRATION_WORDS = "Welcome to Row-Bot. In the next minute you'll make your first page, share it, and watch it update."
+
+
+@app.post("/__narration_fixture/{answer}")
+def narration_fixture(answer: str, x_fixture_token: str = Header(default="")) -> dict:
+    predecessor._authorize(x_fixture_token)
+    from row_bot import ffmpeg_runtime
+    from row_bot.voice import cloud_tts
+    from row_bot.voice.runtime import save_voice_settings
+    from tests.fixtures import elevenlabs
+
+    if answer == "off":
+        if _NARRATION:
+            _NARRATION["server"].__exit__(None, None, None)
+            cloud_tts.ELEVENLABS_API, ffmpeg_runtime.find = _NARRATION["saved"]
+            _NARRATION.clear()
+        _NARRATION_PENDING.clear()
+        v5_cloud_speech("fresh", x_fixture_token)
+        return {"asked": 0}
+    if not _NARRATION:
+        server = elevenlabs.running()
+        _NARRATION.update(server=server, fake=server.__enter__(),
+                          saved=(cloud_tts.ELEVENLABS_API, ffmpeg_runtime.find))
+        cloud_tts.ELEVENLABS_API = _NARRATION["fake"].url
+        # There, so the panel makes the video; these specs stop at its voice, so it never runs.
+        ffmpeg_runtime.find = lambda: ffmpeg_runtime.Ffmpeg(executable="fixture-ffmpeg", source="row_bot",
+                                                            version="7.1", licence="GPL version 3 or later")
+        v5_cloud_speech("keys", x_fixture_token)
+        save_voice_settings({"speech_output_provider": "elevenlabs"})
+    from row_bot import api_keys
+
+    cloud_tts.ELEVENLABS_API = "http://127.0.0.1:9/v1" if answer == "offline" else _NARRATION["fake"].url
+    if answer == "no-key":
+        api_keys._session_keys.pop("ELEVENLABS_API_KEY", None)
+    status, _, code = answer.partition(":")
+    _NARRATION["fake"].answers = [(int(status), code)] if code else ["cut"] if answer == "cut" else []
+    return {"asked": len(_NARRATION["fake"].asked)}
+
+
+def _narration_run(config: dict, *, resumes: list):
+    """The real speak tool in a chat turn at Ask: it pauses on its real card, and runs again with the answer."""
+    from row_bot.threads import append_checkpoint_messages
+    from row_bot.tools.sound_tool import _speak
+
+    call = predecessor._record("resume" if resumes else "submit", config, "narration")
+    thread = call["conversation_id"]
+    args = {"text": _NARRATION_WORDS, "name": "welcome"}
+    try:
+        state = _NARRATION_PENDING.pop(thread, None) or {"tool_id": fixture_id(f"narration:{call['generation_id']}")}
+        tool_id = state["tool_id"]
+        if not resumes:
+            append_checkpoint_messages(thread, [AIMessage(id=f"{tool_id}-call", content="",
+                                                          tool_calls=[{"id": tool_id, "name": "speak", "args": args}])])
+            yield "tool_call", {"tool_call_id": tool_id, "name": "speak", "args": args}
+        try:
+            with _n12b_turn(thread, call["generation_id"], resumes):
+                content = _narration_in_thread(thread, lambda: _speak(**args))
+        except _N12bAsked as asked:
+            _NARRATION_PENDING[thread] = state
+            yield "interrupt", [{"__interrupt_id": fixture_id(f"{tool_id}:approval"), **asked.payload}]
+            return
+        append_checkpoint_messages(thread, [ToolMessage(id=f"{tool_id}-result", tool_call_id=tool_id, name="speak",
+                                                        content=content)])
+        yield "tool_done", {"tool_call_id": tool_id, "message_id": f"{tool_id}-result", "name": "speak", "args": args,
+                            "content": content}
+        final = ("Your voice file is ready: welcome.wav, in George's voice." if "went to ElevenLabs" in content else
+                 "Nothing was sent to ElevenLabs. I can make it with one of Row-Bot's own voices instead, free and on "
+                 "this computer. Shall I?")
+        yield from _natural_final(call, thread, final, "narration")
+    finally:
+        call["quiesced"] = True
+
+
+def _narration_in_thread(thread: str, run):
+    """Run a real tool as part of this conversation's turn, with its real questions."""
+    from row_bot.agent import _current_thread_id_var
+
+    token = _current_thread_id_var.set(thread)
+    try:
+        return run()
+    finally:
+        _current_thread_id_var.reset(token)
 
 
 # ── A6 (U3, U4, U10): a hosted Row-Bot ──────────────────────────────────────

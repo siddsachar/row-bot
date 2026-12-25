@@ -2,7 +2,9 @@ import { createPortal } from 'react-dom';
 import { Button } from '../../ui/primitives';
 import { useOverlay } from '../../ui/overlays';
 import { useDialogFooter } from '../../ui/dialog-footer';
-import type { VideoVoiceAsk } from '../../api/types';
+import type { VideoProjectView } from '../../api/types';
+
+type VideoVoiceAsk = NonNullable<VideoProjectView['voice_ask']>;
 
 /** What making a video would send to the person's cloud voice, in one sentence. */
 export const voiceAskWords = (ask: VideoVoiceAsk) =>

@@ -712,6 +712,54 @@
       ],
       "title": "VideoVersionView",
       "type": "object"
+    },
+    "VideoVoiceAsk": {
+      "additionalProperties": false,
+      "description": "What making a video would send to the person's cloud voice (5.6): its panel asks before it does.",
+      "properties": {
+        "characters": {
+          "minimum": 1,
+          "title": "Characters",
+          "type": "integer"
+        },
+        "company": {
+          "maxLength": 40,
+          "minLength": 1,
+          "title": "Company",
+          "type": "string"
+        },
+        "covers": {
+          "minimum": 1,
+          "title": "Covers",
+          "type": "integer"
+        },
+        "others": {
+          "title": "Others",
+          "type": "boolean"
+        },
+        "scenes": {
+          "maximum": 200,
+          "minimum": 1,
+          "title": "Scenes",
+          "type": "integer"
+        },
+        "voice": {
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Voice",
+          "type": "string"
+        }
+      },
+      "required": [
+        "company",
+        "voice",
+        "characters",
+        "scenes",
+        "covers",
+        "others"
+      ],
+      "title": "VideoVoiceAsk",
+      "type": "object"
     }
   },
   "additionalProperties": false,
@@ -1001,6 +1049,17 @@
       "maxLength": 64,
       "title": "Voice",
       "type": "string"
+    },
+    "voice_ask": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VideoVoiceAsk"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "voice_lines": {
       "title": "Voice Lines",
