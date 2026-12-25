@@ -101,7 +101,7 @@ export async function openHomeTab(page: Page, name: string): Promise<void> {
 const PHONE_ROW_BOT_PAGES = new Set([
   'Models',
   'Voice',
-  'Memory',
+  'Memory & documents',
   'Apps',
   'Activity',
   'Buddy & Proactive',

@@ -10,7 +10,7 @@ import type { DocumentQueuePage } from './DocumentJobs';
 import { finishedBatch } from './document-words';
 
 /**
- * The processing scope Settings › Documents uses instead of a conversation:
+ * The processing scope Knowledge › Documents uses instead of a conversation:
  * the documents model (or the default model) and Ask approvals, so it never
  * depends on which chat was open last. The server owns the same name.
  */

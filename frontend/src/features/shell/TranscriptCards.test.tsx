@@ -521,7 +521,7 @@ const settingCard: TranscriptCard = {
   messageId: 'message-a',
   change: {
     label: 'Dream Cycle',
-    where: 'Settings › Memory › Dream Cycle',
+    where: 'Settings › Memory & documents › Dream Cycle',
     href: '/settings/knowledge#dream-cycle',
     before: '1:00–5:00',
     after: '2:00–6:00',

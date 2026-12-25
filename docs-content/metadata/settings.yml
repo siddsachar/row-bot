@@ -54,15 +54,11 @@ pages:
     dependencies: Voice extras, provider credentials, and OS audio permissions may be
       required.
   knowledge:
-    description: Turn memory on or off, check graph health, configure the wiki vault,
-      and delete all knowledge. Memories themselves are managed in Home › Knowledge.
+    description: Turn memory on or off, choose what reads documents, set the overnight
+      tidy-up, keep a Markdown copy, and delete all memories. The memories and documents
+      themselves are in Home › Knowledge.
     docs_route: /docs/settings/knowledge
     screenshot_id: settings-knowledge
-  documents:
-    description: Choose where search runs and its model, maintain the search index, and
-      upload documents.
-    docs_route: /docs/settings/documents
-    screenshot_id: settings-documents
   tracker:
     description: Turn the habit and health tracker on or off and manage its local
       records.

@@ -72,7 +72,7 @@ const areas: Record<string, Area> = {
   knowledge: {
     icon: Brain,
     action: 'Open Knowledge',
-    to: '/settings/knowledge',
+    to: '/?tab=knowledge',
   },
   workflows: {
     icon: Workflow,

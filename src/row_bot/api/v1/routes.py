@@ -9168,7 +9168,7 @@ def create_router(
         from row_bot.runtime import admissions
         from row_bot.approval_policy import normalize_approval_mode
 
-        # Settings › Documents processes without a conversation: the default
+        # Knowledge › Documents processes without a conversation: the default
         # approvals (Ask: the reviewed confirmation is the approval), no agent
         # profile, and the documents model or the default model.
         settings_scope = conversation == SETTINGS_PROCESSING_SCOPE
