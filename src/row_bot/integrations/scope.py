@@ -7,9 +7,10 @@ ignored. Nothing here changes approvals, which still apply when a tool runs.
 """
 from __future__ import annotations
 
+import json
 import re
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from row_bot.integrations import facts
 
@@ -124,6 +125,42 @@ def awaiting_account() -> set[str]:
     from row_bot.integrations import builtin
     return {tool for row in builtin.rows() if row["id"].startswith("builtin:account:") and row["lifecycle"] == "available"
             for tool in row.get("tools") or ()}
+
+
+def apps_to_connect(message: str, messages: Iterable[Any] = ()) -> list[str]:
+    """The apps a person's message asks to work in that Row-Bot could connect, by name. Not one that is here in any
+    state (turned off, signed out, still being set up: other lines and its own card speak for it), nor one whose card
+    this chat has shown before and the person left."""
+    from row_bot.integrations import apps, builtin, plans
+    from row_bot.integrations.asked import apps_asked
+    called = [app for app in apps_asked(message) if app.refs and not app.note]
+    if not called:
+        return []
+    added = [item for item in _items() if item["lifecycle"] != "available"]
+    here = {(item.get("app") or {}).get("id") for item in added}
+    here |= {app.id for item in added for app, _ in apps.names_in(_name(item))}  # The person's own "Todoist" server.
+    for app in called:  # Signed in to GitHub here; a channel only when the app is nothing else (Telegram, not Slack).
+        channel_only = all(ref.startswith("channel:") for ref in app.refs)
+        if any(row["lifecycle"] != "available" and (channel_only or not row["id"].startswith("builtin:channel:"))
+               for row in builtin.app_ways(app)):
+            here.add(app.id)
+    shown = _cards_shown(messages)
+    waiting = [app for app in called if app.id not in here and app.name not in shown]
+    setting_up = plans.being_set_up() if waiting else set()
+    return [app.name for app in waiting if app.id not in setting_up]
+
+
+def _cards_shown(messages: Iterable[Any]) -> set[str]:
+    """The names on the app cards a chat has shown so far."""
+    names: set[str] = set()
+    for message in messages:
+        if getattr(message, "type", "") != "tool" or getattr(message, "name", "") != "suggest_apps":
+            continue
+        try:
+            names.update(str(name) for name in json.loads(message.content).get("names") or [])
+        except (AttributeError, TypeError, ValueError):
+            continue  # Shortened to save room: no longer read as a card.
+    return names
 
 
 def servers_off(conversation_id: str) -> set[str]:

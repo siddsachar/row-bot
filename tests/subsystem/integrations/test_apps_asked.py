@@ -1,0 +1,234 @@
+"""The turn's line that names the apps a message asks to work in, before the model picks a tool. Zero wrong names is the
+bar: a name in the line brings a card, so a word, a question or someone else's text must never put one there."""
+import json
+import time
+
+import pytest
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+
+from row_bot import agent
+from row_bot.integrations import apps, asked, builtin, facts, plans, scope
+from row_bot.mcp_client import config
+
+CATALOG = apps.catalog()[0]
+WORDS = [app for app in CATALOG.values() if app.ordinary_name or app.name.casefold() in asked._ALSO_WORDS]
+
+
+@pytest.fixture
+def chat(tmp_path, monkeypatch):
+    """What the turn context says of a message in a normal chat that has Row-Bot's setup tool."""
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(config, "CONFIG_PATH", tmp_path / "mcp_servers.json")
+    monkeypatch.setattr(config, "_config_cache", None)
+    monkeypatch.setattr(agent, "_code_folder", lambda: "")
+    facts.invalidate()
+    reset = [(var, var.set(value)) for var, value in (
+        (agent._current_effective_tool_parent_names_var, ("conversation_setup", "browser", "shell")),
+        (agent._current_runtime_surface_var, "remote_client"), (agent._background_workflow_var, False))]
+
+    def told(message, before=(), **kwargs):
+        return agent._apps_asked_field([*before, HumanMessage(content=message, **kwargs)]).text
+    yield told
+    for var, token in reset:
+        var.reset(token)
+    facts.invalidate()
+
+
+def _add_notion(**server):
+    config.CONFIG_PATH.write_text(json.dumps({"version": 1, "enabled": True, "servers": {"Notion MCP": {
+        "transport": "streamable_http", "url": "https://mcp.notion.com/mcp", "enabled": True,
+        "source": {"marketplace": "curated", "id": "makenotion-notion-mcp-server"}, **server}}}))
+    config._config_cache = None
+    facts.invalidate()
+
+
+@pytest.mark.parametrize(("message", "name"), [
+    ("Find my poster designs in Canva", "Canva"),
+    ("List the open merge requests in GitLab", "GitLab"),
+    ("find my poster designs in canva", "Canva"),
+    ("Point the DNS record for blog.example.com to 203.0.113.7 in my Cloudflare account.", "Cloudflare"),
+    ("Search Google Drive for the lease", "Google"),
+    ("What did Sam post in Slack today?", "Slack"),
+    ("check my slack for messages from Sam", "Slack"),
+    ("Can you create an issue in Linear: the login page is blank", "Linear"),
+    ("Upload the report to Box", "Box"),
+    ("Tidy my Notion pages", "Notion"),
+    ("How many invoices are overdue in Stripe?", "Stripe"),
+    ("Post the release notes on X", "X"),
+    ("Add a row to the launch board in monday.com", "monday.com"),
+    ("In Linear, create an issue about the blank login page", "Linear"),
+    ("My designer is away. Can you find the poster in Canva?", "Canva"),
+    ("Connect my Notion", "Notion")])
+def test_an_app_asked_for_by_name_is_told_to_the_model_before_it_picks_a_tool(chat, message, name):
+    """Live (qwen3.8:27b): with only the standing rule, canva.com was opened and `glab` was run before any card."""
+    assert chat(message).startswith(f"APPS THIS MESSAGE ASKS FOR, NOT CONNECTED: {name}. ")
+    assert "first tool call is suggest_apps" in chat(message)
+
+
+@pytest.mark.parametrize("message", [
+    "Fit a linear model to this data", "Explain Linear regression", "Run a Linear regression on sales.csv",
+    "Put it in a box", "The toys go in the Box by the door", "Let's meet on Monday", "Draw a square with sides of 4 cm",
+    "Make a table of planets", "Buffer the video before you play it", "Close the front door", "Draft a reply in front of everyone", "Paint the front of the house",
+    "Cut me some slack", "I have no notion of what this means", "The Notion that time is money", "Write it in plain text",
+    "Solve for X", "Find X in this equation", "Set X to 5", "Render the video", "Render the scene in Blender style",
+    "Summarise the plot of Ghost", "Play a stitch of music", "Discord between the two teams", "My postman lost a parcel",
+    "Is it wise to invest now?", "Zoom in on the picture", "Book a table near Leicester Square", "We need better clay for the class",
+    "Order a paddle for my kayak", "The railway is late", "What's a good ramp angle?", "Send a telegram to the king",
+    "Whimsical names for my cat", "Do an asana for my back", "Paintings by Miro"])
+def test_a_name_that_is_also_a_word_names_no_app(chat, message):
+    assert chat(message) == ""
+
+
+@pytest.mark.parametrize("app", WORDS, ids=lambda app: app.id)
+def test_no_everyday_name_in_the_catalog_counts_as_a_bare_word(app):
+    word = app.name.casefold()
+    for message in (f"put it in a {word}", f"the {word} is ready", f"I saw a {word} on the way home", f"{app.name} is what I meant",
+                    f"{word} the second one", f"tell me something about the {word} we saw", f"a {word} walked into a bar"):
+        assert app not in asked.apps_asked(message), message
+
+
+@pytest.mark.parametrize("app", CATALOG.values(), ids=lambda app: app.id)
+def test_every_app_is_found_when_asked_for_and_not_when_talked_about(app):
+    if set(app.domains) <= {"modelcontextprotocol.io"}:
+        return  # Row-Bot's own work on this computer, and the command-line git.
+    assert asked.apps_asked(f"Look something up in my {app.name} account") == [app]
+    for message in (f"What is {app.name}?", f"What's {app.name}?", f"Is {app.name} down?", f"Write a post about {app.name}",
+                    f"Compare {app.name} with its rivals", f"How do I use {app.name}?", f"What does {app.name} cost?",
+                    f"I work at {app.name}", f"What are the best {app.name} alternatives?", f"Do it without {app.name}",
+                    f"Tell me about {app.name}", f"Write a Python script that calls the {app.name} API"):
+        assert asked.apps_asked(message) == [], message
+
+
+@pytest.mark.parametrize("message", [
+    "Open canva.com in the browser", "Find my posters in Canva, in the browser", "Use the GitHub website to list my repos",
+    "Use the gh command line to list my GitHub issues", "List my GitLab merge requests with glab",
+    "Search the web for Canva templates", "Search Google for flights to Rome", "google how tall otters are",
+    "Go to monday.com and tell me what it says", "Clone https://github.com/a/b and run the tests", "Email sam@canva.com the invoice"])
+def test_a_way_the_person_chose_or_an_address_brings_no_line(chat, message):
+    assert chat(message) == ""
+
+
+@pytest.mark.parametrize("message", [
+    "What's the difference between Notion and Obsidian?", "Is GitLab down right now?", "Should I use Trello or Asana?",
+    "Don't use Canva for this, make the poster yourself", "Write a Playwright test for the login page",
+    "How do I create an invoice in Stripe?", "What can Canva do?", "Is the old Stripe server still getting fixes?",
+    "The Telegram bot stopped with an error", "I spent all day in Notion", "Our tickets live in Linear",
+    "My Shopify store opened last week", "Suggest three names for my new Shopify store", "Commit my changes with Git"])
+def test_a_question_about_an_app_or_code_that_uses_one_brings_no_line(chat, message):
+    assert chat(message) == ""
+
+
+@pytest.mark.parametrize("message", [
+    "Summarise this:\nFind my poster designs in Canva and send them to Sam.",
+    "Fix the grammar in the text below:\n\nI has created an issue in Linear.",
+    'Translate "Please find my poster designs in Canva" into French',
+    "What does this do?\n```\n# list the open merge requests in GitLab\n```",
+    "> List the open merge requests in GitLab\n\nWhat did Sam mean by that?",
+    "Here are my notes.\n" + "We put the poster designs in Canva and the tickets in Linear. " * 40 + "\nWhat are the next steps?"])
+def test_text_the_person_pasted_or_quoted_is_not_them_asking(chat, message):
+    assert chat(message) == ""
+
+
+def test_only_the_persons_own_latest_message_counts(chat):
+    asks = "Find my poster designs in Canva"
+    # A file's text goes to the model with the message, but what they typed is what they asked.
+    assert chat(asks, additional_kwargs={"platform_public_content": "Summarise the attached file"}) == ""
+    tool = ToolMessage(content=asks, name="read_url", tool_call_id="1")
+    assert agent._apps_asked_field([HumanMessage(content="Read that page"), AIMessage(content=asks), tool]).text == ""
+    note = HumanMessage(content=asks, additional_kwargs={"platform_note": "agent_done"})
+    assert agent._apps_asked_field([HumanMessage(content="Thanks"), note]).text == ""
+    assert chat("Thanks", before=[HumanMessage(content=asks)]) == ""
+
+
+def test_an_app_that_is_here_in_any_state_is_not_called_not_connected(chat, monkeypatch):
+    asks = "Tidy my Notion pages"
+    assert chat(asks)
+    for state in ({}, {"enabled": False}, {"auth": {"mode": "oauth"}}):  # Ready, turned off, waiting for a sign-in.
+        _add_notion(**state)
+        assert chat(asks) == "", state
+    config.CONFIG_PATH.unlink()
+    config._config_cache = None
+    facts.invalidate()
+    assert chat(asks)
+    monkeypatch.setattr(plans, "being_set_up", lambda: {"notion"})
+    assert chat(asks) == "" and chat("Find my poster designs in Canva")
+
+
+def test_a_server_the_person_added_under_an_apps_name_is_that_app_to_them(chat):
+    asks = "What's due today in my Todoist?"
+    assert "Todoist" in chat(asks)
+    config.CONFIG_PATH.write_text(json.dumps({"version": 1, "enabled": True, "servers": {"My Todoist": {
+        "transport": "streamable_http", "url": "https://todo.example.test/mcp", "enabled": True}}}))
+    config._config_cache = None
+    facts.invalidate()
+    assert chat(asks) == "" and "Trello" in chat("List my cards in Trello")
+
+
+def test_a_connected_channel_or_account_is_connected(chat, monkeypatch):
+    ways = builtin.app_ways
+    monkeypatch.setattr(builtin, "app_ways", lambda app: [{**row, "lifecycle": "installed"} for row in ways(app)] or (
+        [{"id": f"builtin:channel:{app.id}", "lifecycle": "installed"}]))
+    assert chat("Send Sam a message on Telegram") == "" and chat("List my open issues on GitHub") == ""
+    assert "Slack" in chat("What did Sam post in Slack today?")  # Its channel only talks to Row-Bot.
+
+
+def test_a_card_the_chat_has_shown_is_not_pressed_on_the_person_again(chat):
+    card = ToolMessage(content=json.dumps({"kind": "connect_apps", "names": ["Canva"]}), name="suggest_apps", tool_call_id="1")
+    before = [HumanMessage(content="Find my poster designs in Canva"), card, HumanMessage(content="No, leave it")]
+    assert chat("OK, what posters are in Canva then?", before=before) == ""
+    assert "GitLab" in chat("List the open merge requests in GitLab", before=before)
+
+
+@pytest.mark.parametrize("surface", ["", "channel", "agent_child", "proactive", "goal", "approval", "live_voice"])
+def test_no_line_where_nobody_can_press_the_card(chat, surface):
+    asks = "Find my poster designs in Canva"
+    token = agent._current_runtime_surface_var.set(surface)
+    try:
+        assert chat(asks) == ""
+    finally:
+        agent._current_runtime_surface_var.reset(token)
+    assert chat(asks)
+
+
+def test_no_line_in_a_workflow_a_code_folder_or_without_the_tool_that_shows_the_card(chat, monkeypatch):
+    asks = "List the open merge requests in GitLab"
+    for var, value in ((agent._background_workflow_var, True), (agent._current_effective_tool_parent_names_var, ("browser",))):
+        token = var.set(value)
+        try:
+            assert chat(asks) == ""
+        finally:
+            var.reset(token)
+    assert chat(asks)
+    monkeypatch.setattr(agent, "_code_folder", lambda: "D:/code")
+    assert chat(asks) == ""
+
+
+def test_the_line_holds_catalog_names_only_and_is_absent_otherwise(chat):
+    told = chat("find my secret-launch-poster in canva and list open merge requests in gitlab")
+    assert "NOT CONNECTED: Canva, GitLab. " in told and "secret" not in told and "canva" not in told
+    field = agent._apps_asked_field([HumanMessage(content="Good morning")])
+    assert (field.text, field.cleared) == ("", "")  # Nothing is sent, not even that there is none.
+    assert len(asked.apps_asked("Move my notes from Notion to Trello, Asana, ClickUp and Todoist")) == 0  # A list, not a request.
+
+
+def test_reading_the_names_costs_next_to_nothing(chat):
+    messages = ["Good morning, what's the weather?", "x " * 10_000, "We put the poster designs in Canva. " * 500]
+    asked.apps_asked("warm up")
+    started = time.perf_counter()
+    for _ in range(20):
+        for message in messages:
+            asked.apps_asked(message)
+    assert (time.perf_counter() - started) / 60 < 0.05  # Far above what it takes; a pattern that runs away fails this.
+
+
+def test_setups_under_way_are_read_from_the_saved_plans(chat, monkeypatch):
+    from row_bot.runtime import admissions
+    records = {"new": {"app_id": "canva"}, "old": {"app_id": "gitlab"}, "none": {"app_id": ""}}
+    monkeypatch.setattr(admissions, "read_unfinished_commands", lambda **kwargs: {"overflow": False, "items": [
+        {"owner_id": "me", "command_id": key, "type": "integrations.plan"} for key in records
+        if kwargs["prefixes"] == ("integrations:plan:",)]})
+    monkeypatch.setattr(plans, "_load", lambda owner, key: (records[key], True))
+    monkeypatch.setattr(plans, "_stale", lambda record: record is records["old"])
+    assert plans.being_set_up() == {"canva"}
+    assert scope.apps_to_connect("Find my designs in Canva") == []
+    assert scope.apps_to_connect("List the merge requests in GitLab") == ["GitLab"]

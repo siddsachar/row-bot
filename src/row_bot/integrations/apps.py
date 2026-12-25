@@ -943,6 +943,19 @@ def named(text: str, *, loosely: bool = False) -> list[App]:
     return list(found.values())
 
 
+def names_in(text: str) -> list[tuple[App, re.Match]]:
+    """Every place an app's name stands in a text, as a whole word, whatever it means there."""
+    names_, by_name, _, _ = _name_index()
+    return [(by_name[hit.group().casefold()], hit) for hit in names_.finditer(text)]
+
+
+def first_action(sentence: str) -> tuple[str, bool]:
+    """A sentence's first word after "please" and "can you", and whether apps list doing that as their work."""
+    words = re.findall(r"[^\W_]+", _POLITE.sub("", _spelled(sentence.strip())))
+    first = words[0] if words else ""
+    return first, first in _ACTIONS or first in _job_verbs()
+
+
 def only_words(text: str) -> list[App]:
     """The apps with an everyday name whose name is somewhere in a text, whether or not it means them (``named``)."""
     names_, by_name, _, _ = _name_index()

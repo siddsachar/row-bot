@@ -1634,6 +1634,35 @@ def _runtime_turn_fields(tool_names: list[str]) -> list:
     return fields
 
 
+# Where the person is at the chat and can press its cards. A workflow run, a helper agent, a goal or Proactive has
+# nobody there, and a messaging app doesn't show the card: each keeps to the standing rule.
+_CARD_SURFACES = frozenset({"normal_chat", "remote_client"})
+
+
+def _apps_asked_field(messages: list) -> Any:
+    """The apps the person's message asks to work in that aren't connected, by their names in the catalog. Found live
+    (qwen3.8:27b): with only the standing rule, "Find my poster designs in Canva" opened canva.com and "List the open
+    merge requests in GitLab" ran glab."""
+    from row_bot.turn_context import ContextField
+
+    named: list[str] = []
+    offered = set(_current_effective_tool_parent_names_var.get()) | {
+        str(parent) for parent, _tool in _current_on_demand_tools_var.get().values()}
+    if ("conversation_setup" in offered and _current_runtime_surface_var.get("") in _CARD_SURFACES
+            and not is_background_workflow() and not _code_folder()):  # A code folder has its own git and CLIs.
+        try:
+            from row_bot.approval_review import person_messages
+            from row_bot.integrations.scope import apps_to_connect
+            named = apps_to_connect("".join(person_messages(messages, limit=1)), messages)
+        except Exception:
+            logger.debug("Which apps the message asks for is unavailable", exc_info=True)
+    return ContextField(
+        "apps_asked",
+        f"APPS THIS MESSAGE ASKS FOR, NOT CONNECTED: {', '.join(named)}. If the person wants something looked up or done "
+        "there, your first tool call is suggest_apps with that name: no website, command, memory or tool search before "
+        "it. A question about the app, or a request to open its website, needs no card." if named else "")
+
+
 _PERSISTENT_THREAD_NOTE = (
     "PERSISTENT THREAD: This task uses a persistent conversation thread. "
     "Earlier messages in this thread are from PREVIOUS runs of the same task. "
@@ -2440,7 +2469,7 @@ def _gather_turn_context_values(messages: list, *, shown_skill_ids: frozenset[st
     max_tokens = _agent_history_budget_tokens(context_size)
     small_profile = _small_context_profile(context_size)
     now = _datetime.now().astimezone()
-    fields = list(_runtime_turn_fields(_current_tool_group_names()))
+    fields = [*_runtime_turn_fields(_current_tool_group_names()), _apps_asked_field(messages)]
 
     # Row-Bot's live state: model, providers, channels, MCP, Designer, Dream Cycle, update. Left out
     # on a small window, where the turn context has to stay short (row_bot_status answers the same).
