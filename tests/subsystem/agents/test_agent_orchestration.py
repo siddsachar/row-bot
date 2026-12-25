@@ -6,6 +6,8 @@ import time
 
 import pytest
 
+from tests.helpers.turn_workers import join_or_fail, parent_at_rest
+
 
 pytestmark = pytest.mark.subsystem
 
@@ -446,13 +448,15 @@ def test_dependencies_are_same_group_and_wake_from_terminal_event(
     waiter = threading.Thread(
         target=lambda: ready.append(
             orchestrator.wait_for_dependencies(second["id"], stopped)
-        )
+        ),
+        name="waits-for-dependencies",
+        daemon=True,
     )
     waiter.start()
     time.sleep(0.02)
     assert ready == []
     agent_runs.finish_agent_run(first["id"], "completed", summary="Dependency done")
-    waiter.join(1)
+    join_or_fail(waiter)
     assert ready == [True]
 
 
@@ -592,7 +596,7 @@ def test_v2_child_completion_wakes_original_parent_without_synthesis(
         "completed",
         summary="The implementations differ in one material way.",
     )
-    final = orchestrator.wait_for_parent(orchestration["id"], timeout=2)
+    final = parent_at_rest(orchestrator, orchestration["id"])
 
     assert final["status"] == "completed"
     assert parent_calls[0][0] == "parent-thread"
@@ -650,17 +654,12 @@ def test_v2_later_delegation_wave_keeps_same_parent_turn(
         foreground=True,
     )
     agent_runs.finish_agent_run(first["id"], "completed", summary="First finding")
-    waiting = orchestrator.wait_for_parent(
-        orchestration["id"],
-        timeout=2,
-        terminal_only=False,
-        minimum_attempts=1,
-    )
+    waiting = parent_at_rest(orchestrator, orchestration["id"])
     assert waiting["parent_state"] == "waiting"
     assert len(calls) == 1
 
     agent_runs.finish_agent_run(second_run_id, "completed", summary="Second finding")
-    final = orchestrator.wait_for_parent(orchestration["id"], timeout=2)
+    final = parent_at_rest(orchestrator, orchestration["id"])
 
     assert final["status"] == "completed"
     assert len(calls) == 2
@@ -710,7 +709,7 @@ def test_v2_multiple_children_complete_out_of_order_before_one_final(
         "completed",
         summary="First completed second",
     )
-    final = orchestrator.wait_for_parent(orchestration["id"], minimum_attempts=1)
+    final = parent_at_rest(orchestrator, orchestration["id"])
 
     assert final["status"] == "completed"
     assert "Second completed first" in calls[0]
@@ -757,7 +756,7 @@ def test_timed_out_group_wait_falls_back_once_when_child_later_finishes(
         "completed",
         summary="Late child evidence",
     )
-    final = orchestrator.wait_for_parent(orchestration["id"], minimum_attempts=1)
+    final = parent_at_rest(orchestrator, orchestration["id"])
 
     assert final["status"] == "completed"
     assert len(calls) == 1
@@ -803,17 +802,13 @@ def test_parent_steering_wakes_promptly_while_child_events_stay_coalesced(
         incoming_generation_id="steering-generation",
         content="Prioritize the Windows result.",
     )
-    waiting = orchestrator.wait_for_parent(
-        orchestration["id"],
-        terminal_only=False,
-        minimum_attempts=1,
-    )
+    waiting = parent_at_rest(orchestrator, orchestration["id"])
 
     assert waiting["parent_state"] == "waiting"
     assert "Fast evidence" in calls[0]
     assert "Prioritize the Windows result." in calls[0]
     agent_runs.finish_agent_run(slow["id"], "completed", summary="Slow evidence")
-    final = orchestrator.wait_for_parent(orchestration["id"], minimum_attempts=2)
+    final = parent_at_rest(orchestrator, orchestration["id"])
     assert final["status"] == "completed"
     assert len(calls) == 2
     assert "Slow evidence" in calls[1]
@@ -916,7 +911,7 @@ def test_v2_transient_retry_returns_replacement_to_same_parent(
         "completed",
         summary="Replacement evidence",
     )
-    final = orchestrator.wait_for_parent(orchestration["id"], minimum_attempts=1)
+    final = parent_at_rest(orchestrator, orchestration["id"])
 
     assert final["status"] == "completed"
     current_required = [
@@ -934,16 +929,21 @@ def test_v2_transient_retry_returns_replacement_to_same_parent(
     assert len(calls) == 1
 
 
+@pytest.mark.parametrize("first_took", [1, 3])
 def test_required_group_wait_follows_retry_replacement_and_excludes_superseded(
     tmp_path,
     monkeypatch,
     reload_for_data_dir,
+    first_took,
 ):
+    """The group has 3 seconds in all, on a clock only this test moves: a replacement gets what the first run left."""
     _tasks, agent_runs, orchestrator = _fresh_modules(tmp_path, reload_for_data_dir)
     orchestration = _orchestration(orchestrator, version=2)
     original = _run(agent_runs, "group-retry-original")
     orchestrator.register_member(orchestration["id"], original["id"], required=True)
-    waited: list[str] = []
+    waited: list[tuple[str, float]] = []
+    clock = [1000.0]
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
 
     def retry_executor(row, member, _explicit_resume):
         replacement = _run(agent_runs, "group-retry-replacement")
@@ -957,8 +957,9 @@ def test_required_group_wait_follows_retry_replacement_and_excludes_superseded(
         return replacement
 
     def wait_for_terminal(run_id, timeout=None):
-        waited.append(run_id)
+        waited.append((run_id, timeout))
         if run_id == original["id"]:
+            clock[0] += first_took
             return agent_runs.finish_agent_run(
                 run_id,
                 "failed",
@@ -978,10 +979,16 @@ def test_required_group_wait_follows_retry_replacement_and_excludes_superseded(
 
     joined = orchestrator.wait_for_required_group(
         orchestration["id"],
-        timeout=1,
+        timeout=3,
     )
 
-    assert waited == ["group-retry-original", "group-retry-replacement"]
+    if first_took == 3:  # No time left: the replacement goes on by itself, and the wait says so.
+        assert waited == [("group-retry-original", 3)]
+        assert joined["barrier_complete"] is False
+        assert joined["timed_out"] is True
+        assert joined["outstanding_run_ids"] == ["group-retry-replacement"]
+        return
+    assert waited == [("group-retry-original", 3), ("group-retry-replacement", 2)]
     assert joined["barrier_complete"] is True
     assert joined["timed_out"] is False
     assert [run["id"] for run in joined["runs"]] == ["group-retry-replacement"]
@@ -1079,12 +1086,7 @@ def test_v2_background_parent_approval_resumes_same_checkpoint(
         "completed",
         summary="The child result requires one gated parent action.",
     )
-    waiting = orchestrator.wait_for_parent(
-        orchestration["id"],
-        timeout=2,
-        terminal_only=False,
-        minimum_attempts=1,
-    )
+    waiting = parent_at_rest(orchestrator, orchestration["id"])
 
     assert waiting["parent_state"] == "waiting_approval"
     approvals = tasks.get_pending_approvals(parent_thread_id="parent-thread")
@@ -1423,12 +1425,7 @@ def test_v2_user_steering_and_child_completion_share_ordered_parent_inbox(
         incoming_generation_id="later-user-message",
         content="Prioritize the Windows behavior in the final answer.",
     )
-    waiting = orchestrator.wait_for_parent(
-        orchestration["id"],
-        timeout=2,
-        terminal_only=False,
-        minimum_attempts=1,
-    )
+    waiting = parent_at_rest(orchestrator, orchestration["id"])
     assert routed["id"] == orchestration["id"]
     assert waiting["parent_state"] == "waiting"
     assert calls[0][1] == [
@@ -1445,7 +1442,7 @@ def test_v2_user_steering_and_child_completion_share_ordered_parent_inbox(
         "completed",
         summary="Windows result",
     )
-    final = orchestrator.wait_for_parent(orchestration["id"], timeout=2)
+    final = parent_at_rest(orchestrator, orchestration["id"])
     assert final["status"] == "completed"
     assert len(calls) == 2
     assert "Windows result" in calls[-1][0]
@@ -1488,7 +1485,7 @@ def test_v2_stop_all_wakes_parent_for_natural_final(tmp_path, monkeypatch, reloa
     )
 
     orchestrator.stop_orchestration(orchestration["id"])
-    final = orchestrator.wait_for_parent(orchestration["id"], timeout=2)
+    final = parent_at_rest(orchestrator, orchestration["id"])
 
     assert final["status"] == "completed_partial"
     assert final["parent_state"] == "completed"
@@ -1576,7 +1573,7 @@ def test_v2_individual_stop_then_stop_all_wakes_parent_for_natural_final(
 
     agent_runs.stop_agent_run(first["id"])
     orchestrator.stop_orchestration(orchestration["id"])
-    final = orchestrator.wait_for_parent(orchestration["id"], timeout=2)
+    final = parent_at_rest(orchestrator, orchestration["id"])
 
     assert final["status"] == "completed_partial"
     assert final["parent_state"] == "completed"
@@ -1635,11 +1632,7 @@ def test_v2_provider_failure_keeps_event_for_resume(tmp_path, reload_for_data_di
         content="Retry this same event.",
         source_event_id="steering:provider-retry",
     )
-    failed = orchestrator.wait_for_parent(
-        orchestration["id"],
-        terminal_only=False,
-        minimum_attempts=1,
-    )
+    failed = parent_at_rest(orchestrator, orchestration["id"])
     # Nothing else would wake it, so it asks for Resume instead of looking busy (#1330).
     assert failed["parent_state"] == "interrupted"
     assert "provider outage" in failed["error_message"]
@@ -1650,10 +1643,7 @@ def test_v2_provider_failure_keeps_event_for_resume(tmp_path, reload_for_data_di
     monkeypatch.setattr("row_bot.providers.readiness.ensure_agent_ready", lambda _model: object())
     orchestrator.set_test_executors(parent=lambda *_args: "Recovered parent final.")
     orchestrator.resume_orchestration(orchestration["id"])
-    recovered = orchestrator.wait_for_parent(
-        orchestration["id"],
-        minimum_attempts=2,
-    )
+    recovered = parent_at_rest(orchestrator, orchestration["id"])
 
     assert recovered["status"] == "completed"
     assert len(calls) == 1
@@ -1726,7 +1716,7 @@ def test_v2_duplicate_callbacks_enqueue_one_parent_event(tmp_path, reload_for_da
 
     assert orchestrator.handle_run_terminal(completed)
     assert orchestrator.handle_run_terminal(completed)
-    final = orchestrator.wait_for_parent(orchestration["id"])
+    final = parent_at_rest(orchestrator, orchestration["id"])
 
     assert final["status"] == "completed"
     terminal_events = [
@@ -1755,7 +1745,7 @@ def test_v2_joining_already_terminal_run_materializes_event(tmp_path, reload_for
             "enabled_tool_names": ["agents"],
         },
     )
-    final = orchestrator.wait_for_parent(orchestration["id"])
+    final = parent_at_rest(orchestrator, orchestration["id"])
 
     assert final["status"] == "completed"
     assert orchestrator.list_messages(
