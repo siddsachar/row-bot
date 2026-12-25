@@ -97,6 +97,16 @@ function names(text: string, words: string): boolean {
 /** The server's own sign that a text goes on past what it sent (approval_projection.py). */
 const CUT_HERE = /\(cut here: [\d,]+ characters in all\)/;
 
+/** Whether the server had to cut what this approval says: it is never approved outside its card. */
+export function approvalCut(view: ApprovalView): boolean {
+  return [
+    view.question,
+    view.reason,
+    view.setting_change?.before,
+    view.setting_change?.after,
+  ].some((words) => CUT_HERE.test(words ?? ''));
+}
+
 /**
  * All an approval says beside its question (`actionWords`), line by line, for
  * a place that offers Approve outside its own card. Approve belongs there only
@@ -138,6 +148,11 @@ export function approvalSays(view: ApprovalView): string {
  * instead.
  */
 export function answersInline(view: ApprovalView): boolean {
+  return yesOrNo(view) && !approvalCut(view);
+}
+
+/** Whether an approval is a plain yes or no: Deny may sit outside its card, also when its text is cut. */
+export function yesOrNo(view: ApprovalView): boolean {
   return (
     !view.questions?.length &&
     !view.actions?.length &&
@@ -146,12 +161,6 @@ export function answersInline(view: ApprovalView): boolean {
     !view.memory_text &&
     !view.changed &&
     !view.app_only &&
-    ![
-      view.question,
-      view.reason,
-      view.setting_change?.before,
-      view.setting_change?.after,
-    ].some((words) => CUT_HERE.test(words ?? '')) &&
     view.setup?.kind !== 'folder' &&
     view.setup?.kind !== 'clone' &&
     !view.x_post &&

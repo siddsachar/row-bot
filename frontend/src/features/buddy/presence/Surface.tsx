@@ -5,13 +5,15 @@ import { useGlobalBuddy } from '../use-global-buddy';
 import { rememberBuddyMedia } from '../BuddyAvatar';
 import { useReducedMotion } from '../media';
 import { useLookAccent } from './accent';
-import { isStoryboard, storyboard } from './fake-driver';
+import { ASKED, isStoryboard, storyboard } from './fake-driver';
 import {
-  contains,
   displayOf,
   parseBox,
   parseBoxes,
+  PILL,
   pillFrame,
+  pillMost,
+  pillSide,
   toLocal,
   type Motion,
 } from './geometry';
@@ -115,29 +117,38 @@ export default function Surface({
     return () => window.clearTimeout(timer);
   }, [over, platform]);
 
-  // The pill sits on the display Row-Bot works on; at the bottom when it would cover the spark.
+  // The pill sits on the display Row-Bot works on; at the bottom when it would cover the spark, or what an
+  // approval asks about. While it asks, it is as tall as the whole request.
   const target = scene.window ? displayOf(displays, scene.window) : null;
   const onDisplay = target ?? display;
-  const top = pillFrame(onDisplay, ppu, 'top');
-  const side: 'top' | 'bottom' =
-    scene.spark && contains(top, scene.spark.at, 24 * ppu) ? 'bottom' : 'top';
+  const [tall, setTall] = useState<number>(PILL.height);
+  const side = pillSide(onDisplay, ppu, tall, {
+    points: [scene.spark?.at, scene.ring].filter((at) => at != null),
+    box: scene.ring && scene.spark ? scene.spark.box : null,
+  });
   const placed = useRef('');
   useEffect(() => {
     if (surface !== 'pill' || !connected) return;
-    const key = `${side}:${onDisplay.join(',')}`;
+    const key = `${side}:${tall}:${onDisplay.join(',')}`;
     if (placed.current === key) return;
     // The first place is where the host opened it (top, its display).
     if (
       !placed.current &&
       side === 'top' &&
+      tall === PILL.height &&
       onDisplay.join() === display.join()
     ) {
       placed.current = key;
       return;
     }
     placed.current = key;
-    void platform.buddyPet({ action: 'stage_pill', side, display: onDisplay });
-  }, [surface, connected, side, onDisplay, display, platform]);
+    void platform.buddyPet({
+      action: 'stage_pill',
+      side,
+      display: onDisplay,
+      ...(tall > PILL.height ? { height: tall } : {}),
+    });
+  }, [surface, connected, side, tall, onDisplay, display, platform]);
 
   // The desktop pet hops clear of where Row-Bot is about to act (one window says so: the pill).
   const aim = surface === 'pill' && connected ? scene.spark : null;
@@ -162,7 +173,8 @@ export default function Surface({
     source.kind === 'storyboard' && scene.state === 'waiting'
       ? {
           words: 'Send from Outlook?',
-          whole: true,
+          says: ASKED[params.get('storyboard') ?? ''] ?? '',
+          cut: false,
           answers: { approve: 'Approve', reject: 'Deny' },
           busy: false,
           decide: () => undefined,
@@ -205,7 +217,7 @@ export default function Surface({
         }
       />
     );
-  const frame = pillFrame(onDisplay, ppu, side);
+  const frame = pillFrame(onDisplay, ppu, side, tall);
   // Relative to Buddy's head in the pill (6px in from its corner), for its gaze.
   const at = scene.spark ? toLocal(scene.spark.at, frame, ppu) : null;
   const spark = at ? { x: at.x - 6, y: at.y - 6 } : null;
@@ -218,6 +230,9 @@ export default function Surface({
       stopping={stopping}
       accent={accent}
       approval={approval}
+      room={{ now: size.height, most: pillMost(onDisplay, ppu) }}
+      side={side}
+      onTall={setTall}
       onStop={
         conversation
           ? () => {

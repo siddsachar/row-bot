@@ -325,14 +325,18 @@ def test_on_a_mac_going_to_the_pills_stop_isnt_taking_over_but_typing_there_is(w
 
 
 def test_the_macs_pill_is_this_row_bots_own_window_not_any_of_its_size():
-    def window(pid: int, left: int, *, layer: int = 3, width: int = 480) -> dict:
+    def window(pid: int, left: int, *, layer: int = 3, width: int = 480, height: int = 64) -> dict:
         return {"kCGWindowOwnerPID": pid, "kCGWindowLayer": layer,
-                "kCGWindowBounds": {"X": left, "Y": 10, "Width": width, "Height": 64}}
+                "kCGWindowBounds": {"X": left, "Y": 10, "Width": width, "Height": height}}
 
-    others = [window(900, 5), window(0, 6), window(700, 7, layer=0), window(700, 8, width=300)]
+    others = [window(900, 5), window(0, 6), window(700, 7, layer=0), window(700, 8, width=300),
+              window(700, 9, height=40)]
     assert control_bar.mac_pill_rect([*others, window(700, 100)], (480, 64), lambda pid: pid == 700) == (
         100, 10, 580, 74)
     assert control_bar.mac_pill_rect(others, (480, 64), lambda pid: pid == 700) is None
+    # Grown to show a whole request, it is still the pill: going to its buttons isn't taking over.
+    assert control_bar.mac_pill_rect([*others, window(700, 100, height=250)], (480, 64), lambda pid: pid == 700) == (
+        100, 10, 580, 260)
 
 
 def test_the_bar_shows_on_a_mac_desktop_where_the_pill_doesnt_though_its_page_is_up():

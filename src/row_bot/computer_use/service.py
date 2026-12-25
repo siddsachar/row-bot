@@ -2800,7 +2800,7 @@ class ComputerUseService:
             fields = [element for element in after.elements if policy.role_of(element.role) in _HOLDS_WORDS]
             if any(typed in words(element.value) for element in fields):
                 return "", after
-            # A field whose value changed, and whole: Cua keeps a value's first MAX_FIELD_CHARS characters.
+            # A field whose value changed, and surely whole: a longer one may have been cut on its way.
             changed = tuple(element.value for element in fields if element.value
                             and (element.role, element.label, element.value) not in earlier
                             and len(element.value) < MAX_FIELD_CHARS)

@@ -593,6 +593,63 @@ html[data-surface] #root {
 .buddy-pill .pill-answer-button:hover:not(:disabled) {
   filter: brightness(1.08);
 }
+/* Grown while it asks: the question and Stop stay where they were, all that is asked shows under them. */
+.buddy-pill[data-open] {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr) auto;
+  gap: 4px 10px;
+  align-content: start;
+  padding: 5px 8px 10px 5px;
+  border-radius: 24px;
+}
+.buddy-pill[data-open] .pill-label {
+  align-items: flex-start;
+}
+.buddy-pill[data-open] .pill-dot {
+  margin-top: 6px;
+}
+.buddy-pill[data-open] .pill-label span:last-child {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.buddy-pill[data-open] .pill-stop {
+  grid-area: 1 / 3;
+}
+.pill-says {
+  grid-area: 2 / 2 / auto / -1;
+  margin: 0;
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 18px;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.buddy-pill[data-open] .pill-answer {
+  grid-area: 3 / 1 / auto / -1;
+  justify-content: flex-end;
+  min-height: 30px;
+  margin-top: 6px;
+}
+/* The unseen copy the pill measures itself by. */
+.pill-copy {
+  inset: 0 0 auto;
+  visibility: hidden;
+}
+.pill-copy .pill-stop {
+  width: 40px;
+}
+/* Until the window has its new size, and after an answer, the pill keeps to its edge at its own height. */
+.buddy-pill:not([data-open]) {
+  height: 64px;
+  inset-block: 0 auto;
+}
+.buddy-pill[data-side='bottom']:not([data-open]) {
+  inset-block: auto 0;
+}
+/* Said only if the pill doesn't grow in a moment. */
+.pill-read {
+  animation: stage-fade 120ms linear 250ms both;
+}
 .pill-key {
   flex: none;
   padding: 1px 6px;

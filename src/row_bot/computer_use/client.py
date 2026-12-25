@@ -33,6 +33,8 @@ MAX_IMAGE_BYTES = 8 * 1024 * 1024
 MAX_IMAGE_DIMENSION = 4096
 MAX_ELEMENTS = 2_000
 MAX_FIELD_CHARS = 512
+# What a field holds, such as the message a Send is about: the approval card shows it whole, or says it was cut.
+MAX_VALUE_CHARS = 20_000
 MAX_GEOMETRY_ABS = 1_000_000.0
 ALLOWED_IMAGE_MIME = frozenset({"image/png", "image/jpeg"})
 
@@ -157,9 +159,9 @@ def build_cua_environment(
     return result
 
 
-def _trim(value: Any) -> str:
+def _trim(value: Any, most: int = MAX_FIELD_CHARS) -> str:
     text = str(value or "")
-    return text[:MAX_FIELD_CHARS]
+    return text[:most]
 
 
 def _bounds(frame: Any) -> tuple[float, float, float, float] | None:
@@ -302,7 +304,7 @@ def parse_cua_result(result: Any) -> CuaResponse:
             index=index,
             role=_trim(item.get("role")),
             label=_trim(item.get("label")),
-            value=_trim(item.get("value")),
+            value=_trim(item.get("value"), MAX_VALUE_CHARS),
             bounds=bounds,
             enabled=_flag(item, "enabled"),
             in_web_content=bool(item.get("in_web_content")),

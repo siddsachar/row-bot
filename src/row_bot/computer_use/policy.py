@@ -400,7 +400,8 @@ _SUBJECT_FIELD = re.compile(r"^(?:subject|add a subject)(?:\W|$)", re.IGNORECASE
 _OTHER_ADDRESS_FIELD = re.compile(r"^(?:cc|bcc)(?:\W|$)", re.IGNORECASE)
 _MESSAGE_FIELD = re.compile(r"message|body|reply|compose|write|type a|chat", re.IGNORECASE)
 _FIELD_ROLES = frozenset({"edit", "textfield", "textarea", "combobox", "document", "text"})
-_SENT_TO_CHARS, _SENT_SUBJECT_CHARS, _SENT_MESSAGE_CHARS = 100, 80, 160  # The card keeps 600 characters.
+# Who it goes to and what it says are what the person says yes to: whole, up to what a card can hold.
+_SENT_TO_CHARS, _SENT_SUBJECT_CHARS, _SENT_MESSAGE_CHARS = 2_000, 400, 6_000
 _PRICE = re.compile(r"[£$€¥₹]\s?\d|\d\s?(?:£|€|usd|gbp|eur)(?!\w)", re.IGNORECASE)
 _SEARCH_FIELD = re.compile(r"search|find", re.IGNORECASE)
 
@@ -789,8 +790,14 @@ def _confirms_folder(
 
 
 def _cut(text: str, most: int) -> str:
+    """*text* on one line; one that is longer says so (in the words the approval card's own cut uses), so no place
+    offers Approve as if all of it showed."""
+
     text = _words(text)
-    return text if len(text) <= most else text[:most - 1].rstrip() + "…"
+    if len(text) <= most:
+        return text
+    note = f"… (cut here: {len(text):,} characters in all)"
+    return text[:most - len(note)].rstrip() + note
 
 
 def what_is_sent(app: str, elements: Iterable[Any], *, typed: str = "", field: Control | None = None) -> dict[str, str]:
