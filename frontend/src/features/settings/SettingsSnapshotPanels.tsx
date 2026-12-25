@@ -2760,8 +2760,8 @@ export function VoiceSnapshotPanel({
                     <strong>SenseVoice Small</strong>
                   </span>
                   <small>
-                    About 940 MB download · Chinese, English, Japanese and
-                    Korean ·{' '}
+                    About 940 MB download from ModelScope · Chinese, English,
+                    Japanese and Korean ·{' '}
                     <a
                       href="https://modelscope.cn/models/iic/SenseVoiceSmall"
                       target="_blank"
