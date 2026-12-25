@@ -10762,9 +10762,12 @@ class ToolActivity(WireModel):
 
 
 class GenerationActivity(WireModel):
-    state: Literal["thinking", "writing"]
+    state: Literal["thinking", "writing", "reading"]
     tool: str = Field(default="", max_length=120)
     bytes: int = Field(default=0, ge=0)
+    # "reading": the section a full read of a document is on (H4).
+    done: int = Field(default=0, ge=0)
+    total: int = Field(default=0, ge=0)
 
 
 class GenerationWait(WireModel):
@@ -10862,6 +10865,8 @@ class ApprovalRequired(WireModel):
     # The card's question in Row-Bot's own words, when the action has one ("Allow Row-Bot's browser to open
     # localhost:5173 in this chat?"); otherwise the card asks from the action's name.
     question: str = Field(default="", max_length=240)
+    # A one-time download's card: its approve button reads this ("Download", "Install"), the other "Not now".
+    approve_verb: Literal["", "Download", "Install"] = ""
     # Row-Bot's questions with options (N4): a question card, answered rather than approved.
     questions: list[ApprovalQuestion] = Field(default_factory=list, max_length=4)
     # A memory write in an incognito chat (N11): the exact text to save, Save or Don't save, the person's alone.
@@ -12537,6 +12542,8 @@ class ApprovalView(WireModel):
     reviewer_reason: str = Field(default="", max_length=240)
     # The card's question in Row-Bot's own words, when the action has one.
     question: str = Field(default="", max_length=240)
+    # A one-time download's card: its approve button reads this ("Download", "Install"), the other "Not now".
+    approve_verb: Literal["", "Download", "Install"] = ""
     # Row-Bot's questions with options (N4): a question card, answered (approval.resolve with answers) or skipped.
     questions: list[ApprovalQuestion] = Field(default_factory=list, max_length=4)
     # A memory write in an incognito chat (N11): the exact text to save, Save or Don't save, the person's alone.

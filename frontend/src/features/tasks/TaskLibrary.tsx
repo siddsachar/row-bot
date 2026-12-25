@@ -42,6 +42,7 @@ import { approvalLevel, approvalTag } from '../shell/approval-levels';
 import { favouritesFirst } from '../shell/model-choices';
 import { webhookReach } from './webhook-reach';
 import { writeClipboardText } from '../../platform/clipboard';
+import { PhonePlace } from '../shell/PhonePlace';
 import { useSaveFile } from '../shell/save-file';
 import { RunSparkline } from './RunSparkline';
 import {
@@ -1072,12 +1073,18 @@ function PhoneEditorAway({
 }) {
   return (
     <div className="phone-workflow-away">
-      <header className="phone-home-back">
-        <Button variant="ghost" aria-label="Back to workflows" onClick={onBack}>
-          <ChevronLeft size={20} aria-hidden />
-          Workflows
-        </Button>
-      </header>
+      <PhonePlace
+        back={
+          <Button
+            variant="ghost"
+            aria-label="Back to workflows"
+            onClick={onBack}
+          >
+            <ChevronLeft size={20} aria-hidden />
+            Workflows
+          </Button>
+        }
+      />
       <OnYourComputer what={what}>
         Change a workflow’s messages, schedule and delivery on your computer, or
         ask for the change in its chat.

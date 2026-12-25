@@ -611,8 +611,9 @@ def computer_record(action: str, minutes: int = 0, beat: str = "live", note: str
         consent = ffmpeg_runtime.consent_request("screen", "computer_record", wheel=wheel)
         approval = {
             **approval,
-            "question": (f"Recording your screen needs ffmpeg (about {ffmpeg_runtime.size_words(wheel.size)}) "
-                         "from PyPI. Download it and record your screen?"),
+            # Its yes also starts recording, so the button stays "Approve", never "Download".
+            "question": (f"To record your screen, Row-Bot needs a one-time {ffmpeg_runtime.size_words(wheel.size)} "
+                         "video tool download. Download it and record your screen?"),
             "description": f"{consent['description']} Then {approval['description']}",
             "args": {**approval["args"], **consent["args"]},
         }

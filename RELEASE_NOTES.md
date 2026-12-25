@@ -64,6 +64,10 @@ one chat can run a whole project.
 
 ### Documents
 
+- **Answers from a whole document** - ask Row-Bot to list every deadline in a contract, and it reads all of it for your
+  question, one section after another, and shows which one it's on. **Stop** keeps what it has found, so the same
+  question carries on from there. If the model isn't on this computer, Row-Bot asks first, once for each chat, document
+  and model. Ask what a document covers, and it answers from the summary and sections it already has.
 - **Removed documents are really gone after 30 days** - when you remove a document, Row-Bot deletes its copy of the file
   30 days later, and the copy in your wiki vault unless you edited it. **This also covers documents you removed before
   this update**: earlier versions kept those copies for good, and now their 30 days start when you update. A damaged
@@ -80,6 +84,9 @@ one chat can run a whole project.
 
 - **Your answer decides the card** - an approval card is decided by what you answer, also when you change the chat's
   approval level while it waits. The new level counts for what comes after, and Block lets nothing through.
+- **Downloads ask in plain words** - when Row-Bot needs to download something once, its card says what for and how big,
+  such as "To transcribe this, Row-Bot needs a one-time 486 MB speech download.", with **Download** and **Not now**.
+  Where it comes from and its licence are still on the card. Cards in chat apps keep Approve and Deny.
 
 ### Chats, Tools And Answers
 

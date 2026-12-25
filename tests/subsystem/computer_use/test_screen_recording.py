@@ -190,8 +190,9 @@ def test_without_ffmpeg_one_card_asks_to_download_it_and_record_and_cua_finds_it
     started = _computer("start_recording", minutes=2)
 
     [asked] = screen.asked
-    assert asked["question"] == ("Recording your screen needs ffmpeg (about 30 MB) from PyPI. Download it and "
-                                 "record your screen?")
+    assert asked["question"] == ("To record your screen, Row-Bot needs a one-time 30 MB video tool download. "
+                                 "Download it and record your screen?")
+    assert "approve_verb" not in asked, "its yes also records, so the button isn't just Download"
     assert "from PyPI (files.pythonhosted.org)" in asked["description"]
     assert "This happens once. Then Row-Bot will record everything on your main screen" in asked["description"]
     assert asked["args"]["from"] == "files.pythonhosted.org" and asked["args"]["minutes"] == 2

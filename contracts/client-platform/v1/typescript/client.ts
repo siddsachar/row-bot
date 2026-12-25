@@ -244,6 +244,7 @@ export type ApprovalRequired = {
   "action_label"?: string;
   "app"?: TraceAppRef | null;
   "approval_id"?: string | null;
+  "approve_verb"?: "" | "Download" | "Install";
   "changed"?: boolean;
   "folder"?: string;
   "memory_text"?: string;
@@ -2243,8 +2244,10 @@ export type FromEditor = {
 };
 export type GenerationActivity = {
   "bytes"?: number;
-  "state": "thinking" | "writing";
+  "done"?: number;
+  "state": "thinking" | "writing" | "reading";
   "tool"?: string;
+  "total"?: number;
 };
 export type GenerationActivityEvent = {
   "conversation_id": string;
@@ -7626,6 +7629,7 @@ export type ApprovalView = {
   "actions"?: Array<string>;
   "app"?: TraceAppRef | null;
   "app_only"?: boolean;
+  "approve_verb"?: "" | "Download" | "Install";
   "changed"?: boolean;
   "expires_at"?: string | null;
   "folder"?: string;
@@ -11702,6 +11706,7 @@ const wireDefs: Record<string, any> = {
 "action_label": {"default":"Requested action","maxLength":180,"title":"Action Label","type":"string"},
 "app": {"anyOf":[{"$ref":"#/$defs/TraceAppRef"},{"type":"null"}],"default":null},
 "approval_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},{"type":"null"}],"default":null,"title":"Approval Id"},
+"approve_verb": {"default":"","enum":["","Download","Install"],"title":"Approve Verb","type":"string"},
 "changed": {"default":false,"title":"Changed","type":"boolean"},
 "folder": {"default":"","maxLength":120,"title":"Folder","type":"string"},
 "memory_text": {"default":"","maxLength":4096,"title":"Memory Text","type":"string"},
@@ -15312,8 +15317,10 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "bytes": {"default":0,"minimum":0,"title":"Bytes","type":"integer"},
-"state": {"enum":["thinking","writing"],"title":"State","type":"string"},
+"done": {"default":0,"minimum":0,"title":"Done","type":"integer"},
+"state": {"enum":["reading","thinking","writing"],"title":"State","type":"string"},
 "tool": {"default":"","maxLength":120,"title":"Tool","type":"string"},
+"total": {"default":0,"minimum":0,"title":"Total","type":"integer"},
 },
 "required": ["state"],
 "title": "GenerationActivity",
@@ -24921,6 +24928,7 @@ const wireSchemas: Record<string, any> = {
 "actions": {"items":{"maxLength":16384,"minLength":1,"type":"string"},"maxItems":200,"title":"Actions","type":"array"},
 "app": {"anyOf":[{"$ref":"#/$defs/TraceAppRef"},{"type":"null"}],"default":null},
 "app_only": {"default":false,"title":"App Only","type":"boolean"},
+"approve_verb": {"default":"","enum":["","Download","Install"],"title":"Approve Verb","type":"string"},
 "changed": {"default":false,"title":"Changed","type":"boolean"},
 "expires_at": {"anyOf":[{"maxLength":80,"type":"string"},{"type":"null"}],"default":null,"title":"Expires At"},
 "folder": {"default":"","maxLength":120,"title":"Folder","type":"string"},

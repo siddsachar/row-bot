@@ -22,7 +22,7 @@ def _picker(desktop: FakeDesktop) -> FakeWindow:
     """Paint's colour picker: a popup of Paint's window that Cua doesn't list, closed by anything else coming
     to the front. Picking a colour closes it and shows the colour in Paint."""
 
-    picker = FakeWindow(pid=7001, window_id=PICKER, process="mspaint.exe", title="", bounds=(160, 180, 300, 120),
+    picker = FakeWindow(pid=7001_0001, window_id=PICKER, process="mspaint.exe", title="", bounds=(160, 180, 300, 120),
                         owner=PAINT, light_dismiss=True, listed=False,
                         controls=[FakeControl("Button", "Red", (20, 20, 60, 40)),
                                   FakeControl("Button", "Blue", (100, 20, 60, 40))])
@@ -37,12 +37,12 @@ def _picker(desktop: FakeDesktop) -> FakeWindow:
 
 @pytest.fixture
 def paint(turn: Turn, desktop: FakeDesktop) -> FakeWindow:
-    window = FakeWindow(pid=7001, window_id=PAINT, process="mspaint.exe", title="Untitled - Paint",
+    window = FakeWindow(pid=7001_0001, window_id=PAINT, process="mspaint.exe", title="Untitled - Paint",
                         bounds=(100, 100, 900, 700),
                         controls=[FakeControl("Button", "Colours", (20, 40, 100, 30)),
                                   FakeControl("Pane", "Canvas", (20, 400, 800, 250))])
     window.controls[0].on_click = lambda desk, _paint: desk.open_window(_picker(desk))
-    desktop.apps[7001] = "Paint"
+    desktop.apps[7001_0001] = "Paint"
     desktop.open_window(window)
     turn.mode = "full"
     turn.call("screenshot", app="Paint")

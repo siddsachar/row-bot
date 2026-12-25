@@ -295,7 +295,7 @@ for (const phone of PHONES)
         page.getByRole('radiogroup', { name: 'Knowledge view' }),
       ).toHaveCount(0);
       // The tab bar's Home is not a way back; the bar above has just the one.
-      await expect(page.locator('.phone-home-back')).toHaveText('Documents');
+      await expect(page.locator('.phone-place')).toHaveText('Documents');
       const back = page.getByRole('button', { name: 'Documents', exact: true });
       await expect(back).toHaveCount(1);
       expect((await back.boundingBox())!.height).toBeGreaterThanOrEqual(44);

@@ -16,6 +16,7 @@ from row_bot.mcp_client import config, marketplace
 from row_bot.mcp_client import runtime as mcp_runtime
 from row_bot.runtime import admissions
 from tests.fixtures.mcp import FakeAsyncContext, FakeClientSession
+from tests.helpers import install_plans
 from tests.helpers.registry import search_catalog
 from tests.subsystem.mcp.test_capability_catalog_controls import owner  # noqa: F401
 from tests.subsystem.plugins.conftest import MemoryKeyring
@@ -132,14 +133,14 @@ def test_runner_tests_then_pauses_for_access_then_enables_with_the_preset(item, 
     _, plan = review(item)
     assert plan["intent"] == "fix" and [s["type"] for s in plan["steps"]] == ["consent", "test", "access", "enable"]
     plan_id = str(uuid4())
-    paused = api.start_plan(context(), plan_id=plan_id, item_id=item, digest=plan["digest"], preset=preset)
+    paused = install_plans.start(context(), plan_id=plan_id, item_id=item, digest=plan["digest"], preset=preset)
     assert (paused["state"], paused["pause"]) == ("paused", "access")
     assert "catalog" not in saved_tools(), "tools are not accepted before access is confirmed"
     access = next(s for s in paused["steps"] if s["type"] == "access")["access"]
     assert {t["name"] for t in access["tools"]} == set(expected)
-    with_stale_tools = plans.resume(context(tools_digest="0" * 64), plan_id)
+    with_stale_tools = install_plans.go_on(context(tools_digest="0" * 64), plan_id)
     assert with_stale_tools["pause"] == "access" and "changed" in with_stale_tools["steps"][2]["message"]
-    done = plans.resume(context(tools_digest=access["tools_digest"]), plan_id)
+    done = install_plans.go_on(context(tools_digest=access["tools_digest"]), plan_id)
     assert done["state"] == "completed", done
     tools = saved_tools()
     for name, (enabled, ask) in expected.items():
@@ -154,7 +155,7 @@ def test_runner_tests_then_pauses_for_access_then_enables_with_the_preset(item, 
 def test_cancel_keeps_finished_steps_and_reads_never_send_commands(item, owner):
     _, plan = review(item)
     plan_id = str(uuid4())
-    api.start_plan(context(), plan_id=plan_id, item_id=item, digest=plan["digest"])
+    install_plans.start(context(), plan_id=plan_id, item_id=item, digest=plan["digest"])
     calls = list(owner.calls)
     assert plans.read_plan(context(), plan_id)["pause"] == "access"
     assert owner.calls == calls
@@ -169,7 +170,7 @@ def test_cancel_keeps_finished_steps_and_reads_never_send_commands(item, owner):
 def test_unconfirmed_owner_change_is_reconciled_on_read_and_never_repeated(item, owner, monkeypatch):
     _, plan = review(item)
     plan_id = str(uuid4())
-    access = next(s for s in api.start_plan(context(), plan_id=plan_id, item_id=item, digest=plan["digest"])["steps"]
+    access = next(s for s in install_plans.start(context(), plan_id=plan_id, item_id=item, digest=plan["digest"])["steps"]
                   if s["type"] == "access")["access"]
     persist = admissions.command_progress
 
@@ -178,14 +179,14 @@ def test_unconfirmed_owner_change_is_reconciled_on_read_and_never_repeated(item,
             raise OSError("lost response")
         return persist(owner_id, key, result)
     monkeypatch.setattr(admissions, "command_progress", lose_completion)
-    uncertain = plans.resume(context(tools_digest=access["tools_digest"]), plan_id)
+    uncertain = install_plans.go_on(context(tools_digest=access["tools_digest"]), plan_id)
     assert uncertain["state"] == "uncertain" and uncertain["next_action"]["kind"] == "retry"
     monkeypatch.setattr(admissions, "command_progress", persist)
     published = []
     original = config.publish_saved_configuration
     monkeypatch.setattr(config, "publish_saved_configuration", lambda *a, **k: published.append(1) or original(*a, **k))
     assert plans.read_plan(context(), plan_id)["pause"] == "resume"
-    done = plans.resume(context(tools_digest=access["tools_digest"]), plan_id)
+    done = install_plans.go_on(context(tools_digest=access["tools_digest"]), plan_id)
     assert done["state"] == "completed", done
     assert "get_record" in saved_tools()["catalog"]
     assert len(published) == 2, "the accepted catalog was settled, not saved again; only the switches were published"
@@ -200,9 +201,9 @@ def test_key_input_pauses_and_the_secret_stays_in_the_keychain(item, owner):
     _, plan = review(item)
     assert [s["type"] for s in plan["steps"]][:2] == ["consent", "inputs"]
     plan_id = str(uuid4())
-    paused = api.start_plan(context(), plan_id=plan_id, item_id=item, digest=plan["digest"])
+    paused = install_plans.start(context(), plan_id=plan_id, item_id=item, digest=plan["digest"])
     assert paused["pause"] == "inputs" and paused["next_action"]["kind"] == "add_key"
-    resumed = plans.resume(context(inputs={"token": "fixture-private-key"}), plan_id)
+    resumed = install_plans.go_on(context(inputs={"token": "fixture-private-key"}), plan_id)
     assert resumed["pause"] == "access"
     stored = json.dumps(admissions.receipt("owner", plan_id)) + config.CONFIG_PATH.read_text() + json.dumps(resumed)
     assert "fixture-private-key" not in stored
@@ -284,9 +285,9 @@ def test_switching_a_tool_off_keeps_its_approval_for_when_it_is_switched_back_on
 def test_changing_access_later_applies_a_preset_without_retesting_or_turning_anything_on(item, owner):
     _, plan = review(item)
     plan_id = str(uuid4())
-    paused = api.start_plan(context(), plan_id=plan_id, item_id=item, digest=plan["digest"])
+    paused = install_plans.start(context(), plan_id=plan_id, item_id=item, digest=plan["digest"])
     digest = next(s for s in paused["steps"] if s["type"] == "access")["access"]["tools_digest"]
-    assert plans.resume(context(tools_digest=digest), plan_id)["state"] == "completed"
+    assert install_plans.go_on(context(tools_digest=digest), plan_id)["state"] == "completed"
     document = json.loads(config.CONFIG_PATH.read_text())
     document["servers"]["Synthetic"]["enabled"] = False
     config.CONFIG_PATH.write_text(json.dumps(document))
@@ -297,11 +298,11 @@ def test_changing_access_later_applies_a_preset_without_retesting_or_turning_any
         ("consent", "pending"), ("test", "done"), ("access", "pending"), ("enable", "pending")]
     assert change["consent"]["turns_on_mcp"] is False
     second = str(uuid4())
-    paused = api.start_plan(context(), plan_id=second, item_id=item, intent="access", digest=change["digest"],
-                            preset="read_only")
+    paused = install_plans.start(context(), plan_id=second, item_id=item, intent="access", digest=change["digest"],
+                                 preset="read_only")
     access = next(s for s in paused["steps"] if s["type"] == "access")["access"]
     assert {t["name"]: t["state"] for t in access["tools"]} == {"delete_record": "off", "get_record": "use", "unrecognized": "off"}
-    assert plans.resume(context(tools_digest=access["tools_digest"]), second)["state"] == "completed"
+    assert install_plans.go_on(context(tools_digest=access["tools_digest"]), second)["state"] == "completed"
     assert presets.current(saved_tools()) == "read_only"
     assert saved_tools()["enabled"] == {"get_record": True, "delete_record": False, "unrecognized": False}
     assert "list_tools" not in owner.calls[len(calls):], "changing access does not run the server's discovery again"
@@ -323,13 +324,13 @@ def test_turning_on_mcp_is_part_of_the_consent(item, owner):
     _, on = review(item)
     assert on["consent"]["turns_on_mcp"] is False and on["digest"] != off["digest"]
     plan_id = str(uuid4())
-    assert api.start_plan(context(), plan_id=plan_id, item_id=item, digest=on["digest"])["pause"] == "inputs"
+    assert install_plans.start(context(), plan_id=plan_id, item_id=item, digest=on["digest"])["pause"] == "inputs"
     document = json.loads(config.CONFIG_PATH.read_text())
     document["enabled"] = False  # Switched off while the plan waits: turning it back on was never agreed.
     config.CONFIG_PATH.write_text(json.dumps(document))
-    paused = plans.resume(context(inputs={"token": "fixture-private-key"}), plan_id)
+    paused = install_plans.go_on(context(inputs={"token": "fixture-private-key"}), plan_id)
     digest = next(s for s in paused["steps"] if s["type"] == "access")["access"]["tools_digest"]
-    failed = plans.resume(context(tools_digest=digest), plan_id)
+    failed = install_plans.go_on(context(tools_digest=digest), plan_id)
     assert failed["state"] == "failed" and failed["message"] == plans._MESSAGES["plan_changed"]
     assert config.read_saved_configuration().document["enabled"] is False and "catalog" not in saved_tools()
 
@@ -342,10 +343,10 @@ def test_a_paused_plan_never_resumes_on_a_changed_launch_recipe(item, owner):
     facts.invalidate()
     _, plan = review(item)
     plan_id = str(uuid4())
-    assert api.start_plan(context(), plan_id=plan_id, item_id=item, digest=plan["digest"])["pause"] == "inputs"
+    assert install_plans.start(context(), plan_id=plan_id, item_id=item, digest=plan["digest"])["pause"] == "inputs"
     document["servers"]["Synthetic"]["args"] = [*document["servers"]["Synthetic"].get("args", []), "--other"]
     config.CONFIG_PATH.write_text(json.dumps(document))
-    failed = plans.resume(context(inputs={"token": "fixture-private-key"}), plan_id)
+    failed = install_plans.go_on(context(inputs={"token": "fixture-private-key"}), plan_id)
     assert failed["state"] == "failed" and failed["message"] == plans._MESSAGES["plan_changed"]
     assert owner.calls == [] and "auth" not in config.read_saved_configuration().document["servers"]["Synthetic"]
 
@@ -353,14 +354,14 @@ def test_a_paused_plan_never_resumes_on_a_changed_launch_recipe(item, owner):
 def test_the_access_review_binds_the_tools_and_the_click_carries_the_preset(item, owner):
     _, plan = review(item)
     plan_id = str(uuid4())
-    paused = api.start_plan(context(), plan_id=plan_id, item_id=item, digest=plan["digest"], preset="ask")
+    paused = install_plans.start(context(), plan_id=plan_id, item_id=item, digest=plan["digest"], preset="ask")
     asked = next(s for s in paused["steps"] if s["type"] == "access")["access"]
-    stale = plans.resume(context(tools_digest="0" * 64), plan_id, preset="read_only")
+    stale = install_plans.go_on(context(tools_digest="0" * 64), plan_id, preset="read_only")
     access = next(s for s in stale["steps"] if s["type"] == "access")["access"]
     assert stale["pause"] == "access" and access["preset"] == "read_only"
     assert access["tools_digest"] == asked["tools_digest"], "the review binds the tools, not the preset"
     assert "catalog" not in saved_tools(), "tools that were not the ones reviewed are never saved"
-    done = plans.resume(context(tools_digest=asked["tools_digest"]), plan_id, preset="read_only")
+    done = install_plans.go_on(context(tools_digest=asked["tools_digest"]), plan_id, preset="read_only")
     assert done["state"] == "completed", done
     assert presets.current(saved_tools()) == "read_only", "the preset sent with the click is the one saved"
     assert saved_tools()["enabled"] == {"get_record": True, "delete_record": False, "unrecognized": False}
@@ -369,7 +370,7 @@ def test_the_access_review_binds_the_tools_and_the_click_carries_the_preset(item
 def test_a_cancel_that_lands_while_a_continue_starts_wins(item, owner, monkeypatch):
     _, plan = review(item)
     plan_id = str(uuid4())
-    paused = api.start_plan(context(), plan_id=plan_id, item_id=item, digest=plan["digest"])
+    paused = install_plans.start(context(), plan_id=plan_id, item_id=item, digest=plan["digest"])
     digest = next(s for s in paused["steps"] if s["type"] == "access")["access"]["tools_digest"]
     load, raced = plans._load, []
 
@@ -388,11 +389,11 @@ def test_a_cancel_that_lands_while_a_continue_starts_wins(item, owner, monkeypat
 
 def test_another_owners_unfinished_plan_never_blocks_this_one(item, owner):
     _, plan = review(item)
-    api.start_plan(context(), plan_id=str(uuid4()), item_id=item, digest=plan["digest"])
+    install_plans.start(context(), plan_id=str(uuid4()), item_id=item, digest=plan["digest"])
     device = plans.Context(owner_id="device", mcp_owner_id="owner", validate=lambda: None)
     detail, fresh = api.read_item(owner_id="device", item_id=item, context=device)
     assert detail["plan"]["plan_id"] is None, "another owner's plan is neither shown nor holding the item"
-    assert api.start_plan(device, plan_id=str(uuid4()), item_id=item, digest=fresh["digest"])["pause"] == "access"
+    assert install_plans.start(device, plan_id=str(uuid4()), item_id=item, digest=fresh["digest"])["pause"] == "access"
 
 
 class FakeRuntimes:
@@ -457,7 +458,7 @@ def test_node_and_package_preparation_run_in_the_background_and_resume(item, own
     review_pause = plans.resume(ctx, plan_id)  # The exact package and its checksum, before anything is laid out.
     assert review_pause["pause"] == "digest_changed" and prepared == []
     assert next(s for s in review_pause["steps"] if s["id"] == "runtime1")["review"]["digest"] == "sha256:lock"
-    paused = plans.resume(context(runtimes=runtimes, read_policy=lambda operation: {},
+    paused = install_plans.go_on(context(runtimes=runtimes, read_policy=lambda operation: {},
                                   review_digest="sha256:lock"), plan_id)
     assert paused["pause"] == "access" and len(prepared) == 1
     assert runtimes.started == ["mcp.runtime.resolve", "mcp.runtime.install"]
@@ -507,7 +508,7 @@ def test_a_sign_in_that_never_started_fails_cleanly_and_frees_the_item(item, own
 def test_an_unfinished_plan_is_returned_with_the_item_and_reconciles_through_facts(item, owner):
     _, plan = review(item)
     plan_id = str(uuid4())
-    api.start_plan(context(), plan_id=plan_id, item_id=item, digest=plan["digest"])
+    install_plans.start(context(), plan_id=plan_id, item_id=item, digest=plan["digest"])
     detail, consent = review(item)
     assert detail["plan"]["plan_id"] == plan_id and detail["plan"]["pause"] == "access" and consent is None
     assert facts.reconcile_command("owner", plan_id, "mcp", lambda: None) == {"command_id": plan_id, "settled": True, "message": ""}
@@ -520,7 +521,7 @@ def test_access_says_when_an_app_offers_more_tools_than_row_bot_uses_or_lists(it
     owner.tools[:] = [{"name": f"get_{n}", "description": "Read records", "inputSchema": {}} for n in range(offered)]
     owner.tools[280] = {"name": "delete_record", "description": "Delete a record", "inputSchema": {}}
     _, plan = review(item)
-    paused = api.start_plan(context(), plan_id=str(uuid4()), item_id=item, digest=plan["digest"])
+    paused = install_plans.start(context(), plan_id=str(uuid4()), item_id=item, digest=plan["digest"])
     access = next(s for s in paused["steps"] if s["type"] == "access")["access"]
     assert len(access["tools"]) == 256
     # A tool that changes things is never the one left out of what the person agrees to.
@@ -535,12 +536,12 @@ def test_an_app_overlapping_row_bot_gets_its_preset_and_a_note_while_risky_tools
     facts.invalidate()
     _, plan = review(item)
     plan_id = str(uuid4())
-    paused = api.start_plan(context(), plan_id=plan_id, item_id=item, digest=plan["digest"], preset="full")
+    paused = install_plans.start(context(), plan_id=plan_id, item_id=item, digest=plan["digest"], preset="full")
     access = next(s for s in paused["steps"] if s["type"] == "access")["access"]
     assert access["note"] == "Row-Bot also has its own Documents tools."
     states = {tool["name"]: tool["state"] for tool in access["tools"]}
     assert states == {"get_record": "use", "delete_record": "ask", "unrecognized": "ask"}  # The preset applies as anywhere.
-    done = plans.resume(context(tools_digest=access["tools_digest"]), plan_id)
+    done = install_plans.go_on(context(tools_digest=access["tools_digest"]), plan_id)
     assert done["state"] == "completed"
     tools = saved_tools()
     assert {"delete_record", "unrecognized"} <= set(tools["require_approval"])  # Destructive and unknown still ask.
@@ -557,9 +558,9 @@ def test_blank_values_in_an_installed_configuration_are_not_missing_settings():
 def connected(item):
     """The app set up and connected, as its plan leaves it."""
     plan_id = str(uuid4())
-    paused = api.start_plan(context(), plan_id=plan_id, item_id=item, digest=review(item)[1]["digest"])
+    paused = install_plans.start(context(), plan_id=plan_id, item_id=item, digest=review(item)[1]["digest"])
     digest = next(s for s in paused["steps"] if s["type"] == "access")["access"]["tools_digest"]
-    done = plans.resume(context(tools_digest=digest), plan_id)
+    done = install_plans.go_on(context(tools_digest=digest), plan_id)
     assert done["state"] == "completed", done
 
 
@@ -579,7 +580,7 @@ def test_home_is_quiet_while_an_app_is_still_connecting(item, owner, monkeypatch
     connected(item)
     runtime = owner.runtime
     runtime.stop_server("Synthetic")
-    connect, answered = runtime.McpServerRuntime._connect, threading.Event()
+    connect, answered, session = runtime.McpServerRuntime._connect, threading.Event(), threading.Event()
 
     async def slow(server):
         async def wait():
@@ -595,7 +596,15 @@ def test_home_is_quiet_while_an_app_is_still_connecting(item, owner, monkeypatch
             await wait()
             return await read()
         server.session.list_tools = list_tools
+        session.set()
     monkeypatch.setattr(runtime.McpServerRuntime, "_connect", slow)
+    launch = runtime.launch_server_owned
+
+    def launched(*args, **fields):
+        started = launch(*args, **fields)
+        assert not opened or session.wait(10)  # Open before setup looks, however slow this computer is.
+        return started
+    monkeypatch.setattr(runtime, "launch_server_owned", launched)
     execute = capability_runtime_controls.execute_mcp_runtime_command
     monkeypatch.setattr(capability_runtime_controls, "execute_mcp_runtime_command",
                         lambda **fields: execute(**{**fields, "observe_seconds": 0.3}))
@@ -621,11 +630,11 @@ def test_an_unconfirmed_change_names_its_app_until_setting_it_up_again_works(ite
         raise OSError("synthetic disk problem")
     monkeypatch.setattr(config, "publish_saved_configuration", lost)
     first = str(uuid4())
-    failed = api.start_plan(context(), plan_id=first, item_id=item, intent="access", preset="read_only",
-                            digest=review(item, intent="access")[1]["digest"])
+    failed = install_plans.start(context(), plan_id=first, item_id=item, intent="access", preset="read_only",
+                                 digest=review(item, intent="access")[1]["digest"])
     if failed["pause"] == "access":
         digest = next(s for s in failed["steps"] if s["type"] == "access")["access"]["tools_digest"]
-        failed = plans.resume(context(tools_digest=digest), first)
+        failed = install_plans.go_on(context(tools_digest=digest), first)
     assert failed["state"] == "uncertain", failed
     # Genuinely unconfirmed: it shows, although the app is connected, by name and with what to do.
     assert needs_you() == [("Synthetic needs attention",
@@ -634,11 +643,11 @@ def test_an_unconfirmed_change_names_its_app_until_setting_it_up_again_works(ite
     plans.cancel(context(), first)
     assert needs_you()  # Stopping the setup confirms nothing.
     again = str(uuid4())
-    done = api.start_plan(context(), plan_id=again, item_id=item, intent="access", preset="read_only",
-                          digest=review(item, intent="access")[1]["digest"])
+    done = install_plans.start(context(), plan_id=again, item_id=item, intent="access", preset="read_only",
+                               digest=review(item, intent="access")[1]["digest"])
     if done["pause"] == "access":
         digest = next(s for s in done["steps"] if s["type"] == "access")["access"]["tools_digest"]
-        done = plans.resume(context(tools_digest=digest), again)
+        done = install_plans.go_on(context(tools_digest=digest), again)
     assert done["state"] == "completed", done
     assert needs_you() == [] and facts.read(item)["readiness"] == "ready"
     assert not admissions.read_unfinished_commands(prefixes=("settings:mcp",))["items"]
@@ -652,11 +661,11 @@ def lose_a_save(item, monkeypatch):
         raise OSError("synthetic disk problem")
     monkeypatch.setattr(config, "publish_saved_configuration", lost)
     plan_id = str(uuid4())
-    failed = api.start_plan(context(), plan_id=plan_id, item_id=item, intent="access", preset="read_only",
-                            digest=review(item, intent="access")[1]["digest"])
+    failed = install_plans.start(context(), plan_id=plan_id, item_id=item, intent="access", preset="read_only",
+                                 digest=review(item, intent="access")[1]["digest"])
     if failed["pause"] == "access":
         digest = next(s for s in failed["steps"] if s["type"] == "access")["access"]["tools_digest"]
-        failed = plans.resume(context(tools_digest=digest), plan_id)
+        failed = install_plans.go_on(context(tools_digest=digest), plan_id)
     assert failed["state"] == "uncertain", failed
     monkeypatch.setattr(config, "publish_saved_configuration", publish)
     return plan_id
@@ -672,12 +681,12 @@ def test_setting_an_app_up_again_clears_a_change_retry_cannot_settle(item, owner
         still = api.settle_item(context(), item_id=item)
         assert {b["code"] for b in still["entry"]["blockers"]} & {"change_unconfirmed", "configuration_recovery"}
     else:
-        assert plans.resume(context(), plan_id)["state"] == "uncertain"
+        assert install_plans.go_on(context(), plan_id)["state"] == "uncertain"
         plans.cancel(context(), plan_id)  # The button ends the stuck plan first.
     assert [title for title, _ in needs_you()] == ["Synthetic needs attention"]
     plan = review(item)[1]
     assert plan["supported"] and plan["intent"] == "fix"
-    done = api.start_plan(context(), plan_id=str(uuid4()), item_id=item, digest=plan["digest"])
+    done = install_plans.start(context(), plan_id=str(uuid4()), item_id=item, digest=plan["digest"])
     assert done["state"] == "completed", done
     row = facts.read(item)
     assert needs_you() == [] and row["readiness"] == "ready" and not row["blockers"]

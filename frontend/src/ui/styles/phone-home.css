@@ -65,19 +65,6 @@
   outline-offset: 2px;
 }
 
-/* ‹ Home above Knowledge, the way back on a phone. */
-.phone-home-back {
-  flex: none;
-  padding: 4px 8px 0;
-}
-.phone-home-back .button {
-  gap: 2px;
-  min-height: 44px;
-  padding-inline: 4px 10px;
-  font-size: var(--text-15);
-  font-weight: var(--weight-medium);
-}
-
 /* The update the sidebar would show ("Restart to update"): one row. */
 .phone-home-notices {
   display: grid;

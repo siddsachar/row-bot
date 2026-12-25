@@ -5,14 +5,14 @@ import {
   type TestInfo,
 } from '@playwright/test';
 import { assertNoOverflow, expect, screenshot, test } from './evidence';
-import { asPairedPhone, onPhone, PHONES } from './phone-helpers';
+import { asPairedPhone, onPhone, PHONES, smallControls } from './phone-helpers';
 import { fixtureHeaders } from './surface-helpers';
 
 /*
  * 5.6 Projects on a phone (P11): what a computer does with a project, a phone
  * does too. The Library filters by project from a button beside its search,
- * a workflow's sheet puts it in a project, and Knowledge's Scope, in its
- * header, shows one project's memories. Every change goes through the real server.
+ * a workflow's sheet puts it in a project, and Knowledge's Scope, beside its
+ * views, shows one project's memories. Every change goes through the real server.
  */
 
 async function views(page: Page, info: TestInfo, name: string) {
@@ -83,6 +83,10 @@ for (const phone of PHONES)
         .getByRole('button', { name: 'Create project', exact: true })
         .tap();
       await expect(made).toHaveCount(0);
+      // It opens the project: leaving while that page's code still loads is an error in the console (WebKit).
+      await expect(
+        page.getByRole('heading', { level: 1, name, exact: true }),
+      ).toBeVisible();
 
       // The Library: a button beside the search, the line above to clear it.
       await page.goto('/app-v2/library');
@@ -173,8 +177,8 @@ for (const phone of PHONES)
         }),
       ).toBeVisible();
 
-      // Knowledge from the project's Memory card: filtered to it, and the
-      // button in its header chooses another.
+      // Knowledge from the project's Memory part: filtered to it, and the
+      // button beside its views chooses another.
       await page.goto('/app-v2/projects');
       // A row is named with its chats and when it was last used.
       await page
@@ -211,5 +215,86 @@ for (const phone of PHONES)
       await expect(
         page.getByRole('list', { name: 'Memories' }).getByRole('listitem'),
       ).not.toHaveCount(0);
+    });
+
+    test('Projects and a project’s page say their name once, in the header, with 44 px for a finger everywhere', async ({
+      page,
+    }, info) => {
+      await asPairedPhone(page);
+      const made = async (name: string) => {
+        await page
+          .getByRole('button', { name: 'New project', exact: true })
+          .or(page.getByRole('button', { name: 'New project', exact: false }))
+          .first()
+          .tap();
+        const dialog = page.getByRole('dialog', { name: 'New project' });
+        await dialog.getByRole('textbox', { name: 'Name' }).fill(name);
+        await dialog
+          .getByRole('button', { name: 'Create project', exact: true })
+          .tap();
+        await expect(dialog).toHaveCount(0);
+      };
+      const name = `Community allotments and seed swaps ${width} ${info.project.name}`;
+      await page.goto('/app-v2/projects');
+      await made(name);
+      await page.goto('/app-v2/projects');
+      const row = page
+        .getByRole('list', { name: 'Projects', exact: true })
+        .getByRole('link', { name: new RegExp(`^${name}\\b`) })
+        .first();
+      await expect(row).toBeVisible();
+      await expect(
+        page.getByText('Projects', { exact: true }).filter({ visible: true }),
+      ).toHaveCount(1);
+      expect(await smallControls(page)).toEqual([]);
+      await views(page, info, `phone-look-projects-${width}`);
+
+      await row.tap();
+      const header = page.locator('.phone-header');
+      const title = header.getByRole('heading', { level: 1, name });
+      await expect(title).toBeInViewport({ ratio: 1 });
+      await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
+      await expect(
+        page.getByRole('region', { name: 'Memory', exact: true }),
+      ).toBeVisible();
+      expect(await smallControls(page)).toEqual([]);
+      await views(page, info, `phone-look-project-${width}`);
+      // What a computer shows as buttons is in the menu: Edit and Run from one chat.
+      await header
+        .getByRole('button', { name: 'Project actions', exact: true })
+        .tap();
+      await expect(
+        page.getByRole('menuitem', { name: /^Run from one chat/ }),
+      ).toBeVisible();
+      await page.getByRole('menuitem', { name: 'Edit…', exact: true }).tap();
+      const editor = page.getByRole('dialog');
+      await expect(editor.getByRole('textbox', { name: 'Name' })).toHaveValue(
+        name,
+      );
+      await page.goBack();
+      await expect(editor).toHaveCount(0);
+
+      await page.addStyleTag({
+        content: ':root { font-size: 140% !important }',
+      });
+      await assertNoOverflow(page);
+      expect(await smallControls(page)).toEqual([]);
+      await screenshot(page, info, `phone-look-project-large-text-${width}`);
+      await header.getByRole('button', { name: 'Back', exact: true }).tap();
+      await expect(page).toHaveURL(/\/app-v2\/projects$/);
+
+      // Delete is in the menu too; the specs after this one find no more projects than before.
+      await row.tap();
+      await header
+        .getByRole('button', { name: 'Project actions', exact: true })
+        .tap();
+      await page.getByRole('menuitem', { name: 'Delete…', exact: true }).tap();
+      await page
+        .getByRole('dialog', { name: `Delete '${name}'?` })
+        .getByRole('button', { name: /^Delete/ })
+        .last()
+        .tap();
+      await expect(page).toHaveURL(/\/app-v2\/projects$/);
+      await expect(row).toHaveCount(0);
     });
   });

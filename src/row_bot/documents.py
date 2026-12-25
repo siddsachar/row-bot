@@ -795,7 +795,7 @@ def _remove_document_details(document_id: str, *, removal_id: str | None, bulk: 
                              validate_snapshot: Callable[[str, dict], None] | None = None,
                              forget_unfinished: bool = False) -> dict:
     global _vector_store
-    from row_bot import knowledge_graph as kg
+    from row_bot import document_reading, knowledge_graph as kg
     from row_bot.document_index import remove_document_shard
 
     if not isinstance(document_id, str) or not document_id or len(document_id) > 4096:
@@ -889,6 +889,7 @@ def _remove_document_details(document_id: str, *, removal_id: str | None, bulk: 
                         result["stages"]["queue"] = "complete"
                         result["removed"] = True
                 service.delete_document_notes(document_id, **checks)
+                document_reading.forget_document(document_id)
                 result["status"] = "complete"
                 service.save_removal_result(result["removal_id"], result)
                 return result
@@ -966,6 +967,7 @@ def _remove_document_details(document_id: str, *, removal_id: str | None, bulk: 
                 result["stages"][stage] = "complete"
                 service.save_removal_result(result["removal_id"], result)
             service.delete_document_notes(document_id, **checks)
+            document_reading.forget_document(document_id)
             result["removed"] = True
             result["status"] = "complete"
             _delete_retired_index(result)

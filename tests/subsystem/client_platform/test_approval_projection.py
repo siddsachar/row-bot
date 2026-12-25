@@ -117,3 +117,14 @@ def test_a_commands_card_never_lists_the_steps_note_that_it_scripts_a_mac_app() 
     assert projected["safe_argument_summary"] == '{"limit":3}'
     alone = project_approval_context({"tool": "run_command", "args": {"command": "osascript -e 'beep'"}})
     assert alone["safe_argument_summary"] == ""
+
+
+def test_a_downloads_card_names_its_button_only_with_a_verb_row_bot_knows():
+    """A one-time download's card says "Download" (or "Install") on its button; any other word, and a card
+    holding several actions, keeps Approve and Deny."""
+    card = {"tool": "edit_video", "label": "Download ffmpeg", "approve_verb": "Download",
+            "question": "To edit videos, Row-Bot needs a one-time 30 MB video tool download."}
+    assert project_approval_context(card)["approve_verb"] == "Download"
+    assert project_approval_context({**card, "approve_verb": "Install"})["approve_verb"] == "Install"
+    assert "approve_verb" not in project_approval_context({**card, "approve_verb": "Delete everything"})
+    assert "approve_verb" not in project_approval_context([card, {"tool": "shell", "description": "ls"}])

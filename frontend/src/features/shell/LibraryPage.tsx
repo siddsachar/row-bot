@@ -123,7 +123,7 @@ function PhoneChats() {
         createPortal(
           <Segmented
             label="Show"
-            className="phone-chats-switch"
+            className="phone-switch phone-chats-switch"
             value={files ? 'files' : 'chats'}
             onChange={(value) => {
               setSelecting(false);

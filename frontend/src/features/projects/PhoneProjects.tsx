@@ -36,7 +36,6 @@ export function PhoneBack({ to }: { to: string }) {
     <IconButton
       size="sm"
       label="Back"
-      className="project-back"
       onClick={() =>
         location.key === 'default'
           ? navigate(to, { replace: true })
