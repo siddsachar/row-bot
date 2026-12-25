@@ -832,6 +832,7 @@
     line-height: var(--phone-meta-line);
   }
   .project-page .project-text-action {
+    min-width: var(--phone-tap);
     min-height: var(--phone-tap);
     margin: 0;
     font-size: var(--phone-meta);
