@@ -2878,6 +2878,21 @@ def saved_ids() -> set[str]:
         conn.close()
 
 
+def still_saved(ids: Iterable[str]) -> set[str]:
+    """Which of these memories are saved now."""
+    wanted = list(dict.fromkeys(ids))
+    found: set[str] = set()
+    conn = _get_conn()
+    try:
+        for start in range(0, len(wanted), 500):
+            some = wanted[start:start + 500]
+            found.update(str(row[0]) for row in conn.execute(
+                f"SELECT id FROM entities WHERE id IN ({','.join('?' * len(some))})", some))
+    finally:
+        conn.close()
+    return found
+
+
 _OLD_TABLE = "memories_v35_backup"  # The memories as they were before the knowledge graph; same ids, never read.
 
 

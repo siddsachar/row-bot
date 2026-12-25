@@ -2,7 +2,8 @@
 
 Three journals in the data folder name memories or repeat their words: the Dream Cycle's (what it merged,
 rewrote and linked), the memory change journal and the recall trace. memory.db keeps more: the table from before
-the knowledge graph, and the words of deleted rows in its search index.
+the knowledge graph, and the words of deleted rows in its search index. Other stores repeat a memory too: the
+activity log and answered approvals of its delete, Proactive's reminders, and Learning's lessons (``_STORES``).
 
 :func:`clean_up` takes the text of memories that are gone out of all of them and keeps the rest of each record
 (what happened, when, how much), so Activity still reads. It works out what is gone from what is saved now, so it
@@ -12,17 +13,18 @@ Cycle merged into another that is still there. Logs never name a memory.
 """
 from __future__ import annotations
 
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator
+from contextlib import closing, contextmanager
 import json
 import os
 from pathlib import Path
 import re
+import sqlite3
 import tempfile
 import threading
 from typing import Any
 
-from row_bot import file_replace, kept_copies
+from row_bot import file_replace, kept_copies, sqlite_cleanup
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.log_redaction import memory_logger
 
@@ -63,7 +65,7 @@ def clean_up(*, releasing: str = "") -> bool:
         # Saved, held, then saved again: a forget or an Undo that runs meanwhile moves a memory from one to the other.
         saved = kg.saved_ids()
         held = _held(releasing)
-        there = saved | held | kg.saved_ids()
+        there = saved | set(held) | kg.saved_ids()
     except Exception as error:
         logger.warning("Old records of deleted memories stay until the next sweep (%s)", type(error).__name__)
         return False
@@ -96,12 +98,86 @@ def clean_up(*, releasing: str = "") -> bool:
     except Exception as error:
         logger.warning("memory.db keeps old text until the next sweep (%s)", type(error).__name__)
         done = False
+    for name, forget in _STORES:
+        try:
+            if _path(name).is_file():  # Nothing of a store that was never used is made, or its code read.
+                forget(lambda identifier: _gone(identifier, there, merged), held)
+        except Exception as error:
+            logger.warning("%s keeps old text until the next sweep (%s)", name, type(error).__name__)
+            done = False
     return done
 
 
-def _held(releasing: str) -> set[str]:
-    """The memories an Undo can still bring back. ``OSError`` when a copy can't be read now: nothing is gone then."""
-    ids: set[str] = set()
+# Said by the card that asks to delete a memory from a chat, and by the tool's result: a chat isn't rewritten.
+STAYS_IN_CHAT = "Messages in this chat that mention it stay until you delete the chat."
+
+
+def deletion_words(label: str, subject: Any, text: Any) -> str:
+    """What the approval of a memory's delete says it is."""
+    words = " ".join(str(text or "").split())
+    if len(words) > 200:
+        words = f"{words[:200].rstrip()}…"
+    return f"{label}: {subject}" + (f": {words}" if words else "")
+
+
+def _in_activity(gone: Callable[[str], bool], held: dict[str, dict[str, Any]]) -> None:
+    from row_bot import activity_log, knowledge_graph as kg
+
+    def saved() -> Iterator[str]:
+        for entity in (*kg.iter_entities_snapshot(), *held.values()):
+            words = deletion_words("Delete memory", entity.get("subject"), entity.get("description"))
+            yield from (words, f"{words}\n{STAYS_IN_CHAT}")  # As a card said it until 5.5, and since.
+
+    activity_log.forget_deleted_memories(saved)
+
+
+def _in_approvals(gone: Callable[[str], bool], held: dict[str, dict[str, Any]]) -> None:
+    from row_bot import tasks
+
+    tasks.forget_deleted_memories(gone)
+
+
+def _in_reminders(gone: Callable[[str], bool], held: dict[str, dict[str, Any]]) -> None:
+    from row_bot.proactive import store
+
+    store.forget_deleted_memories(gone)
+
+
+def _in_lessons(gone: Callable[[str], bool], held: dict[str, dict[str, Any]]) -> None:
+    from row_bot import evolution, learning
+
+    lessons = evolution.forget_deleted_lessons(gone)
+    if learning.store_exists():
+        from row_bot.learning.store import LearningStore
+
+        LearningStore().forget_lesson_words(gone, lessons)
+
+
+#: A lesson in use is one with Learning off, so its proposals' file is what says there may be any.
+_STORES = (("activity.db", _in_activity), ("tasks.db", _in_approvals), ("proactive.db", _in_reminders),
+           ("controlled_evolution.json", _in_lessons))
+
+
+def tidy_files() -> None:
+    """Take what these stores already deleted out of their files too: their unused space once, and their write-ahead
+    logs. ``learning.db`` overwrites what it deletes since it was made, and only needs its log emptied."""
+    for name, marker in (("activity.db", "user_version"), ("tasks.db", "application_id"),  # Its schema has the other.
+                         ("proactive.db", "user_version"), ("learning.db", "")):
+        path = _path(name)
+        if not path.is_file():
+            continue
+        try:
+            with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=rw", uri=True, timeout=5)) as connection:
+                if marker:
+                    sqlite_cleanup.compact_once(connection, path, 1, marker=marker)
+                sqlite_cleanup.empty_log(connection)
+        except (OSError, sqlite3.Error) as error:
+            logger.warning("%s keeps deleted words until the next sweep (%s)", name, error)
+
+
+def _held(releasing: str) -> dict[str, dict[str, Any]]:
+    """By id, the memories an Undo can still bring back. ``OSError`` when a copy can't be read now: nothing is gone then."""
+    found: dict[str, dict[str, Any]] = {}
     folder = kept_copies.folder(kept_copies.FORGOTTEN)
     for path in folder.glob("*.json") if folder.is_dir() else ():
         try:
@@ -111,7 +187,7 @@ def _held(releasing: str) -> set[str]:
         if (held is None or held.get("status") != "held" or kept_copies.is_over(held)
                 or (releasing and held.get("hold_id") == releasing)):
             continue
-        ids.update(_ids(held.get("entities")))
+        found.update(_by_id(held.get("entities")))
     for path in kept_copies.folder(_REVIEWS).glob("*/receipt.json"):
         try:
             receipt = kept_copies.read(path)
@@ -122,12 +198,12 @@ def _held(releasing: str) -> set[str]:
         applied = receipt.get("applied_ts")
         if isinstance(applied, (int, float)) and kept_copies.now() - applied <= kept_copies.KEEP_SECONDS:
             for change in receipt.get("changes") or []:
-                ids.update(_ids(change.get("entities")) if isinstance(change, dict) else ())
-    return ids
+                found.update(_by_id(change.get("entities")) if isinstance(change, dict) else {})
+    return found
 
 
-def _ids(entities: Any) -> list[str]:
-    return [str(entity["id"]) for entity in entities or [] if isinstance(entity, dict) and entity.get("id")]
+def _by_id(entities: Any) -> dict[str, dict[str, Any]]:
+    return {str(entity["id"]): entity for entity in entities or [] if isinstance(entity, dict) and entity.get("id")}
 
 
 # The journals -------------------------------------------------------------------------------------------------

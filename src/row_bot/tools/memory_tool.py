@@ -524,7 +524,9 @@ def _update_memory(
 def _delete_memory(memory_id: str) -> str:
     """Delete a memory by ID."""
     if memory_db.delete_memory(memory_id):
-        return f"Memory '{memory_id}' deleted."
+        from row_bot.memory_traces import STAYS_IN_CHAT
+
+        return f"Memory '{memory_id}' deleted. {STAYS_IN_CHAT}"
     return f"Memory '{memory_id}' not found."
 
 

@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sqlite3
 import threading
 import uuid
 from contextlib import closing
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.proactive.model import Candidate, Evidence
@@ -70,6 +71,7 @@ def _conn() -> sqlite3.Connection:
     global _SCHEMA_READY
     _DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(_DB_PATH, timeout=10)
+    conn.execute("PRAGMA secure_delete=ON")  # A row that goes takes its words along.
     with _SCHEMA_LOCK:
         if _SCHEMA_READY != str(_DB_PATH):
             conn.executescript(_SCHEMA)
@@ -400,6 +402,51 @@ def forget_sources(sources: Iterable[str], *, before: float | None = None) -> di
     if moments or drafts:
         _publish()
     return done
+
+
+MEMORY_GONE = "A memory deleted since"
+LEFT_OUT_GONE = f"Left out “{MEMORY_GONE}”: one of your rules."
+BRIEF_GONE = "This named a memory that was deleted since."
+
+
+def forget_deleted_memories(gone: Callable[[str], bool]) -> int:
+    """A reminder made from a memory that is gone (5.6 F2): one still waiting goes, and one that was shown keeps
+    when and how it went, without its words (nothing is ever drafted for one). Its title leaves the briefs and
+    Activity lines that repeat it too. The person's rules stay: Settings › Proactive lists them."""
+    if not exists():
+        return 0
+    with closing(_conn()) as conn, conn:
+        about = [(str(row[0]), str(row[1]), str(row[2]), str(row[3])) for row in conn.execute(
+            "SELECT id, title, evidence, topic FROM moments WHERE evidence LIKE '%\"memory\"%' AND title <> ?",
+            (MEMORY_GONE,)) if any(item.get("source") == "memory" and gone(str(item.get("id") or ""))
+                                   for item in json.loads(row[2] or "[]"))]
+        for moment_id, title, evidence, topic in about:
+            for table, columns in (("moments", ("title", "body", "summary")), ("activity", ("summary",))):
+                for column in columns:
+                    conn.execute(f"UPDATE {table} SET {column} = replace({column}, ?, ?) "  # noqa: S608 - fixed names
+                                 f"WHERE instr({column}, ?)", (title, MEMORY_GONE, title))
+            if topic:  # A brief is written by the model, and a step's line may name the memory without the title.
+                named = re.compile(rf"(?<!\w){re.escape(topic)}(?!\w)", re.IGNORECASE)
+                conn.executemany("UPDATE moments SET body = ? WHERE id = ?", [
+                    (BRIEF_GONE, str(row[0])) for row in conn.execute(
+                        "SELECT id, body FROM moments WHERE kind = 'brief' AND created_at >= "
+                        "(SELECT created_at FROM moments WHERE id = ?)", (moment_id,)).fetchall()
+                    if named.search(str(row[1] or ""))])
+                conn.execute("UPDATE activity SET summary = replace(summary, ?, ?) WHERE moment_id = ?",
+                             (topic, MEMORY_GONE, moment_id))
+            blank = json.dumps([{**item, "label": "", "seen": ""} for item in json.loads(evidence)])
+            conn.execute("DELETE FROM moments WHERE id = ? AND state = 'pending'", (moment_id,))
+            conn.execute("UPDATE moments SET title = ?, body = '', summary = '', topic = '', evidence = ?, state = "
+                         "CASE WHEN state = 'shown' THEN 'dropped_stale' ELSE state END WHERE id = ?",
+                         (MEMORY_GONE, blank, moment_id))
+        # One a rule left out never became a moment: its line says which memory it was.
+        left_out = [(int(row[0]),) for row in conn.execute(
+            "SELECT id, detail FROM activity WHERE detail LIKE '%\"memories\"%' AND summary <> ?", (LEFT_OUT_GONE,))
+            if any(gone(str(identifier)) for identifier in json.loads(row[1] or "{}").get("memories") or [])]
+        conn.executemany("UPDATE activity SET summary = ? WHERE id = ?", [(LEFT_OUT_GONE, *row) for row in left_out])
+    if about or left_out:
+        _publish()
+    return len(about)
 
 
 def _ref_from(ref: str, names: set[str], events: dict[str, Any]) -> bool:

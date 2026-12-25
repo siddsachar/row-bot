@@ -41,7 +41,8 @@ def test_the_question_before_a_memory_is_deleted_says_which_memory(tmp_path, mon
     question = agent._enrich_description("delete_memory", "Delete memory", repr(saved["id"]), {"memory_id": saved["id"]})
     gone = agent._enrich_description("delete_memory", "Delete memory", "'gone'", {"memory_id": "gone"})
 
-    assert question == "Delete memory: Blue teapot: The blue teapot holds nine cups."
+    assert question == ("Delete memory: Blue teapot: The blue teapot holds nine cups.\n"
+                        "Messages in this chat that mention it stay until you delete the chat.")
     assert gone == "Delete memory: 'gone'"
 
 
@@ -92,7 +93,8 @@ def test_memory_tool_save_list_update_delete_uses_isolated_memory_store(tmp_path
     assert "Memory updated successfully" in update_result
     assert "Atlas Launch Tool" in update_result
     assert stack["memory"].find_by_subject(None, "Launch Atlas")["id"] == memory_id
-    assert memory_tool._delete_memory(memory_id) == f"Memory '{memory_id}' deleted."
+    assert memory_tool._delete_memory(memory_id) == (
+        f"Memory '{memory_id}' deleted. Messages in this chat that mention it stay until you delete the chat.")
     assert memory_tool._delete_memory(memory_id) == f"Memory '{memory_id}' not found."
     assert memory_tool._list_memories("project") == "No memories in category 'project'."
 

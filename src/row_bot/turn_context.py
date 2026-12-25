@@ -8,7 +8,7 @@ one app-authored ``<row_bot_turn_context>`` block per turn instead:
 
 - built once, on the turn's first model call, and reused unchanged by every later call of the turn;
 - placed right after the turn's message (before its assistant and tool messages) and kept in the
-  checkpoint, so later turns replay it byte for byte;
+  checkpoint, so later turns replay it byte for byte (but for a memory deleted since: ``without_deleted``);
 - diff-only: a value appears only when it changed since the last turn context still in view, the time
   is one short line every turn, and recall lists only memories not already shown in view;
 - a full snapshot when nothing earlier is in view, e.g. after a compaction summary.
@@ -30,7 +30,7 @@ import json
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 TAG = "row_bot_turn_context"
 OPEN_TAG = f"<{TAG}>"
@@ -329,6 +329,7 @@ def build_message(
     baseline: Baseline,
     summary_marker: str,
     sequence: int = 0,
+    left_out: Iterable[str] = (),
 ):
     """The persisted turn-context message for one turn (or a re-snapshot of it after compaction)."""
     from langchain_core.messages import HumanMessage
@@ -342,6 +343,7 @@ def build_message(
         # When the turn began, in local time: memory extraction dates what was said by it.
         "at": values.now.isoformat(timespec="seconds"),
         **data,
+        **({"left_out": sorted(left_out)} if left_out else {}),  # Deleted memories' ids (``without_deleted``).
     }
     suffix = f"-{sequence}" if sequence else ""
     return HumanMessage(
@@ -359,6 +361,135 @@ def turn_contexts_for(messages: Sequence[Any], turn_id: str) -> list[tuple[int, 
         for meta in [metadata_of(message)]
         if meta is not None and str(meta.get("turn_id") or "") == turn_id
     ]
+
+
+# ── Memories deleted since they were shown ──────────────────────────────────
+
+# What the Memory tool's reads return. Their entries carry the memories' ids, as JSON or as "(id: …)".
+_MEMORY_READS = frozenset({"search_memory", "list_memories", "explore_connections"})
+_READ_ID = re.compile(r'"id":\s*"([^"]+)"|\(id: ([^)\s]+)\)')
+_RECALLED = re.compile(r"^- \[id=([^\]]+)\] \[")
+READ_DELETED = ("[This named a memory that was deleted since, so it isn't shown any more. Look again for what is saved "
+                "now.]")
+# In a recall block: without it, a model takes its own earlier answer for something it made up, and says so.
+RECALL_DELETED = "[A memory shown here was deleted since. Answers in this chat may have come from it.]"
+# Where a model's thinking is kept for its next request, by provider: beside the reply, or as blocks of it.
+_THINKING_KEYS = frozenset({"reasoning_content", "reasoning_details", "reasoning", "responses_reasoning_replay"})
+_THINKING_BLOCKS = frozenset({"thinking", "redacted_thinking", "reasoning"})
+
+
+def _memories_shown(messages: Sequence[Any]) -> dict[int, set[str]]:
+    """The memories each message shows: a recall block's, and those the Memory tool returned."""
+    shown: dict[int, set[str]] = {}
+    for index, message in enumerate(messages):
+        if (meta := metadata_of(message)) is not None:
+            shown[index] = {str(item) for item in meta.get("memory_ids") or [] if not str(item).startswith("digest:")}
+        elif _type_of(message) == "tool" and getattr(message, "name", "") in _MEMORY_READS:
+            shown[index] = {one or other for one, other in _READ_ID.findall(str(message.content))}
+    return {index: ids for index, ids in shown.items() if ids}
+
+
+def deleted_since(messages: Sequence[Any], saved: Callable[[set[str]], set[str]]) -> set[str]:
+    """The memories these messages show that are gone. *saved* says which of some ids are saved, asked only for any."""
+    ids = set().union(*_memories_shown(messages).values())
+    return ids - saved(ids) if ids else set()
+
+
+def without_deleted(messages: Sequence[Any]) -> list[Any]:
+    """*messages* as a request sends them, without the memories deleted since an earlier turn showed them: in its
+    recall block, and in what the Memory tool returned. The saved chat keeps its text.
+
+    What is left out is settled when a turn begins and kept with its context (``left_out``), so a turn under way
+    reads the same to its end. The thinking that read such a memory can quote it in any words, so it goes too. A
+    provider may refuse thinking when what came before it changed, or when thinking sent before it is missing
+    (Anthropic's prefix check): each turn's is sent only while both are as they were when the model wrote it. So
+    after a delete the turns that saw the memory lose theirs, and later ones keep it; after an Undo, the turns before
+    the delete have theirs back, and those between lose it.
+    """
+    result = list(messages)
+    starts, left_out = [0], [set[str]()]  # By turn. What came before the first context is a turn too.
+    turn_id = None
+    for index, message in enumerate(result):
+        if (meta := metadata_of(message)) is not None and meta.get("turn_id") != turn_id:
+            turn_id = meta.get("turn_id")
+            starts.append(index)
+            left_out.append({str(item) for item in meta.get("left_out") or []})
+    ever = set().union(*left_out)
+    if not ever:
+        return result
+    shown = {index: ids & ever for index, ids in _memories_shown(result).items() if ids & ever}
+
+    now = left_out[-1]
+    for turn, (start, end) in enumerate(zip(starts, starts[1:])):
+        # Whether all this turn read, and what it wrote, reads now as it did then. Of two turns that fit now, the
+        # earlier one also fitted when the later one was under way: its thinking was sent before the later one's.
+        fits = all(ids & now == (ids & left_out[turn] if index < start else set())
+                   for index, ids in shown.items() if index < end)
+        for index in range(start, end):
+            if gone := shown.get(index, set()) & now:
+                result[index] = _without_memories(result[index], gone)
+            elif not fits and _type_of(result[index]) == "ai":
+                result[index] = _without_thinking(result[index])
+    return result
+
+
+def without_memories(messages: Sequence[Any], gone: set[str]) -> list[Any]:
+    """*messages* for a summary, which outlives them: without these memories, and without any thinking if one of
+    them is shown."""
+    shown = {index: ids & gone for index, ids in _memories_shown(messages).items() if ids & gone}
+    if not shown:
+        return list(messages)
+    return [_without_memories(message, shown[index]) if index in shown
+            else _without_thinking(message) if _type_of(message) == "ai" else message
+            for index, message in enumerate(messages)]
+
+
+def _without_memories(message: Any, gone: set[str]) -> Any:
+    text = str(message.content)
+    text = _without_recalled(text, gone) if metadata_of(message) is not None else _without_read(text, gone)
+    return message.model_copy(update={"content": text})
+
+
+def _without_thinking(message: Any) -> Any:
+    beside = getattr(message, "additional_kwargs", None) or {}
+    update: dict[str, Any] = {}
+    if _THINKING_KEYS & set(beside):
+        update["additional_kwargs"] = {key: value for key, value in beside.items() if key not in _THINKING_KEYS}
+    if isinstance(message.content, list):
+        kept = [block for block in message.content
+                if not (isinstance(block, dict) and block.get("type") in _THINKING_BLOCKS)]
+        if len(kept) < len(message.content):
+            update["content"] = kept or ""
+    return message.model_copy(update=update) if update else message
+
+
+def _without_recalled(text: str, gone: set[str]) -> str:
+    from row_bot.memory_policy import RECALL_BLOCK_HEADER
+
+    start = text.find(RECALL_BLOCK_HEADER.strip())  # The recall block is the last one, one line a memory.
+    if start < 0:
+        return text
+    kept: list[str] = []
+    dropping = False
+    lines = text[start + len(RECALL_BLOCK_HEADER.strip()):].removesuffix(CLOSE_TAG).strip().split("\n")
+    for line in lines:
+        found = _RECALLED.match(line)
+        dropping = found[1] in gone if found else dropping
+        if not dropping:
+            kept.append(line)
+    block = RECALL_BLOCK_HEADER + "\n".join(kept) + "\n" if kept else ""
+    return f"{text[:start].rstrip()}\n\n{block}{RECALL_DELETED}\n{CLOSE_TAG}"
+
+
+def _without_read(text: str, gone: set[str]) -> str:
+    from row_bot.tool_outputs import compact_json
+
+    try:
+        entries, end = json.JSONDecoder().raw_decode(text)
+        kept = [entry for entry in entries if entry["id"] not in gone]
+    except (ValueError, TypeError, KeyError):  # Shortened, or not a list: it can't be told apart.
+        return READ_DELETED
+    return (compact_json(kept) if kept else READ_DELETED) + text[end:]
 
 
 def provider_message(message: Any):
