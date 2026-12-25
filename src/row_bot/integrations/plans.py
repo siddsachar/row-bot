@@ -871,6 +871,10 @@ def _run(ctx: Context, record: dict) -> dict:
                 error = PlanError("plan_cancelled")
                 code = error.code
             message = getattr(error, "message", "") or _MESSAGES.get(code) or _failure(record, step, code)
+            held = _held_by(record) if code == "mcp_configuration_recovery_required" else None
+            if held:  # Which app, and the way to it: "another app" leaves the person looking for it.
+                record["blocked_by"] = held
+                message = f"{held['name']} is still being set up or signed in to. Finish or stop that, then try again."
             if code != "plan_cancelled":  # The code only (never a value): what support needs when the message is general.
                 logger.warning("A %s step stopped: %s", step["type"] if step else "plan", str(code)[:80],
                                exc_info=not isinstance(error, PlanError))
@@ -890,6 +894,15 @@ def _run(ctx: Context, record: dict) -> dict:
         facts.invalidate()
         _publish_live("monitor")  # What this app needs from the person may have changed: Home reads it again now.
     return view(record)
+
+
+def _held_by(record: dict) -> dict | None:
+    """The app whose unfinished change stopped this plan, when Row-Bot can tell."""
+    try:
+        return facts.holding(record.get("target"), record.get("server_id") or "")
+    except Exception:  # The general message still says what to do.
+        logger.warning("The app being set up could not be named", exc_info=True)
+        return None
 
 
 def _supersede(ctx: Context, record: dict) -> None:

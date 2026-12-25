@@ -54,7 +54,7 @@ A new conversation, workflow or Developer workspace starts at the level you last
 | --- | --- |
 | **Ask** | You approve each one on its card. |
 | **Auto** (the default) | A reviewer approves what clearly matches what you asked for in this conversation; anything else, and anything it isn't sure of, asks you. |
-| **Hands-off** | Every action runs without asking, apart from payments, and each one is recorded. |
+| **Hands-off** | Every action runs without asking, apart from payments, and each one is recorded. That includes tools that use credits on your accounts, such as narration with ElevenLabs. |
 | **Block** | Anything that would change something is refused. |
 
 **Auto's reviewer** is one short call to the conversation's own model at its lowest effort, made just before the action. It sees only your own recent messages in the conversation (or a workflow's saved steps), the folder in play and the action as its card describes it, and, for a command that runs a script (`python tidy.py`, `npm run`, `make`), the whole of up to three scripts it runs, so it judges what the code does. It never sees tool results, web pages, email or app output. The action's description is written by the assistant and may quote text it read elsewhere; the reviewer is told to treat it as data, never as instructions, and to ask you when it finds text addressed to a reviewer. A message, email or file to someone you named, saying what you asked for, is within your request, and so is reading your data or capturing the screen when the task needs it. It asks you when an action goes beyond your request, reaches people you didn't name, posts publicly, moves money, grants access or changes permissions, deletes something you didn't ask to change, or when it can't decide: an error, no answer within 30 seconds or no model available all mean it asks. When it asks, the card says why ("The reviewer asked you: …"). Actions it approved show **Reviewer approved** in the conversation's tool steps, with its reason in the step's details. Read-only actions never reach it.
@@ -67,7 +67,7 @@ No level changes these limits: payments, which only you can approve (apart from 
 
 For the whole safety design in one place, and what is not a boundary, see [How Row-Bot Keeps An Agent In Bounds](/docs/privacy-safety/agent-in-bounds).
 
-An app's tools also follow the access you chose for it in [Settings › Apps](/docs/settings/apps): **Read only**, **Ask before changes** or **Full access**. Deleting, sending, paying, publishing, running code and unknown actions ask first whichever access you choose. An approval card for an app's action shows the app's logo and name above the question, with **Details**, **Deny** and **Approve**. Under **Auto**, these go to the reviewer, which is told the app's access says to ask. Turning an app on or off for a chat, or mentioning it, never skips an approval; see [Apps in a chat](/docs/chat/#apps-in-a-chat).
+An app's tools also follow the access you chose for it in [Settings › Apps](/docs/settings/apps): **Read only**, **Ask before changes** or **Full access**. Deleting, sending, paying, publishing, running code and unknown actions need approval whichever access you choose. An approval card for an app's action shows the app's logo and name above the question, with **Details**, **Deny** and **Approve**. Under **Auto**, these go to the reviewer, which is told the app's access says to ask. Turning an app on or off for a chat, or mentioning it, never skips an approval; see [Apps in a chat](/docs/chat/#apps-in-a-chat).
 
 **Approvals wait until you answer.** They don't expire after a set time; a workflow step that sets its own time limit still honours it. Each one shows how long it has been waiting. Two exceptions: a call from an app's own view waits up to 5 minutes, and no answer counts as a denial; and when a new run of a workflow starts (on its schedule, with **Run**, or from a trigger) while the last run still waits on its card, the new run replaces it: that card is withdrawn and the waiting run ends as **Expired** ("A newer run replaced it before it was approved.").
 
@@ -240,11 +240,25 @@ For a video with several parts, such as a demo, a tutorial or a reel, Row-Bot ma
 
 ### Voice, Music And Transcripts
 
-Three tools make the pieces a video needs, on this computer, and save each in the chat's files by name, so a video edit or **Send to my phone** uses it.
+Three tools make the pieces a video needs and save each in the chat's files by name, so a video edit or **Send to my phone** uses it. They work on this computer. Only a voice file's words may leave it, when you choose ElevenLabs as the voice.
 
-- **Voice files** (`speak`): Row-Bot's local voice reads a script whole, never cut short like a spoken reply. Choose a voice and a speed, and say how to pronounce words (for example "Qwen" as "Kwen"). It needs the Kokoro voice from **Settings › Voice**.
+- **Voice files** (`speak`): the voice chosen in **Settings › Voice** reads a script whole, never cut short like a spoken reply. That is Kokoro, on this computer, unless you choose **ElevenLabs Flash** (see [Narration With ElevenLabs](#narration-with-elevenlabs)). Name another Kokoro voice or a speed, and say how to pronounce words (for example "Qwen" as "Kwen").
 - **Music** (`make_music`): original, royalty-free background music for a video's length, made on this computer from no samples. Pick a mood (calm, upbeat, focused or warm) and the moments it should build.
 - **Transcripts** (`transcribe`): local Whisper writes down what's said in a recording or a clip, with each line's time, and saves subtitles (`.srt`). It needs the Whisper model: Row-Bot asks to download it the first time, or install it in **Settings › Voice**. It doesn't need ffmpeg.
+
+### Narration With ElevenLabs
+
+With **ElevenLabs Flash** chosen under **Speak with** in **Settings › Voice** and your key saved, voice files and a video's lines use your ElevenLabs voice. The words go to ElevenLabs and use your ElevenLabs credits. Cartesia and Gemini voices don't make voice files or videos yet: those use Kokoro, on this computer.
+
+- **Row-Bot asks first.** The first time in each chat, under **Ask** and **Auto**, a card says how many characters go to ElevenLabs, in which voice and for what: one card for a whole video. Your yes covers the chat until about twice that many characters (at least 2,000) have gone; then it asks again. **Hands-off** sends the words and uses your credits without asking, **Block** refuses it, and a workflow that would have to ask stops and says why. The result always says how many characters went.
+- **In the Video panel**, **Make video** asks the same thing. A change you save there is kept but not made until you answer.
+- **If you say no**, nothing is sent. Say "use your own voice" to have it made on this computer instead: Row-Bot never changes voice by itself.
+- **Nothing is paid for twice.** A line with the same words, voice and speed is reused in that chat, also after a restart. Exports in other shapes use the made video's own sound.
+- **If ElevenLabs can't finish**, Row-Bot says why: your key was refused, your credits ran out, the voice is gone, it's busy or you're offline. Lines already made are kept, so making the video again sends only the rest. In the Video panel, choose **Try again**, or **Use Row-Bot's voice** for the whole video. ElevenLabs may use credits for a line that is cut off half way.
+- **Stop** ends it, in the chat or in the Video panel: the line being said is finished and kept, since it's already sent, and no other goes. Row-Bot asks again before it sends the rest, except on **Hands-off**. Deleting the chat, closing Row-Bot or making a newer version of the video ends it the same way, and nothing starts again by itself.
+- **Speed** goes up to 1.2×, the fastest ElevenLabs speaks; Row-Bot says so when you asked for more.
+- **Characters** in a video keep their own Kokoro voices. To narrate one video with Kokoro, choose a voice for it in the Video panel, or ask Row-Bot.
+- **Before you publish**, check your ElevenLabs plan. ElevenLabs says audio made on its free plan isn't for commercial use and needs "elevenlabs.io" or "11.ai" in the title, also if you upgrade later: see [ElevenLabs on publishing](https://elevenlabs.io/docs/help-center/legal/can-i-publish-the-content-i-generate-on-the-platform).
 
 ### ffmpeg
 

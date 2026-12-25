@@ -1560,6 +1560,13 @@ async def _cleanup_runtime(reason: str = "shutdown") -> bool:
     except Exception as exc:
         _safe_console_print(f"[shutdown] Recording cleanup error: {exc}")
     try:
+        # Videos still being voiced say no more lines; the one being said is kept when it ends in time (5.6).
+        _projects = sys.modules.get("row_bot.video_projects")
+        if _projects is not None:
+            await asyncio.to_thread(_projects.stop_all)
+    except Exception as exc:
+        _safe_console_print(f"[shutdown] Video project cleanup error: {exc}")
+    try:
         # Video edits stop before the background processes they run in (F3); nothing half-made is kept.
         from row_bot.video_edits import stop_all as _stop_video_edits
         _edits = await asyncio.to_thread(_stop_video_edits, by="quit", timeout=10.0)

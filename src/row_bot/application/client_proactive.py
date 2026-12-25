@@ -113,10 +113,10 @@ def _activity_view(entry: dict[str, Any]) -> dict[str, Any]:
 
 
 def for_you() -> dict[str, Any]:
-    from row_bot.proactive import store
+    from row_bot.proactive import dates, store
     from row_bot.proactive.model import OPEN_STATES
 
-    items = store.list_moments(OPEN_STATES, limit=MAX_MOMENTS)
+    items = dates.remembered(store.list_moments(OPEN_STATES, limit=MAX_MOMENTS))
     items.sort(key=lambda moment: (moment["urgency"] != "urgent", moment["state"] != "shown",
                                    -moment["created_at"]))
     not_now = _not_now()

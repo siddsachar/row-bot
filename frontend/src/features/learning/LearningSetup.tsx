@@ -110,7 +110,8 @@ export function LearningSetupSheet({
               <p>
                 A private record of how it handled your requests: what it saw,
                 which tools it used and what happened. It stays on this
-                computer, and you can delete it at any time.
+                computer, and you can delete it at any time. A chat’s record can
+                hold memories the chat used, until you delete the chat.
               </p>
             </section>
             <section className="learning-section">

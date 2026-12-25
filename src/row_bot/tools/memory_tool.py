@@ -13,10 +13,10 @@ from __future__ import annotations
 import json
 import re
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
 from langchain_core.tools import StructuredTool
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, BeforeValidator, Field
 
 from row_bot.tool_outputs import bounded, compact_json
 from row_bot.tools.base import BaseTool
@@ -32,6 +32,9 @@ from row_bot import project_memory
 # What each category is for, and when to save, link or update, is in the system prompt's MEMORY
 # GUIDELINES; the schemas carry only the closed set of categories.
 MemoryCategory = Literal[tuple(sorted(kg.VALID_CATEGORIES))]  # type: ignore[valid-type]
+# A model may send null for a value it leaves out. The schema it reads stays as it is.
+_Tags = Annotated[str, BeforeValidator(lambda value: "" if value is None else value)]
+_Hops = Annotated[int, BeforeValidator(lambda value: 1 if value is None else value)]
 _LIST_MEMORIES_CHARS = 40_000  # Beyond this the list is saved, and read on with read_tool_output.
 
 
@@ -39,7 +42,7 @@ class _SaveMemoryInput(BaseModel):
     category: MemoryCategory  # type: ignore[valid-type]
     subject: str = Field(description="Short name, e.g. 'Mom', 'Python 3.13'.")
     content: str = Field(description="e.g. 'Mom's birthday is March 15'.")
-    tags: str = Field(default="", description="Comma-separated.")
+    tags: _Tags = Field(default="", description="Comma-separated.")
 
 
 class _SearchMemoryInput(BaseModel):
@@ -76,7 +79,7 @@ class _LinkMemoriesInput(BaseModel):
 
 class _ExploreConnectionsInput(BaseModel):
     entity_id: str = Field(description="Entity to explore: its subject name (preferred, e.g. 'User') or ID.")
-    hops: int = Field(default=1, description="How far to go: 1 for direct links, up to 3.")
+    hops: _Hops = Field(default=1, description="How far to go: 1 for direct links, up to 3.")
 
 
 # ── Contradiction detection ──────────────────────────────────────────────────
@@ -374,13 +377,13 @@ def _save_memory(category: str, subject: str, content: str, tags: str = "") -> s
         return f"Error: {exc}"
 
 
-def _search_memory(query: str, category: str = "") -> str:
+def _search_memory(query: str, category: str | None = None) -> str:
     """Search memories using hybrid retrieval (vectors + graph expansion + SQL LIKE)."""
     how: dict[str, object] = {}
     # In a project's chat, another project's memories stay out of the search (P5).
     project_id = _chat_project()
     scopes = project_memory.Scopes()
-    cat = category.lower().strip()
+    cat = (category or "").lower().strip()
     # The category is chosen in the search too, so closer memories of other categories don't hide the one asked for.
     wanted = (lambda memory: memory.get("category", memory.get("entity_type", "")) == cat) if cat else None
     results = kg.retrieve_memory_candidates(query, top_k=10, threshold=0.3, diagnostics=how,
@@ -441,7 +444,7 @@ def _search_memory(query: str, category: str = "") -> str:
     return found + _left_out_note(scopes, project_id)
 
 
-def _list_memories(category: str = "") -> str:
+def _list_memories(category: str | None = None) -> str:
     """List stored memories."""
     cat = category if category else None
     project_id = _chat_project()
@@ -524,7 +527,9 @@ def _update_memory(
 def _delete_memory(memory_id: str) -> str:
     """Delete a memory by ID."""
     if memory_db.delete_memory(memory_id):
-        return f"Memory '{memory_id}' deleted."
+        from row_bot.memory_traces import STAYS_IN_CHAT
+
+        return f"Memory '{memory_id}' deleted. {STAYS_IN_CHAT}"
     return f"Memory '{memory_id}' not found."
 
 

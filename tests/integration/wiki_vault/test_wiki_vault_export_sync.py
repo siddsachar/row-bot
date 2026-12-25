@@ -322,6 +322,7 @@ def test_wiki_tool_contract_and_removed_search_tool(wiki_stack: dict[str, Any]) 
     assert names == {"wiki_read", "wiki_export_conversation"}
     assert "wiki_search" not in names
     assert "Found" in tool.execute("WikiToolBob")
+    assert "memory search finds them" in tool.execute("zzzz-no-hit")  # Not "nothing is saved".
 
     read_tool = next(t for t in langchain_tools if t.name == "wiki_read")
     assert "# WikiToolBob" in read_tool.invoke({"subject": "WikiToolBob"})

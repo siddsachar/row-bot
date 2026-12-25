@@ -141,7 +141,8 @@ def _clean(data: dict[str, Any], *, check_logo: bool) -> Brand:
 
 
 def narration_voice(value: Any) -> str:
-    """A voice for a video's lines: one of the local voices, or "" for the one chosen in Settings."""
+    """A voice for a video's lines: one of the local voices, or "" for the one chosen in Settings (which may be
+    ElevenLabs: ``sound.cloud_voice``)."""
     from row_bot.tts import VOICE_CATALOG
 
     voice = str(value or "").strip()

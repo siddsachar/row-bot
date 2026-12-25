@@ -387,6 +387,7 @@ def _raw_conn() -> sqlite3.Connection:
         conn.row_factory = sqlite3.Row
         with _WAL_SWITCH_LOCK:
             conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA secure_delete=ON")  # A row that goes takes its words along.
         return conn
     except Exception:
         conn.close()
@@ -2792,6 +2793,71 @@ def stop_task(thread_id: str) -> bool:
             )
             return True
     return registered
+
+
+def forget_deleted_memories(gone: Callable[[str], bool]) -> int:
+    """Take the memory's words out of the answered requests to delete it (5.6 F2), and out of what an agent run that
+    asked for one kept to go on from. A request still waiting keeps them: it is answered by what it says. Returns how
+    many rows changed."""
+    if not pathlib.Path(_DB_PATH).is_file():
+        return 0
+    changed = 0
+    with closing(_get_conn()) as conn, conn:
+        for table, key, column, settled in (
+                ("approval_requests", "id", "approval_payload_json", "status <> 'pending'"),
+                ("agent_runs", "id", "resume_state_json", "status <> 'waiting_approval'")):
+            if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = ?", (table,)).fetchone():
+                continue
+            for row in conn.execute(f"SELECT {key}, {column} FROM {table} "  # noqa: S608 - fixed names
+                                    f"WHERE {settled} AND {column} LIKE '%delete_memory%'").fetchall():
+                try:
+                    held = json.loads(row[1])
+                except ValueError:
+                    continue
+                if not _forget_deletion(held, gone):
+                    continue
+                conn.execute(f"UPDATE {table} SET {column} = ? WHERE {key} = ?",  # noqa: S608 - fixed names
+                             (json.dumps(held, ensure_ascii=False, sort_keys=True), row[0]))
+                if table == "approval_requests":
+                    conn.execute("UPDATE approval_requests SET message = 'Delete memory' WHERE id = ?", (row[0],))
+                changed += 1
+    if changed:  # An answered request says less now, wherever it is listed.
+        _publish_live("approvals")
+    return changed
+
+
+def _forget_deletion(held: Any, gone: Callable[[str], bool], inside: bool = False) -> bool:
+    """Blank what a kept approval says about deleting a memory that is gone, wherever it is nested; the copies of its
+    words beside it too. Whether anything changed."""
+    if isinstance(held, list):
+        return any([_forget_deletion(item, gone, inside) for item in held])
+    if not isinstance(held, dict):
+        return False
+    if not inside:
+        inside = _asks_to_delete(held, gone)
+    changed = False
+    for key, value in held.items():
+        if isinstance(value, (dict, list)):
+            changed = _forget_deletion(value, gone, inside) or changed
+        elif inside and key in _QUOTING and value:
+            held[key] = ""
+            changed = True
+    return changed
+
+
+# Where an approval repeats its action in words.
+_QUOTING = frozenset({"description", "message", "reason", "question", "summary", "text"})
+
+
+def _asks_to_delete(held: Any, gone: Callable[[str], bool]) -> bool:
+    if isinstance(held, list):
+        return any(_asks_to_delete(item, gone) for item in held)
+    if not isinstance(held, dict):
+        return False
+    args = held.get("args")
+    if held.get("tool") == "delete_memory" and isinstance(args, dict) and gone(str(args.get("memory_id") or "")):
+        return True
+    return any(_asks_to_delete(value, gone) for value in held.values() if isinstance(value, (dict, list)))
 
 
 @_publishes_live("runs", "approvals", "conversations")

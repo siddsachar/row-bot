@@ -1,0 +1,16 @@
+{
+  "additionalProperties": false,
+  "description": "Stop making a version: its lines still to say, or its edit.",
+  "properties": {
+    "number": {
+      "minimum": 1,
+      "title": "Number",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "number"
+  ],
+  "title": "VideoProjectStop",
+  "type": "object"
+}

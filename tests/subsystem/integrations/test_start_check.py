@@ -1,6 +1,7 @@
 """While an app's files are checked before it starts, its setup and its page say how far it is, and Stop works
 at once, wherever the start came from. Fakes only: the check is one the test holds, and nothing starts."""
 # ruff: noqa: F811 -- shared isolated fixtures
+import asyncio
 import json
 import threading
 import time
@@ -163,3 +164,29 @@ def test_a_connected_app_is_never_stopped_by_a_late_stop(item, owner):
     connect(item, "ask")
     assert api.stop_item(ctx(), item_id=item)["entry"]["readiness"] == "ready"
     assert runtime._servers["Synthetic"]._connected_admitted
+
+
+def test_an_app_that_is_only_connecting_says_so_and_asks_for_nothing(item, owner, monkeypatch):
+    """When Row-Bot opened, every app said "Finish setup" with Continue setup until it had connected."""
+    connect(item, "ask")
+    runtime.shutdown()
+    inner, held = runtime.McpServerRuntime._connect, threading.Event()
+
+    async def slow(server):
+        while not held.is_set():
+            await asyncio.sleep(0.01)
+        await inner(server)
+    monkeypatch.setattr(runtime.McpServerRuntime, "_connect", slow)
+    try:
+        runtime.discover_enabled_servers()  # Row-Bot opens again.
+        entry = page(item)["entry"]
+        assert entry["readiness"] == "working" and entry["next_action"] == {"kind": "none", "label": ""}
+        assert [(b["code"], b["message"]) for b in entry["blockers"]] == [("connecting", "Row-Bot is connecting to it.")]
+        assert needs_you() == []
+    finally:
+        held.set()
+    for _ in range(500):
+        if page(item)["entry"]["readiness"] == "ready":
+            break
+        time.sleep(0.01)
+    assert page(item)["entry"]["readiness"] == "ready"

@@ -6056,7 +6056,8 @@ button.settings-mcp-server-name:hover {
   margin: 0;
   padding: 12px 16px;
 }
-/* What a channel carries: a sentence under its heading, not a right-hand note. */
+/* Sentences (what a channel carries, where a cloud voice's words go) go under their heading, not beside it. */
+.settings-group-head > p:has(> .settings-note-sentences),
 .settings-channel-connect .settings-group-head > p {
   flex-basis: 100%;
   text-align: start;
