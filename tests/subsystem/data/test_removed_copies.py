@@ -24,13 +24,14 @@ START = time.mktime((2026, 12, 24, 12, 0, 0, 0, 0, -1))
 
 @pytest.fixture
 def kept(ingestion, monkeypatch):  # noqa: F811
-    """The document queue, and a clock the test moves: ``clock[0]`` is now."""
+    """The document queue, a clock the test moves (``clock[0]`` is now), and a sweep of this version done before."""
     from row_bot import file_replace, kept_copies
 
     service, notes = ingestion
     clock = [START]
     monkeypatch.setattr(kept_copies, "now", lambda: clock[0])
     monkeypatch.setattr(file_replace.time, "sleep", lambda _seconds: None)
+    kept_copies.folder(kept_copies.DOCUMENT_REMOVALS).mkdir()
     return service, clock, notes
 
 
@@ -111,6 +112,7 @@ def test_copies_an_earlier_version_kept_start_their_30_days_at_the_update(kept):
         f"document_index.rebuild-backup-{uuid.uuid4().hex}", "document_index.retired-20260101T101010")]
     os.utime(source, (START - 400 * DAY,) * 2)
 
+    _record(source).parent.rmdir()  # This version hasn't swept yet.
     _sweep()
     plan = storage_areas.free_up_plan(storage_areas.DOCUMENTS)
     assert plan["removed_before_update"] and plan["removed_bytes"] == 40 + 4 * 60 and plan["goes"] == []
@@ -419,7 +421,7 @@ def test_a_removal_with_nothing_kept_leaves_no_record(kept):
     service, _clock, _notes = kept
     removed_copies.keep(_finished(service, uuid.uuid4().hex, "complete"))
     _sweep()
-    assert not kept_copies.folder(kept_copies.DOCUMENT_REMOVALS).exists()
+    assert not list(kept_copies.folder(kept_copies.DOCUMENT_REMOVALS).iterdir())
 
 
 def test_the_real_sweep_deletes_them(kept, monkeypatch):
