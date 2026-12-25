@@ -2568,13 +2568,17 @@ def _build_turn_context_message(messages: list, turn_id: str, *, sequence: int =
         turn_id,
         shown_skill_ids=frozenset(shown_skills) | baseline.skill_ids,
     )
+    if sequence:  # Settled when the turn began.
+        left_out = turn_context.turn_contexts_for(messages, turn_id)[-1][1].get("left_out") or []
+    else:
+        left_out = _deleted_memories(messages)
     return turn_context.build_message(
         turn_id=turn_id,
         values=values,
         baseline=baseline,
         summary_marker=marker,
         sequence=sequence,
-        left_out=() if sequence else _deleted_memories(messages),  # Settled when the turn begins.
+        left_out=left_out,
     )
 
 
