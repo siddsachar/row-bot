@@ -89,7 +89,7 @@ import {
 import { usePendingApprovals } from '../shell/pending-approvals';
 import FixAction, { RunAgain } from './FixAction';
 import MemoryNoticeActions from './MemoryNotice';
-import { setHomeDraft, type HomeVoice } from '../shell/new-chat';
+import { setHomeDraft, useHomeDraft, type HomeVoice } from '../shell/new-chat';
 import type { ProcessIo } from '../shell/background-processes';
 import PhoneApprovalCard from './PhoneApprovalCard';
 import { usePhoneNow, working } from './PhoneNow';
@@ -351,9 +351,7 @@ function AskBox({
   docked?: boolean;
   voice?: OverviewHomeProps['voice'];
 }) {
-  // Shared while Home shows: a New chat opening as the person types takes it along (M12).
-  const [text, setText] = useState('');
-  useEffect(() => () => setHomeDraft(''), []);
+  const text = useHomeDraft();
   const touchFirst = useTouchFirst();
   const [focused, setFocused] = useState(false);
   useRootMark('phone-asking', Boolean(docked) && focused);
@@ -377,10 +375,7 @@ function AskBox({
       value={text}
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}
-      onChange={(event) => {
-        setText(event.target.value);
-        setHomeDraft(event.target.value);
-      }}
+      onChange={(event) => setHomeDraft(event.target.value)}
       onKeyDown={(event) => {
         if (
           event.key !== 'Enter' ||

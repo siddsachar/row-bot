@@ -1,18 +1,56 @@
+import { useEffect, useSyncExternalStore } from 'react';
+import { deviceDrafts } from '../../api/device-drafts';
 import type { ConversationView } from '../../api/types';
 
-// What the person is typing in Home's box while it shows. A New chat that opens as they type (a slow
-// one, over a remote link) takes it into the new chat's composer, so nothing typed is lost (M12).
-let homeText = '';
+// What is written in Home's box. It stays there, also over a reload, until a chat has it: this browser
+// alone keeps it. A New chat that opens while Home shows (a slow one, over a remote link) takes it into
+// the new chat's composer, so nothing typed is lost (M12).
+const home = { instance: '', text: '', showing: false };
+const homeListeners = new Set<() => void>();
 
 export function setHomeDraft(text: string): void {
-  homeText = text;
+  home.text = text;
+  if (home.instance) deviceDrafts.keepHome(home.instance, text);
+  homeListeners.forEach((listener) => listener());
 }
 
-/** Home's text, once: the chat that opens now has it. */
+/** Home's text, once, if its box is on screen: the chat that opens now has it. */
 export function takeHomeDraft(): string {
-  const text = homeText;
-  homeText = '';
+  if (!home.showing) return '';
+  const text = home.text;
+  setHomeDraft('');
   return text;
+}
+
+/** What is written in Home's box now. */
+export const homeDraft = (): string => home.text;
+
+/** A chat has this message from Home's box; anything written after it stays. */
+export function leaveHome(message: string): void {
+  if (home.text.trimStart().startsWith(message))
+    setHomeDraft(home.text.trimStart().slice(message.length).trimStart());
+}
+
+/** Which Row-Bot this is: Home's box has what this browser kept for it. */
+export function openHomeDraft(instance: string): void {
+  if (!instance || home.instance === instance) return;
+  const typed = home.instance ? '' : home.text;
+  home.instance = instance;
+  setHomeDraft(typed || deviceDrafts.readHome(instance));
+}
+
+/** The text in Home's box, while it shows. */
+export function useHomeDraft(): string {
+  useEffect(() => {
+    home.showing = true;
+    return () => {
+      home.showing = false;
+    };
+  }, []);
+  return useSyncExternalStore((listener) => {
+    homeListeners.add(listener);
+    return () => homeListeners.delete(listener);
+  }, homeDraft);
 }
 
 /** How voice starts in a chat opened from Home's mic or Talk (D3). */
