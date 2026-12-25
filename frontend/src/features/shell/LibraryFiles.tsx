@@ -1,6 +1,13 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { FolderGit2, LayoutTemplate, Palette, Search } from 'lucide-react';
+import {
+  FolderGit2,
+  LayoutTemplate,
+  MoreHorizontal,
+  Palette,
+  Search,
+  Trash2,
+} from 'lucide-react';
 import type { ClientController } from '../../api/controller';
 import { clientError } from '../../api/errors';
 import type { OutputView } from '../../api/types';
@@ -12,15 +19,18 @@ import {
   ErrorState,
   Input,
   ListSkeleton,
+  Menu,
   Segmented,
 } from '../../ui/primitives';
 import { requestPagePanel } from '../pages/open-page';
 import { shortTime } from './conversation-groups';
+import { useDeleteFile } from './deleted-files';
 import { Thumb } from './LibraryMedia';
 import {
   OUTPUT_ICONS,
   OUTPUT_KIND_WORDS,
   outputTitles,
+  partsWords,
   versionWords,
 } from './outputs';
 
@@ -187,6 +197,7 @@ export default function LibraryFiles({
   initialKind?: FileKind;
 }) {
   const { controller } = useRuntime();
+  const deleteFile = useDeleteFile();
   // Each part shows as it arrives: pages and media first, then the designs
   // and folders, which take a read per chat.
   const [files, setFiles] = useState<MadeFile[] | null>(null);
@@ -293,6 +304,12 @@ export default function LibraryFiles({
       setMore(false);
     }
   }
+  /** A file just deleted leaves the list at once, which keeps its place. */
+  function drop(id: string) {
+    const without = (list: MadeFile[]) => list.filter((file) => file.id !== id);
+    setFiles((last) => last && without(last));
+    setOthers((last) => last && { ...last, files: without(last.files) });
+  }
   const now = new Date();
   return (
     <section className="library-files" aria-label="Files">
@@ -345,7 +362,11 @@ export default function LibraryFiles({
             const Icon = ICONS[file.kind];
             const date = shortTime(file.at, now);
             return (
-              <li key={file.id} className="phone-row">
+              <li
+                key={file.id}
+                className="phone-row"
+                data-menu={file.media ? 'true' : undefined}
+              >
                 <Link
                   className="phone-row-main"
                   to={`/conversations/${encodeURIComponent(file.conversationId)}`}
@@ -377,6 +398,7 @@ export default function LibraryFiles({
                         WHAT[file.kind],
                         file.media?.role === 'draft' ? 'Draft' : '',
                         file.media ? versionWords(file.media) : '',
+                        file.media ? partsWords(file.media) : '',
                         `in ${file.conversationTitle || 'a chat'}`,
                       ]
                         .filter(Boolean)
@@ -393,6 +415,29 @@ export default function LibraryFiles({
                     </time>
                   )}
                 </Link>
+                {file.media && (
+                  <Menu
+                    label={`Actions for ${file.title}`}
+                    iconOnly
+                    variant="ghost"
+                    className="icon-action phone-row-more"
+                    actions={[
+                      {
+                        label: 'Delete…',
+                        icon: <Trash2 size={18} />,
+                        danger: true,
+                        onSelect: (opener) =>
+                          void deleteFile(file.media!, file.title, {
+                            returnFocusTo: opener,
+                            onDeleted: () => drop(file.id),
+                            onBack: () => setAttempt((n) => n + 1),
+                          }),
+                      },
+                    ]}
+                  >
+                    <MoreHorizontal size={18} aria-hidden />
+                  </Menu>
+                )}
               </li>
             );
           })}
