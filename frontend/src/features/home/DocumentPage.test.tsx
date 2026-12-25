@@ -4,7 +4,11 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { DocumentDetail } from '../../api/types';
 import { RuntimeContext } from '../../runtime';
 import { WorkspaceActionsContext } from '../shell/workspace-actions';
-import DocumentPage, { FOLLOW_MS, readWithWords } from './DocumentPage';
+import DocumentPage, {
+  citedPlace,
+  FOLLOW_MS,
+  readWithWords,
+} from './DocumentPage';
 
 afterEach(() => vi.useRealTimers());
 
@@ -96,6 +100,14 @@ function show(
   const controller = {
     getSnapshot: () => ({}),
     subscribe: () => () => {},
+    documentPassage: vi.fn(
+      async (_id: string, at: { page?: number; part?: number }) => ({
+        schema_version: 1 as const,
+        page: at.page ?? null,
+        text: at.page === 99 ? '' : 'Grey herons nest in the reeds.',
+        truncated: false,
+      }),
+    ),
     documentDetail: vi.fn(async (_id: string, sections?: string) =>
       now
         ? now(sections)
@@ -342,4 +354,32 @@ it('a document read in full without a summary never promises one', async () => {
     await screen.findByText('Row-Bot has no summary of this document.'),
   ).toBeVisible();
   expect(screen.queryByText(/writes a summary once/)).toBeNull();
+});
+
+it('opens at the words a citation points at (H5)', async () => {
+  const { controller } = show(detail(), { at: { page: 3 } });
+  const cited = await screen.findByRole('region', { name: 'Page 3' });
+  expect(
+    await within(cited).findByText('Grey herons nest in the reeds.'),
+  ).toBeVisible();
+  expect(controller.documentPassage).toHaveBeenCalledWith(
+    'guide',
+    { page: 3, part: undefined },
+    expect.anything(),
+  );
+});
+
+it('says when the cited page has no text, and shows no passage without a citation', async () => {
+  show(detail(), { at: { page: 99 } });
+  expect(
+    await screen.findByText('Row-Bot has no text for page 99.'),
+  ).toBeVisible();
+});
+
+it('reads only a plain page or part from the address', () => {
+  const at = (query: string) => citedPlace(new URLSearchParams(query));
+  expect(at('doc=a&page=3')).toEqual({ page: 3 });
+  expect(at('doc=a&part=0')).toEqual({ part: 0 });
+  expect(at('doc=a&page=0')).toEqual({});
+  expect(at('doc=a&page=x&part=-1')).toEqual({});
 });

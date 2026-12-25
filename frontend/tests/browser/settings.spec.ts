@@ -982,6 +982,32 @@ test('Document processing reviews the selected conversation and runs the admitte
   });
 });
 
+test('A citation opens the document at the words it names', async ({
+  page,
+}, info) => {
+  const seeded = await page.request.post('/__p4_fixture/document-cited', {
+    headers: {
+      'X-Fixture-Token': process.env.ROW_BOT_BROWSER_CONTROL_TOKEN!,
+      Origin: new URL(process.env.ROW_BOT_BROWSER_BASE_URL!).origin,
+    },
+  });
+  expect(seeded.ok()).toBe(true);
+  const { document_id, name } = await seeded.json();
+  await page.goto(
+    `/app-v2/?tab=knowledge&view=documents&doc=${document_id}&page=2`,
+  );
+  await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
+  const cited = page.getByRole('region', { name: 'Page 2', exact: true });
+  await expect(cited).toContainText('The rent is 1,200 a month');
+  await expect(cited).not.toContainText('Repairs');
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await assertNoOverflow(page);
+    await screenshot(page, info, `document-cited-page-${appearance}`);
+    await accessibility(page, info, `document-cited-page-${appearance}`);
+  }
+});
+
 test('A chat is pointed at a document from + and @, and its chip lets go', async ({
   page,
 }, info) => {

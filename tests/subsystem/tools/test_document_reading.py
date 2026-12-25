@@ -85,7 +85,7 @@ def test_deep_read_reads_every_section_and_returns_its_notes_with_pages(chat) ->
     assert total >= 5 and f"all {total} sections of Lease.pdf" in answer
     assert [month for month in ("March", "April", "June") if month in answer] == ["March", "April", "June"]
     assert all(f"[page {page}]" in "".join(reader.prompts) for page in range(1, 6))
-    assert "SOURCE_URL: Lease.pdf" in answer
+    assert "SOURCE_URL of page N: /?tab=knowledge&view=documents&doc=doc-lease&page=N" in answer
     assert _kept() == []  # Finished: nothing of it is kept.
 
 

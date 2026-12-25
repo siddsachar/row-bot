@@ -880,6 +880,16 @@ class DocumentReader(WireModel):
     connection: str = Field(default="", max_length=128)
 
 
+class DocumentPassage(WireModel):
+    """The words a citation points at (5.6 H5): a PDF page, or a part of another file with those beside it."""
+
+    schema_version: Literal[1]
+    page: int | None = Field(ge=1)
+    # Empty when the document has no such place, or its text can't be read.
+    text: str = Field(max_length=12_000)
+    truncated: bool
+
+
 class DocumentDetail(WireModel):
     """A document's page (5.6 C2): read only, its sections and facts paged."""
 

@@ -8618,6 +8618,12 @@ export type DocumentKeepReview = {
 export type DocumentKeepReviewRequest = {
   "attachment_ref": string;
 };
+export type DocumentPassage = {
+  "page": number | null;
+  "schema_version": 1;
+  "text": string;
+  "truncated": boolean;
+};
 export type DocumentProcessingReceipt = {
   "batch_id"?: string | null;
   "code"?: "document_processing_uncertain" | null;
@@ -26854,6 +26860,19 @@ const wireSchemas: Record<string, any> = {
 "title": "DocumentKeepReviewRequest",
 "type": "object",
 },
+"DocumentPassage": {
+"additionalProperties": false,
+"description": "The words a citation points at (5.6 H5): a PDF page, or a part of another file with those beside it.",
+"properties": {
+"page": {"anyOf":[{"minimum":1,"type":"integer"},{"type":"null"}],"title":"Page"},
+"schema_version": {"const":1,"title":"Schema Version","type":"integer"},
+"text": {"maxLength":12000,"title":"Text","type":"string"},
+"truncated": {"title":"Truncated","type":"boolean"},
+},
+"required": ["page","schema_version","text","truncated"],
+"title": "DocumentPassage",
+"type": "object",
+},
 "DocumentProcessingReceipt": {
 "additionalProperties": false,
 "properties": {
@@ -33024,6 +33043,8 @@ export const getSavedDocuments = (base: string, proof: SessionProof, search = ''
   jsonRequest(base, '/knowledge/documents' + query({query:search, status, cursor, project: project || undefined}), 'DocumentSummaryPage', proof, 'GET', undefined, undefined, signal);
 export const getDocumentDetail = (base: string, proof: SessionProof, document: string, sectionsCursor?: string, factsCursor?: string, signal?: AbortSignal): Promise<DocumentDetail> =>
   jsonRequest(base, `/knowledge/documents/${id(document)}` + query({sections_cursor:sectionsCursor, facts_cursor:factsCursor}), 'DocumentDetail', proof, 'GET', undefined, undefined, signal);
+export const getDocumentPassage = (base: string, proof: SessionProof, document: string, at: {page?: number; part?: number}, signal?: AbortSignal): Promise<DocumentPassage> =>
+  jsonRequest(base, `/knowledge/documents/${id(document)}/passage` + query({page:at.page?.toString(), part:at.part?.toString()}), 'DocumentPassage', proof, 'GET', undefined, undefined, signal);
 export const getCachedTools = (base: string, proof: SessionProof, source?: 'core' | 'mcp' | 'plugin' | 'custom', search = '', cursor?: string, signal?: AbortSignal): Promise<ToolCatalogPage> =>
   jsonRequest(base, '/settings/tools' + query({source, query:search, cursor}), 'ToolCatalogPage', proof, 'GET', undefined, undefined, signal);
 export const getSettingsSnapshot = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<SettingsSnapshot> =>

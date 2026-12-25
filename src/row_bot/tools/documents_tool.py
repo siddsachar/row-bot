@@ -35,7 +35,8 @@ class DocumentsTool(BaseTool):
         return (
             "Search the person's uploaded documents and files: their notes, reports, manuals. "
             "Check here first when a question could be about their own materials. outline: a document's summary "
-            "and sections; deep_read: reads all of one to answer query."
+            "and sections; deep_read: reads all of one to answer query. "
+            "Cite a passage you use by its SOURCE link."
         )
 
     @property
@@ -67,6 +68,7 @@ class DocumentsTool(BaseTool):
                                             args_schema=DocumentsInput)
 
     def execute(self, query: str, mode: str = "search", document: str = "") -> str:
+        from row_bot.document_citations import cited
         from row_bot.document_index import DocumentSearchUnavailable
         from row_bot.embedding_providers import LocalEmbeddingUnavailable, SearchModelError
         from row_bot.memory_policy import fallback_next_action
@@ -111,14 +113,16 @@ class DocumentsTool(BaseTool):
         scope = whose.format(len(document_ids), "" if len(document_ids) == 1 else "s") if document_ids is not None else ""
         if not docs:
             return f"Nothing in {scope} matched: {query}{unread}" if scope else f"No results found for: {query}"
-        parts = [f"[Result {i}]\n{doc.page_content}\nSOURCE_URL: {doc.metadata.get('source', 'Unknown')}"
-                 for i, doc in enumerate(docs, 1)]
+        parts = []
+        for i, doc in enumerate(docs, 1):
+            name, source = cited(doc.metadata or {})
+            parts.append(f"[Result {i}: {name}]\n{doc.page_content}\nSOURCE_URL: {source}")
         found = "\n\n---\n\n".join(parts)
         return f"Searched {scope} only.\n\n{found}{unread}" if scope else found
 
     def get_retriever(self, **kwargs):
         import row_bot.documents as documents
-        search = {"k": 5}
+        search = {"k": 8}
         if kwargs.get("document_ids") is not None:
             search["document_ids"] = kwargs["document_ids"]
         retriever = documents.get_vector_store().as_retriever(search_kwargs=search)

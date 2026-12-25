@@ -76,6 +76,56 @@ function fileWords(detail: DocumentDetail) {
   return parts.filter(Boolean).join(' · ');
 }
 
+/** Where an answer's citation points (H5): `&page=3` of a PDF, or `&part=7` of another file. */
+export type CitedPlace = { page?: number; part?: number };
+
+export function citedPlace(search: URLSearchParams): CitedPlace {
+  const page = search.get('page') ?? '';
+  const part = search.get('part') ?? '';
+  if (/^[1-9]\d{0,6}$/.test(page)) return { page: Number(page) };
+  if (/^\d{1,7}$/.test(part)) return { part: Number(part) };
+  return {};
+}
+
+/** The words the citation points at, first on the page. */
+function CitedPassage({ id, page, part }: { id: string } & CitedPlace) {
+  const { controller } = useRuntime();
+  const [found, setFound] = useState<{ text: string; truncated: boolean }>();
+  useEffect(() => {
+    const abort = new AbortController();
+    controller
+      .documentPassage(id, { page, part }, abort.signal)
+      .then((read) => {
+        if (!abort.signal.aborted)
+          setFound(read ?? { text: '', truncated: false });
+      })
+      .catch(() => {
+        if (!abort.signal.aborted) setFound({ text: '', truncated: false });
+      });
+    return () => abort.abort();
+  }, [controller, id, page, part]);
+  return (
+    <>
+      <PagePart title={page ? `Page ${page}` : 'Cited passage'}>
+        {!found ? (
+          <p className="muted">Finding it…</p>
+        ) : found.text ? (
+          <p className="document-page-passage" tabIndex={0}>
+            {found.text}
+            {found.truncated ? '…' : ''}
+          </p>
+        ) : (
+          <p className="muted">
+            {page
+              ? `Row-Bot has no text for page ${page}.`
+              : "This passage isn't in the document any more."}
+          </p>
+        )}
+      </PagePart>
+    </>
+  );
+}
+
 /**
  * A document's own page (5.6 C2), at `/?tab=knowledge&view=documents&doc=<id>`:
  * what it is, who read it, the summary Row-Bot wrote, its sections and the
@@ -84,12 +134,15 @@ function fileWords(detail: DocumentDetail) {
  */
 export default function DocumentPage({
   id,
+  at = {},
   changes = 0,
   onBack,
   onRemove,
   onRetry,
 }: {
   id: string;
+  /** The passage a citation opened it at (H5). */
+  at?: CitedPlace;
   /** Counts up when the documents changed elsewhere on the page. */
   changes?: number;
   /** Left out where the screen around it has the way back (a phone). */
@@ -315,6 +368,10 @@ export default function DocumentPage({
           )}
         </div>
       </header>
+
+      {!removed && (at.page != null || at.part != null) && (
+        <CitedPassage id={item.id} {...at} />
+      )}
 
       <PagePart
         title="Summary"

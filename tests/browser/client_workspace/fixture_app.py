@@ -7189,6 +7189,45 @@ def p4_document_removal(x_fixture_token: str = Header(default="")) -> dict:
     return {'document_id':job.id, 'name':job.original_name}
 
 
+@app.post("/__p4_fixture/document-cited")
+def p4_document_cited(x_fixture_token: str = Header(default="")) -> dict:
+    """Seed a synthetic three-page PDF with its searchable text, to open at a cited page (H5)."""
+    predecessor._authorize(x_fixture_token)
+    import hashlib
+    import numpy as np
+    from langchain_core.documents import Document
+    from row_bot import document_index, document_jobs
+    if not Path(document_index.DOCUMENT_INDEX_DIR).resolve().is_relative_to(predecessor.DATA.resolve()):
+        raise HTTPException(status_code=403, detail="Synthetic data scope required")
+    jobs = document_jobs.DocumentJobService(predecessor.DATA)
+    batch = jobs.create_batch()
+    job = jobs.create_staging_job(batch, 0, f'Shop lease {batch[-4:]}.pdf')
+    source = Path(job.staged_path)
+    source.parent.mkdir(parents=True, exist_ok=True)
+    content = f'Synthetic lease {job.id}.'.encode()
+    source.write_bytes(content)
+    jobs.complete_staging(job.id, hashlib.sha256(content).hexdigest(), len(content), source)
+    jobs.finish_batch_staging(batch)
+    jobs.transition_job(job.id, 'indexing')
+    jobs.mark_searchable(job.id)
+    jobs.mark_completed(job.id)
+    pages = ['1. The parties. The landlord lets the shop on Mill Street to the tenant.',
+             '2. Rent. The rent is 1,200 a month, due on the first working day.\n\nLate rent carries 4% interest a year.',
+             '3. Repairs. The tenant keeps the shop front in good repair.']
+    document_index.initialize_index(document_index.DOCUMENT_INDEX_DIR)
+    live = document_index.DOCUMENT_INDEX_DIR / 'documents' / job.id / 'synthetic-generation'
+    live.mkdir(parents=True)
+    document_index._save_safe_segment(
+        [Document(page_content=text, metadata={'page': at, 'chunk_index': at}) for at, text in enumerate(pages)],
+        np.eye(3, 4, dtype=np.float32), live / 'segment-00000')
+    document_index._atomic_write_json(live / 'manifest.json', {
+        'complete': True, 'original_name': job.original_name, 'segments': [{'name': 'segment-00000', 'chunk_count': 3}]})
+    manifest = document_index.read_corpus_manifest(document_index.DOCUMENT_INDEX_DIR)
+    manifest['documents'].append({'document_id': job.id, 'generation': 'synthetic-generation'})
+    document_index._atomic_write_json(document_index.DOCUMENT_INDEX_DIR / document_index.CORPUS_MANIFEST_NAME, manifest)
+    return {'document_id': job.id, 'name': job.original_name}
+
+
 _old_documents: list[str] = []
 
 

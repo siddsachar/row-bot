@@ -126,3 +126,16 @@ button.document-page-fact:hover {
     flex-direction: column;
   }
 }
+
+/* The words a citation points at (H5): as the file has them, a page at most. */
+.document-page-passage {
+  margin: 0;
+  max-height: 40vh;
+  overflow: auto;
+  padding: var(--space-3, 12px);
+  border-inline-start: 3px solid var(--accent);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

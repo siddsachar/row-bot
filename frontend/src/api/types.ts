@@ -2202,6 +2202,11 @@ export interface ClientTransport {
     factsCursor?: string,
     signal?: AbortSignal,
   ): Promise<Wire.DocumentDetail>;
+  documentPassage?(
+    documentId: string,
+    at: { page?: number; part?: number },
+    signal?: AbortSignal,
+  ): Promise<Wire.DocumentPassage>;
   cachedTools?(
     source?: Wire.ToolCatalogPage['items'][number]['source'],
     query?: string,

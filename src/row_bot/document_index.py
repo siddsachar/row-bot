@@ -15,7 +15,7 @@ import threading
 from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 import numpy as np
@@ -37,6 +37,9 @@ from row_bot.embedding_config import (
     get_embedding_config,
     index_metadata_matches,
 )
+
+if TYPE_CHECKING:
+    from row_bot.document_keywords import Keywords
 
 logger = logging.getLogger(__name__)
 
@@ -655,6 +658,33 @@ def _candidate_key(
     )
 
 
+def _join_neighbours(documents: list[Document]) -> list[Document]:
+    """Chunks that follow each other on one page of a document as one passage, at the best one's place."""
+    from row_bot.documents import CHUNK_OVERLAP
+
+    places: dict[tuple[str, Any, int], int] = {}
+    for at, document in enumerate(documents):
+        metadata = document.metadata or {}
+        if metadata.get("document_id") and type(metadata.get("chunk_index")) is int:
+            places[(metadata["document_id"], metadata.get("page"), metadata["chunk_index"])] = at
+    joined: dict[int, Document] = {}
+    used: set[int] = set()
+    for (document_id, page, index), at in places.items():
+        if (document_id, page, index - 1) in places:
+            continue  # Not the first of its run.
+        run = [at]
+        while (document_id, page, index + len(run)) in places:
+            run.append(places[(document_id, page, index + len(run))])
+        used.update(run)
+        text = documents[at].page_content
+        for following in run[1:]:
+            more = documents[following].page_content
+            repeated = more[:CHUNK_OVERLAP]
+            text += more[CHUNK_OVERLAP:] if repeated and text.endswith(repeated) else "\n\n" + more
+        joined[min(run)] = Document(page_content=text, metadata=dict(documents[at].metadata))
+    return [joined.get(at, document) for at, document in enumerate(documents) if at in joined or at not in used]
+
+
 class DocumentSearchUnavailable(RuntimeError):
     """Why none of the saved documents could be searched, in plain words."""
 
@@ -671,7 +701,7 @@ class DocumentIndexRetriever:
         self.document_ids = document_ids
 
     def invoke(self, query: str, *_args: Any, **_kwargs: Any) -> list[Document]:
-        return self.facade.similarity_search(query, k=self.k, document_ids=self.document_ids)
+        return self.facade.search(query, k=self.k, document_ids=self.document_ids)
 
     def get_relevant_documents(self, query: str) -> list[Document]:
         return self.invoke(query)
@@ -696,6 +726,28 @@ class DocumentVectorStoreFacade:
         ids = kwargs.get("document_ids")
         return DocumentIndexRetriever(self, int(kwargs.get("k", 4)), None if ids is None else frozenset(ids))
 
+    def search(self, query: str, k: int = 4, *, document_ids: frozenset[str] | None = None) -> list[Document]:
+        """The best chunks by meaning and by exact words together, neighbours in a document joined (5.6 H5)."""
+        from row_bot.document_keywords import Keywords, fuse
+
+        k = max(1, int(k))
+        words = Keywords(query)
+        near = self._search(query, max(4 * k, 20), document_ids, words)
+        chunks: dict[tuple[Any, ...], Document] = {}
+
+        def ranked(documents: Iterable[Document]) -> list[tuple[Any, ...]]:
+            keys = []
+            for document in documents:
+                metadata = document.metadata or {}
+                key = (str(metadata.get("document_id") or ""), str(metadata.get("source") or ""),
+                       str(metadata.get("chunk_index")), document.page_content)
+                chunks.setdefault(key, document)
+                keys.append(key)
+            return keys
+
+        order = fuse(ranked(document for _score, _key, document in near), ranked(words.best(max(4 * k, 20))))
+        return _join_neighbours([chunks[key] for key in order[:k]])
+
     def similarity_search(self, query: str, k: int = 4, *,
                           document_ids: frozenset[str] | None = None) -> list[Document]:
         return [document for _score, _key, document in self._search(query, k, document_ids)]
@@ -714,12 +766,13 @@ class DocumentVectorStoreFacade:
         query: str,
         k: int,
         document_ids: frozenset[str] | None = None,
+        words: Keywords | None = None,
     ) -> list[tuple[float, tuple[float, str, str, int, int], Document]]:
         """The nearest chunks. Raises why when the search model fails, or when no saved document could be searched:
         an empty answer always means that a search found nothing.
 
         *document_ids* limits the search to those documents (a project's or a chat's, 5.6): the old single index, which
-        doesn't know its documents' ids, is then left out."""
+        doesn't know its documents' ids, is then left out. *words* counts the query's words in every chunk read."""
         from row_bot.documents import get_embedding_model_for_recall
         from row_bot.embedding_providers import LocalEmbeddingUnavailable, SearchModelError, query_failure
 
@@ -840,18 +893,14 @@ class DocumentVectorStoreFacade:
                     )
                     unreadable = True
                     continue
+                named = {"source": source, "original_name": original_name, "document_id": document_id,
+                         "segment": segment_number}
+                if words is not None:
+                    for row, chunk in enumerate(store.chunks):
+                        chunk.metadata = {"chunk_index": row, **(chunk.metadata or {}), **named}
+                    words.add((chunk, str(chunk.page_content or "")) for chunk in store.chunks)
                 for chunk_number, (document, raw_score) in enumerate(hits):
-                    metadata = dict(document.metadata or {})
-                    metadata.update(
-                        {
-                            "source": source,
-                            "original_name": original_name,
-                            "document_id": document_id,
-                            "segment": segment_number,
-                            "chunk_index": metadata.get("chunk_index", chunk_number),
-                        }
-                    )
-                    document.metadata = metadata
+                    document.metadata = {"chunk_index": chunk_number, **(document.metadata or {}), **named}
                     key = _candidate_key(float(raw_score), document, ordinal=ordinal)
                     retain_candidate((float(raw_score), key, document))
                     ordinal += 1
@@ -872,7 +921,13 @@ class DocumentVectorStoreFacade:
                     self.legacy_root,
                     expected_dimension=active.get("dimension"),
                 )
-                for document, raw_score in search_store(legacy):
+                hits = search_store(legacy)
+                if words is not None:
+                    for chunk in legacy.chunks:
+                        chunk.metadata = {"legacy": True, "document_id": "", **(chunk.metadata or {})}
+                    words.add((chunk, str(chunk.page_content or "")) for chunk in legacy.chunks
+                              if str(chunk.metadata.get("source") or "") not in tombstones)
+                for document, raw_score in hits:
                     metadata = dict(document.metadata or {})
                     if str(metadata.get("source") or "") in tombstones:
                         continue
