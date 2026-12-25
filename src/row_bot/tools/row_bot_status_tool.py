@@ -290,8 +290,8 @@ def _query_memory() -> str:
 
         lines = ["**Knowledge Graph**",
                  "- Memory: " + ("on" if memory_on() else "off: nothing is recalled or saved; saved memories are kept")
-                 + " (Settings › Memory & documents; row_bot_update_setting 'tool_toggle' with 'memory:on' or "
-                   "'memory:off')",
+                 + " (Settings › Memory & documents; when the person asks: row_bot_update_setting 'tool_toggle' with "
+                   "'memory:on' or 'memory:off')",
                  f"- Entities: {entities}", f"- Relations: {relations}"]
         try:
             from row_bot import wiki_vault

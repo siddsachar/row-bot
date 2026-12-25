@@ -57,7 +57,8 @@ class _ChatReader:
         from row_bot.tool_outputs import current_thread_id
 
         self.project_id = project_memory.chat_project(current_thread_id() or "")
-        self.memory_on = memory_switch.memory_on()  # Off: no memory's article, only the person's own notes.
+        self.memory_off = memory_switch.off_this_turn()  # Off: no memory's article, only the person's own notes.
+        self.memory_on = not self.memory_off
         self.everything = self.memory_on and self.project_id == ""
         self._scopes = project_memory.Scopes()
 
@@ -66,9 +67,7 @@ class _ChatReader:
 
     def not_found(self, text: str) -> str:
         """What to answer when nothing was found: with memory off, also why a memory's article wasn't looked at."""
-        from row_bot.memory_switch import MEMORY_OFF
-
-        return text if self.memory_on else f"{text} Only the person's own notes were looked at: {MEMORY_OFF}"
+        return text if self.memory_on else f"{text} Only the person's own notes were looked at. {self.memory_off}"
 
     def may_show(self, entity_id: str) -> bool:
         """Whether an article may be shown: one that is about no memory, or about one this chat may recall. A memory

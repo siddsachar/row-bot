@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import functools
 import logging
+import sys
 from typing import Any
 
 from row_bot import tool_configuration
@@ -31,6 +32,14 @@ MEMORY_OFF = ("Memory is off in Settings › Memory & documents, so Row-Bot isn'
               "What it remembered before is kept.")
 
 
+# What they answer in a turn that began while memory was off, once it is on again.
+MEMORY_OFF_THIS_TURN = ("Memory was off when this turn began, so nothing is recalled or saved in it. It works from the "
+                        "person's next message.")
+_WHERE = "[Settings › Memory & documents](/settings/knowledge)"
+# Turns the person's own message starts, or their answer on a card resumes.
+_PERSON_SURFACES = frozenset({"normal_chat", "remote_client", "channel", "approval"})
+
+
 def _is_on(document: dict) -> bool:
     return bool(tool_configuration.tools_map(document).get(TOOL, True))  # Nothing saved yet: on, its default.
 
@@ -42,6 +51,46 @@ def memory_on() -> bool:
     except tool_configuration.ToolConfigurationError:
         logger.debug("Memory is treated as off: the tool settings can't be read")
         return False
+
+
+def off_this_turn() -> str:
+    """Why the running turn may not recall or save, or "": memory is off, or was when the turn began. Turning it on
+    never reaches back into the turn that did it, whose words were said while it was off."""
+    if not memory_on():
+        return MEMORY_OFF
+    agent = sys.modules.get("row_bot.agent")
+    messages = agent.current_turn_messages() if agent is not None else ()
+    if not messages:
+        return ""
+    from row_bot.turn_context import turn_began
+
+    began = next((at for at in map(turn_began, reversed(messages)) if at is not None), None)
+    return MEMORY_OFF_THIS_TURN if began is not None and off_periods().covers(began) else ""
+
+
+def not_from_here() -> str:
+    """Why Row-Bot may not even ask to turn memory on here, or "" in the person's own chat, where the card asks them.
+
+    Never in an incognito chat, one other people share, a workflow's run, a helper or background work, whatever the
+    approval level. What can't be read counts as one of them.
+    """
+    refused = f"Not changed: memory stays off. The person can turn it on in {_WHERE}; "
+    try:
+        from row_bot import approval_rules, tasks, threads
+        from row_bot.agent import get_current_runtime_surface
+
+        here = approval_rules.conversations_here()
+        if any(threads.incognito_state(chat).incognito for chat in here):
+            return refused + "it can't be turned on from an incognito chat."
+        if approval_rules.shared_here():
+            return refused + "it can't be turned on from a chat other people share."
+        if len(here) != 1 or get_current_runtime_surface() not in _PERSON_SURFACES or any(
+                tasks.active_run_for_conversation(chat) for chat in here):
+            return refused + "only a chat with them can ask, not a workflow, a helper or background work."
+    except Exception:
+        logger.warning("Memory stays off: whose chat this is can't be read", exc_info=True)
+        return refused + "whose chat this is couldn't be read."
+    return ""
 
 
 def _now() -> datetime:
@@ -152,7 +201,7 @@ def off_periods() -> OffPeriods:
 
 def asked_each_time(tools: Iterable[Any], *, except_for: frozenset[str] = frozenset()) -> list[Any]:
     """The agent's memory *tools*, each asking first: a turn or a workflow that began while memory was on still
-    holds them after it goes off. Those named in *except_for* are left as they are."""
+    holds them after it goes off (and on again). Those named in *except_for* are left as they are."""
     tools = list(tools)
     for tool in tools:
         if tool.name not in except_for:
@@ -163,5 +212,5 @@ def asked_each_time(tools: Iterable[Any], *, except_for: frozenset[str] = frozen
 def _asking(func: Callable[..., Any]) -> Callable[..., Any]:
     @functools.wraps(func)
     def asked(*args: Any, **kwargs: Any) -> Any:
-        return func(*args, **kwargs) if memory_on() else MEMORY_OFF
+        return off_this_turn() or func(*args, **kwargs)
     return asked
