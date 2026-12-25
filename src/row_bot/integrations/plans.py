@@ -933,8 +933,8 @@ def finish_sign_in(ctx: Context, plan_id: str, address: str) -> dict:
             # Not waiting for a sign-in any more: it got its answer (the address was used), or it ended.
             def signed_in(item: dict) -> bool:
                 try:
-                    return auth_status(owner_id=ctx.owner_id, command_id=record[_auth_key(item)],
-                                       validate=ctx.validate)["state"] == "signed_in"
+                    status = auth_status(owner_id=ctx.owner_id, command_id=record[_auth_key(item)], validate=ctx.validate)
+                    return status["state"] == "signed_in" or bool(status.get("received"))
                 except McpAuthError:
                     return False
             used = any(s["state"] == "done" or signed_in(s) for s in signing)
@@ -945,7 +945,7 @@ def finish_sign_in(ctx: Context, plan_id: str, address: str) -> dict:
 
 
 def _observe_sign_in(ctx: Context, record: dict, step: dict) -> str:
-    from row_bot.application.client_mcp_auth import auth_status
+    from row_bot.application.client_mcp_auth import _settle_recovered, auth_status
     from row_bot.runtime import admissions
     key = _auth_key(step)
     if not record.get(key):
@@ -957,6 +957,10 @@ def _observe_sign_in(ctx: Context, record: dict, step: dict) -> str:
     result = auth_status(owner_id=ctx.owner_id, command_id=record[key], validate=ctx.validate)
     _show_sign_in(step, result)
     if result["state"] == "signed_in":
+        if metadata["status"] != "completed":
+            # Its end was never recorded (a restart, or saving it failed), but the saved connection shows it worked.
+            # Closed here (nothing is sent): the next step is a change too, and an open one would refuse it.
+            _settle_recovered(ctx.owner_id, record[key], result)
         return "resume"
     if result["state"] == "expired":
         # Left past its time, or a restart ended it: it can never finish. Ending it here (nothing is sent) keeps it
