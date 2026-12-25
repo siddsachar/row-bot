@@ -513,6 +513,28 @@ def test_a_password_an_app_can_do_without_is_offered_once_and_never_waited_for(o
         secret_store._set_backend_for_tests(None)
 
 
+def test_connecting_shows_settings_it_could_do_without_before_it_uses_their_defaults(owner, monkeypatch):
+    """Found in the acceptance pass: Redis's consent said "You add a few settings", then setup used this computer's
+    own address without ever showing them, and said Ready."""
+    async def nothing_there(server):
+        raise RuntimeError("Connection closed")
+    monkeypatch.setattr("row_bot.mcp_client.runtime.McpServerRuntime._connect", nothing_there)
+    secret_store._set_backend_for_tests(MemoryKeyring())
+    try:
+        facts.invalidate()
+        item = "mcp:curated:semantic-scholar-mcp"  # Its key only raises a limit.
+        _, plan = api.read_item(owner_id="owner", item_id=item)
+        plan_id = str(uuid4())
+        shown = api.start_plan(context(), plan_id=plan_id, item_id=item, digest=plan["digest"])
+        step = next(s for s in shown["steps"] if s["type"] == "inputs")
+        assert (shown["pause"], step["state"], step["message"]) == ("inputs", "waiting", "Check these settings, then continue.")
+        after = plans.resume(context(), plan_id)  # Continued with the key left empty: it is never asked for twice.
+        assert after["pause"] != "inputs"
+        assert next(s for s in after["steps"] if s["type"] == "inputs")["state"] == "done"
+    finally:
+        secret_store._set_backend_for_tests(None)
+
+
 ELEVENLABS_RECORD = {"server": {"name": "io.elevenlabs/mcp", "title": "ElevenLabs", "version": "1.0.0",
                                 "description": "Manage ElevenLabs voice agents and generate speech, music, sound effects, images, and video.",
                                 "remotes": [{"type": "streamable-http", "url": "https://api.us.elevenlabs.io/v1/mcp"}]},
@@ -580,3 +602,17 @@ def test_chargebees_three_data_centers_are_the_only_addresses_it_can_reach(owner
     for typed in ("mcp.us", "", "evil", "mcp.eu.evil"):  # A choice, never free text.
         with pytest.raises(inputs.InputError):
             inputs.values(inputs.check(install["inputs"]), {"site": "acme", "region": typed or "MCP"})
+
+
+def test_dbt_signs_in_at_the_persons_own_account_and_installs_nothing(owner):
+    """dbt signs people in only at their account's own address, whose first part names the account and its region."""
+    facts.invalidate()
+    _, plan = api.read_item(owner_id="owner", item_id="mcp:curated:dbt-mcp")
+    assert plan["supported"] and not plan["consent"]["runs_locally"] and not plan["consent"]["downloads"]
+    assert plan["consent"]["destinations"] == ["https://*.dbt.com"] and "sign_in" in {step["type"] for step in plan["steps"]}
+    install = next(e.install for e in marketplace.CURATED_STARTER_CATALOG if e.id == "dbt-mcp")
+    built = inputs.resolve({**install, "input_values": {"account": "abc123.us1"}}, {}, partial=True)["url"]
+    assert built == "https://abc123.us1.dbt.com/api/ai/v1/mcp"
+    for typed in ("", "evil.test/x", "me@evil.test", "evil.test#", "https://abc123.us1.dbt.com"):  # Only ever a part of dbt.com.
+        with pytest.raises(inputs.InputError):
+            inputs.values(inputs.check(install["inputs"]), {"account": typed})

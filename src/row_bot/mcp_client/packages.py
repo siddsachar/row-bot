@@ -371,7 +371,7 @@ def python_download(cfg: dict) -> str:
         return ""
     if any(runtimes_dir().glob(f"uv-python/cpython-{PYTHON}*")):
         return ""
-    return f"Python {PYTHON} for apps like this (about {25 if sys.platform in {'win32', 'darwin'} else 35} MB, once)"
+    return f"Python {PYTHON} the first time (about {25 if sys.platform in {'win32', 'darwin'} else 35} MB)"
 
 
 def _venv_python(venv: Path) -> Path:
