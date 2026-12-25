@@ -2772,24 +2772,6 @@ it('a search model that loads is followed until it is ready', async () => {
   }
 });
 
-it('Documents say to download the search model rather than show documents as searchable', () => {
-  render(
-    <MemoryRouter>
-      <SearchModelMoved
-        snapshot={{
-          ...snapshot.documents,
-          indexed_documents: 0,
-          local_runtime: { state: 'missing', detail: 'Not downloaded.' },
-        }}
-      />
-    </MemoryRouter>,
-  );
-  expect(
-    screen.getByText('Download the search model to search documents'),
-  ).toBeVisible();
-  expect(screen.queryByText('0 searchable')).toBeNull();
-});
-
 it.each([
   ['missing', 'Not built yet'],
   ['not_checked', 'Not checked'],
@@ -2905,16 +2887,18 @@ it('Documents say where search runs: this computer, or the Row-Bot server (U7)',
   expect(document.body).not.toHaveTextContent(/this computer/);
 });
 
-it('Documents keep their status line and send the search model to Models (A1)', () => {
-  const show = () =>
+it('Memory & documents says how the search model is and sends it to Models (A1, D1)', () => {
+  const show = (documents: SettingsSnapshot['documents']) =>
     render(
       <MemoryRouter>
-        <SearchModelMoved snapshot={snapshot.documents} />
+        <SearchModelMoved snapshot={documents} />
       </MemoryRouter>,
     );
-  const desktop = show();
-  expect(screen.getByText('12 searchable')).toBeVisible();
-  expect(screen.getByText('search runs on this computer')).toBeVisible();
+  const missing = show({
+    ...snapshot.documents,
+    local_runtime: { state: 'missing', detail: 'Not downloaded.' },
+  });
+  expect(screen.getByText('Not downloaded')).toBeVisible();
   expect(screen.getByRole('link', { name: 'Open in Models' })).toHaveAttribute(
     'href',
     '/settings/models#search-model',
@@ -2922,10 +2906,12 @@ it('Documents keep their status line and send the search model to Models (A1)', 
   // Nothing to change here: the model is chosen in one place.
   expect(screen.queryByRole('radiogroup')).toBeNull();
   expect(screen.queryByRole('combobox')).toBeNull();
-  desktop.unmount();
-  setPlace({ kind: 'hosted', host_name: 'PikaPods' });
-  show();
-  expect(screen.getByText('search runs on your Row-Bot server')).toBeVisible();
+  missing.unmount();
+  show({
+    ...snapshot.documents,
+    local_runtime: { state: 'ready', detail: 'Loaded.' },
+  });
+  expect(screen.queryByText('Not downloaded')).toBeNull();
 });
 
 it.each([
@@ -3139,10 +3125,12 @@ it('renders editable document, tool, and preference owners', async () => {
   expect(
     within(openIn).getByRole('radio', { name: 'App window' }),
   ).toHaveAttribute('aria-checked', 'true');
-  // The Dream Cycle is memory's job: a link to it in Memory, no switch here (audit #9).
+  // The Dream Cycle is memory's job: a link to it in Memory & documents, no switch here (audit #9).
   expect(screen.queryByLabelText('Start hour')).toBeNull();
   expect(
-    screen.getByRole('link', { name: 'Open Dream Cycle in Memory' }),
+    screen.getByRole('link', {
+      name: 'Open Dream Cycle in Memory & documents',
+    }),
   ).toHaveAttribute('href', '/settings/knowledge#dream-cycle');
   expect(screen.getByText('Row-Bot opens in its own window')).toBeVisible();
   // Updates and migration moved to their own System pages.

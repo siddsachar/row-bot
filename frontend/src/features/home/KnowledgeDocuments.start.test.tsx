@@ -42,8 +42,10 @@ it('starts reading by itself after Add and read when everything stays on this co
   expect(processing.confirm).toHaveBeenCalledOnce();
 });
 
-it('waits for Start reading when a cloud model would read the documents', () => {
+it('waits for Start reading when the documents would leave this computer', () => {
   for (const [chat, embedding] of [
+    ['cloud', 'local'],
+    ['unknown', 'local'],
     ['remote', 'local'],
     ['local', 'remote'],
   ]) {

@@ -7256,7 +7256,7 @@ export function PreferencesSnapshotPanel({
           anchor="migration"
         >
           {/* One place to import (audit #9): memories from a chat assistant
-              open the same dialog as Memory's Import memories. */}
+              open the same dialog as Knowledge's Import memories. */}
           {/* A row that opens its sheet, with a chevron, as Everything
               from … under it. */}
           {onImportMemories && !phone && (
@@ -7356,7 +7356,7 @@ export function PreferencesSnapshotPanel({
   return <PreferencesPage snapshot={snapshot} mutation={mutation} />;
 }
 
-/** Memory › Overnight tidy-up: the Dream Cycle's switch and hours (preferences fields, shown on Memory). */
+/** Memory & documents › Overnight tidy-up: the Dream Cycle's switch and hours (preferences fields, shown there). */
 export function DreamCycleGroup({
   dream,
   mutation,
@@ -7661,11 +7661,11 @@ function PreferencesPage({
           label="Dream Cycle"
           help={
             dream.enabled
-              ? `On, ${hourLabel(dream.window_start)} to ${hourLabel(dream.window_end)}. It tidies your memory, so it lives in Memory, with Review memory.`
-              : 'Off. It tidies your memory, so it lives in Memory, with Review memory.'
+              ? `On, ${hourLabel(dream.window_start)} to ${hourLabel(dream.window_end)}. It tidies your memory, so it’s in Memory & documents.`
+              : 'Off. It tidies your memory, so it’s in Memory & documents.'
           }
           to="/settings/knowledge#dream-cycle"
-          where="Dream Cycle in Memory"
+          where="Dream Cycle in Memory & documents"
         />
       </SettingsGroup>
     </div>

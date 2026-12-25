@@ -1,6 +1,7 @@
 """Install plans and the server-side runner, over the existing owners with fakes only."""
 # ruff: noqa: F811 -- shared isolated fixtures
 import json
+import re
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -83,11 +84,13 @@ def test_an_app_that_needs_row_bots_own_python_says_so_and_how_big_it_is_until_i
 
     def downloads():
         return plans.compute({**row, "lifecycle": "available"}, {"cfg": cfg})["consent"]["downloads"]
-    said = downloads()[1:]
-    assert len(said) == (1 if fetches else 0)
-    assert all("Python 3.12" in line and " MB" in line and "once" in line for line in said)
+    said, = downloads()  # One phrase, so the sheet's sentence joins it to anything else as two plain facts.
+    if fetches:
+        assert re.fullmatch(r"a Python package, and Python 3\.12 the first time \(about \d+ MB\)", said)
+    else:
+        assert said == "an npm package"
     (tmp_path / "uv-python" / "cpython-3.12.15-fixture").mkdir(parents=True)
-    assert len(downloads()) == 1  # Only its package from then on.
+    assert downloads() == ["a Python package" if fetches else "an npm package"]  # Only its package from then on.
 
 
 def test_an_app_row_bot_cannot_sign_in_to_says_so_before_anything_starts_and_one_that_needs_your_own_app_asks_for_it():
@@ -439,7 +442,7 @@ def test_node_and_package_preparation_run_in_the_background_and_resume(item, own
     monkeypatch.setattr(installation, "prepare_mcp_package", prepare)
     _, plan = review(item)
     assert [s["runtime"]["id"] for s in plan["steps"] if s["type"] == "runtime"] == ["node", "npm_package"]
-    assert plan["consent"]["downloads"] == ["Node.js", "npm package"]
+    assert plan["consent"]["downloads"] == ["Node.js", "an npm package"]
     runtimes, plan_id = FakeRuntimes(), str(uuid4())
     # Any of the owner's signed-in devices: there is no separate local tier.
     ctx = context(runtimes=runtimes, read_policy=lambda operation: {})

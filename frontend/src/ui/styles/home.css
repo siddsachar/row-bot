@@ -2404,6 +2404,8 @@
   color: var(--text-primary);
   font: inherit;
   font-size: var(--text-13);
+  /* A narrow box ends its hint in …, not part way through a word. */
+  text-overflow: ellipsis;
 }
 .knowledge-search-input:focus-visible {
   outline: 2px solid var(--focus-ring);
@@ -3179,7 +3181,7 @@
   gap: 4px;
   min-width: 0;
 }
-/* A long fix ("Open Wiki vault settings") wraps inside its tile. */
+/* A long fix ("Open Markdown copy settings") wraps inside its tile. */
 .health-tile-fix .fix-action {
   height: auto;
   padding-block: 4px;

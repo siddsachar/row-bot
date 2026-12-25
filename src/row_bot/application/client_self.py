@@ -23,10 +23,12 @@ DOCS_SITE = "https://row-bot.ai"
 SETTINGS_PAGES = {
     "preferences": "Preferences", "appearance": "Appearance", "buddy": "Buddy", "learning": "Learning",
     "proactive": "Proactive", "models": "Models",
-    "voice": "Voice", "knowledge": "Memory", "documents": "Documents", "tracker": "Tracker", "tools": "Tools",
+    "voice": "Voice", "knowledge": "Memory & documents", "tracker": "Tracker", "tools": "Tools",
     "skills": "Skills", "payments": "Payments", "apps": "Apps", "system": "System", "activity": "Activity", "access": "Devices & remote access",
     "updates": "Updates", "storage": "Storage", "data": "Data",
 }
+# Pages that became part of another, in links written before.
+_MOVED_PAGES = {"documents": "knowledge", "memory": "knowledge"}
 _IN_APP_LINK = re.compile(r"\[([^\]\n]{1,200})\]\((/(?:app-v2/)?settings/[^\s)]*|/docs/[^\s)]*|/\?tab=[^\s)]*)\)")
 
 
@@ -184,7 +186,7 @@ def person_status(conversation_id: str, conversations: Iterable[dict] = ()) -> s
 def channel_words(text: str) -> str:
     """In-app links as words for a chat app, where nothing in Row-Bot can open them.
 
-    ``[Dream Cycle](/settings/knowledge#dream-cycle)`` → "Dream Cycle (Settings › Memory)";
+    ``[Dream Cycle](/settings/knowledge#dream-cycle)`` → "Dream Cycle (Settings › Memory & documents)";
     a guide becomes its public page; a Home tab keeps its name.
     """
 
@@ -196,7 +198,7 @@ def channel_words(text: str) -> str:
             return label
         page = target.removeprefix("/app-v2").removeprefix("/settings/").split("/", 1)[0].split("?", 1)[0]
         page = page.split("#", 1)[0]
-        title = SETTINGS_PAGES.get(page)
+        title = SETTINGS_PAGES.get(_MOVED_PAGES.get(page, page))
         if not title or "Settings" in label:
             return label
         return f"{label} (Settings › {title})"

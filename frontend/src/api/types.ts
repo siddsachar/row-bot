@@ -239,6 +239,10 @@ export interface ClientTransport {
     body: Wire.IntegrationSettleRequest,
     signal?: AbortSignal,
   ): Promise<Wire.IntegrationDetail>;
+  stopIntegration?(
+    body: Wire.IntegrationSettleRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.IntegrationDetail>;
   uploadIntegration?(
     file: Blob,
     name: string,
@@ -1003,6 +1007,21 @@ export interface ClientTransport {
     command: string,
     signal?: AbortSignal,
   ): Promise<Wire.DocumentProcessingReceipt>;
+  reviewDocumentKeep?(
+    conversation: string,
+    body: Wire.DocumentKeepReviewRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.DocumentKeepReview>;
+  executeDocumentKeep?(
+    conversation: string,
+    command: Wire.Command,
+    signal?: AbortSignal,
+  ): Promise<Wire.DocumentKeepReceipt>;
+  documentKeepReceipt?(
+    conversation: string,
+    command: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.DocumentKeepReceipt>;
   reviewDocumentUpload?(
     files: Wire.DocumentUploadReviewRequest['files'],
     signal?: AbortSignal,
@@ -1081,9 +1100,11 @@ export interface ClientTransport {
   knowledgeChangeLog?(
     signal?: AbortSignal,
   ): Promise<Wire.KnowledgeMemoryChangePage>;
+  /** `project`: one project's memories, 'general' for those in none, or '' for all. */
   knowledgeGraph?(
     limit?: number,
     signal?: AbortSignal,
+    project?: string,
   ): Promise<Wire.KnowledgeGraphSnapshot>;
   monitorSnapshot?(signal?: AbortSignal): Promise<Wire.MonitorSnapshot>;
   /** Background processes (F1, F6): every one, or one conversation's. */
@@ -1114,6 +1135,15 @@ export interface ClientTransport {
     recordingId: string,
     signal?: AbortSignal,
   ): Promise<Wire.RecordingView>;
+  /** Save a kept video to its chat again; show it in its folder (Row-Bot's own computer). */
+  saveRecording?(
+    recordingId: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.RecordingView>;
+  revealRecording?(
+    recordingId: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.ArtifactExportRevealResult>;
   /** A conversation's code folder's sandbox (F18): Docker, its image, Prepare, the latest job. */
   conversationSandbox?(
     conversationId: string,
@@ -2127,6 +2157,7 @@ export interface ClientTransport {
     tier?: string,
     cursor?: string,
     signal?: AbortSignal,
+    project?: string,
   ): Promise<Wire.EntitySummaryPage>;
   /** `project`: one project's documents, 'general' for those in none, or '' for all. */
   savedDocuments?(
@@ -2136,6 +2167,12 @@ export interface ClientTransport {
     signal?: AbortSignal,
     project?: string,
   ): Promise<Wire.DocumentSummaryPage>;
+  documentDetail?(
+    documentId: string,
+    sectionsCursor?: string,
+    factsCursor?: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.DocumentDetail>;
   cachedTools?(
     source?: Wire.ToolCatalogPage['items'][number]['source'],
     query?: string,

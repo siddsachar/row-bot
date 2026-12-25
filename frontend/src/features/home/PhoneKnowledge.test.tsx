@@ -1,8 +1,9 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { EntitySummaryPage } from '../../api/types';
 import KnowledgeHome from './KnowledgeHome';
+import type { KnowledgeGraphNode } from './KnowledgeHome';
 import {
   detail,
   empty,
@@ -11,28 +12,185 @@ import {
   phoneRows,
   populated,
   props,
+  savedMemories,
   windowWidth,
 } from './knowledge-test-data';
 
 vi.mock('./KnowledgeDocuments', () => import('./knowledge-documents-standin'));
+const canvas = vi.hoisted(() => ({ fails: false }));
 
-describe('on a phone', () => {
-  it('opens Documents beside Memories, and asks for them from its empty state', async () => {
+// The canvas needs WebGL; what it draws and a tap on a memory are what count here.
+vi.mock('./KnowledgeGraphCanvas', async () => {
+  const { forwardRef, useEffect } = await import('react');
+  return {
+    default: forwardRef<
+      unknown,
+      {
+        nodes: KnowledgeGraphNode[];
+        onSelect: (id: string | null) => void;
+        onStatus?: (status: 'ready' | 'failed') => void;
+      }
+    >(function Canvas({ nodes, onSelect, onStatus }, _ref) {
+      useEffect(() => {
+        onStatus?.(canvas.fails ? 'failed' : 'ready');
+        // Once, as the canvas reports it.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, []);
+      return (
+        <ul aria-label="Drawn">
+          {nodes.map((node) => (
+            <li key={node.id}>
+              <button type="button" onClick={() => onSelect(node.id)}>
+                {node.subject}
+              </button>
+            </li>
+          ))}
+        </ul>
+      );
+    }),
+  };
+});
+
+/** The memories the graph draws. */
+const drawn = () =>
+  within(screen.getByRole('list', { name: 'Drawn' }))
+    .getAllByRole('button')
+    .map((button) => button.textContent);
+
+describe('the graph on a phone', () => {
+  // User - Alpha - Beta; Quiet preference has no links.
+  const chained = {
+    ...populated,
+    nodes: [
+      ...populated.nodes,
+      { ...populated.nodes[1], id: 'beta', subject: 'Beta release' },
+    ],
+    edges: [
+      ...populated.edges,
+      {
+        ...populated.edges[0],
+        id: 'e9',
+        source_id: 'alpha',
+        target_id: 'beta',
+      },
+    ],
+    total_entities: 4,
+  };
+
+  it('starts at the person’s links; a tap opens a memory and brings its links in; Show more takes the rest', async () => {
     windowWidth(390);
     const user = userEvent.setup();
-    const onDocuments = vi.fn();
+    render(<KnowledgeHome {...props({ snapshot: chained })} />);
+    // The list comes first.
+    expect(phoneRows()).toHaveLength(4);
+    await user.click(screen.getByRole('button', { name: 'Show as a graph' }));
+    await screen.findByRole('list', { name: 'Drawn' });
+    expect(drawn()).toEqual(['User', 'Alpha project']);
+    expect(screen.getByText('Showing 2 of 4 memories')).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'Alpha project' }));
+    await screen.findByRole('dialog', { name: 'Alpha project' });
+    await user.click(screen.getByRole('button', { name: 'Close dialog' }));
+    expect(drawn()).toEqual(['User', 'Alpha project', 'Beta release']);
+
+    await user.click(screen.getByRole('button', { name: 'Show more' }));
+    await user.click(screen.getByRole('button', { name: 'Show more' }));
+    expect(drawn()).toHaveLength(4);
+    expect(screen.getByText('All 4 memories')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Show as a list' }));
+    expect(phoneRows()).toHaveLength(4);
+  });
+
+  it('counts the memories that aren’t loaded too, and Show more goes on into them', async () => {
+    windowWidth(390);
+    const user = userEvent.setup();
+    const onShowAll = vi.fn();
+    render(
+      <KnowledgeHome
+        {...props({
+          snapshot: { ...chained, total_entities: 6500, truncated: true },
+          onShowAll,
+        })}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: 'Show as a graph' }));
+    await screen.findByRole('list', { name: 'Drawn' });
+    expect(screen.getByText('Showing 2 of 6,500 memories')).toBeVisible();
+    const more = screen.getByRole('button', { name: 'Show more' });
+    for (let ring = 0; drawn().length < 4 && ring < 4; ring += 1)
+      await user.click(more);
+    expect(screen.getByText('Showing 4 of 6,500 memories')).toBeVisible();
+    expect(onShowAll).not.toHaveBeenCalled();
+    await user.click(more);
+    expect(onShowAll).toHaveBeenCalledOnce();
+  });
+
+  it('offers the list when the phone can’t draw it', async () => {
+    windowWidth(390);
+    canvas.fails = true;
+    onTestFinished(() => {
+      canvas.fails = false;
+    });
+    const user = userEvent.setup();
+    render(<KnowledgeHome {...props({ snapshot: chained })} />);
+    await user.click(screen.getByRole('button', { name: 'Show as a graph' }));
+    await user.click(
+      await screen.findByRole('button', { name: 'Show the list' }),
+    );
+    expect(phoneRows()).toHaveLength(4);
+  });
+});
+
+describe('on a phone', () => {
+  it('opens Documents beside Memories, and from its empty state with the file picker', async () => {
+    windowWidth(390);
+    const user = userEvent.setup();
     const { rerender } = render(
-      <KnowledgeHome {...props({ snapshot: imported, onDocuments })} />,
+      <KnowledgeHome {...props({ snapshot: imported })} />,
     );
     await user.click(screen.getByRole('radio', { name: 'Documents' }));
     expect(screen.getByText('The document list')).toBeVisible();
     await user.click(screen.getByRole('radio', { name: 'Memories' }));
     expect(screen.queryByText('The document list')).toBeNull();
 
-    rerender(<KnowledgeHome {...props({ snapshot: empty, onDocuments })} />);
+    rerender(<KnowledgeHome {...props({ snapshot: empty })} />);
     expect(screen.getByText('No memories yet')).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Add documents' }));
-    expect(onDocuments).toHaveBeenCalledOnce();
+    expect(screen.getByText('The document list')).toBeVisible();
+    expect(screen.getByText('The file picker, asked 1')).toBeVisible();
+    // Coming back later only shows them.
+    await user.click(screen.getByRole('radio', { name: 'Memories' }));
+    await user.click(screen.getByRole('radio', { name: 'Documents' }));
+    expect(screen.queryByText(/The file picker/)).toBeNull();
+  });
+
+  it('shows Documents while memories load or can’t be read, with the way back', async () => {
+    windowWidth(390);
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <KnowledgeHome
+        {...props({ snapshot: null, loading: true, initialView: 'documents' })}
+      />,
+    );
+    expect(screen.getByText('The document list')).toBeVisible();
+    expect(screen.queryByText('Loading memories…')).toBeNull();
+
+    rerender(
+      <KnowledgeHome
+        {...props({
+          snapshot: { ...populated, availability: 'corrupt' },
+          initialView: 'documents',
+        })}
+      />,
+    );
+    expect(screen.getByText('The document list')).toBeVisible();
+    expect(screen.queryByText('Memories unavailable')).toBeNull();
+    await user.click(screen.getByRole('radio', { name: 'Memories' }));
+    expect(screen.getByText('Memories unavailable')).toBeVisible();
+    await user.click(screen.getByRole('radio', { name: 'Documents' }));
+    expect(screen.getByText('The document list')).toBeVisible();
   });
 
   it('lists memories to search, filter by type and delete; the graph, filters and Dream Cycle are not there', async () => {
@@ -499,12 +657,11 @@ describe('Knowledge’s other parts on a phone', () => {
         {...props({
           onExportMemories,
           projectNames: { p1: 'Launch' },
-          snapshot: {
-            ...populated,
-            nodes: populated.nodes.map((node) =>
+          snapshot: savedMemories(
+            populated.nodes.map((node) =>
               node.id === 'alpha' ? { ...node, project_ids: ['p1'] } : node,
             ),
-          },
+          ),
         })}
       />,
     );
@@ -612,14 +769,13 @@ describe('Knowledge’s other parts on a phone', () => {
             project_ids: null,
           })),
           onLifecycle: vi.fn(async () => true),
-          snapshot: {
-            ...populated,
-            nodes: populated.nodes.map((node) => ({
+          snapshot: savedMemories(
+            populated.nodes.map((node) => ({
               ...node,
               project_ids:
                 node.id === 'alpha' ? null : node.is_user ? [] : ['p1'],
             })),
-          },
+          ),
         })}
       />,
     );
@@ -646,6 +802,159 @@ describe('Knowledge’s other parts on a phone', () => {
     expect(
       within(sheet).queryByRole('button', { name: 'Move to general memory' }),
     ).toBeNull();
+  });
+
+  it('searches a project’s memories that are not loaded, and says how many there are', async () => {
+    windowWidth(390);
+    const user = userEvent.setup();
+    const onDelete = vi.fn();
+    const onShowAll = vi.fn();
+    const listMemories = vi.fn(
+      async () =>
+        ({
+          availability: 'available',
+          total: 30,
+          items: [
+            {
+              id: 'alpha',
+              subject: 'Alpha project',
+              entity_type: 'fact',
+              description: '',
+              updated_at: '',
+            },
+            {
+              id: 'far',
+              subject: 'Far chapter',
+              entity_type: 'fact',
+              description: 'About Alpha',
+              updated_at: '',
+            },
+          ],
+        }) as unknown as EntitySummaryPage,
+    );
+    const snapshot = {
+      ...savedMemories(
+        populated.nodes
+          .filter((node) => node.id === 'alpha')
+          .map((node) => ({ ...node, project_ids: ['p1'] })),
+      ),
+      project: 'p1',
+      total_entities: 6000,
+      saved_entities: 9000,
+      truncated: true,
+    };
+    const shown = (extra: object) => (
+      <KnowledgeHome
+        {...props({
+          initialProject: 'p1',
+          projectNames: { p1: 'Launch' },
+          snapshot,
+          listMemories,
+          loadDetail: vi.fn(async (id: string) => ({
+            ...detail(id),
+            subject: 'Far chapter',
+          })),
+          onDelete,
+          onShowAll,
+          ...extra,
+        })}
+      />
+    );
+    const { rerender } = render(shown({}));
+    expect(screen.getByText(/^Showing 1 of 6,000\./)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Show all' }));
+    expect(onShowAll).toHaveBeenCalledOnce();
+    rerender(shown({ showingAll: true }));
+    expect(screen.getByText(/Search finds the rest/)).toBeVisible();
+
+    await user.click(screen.getByRole('radio', { name: 'Facts' }));
+    await user.type(
+      screen.getByRole('searchbox', { name: 'Search memories' }),
+      'alpha',
+    );
+    await waitFor(() =>
+      expect(phoneRows()).toEqual(['Alpha project', 'Far chapter']),
+    );
+    expect(listMemories).toHaveBeenCalledExactlyOnceWith(
+      {
+        query: 'alpha',
+        entityType: 'fact',
+        source: undefined,
+        project: 'p1',
+      },
+      undefined,
+      expect.any(AbortSignal),
+    );
+    // More match than one answer holds.
+    expect(screen.getByText(/^30 memories match\./)).toBeVisible();
+    await user.click(
+      screen.getByRole('button', { name: 'Delete Far chapter' }),
+    );
+    expect(onDelete).toHaveBeenCalledWith('far', 'Far chapter');
+    await user.click(screen.getByRole('button', { name: /^Far chapter/ }));
+    expect(
+      await screen.findByRole('dialog', { name: 'Far chapter' }),
+    ).toBeVisible();
+  });
+
+  it('never says no memory matches when the search failed', async () => {
+    windowWidth(390);
+    const user = userEvent.setup();
+    const listMemories = vi.fn(async () => {
+      throw new Error('offline');
+    });
+    render(
+      <KnowledgeHome
+        {...props({
+          listMemories,
+          snapshot: { ...populated, truncated: true, total_entities: 2500 },
+        })}
+      />,
+    );
+    const search = screen.getByRole('searchbox', { name: 'Search memories' });
+    await user.type(search, 'zebra');
+    expect(
+      await screen.findByText(/couldn’t search every memory just now/),
+    ).toBeVisible();
+    expect(screen.queryByText(/No memory matches/)).toBeNull();
+    // What is loaded is still found, and the rest isn't claimed.
+    await user.clear(search);
+    await user.type(search, 'alpha');
+    expect(phoneRows()).toContain('Alpha project');
+    expect(
+      await screen.findByText(/couldn’t search every memory just now/),
+    ).toBeVisible();
+  });
+
+  it('asks the server nothing when every memory is loaded, and claims nothing while a project is read', async () => {
+    windowWidth(390);
+    const user = userEvent.setup();
+    const listMemories = vi.fn();
+    const { rerender } = render(<KnowledgeHome {...props({ listMemories })} />);
+    await user.type(
+      screen.getByRole('searchbox', { name: 'Search memories' }),
+      'zebra',
+    );
+    expect(screen.getByText('No memory matches “zebra”.')).toBeVisible();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(listMemories).not.toHaveBeenCalled();
+    await user.clear(
+      screen.getByRole('searchbox', { name: 'Search memories' }),
+    );
+
+    rerender(
+      <KnowledgeHome
+        {...props({
+          initialProject: 'p2',
+          projectNames: { p2: 'Garden' },
+          snapshot: { ...populated, truncated: true, total_entities: 2500 },
+          loading: true,
+        })}
+      />,
+    );
+    expect(screen.getByText('Loading memories…')).toBeVisible();
+    expect(screen.queryByText('Nothing learned in Garden yet.')).toBeNull();
+    expect(screen.queryByText('No memories yet')).toBeNull();
   });
 
   it('says a project a link asked for has no memories yet, with one tap to all of them', async () => {

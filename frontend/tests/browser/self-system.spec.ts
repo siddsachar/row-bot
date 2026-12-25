@@ -32,7 +32,7 @@ test('a how-to links each setting to its row, cites its guide, and Row-Bot’s c
     'How do I change when the dream cycle runs? self guide fixture',
   );
   const chip = page.getByRole('link', {
-    name: 'Memory › Dream Cycle',
+    name: 'Memory & documents › Dream Cycle',
     exact: true,
   });
   await expect(chip).toBeVisible();

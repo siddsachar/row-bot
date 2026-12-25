@@ -128,7 +128,9 @@ function settingValue(input: PlanInput) {
     return input.saved ? 'Saved in your system keychain' : 'Not added yet';
   if (input.format === 'boolean')
     return { true: 'Yes', false: 'No' }[input.default] ?? 'Not set';
-  return input.default || 'Not set';
+  // A choice reads as its list calls it ("EU"), not as the address part it stands for.
+  const named = input.choice_labels?.[input.choices.indexOf(input.default)];
+  return named || input.default || 'Not set';
 }
 
 /** The chat command for a skill, as the composer names it. */
@@ -419,6 +421,7 @@ function Detail({
   const [settling, setSettling] = useState(false);
   // Retry checked the last change again and it hasn't finished yet: say so, rather than look unchanged.
   const [still, setStill] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const load = useCallback(
     (signal?: AbortSignal) =>
       controller.integrationDetail({ item_id: itemId, revision }, signal).then(
@@ -448,6 +451,30 @@ function Detail({
       setError(clientError(cause).message);
     } finally {
       setSettling(false);
+    }
+  };
+  // Row-Bot is starting it (when it opens, say) and checks its files first: how far it is, kept up to date.
+  const checking = detail?.entry.blockers.find(
+    (b) => b.code === 'checking_files',
+  )?.message;
+  useEffect(() => {
+    if (!checking) return;
+    const abort = new AbortController();
+    const timer = setInterval(() => void load(abort.signal), 1000);
+    return () => {
+      clearInterval(timer);
+      abort.abort();
+    };
+  }, [Boolean(checking), load]); // eslint-disable-line react-hooks/exhaustive-deps
+  const stopChecking = async () => {
+    setStopping(true);
+    try {
+      setDetail(await controller.stopIntegration({ item_id: itemId }));
+      setError('');
+    } catch (cause) {
+      setError(clientError(cause).message);
+    } finally {
+      setStopping(false);
     }
   };
   useEffect(() => {
@@ -555,7 +582,7 @@ function Detail({
         ? `Chat with Row-Bot from ${entry.app.name}`
         : `Row-Bot works in ${entry.app.name} for you`;
   const others = (about.ways ?? []).filter((way) => way.id !== entry.id);
-  // The app its note points to ("For one mailbox, use Outlook").
+  // The app its note points to ("For your mail and calendar, use Outlook").
   const seeAlso = app?.see_also ? catalog.get(app.see_also) : undefined;
   // An account says whether you're signed in, and as whom: "Ready" would say neither.
   const account = entry.id.startsWith('builtin:account:');
@@ -610,10 +637,15 @@ function Detail({
     else if (action.kind === 'delete_data') void control.review('remove');
     else void control.review('', action.label);
   };
-  const plannable =
-    !detail.plan || detail.plan.supported || detail.plan.plan_id;
+  const refused =
+    detail.plan && !detail.plan.supported && !detail.plan.plan_id
+      ? detail.plan.unsupported_reason
+      : undefined;
   const primary =
-    action.kind !== 'none' && plannable && !recovering && !control.plan ? (
+    action.kind !== 'none' &&
+    refused === undefined &&
+    !recovering &&
+    !control.plan ? (
       <Button
         variant="primary"
         aria-disabled={control.busy}
@@ -731,7 +763,15 @@ function Detail({
           }
         />
       )}
-      {recovering && !control.plan && !unconfirmed && (
+      {checking && !control.plan && (
+        <div className="app-banner" role="status" aria-live="off">
+          <span>{checking}</span>
+          <Button disabled={stopping} onClick={() => void stopChecking()}>
+            {stopping ? 'Stopping…' : 'Stop'}
+          </Button>
+        </div>
+      )}
+      {recovering && !checking && !control.plan && !unconfirmed && (
         <div className="app-banner" role="status">
           <span>
             {still
@@ -762,9 +802,9 @@ function Detail({
         </p>
       )}
       {error && <p role="alert">{error}</p>}
-      {detail.plan && !detail.plan.supported && !detail.plan.plan_id && (
+      {refused !== undefined && (
         <p className="settings-help" role="status">
-          {detail.plan.unsupported_reason}
+          {refused}
         </p>
       )}
       {control.error && <p role="alert">{control.error}</p>}
@@ -821,17 +861,20 @@ function Detail({
               {appState[1]}
             </StatusLine>
           )}
-          <StatusLine>
-            {entry.kind === 'skill'
-              ? `Instructions stay ${place.on}.`
-              : builtIn
-                ? builtInLine(entry.id, entry.app?.name || name)
-                : about.destination
-                  ? `What you ask goes to ${hostOf(about.destination)}.`
-                  : about.runs_locally
-                    ? `Runs ${place.on}.`
-                    : 'Hosted by its publisher.'}
-          </StatusLine>
+          {/* Nothing goes anywhere for one Row-Bot can't set up. */}
+          {(refused === undefined || entry.installed) && (
+            <StatusLine>
+              {entry.kind === 'skill'
+                ? `Instructions stay ${place.on}.`
+                : builtIn
+                  ? builtInLine(entry.id, entry.app?.name || name)
+                  : about.destination
+                    ? `What you ask goes to ${hostOf(about.destination)}.`
+                    : about.runs_locally
+                      ? `Runs ${place.on}.`
+                      : 'Hosted by its publisher.'}
+            </StatusLine>
+          )}
         </div>
       </SettingsGroup>
       {about.access && (

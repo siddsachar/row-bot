@@ -20,11 +20,12 @@ can't be read: it is not a chat outside projects.
 from __future__ import annotations
 
 import json
-import logging
 from collections.abc import Callable
 from typing import Any
 
-logger = logging.getLogger(__name__)
+from row_bot.log_redaction import memory_logger
+
+logger = memory_logger(__name__)
 
 KEY = "chat_project_id"
 # Set on a document's memory the person moved to general memory: its document's projects no longer hold it.

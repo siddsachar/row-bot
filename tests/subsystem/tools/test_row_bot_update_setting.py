@@ -107,7 +107,7 @@ def test_ask_shows_the_change_in_words_with_its_row_then_saves_it_with_its_undo(
 
     [card] = person["cards"]
     assert card["label"] == "Change the Dream Cycle hours"
-    assert card["change"] == {"label": "Dream Cycle", "where": "Settings › Memory › Dream Cycle",
+    assert card["change"] == {"label": "Dream Cycle", "where": "Settings › Memory & documents › Dream Cycle",
                               "href": "/settings/knowledge#dream-cycle", "before": "1:00–5:00",
                               "after": "2:00–6:00", "tier": "preference"}
     assert card["args"] == {"setting": "dream_window", "value": "2-6"}
@@ -115,7 +115,7 @@ def test_ask_shows_the_change_in_words_with_its_row_then_saves_it_with_its_undo(
     assert answer.splitlines()[0] == "Dream cycle window set to 2:00–6:00."
     assert self_settings.parse_undo(answer) == {
         "setting": "dream_window", "value": "1-5", "now": "2-6", "label": "Dream Cycle",
-        "where": "Settings › Memory › Dream Cycle", "href": "/settings/knowledge#dream-cycle",
+        "where": "Settings › Memory & documents › Dream Cycle", "href": "/settings/knowledge#dream-cycle",
         "before": "1:00–5:00", "after": "2:00–6:00"}
 
 
@@ -383,7 +383,7 @@ def test_a_setting_change_carries_no_action(profile, level, person):
 def test_settings_lists_what_row_bot_can_change_and_what_it_never_does(profile):
     text = self_settings.describe()
 
-    assert "- dream_window: Dream Cycle [Memory › Dream Cycle](/settings/knowledge#dream-cycle). Now: 1:00–5:00." in text
+    assert "- dream_window: Dream Cycle [Memory & documents › Dream Cycle](/settings/knowledge#dream-cycle). Now: 1:00–5:00." in text
     assert "- log_detail: Log detail [System › Log detail](/settings/system#logging.level)." in text
     assert "never changes these" in text and "approval levels" in text and "Learning" in text
 
@@ -656,7 +656,7 @@ def test_memory_is_turned_off_from_its_own_page(profile, level, person, monkeypa
     self_settings.change("tool_toggle", "memory:off")
 
     [card] = person["cards"]
-    assert card["change"]["where"] == "Settings › Memory" and card["change"]["href"] == "/settings/knowledge"
+    assert card["change"]["where"] == "Settings › Memory & documents" and card["change"]["href"] == "/settings/knowledge"
 
 
 def test_turning_memory_off_says_what_that_means_on_its_card(profile, level, person, monkeypatch):

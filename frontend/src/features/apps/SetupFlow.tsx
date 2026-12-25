@@ -105,13 +105,17 @@ export function usePlan(
       else {
         // Looking things up only. An app whose reviewed way says making things is its main job can use credits
         // too, as each ticked box says; nothing that changes the account, unless the person picks that.
-        setReadOnly(true);
+        // Signing in again starts from what they chose before.
+        const before = value.consent.signed_before;
+        setReadOnly(before?.reads_only ?? true);
         setSpends(
-          value.consent.makes
-            ? (value.consent.permissions ?? [])
-                .filter((item) => item.kind === 'spends')
-                .map((item) => item.name)
-            : [],
+          before
+            ? before.spends
+            : value.consent.makes
+              ? (value.consent.permissions ?? [])
+                  .filter((item) => item.kind === 'spends')
+                  .map((item) => item.name)
+              : [],
         );
         setConsent(value);
       }
@@ -311,7 +315,10 @@ function Stepper({
                 <strong>{step.title}</strong>
                 <span className="visually-hidden">: {step.state}</span>
                 {step.message && step.message !== said && (
-                  <small>{step.message}</small>
+                  // A count that moves every second isn't read out each time.
+                  <small aria-live={step.can_stop ? 'off' : undefined}>
+                    {step.message}
+                  </small>
                 )}
                 {step.log && step.log.length > 0 && (
                   <Disclosure summary="What it wrote">
@@ -584,9 +591,9 @@ export function PlanProgress({
   );
   // Stop sits beside whatever the plan waits for, never apart from it.
   const stop =
-    !done && plan.state !== 'running' ? (
+    !done && (plan.state !== 'running' || step?.can_stop) ? (
       <Button disabled={busy} onClick={() => void control.cancel()}>
-        Stop
+        {busy && plan.state === 'running' ? 'Stopping…' : 'Stop'}
       </Button>
     ) : null;
   const waits =
@@ -761,6 +768,8 @@ function asksAccess(plan: InstallPlan) {
   );
 }
 
+const LIST = new Intl.ListFormat('en');
+
 function facts(plan: InstallPlan, name: string, place: PlaceWords) {
   const types = new Map(plan.steps.map((step) => [step.id, step.state]));
   const consent = plan.consent;
@@ -784,7 +793,7 @@ function facts(plan: InstallPlan, name: string, place: PlaceWords) {
     if (consent.runs_locally && plan.kind !== 'skill')
       lines.push(`Runs ${place.on}.`);
     if (consent.downloads.length && plan.intent !== 'turn_on')
-      lines.push(`Downloads ${consent.downloads.join(', ')}.`);
+      lines.push(`Downloads ${LIST.format(consent.downloads)}.`);
     if (types.get('sign_in') === 'pending')
       lines.push(`You sign in to ${name} in your browser.`);
     else if (types.get('sign_in') === 'skipped')
@@ -839,6 +848,14 @@ function sentence(text: string) {
   return text ? `${text.charAt(0).toUpperCase()}${text.slice(1)}.` : '';
 }
 
+/** Whether looking things up can ask for less. With no permission just for reading, and no use of credits ticked,
+ * the sign-in asks for them all: staying signed in, or who you are, reads nothing. */
+function splits(permissions: PlanPermission[], spends: string[]) {
+  return permissions.some(
+    (item) => item.kind === 'reads' || spends.includes(item.name),
+  );
+}
+
 /** What the app will and won't do with each choice, from its reviewed way's permissions when it has them. */
 function accessChoices(plan: InstallPlan, name: string, spends: string[]) {
   const { permissions = [], makes } = plan.consent;
@@ -861,9 +878,11 @@ function accessChoices(plan: InstallPlan, name: string, spends: string[]) {
             sentence(
               some(makes ? [...ticked, ...onlyReads] : reads, 'and', 'more'),
             ) || 'Reads and searches.',
-            cannot.length
-              ? `It can’t ${some(cannot, 'or', 'make other changes')}.`
-              : '',
+            !splits(permissions, spends)
+              ? `${name}’s sign-in can’t be for reading only, so Row-Bot keeps changes off.`
+              : cannot.length
+                ? `It can’t ${some(cannot, 'or', 'make other changes')}.`
+                : '',
           ]
             .filter(Boolean)
             .join(' ')
@@ -893,6 +912,7 @@ const KINDS = {
   reads: '',
   changes: 'Makes changes',
   spends: 'Uses your credits',
+  account: '',
 } as const;
 
 /** What the sign-in asks the service for, in its reviewed way's words. Looking things up leaves out what uses credits unless it is ticked. */
@@ -915,8 +935,13 @@ function SignInAsks({
 }) {
   if (!permissions.length) return null;
   const paid = permissions.filter((item) => item.kind === 'spends');
+  const all = !readOnly || !splits(permissions, spends);
   const asked = permissions.filter(
-    (item) => !readOnly || item.kind === 'reads' || spends.includes(item.name),
+    (item) =>
+      all ||
+      item.kind === 'reads' ||
+      item.kind === 'account' ||
+      spends.includes(item.name),
   );
   return (
     <>

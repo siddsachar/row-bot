@@ -21,7 +21,7 @@ _NAME = re.compile(r"[\x21\x23-\x5B\x5D-\x7E]{1,256}")  # RFC 6749, 3.3.
 _SAYS_NOTHING = frozenset("make change design delete create generate add update set use see get list new your and with the for "
                           "from who what thing account credit to of in on it is an my or by as at".split())
 _ACCOUNT = {"openid": "Know who you are", "profile": "See your name", "email": "See your email address",
-            "offline_access": "Stay signed in"}
+            "offline_access": "Stay signed in", "refresh_token": "Stay signed in"}
 
 
 def names(value: object, secrets: Iterable[str] = ()) -> list[str]:
@@ -154,7 +154,8 @@ def offered(cfg: Mapping[str, Any]) -> list[dict]:
         return []
     known = declared(cfg)
     return [{"name": scope.name, "label": label(scope.name, known),
-             "kind": "spends" if scope.spends else "reads" if scope.reads else "changes"} for scope in known.values()][:64]
+             "kind": "spends" if scope.spends else "changes" if not scope.reads
+                     else "account" if scope.name.lower() in _ACCOUNT else "reads"} for scope in known.values()][:64]
 
 
 def makes(cfg: Mapping[str, Any]) -> bool:

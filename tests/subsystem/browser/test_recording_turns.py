@@ -12,6 +12,8 @@ scripted and the capture is a fake that "writes" a tiny MP4 when asked to stop.
 
 from __future__ import annotations
 
+import errno
+import sqlite3
 import threading
 from pathlib import Path
 
@@ -371,12 +373,24 @@ def test_a_headless_run_ends_only_once_its_recordings_video_is_saved(chat, monke
                                                                               slow):
     """``row-bot run`` ended its process while the video of a recording its turn left running was being saved."""
     from row_bot.application import attachments
+    from row_bot.headless import run as run_module
 
     save, saving = attachments.register_attachment, threading.Event()
+    say, said = run_module._say, threading.Event()
+
+    def tell(line: str) -> None:
+        say(line)
+        said.set()
+
+    def take_a_moment() -> None:
+        """Until the run has said it waits, however slow the machine, then a moment more: a run that didn't wait
+        would end first."""
+        said.wait(10)
+        threading.Event().wait(0.3)
 
     def slowly(*args, **fields):
         saving.set()
-        threading.Event().wait(0.3)
+        take_a_moment()
         return save(*args, **fields)
 
     class Slow(_Capture):
@@ -385,7 +399,7 @@ def test_a_headless_run_ends_only_once_its_recordings_video_is_saved(chat, monke
         def request_stop(self, reason: str) -> None:
             def end() -> None:
                 if slow == "its last frames":
-                    threading.Event().wait(0.3)
+                    take_a_moment()
                 finish(self, reason)
 
             # The turn's end asks, then the run's: as in the real recorders, one thread writes the video, once.
@@ -395,6 +409,7 @@ def test_a_headless_run_ends_only_once_its_recordings_video_is_saved(chat, monke
                 assert slow == "its last frames" or saving.wait(5)
 
     finish = _Capture.request_stop
+    monkeypatch.setattr(run_module, "_say", tell)
     if slow == "its save":
         monkeypatch.setattr(attachments, "register_attachment", slowly)
 
@@ -468,6 +483,34 @@ def test_a_save_that_hangs_never_hangs_a_headless_run_nor_changes_its_result(cha
     assert said[1].endswith(str(recordings.working_path(record)))
     assert ends == "at its limit" or max(waits) < 1, "Ctrl+C is seen between short waits"
     recordings.finished(record, "error", None)
+
+
+@pytest.mark.parametrize("throwaway", [False, True])
+@pytest.mark.parametrize("fault", [OSError(errno.ENOSPC, "No space left on device"),
+                                   sqlite3.OperationalError("database is locked")], ids=["disk full", "locked"])
+def test_a_headless_run_says_where_a_video_that_couldnt_be_saved_is(chat, monkeypatch, tmp_path, capsys, fault,
+                                                                    throwaway):
+    """The run said nothing, called it saved when the database was locked, and deleted the video (5.6)."""
+    from row_bot.application import attachments
+
+    def fail(*_args, **_fields):
+        raise fault
+
+    from row_bot.headless import run as run_module
+
+    conversation = chat(asks(call("record_page", "c1")), says("Recorded."))
+    monkeypatch.setattr(attachments, "register_attachment", fail)
+    monkeypatch.setattr(run_module, "_forget", lambda _data_dir: None)  # It closes the database the tests share.
+    result = _headless(conversation, monkeypatch, tmp_path, throwaway=throwaway)
+
+    said = capsys.readouterr().err
+    assert result.status == "done"
+    record = _only(conversation)
+    assert (record.status, record.problem, record.media_ref) == ("failed", "not_saved", "")
+    assert said == "row-bot run: a recording couldn't be saved to its chat" + (
+        "; it goes with the run's throwaway data folder\n" if throwaway else
+        f". Its video is kept: {recordings.working_path(record)}\n")
+    assert recordings.working_path(record).read_bytes() == _MP4
 
 
 def test_a_headless_run_that_left_no_recording_waits_for_nothing_and_says_nothing(chat, monkeypatch, tmp_path, capsys):

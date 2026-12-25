@@ -116,6 +116,33 @@ def test_a_self_contained_package_is_locked_installed_exactly_and_bound_to_its_c
     assert len(calls) == 2  # Acceptance never downloads again.
 
 
+def test_a_removed_apps_package_folder_goes_unless_another_connection_starts_from_it(data, tools, monkeypatch):
+    self_contained(monkeypatch)
+    made = [packages.inspect("owner", NPM, packages.resolve(NPM))["preview_id"] for _ in range(2)]
+    folders = [data / "mcp_packages" / name for name in made]
+    packages.forget(made[0], [{"managed_launch": {"id": made[0]}}])
+    assert folders[0].is_dir()
+    packages.forget(made[0], [{"managed_launch": {"id": made[1]}}, {"url": "https://example.test/mcp"}])
+    assert not folders[0].exists() and (folders[1] / "main.js").is_file()
+    assert [path.name for path in (data / "mcp_packages").iterdir()] == [made[1]]  # No half-deleted rest either.
+    for other in ("", "..", "../mcp_servers", made[0]):  # Not a package's folder, or already gone.
+        packages.forget(other, [])
+    assert folders[1].is_dir()
+
+
+def test_a_removed_apps_package_still_in_use_is_left_whole(data, tools, monkeypatch, caplog):
+    self_contained(monkeypatch)
+    made = packages.inspect("owner", NPM, packages.resolve(NPM))["preview_id"]
+
+    def in_use(path, target):
+        raise PermissionError(13, "in use")
+    waits = []
+    monkeypatch.setattr(Path, "rename", in_use)
+    monkeypatch.setattr(packages.time, "sleep", waits.append)
+    packages.forget(made, [])
+    assert (data / "mcp_packages" / made / "main.js").is_file() and len(waits) == 3 and "still in use" in caplog.text
+
+
 def test_install_scripts_are_disclosed_and_never_run_and_changed_bytes_are_refused(data, tools, monkeypatch):
     self_contained(monkeypatch, {"scripts": {"postinstall": "arbitrary-bootstrap"}})
     lock = packages.resolve(NPM)
@@ -181,15 +208,15 @@ def test_a_python_package_installs_only_hashed_wheels_into_its_own_environment(d
     root = data / "mcp_packages" / reviewed["preview_id"]
     assert "--hash=sha256:" + "3" * 64 in (root / "requirements.txt").read_text()
     cfg = {**PYPI, "managed_launch": packages.reviewed_launch("owner", reviewed["preview_id"], PYPI, reviewed["digest"])}
-    command, args = packages.resolve_launch(cfg)
+    command, args = packages.launch_command(cfg)
     assert Path(command).is_relative_to(root) and args == ["--fast"]
     (root / "site/Lib/site-packages/fixture/__pycache__").mkdir()
     (root / "site/Lib/site-packages/fixture/__pycache__/x.pyc").write_bytes(b"planted")
     with pytest.raises(ValueError, match="integrity_changed"):  # Launches write no byte-code, so any is a change.
-        packages.resolve_launch(cfg)
+        packages.check_launch(cfg)
     (root / "site/Lib/site-packages/fixture/__init__.py").write_text("SERVER = 2")
     with pytest.raises(ValueError, match="integrity_changed"):
-        packages.resolve_launch(cfg)
+        packages.check_launch(cfg)
 
 
 def test_an_archive_may_list_its_own_top_folder_and_nothing_else_outside_it(data, tools, monkeypatch):
@@ -340,7 +367,7 @@ def test_a_container_runs_by_digest_with_no_access_to_this_computer(data, tools,
     assert lock["items"][0]["integrity"] == "sha256:" + "a" * 64 and [c["argv"][1] for c in tools.calls] == ["pull", "image"]
     reviewed = packages.inspect("owner", oci, lock)
     cfg = {**oci, "managed_launch": packages.reviewed_launch("owner", reviewed["preview_id"], oci, reviewed["digest"])}
-    command, args = packages.resolve_launch(cfg)
+    command, args = packages.launch_command(cfg)
     assert command == "docker" and args == ["run", "-i", "--rm", "--pull=never", "--cap-drop", "ALL", "-e", "TOKEN",
                                             "ghcr.io/example/notes@sha256:" + "a" * 64, "serve"]
     for flags in (["-v", "/:/host"], ["--network", "host"], ["--privileged"], ["-p", "8080:8080"], ["-e", "DOCKER_HOST"]):
@@ -367,7 +394,7 @@ def test_a_docker_sign_in_helper_that_fails_is_named_plainly(data, tools, monkey
 def test_launch_never_fetches_a_package_without_explicit_preparation(data):
     for cfg in (NPM, PYPI, {"transport": "stdio", "command": "docker", "args": ["run", "-i", "--rm", "ghcr.io/x/y:1.0"]}):
         with pytest.raises(ValueError, match="preparation_required"):
-            packages.resolve_launch(cfg)
+            packages.launch_command(cfg)
 
 
 def test_hermes_recipe_maps_https_and_refuses_bootstrap():

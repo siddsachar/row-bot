@@ -37,7 +37,7 @@ from row_bot.mcp_client.results import normalize_call_result
 from row_bot.integrations import permissions
 from row_bot.integrations.presets import locked as recorded_locked
 from row_bot.mcp_client.safety import (asks_first, classify_tool_effect, hints, is_destructive_tool, moves_money,
-                                       prefixed_tool_name,
+                                       prefixed_tool_name, saved_hints,
                                        sanitize_name_component, saved_schema_digest, schema_digest, server_title)
 
 logger = logging.getLogger(__name__)
@@ -125,8 +125,12 @@ class McpServerStatus:
     # When the server offers more tools than Row-Bot reads (_list_pages' bounds): how many it read.
     tools_more: int = 0
     title: str = ""  # What the server calls itself, cleaned; only ever a name to show.
+    start_problem: str = ""  # Why its last start ended, when Row-Bot knows (START_PROBLEMS).
 
 
+# Its files aren't as reviewed; one couldn't be read; checking them took too long; the person stopped it; it
+# didn't answer in time.
+START_PROBLEMS = {"files_changed", "files_unreadable", "check_too_long", "check_stopped", "no_answer"}
 _loop: asyncio.AbstractEventLoop | None = None
 _thread: threading.Thread | None = None
 _runtime_lock = threading.RLock()
@@ -196,7 +200,18 @@ def _failure(exc: BaseException) -> str:
         current = pending.pop(0)
         parts.append(str(current) if current is exc else type(current).__name__ + ": " + str(current))
         pending += list(getattr(current, "exceptions", ()))
-    return " | ".join(parts)[:2000]
+    return " | ".join(parts)[:2000] or ("It didn't answer in time" if isinstance(exc, TimeoutError) else type(exc).__name__)
+
+
+def _start_problem(exc: BaseException) -> str:
+    """Which of START_PROBLEMS ended a start, or "" for any other error."""
+    from row_bot.mcp_client import package_check
+    code = str(exc) if isinstance(exc, ValueError) else ""
+    if isinstance(exc, TimeoutError):
+        return "no_answer"
+    if code == package_check.CHANGED or code.startswith("package_") or code == "unsafe_package_path":
+        return "files_changed"
+    return {package_check.UNREADABLE: "files_unreadable", package_check.TOO_LONG: "check_too_long"}.get(code, "")
 
 
 def _get_effective_config() -> dict[str, Any]:
@@ -631,8 +646,12 @@ def _accepted_tool_matches(server_cfg: dict, info: McpToolInfo) -> bool:
     if type(names) is not list or info.name not in names:
         return False
     old = accepted.get(info.name)
-    return (isinstance(old, dict) and old.get("description") == info.description and old.get("effect") == info.effect
-            and saved_schema_digest(old) == schema_digest(info.input_schema))
+    if not (isinstance(old, dict) and old.get("description") == info.description
+            and saved_schema_digest(old) == schema_digest(info.input_schema)):
+        return False
+    # The server says exactly what it said then, so only Row-Bot's own reading of the tool may differ (an update taught
+    # it GitLab's merge requests): the same tool. Today's reading and what was recorded both still make it ask.
+    return old.get("effect") == info.effect or saved_hints(old.get("annotations", {})) == info.annotations
 
 
 def _gate(server_cfg: dict, info: McpToolInfo, effect: str) -> None:
@@ -776,6 +795,15 @@ def _own_folder(server_name: str) -> str:
     return str(folder)
 
 
+class McpSignInEnded(RuntimeError):
+    """A service stopped accepting the sign-in or key an app was connected with."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        super().__init__(f"{name} no longer accepts the saved sign-in or key, so this wasn't done. The person can sign in "
+                         "again, or change the key, on its page in Settings > Apps.")
+
+
 class McpServerRuntime:
     def __init__(self, name: str, cfg: dict[str, Any]) -> None:
         self.name = name
@@ -809,6 +837,9 @@ class McpServerRuntime:
         self._release_epoch = 0
         self._child_pid: int | None = None  # The local program this connection started, if any.
         self._exit_error: Exception | None = None  # How the connection ended, when it ended with an error.
+        self._ending, self._ended = asyncio.Event(), asyncio.Event()  # Its session is over; its close has finished.
+        self.checking: tuple[int, int] | None = None  # While its files are checked: how many of how many are done.
+        self._answer_limit: asyncio.Timeout | None = None  # How long it may take to start and answer.
 
     def _confirm_release(self) -> bool:
         """Persist exact completion before forgetting a client-owned transport."""
@@ -860,9 +891,10 @@ class McpServerRuntime:
             if not sdk_available():
                 self._status(status="failed" if _sdk_failure else "dependency_missing", last_error=sdk_problem())
                 return
-            self._status(status="connecting", enabled=True, transport=self.cfg.get("transport", "stdio"), last_error="")
+            self._status(status="connecting", enabled=True, transport=self.cfg.get("transport", "stdio"), last_error="",
+                         start_problem="")
             self._forget_stderr()
-            async with asyncio.timeout(float(self.cfg.get("connect_timeout", 30))):
+            async with asyncio.timeout(float(self.cfg.get("connect_timeout", 30))) as self._answer_limit:
                 self._validate_launch()
                 await self._connect()
                 self._validate_launch()
@@ -877,18 +909,67 @@ class McpServerRuntime:
             self._status(status="dependency_missing", last_error=redact(str(exc), self._redact))
             log_event("mcp.server.dependency_missing", level=logging.WARNING, server=self.name, error=redact(str(exc), self._redact))
         except Exception as exc:
-            self._status(status="failed", last_error=redact(_failure(exc), self._redact))
+            self._status(status="failed", last_error=redact(_failure(exc), self._redact), start_problem=_start_problem(exc))
             await self._keep_stderr()
-            log_event("mcp.server.failed", level=logging.WARNING, server=self.name, error=redact(str(exc), self._redact),
+            log_event("mcp.server.failed", level=logging.WARNING, server=self.name, error=redact(_failure(exc), self._redact),
                       traceback=redact(traceback.format_exc(), self._redact))
         finally:
-            await self.close()
+            try:
+                await self.close()
+            finally:
+                self._ended.set()
             released = self._confirm_release()
             with _runtime_lock:
                 if released and self._release_confirmed and _servers.get(self.name) is self:
                     _servers.pop(self.name, None)
             self._finished.set()
             self._ready.set()
+
+    async def _check_files(self) -> None:
+        """Read a reviewed package's files again, as the last thing before its program starts: only the right to
+        start is looked at after it. It runs on threads of its own, so other apps go on meanwhile, and its time isn't
+        the program's: that one still has all of its time to answer. When it is stopped, the few reads under way
+        end first, so that the folder can be deleted."""
+        from row_bot.mcp_client import package_check, packages
+        ends, over = time.monotonic() + package_check.LIMIT, threading.Event()
+
+        def check() -> None:
+            if over.is_set() or self._stop_requested.is_set():
+                raise package_check.Stopped
+            if time.monotonic() > ends:
+                raise ValueError(package_check.TOO_LONG)
+
+        def progress(done: int, total: int) -> None:
+            self.checking = done, total
+
+        def work() -> float:
+            packages.check_launch(self.cfg, check=check, progress=progress)
+            return time.monotonic()
+        loop, limit = asyncio.get_running_loop(), self._answer_limit
+        if limit is not None:
+            limit.reschedule(None)
+        self.checking = 0, 0
+        try:
+            while True:
+                checked = asyncio.wrap_future(package_check.apart(work))
+                try:
+                    await asyncio.wait({checked})
+                except asyncio.CancelledError:
+                    over.set()
+                    await asyncio.wait({checked}, timeout=2)
+                    if checked.done():
+                        checked.exception()
+                    raise
+                try:
+                    finished = checked.result()
+                except package_check.Stopped:
+                    raise asyncio.CancelledError from None
+                if time.monotonic() - finished < 0.5:  # Held up on the way back, it is out of date: check again.
+                    break
+        finally:
+            self.checking = None
+            if limit is not None and not limit.expired():
+                limit.reschedule(loop.time() + float(self.cfg.get("connect_timeout", 30)))
 
     async def _connect(self) -> None:
         from row_bot.mcp_client.auth import transport_options
@@ -935,7 +1016,7 @@ class McpServerRuntime:
                 # A locked package runs from its reviewed private folder; it is never fetched now.
                 from row_bot.mcp_client import packages
                 if packages.kind(self.cfg):
-                    package_launch = packages.resolve_launch(self.cfg, args=packages.arguments(launch_cfg))
+                    package_launch = packages.launch_command(self.cfg, args=packages.arguments(launch_cfg))
             if package_launch:
                 command, args = package_launch
                 env = packages.launch_environment(self.cfg, env)
@@ -965,11 +1046,14 @@ class McpServerRuntime:
             self._stderr = _StderrTail()
             self.exit_stack.callback(self._stderr.release)
             try:
+                if package_launch:
+                    await self._check_files()
+                    self._validate_launch()
                 read_stream, write_stream = await self.exit_stack.enter_async_context(
                     stdio_client(params, errlog=self._stderr.stream))
             finally:
                 _spawning.reset(spawning)
-            self._stderr.release()
+                self._stderr.release()
         elif transport in {"streamable_http", "http", "streamable-http"}:
             if streamablehttp_client is None:
                 raise RuntimeError("MCP Streamable HTTP transport is unavailable")
@@ -1042,6 +1126,26 @@ class McpServerRuntime:
         log_event("mcp.tools.discovered", server=self.name, tools=len(normalized), pages=pages, more=more)
         mcp_config.clear_agent_cache_if_loaded()
 
+    async def _answer(self, request: Any) -> Any:
+        """A request's answer, or why there won't be one. When a service refuses a request (a sign-in that ended),
+        the SDK ends the session without telling a request that is still waiting: it would wait for its whole
+        timeout, holding up every other call, and then say nothing."""
+        asking, ending = asyncio.ensure_future(request), asyncio.ensure_future(self._ending.wait())
+        try:
+            await asyncio.wait({asking, ending}, return_when=asyncio.FIRST_COMPLETED)
+            if asking.done() and (asking.cancelled() or asking.exception() is None or not self._ending.is_set()):
+                return asking.result()
+        finally:
+            for task in (asking, ending):
+                task.cancel()
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(self._ended.wait(), timeout=5)  # Why it ended is known once it has closed.
+        failure = _failure(self._exit_error) if self._exit_error is not None else ""
+        if any(code in failure for code in _SIGN_IN_FAILURES):
+            raise McpSignInEnded(self.name)
+        raise RuntimeError(f"The connection to {self.name} ended before it answered. If this was a change, check whether "
+                           "it was made before trying again.")
+
     async def call_tool(self, tool_name: str, arguments: dict[str, Any], *,
                         deadline: float | None = None,
                         validate: Callable[[], None] | None = None) -> str:
@@ -1058,7 +1162,7 @@ class McpServerRuntime:
                 if not self.session:
                     raise RuntimeError(f"MCP server '{self.name}' is not connected")
                 log_event("mcp.tool.call", server=self.name, tool=tool_name)
-                result = await self.session.call_tool(tool_name, arguments or {})
+                result = await self._answer(self.session.call_tool(tool_name, arguments or {}))
                 # Whole: the caller shows the model up to the server's output_limit, with a handle to the rest.
                 return normalize_call_result(result, output_limit=0)
 
@@ -1069,7 +1173,7 @@ class McpServerRuntime:
             async with self._session_lock:
                 if not self.session:
                     raise RuntimeError(f"MCP server '{self.name}' is not connected")
-                result = await self.session.read_resource(uri)
+                result = await self._answer(self.session.read_resource(uri))
         for item in getattr(result, "contents", None) or []:
             if getattr(item, "mimeType", None) != VIEW_MEDIA_TYPE or str(getattr(item, "uri", "")) != uri:
                 continue
@@ -1093,7 +1197,7 @@ class McpServerRuntime:
                 if validate is not None:
                     validate()
                 log_event("mcp.tool.call", server=self.name, tool=tool_name, initiator="view")
-                result = await self.session.call_tool(tool_name, arguments or {})
+                result = await self._answer(self.session.call_tool(tool_name, arguments or {}))
         dumped = result.model_dump(mode="json", by_alias=True, exclude_none=True)
         found = {key: dumped[key] for key in ("content", "structuredContent", "isError") if key in dumped}
         if len(json.dumps(found, default=str)) > MAX_VIEW_BYTES:
@@ -1105,7 +1209,7 @@ class McpServerRuntime:
             raise RuntimeError(f"MCP server '{self.name}' is not connected")
         if not hasattr(self.session, "list_resources"):
             return "This MCP server/session does not expose resource listing."
-        resources, _pages, more = await asyncio.wait_for(_list_pages(self.session.list_resources, "resources"),
+        resources, _pages, more = await asyncio.wait_for(self._answer(_list_pages(self.session.list_resources, "resources")),
                                                          timeout=float(self.cfg.get("tool_timeout", 120)))
         if not resources:
             return "No MCP resources found."
@@ -1122,7 +1226,7 @@ class McpServerRuntime:
     async def read_resource(self, uri: str) -> str:
         if not self.session:
             raise RuntimeError(f"MCP server '{self.name}' is not connected")
-        result = await asyncio.wait_for(self.session.read_resource(uri), timeout=float(self.cfg.get("tool_timeout", 120)))
+        result = await asyncio.wait_for(self._answer(self.session.read_resource(uri)), timeout=float(self.cfg.get("tool_timeout", 120)))
         contents = list(getattr(result, "contents", []) or [])
         if not contents:
             return "MCP resource returned no content."
@@ -1142,7 +1246,7 @@ class McpServerRuntime:
             raise RuntimeError(f"MCP server '{self.name}' is not connected")
         if not hasattr(self.session, "list_prompts"):
             return "This MCP server/session does not expose prompt listing."
-        prompts, _pages, more = await asyncio.wait_for(_list_pages(self.session.list_prompts, "prompts"),
+        prompts, _pages, more = await asyncio.wait_for(self._answer(_list_pages(self.session.list_prompts, "prompts")),
                                                        timeout=float(self.cfg.get("tool_timeout", 120)))
         if not prompts:
             return "No MCP prompts found."
@@ -1158,7 +1262,7 @@ class McpServerRuntime:
     async def get_prompt(self, name: str, arguments: dict[str, Any] | None = None) -> str:
         if not self.session:
             raise RuntimeError(f"MCP server '{self.name}' is not connected")
-        result = await asyncio.wait_for(self.session.get_prompt(name, arguments or {}), timeout=float(self.cfg.get("tool_timeout", 120)))
+        result = await asyncio.wait_for(self._answer(self.session.get_prompt(name, arguments or {})), timeout=float(self.cfg.get("tool_timeout", 120)))
         messages = list(getattr(result, "messages", []) or [])
         description = getattr(result, "description", "") or ""
         parts = [description] if description else []
@@ -1190,6 +1294,7 @@ class McpServerRuntime:
             return
         self._connected_admitted = False
         self.session = None
+        self._ending.set()
         if self.exit_stack:
             try:
                 await self.exit_stack.aclose()
@@ -1391,6 +1496,22 @@ def stop_server_owned(name: str, expected_runtime_id: str, *, wait_seconds: floa
             "session_quiesced": quiesced, "receipt_confirmed": runtime._release_confirmed}
 
 
+def stop_start_owned(name: str, expected_runtime_id: str) -> bool:
+    """End one start that isn't up yet, because the person said so; a connection that opened meanwhile is left as it
+    is. The app then waits for them, as one that failed does, and doesn't start again by itself."""
+    with _runtime_lock:
+        runtime = _servers.get(name)
+        if (runtime is None or runtime.runtime_id != expected_runtime_id or runtime._connected_admitted
+                or runtime._finished.is_set()):
+            return False
+    stopped = stop_server_owned(name, expected_runtime_id)["state"] == "stopped"
+    if stopped and not getattr(runtime, "_temporary_setup", False):
+        with _runtime_lock:
+            if name not in _servers:
+                _update_status(name, status="failed", last_error="Stopped before it started", start_problem="check_stopped")
+    return stopped
+
+
 def get_server_lifecycle(name: str, *, expected_runtime_id: str | None = None) -> dict[str, Any]:
     """Passive exact-owner metadata; absence alone does not prove prior cleanup."""
     with _runtime_lock:
@@ -1475,6 +1596,8 @@ def shutdown() -> None:
     global _loop, _thread
     with _runtime_lock:
         names = list(_servers)
+        for runtime in _servers.values():
+            runtime._stop_requested.set()  # Every start under way ends now, not one after another.
     for name in names:
         stop_server(name)
     with _runtime_lock:
@@ -1512,7 +1635,8 @@ async def probe_server_async(name: str, server_cfg: dict[str, Any], *,
     outcome, cancelled = None, False
     try:
         runtime._forget_stderr()
-        async with asyncio.timeout(float(server_cfg.get("connect_timeout", 30))):
+        runtime._status(start_problem="")
+        async with asyncio.timeout(float(server_cfg.get("connect_timeout", 30))) as runtime._answer_limit:
             runtime._validate_launch()
             await runtime._connect()
             runtime._validate_launch()
@@ -1532,7 +1656,8 @@ async def probe_server_async(name: str, server_cfg: dict[str, Any], *,
             raise
         cancelled = True  # The SDK cancels this task when its connection fails; closing says how.
     except Exception as exc:
-        outcome = {"ok": False, "error": redact(str(exc), getattr(runtime, "_redact", ())), "tools": []}
+        outcome = {"ok": False, "error": redact(_failure(exc), getattr(runtime, "_redact", ())), "tools": []}
+        runtime._status(start_problem=_start_problem(exc))
         await runtime._keep_stderr()
     finally:
         await runtime.close()
@@ -1662,6 +1787,8 @@ def _call_tool_sync(server_name: str, tool_name: str, kwargs: dict[str, Any], *,
     with _runtime_lock:
         runtime = _servers.get(server_name)
     if not runtime:
+        if get_passive_server_statuses((server_name,)).get(server_name, {}).get("sign_in_failed"):
+            raise McpSignInEnded(server_name)  # It ended at an earlier call, or since.
         raise RuntimeError(f"MCP server '{server_name}' is not running")
     timeout = float(runtime.cfg.get("tool_timeout", 120))
     deadline = time.monotonic() + timeout
@@ -1686,7 +1813,11 @@ def _make_tool_func(server_name: str, tool_name: str, *, enforce_policy: bool = 
         # An optional argument the model left out arrives as None; an app gets only what was given, since many
         # refuse a null where their schema says string (an explicit None can't pass a typed field anyway).
         given = {key: value for key, value in kwargs.items() if value is not None}
-        return _call_tool_sync(server_name, tool_name, given, expected=expected)
+        try:
+            return _call_tool_sync(server_name, tool_name, given, expected=expected)
+        except McpSignInEnded as ended:  # In a chat, its card has the button.
+            raise RuntimeError(f"{ended} If you have suggest_apps, call it with the need \"{server_name}\": it shows the "
+                               "person a card to do that here.") from None
 
     return _run
 
@@ -2147,6 +2278,8 @@ def get_passive_server_statuses(names: tuple[str, ...]) -> dict[str, dict[str, A
                                  if type(changed) is dict else {},
                 "tools_more": more if type(more := getattr(status, "tools_more", 0)) is int and 0 < more <= 10000 else 0,
                 "title": server_title(getattr(status, "title", "")),
+                "checking": getattr(_servers.get(name), "checking", None),
+                "start_problem": problem if (problem := getattr(status, "start_problem", "")) in START_PROBLEMS else "",
             }
         return result
 

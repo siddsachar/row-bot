@@ -8,7 +8,7 @@ import {
   within,
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, expect, it, onTestFinished, vi } from 'vitest';
+import { beforeAll, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { learningSnapshot } from '../learning/test-data';
 import Home, { loadHomeTab } from './Home';
@@ -42,6 +42,10 @@ const emptyGraph = {
   entity_types: [],
   sources: [],
   status_counts: { active: 0, needs_review: 0, superseded: 0, archived: 0 },
+  project: '',
+  saved_entities: 0,
+  project_counts: {},
+  left_out: 0,
 };
 
 const monitorSnapshot = {
@@ -115,6 +119,9 @@ const mock = vi.hoisted(() => ({
     knowledgeEntityDetail: vi.fn(),
     savedEntities: vi.fn(),
     savedDocuments: vi.fn(),
+    documentDetail: vi.fn(),
+    settingsSnapshot: vi.fn(),
+    wikiStatus: vi.fn(),
     reviewKnowledgeMaintenance: vi.fn(),
     executeKnowledgeMaintenance: vi.fn(),
     reviewKnowledge: vi.fn(),
@@ -211,6 +218,11 @@ function chooseTab(name: string) {
 function location() {
   return screen.getByLabelText('Current location').textContent;
 }
+
+// Reading the page's own code isn't part of what a test waits for.
+beforeAll(async () => {
+  await import('../home/KnowledgeHome');
+});
 
 beforeEach(() => {
   // Home opens Setup until a model is chosen; these tests are about Home, so
@@ -695,6 +707,7 @@ it('reuses monitor, knowledge, and workflow reads across tab switches for 20 sec
   expect(mock.controller.knowledgeGraph).toHaveBeenCalledWith(
     2000,
     expect.any(AbortSignal),
+    '',
   );
   await screen.findByRole('radio', { name: 'Activity' });
   chooseTab('Monitor');
@@ -753,6 +766,7 @@ it('reads a bounded knowledge graph and raises the limit only when Show all is c
       ...emptyGraph,
       nodes: [node('a'), node('b')],
       total_entities: 3,
+      saved_entities: 3,
       shown_entities: 2,
       truncated: true,
       entity_types: ['fact'],
@@ -763,6 +777,7 @@ it('reads a bounded knowledge graph and raises the limit only when Show all is c
       revision: 'e'.repeat(64),
       nodes: [node('a'), node('b'), node('c')],
       total_entities: 3,
+      saved_entities: 3,
       shown_entities: 3,
       truncated: false,
       entity_types: ['fact'],
@@ -775,6 +790,7 @@ it('reads a bounded knowledge graph and raises the limit only when Show all is c
   expect(mock.controller.knowledgeGraph).toHaveBeenLastCalledWith(
     2000,
     expect.any(AbortSignal),
+    '',
   );
   fireEvent.click(
     within(stats).getByRole('button', { name: 'Show all memories' }),
@@ -785,15 +801,62 @@ it('reads a bounded knowledge graph and raises the limit only when Show all is c
   expect(mock.controller.knowledgeGraph).toHaveBeenLastCalledWith(
     5000,
     expect.any(AbortSignal),
+    '',
   );
   await waitFor(() =>
     expect(screen.getByLabelText('Knowledge statistics')).not.toHaveTextContent(
-      'showing',
+      'Showing',
     ),
   );
   expect(
     screen.queryByRole('button', { name: 'Show all memories' }),
   ).toBeNull();
+});
+
+it('reads one project’s memories on their own only while not every memory is loaded', async () => {
+  const cut = (id: string) => ({
+    ...graphOf([id]),
+    total_entities: 3,
+    saved_entities: 3,
+    truncated: true,
+    project_counts: { p1: 1 },
+  });
+  mock.controller.knowledgeGraph.mockImplementation(
+    async (_limit: number, _signal: AbortSignal, project: string) =>
+      project
+        ? { ...cut('c'), project, total_entities: 1, truncated: false }
+        : cut('a'),
+  );
+  const { unmount } = show('/?tab=knowledge&project=general&view=list');
+  expect(await screen.findByRole('button', { name: 'Memory c' })).toBeVisible();
+  // A link's project is read at once, not everything first.
+  expect(
+    mock.controller.knowledgeGraph.mock.calls.map((call) => call[2]),
+  ).toEqual(['general']);
+  const scope = screen.getByRole('combobox', { name: 'Scope' });
+  fireEvent.change(scope, { target: { value: '' } });
+  expect(await screen.findByRole('button', { name: 'Memory a' })).toBeVisible();
+  fireEvent.change(scope, { target: { value: 'general' } });
+  await waitFor(() =>
+    expect(
+      mock.controller.knowledgeGraph.mock.calls.map((call) => call[2]),
+    ).toEqual(['general', '', 'general']),
+  );
+  unmount();
+
+  // Every memory fits: a scope only hides some, with nothing to read.
+  mock.controller.knowledgeGraph.mockReset();
+  mock.controller.knowledgeGraph.mockResolvedValue({
+    ...graphOf(['a', 'b']),
+    project_counts: { p1: 1 },
+  });
+  show('/?tab=knowledge&view=list');
+  expect(await screen.findByRole('button', { name: 'Memory a' })).toBeVisible();
+  fireEvent.change(screen.getByRole('combobox', { name: 'Scope' }), {
+    target: { value: 'p1' },
+  });
+  expect(await screen.findByText(/^Nothing learned in/)).toBeVisible();
+  expect(mock.controller.knowledgeGraph).toHaveBeenCalledTimes(1);
 });
 
 function memoryNode(id: string) {
@@ -818,6 +881,7 @@ function graphOf(ids: string[]) {
     ...emptyGraph,
     nodes: ids.map(memoryNode),
     total_entities: ids.length,
+    saved_entities: ids.length,
     shown_entities: ids.length,
     entity_types: ['fact'],
     sources: ['manual'],
@@ -1231,8 +1295,32 @@ it('a phone opens ?tab=knowledge as the memory list, read as before', async () =
     expect(mock.controller.knowledgeGraph).toHaveBeenCalledWith(
       2000,
       expect.any(AbortSignal),
+      '',
     ),
   );
+});
+
+it('a phone’s bar leads from a document’s page back to Documents, and only from there to Home', async () => {
+  onPhone();
+  mock.controller.settingsSnapshot.mockRejectedValue(new Error('offline'));
+  mock.controller.wikiStatus.mockResolvedValue({ enabled: false });
+  mock.controller.documentDetail.mockResolvedValue({
+    schema_version: 1,
+    availability: 'available',
+    document: null,
+    sections: { revision: 'one', items: [], total: 0, next_cursor: null },
+    facts: { revision: 'one', items: [], total: 0, next_cursor: null },
+  });
+  show('/?tab=knowledge&doc=doc-9');
+  expect(
+    await screen.findByText(/This document isn't in Knowledge/),
+  ).toBeVisible();
+  expect(screen.queryByRole('link', { name: 'Home' })).toBeNull();
+  // The one way back on the screen.
+  await userEvent.click(screen.getByRole('button', { name: 'Documents' }));
+  expect(location()).toBe('/?tab=knowledge');
+  expect(await screen.findByRole('radio', { name: 'Documents' })).toBeChecked();
+  expect(screen.getByRole('link', { name: 'Home' })).toBeVisible();
 });
 
 it('a phone reads Dream Cycle for Knowledge’s Activity, so it can run there', async () => {
@@ -1262,6 +1350,45 @@ it('a phone’s Home has a Knowledge row that counts what is saved and opens it'
     }),
   );
   expect(location()).toBe('/?tab=knowledge');
+});
+
+it('a phone’s Knowledge row says when search needs the person, and stays quiet while it doesn’t', async () => {
+  onPhone();
+  mock.controller.savedEntities.mockResolvedValue({
+    availability: 'available',
+    total: 12,
+  });
+  const paused = {
+    schema_version: 1,
+    state: 'memory_paused',
+    line: 'Memory is paused: nothing new is saved or recalled. Your 12 memories are kept.',
+    detail: '',
+    percent: null,
+    action: {
+      kind: 'turn_on',
+      label: 'Turn on',
+      href: '/settings/knowledge',
+    },
+  };
+  mock.controller.searchHealth.mockResolvedValue(paused);
+  const { unmount } = show();
+  expect(
+    await screen.findByRole('button', {
+      name: 'Open Knowledge: 12 memories · Memory is paused: nothing new is saved or recalled',
+    }),
+  ).toBeVisible();
+  unmount();
+
+  mock.controller.searchHealth.mockResolvedValue({
+    ...paused,
+    state: 'ready',
+    line: 'Search ready · on this computer',
+    action: null,
+  });
+  show();
+  expect(
+    await screen.findByRole('button', { name: 'Open Knowledge: 12 memories' }),
+  ).toBeVisible();
 });
 
 it('a phone’s Home asks once whether this host can dictate and Talk, for the docked Ask box', async () => {

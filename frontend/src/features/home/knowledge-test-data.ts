@@ -4,6 +4,7 @@ import type userEvent from '@testing-library/user-event';
 import { onTestFinished, vi } from 'vitest';
 import type {
   KnowledgeDreamState,
+  KnowledgeGraphNode,
   KnowledgeGraphSnapshot,
   KnowledgeHomeProps,
   KnowledgeNodeDetail,
@@ -90,7 +91,29 @@ export const populated: KnowledgeGraphSnapshot = {
   entity_types: ['fact', 'person', 'preference'],
   sources: ['document', 'extraction', 'manual'],
   status_counts: { active: 1, needs_review: 1, superseded: 0, archived: 1 },
+  project: '',
+  saved_entities: 3,
+  project_counts: {},
+  left_out: 0,
 };
+
+/** Every saved memory, counted as the server counts them. */
+export function savedMemories(
+  nodes: KnowledgeGraphNode[],
+): KnowledgeGraphSnapshot {
+  const counts: Record<string, number> = {};
+  for (const id of nodes.flatMap((node) => node.project_ids ?? []))
+    counts[id] = (counts[id] ?? 0) + 1;
+  return {
+    ...populated,
+    nodes,
+    total_entities: nodes.length,
+    shown_entities: nodes.length,
+    saved_entities: nodes.length,
+    project_counts: counts,
+    left_out: nodes.filter((node) => node.project_ids === null).length,
+  };
+}
 
 export const empty: KnowledgeGraphSnapshot = {
   ...populated,
@@ -104,6 +127,7 @@ export const empty: KnowledgeGraphSnapshot = {
   entity_types: [],
   sources: [],
   status_counts: {},
+  saved_entities: 0,
 };
 
 export const idleDream: KnowledgeDreamState = {

@@ -52,10 +52,10 @@ def crowd(tmp_path, monkeypatch, reload_for_data_dir):
     chat = threads.create_thread("Orchard chat", chat_project_id=ids["Orchard"])
     monkeypatch.setattr("row_bot.tool_outputs.current_thread_id", lambda: chat)
     return {"kg": kg, "policy": policy, "reconcile": reconcile, "extraction": extraction, "tool": tool,
-            "dream": dream, "chat": chat, "monkeypatch": monkeypatch, **ids}
+            "dream": dream, "chat": chat, "chat_projects": chat_projects, "monkeypatch": monkeypatch, **ids}
 
 
-def _add(world, project: str, by: str, memories: list[tuple[str, str, str]]) -> list[str]:
+def _add(world, project: str, by: str, memories: list[tuple[str, str, str]], kind: str = "fact") -> list[str]:
     """Memories a project's chats or its document taught, each newer than the ones before: ``(id, subject, text)``."""
     kg = world["kg"]
     source = f"document:in_{project.lower()}" if by == "document" else "extraction"
@@ -65,8 +65,8 @@ def _add(world, project: str, by: str, memories: list[tuple[str, str, str]]) -> 
         [(start,)] = conn.execute("SELECT COUNT(*) FROM entities")
         conn.executemany(
             "INSERT INTO entities(id,entity_type,subject,description,properties,source,created_at,updated_at)"
-            " VALUES(?,'fact',?,?,?,?,?,?)",
-            [(eid, subject, text, properties, source, *[f"2026-12-01T00:00:00.{start + number:06}"] * 2)
+            " VALUES(?,?,?,?,?,?,?,?)",
+            [(eid, kind, subject, text, properties, source, *[f"2026-12-01T00:00:00.{start + number:06}"] * 2)
              for number, (eid, subject, text) in enumerate(memories)])
         conn.commit()
     finally:

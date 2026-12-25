@@ -57,8 +57,8 @@ def test_public_docs_inventory_has_core_sections() -> None:
     def opens_its_row(row: dict) -> bool:
         route = urlsplit(row["app_route"])
         page = f"/app-v2/settings/{row['page_id']}"
-        # A row that is its own page (an app such as Google) opens that page.
-        return (route.path == page and route.fragment == row["anchor"]) or (
+        # A row that is its own page (an app such as Google) opens that page; one that lives in Home, its tab.
+        return route.path == "/app-v2/" and route.query.startswith("tab=") or (route.path == page and route.fragment == row["anchor"]) or (
             route.path.startswith(page + "/") and not route.fragment
         )
 

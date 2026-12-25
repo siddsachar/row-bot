@@ -35,6 +35,8 @@ _ROUTINE_RE = re.compile(
 # Words that are also nouns are changes only as the name's verb: tag_issue, not get_tag.
 _ROUTINE_FIRST_RE = re.compile(r"^(tag|label|mark|archive|close|star|link|attach|copy)(_|$)", re.IGNORECASE)
 _READ_RE = re.compile(r"^(read|get|list|search|find|inspect|describe|count|query|fetch|status|lookup)(_|$)", re.IGNORECASE)
+# Redis's own names for reading one thing. Whole names only: hset, hdel and json_set are one letter or word away.
+_REDIS_READS = {"hget", "hgetall", "hexists", "json_get"}
 # A read that says it runs a read ("Execute a SELECT query", "Run a search") is still a read (B306).
 _RUNS_A_READ = re.compile(r"(^|_)(run|exec|execute)s?_(an?_|the_)?(select|search|read_only|readonly)(?!_into)(_|$)",
                           re.IGNORECASE)
@@ -66,6 +68,9 @@ _READ_OBJECTS = {"commit", "run", "order", "post", "comment", "share", "invite",
 # otherwise it may be a second verb ("search_book_flight"). After another word it is part of a noun ("workflow run").
 _NOUN_AFTER = {"id", "ids", "detail", "details", "status", "statuses", "log", "logs", "info", "history", "items",
                "files", "metadata", "summary", "count", "artifacts", "usage", "jobs", "comments", "reviews"}
+# Names of one thing whose first word reads as a verb by itself: GitLab's merge requests, Stripe's payment intents.
+_ONE_THING = {"merge": {"request", "requests"},
+              "payment": {"intent", "intents", "method", "methods", "link", "links"}}
 # In a description, an object is a noun after one of these ("for a commit", "a specific workflow run"), never
 # straight after a joining word ("or post a new one").
 _BEFORE_A_NOUN = {"a", "an", "the", "each", "this", "that", "its", "their", "your", "one", "of", "for", "by", "from",
@@ -181,7 +186,8 @@ def _read_objects(name: str) -> set[str] | None:
             continue
         base, plural = found
         after = words[index + 1] if index + 1 < len(words) else ""
-        if not plural and index == 1 and after and after not in _NOUN_AFTER:
+        if (not plural and index == 1 and after and after not in _NOUN_AFTER
+                and after not in _ONE_THING.get(base, ())):
             return None
         objects.add(base)
     return objects
@@ -196,7 +202,8 @@ def _without_objects(words: str, objects: set[str]) -> str:
         found = _object(word)
         if found and found[0] in objects and (index == 0 or parts[index - 1] not in _JOINING) and (
                 found[1] or _BEFORE_A_NOUN & set(parts[max(0, index - 3):index])
-                or (index + 1 < len(parts) and parts[index + 1] in _NOUN_AFTER)):
+                or (index + 1 < len(parts)
+                    and (parts[index + 1] in _NOUN_AFTER or parts[index + 1] in _ONE_THING.get(found[0], ())))):
             continue
         kept.append(word)
     return "_".join(kept)
@@ -226,6 +233,9 @@ def _classify(tool_name: str, description: str, tool: Any) -> str:
         return "high_impact" if said else "mutation"
     read_only = _annotation_value(tool, "readOnlyHint")
     if read_only is True:
+        return "read_only"
+    says_a_change = _SAYS_HIGH_IMPACT.search(words) or _SAYS_A_CHANGE.search(words)
+    if read_only is not False and name in _REDIS_READS and not says_a_change:
         return "read_only"
     if read_only is not False and _READ_RE.match(name):
         # Any other change or high-impact word in its description and it asks first (never runs on its own).

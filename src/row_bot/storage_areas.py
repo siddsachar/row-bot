@@ -59,8 +59,8 @@ def _starting(folder: Path, *prefixes: str) -> list[Path]:
 
 def _chats() -> tuple[list[Path], list[Path]]:
     data, workspace = _data(), _workspace()
-    own = [data / name for name in ("media", "thread_ui", "memory_vectors", "vector_store", "vault", "document_index",
-                                    "document_ingestion")]
+    own = [data / name for name in ("media", "recordings", "thread_ui", "memory_vectors", "vector_store", "vault",
+                                    "document_index", "document_ingestion")]
     own += _starting(data, "threads.db", "memory.db") + [data / "inbox"]
     leave = _starting(data, "memory.db.pre-") + _duplicates()[0] + _document_copies()[0]
     if workspace is not None:

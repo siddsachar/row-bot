@@ -301,8 +301,14 @@ export class HttpTransport implements ClientTransport {
   knowledgeChangeLog(signal?: AbortSignal) {
     return wire.getKnowledgeChangeLog(this.base, this.session(), signal);
   }
-  knowledgeGraph(limit = 250, signal?: AbortSignal) {
-    return wire.getKnowledgeGraph(this.base, this.session(), limit, signal);
+  knowledgeGraph(limit = 250, signal?: AbortSignal, project = '') {
+    return wire.getKnowledgeGraph(
+      this.base,
+      this.session(),
+      limit,
+      signal,
+      project,
+    );
   }
   monitorSnapshot(signal?: AbortSignal) {
     return wire.getMonitorSnapshot(this.base, this.session(), signal);
@@ -356,6 +362,12 @@ export class HttpTransport implements ClientTransport {
   }
   stopRecording(recordingId: string, signal?: AbortSignal) {
     return wire.stopRecording(this.base, this.session(), recordingId, signal);
+  }
+  saveRecording(recordingId: string, signal?: AbortSignal) {
+    return wire.saveRecording(this.base, this.session(), recordingId, signal);
+  }
+  revealRecording(recordingId: string, signal?: AbortSignal) {
+    return wire.revealRecording(this.base, this.session(), recordingId, signal);
   }
   conversationSandbox(conversationId: string, signal?: AbortSignal) {
     return wire.getConversationSandbox(
@@ -1691,6 +1703,45 @@ export class HttpTransport implements ClientTransport {
       signal,
     );
   }
+  reviewDocumentKeep(
+    conversation: string,
+    body: wire.DocumentKeepReviewRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.reviewDocumentKeep(
+      this.base,
+      this.session(),
+      conversation,
+      body,
+      signal,
+    );
+  }
+  executeDocumentKeep(
+    conversation: string,
+    command: wire.Command,
+    signal?: AbortSignal,
+  ) {
+    return wire.executeDocumentKeep(
+      this.base,
+      this.session(),
+      conversation,
+      command,
+      signal,
+    );
+  }
+  documentKeepReceipt(
+    conversation: string,
+    command: string,
+    signal?: AbortSignal,
+  ) {
+    return wire.getDocumentKeepReceipt(
+      this.base,
+      this.session(),
+      conversation,
+      command,
+      signal,
+    );
+  }
   runtimeInstallation(runtime: string, signal?: AbortSignal) {
     return wire.getRuntimeInstallation(
       this.base,
@@ -2106,6 +2157,9 @@ export class HttpTransport implements ClientTransport {
   }
   settleIntegration(body: wire.IntegrationSettleRequest, signal?: AbortSignal) {
     return wire.settleIntegrationItem(this.base, this.session(), body, signal);
+  }
+  stopIntegration(body: wire.IntegrationSettleRequest, signal?: AbortSignal) {
+    return wire.stopIntegrationItem(this.base, this.session(), body, signal);
   }
   uploadIntegration(file: Blob, name: string, signal?: AbortSignal) {
     return wire.uploadIntegrationFile(
@@ -2871,6 +2925,7 @@ export class HttpTransport implements ClientTransport {
     tier?: string,
     cursor?: string,
     signal?: AbortSignal,
+    project = '',
   ) {
     return wire.getSavedEntities(
       this.base,
@@ -2883,6 +2938,7 @@ export class HttpTransport implements ClientTransport {
       25,
       cursor,
       signal,
+      project,
     );
   }
   savedDocuments(
@@ -2900,6 +2956,21 @@ export class HttpTransport implements ClientTransport {
       cursor,
       signal,
       project,
+    );
+  }
+  documentDetail(
+    documentId: string,
+    sectionsCursor?: string,
+    factsCursor?: string,
+    signal?: AbortSignal,
+  ) {
+    return wire.getDocumentDetail(
+      this.base,
+      this.session(),
+      documentId,
+      sectionsCursor,
+      factsCursor,
+      signal,
     );
   }
   cachedTools(

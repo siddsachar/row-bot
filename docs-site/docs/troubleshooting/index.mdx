@@ -65,7 +65,7 @@ Start with what Row-Bot already tells you. The sidebar's attention indicator app
 
 ## Knowledge And Monitor Problems
 
-- If Knowledge is empty, turn on memory in Settings › Memory or add documents in Knowledge › Documents.
+- If Knowledge is empty, turn on memory in Settings › Memory & documents or add documents in Knowledge › Documents.
 - If a memory is wrong, edit, merge or archive it in Home › Knowledge.
 - If Settings › Models › Search index says new memories are waiting to be added to search, leave it: Row-Bot adds them by itself, a minute later, then less often, and right after the search model downloads. Only a rebuild that failed says **Needs a rebuild**, with why (the disk is full, the search model didn't load, and so on).
 - If the search model's download stopped, Settings › Models says why (the disk is full, Hugging Face can't be reached, Windows didn't allow links, or Row-Bot can't write to its models folder) and shows **Partly downloaded**. Fix the cause and press **Download** again: the files already downloaded are kept.
@@ -80,12 +80,15 @@ An app that isn't ready shows one status and one fix: the main action on its pag
 | **Sign in needed** | The app needs a sign-in, or its saved sign-in stopped working. | **Sign in**, or **Sign in again**. |
 | **Key needed** | It needs a key or token. | **Add key**. |
 | **Finish setup** | Setup stopped before the end, waiting for a setting, the actions to allow, or something it needs to run. | **Continue setup**. |
-| **Working…** | Row-Bot is finishing your last change. | Wait a moment. |
+| **Working…** | Row-Bot is finishing your last change, or checking an app's files before it starts. | Wait a moment, or **Stop**. |
+| **Stopped** | You stopped it while it was starting. | **Try again**. |
 | **Needs attention** | The connection failed, or Row-Bot couldn't confirm your last change. | **Fix**, or **Retry**. |
 | **Off** | You turned it off. | **Turn on**. |
 | **Removed** | A package was removed and its saved data kept. | **Delete saved data** when you no longer need it. |
 
 - **Finishing your last change… Retry**: Row-Bot couldn't confirm that a change finished, for example because it closed part-way. **Retry** checks what happened and never repeats the change.
+- **Checking its files before it starts**: an app that runs on this computer starts only when all of its files are the ones you added, so Row-Bot reads them again each time. A large app can take a while on a slow disk; **Stop** ends it at once, and other apps connect meanwhile. After 10 minutes Row-Bot stops and offers **Try again**.
+- **Its files aren't the ones you added**: something changed the app's files, so Row-Bot didn't start it. Remove the app, then add it again.
 - **Open _program_, then check again**: the app works with a program on this computer, such as Blender. Open the program and its add-on, then choose **Check again**.
 - **Install Docker Desktop, then try again**, or **Docker Desktop isn't running on this computer**: the app runs as a container image. Install or open Docker Desktop, or choose another way to connect on the app's page.
 - **Signing in to an app from your phone**: without a public address, the browser ends on a page that doesn't load at `http://127.0.0.1`. Copy that page's whole address and paste it into the sign-in step; see [Sign in from a phone or another computer](/docs/settings/apps/#sign-in-from-a-phone-or-another-computer). If it says the address is from a different sign-in, open the sign-in page from the step again and paste the new address.

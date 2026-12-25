@@ -1117,6 +1117,17 @@
           "title": "Runs Locally",
           "type": "boolean"
         },
+        "signed_before": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlanSignedBefore"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "signed_in": {
           "anyOf": [
             {
@@ -1312,7 +1323,8 @@
           "enum": [
             "reads",
             "changes",
-            "spends"
+            "spends",
+            "account"
           ],
           "title": "Kind",
           "type": "string"
@@ -1510,6 +1522,30 @@
       "title": "PlanSignIn",
       "type": "object"
     },
+    "PlanSignedBefore": {
+      "additionalProperties": false,
+      "description": "What the person chose for the sign-in that ended: signing in again starts from it, never from less.",
+      "properties": {
+        "reads_only": {
+          "title": "Reads Only",
+          "type": "boolean"
+        },
+        "spends": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 64,
+          "title": "Spends",
+          "type": "array"
+        }
+      },
+      "required": [
+        "reads_only",
+        "spends"
+      ],
+      "title": "PlanSignedBefore",
+      "type": "object"
+    },
     "PlanSignedIn": {
       "additionalProperties": false,
       "description": "A sign-in saved before setup finished: what the service allowed, and whether it only looks things up.",
@@ -1547,6 +1583,11 @@
             }
           ],
           "default": null
+        },
+        "can_stop": {
+          "default": false,
+          "title": "Can Stop",
+          "type": "boolean"
         },
         "id": {
           "pattern": "^[a-z_]{1,32}[0-9]{0,2}$",

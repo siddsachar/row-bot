@@ -23,13 +23,17 @@ from row_bot.integrations.safe import public_url
 BLOCKING = {
     "configuration_recovery": ("attention", "retry"),
     "change_unconfirmed": ("attention", "retry"),
+    "checking_files": ("working", "none"),
     "change_in_progress": ("working", "none"),
     "auth_unsupported": ("needs_setup", "fix"),
     "sign_in_required": ("needs_sign_in", "sign_in"),
     "expired": ("needs_sign_in", "sign_in"),
     "key_required": ("needs_key", "add_key"),
+    "key_refused": ("needs_key", "add_key"),
     "inputs_required": ("needs_setup", "continue_setup"),
     "tools_changed": ("attention", "fix"),
+    "start_stopped": ("attention", "fix"),
+    "start_failed": ("attention", "fix"),
     "connection_failed": ("attention", "fix"),
     "cleanup_incomplete": ("attention", "retry"),
     "source_removed": ("attention", "fix"),
@@ -56,6 +60,7 @@ _MESSAGES = {
     "auth_unsupported": "This authentication method is not supported. Review the publisher setup requirements.",
     "sign_in_required": "Connect the account for this connection before testing its tools.",
     "expired": "The saved sign-in no longer works. Sign in again.",
+    "key_refused": "The saved key isn't accepted. Add a new one.",
     "key_required": "Connect the account for this connection before testing its tools.",
     "inputs_required": "Add the settings this connection needs.",
     "connection_failed": "The connection failed or its cleanup needs attention.",
@@ -67,6 +72,15 @@ _MESSAGES = {
     "package_setup": "Finish this package's setup and checks.",
     "package_failed": "This package failed to load or its checks failed.",
     "source_removed": "The publisher withdrew this package. Your data is kept.",
+}
+# Why an app didn't start, when Row-Bot knows (the runtime's START_PROBLEMS), and what to do about it.
+START_PROBLEMS = {
+    "files_changed": "Its files aren't the ones you added, so Row-Bot didn't start it. Remove it, then add it again.",
+    "files_unreadable": "Row-Bot couldn't read one of its files to check it, so it didn't start it. Try again.",
+    "check_too_long": "Checking its files took more than 10 minutes, so Row-Bot stopped. Nothing is wrong with it: try "
+                      "again when less is running.",
+    "check_stopped": "You stopped it before it started.",
+    "no_answer": "It didn't answer in time. Try again.",
 }
 _FAILED = {"failed", "error", "sdk_missing", "cleanup_incomplete"}
 _LOCK = threading.RLock()
@@ -89,7 +103,9 @@ def status(kind: str, lifecycle: str, blockers: list[dict]) -> dict:
         readiness, action = None, "delete_data"
     else:
         readiness, action = "ready", "turn_on" if lifecycle == "off" else "try"
-    label = "Sign in again" if blocking and blocking[0]["code"] == "expired" else LABELS[action]
+    label = {"expired": "Sign in again", "key_refused": "Change key",
+             "start_failed": "Try again", "start_stopped": "Try again"}.get(
+        blocking[0]["code"] if blocking else "", LABELS[action])
     return {"lifecycle": lifecycle, "readiness": readiness, "blockers": blocking + [b for b in blockers if b not in blocking],
             "next_action": {"kind": action, "label": label}}
 
@@ -230,6 +246,12 @@ def _locked_package(cfg: dict) -> bool:
     return found == "npm" or (found is not None and cfg.get("environment_mode") == "minimal")
 
 
+def checking(progress: tuple[int, int]) -> str:
+    """What an app does while its files are checked, with how far it is once that is known."""
+    done, total = progress
+    return "Checking its files before it starts" + (f" ({done:,} of {total:,})" if total else "")
+
+
 def mcp_blockers(setup: dict, runtime: dict, *, enabled: bool) -> list[dict]:
     """What stands between a saved MCP connection and use, from typed facts only."""
     found = []
@@ -239,13 +261,18 @@ def mcp_blockers(setup: dict, runtime: dict, *, enabled: bool) -> list[dict]:
     elif setup["auth_mode"] in {"oauth", "api_key"} and not setup["credential_configured"]:
         found.append(blocker("sign_in_required" if setup["auth_mode"] == "oauth" else "key_required"))
     elif setup["credential_configured"] and state in _FAILED | {"disconnected"} and runtime.get("sign_in_failed"):
-        found.append(blocker("expired"))
+        found.append(blocker("key_refused" if setup["auth_mode"] == "api_key" else "expired"))
     if setup.get("inputs_missing"):
         found.append(blocker("inputs_required"))
+    if state == "connecting" and runtime.get("checking") is not None:
+        found.append(blocker("checking_files", checking(runtime["checking"])))
+    problem = START_PROBLEMS.get(runtime.get("start_problem") or "", "")
     if state == "error" and runtime.get("tools_changed"):
         found.append(blocker("tools_changed", _tools_changed(runtime["tools_changed"])))
     elif state in _FAILED and not runtime.get("sign_in_failed"):
-        found.append(blocker("cleanup_incomplete" if state == "cleanup_incomplete" else "connection_failed"))
+        found.append(blocker("cleanup_incomplete") if state == "cleanup_incomplete" else
+                     blocker({"files_changed": "connection_failed", "check_stopped": "start_stopped"}.get(
+                         runtime["start_problem"], "start_failed") if problem else "connection_failed", problem))
     if state == "dependency_missing" or any(not r["available"] for r in setup["requirements"]):
         found.append(blocker("missing_runtime"))
     if setup["package_required"]:
@@ -432,7 +459,7 @@ def identity(cfg: dict) -> dict | None:
     app = apps.match(refs) or (reviewed[0] if reviewed else None)
     if app is None:
         return None
-    return app.ref(verified=bool(reviewed and reviewed[0] is app) or apps.verified(app, [ref for ref in refs if "{" not in ref]))
+    return app.ref(verified=bool(reviewed and reviewed[0] == app) or apps.verified(app, [ref for ref in refs if "{" not in ref]))
 
 
 def _app(refs: list[str]) -> dict | None:

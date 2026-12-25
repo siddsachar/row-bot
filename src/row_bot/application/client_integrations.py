@@ -429,7 +429,7 @@ def _already_added(row: dict, installed: list[dict] | None = None) -> dict | Non
             if saved.get("marketplace") == source and (saved.get("id") == entry_id or name and saved.get("registry_name") == name):
                 return item
             # Two recipes at one address (a token, a sign-in) stay two ways.
-            if same is None and way is not None and way.kind == "hosted" and not source == saved.get("marketplace") == "curated" and (apps.way_of(cfg) or (None, None))[1] is way:
+            if same is None and way is not None and way.kind == "hosted" and not source == saved.get("marketplace") == "curated" and (apps.way_of(cfg) or (None, None))[1] == way:
                 same = item
             if same is None and source == saved.get("marketplace") == "official":
                 record = record or index.lookup(entry_id)
@@ -463,7 +463,7 @@ def app_ways(app: App) -> list[dict]:
     from row_bot.mcp_client.marketplace import CURATED_STARTER_CATALOG
     sources = catalog.SOURCES
     rows = [sources["recommended"].row(e)[0] for e in CURATED_STARTER_CATALOG
-            if apps.match(["curated:" + e.id.lower(), *apps.recipe_refs(e.install)]) is app]
+            if apps.refer_to(["curated:" + e.id.lower(), *apps.recipe_refs(e.install)], app)]
     rows += [sources["official"].row(e)[0] for e in index.by_app(app.id)]
     from row_bot.integrations import builtin
     rows += builtin.app_ways(app)
@@ -471,7 +471,7 @@ def app_ways(app: App) -> list[dict]:
     try:
         from row_bot.plugins import hermes_catalog
         rows += [sources["hermes"].row(e)[0] for e in hermes_catalog.read_catalog()["entries"]
-                 if apps.match(["hermes:" + e["id"].removeprefix("hermes:"), *apps.repository_refs(e["url"])]) is app]
+                 if apps.refer_to(["hermes:" + e["id"].removeprefix("hermes:"), *apps.repository_refs(e["url"])], app)]
     except (OSError, ValueError, KeyError):
         pass
     installed = [item for item in facts.inventory()[0] if item["lifecycle"] != "available"]
@@ -571,6 +571,16 @@ def settle_item(ctx: plans.Context, *, item_id: str) -> dict:
     if row is None:  # Gone: reading a change left unfinished on it settles what it can (not_found otherwise).
         return read_item(owner_id=ctx.owner_id, item_id=item_id, validate=ctx.validate, context=ctx)[0]
     facts.settle(row, ctx.owner_id, ctx.mcp_owner_id, ctx.validate)
+    return read_item(owner_id=ctx.owner_id, item_id=item_id, validate=ctx.validate, context=ctx)[0]
+
+
+def stop_item(ctx: plans.Context, *, item_id: str) -> dict:
+    """Stop an app that is starting, as when Row-Bot itself opened, then read it. One already connected stays so."""
+    from row_bot.application.capability_runtime_controls import stop_start
+    ctx.validate()
+    row = facts.read(item_id, ctx.validate)
+    if row is not None and row["kind"] == "mcp":
+        stop_start(row["owner_ref"], validate=ctx.validate)
     return read_item(owner_id=ctx.owner_id, item_id=item_id, validate=ctx.validate, context=ctx)[0]
 
 

@@ -1,0 +1,440 @@
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import {
+  ArrowLeft,
+  MessageSquarePlus,
+  Pencil,
+  RotateCcw,
+  Trash2,
+} from 'lucide-react';
+import { clientError } from '../../api/errors';
+import type { DocumentDetail } from '../../api/types';
+import { useRuntime } from '../../runtime';
+import { absoluteTime, relativeTime } from '../../ui/format';
+import { Button, IconButton } from '../../ui/primitives';
+import { formatBytes } from '../shell/MediaPreview';
+import { modelRefName } from '../shell/model-choices';
+import { WorkspaceActionsContext } from '../shell/workspace-actions';
+import {
+  DocumentProjects,
+  documentState,
+  listOnlyDocument,
+} from '../knowledge/DocumentsCatalog';
+import { documentFailure } from '../knowledge/document-words';
+import { whereItReads } from '../knowledge/reading-place';
+import './document-page.css';
+
+type Summary = NonNullable<DocumentDetail['document']>;
+type Lists = Pick<DocumentDetail, 'sections' | 'facts'>;
+type Part = keyof Lists;
+
+const EMPTY = {
+  schema_version: 1 as const,
+  revision: '',
+  items: [],
+  total: null,
+  next_cursor: null,
+  availability: 'available' as const,
+};
+const NOTHING: Lists = { sections: EMPTY, facts: EMPTY };
+
+/** A list with its next page after it. */
+function joined<P extends { items: unknown[]; next_cursor: string | null }>(
+  list: P,
+  next: P,
+): P {
+  return {
+    ...list,
+    items: [...list.items, ...next.items],
+    next_cursor: next.next_cursor,
+  };
+}
+
+/** Read again while a document is being read, so its page follows along. */
+const WORKING = new Set(['staging', 'queued', 'indexing', 'extracting']);
+export const FOLLOW_MS = 3000;
+const RETRY_MAX_MS = 30_000;
+
+/** "Read with qwen3.8:27b on this computer" (C2): only when its processing recorded the model, and
+ * where it ran only when Row-Bot knows. The person's own server is named, never called the cloud. */
+export function readWithWords(reader: DocumentDetail['read_with']) {
+  if (!reader) return '';
+  return `Read with ${modelRefName(reader.model_ref)} ${whereItReads(reader)}`.trimEnd();
+}
+
+function fileWords(detail: DocumentDetail) {
+  const parts = [
+    detail.extension.replace(/^\./, '').toUpperCase(),
+    detail.size_bytes != null ? formatBytes(detail.size_bytes) : '',
+  ];
+  return parts.filter(Boolean).join(' · ');
+}
+
+/**
+ * A document's own page (5.6 C2), at `/?tab=knowledge&view=documents&doc=<id>`:
+ * what it is, who read it, the summary Row-Bot wrote, its sections and the
+ * facts found in it, with Ask about this, Retry and Remove. Read only: every
+ * change goes through the actions the library already reviews.
+ */
+export default function DocumentPage({
+  id,
+  changes = 0,
+  onBack,
+  onRemove,
+  onRetry,
+}: {
+  id: string;
+  /** Counts up when the documents changed elsewhere on the page. */
+  changes?: number;
+  /** Left out where the screen around it has the way back (a phone). */
+  onBack?: () => void;
+  onRemove?: (item: Summary) => void;
+  onRetry?: (item: Summary) => void;
+}) {
+  const { controller, knowledgeOwner } = useRuntime();
+  const workspace = useContext(WorkspaceActionsContext);
+  const [detail, setDetail] = useState<DocumentDetail | null>(null);
+  const [problem, setProblem] = useState('');
+  const [lists, setLists] = useState<Lists>(NOTHING);
+  // What is on the page, for a read that starts later than it was drawn.
+  const shown = useRef<Lists>(NOTHING);
+  const [more, setMore] = useState<Part | ''>('');
+  const [tick, setTick] = useState(0);
+  // Reads that failed in a row: the page tries again by itself, more slowly.
+  const [failures, setFailures] = useState(0);
+
+  /** One read of the page, with as much of each list as is asked for (by default, as is open). */
+  const readPage = useCallback(
+    async (signal?: AbortSignal, want?: Partial<Record<Part, number>>) => {
+      const read = await controller.documentDetail(
+        id,
+        undefined,
+        undefined,
+        signal,
+      );
+      if (!read || signal?.aborted) return;
+      const next: Lists = { sections: read.sections, facts: read.facts };
+      for (const part of ['sections', 'facts'] as const) {
+        const open = shown.current[part];
+        const pages = want?.[part] ?? 0;
+        // Nothing changed: keep what the person opened as it is.
+        if (!pages && open.revision === read[part].revision) {
+          if (open.items.length) next[part] = open as never;
+          continue;
+        }
+        const length = Math.max(pages, open.items.length);
+        while (next[part].next_cursor && next[part].items.length < length) {
+          const cursor = next[part].next_cursor;
+          const rest = await controller.documentDetail(
+            id,
+            part === 'sections' ? cursor : undefined,
+            part === 'facts' ? cursor : undefined,
+            signal,
+          );
+          if (!rest || signal?.aborted) return;
+          next[part] = joined(next[part], rest[part]) as never;
+        }
+      }
+      shown.current = next;
+      setLists(next);
+      setDetail(read);
+      setProblem('');
+      setFailures(0);
+    },
+    [controller, id],
+  );
+
+  useEffect(() => {
+    const abort = new AbortController();
+    readPage(abort.signal).catch((error: unknown) => {
+      if (abort.signal.aborted) return;
+      setProblem(clientError(error).message);
+      setFailures((value) => value + 1);
+    });
+    return () => abort.abort();
+  }, [readPage, changes, tick]);
+
+  const working = Boolean(
+    detail?.document &&
+    WORKING.has(detail.document.status) &&
+    !detail.document.waiting,
+  );
+  useEffect(() => {
+    if (!working && !failures) return;
+    const timer = window.setTimeout(
+      () => setTick((value) => value + 1),
+      Math.min(FOLLOW_MS * 2 ** Math.max(0, failures - 1), RETRY_MAX_MS),
+    );
+    return () => window.clearTimeout(timer);
+  }, [working, detail, failures]);
+
+  const showMore = async (part: Part) => {
+    const from = shown.current[part];
+    if (!from.next_cursor || more) return;
+    setMore(part);
+    try {
+      const read = await controller.documentDetail(
+        id,
+        part === 'sections' ? from.next_cursor : undefined,
+        part === 'facts' ? from.next_cursor : undefined,
+      );
+      if (!read) return;
+      // The page read itself again meanwhile: its lists are the newer ones.
+      if (
+        shown.current[part] === from &&
+        read[part].revision === from.revision
+      ) {
+        shown.current = {
+          ...shown.current,
+          [part]: joined(from, read[part]),
+        };
+        setLists(shown.current);
+      } else await readPage(undefined, { [part]: from.items.length + 1 });
+    } catch (error) {
+      // The list changed since this page of it: read it again, that much longer.
+      if (clientError(error).code === 'cursor_expired')
+        await readPage(undefined, { [part]: from.items.length + 1 }).catch(
+          (again: unknown) => setProblem(clientError(again).message),
+        );
+      else setProblem(clientError(error).message);
+    } finally {
+      setMore('');
+    }
+  };
+
+  const back = onBack && (
+    <Button variant="ghost" className="document-page-back" onClick={onBack}>
+      <ArrowLeft size={16} aria-hidden />
+      Documents
+    </Button>
+  );
+  if (!detail)
+    return (
+      <section className="document-page" aria-label="Document" aria-busy>
+        {back}
+        {problem ? (
+          <p role="alert">
+            This document's page couldn't be opened: {problem} Row-Bot tries
+            again by itself.
+          </p>
+        ) : (
+          <p className="muted">Reading the document…</p>
+        )}
+      </section>
+    );
+  const item = detail.document;
+  if (!item)
+    return (
+      <section className="document-page" aria-label="Document">
+        {back}
+        <p>
+          {detail.availability === 'unavailable'
+            ? "Your documents couldn't be read just now. Try again in a moment."
+            : "This document isn't in Knowledge. It may have been removed."}
+        </p>
+      </section>
+    );
+
+  const removed = item.record_state === 'removed';
+  const failure = documentFailure(item.status, item.error_code);
+  const editor = knowledgeOwner?.get();
+  const file = fileWords(detail);
+  const added = detail.created_at;
+  // Clear finished takes a document's upload, and its sections go with it.
+  const cleared =
+    item.record_state === 'record_only' && !item.id.startsWith('legacy:');
+  const { sections, facts } = lists;
+  const readWith = readWithWords(detail.read_with);
+  const ask = workspace?.newChat;
+
+  return (
+    <section className="document-page" aria-label={item.name}>
+      {back}
+      <header className="document-page-head">
+        <div>
+          <h2>{item.name}</h2>
+          <p className="document-page-meta">
+            <span>{documentState(item)}</span>
+            {file && <span>{file}</span>}
+            {added && (
+              <span>
+                Added{' '}
+                <time dateTime={added} title={absoluteTime(added)}>
+                  {relativeTime(added)}
+                </time>
+              </span>
+            )}
+            {!added && detail.completed_at && (
+              <span>
+                Read{' '}
+                <time
+                  dateTime={detail.completed_at}
+                  title={absoluteTime(detail.completed_at)}
+                >
+                  {relativeTime(detail.completed_at)}
+                </time>
+              </span>
+            )}
+          </p>
+          {readWith && <p className="document-page-meta">{readWith}</p>}
+          {failure && <p className="document-page-reason">{failure}</p>}
+          {item.projects?.length ? (
+            <DocumentProjects projects={item.projects} />
+          ) : null}
+        </div>
+        <div
+          className="document-page-actions"
+          role="toolbar"
+          aria-label="Document actions"
+        >
+          {ask && !removed && (
+            <Button
+              variant="secondary"
+              className="small"
+              onClick={() => ask(`About ${item.name}: `)}
+            >
+              <MessageSquarePlus size={16} aria-hidden />
+              Ask about this
+            </Button>
+          )}
+          {onRetry && item.status === 'failed' && !removed && (
+            <IconButton label="Retry" onClick={() => onRetry(item)}>
+              <RotateCcw size={16} aria-hidden />
+            </IconButton>
+          )}
+          {onRemove && !removed && (
+            <IconButton label="Remove" onClick={() => onRemove(item)}>
+              <Trash2 size={16} aria-hidden />
+            </IconButton>
+          )}
+        </div>
+      </header>
+
+      <PagePart
+        title="Summary"
+        action={
+          editor && detail.summary_id ? (
+            <IconButton
+              size="sm"
+              label="Edit summary"
+              onClick={() => editor.open(detail.summary_id)}
+            >
+              <Pencil size={14} aria-hidden />
+            </IconButton>
+          ) : null
+        }
+      >
+        {detail.summary ? (
+          <p className="document-page-summary">
+            {detail.summary}
+            {detail.summary_truncated ? '…' : ''}
+          </p>
+        ) : (
+          <p className="muted">
+            {removed
+              ? 'Its summary left with it.'
+              : listOnlyDocument(item)
+                ? 'It never reached search, so Row-Bot has nothing from it.'
+                : item.status === 'completed'
+                  ? 'Row-Bot has no summary of this document.'
+                  : 'Row-Bot writes a summary once it has read the whole document.'}
+          </p>
+        )}
+      </PagePart>
+
+      {sections.total ? (
+        <PagePart title={`Sections · ${sections.total}`}>
+          <ol className="document-page-sections">
+            {sections.items.map((section) => (
+              <li key={section.index} value={section.index + 1}>
+                {section.summary}
+                {section.truncated ? '…' : ''}
+              </li>
+            ))}
+          </ol>
+          {sections.next_cursor && (
+            <Button
+              variant="ghost"
+              className="settings-link"
+              disabled={more === 'sections'}
+              onClick={() => void showMore('sections')}
+            >
+              Show more sections
+            </Button>
+          )}
+        </PagePart>
+      ) : cleared ? (
+        <PagePart title="Sections">
+          <p className="muted">
+            Row-Bot's notes on each section went when its finished upload was
+            cleared. The document is still in Knowledge.
+          </p>
+        </PagePart>
+      ) : null}
+
+      {facts.total ? (
+        <PagePart title={`Facts found · ${facts.total}`}>
+          <ul className="document-page-facts">
+            {facts.items.map((fact) => (
+              <li key={fact.id}>
+                {editor ? (
+                  <button
+                    type="button"
+                    className="document-page-fact"
+                    aria-label={`Open ${fact.subject}`}
+                    onClick={() => editor.open(fact.id)}
+                  >
+                    <strong>{fact.subject}</strong>
+                    <span>{fact.description}</span>
+                  </button>
+                ) : (
+                  <span className="document-page-fact">
+                    <strong>{fact.subject}</strong>
+                    <span>{fact.description}</span>
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+          {facts.next_cursor && (
+            <Button
+              variant="ghost"
+              className="settings-link"
+              disabled={more === 'facts'}
+              onClick={() => void showMore('facts')}
+            >
+              Show more facts
+            </Button>
+          )}
+        </PagePart>
+      ) : null}
+      {problem && <p role="alert">{problem}</p>}
+    </section>
+  );
+}
+
+function PagePart({
+  title,
+  action,
+  children,
+}: {
+  title: string;
+  action?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <section className="document-page-part" aria-label={title}>
+      <div className="document-page-part-head">
+        <h3>{title}</h3>
+        {action}
+      </div>
+      {children}
+    </section>
+  );
+}

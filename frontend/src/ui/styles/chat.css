@@ -2374,6 +2374,11 @@ button.conversation-waiting-chip:hover {
   color: var(--text-muted);
   font-size: var(--text-12);
 }
+.recording-card-kept {
+  color: var(--text-muted);
+  font-size: var(--text-12);
+  overflow-wrap: anywhere;
+}
 .recording-card[data-state='recording'] .transcript-card-icon {
   color: var(--status-warning-text);
 }
@@ -3025,6 +3030,18 @@ button.conversation-waiting-chip:hover {
 .rich-attachment-caption strong {
   color: var(--text-secondary);
   font-weight: var(--weight-medium);
+}
+.rich-attachment-caption .icon-action {
+  align-self: center;
+}
+/* A file card with Keep in Knowledge beside it (H2). */
+.rich-attachment[data-keep] {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.rich-attachment[data-keep] > .media-preview {
+  min-width: 0;
 }
 .message-user .rich-attachment {
   margin: 8px 0 0;
@@ -4477,6 +4494,36 @@ button.attachment-tile-face:hover {
   right: 8px;
   transform: translateY(-50%);
 }
+/* Its dialog: each choice, and what holds for both, stands on its own. */
+.keep-in-knowledge {
+  display: grid;
+  gap: 12px;
+}
+/* Keep in Knowledge (H2): in view on a file the model sees only part of, else on hover. It stands
+   clear of ×, whose target reaches further into the tile than it looks. */
+.attachment-tile[data-keep] {
+  --tile-keep-room: 60px;
+}
+.attachment-tile[data-keep] .attachment-tile-face {
+  max-width: calc(210px + var(--tile-keep-room));
+  padding-inline-end: var(--tile-keep-room);
+}
+.attachment-tile[data-keep][data-cut] .attachment-tile-face {
+  max-width: calc(270px + var(--tile-keep-room));
+}
+.attachment-tile-keep.button.icon-action {
+  position: absolute;
+  top: 50%;
+  right: calc(var(--icon-action-size) - var(--tile-remove-overhang));
+  opacity: 0;
+  transform: translateY(-50%);
+  transition: opacity var(--motion-popover) var(--ease-out);
+}
+.attachment-tile[data-cut] .attachment-tile-keep.button,
+.attachment-tile:hover .attachment-tile-keep.button,
+.attachment-tile:focus-within .attachment-tile-keep.button {
+  opacity: 1;
+}
 .attachment-tile-progress {
   position: absolute;
   inset: auto 8px 6px;
@@ -4526,14 +4573,19 @@ button.attachment-tile-face:hover {
   .composer-attachments {
     --tile-remove-overhang: 14px;
   }
+  .attachment-tile[data-keep] {
+    --tile-keep-room: 84px;
+  }
 }
 @media (hover: none), (pointer: coarse) {
+  .attachment-tile-keep.button.icon-action,
   .attachment-tile-remove.button.icon-action {
     opacity: 1;
   }
 }
 @media (prefers-reduced-motion: reduce) {
   .attachment-tile-progress > span,
+  .attachment-tile-keep.button.icon-action,
   .attachment-tile-remove.button.icon-action {
     transition: none;
   }
@@ -5232,6 +5284,20 @@ button.attachment-tile-face:hover {
 }
 .keep-going-check > svg {
   flex: none;
+}
+/* Its mark lines up with the check line it becomes. */
+.button.keep-going-offer {
+  justify-self: start;
+  max-width: 100%;
+  margin-inline-start: -8px;
+  padding-inline: 8px;
+  overflow-wrap: anywhere;
+  font-size: var(--text-12);
+}
+@media (pointer: fine) {
+  .button.keep-going-offer {
+    min-height: 28px;
+  }
 }
 .keep-going-check[data-tone='accent'] > svg {
   color: var(--accent-solid);

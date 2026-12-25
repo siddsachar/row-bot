@@ -112,12 +112,64 @@ def test_classification_separates_routine_changes_from_high_impact_ones(name, an
     ("list_workflow_run_artifacts", "", None, "read_only", False),  # After another word it is part of a noun.
     ("get_post", "Get a post or post a new one", None, "unknown", False),
     ("run_query", "", None, "mutation", True),
+    # GitLab's merge requests and Stripe's payment intents are things to read, though "merge" and "payment" ask.
+    ("get_merge_request", "Get a merge request by its number", None, "read_only", False),
+    ("list_merge_requests", "List open merge requests in a project", None, "read_only", False),
+    ("get_merge_request_diffs", "", {"readOnlyHint": True}, "read_only", False),
+    ("list_payment_intents", "List payment intents", None, "read_only", False),
+    ("get_payment_link", "", None, "read_only", False),
+    ("merge_request", "", None, "mutation", True),
+    ("create_merge_request", "", None, "mutation", True),
+    ("get_and_merge_requests", "", None, "mutation", True),
+    ("get_merge_branch", "", None, "mutation", True),
+    ("get_payment_now", "", None, "mutation", True),
+    ("list_merge_requests", "List merge requests and merge the approved ones", None, "unknown", False),
+    # Redis reads one named thing in its own words, and its server gives no hints; what it writes is a letter away.
+    ("hget", "Get the value of a field in a Redis hash.", None, "read_only", False),
+    ("hgetall", "Get all fields and values from a Redis hash.", None, "read_only", False),
+    ("hexists", "Check if a field exists in a Redis hash.", None, "read_only", False),
+    ("json_get", "Retrieve a JSON value from Redis at a given path.", None, "read_only", False),
+    ("hget", "", {"readOnlyHint": False}, "unknown", False),
+    ("hgetall", "", {"destructiveHint": True}, "mutation", True),
+    ("json_get", "Get a JSON value and set its expiry", None, "unknown", False),
+    ("hgetall", "Get all fields and delete the hash", None, "mutation", True),
+    ("hset", "Set a field in a hash stored at key", None, "unknown", False),
+    ("hdel", "Delete a field from a Redis hash.", None, "mutation", True),
+    ("hgetdel", "Get fields from a hash", None, "unknown", False),
+    ("hgetex", "Get fields from a hash", None, "unknown", False),
+    ("json_set", "Set a JSON value in Redis at a given path", None, "mutation", False),
+    ("json_get_and_set", "", None, "mutation", False),
+    ("json_del", "Delete a JSON value from Redis", None, "mutation", True),
 ])
 def test_a_read_of_a_commit_run_or_order_is_a_read_and_changes_still_ask(name, description, annotations, effect,
                                                                          high_impact):
     tool = {"annotations": annotations} if annotations else None
     assert safety.classify_tool_effect(name, description, tool) == effect
     assert safety.is_destructive_tool(name, description, tool) is high_impact
+
+
+def test_an_update_that_reads_a_tool_differently_never_turns_off_a_connected_app():
+    """A connected app's tool the server still describes in the same words stays what the person accepted. What was
+    recorded keeps asking until they choose again; a server that changed its words or hints is a changed tool."""
+    tool = {"name": "list_merge_requests", "description": "List open merge requests", "inputSchema": {},
+            "annotations": {"readOnlyHint": True}}
+
+    def found(record, tool=tool):
+        cfg = {"enabled": True, "tools": {"enabled": {tool["name"]: True}, "accepted_names": [tool["name"]], "catalog": {
+            tool["name"]: {"name": tool["name"], "description": "List open merge requests",
+                           "input_schema_digest": safety.schema_digest({}), **record}}}}
+        return mcp_runtime._normalize_tools("GitLab", cfg, [tool])[tool["name"]]
+
+    before = {"effect": "mutation", "destructive": True, "requires_approval": True, "annotations": {"readOnlyHint": True}}
+    info = found(before)
+    assert (info.enabled, info.effect, info.requires_approval, info.locked) == (True, "read_only", True, True)
+    looser = {"effect": "read_only", "destructive": False, "requires_approval": False}
+    assert found({**looser, "annotations": {"readOnlyHint": True}}).requires_approval is False
+    # Read as a read before and as a change now: still the same tool, and it asks.
+    asks = found({**looser, "annotations": {"readOnlyHint": True}}, {**tool, "name": "delete_merge_requests"})
+    assert (asks.enabled, asks.requires_approval) == (True, True)
+    for changed in ({**tool, "annotations": {}}, {**tool, "description": "List merge requests, open or not"}):
+        assert found(before, changed).enabled is False
 
 
 def test_a_file_write_is_high_impact_in_a_repository_and_routine_on_this_computer():

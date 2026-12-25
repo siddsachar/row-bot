@@ -22,15 +22,31 @@ pytestmark = [pytest.mark.subsystem, pytest.mark.installer]
 SHA = "0123456789abcdef0123456789abcdef01234567"
 
 
+#: A whole nightly's jobs, as GitHub names them; a job skipped before its matrix is read keeps its template name.
+WHOLE_NIGHTLY = {
+    "Full suite (ubuntu-24.04 1/2)": "success", "Full suite (ubuntu-24.04 2/2)": "success",
+    "Full suite (windows-latest 1/1)": "success",
+    "Full suite (macos-latest 1/2)": "success", "Full suite (macos-latest 2/2)": "success",
+    "Browser nightly set (Chromium desktop and phone)": "success",
+    "Linux package / verify-linux": "success", "Linux package / verify-windows": "skipped",
+    "Installers (weekly)": "skipped",
+}
+SKIPPED_SUITE = "Full suite (${{ matrix.os }} ${{ matrix.shard }})"
+
+
+def _without(*parts: str) -> dict[str, str]:
+    return {name: end for name, end in WHOLE_NIGHTLY.items() if not name.startswith(parts)} | {SKIPPED_SUITE: "skipped"}
+
+
 class FakeGitHub:
     """Answers the gh queries the gate makes, and records them. The nightly runs on the commit are
-    *nightly_polls*, one list per time the gate asks (the last one again after that); each run's full
-    suite ended as *suite* says, one conclusion per job."""
+    *nightly_polls*, one list per time the gate asks (the last one again after that); each run's jobs
+    ended as *jobs* says."""
 
     def __init__(self, *, ci_ok: list[str], nightly_green: int = 0, fail: bool = False,
                  nightly_polls: list[list[tuple[str, str]]] | None = None,
-                 suite: tuple[str, ...] = ("success", "success")):
-        self.suite = suite
+                 jobs: dict[str, str] | None = None):
+        self.jobs = WHOLE_NIGHTLY if jobs is None else jobs
         self.ci_ok = ci_ok
         self.nightly_polls = nightly_polls or [[("completed", "success")] * nightly_green]
         self.fail = fail
@@ -43,9 +59,7 @@ class FakeGitHub:
             return subprocess.CompletedProcess(argv, 1, stdout="", stderr="HTTP 401")
         if argv[:2] == ["gh", "api"] and "/actions/runs/" in argv[2]:
             assert argv[2].startswith("repos/owner/row-bot/actions/runs/10")
-            jobs = [{"name": "Linux package / verify-linux", "conclusion": "success"},
-                    *({"name": f"Full suite (an-os {n}/{len(self.suite)})", "conclusion": conclusion}
-                      for n, conclusion in enumerate(self.suite, 1))]
+            jobs = [{"name": name, "conclusion": conclusion} for name, conclusion in self.jobs.items()]
             return subprocess.CompletedProcess(argv, 0, stdout=json.dumps({"jobs": jobs}), stderr="")
         if argv[:2] == ["gh", "api"]:
             assert argv[2].startswith(f"repos/owner/row-bot/commits/{SHA}/check-runs?check_name=ci-ok")
@@ -104,18 +118,35 @@ def test_a_green_commit_passes_and_says_whether_a_nightly_run_passed(
     assert output.strip() == f"nightly_green={expected}"
 
 
-@pytest.mark.parametrize("suite", [("skipped",), ("success", "skipped"), ()], ids=["weekly run", "one shard", "no suite"])
-def test_a_nightly_that_did_not_run_the_whole_full_suite_does_not_count(repository, monkeypatch, suite) -> None:
-    """A skipped job leaves a run successful, as the weekly run's full suite does."""
-    code, output = _run(repository, monkeypatch, FakeGitHub(ci_ok=["success"], nightly_green=1, suite=suite))
+@pytest.mark.parametrize("jobs", [
+    {SKIPPED_SUITE: "skipped", "Installers (weekly) / verify-windows": "success"},
+    _without("Full suite (windows", "Full suite (macos"),
+    _without("Full suite (ubuntu"),
+    _without() | {"Browser nightly set (Chromium desktop and phone)": "skipped"},
+    _without("Linux package") | {"Linux package": "skipped"},
+    WHOLE_NIGHTLY | {"Full suite (macos-latest 2/2)": "skipped"},
+    {},
+], ids=["weekly run", "without Windows and macOS", "without Linux", "without the browser", "without the package",
+        "one shard", "no jobs"])
+def test_a_nightly_that_left_a_part_out_does_not_count(repository, monkeypatch, jobs) -> None:
+    """A skipped job leaves a run successful, so a green run in part looks like a whole one."""
+    code, output = _run(repository, monkeypatch, FakeGitHub(ci_ok=["success"], nightly_green=1, jobs=jobs))
 
     assert code == 0 and output.strip() == "nightly_green=false"
 
 
-def test_the_gate_knows_the_full_suites_jobs_by_the_name_nightly_gives_them() -> None:
+def test_the_gate_knows_every_part_by_the_name_nightly_gives_it() -> None:
     nightly = yaml.safe_load(Path(".github/workflows/nightly.yml").read_text(encoding="utf-8"))
+    names = []
+    for job in nightly["jobs"].values():
+        for row in job.get("strategy", {}).get("matrix", {}).get("include", [{}]):
+            name = job["name"]
+            for key, value in row.items():
+                name = name.replace("${{ matrix." + key + " }}", str(value))
+            names.append(name)
 
-    assert nightly["jobs"]["python-full"]["name"].startswith("Full suite (")
+    for part in gate.NIGHTLY_PARTS:
+        assert any(name.startswith(part.split(" / ")[0]) for name in names), part
 
 
 def test_a_nightly_still_going_on_the_commit_is_waited_for_instead_of_run_again(repository, monkeypatch) -> None:

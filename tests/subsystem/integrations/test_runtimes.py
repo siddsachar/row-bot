@@ -60,6 +60,25 @@ def test_the_exact_lock_is_reviewed_before_anything_is_installed(npm_server):
     assert not tools.calls  # A self-contained package never runs npm at all.
 
 
+def test_removing_an_app_deletes_the_package_downloaded_for_it(npm_server, tmp_path):
+    """Remove says it removes the app from this computer; its package stayed (Redis's is 100 MB)."""
+    _, plan = api.read_item(owner_id="owner", item_id=item())
+    plan_id = str(uuid4())
+    paused = api.start_plan(context(), plan_id=plan_id, item_id=item(), digest=plan["digest"])
+    digest = next(s for s in paused["steps"] if s["type"] == "runtime")["review"]["digest"]
+    asked = plans.resume(context(review_digest=digest), plan_id)
+    access = next(s for s in asked["steps"] if s["type"] == "access")["access"]
+    assert plans.resume(context(tools_digest=access["tools_digest"]), plan_id)["state"] == "completed"
+    folder = tmp_path / "mcp_packages" / config.read_saved_configuration().document["servers"]["Synthetic"]["managed_launch"]["id"]
+    assert folder.is_dir()
+    _, off = api.read_item(owner_id="owner", item_id=item(), intent="turn_off")
+    assert api.start_plan(context(), plan_id=str(uuid4()), item_id=item(), intent="turn_off", digest=off["digest"])["state"] == "completed"
+    assert folder.is_dir()  # Off only: turning it on needs no download.
+    _, remove = api.read_item(owner_id="owner", item_id=item(), intent="remove")
+    removed = api.start_plan(context(), plan_id=str(uuid4()), item_id=item(), intent="remove", digest=remove["digest"])
+    assert removed["state"] == "completed" and not folder.exists() and "_package_folder" not in removed
+
+
 def test_a_container_app_needs_docker_on_this_computer(owner, monkeypatch):
     document = json.loads(config.CONFIG_PATH.read_text())
     document["servers"]["Synthetic"] = {"transport": "stdio", "command": "docker", "enabled": False,
@@ -170,13 +189,13 @@ def test_a_picked_bundle_is_reviewed_then_unpacked_privately_and_asks_for_its_se
     requirements_node = requirements.managed_command_path
     requirements.managed_command_path = lambda runtime, command: "managed-node"
     try:
-        command, args = packages.resolve_launch(saved, args=[str(a) for a in saved["args"]])
+        command, args = packages.launch_command(saved, args=[str(a) for a in saved["args"]])
     finally:
         requirements.managed_command_path = requirements_node
     assert command == "managed-node" and args[0] == str(root) + "/server/index.js"
     (root / "server/index.js").write_text("// changed after review")
     with pytest.raises(ValueError, match="integrity_changed"):
-        packages.resolve_launch(saved)
+        packages.check_launch(saved)
 
 
 def test_a_bundle_changed_after_signing_is_refused_when_picked(owner, tmp_path, monkeypatch, signers):
@@ -204,7 +223,7 @@ def test_a_bundle_runs_with_node_from_its_private_folder(bundled, tmp_path):
     review = next(s for s in paused["steps"] if s["type"] == "runtime")["review"]
     plans.resume(context(review_digest=review["digest"]), plan_id)
     saved = next(cfg for cfg in config.read_saved_configuration().document["servers"].values() if cfg.get("bundle"))
-    command, args = packages.resolve_launch(saved, args=[str(a).replace("{folder}", str(tmp_path)) for a in saved["args"]])
+    command, args = packages.launch_command(saved, args=[str(a).replace("{folder}", str(tmp_path)) for a in saved["args"]])
     result = subprocess.run([command, *args], input='{"jsonrpc":"2.0","id":1,"method":"initialize"}\n', capture_output=True,
                             text=True, timeout=30, env={**{key: value for key, value in __import__("os").environ.items()
                                                        if key in {"SYSTEMROOT", "WINDIR", "TEMP", "TMP"}}, "NOTES_TOKEN": "ok"})

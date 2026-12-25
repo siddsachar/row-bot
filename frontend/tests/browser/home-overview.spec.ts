@@ -291,12 +291,12 @@ const busy: Staged = {
       status: 'warn',
       detail: 'Rebuild recommended',
       checked_at: NOW / 1000 - 600,
-      settings_tab: 'Documents',
+      settings_tab: 'Memory & documents',
       network: false,
       stale: false,
       fix: {
         kind: 'open',
-        href: '/settings/documents',
+        href: '/?tab=knowledge&view=documents',
         target: null,
         name: 'Documents',
       },
@@ -409,6 +409,19 @@ test('empty profile: the greeting, "All quiet", the Ask box and quick starts', a
         availability: 'available',
       })),
     );
+  // The row says when search needs the person; this server has no search model.
+  await page.route('**/api/v1/knowledge/search-health', (route) =>
+    route.fulfill({
+      json: {
+        schema_version: 1,
+        state: 'ready',
+        line: 'Search ready · on this computer',
+        detail: '',
+        percent: null,
+        action: null,
+      },
+    }),
+  );
   const { home, summary } = await openHome(page);
   await expect(summary).toHaveText('All quiet.');
   await expect(

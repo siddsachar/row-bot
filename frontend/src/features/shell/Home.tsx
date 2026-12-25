@@ -27,7 +27,7 @@ import type {
 } from '../../api/types';
 import { useClientState, useRuntime } from '../../runtime';
 import { useLiveUpdate } from '../../live';
-import { Skeleton, Tabs } from '../../ui/primitives';
+import { Button, Skeleton, Tabs } from '../../ui/primitives';
 import { useOverlay } from '../../ui/overlays';
 import type {
   KnowledgeDreamState,
@@ -60,7 +60,8 @@ import {
   KNOWLEDGE_DOCUMENTS_HREF,
   SEARCH_MODEL_HREF,
 } from '../knowledge/document-words';
-import SearchHealth from '../knowledge/SearchHealth';
+import SearchHealth, { useSearchHealth } from '../knowledge/SearchHealth';
+import { holdsEverything } from '../home/knowledge-scope';
 import { neverUsed, type HomeVoice } from './new-chat';
 import { useAttention } from './needs';
 import { LEARNING_VIEWS, type LearningView } from '../learning/learning-views';
@@ -194,6 +195,16 @@ export default function Home({
   );
   const knowledgeDocument =
     (tab === 'knowledge' && search.get('doc')) || undefined;
+  const showDocument = (id: string | null) =>
+    setSearch(
+      (current) => {
+        const next = new URLSearchParams(current);
+        if (id) next.set('doc', id);
+        else next.delete('doc');
+        return next;
+      },
+      { replace: !id },
+    );
   const projects = useProjects(tab === 'knowledge');
   const projectNames = useMemo(
     () =>
@@ -215,6 +226,10 @@ export default function Home({
   const [knowledgeError, setKnowledgeError] = useState('');
   const [knowledgeReload, setKnowledgeReload] = useState(0);
   const [graphLimit, setGraphLimit] = useState(GRAPH_DEFAULT_LIMIT);
+  // Once every memory is loaded, a scope only hides some of them. Past the
+  // limit it is read on its own, so none of its memories is cut for another's.
+  const [memoryScope, setMemoryScope] = useState(memoryProject);
+  const readScope = knowledge && holdsEverything(knowledge) ? '' : memoryScope;
   const [importing, setImporting] = useState(false);
   const importIO = useMemo(() => memoryImportIO(controller), [controller]);
   // Review memory: the whole memory, or one import's (from its done step).
@@ -292,7 +307,7 @@ export default function Home({
     if (!phone || !identity || !backgroundReady || tab !== 'overview') return;
     const abort = new AbortController();
     const count = (
-      key: keyof KnowledgeCounts,
+      key: 'memories' | 'documents',
       read: Promise<{ availability: string; total: number | null }>,
     ) =>
       read.then(
@@ -315,6 +330,12 @@ export default function Home({
     );
     return () => abort.abort();
   }, [backgroundReady, controller, identity, knowledgeReload, phone, tab]);
+  // And when search needs the person: Knowledge itself has the fix.
+  const searchHealth = useSearchHealth(
+    phone && identity && backgroundReady && tab === 'overview'
+      ? controller.searchHealth
+      : undefined,
+  );
   const { value: attention, refresh: refreshAttention } =
     useAttention(loadAttention);
   const reloadMonitor = () => {
@@ -360,16 +381,20 @@ export default function Home({
   }, [controller, identity]);
   useEffect(() => {
     if (tab !== 'knowledge' || !identity) return;
-    const key = `${identity}:${knowledgeReload}:${graphLimit}`;
+    const key = `${identity}:${knowledgeReload}:${graphLimit}:${readScope}`;
     if (
       knowledgeRead.current.key === key &&
       Date.now() - knowledgeRead.current.at < REUSE_MS
-    )
+    ) {
+      // Back on the scope that is loaded, before another one's read ended.
+      setKnowledgeLoading(false);
+      setKnowledgeError('');
       return;
+    }
     const abort = new AbortController();
     setKnowledgeLoading(true);
     setKnowledgeError('');
-    controller.knowledgeGraph(graphLimit, abort.signal).then(
+    controller.knowledgeGraph(graphLimit, abort.signal, readScope).then(
       (value) => {
         knowledgeRead.current = { at: Date.now(), key };
         setKnowledge(value);
@@ -382,7 +407,7 @@ export default function Home({
       },
     );
     return () => abort.abort();
-  }, [controller, graphLimit, identity, knowledgeReload, tab]);
+  }, [controller, graphLimit, identity, knowledgeReload, readScope, tab]);
   useEffect(() => {
     // A phone reads it only for Knowledge's Dream Cycle: its Home lists nothing
     // from Monitor (its Today and Monitor stay on the computer).
@@ -436,12 +461,13 @@ export default function Home({
     (query: KnowledgeMemoryQuery, cursor?: string, signal?: AbortSignal) =>
       controller.knowledgeEntities(
         query.query ?? '',
-        undefined,
+        query.entityType,
         query.status,
-        undefined,
+        query.source,
         undefined,
         cursor,
         signal,
+        query.project,
       ),
     [controller],
   );
@@ -738,10 +764,18 @@ export default function Home({
       {phone && tab === 'knowledge' && (
         // Knowledge opens from Home's own row on a phone (5.6 E1): the way back.
         <header className="phone-home-back">
-          <AppLink to="/" className="button ghost">
-            <ChevronLeft size={20} aria-hidden />
-            Home
-          </AppLink>
+          {knowledgeDocument ? (
+            // A document's own page: back to the documents it came from.
+            <Button variant="ghost" onClick={() => showDocument(null)}>
+              <ChevronLeft size={20} aria-hidden />
+              Documents
+            </Button>
+          ) : (
+            <AppLink to="/" className="button ghost">
+              <ChevronLeft size={20} aria-hidden />
+              Home
+            </AppLink>
+          )}
         </header>
       )}
       <Suspense fallback={<Skeleton label="Opening Home" />}>
@@ -815,7 +849,10 @@ export default function Home({
                     chooseTab('workflows', taskId ? { workflow: taskId } : {})
                   }
                   onOpenTab={(next) => chooseTab(next)}
-                  knowledge={known}
+                  knowledge={{
+                    ...known,
+                    search: searchHealth?.action ? searchHealth.line : '',
+                  }}
                   refreshConversation={refreshConversation}
                   onResumeAgentWork={async (row) => {
                     await controller.intent(
@@ -865,8 +902,10 @@ export default function Home({
                   snapshot={knowledge}
                   projectNames={projectNames}
                   initialProject={memoryProject}
+                  onScopeChange={setMemoryScope}
                   initialView={knowledgeView}
                   initialDocument={knowledgeDocument}
+                  onDocument={showDocument}
                   loading={knowledgeLoading}
                   error={knowledgeError}
                   reload={() => setKnowledgeReload((value) => value + 1)}

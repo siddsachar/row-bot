@@ -1,7 +1,10 @@
 """The featured app catalog: real routes, sourced facts, findable by name and job, featured first."""
+from concurrent.futures import ThreadPoolExecutor
+import contextlib
 import json
 from pathlib import Path
 import re
+import threading
 
 import pytest
 
@@ -9,6 +12,7 @@ from row_bot.application import client_integrations as api
 from row_bot.integrations import apps, icons, index, inputs
 from row_bot.integrations.safe import TtlCache
 from row_bot.mcp_client import marketplace, registry_snapshot
+from tests.helpers.registry import use_directory
 
 ROUTES = ("curated:", "registry:", "endpoint:", "account:", "channel:", "tool:", "hermes:", "bundled:")
 BUILT_IN = ("account:", "channel:", "tool:")
@@ -236,6 +240,29 @@ def test_a_way_that_does_not_hold_together_is_refused(tmp_path, monkeypatch, way
         load(ways)
 
 
+def test_looking_things_up_asks_every_app_for_enough_to_read_and_the_sheet_says_the_same(monkeypatch):
+    """Salesforce's only permission marked as reading was staying signed in: looking things up asked for that alone.
+    For every app in the directory, what the sheet calls reading and what the sign-in asks for agree."""
+    from row_bot.integrations import permissions
+    from row_bot.mcp_client.auth import read_scope
+    signing_in, unsplit = {"openid", "profile", "email", "offline_access", "refresh_token"}, set()
+    for app in apps.catalog()[0].values():
+        for way in app.ways:
+            if not way.scopes:
+                continue
+            monkeypatch.setattr(apps, "way_of", lambda cfg, found=(app, way): found)
+            kinds = {item["name"]: item["kind"] for item in permissions.offered({})}
+            assert not [name for name, kind in kinds.items() if kind == "reads" and name.lower() in signing_in], app.id
+            asked = set(read_scope(" ".join(kinds), permissions.reads({})).split()) or set(kinds)  # "" asks for all.
+            if "reads" in kinds.values():
+                assert {name for name in asked if kinds[name] == "reads"}, app.id
+                assert not {name for name in asked if kinds[name] in {"changes", "spends"}}, app.id
+            else:
+                assert asked == set(kinds), app.id  # Nothing that only reads: asked for whole, never for signing in alone.
+                unsplit.add(app.id)
+    assert {"salesforce", "gitlab"} <= unsplit and "paypal" not in unsplit
+
+
 def test_a_thousand_tools_never_search_the_whole_directory_a_thousand_times(monkeypatch):
     """An app's reviewed way is asked about for each of its tools, on the thread every connected app shares."""
     from row_bot.mcp_client import runtime
@@ -248,3 +275,28 @@ def test_a_thousand_tools_never_search_the_whole_directory_a_thousand_times(monk
     tools = [{"name": f"create_thing_{n}", "description": "Create a thing", "inputSchema": {}} for n in range(1000)]
     assert len(runtime._normalize_tools(app.name, cfg, tools)) == 1000
     assert len(read) < 100 * len(tools)  # Each lookup reads its own way's addresses, not every app's.
+
+
+def test_two_threads_that_come_first_together_read_the_directory_once(tmp_path, monkeypatch):
+    """Nightly 51697482651: each kept a copy of its own, the names from one and the apps from the other, and no card
+    could be offered for a named app until Row-Bot restarted."""
+    use_directory(monkeypatch, tmp_path)
+    meet, reads, shipped = threading.Barrier(2), [], apps._PATH
+
+    class Slow:
+        """The file, with the first reader waiting for the second one, which a single read never lets in."""
+        def exists(self):
+            return True
+
+        def read_text(self, **options):
+            reads.append(threading.get_ident())
+            with contextlib.suppress(threading.BrokenBarrierError):
+                meet.wait(timeout=0.3)
+            return shipped.read_text(**options)
+
+    monkeypatch.setattr(apps, "_PATH", Slow())
+    with ThreadPoolExecutor(2) as pool:
+        directory, index = pool.submit(apps.catalog), pool.submit(apps._name_index)
+        known, by_name = directory.result(timeout=20)[0], index.result(timeout=20)[1]
+    assert len(reads) == 1
+    assert known["notion"] is by_name["notion"] is apps.catalog()[0]["notion"]

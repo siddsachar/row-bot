@@ -195,6 +195,35 @@ it('shows an attached picture from its thumbnail and reads the whole file only w
   );
 });
 
+it('offers Keep in Knowledge on a sent document, never on a recording (H2)', () => {
+  mediaAddress.mockResolvedValue('/media/call');
+  const file = (name: string, mime_type: string) => ({
+    id: `attachment:${name}`,
+    type: 'attachment' as const,
+    attachment_ref: `conversation-a:${name}`,
+    name,
+    mime_type,
+    size_bytes: 2048,
+    revision: '1',
+  });
+  render(
+    <TranscriptBlocks
+      blocks={[
+        file(
+          'notes.docx',
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        ),
+        file('call.wav', 'audio/wav'),
+      ]}
+    />,
+  );
+  expect(
+    screen
+      .getAllByRole('button', { name: /in Knowledge/ })
+      .map((button) => button.getAttribute('aria-label')),
+  ).toEqual(['Keep notes.docx in Knowledge']);
+});
+
 it('keeps the words that streamed in as they are when their message is saved', () => {
   const words = 'Let me look.\n\n- the notes\n- the plan';
   const view = render(
