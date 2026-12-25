@@ -1,6 +1,7 @@
 import { resolve } from 'node:path';
 import { defineConfig, type ProxyOptions } from 'vite';
 import react from '@vitejs/plugin-react';
+import { guardStart } from './src/api/start-guard';
 import { bootstrapTheme, TOKENS } from './src/ui/theme-model';
 
 const backend = new URL(
@@ -88,6 +89,16 @@ export default defineConfig({
         return html.replace(
           '<!-- row-bot-theme-bootstrap -->',
           `<script>(${bootstrapTheme.toString()})(${JSON.stringify(TOKENS)})</script>`,
+        );
+      },
+    },
+    {
+      // The pages' own script: it answers when the app's can't load.
+      name: 'row-bot-start-guard',
+      transformIndexHtml(html) {
+        return html.replace(
+          '<!-- row-bot-start-guard -->',
+          () => `<script>(${guardStart.toString()})()</script>`,
         );
       },
     },
