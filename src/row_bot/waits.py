@@ -1011,7 +1011,10 @@ def _usage(state: dict[str, Any]) -> tuple[int, float | None]:
 
 
 def _workflow_draft(record: dict[str, Any]) -> dict[str, Any]:
-    """What "Make this a workflow" fills the workflow editor with; the person reviews and saves it."""
+    """What "Make this a workflow" fills the workflow editor with, the chat's project included (5.6); the person
+    reviews and saves it."""
+    from row_bot.chat_projects import open_project_of
+
     spec = record["spec"]
     focus = f" Only lines containing “{spec['focus']}” count." if spec.get("focus") else ""
     then = f"\n\nThen: {spec['then']}" if spec.get("then") else ""
@@ -1023,7 +1026,8 @@ def _workflow_draft(record: dict[str, Any]) -> dict[str, Any]:
         prompt = f"Read {spec.get('url')} and compare it with the last run in this conversation.{focus}"
     prompt += " Tell me only what changed; if nothing did, say so in a line." + then
     return {"name": f"Watch: {record['label']}"[:80], "prompt": prompt[:4_000],
-            "every_minutes": max(1, round(_interval(record) / 60))}
+            "every_minutes": max(1, round(_interval(record) / 60)),
+            "chat_project_id": open_project_of(record["conversation_id"])}
 
 
 def _watch_view(record: dict[str, Any], now: float) -> dict[str, Any]:

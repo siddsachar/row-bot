@@ -7027,6 +7027,7 @@ export type WatchView = {
   "workflow": WatchWorkflowDraft;
 };
 export type WatchWorkflowDraft = {
+  "chat_project_id"?: string;
   "every_minutes": number;
   "name": string;
   "prompt": string;
@@ -23634,6 +23635,7 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "description": "What \"Make this a workflow\" fills the workflow editor with (B4); the person reviews it and saves.",
 "properties": {
+"chat_project_id": {"default":"","maxLength":128,"title":"Chat Project Id","type":"string"},
 "every_minutes": {"maximum":10080,"minimum":1,"title":"Every Minutes","type":"integer"},
 "name": {"maxLength":80,"minLength":1,"title":"Name","type":"string"},
 "prompt": {"maxLength":4000,"minLength":1,"title":"Prompt","type":"string"},
