@@ -11679,6 +11679,8 @@ class ProjectDocumentList(WireModel):
     revision: str = Field(min_length=64, max_length=64)
     items: list[ProjectDocument] = Field(max_length=100)
     limit: int = Field(ge=1, le=100)
+    # Memory is off: a waiting document is only made searchable, never read.
+    memory_off: bool = False
 
 
 class ProjectDocumentsAddRequest(WireModel):

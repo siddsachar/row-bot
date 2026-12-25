@@ -10140,6 +10140,7 @@ export type ProjectDeleteResult = {
 export type ProjectDocumentList = {
   "items": Array<ProjectDocument>;
   "limit": number;
+  "memory_off"?: boolean;
   "project_id": string;
   "revision": string;
   "schema_version": 1;
@@ -29915,6 +29916,7 @@ const wireSchemas: Record<string, any> = {
 "properties": {
 "items": {"items":{"$ref":"#/$defs/ProjectDocument"},"maxItems":100,"title":"Items","type":"array"},
 "limit": {"maximum":100,"minimum":1,"title":"Limit","type":"integer"},
+"memory_off": {"default":false,"title":"Memory Off","type":"boolean"},
 "project_id": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Project Id","type":"string"},
 "revision": {"maxLength":64,"minLength":64,"title":"Revision","type":"string"},
 "schema_version": {"const":1,"title":"Schema Version","type":"integer"},

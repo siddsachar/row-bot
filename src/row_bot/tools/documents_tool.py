@@ -88,17 +88,23 @@ _UNREAD = {
     "reading": "still being read",
     "failed": "couldn't be read; Home › Knowledge › Documents says why",
 }
+_WAITING_MEMORY_OFF = (
+    "already in Knowledge but not searchable yet; memory is off, so the person presses Make searchable beside it, under "
+    "Being added in Home › Knowledge › Documents, and Row-Bot has none of the text until then")
 
 
 def _unread(documents: tuple[tuple[str, str], ...]) -> str:
     """Which documents couldn't be searched, by name, and why: without the names a model looks for the files.
     A file's name is somebody else's text, so it is cleaned as it is in the prompt."""
+    from row_bot import memory_switch
     from row_bot.chat_project_prompt import _document_name
 
     parts = []
     for state, words in _UNREAD.items():
         names = [_document_name(name) for name, each in documents if each == state]
         if names:
+            if state == "waiting" and not memory_switch.memory_on():
+                words = _WAITING_MEMORY_OFF
             more = f" and {len(names) - _NAMED} more" if len(names) > _NAMED else ""
             parts.append(", ".join(f'"{name}"' for name in names[:_NAMED]) + f"{more}: {words}.")
     # A model told only that one isn't read goes looking for the file itself.

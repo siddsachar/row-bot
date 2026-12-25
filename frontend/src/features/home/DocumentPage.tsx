@@ -343,7 +343,7 @@ export default function DocumentPage({
                 ? 'It never reached search, so Row-Bot has nothing from it.'
                 : item.status === 'completed'
                   ? 'Row-Bot has no summary of this document.'
-                  : 'Row-Bot writes a summary once it has read the whole document.'}
+                  : 'Row-Bot writes a summary only when it reads the whole document.'}
           </p>
         )}
       </PagePart>

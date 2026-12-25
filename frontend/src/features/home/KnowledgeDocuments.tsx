@@ -120,7 +120,7 @@ const showList = () =>
     ?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
 
 /** The empty library: what documents are for, with three ways to use them. */
-function DocumentsIntro() {
+function DocumentsIntro({ memoryOff }: { memoryOff: boolean }) {
   return (
     <div className="knowledge-documents-intro">
       <p>
@@ -128,6 +128,9 @@ function DocumentsIntro() {
         writes a summary you can check, links what it learns to your memory, and
         cites the page when it answers.
       </p>
+      {memoryOff && (
+        <p>Memory is off, so for now it only makes them searchable.</p>
+      )}
       <ul aria-label="Ways to use documents">
         <li>
           <FileText size={16} aria-hidden />
@@ -498,7 +501,7 @@ export default function KnowledgeDocuments({
       aria-label="Documents"
       role="region"
     >
-      {empty && <DocumentsIntro />}
+      {empty && <DocumentsIntro memoryOff={settings.memoryOff} />}
       {uploads && (
         <DocumentUploadPanel
           owner={uploads}
@@ -508,6 +511,7 @@ export default function KnowledgeDocuments({
           onAddAndProcess={processing && queue ? processWhenListed : undefined}
           onView={showList}
           compact={phone && !empty}
+          memoryOff={settings.memoryOff}
         />
       )}
       <div className="knowledge-documents-list" data-documents-list>
@@ -515,6 +519,7 @@ export default function KnowledgeDocuments({
           <DocumentQueuePanel
             owner={queue}
             onProcess={processing ? processBatch : undefined}
+            memoryOff={settings.memoryOff}
           />
         )}
         {processingSelectionError && (

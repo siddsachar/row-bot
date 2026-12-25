@@ -14,6 +14,8 @@ import {
 export function useDocumentSettings(): {
   documents: SettingsSnapshot['documents'] | undefined;
   mutation: SettingsMutationIO | null;
+  /** Memory is off: no model reads a document, it is only made searchable. */
+  memoryOff: boolean;
 } {
   const { controller } = useRuntime();
   const state = useClientState('handshake');
@@ -55,5 +57,9 @@ export function useDocumentSettings(): {
         defaults: snapshot.defaults?.documents,
       }
     : null;
-  return { documents: snapshot?.documents, mutation };
+  return {
+    documents: snapshot?.documents,
+    mutation,
+    memoryOff: snapshot?.knowledge.memory_enabled === false,
+  };
 }

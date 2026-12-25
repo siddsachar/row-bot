@@ -189,7 +189,7 @@ it('a document only made searchable shows what it has, and a failed one offers R
   );
   expect(
     await screen.findByText(
-      'Row-Bot writes a summary once it has read the whole document.',
+      'Row-Bot writes a summary only when it reads the whole document.',
     ),
   ).toBeVisible();
   expect(screen.queryByText(/^Read with/)).toBeNull();

@@ -284,6 +284,7 @@ export function DocumentUploads({
   onAddAndProcess,
   onView,
   compact = false,
+  memoryOff = false,
 }: {
   session: DocumentUploadsSession;
   /** The "Read documents with" choice, shown beside the actions (F26). */
@@ -294,6 +295,8 @@ export function DocumentUploads({
   onView?: () => void;
   /** One line to tap, for a phone whose documents are what counts. */
   compact?: boolean;
+  /** Memory is off: files are only made searchable, so nothing here promises reading. */
+  memoryOff?: boolean;
 }) {
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const inputId = useId();
@@ -324,6 +327,7 @@ export function DocumentUploads({
   const duplicates =
     added?.files?.filter((file) => file.status === 'skipped_duplicate')
       .length ?? 0;
+  const one = added?.files?.length === 1;
   return (
     <section
       aria-label="Document uploads"
@@ -411,7 +415,7 @@ export function DocumentUploads({
       )}
       {state.files.length > 0 && !added && (
         <div className="document-add-actions">
-          {modelControl}
+          {!memoryOff && modelControl}
           <div className="action-cluster">
             {onAddAndProcess && (
               <Button
@@ -419,7 +423,7 @@ export function DocumentUploads({
                 disabled={disabled}
                 onClick={() => add(true)}
               >
-                Add and read
+                {memoryOff ? 'Add and make searchable' : 'Add and read'}
               </Button>
             )}
             <Button
@@ -447,11 +451,15 @@ export function DocumentUploads({
             {plural(added.files?.length ?? state.files.length, 'document')}{' '}
             added
             {duplicates > 0 && ` (${duplicates} already in your documents)`}
-            {processing
-              ? '. Reading starts below, unless a cloud model needs your OK or memory is off.'
-              : added.files?.length === 1
-                ? '. It waits until you start reading it.'
-                : '. They wait until you start reading them.'}
+            {memoryOff
+              ? processing
+                ? `. Memory is off, so Row-Bot only makes ${one ? 'it' : 'them'} searchable, below.`
+                : `. ${one ? 'It waits' : 'They wait'} until you choose Make searchable.`
+              : processing
+                ? '. Reading starts below, unless a cloud model needs your OK or memory is off.'
+                : one
+                  ? '. It waits until you start reading it.'
+                  : '. They wait until you start reading them.'}
           </span>
           {onView && (
             <Button variant="ghost" className="settings-link" onClick={onView}>
