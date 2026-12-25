@@ -284,7 +284,6 @@ test('Owner-review Settings shell keeps every routed owner in one grouped respon
     'models',
     'voice',
     'knowledge',
-    'documents',
     'tracker',
     'tools',
     'skills',
@@ -410,11 +409,15 @@ test('Owner-review phone Settings reach representative owners from one list of p
     name: 'Settings',
     exact: true,
   });
-  // Its name is the header row (D7); Documents and Preferences are in More
-  // settings, and go back there.
+  // Its name is the header row (D7); Preferences is in More settings, and
+  // goes back there.
   const heading = settings.getByRole('heading', { level: 1 });
-  for (const id of ['models', 'documents', 'apps', 'preferences'] as const) {
-    const label = id[0].toUpperCase() + id.slice(1);
+  for (const [id, label] of [
+    ['models', 'Models'],
+    ['knowledge', 'Memory & documents'],
+    ['apps', 'Apps'],
+    ['preferences', 'Preferences'],
+  ] as const) {
     const link = await phoneSettingLink(page, label);
     expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     await link.click();
@@ -423,7 +426,7 @@ test('Owner-review phone Settings reach representative owners from one list of p
     await assertNoOverflow(page);
     await screenshot(page, info, `settings-shell-phone-${id}`);
     await accessibility(page, info, `settings-shell-phone-${id}`);
-    const more = ['documents', 'preferences'].includes(id);
+    const more = id === 'preferences';
     await page
       .getByRole('link', {
         name: more ? 'Back to More settings' : 'Back to Settings',

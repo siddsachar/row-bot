@@ -24,6 +24,8 @@ export default function MemoryLinks({ refreshKey }: { refreshKey: string }) {
     return () => abort.abort();
   }, [controller, refreshKey]);
   if (health?.availability !== 'available' || !health.entities) return null;
+  // The server counts a memory on its own as a group of one; people don't.
+  const groups = health.connected_components - health.isolated_entities;
   const types = health.entity_types
     .map((item) => `${humanizeToken(item.kind)} ${item.count.toLocaleString()}`)
     .join(' · ');
@@ -43,22 +45,24 @@ export default function MemoryLinks({ refreshKey }: { refreshKey: string }) {
           </strong>
           {types && <p>{types}</p>}
         </li>
-        <li>
-          <strong>
-            {plural(health.connected_components, 'group')} of linked memories
-          </strong>
-          <p>
-            The largest holds{' '}
-            {plural(health.largest_component, 'memory', 'memories')}.
-          </p>
-        </li>
-        <li>
-          <strong>
-            {plural(health.isolated_entities, 'memory', 'memories')} on{' '}
-            {health.isolated_entities === 1 ? 'its' : 'their'} own
-          </strong>
-          <p>Not linked to any other memory yet.</p>
-        </li>
+        {groups > 0 && (
+          <li>
+            <strong>{plural(groups, 'group')} of linked memories</strong>
+            <p>
+              The largest holds{' '}
+              {plural(health.largest_component, 'memory', 'memories')}.
+            </p>
+          </li>
+        )}
+        {health.isolated_entities > 0 && (
+          <li>
+            <strong>
+              {plural(health.isolated_entities, 'memory', 'memories')} on{' '}
+              {health.isolated_entities === 1 ? 'its' : 'their'} own
+            </strong>
+            <p>Not linked to any other memory yet.</p>
+          </li>
+        )}
       </ul>
     </section>
   );

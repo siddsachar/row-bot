@@ -39,9 +39,25 @@ it('says how many memories there are and how well they connect', async () => {
   });
   expect(links).toHaveTextContent('599 memories · 956 links');
   expect(links).toHaveTextContent('Fact 411 · Person 23');
-  expect(links).toHaveTextContent('60 groups of linked memories');
+  expect(links).toHaveTextContent('59 groups of linked memories');
   expect(links).toHaveTextContent('The largest holds 538 memories.');
   expect(links).toHaveTextContent('1 memory on its own');
+});
+
+it('counts no groups when every memory is on its own', async () => {
+  show({
+    ...health,
+    entities: 20,
+    relations: 0,
+    connected_components: 20,
+    largest_component: 1,
+    isolated_entities: 20,
+  });
+  const links = await screen.findByRole('region', {
+    name: 'How your memories link',
+  });
+  expect(links).toHaveTextContent('20 memories on their own');
+  expect(links).not.toHaveTextContent('of linked memories');
 });
 
 it.each([

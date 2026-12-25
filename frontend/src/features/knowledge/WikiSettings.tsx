@@ -868,7 +868,7 @@ export default function WikiSettings({
     return (
       <SettingsGroup
         title="Markdown copy (Obsidian)"
-        note="Your wiki vault: a folder of linked Markdown files that Row-Bot keeps up to date with your memories. Checking sync only reads: it changes nothing and uses no model."
+        note="Your wiki vault: a folder of linked Markdown files that Row-Bot keeps up to date with your memories."
         anchor="wiki-vault"
         surface={false}
         className="settings-knowledge-wiki-panel"
