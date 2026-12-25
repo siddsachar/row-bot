@@ -487,3 +487,54 @@ def test_a_catalog_card_never_opens_a_connection_that_went_elsewhere(isolated):
 def test_a_name_the_person_gave_is_kept(isolated):
     _server(url="https://tools.example.net/mcp", transport="streamable_http", tools={"server_title": "Acme Notes"})
     assert "Work" in _names()
+
+
+def test_saved_connections_are_matched_with_what_shipped_and_never_the_network(isolated, tmp_path, monkeypatch):
+    """Installed servers were never told about: a replaced package by the directory, a Registry one by its record."""
+    import socket
+    from row_bot.mcp_client import marketplace
+    from row_bot.mcp_client.registry_signals import Repository
+    from tests.helpers.registry import use_directory, use_registry
+    from tests.subsystem.mcp.test_switch_to_successor import HOSTED, OLD, acme
+    use_directory(monkeypatch, tmp_path, acme(HOSTED, OLD))
+    record = marketplace.MarketplaceEntry("io.github.fan/tool@2.0.0", "Tool", "A tool.", "official", url="https://github.com/fan/tool",
+        install={"transport": "stdio", "command": "npx", "args": ["-y", "fan-tool@2.0.0"]},
+        metadata={"canonical_name": "io.github.fan/tool", "version": "2.0.0", "status": "deprecated", "setup_digest": "a" * 64})
+    use_registry(monkeypatch, tmp_path, [record], repositories={"github.com/fan/kept": Repository(5, 1, True, "", "MIT")})
+    monkeypatch.setattr(socket.socket, "connect", lambda *a: pytest.fail("matching asked the network"))
+    monkeypatch.setattr(marketplace, "_fetch_json", lambda *a, **k: pytest.fail("matching asked the network"))
+
+    def state(**fields):
+        _server(**fields)
+        facts.invalidate()
+        return (_work()["upkeep"] or {}).get("state")
+    npx = {"transport": "stdio", "url": "", "command": "npx"}
+    assert state(**npx, args=["-y", "acme-mcp@0.1.0"], source={}) == "deprecated"
+    assert state(**npx, args=["-y", "fan-tool@1.0.0"],  # An older version than the one the Registry lists now.
+                 source={"marketplace": "official", "id": "io.github.fan/tool@1.0.0", "registry_name": "io.github.fan/tool"}) == "deprecated"
+    assert state(source={"marketplace": "official", "id": "io.github.fan/x@1.0.0", "registry_name": "io.github.fan/x",
+                         "url": "https://github.com/fan/kept"}) == "archived"
+    assert state(args=["-y", "own-server"], source={}) is None  # The person's own: nothing shipped says anything of it.
+
+
+def test_a_server_inside_a_package_says_it_is_no_longer_kept_up_and_offers_no_switch(isolated, tmp_path, monkeypatch):
+    """The package brings it, so the package is what gets updated."""
+    from row_bot.application import plugin_commands
+    from row_bot.application.capability_configuration_controls import _server_id
+    from row_bot.plugins import state
+    from tests.helpers.registry import use_directory
+    from tests.subsystem.mcp.test_switch_to_successor import HOSTED, OLD, acme
+    use_directory(monkeypatch, tmp_path, acme(HOSTED, OLD))
+    cfg = {"transport": "stdio", "command": "npx", "args": ["-y", "acme-mcp@1.0.0"], "tools": {}, "enabled": True}
+    monkeypatch.setattr(state, "read_mcp_child_configuration", lambda _target: config.SavedMcpConfiguration(
+        {"enabled": True, "servers": {"Acme": cfg}}, "0" * 64, True))
+    monkeypatch.setattr(state, "get_mcp_child_overrides", lambda *_: {"enabled": True})
+    monkeypatch.setattr(plugin_commands, "read_integration_packages", lambda **_: [{
+        "plugin_id": "kit", "installed": True, "enabled": True, "health": "passed", "setup_complete": True, "name": "Kit",
+        "description": "", "package_format": "agent-plugins-1.0.0", "version": "1", "capabilities": {},
+        "children": [{"kind": "mcp", "owner_ref": _server_id("Acme"), "name": "Acme", "server_key": "acme", "optional": False}]}])
+    facts.invalidate()
+    (child,) = facts.read("plugin:kit")["children"]
+    assert child["upkeep"]["state"] == "deprecated"
+    detail = api.read_item(owner_id="owner", item_id=child["id"])[0]
+    assert detail["entry"]["upkeep"]["state"] == "deprecated" and detail["about"]["successor"] is None

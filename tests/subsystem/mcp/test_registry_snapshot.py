@@ -132,6 +132,21 @@ def test_registry_recipe_revalidated_at_publication(local, metadata, monkeypatch
         snapshot.revalidate_configuration(cfg)
 
 
+def test_a_deprecated_recipe_is_added_only_by_someone_who_was_told(local, metadata, monkeypatch):
+    """Deprecated installs after a warning. One deprecated since the person agreed is refused: they never saw it."""
+    official = metadata["servers"][0]["_meta"]["io.modelcontextprotocol.registry/official"]
+    unaware = marketplace.entry_to_server_config(marketplace.registry_entries(metadata)[0])
+    official["status"] = "deprecated"
+    told = marketplace.entry_to_server_config(marketplace.registry_entries(metadata)[0])
+    monkeypatch.setattr(marketplace, "_fetch_json", lambda *a, **k: metadata["servers"][0])
+    snapshot.revalidate_configuration(told)
+    with pytest.raises(ValueError, match="removed"):
+        snapshot.revalidate_configuration(unaware)
+    official["status"] = "deleted"
+    with pytest.raises(ValueError, match="removed"):
+        snapshot.revalidate_configuration(told)
+
+
 def test_recipe_identity_keeps_deployments_distinct(local, metadata, monkeypatch):
     second = copy.deepcopy(metadata["servers"][0])
     second["server"]["name"] = "org.other/notes"

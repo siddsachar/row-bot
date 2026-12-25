@@ -392,6 +392,21 @@ def record(name: str) -> MarketplaceEntry | None:
     return expand(json.loads(zlib.decompress(found[0]))) if found else None
 
 
+def status_of(name: str) -> str:
+    """What the Registry says about a record by its name, whichever version: ``active``, ``deprecated``, or "" when
+    this mirror doesn't have it."""
+    from row_bot.mcp_client.registry_snapshot import expand
+    try:
+        db = _connect(folder() / current()["file"])
+    except LookupError:
+        return ""
+    try:
+        found = db.execute("SELECT row FROM entries WHERE name = ?", (name,)).fetchone()
+    finally:
+        db.close()
+    return str((expand(json.loads(zlib.decompress(found[0]))).metadata or {}).get("status", "")) if found else ""
+
+
 def icon_urls(index: dict) -> list[str]:
     """Declared raster icons to cache during an update, only those served from their publisher's
     own domain: app records and vendor-verified ones first, then the freshest."""

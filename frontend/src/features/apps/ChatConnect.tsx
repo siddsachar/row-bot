@@ -13,6 +13,7 @@ import {
   Publisher,
   starting,
   statusOf,
+  UpkeepChip,
 } from './parts';
 
 /** A read that failed is tried again after each of these waits; then the person's Try again does it. */
@@ -178,6 +179,7 @@ function SuggestedApp({
                 <span className="app-publisher">by {app.publisher}</span>
               )
             )}
+            {entry && <UpkeepChip entry={entry} />}
             {lost && <span>Row-Bot couldn’t read this app just now.</span>}
             {status && (
               <StatusDot tone={status[0]} label={status[1]} showLabel />

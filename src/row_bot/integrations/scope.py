@@ -383,7 +383,7 @@ def suggestions(need: str, message: str = "") -> list[dict]:
     words don't cover what the need or the person's ``message`` asks for, what is missing (``unsaid``); it is left
     out when another one covers it. Only ids come back; nothing is installed."""
     from row_bot.application.client_integrations import app_ways, read_items
-    from row_bot.integrations import apps
+    from row_bot.integrations import apps, upkeep
     need = " ".join(str(need or "").split())[:200]
     if not need:
         return []
@@ -395,7 +395,7 @@ def suggestions(need: str, message: str = "") -> list[dict]:
     def own(app: apps.App) -> list[dict]:
         """The app's own way (its card opens it; the others are on its page) and its channel: talking to
         Row-Bot from the app is its own card beside it ("connect Slack" can mean either)."""
-        ways = app_ways(app)
+        ways = [way for way in app_ways(app) if not upkeep.ended(way)]
         ids = [way["id"] for way in ways]
         chosen = ids[:1] + [id_ for id_ in ids[1:] if id_.startswith("builtin:channel:")][:1]
         supported = {way["id"]: way["supported"] for way in ways}
@@ -445,7 +445,7 @@ def suggestions(need: str, message: str = "") -> list[dict]:
     guessed = apps.named(need, loosely=True)
     if does := working(sure):
         return _fitting(_once([*(card for app in guessed if apps.on_topic(app, need) for card in own(app)), *does], *asked))
-    listed = [row for row in search(need, "catalog") if row["compatibility"] != "unsupported"]
+    listed = [row for row in search(need, "catalog") if row["compatibility"] != "unsupported" and not upkeep.ended(row)]
     plain = {app.id for app in apps.only_words(need)} - {app.id for app in guessed}
     listed = [row for row in listed if (row.get("app") or {}).get("id") not in plain]  # "A sanity check" isn't Sanity.
     backed = [row for row in listed if row["label"] != "community"]
@@ -531,11 +531,12 @@ def _fitting(cards: list[dict]) -> list[dict]:
 
 def _community(need: str, vendor: App | None = None, name: str = "", *, texts: tuple[str, ...] = ()) -> list[dict]:
     """At most two community servers, when no vendor or reviewed way does the work, whose words cover what the
-    ``texts`` ask for before others: well kept (as a community best match must be) and not archived, or published from the domain of the name asked for. For a ``vendor``
+    ``texts`` ask for before others: well kept (as a community best match must be) and neither archived nor
+    deprecated, or published from the domain of the name asked for. For a ``vendor``
     with no app of its own, only ones named after it; for a ``name`` the catalog doesn't know, only what is
     published from that name's own domain. Never for money, email, files or accounts."""
     from row_bot.application.client_integrations import read_items
-    from row_bot.integrations import apps, index, sources
+    from row_bot.integrations import apps, index, sources, upkeep
     about = [need, *((vendor.name, *vendor.synonyms) if vendor else ())]
     if vendor and vendor.category == "finance" or facts.words(" ".join(about)) & _SENSITIVE:
         return []
@@ -545,7 +546,7 @@ def _community(need: str, vendor: App | None = None, name: str = "", *, texts: t
     for row in read_items(owner_id="chat-suggestions", query=query, kind="app", scope="catalog", labels=["community"],
                           limit=24)["items"]:
         listed = sources.catalog_entry(row["id"]) if row["compatibility"] != "unsupported" else None
-        if listed is None or listed[0]["archived"] or facts.words(row["name"]) & _SENSITIVE:
+        if listed is None or upkeep.ended(listed[0]) or facts.words(row["name"]) & _SENSITIVE:
             continue
         claimed = known.get(listed[0]["not_made_by"])
         if claimed is not vendor if vendor else claimed is not None and claimed.refs:

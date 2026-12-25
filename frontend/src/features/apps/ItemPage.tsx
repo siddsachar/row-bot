@@ -49,12 +49,15 @@ import {
   appCatalog,
   asApp,
   attentionOrder,
+  ended,
   idPath,
   ItemCard,
   placedName,
   Publisher,
   starting,
   statusOf,
+  UPKEEP,
+  UpkeepChip,
   useAppCatalog,
   useYourApps,
   yourItems,
@@ -105,6 +108,7 @@ function WayText({ way, purpose }: { way: IntegrationWay; purpose?: string }) {
                   ? 'official'
                   : 'community')
           ],
+          way.upkeep ? UPKEEP[way.upkeep.state] : '',
           way.recommended ? 'Recommended' : '',
           way.supported ? '' : 'Not available yet',
         ]
@@ -120,6 +124,71 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
     <div>
       <dt>{label}</dt>
       <dd>{children}</dd>
+    </div>
+  );
+}
+
+/**
+ * A server that is no longer kept up says so and what replaces it. Switch asks first, sets the new one up, and
+ * removes this one only once that works; nothing moves by itself.
+ */
+function UpkeepNotice({
+  detail,
+  busy,
+  leads,
+  onSwitch,
+}: {
+  detail: IntegrationDetail;
+  busy: boolean;
+  leads: boolean;
+  onSwitch: () => void;
+}) {
+  const { entry, about } = detail;
+  if (!entry.upkeep) return null;
+  const { state, note, since, no_fixes: noFixes } = entry.upkeep;
+  const date = since
+    ? new Date(since).toLocaleDateString(undefined, {
+        month: 'long',
+        year: 'numeric',
+        timeZone: 'UTC',
+      })
+    : '';
+  const next = about.successor;
+  const mine = entry.lifecycle !== 'available';
+  return (
+    <div
+      className="app-banner"
+      data-tone={ended(entry) ? 'warning' : undefined}
+      role="note"
+    >
+      <span>
+        <strong>
+          {UPKEEP[state]}
+          {date ? ` since ${date}` : ''}.
+        </strong>{' '}
+        {note}
+        {noFixes ? ' It gets no more security fixes.' : ''}
+        {mine && next?.ready
+          ? ' You already set up the one that replaces it, so you can remove this one.'
+          : mine && next?.installed
+            ? ' The one that replaces it isn’t finished yet, so keep this one until it is.'
+            : ''}
+      </span>
+      {next && mine && !next.installed ? (
+        <Button
+          variant={leads ? 'primary' : 'secondary'}
+          disabled={busy}
+          onClick={onSwitch}
+        >
+          Switch
+        </Button>
+      ) : next ? (
+        <Link className="button" to={idPath('app', next.id)}>
+          {mine && next.installed && !next.ready
+            ? 'Finish the new one'
+            : 'Open the current one'}
+        </Link>
+      ) : null}
     </div>
   );
 }
@@ -644,13 +713,22 @@ function Detail({
     detail.plan && !detail.plan.supported && !detail.plan.plan_id
       ? detail.plan.unsupported_reason
       : undefined;
+  // Finishing what its vendor replaced is still there, in the menu: the page leads to what replaces it.
+  const outdated =
+    entry.lifecycle !== 'available' &&
+    ended(entry) &&
+    Boolean(about.successor) &&
+    ['continue_setup', 'fix', 'turn_on'].includes(action.kind);
+  const usable = refused === undefined && !recovering && !control.plan;
   const primary =
-    action.kind !== 'none' &&
-    refused === undefined &&
-    !recovering &&
-    !control.plan ? (
+    action.kind !== 'none' && usable && !outdated ? (
       <Button
-        variant="primary"
+        // Adding what is no longer kept up is a choice, not what the page leads to.
+        variant={
+          entry.lifecycle === 'available' && ended(entry)
+            ? 'secondary'
+            : 'primary'
+        }
         aria-disabled={control.busy}
         onClick={() => !control.busy && start()}
       >
@@ -658,6 +736,8 @@ function Detail({
       </Button>
     ) : null;
   const menu: MenuAction[] = [];
+  if (outdated && usable && !control.busy)
+    menu.push({ label: action.label, onSelect: start });
   if (about.actions.includes('turn_off'))
     menu.push({
       label: 'Turn off',
@@ -729,6 +809,7 @@ function Detail({
           <span className="app-card-meta">
             {/* An account's overview says it's part of Row-Bot: no "Built in" chip as well. */}
             {!account && <Publisher entry={entry} />}
+            <UpkeepChip entry={entry} />
             {status && (
               <StatusDot tone={status[0]} label={status[1]} showLabel />
             )}
@@ -754,6 +835,14 @@ function Detail({
           <Link to={idPath('app', entry.parent_id ?? '')}>{about.package}</Link>
           .
         </p>
+      )}
+      {!recovering && !control.plan && (
+        <UpkeepNotice
+          detail={detail}
+          busy={control.busy}
+          leads={outdated}
+          onSwitch={() => void control.review('switch', 'Switch')}
+        />
       )}
       {recovering && !control.plan && unconfirmed && (
         <UnconfirmedBanner
@@ -792,11 +881,10 @@ function Detail({
         entry.installed &&
         action.kind === 'continue_setup' && (
           <p className="settings-help" role="status">
-            {/* What is left, in words: never a stop with no reason (G33). */}
-            Setup stopped before it finished.{blocking
-              ? ` ${blocking}`
-              : ''}{' '}
-            Anything already done is kept.
+            {/* What is left, in words: never a stop with no reason (G33). What was replaced is not worth finishing. */}
+            Setup stopped before it finished.
+            {!outdated &&
+              `${blocking ? ` ${blocking}` : ''} Anything already done is kept.`}
           </p>
         )}
       {!recovering && !control.plan && reason && (

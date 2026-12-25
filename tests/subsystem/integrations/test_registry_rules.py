@@ -65,15 +65,15 @@ def kept():
     return {entry.metadata["canonical_name"]: entry.metadata.get("also", []) for entry in index.rows()}
 
 
-KEPT = {"com.notion/ended": [], "org.maker/elsewhere": [], "org.maker/weather": ["Tide tables"], "org.other/weather": [],
+KEPT = {"com.notion/ended": [], "org.gone/ended": [], "org.maker/elsewhere": [], "org.maker/weather": ["Tide tables"], "org.other/weather": [],
         "org.tool/first": ["Tool"]}
 
 
 def test_a_release_leaves_out_what_cannot_be_set_up_and_a_publishers_repeats(local, monkeypatch):
-    assert trimmed(local, monkeypatch) == {"nothing_to_set_up": 2, "same_address": 3}
+    assert trimmed(local, monkeypatch) == {"nothing_to_set_up": 1, "same_address": 3}
     assert kept() == KEPT  # Each address keeps the first one published.
     header = registry_snapshot.read_header()
-    assert header["left_out"] == {"nothing_to_set_up": 2, "same_address": 3}
+    assert header["left_out"] == {"nothing_to_set_up": 1, "same_address": 3}
     assert registry_signals.read_header()["snapshot_digest"] == header["digest"]
     assert set(registry_signals.read_all(registry_signals.SHIPPED)[1]) == {"org.maker/weather", "org.tool/first"}
 
@@ -108,10 +108,17 @@ def test_only_records_that_connect_exactly_alike_are_repeats(local, monkeypatch,
     assert release.trim(registry_snapshot.SHIPPED, registry_signals.SHIPPED)["same_address"] == int(same)
 
 
+def test_a_record_its_publisher_ended_stays_and_never_replaces_the_live_one(local, monkeypatch):
+    """The old name was published first: by age alone it would have been the one kept, and nobody could add the live one."""
+    old, new = record("org.maker/old", "Old", url=HUB, status="deprecated"), record("org.maker/new", "New", url=HUB)
+    use_registry(monkeypatch, local, [old, new], records={"org.maker/old": (10, 1), "org.maker/new": (20, 1)})
+    assert release.trim(registry_snapshot.SHIPPED, registry_signals.SHIPPED) == {"nothing_to_set_up": 0, "same_address": 0}
+
+
 def test_trimming_again_changes_nothing(local, monkeypatch):
     trimmed(local, monkeypatch)
     before = [path.read_bytes() for path in (registry_snapshot.SHIPPED, registry_signals.SHIPPED)]
-    assert release.trim(registry_snapshot.SHIPPED, registry_signals.SHIPPED) == {"nothing_to_set_up": 2, "same_address": 3}
+    assert release.trim(registry_snapshot.SHIPPED, registry_signals.SHIPPED) == {"nothing_to_set_up": 1, "same_address": 3}
     assert [path.read_bytes() for path in (registry_snapshot.SHIPPED, registry_signals.SHIPPED)] == before
 
 
@@ -169,5 +176,5 @@ def test_an_update_drops_a_record_that_ended_or_became_a_repeat_and_adds_a_new_o
                    envelope("org.maker/elsewhere", "Elsewhere", url=HUB),
                    envelope("org.new/b", "B", url="https://new.example.test/mcp", updated="2026-12-22T00:00:00Z"),
                    envelope("org.new/a", "A", url="https://new.example.test/mcp", updated="2026-12-23T00:00:00Z"))
-    assert after == {"com.notion/ended": [], "org.maker/weather": ["Elsewhere", "Tide tables"], "org.new/b": ["A"],
+    assert after == {"com.notion/ended": [], "org.gone/ended": [], "org.maker/weather": ["Elsewhere", "Tide tables"], "org.new/b": ["A"],
                      "org.tool/first": ["Tool"]}

@@ -241,6 +241,35 @@ export function attentionOrder(entry: IntegrationEntry) {
         : 3;
 }
 
+type Upkeep = NonNullable<IntegrationEntry['upkeep']>;
+
+export const UPKEEP: Record<Upkeep['state'], string> = {
+  archived: 'Archived',
+  deprecated: 'Deprecated',
+  moved: 'Moved',
+  early_access: 'Early access',
+};
+
+/** No longer kept up: never suggested, and added only after a warning. */
+export function ended(entry: IntegrationEntry) {
+  return Boolean(entry.upkeep) && entry.upkeep?.state !== 'early_access';
+}
+
+/** Archived, Deprecated, Moved or Early access; nothing for a server that is kept up. */
+export function UpkeepChip({ entry }: { entry: IntegrationEntry }) {
+  if (!entry.upkeep) return null;
+  const { state, note } = entry.upkeep;
+  return (
+    <span
+      className="app-chip app-upkeep"
+      data-ended={ended(entry) || undefined}
+      title={note || undefined}
+    >
+      {UPKEEP[state]}
+    </span>
+  );
+}
+
 const methods: Record<string, string> = {
   hosted_sign_in: 'Hosted · Sign-in',
   api_key: 'API key',
@@ -413,6 +442,7 @@ export function ItemCard({
           </span>
           <span className="app-card-meta">
             {ways.length === 1 && <Publisher entry={entry} />}
+            <UpkeepChip entry={entry} />
             {chips.map((label) => (
               <span key={label} className="app-chip">
                 {label}
