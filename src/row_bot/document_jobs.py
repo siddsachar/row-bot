@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import errno
 import hashlib
 import json
 import logging
@@ -24,6 +23,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Callable, Iterator
 
+from row_bot import sqlite_cleanup
 from row_bot.data_paths import get_row_bot_data_dir, under_present_name
 
 logger = logging.getLogger(__name__)
@@ -308,12 +308,20 @@ def _delete_notes(conn: sqlite3.Connection, document_id: str) -> int:
                                      ("document_sections", "document_id")))
 
 
+def _memories_deleted(result: Any) -> bool:
+    if not isinstance(result, dict):
+        return False
+    stages = result.get("stages")
+    return result.get("status") == "complete" or (
+        isinstance(stages, dict) and stages.get("derived_knowledge") == "complete")
+
+
 def _without_words(snapshot: Any) -> Any:
-    """A removal's snapshot with which memories went, never what they said."""
+    """A removal's snapshot with which memories it deleted, never what they said."""
     if not isinstance(snapshot, dict) or not isinstance(snapshot.get("entities"), list):
         return snapshot
-    return {**snapshot, "entities": [{key: value for key, value in entity.items() if key not in ("subject", "description")}
-                                     if isinstance(entity, dict) else entity for entity in snapshot["entities"]]}
+    return {**snapshot, "entities": [{"id": entity["id"]} for entity in snapshot["entities"]
+                                     if isinstance(entity, dict) and "id" in entity]}
 
 
 def _keep_sections(conn: sqlite3.Connection, batch_id: str) -> None:
@@ -1246,33 +1254,30 @@ class DocumentJobService:
                 validate()
             _delete_notes(conn, document_id)
 
-    def finish_removal(self, removal_id: str, result: dict) -> None:
-        """Save a complete removal. Its snapshot had the words of the memories it deleted, for a retry: they go now."""
-        with self._write_lock, contextlib.closing(self._connect()) as conn, conn:
-            conn.execute("BEGIN IMMEDIATE")
-            row = conn.execute("SELECT snapshot FROM document_removals WHERE id=?", (removal_id,)).fetchone()
-            if row is None:
-                raise KeyError(removal_id)
-            conn.execute(
-                "UPDATE document_removals SET result=?, snapshot=?, updated_at=? WHERE id=?",
-                (json.dumps(result), json.dumps(_without_words(json.loads(row["snapshot"]))), self._now(), removal_id),
-            )
-        self.empty_write_ahead_log()
-
     def empty_write_ahead_log(self) -> bool:
         """The write-ahead log still has the pages as they were. False while something reads the store: the next
         sweep empties it."""
+        return self._clean_file(sqlite_cleanup.empty_log)
+
+    def compact_once(self) -> bool:
+        """Rewrite the store once: versions before 5.6 left deleted text in its unused space. They also set its
+        version back, so it is done again after one of them ran."""
+        return self._clean_file(lambda conn: sqlite_cleanup.compact_once(conn, self.db_path, _COMPACTED))
+
+    def _clean_file(self, clean: Callable[[sqlite3.Connection], None]) -> bool:
         try:
             with contextlib.closing(self._connect()) as conn:
                 conn.execute("PRAGMA busy_timeout=1000")
-                return not conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
-        except sqlite3.Error as error:
-            logger.warning("The document store's log couldn't be emptied (%s)", type(error).__name__)
+                clean(conn)
+            return True
+        except (OSError, sqlite3.Error) as error:
+            logger.warning("The document store keeps some deleted text until the next sweep (%s)",
+                           type(error).__name__)
             return False
 
     def clean_up_removed(self) -> int:
-        """Delete what versions before 5.6 kept of the documents they removed, and what a removal that was cut
-        short left; how many documents had something. A removal that stopped keeps its own until it is finished."""
+        """Delete what versions before 5.6 kept of the documents they removed; how many documents had something.
+        A removal that stopped keeps what finishing it still needs."""
         cleaned = 0
         with self._write_lock, contextlib.closing(self._connect()) as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -1280,49 +1285,34 @@ class DocumentJobService:
                                     "WHERE target!='*'").fetchall():
                 try:
                     snapshot, result = json.loads(row["snapshot"]), json.loads(row["result"])
-                    complete = result.get("status") == "complete"
-                except (ValueError, AttributeError):
+                except ValueError:
                     continue
-                if not complete:
-                    continue
-                bare = _without_words(snapshot)
+                bare = _without_words(snapshot) if _memories_deleted(result) else snapshot
                 if bare != snapshot:
                     conn.execute("UPDATE document_removals SET snapshot=? WHERE id=?", (json.dumps(bare), row["id"]))
-                listed = conn.execute("SELECT 1 FROM document_records WHERE document_id=?", (row["target"],)).fetchone()
-                deleted = 0 if listed else _delete_notes(conn, row["target"])
+                deleted = 0
+                if isinstance(result, dict) and result.get("status") == "complete" and not conn.execute(
+                        "SELECT 1 FROM document_records WHERE document_id=?", (row["target"],)).fetchone():
+                    deleted = _delete_notes(conn, row["target"])
                 cleaned += bool(deleted or bare != snapshot)
         self.empty_write_ahead_log()
         return cleaned
 
-    def compact_once(self) -> bool:
-        """Rewrite the store once: versions before 5.6 left deleted text in its unused space, and only later
-        deletes are overwritten. False, and logged, when it was busy or the disk short: the next sweep tries again."""
-        try:
-            with self._write_lock, contextlib.closing(self._connect()) as conn:
-                if conn.execute("PRAGMA user_version").fetchone()[0] >= _COMPACTED:
-                    return True
-                # The new copy is written beside the old one before it replaces it.
-                if shutil.disk_usage(self.root).free < 3 * self.db_path.stat().st_size:
-                    raise OSError(errno.ENOSPC, "not enough free space")
-                conn.execute("PRAGMA busy_timeout=1000")
-                conn.execute("VACUUM")
-                if conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
-                    raise sqlite3.OperationalError("the document store is being read")
-                conn.execute(f"PRAGMA user_version={_COMPACTED}")
-                return True
-        except (OSError, sqlite3.Error) as error:
-            logger.warning("The document store keeps what was deleted long ago until the next sweep (%s)",
-                           type(error).__name__)
-            return False
-
     def save_removal_result(self, removal_id: str, result: dict) -> None:
-        with contextlib.closing(self._connect()) as conn, conn:
-            cursor = conn.execute(
-                "UPDATE document_removals SET result=?, updated_at=? WHERE id=?",
-                (json.dumps(result), self._now(), removal_id),
-            )
-            if not cursor.rowcount:
+        """Save how far a removal got. Its snapshot has the words of the memories it deletes, for a retry: they go
+        as soon as those memories have."""
+        with self._write_lock, contextlib.closing(self._connect()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT snapshot FROM document_removals WHERE id=?", (removal_id,)).fetchone()
+            if row is None:
                 raise KeyError(removal_id)
+            snapshot = row["snapshot"]
+            if _memories_deleted(result):
+                snapshot = json.dumps(_without_words(json.loads(snapshot)))
+            conn.execute("UPDATE document_removals SET result=?, snapshot=?, updated_at=? WHERE id=?",
+                         (json.dumps(result), snapshot, self._now(), removal_id))
+        if result.get("status") in ("complete", "partial"):
+            self.empty_write_ahead_log()
 
     def save_removal_snapshot(self, removal_id: str, snapshot: dict) -> None:
         """Persist the acknowledged worker's final cleanup set before effects."""

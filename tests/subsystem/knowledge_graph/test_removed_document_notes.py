@@ -102,15 +102,50 @@ def test_the_store_is_compacted_once_and_again_only_when_it_could_not_be(stack, 
     service = stack["service"]
     version = lambda: sqlite3.connect(service.db_path).execute("PRAGMA user_version").fetchone()[0]  # noqa: E731
     real = shutil.disk_usage
-    monkeypatch.setattr("row_bot.document_jobs.shutil.disk_usage", lambda _path: SimpleNamespace(free=0))
+    monkeypatch.setattr("row_bot.sqlite_cleanup.shutil.disk_usage", lambda _path: SimpleNamespace(free=0))
     assert not service.compact_once() and version() == 1
-    monkeypatch.setattr("row_bot.document_jobs.shutil.disk_usage", real)
+    monkeypatch.setattr("row_bot.sqlite_cleanup.shutil.disk_usage", real)
     assert service.compact_once() and version() == 2
     # Opening the store again never lowers it, so it isn't compacted at every start.
     type(service)(service.data_dir)
     assert version() == 2
-    monkeypatch.setattr("row_bot.document_jobs.shutil.disk_usage", lambda _path: pytest.fail("compacted again"))
+    monkeypatch.setattr("row_bot.sqlite_cleanup.shutil.disk_usage", lambda _path: pytest.fail("compacted again"))
     assert service.compact_once()
+    # 5.5.2 sets it back at every start, and deletes without overwriting: done again after it.
+    with sqlite3.connect(service.db_path) as conn:
+        conn.execute("PRAGMA user_version=1")
+    monkeypatch.setattr("row_bot.sqlite_cleanup.shutil.disk_usage", real)
+    assert service.compact_once() and version() == 2
+
+
+def test_compacting_keeps_which_of_two_removals_came_last(stack):
+    service = stack["service"]
+    with sqlite3.connect(service.db_path) as conn:
+        for index in range(40):
+            conn.execute("INSERT INTO document_removals VALUES(?,?,'{}','{}','same','same')",
+                         (f"r{(index * 17) % 40:02}", f"t{index % 2}"))
+        conn.execute("DELETE FROM document_removals WHERE rowid % 3 = 0")
+    before = [service.latest_removal(target)["removal_id"] for target in ("t0", "t1")]
+    assert service.compact_once()
+    assert [service.latest_removal(target)["removal_id"] for target in ("t0", "t1")] == before
+
+
+def test_a_removal_held_up_after_its_memories_went_keeps_none_of_their_words(stack, monkeypatch):
+    job = read_in_full(stack)
+    remove = type(stack["service"]).remove_document_record
+
+    def fail(*_args, **_kwargs):
+        raise OSError("synthetic")
+
+    monkeypatch.setattr(type(stack["service"]), "remove_document_record", fail)
+    result = stack["docs"].remove_document_details(job)
+    assert result["status"] == "partial" and result["stages"]["derived_knowledge"] == "complete"
+    assert left(stack, FACT) == []
+    assert all(set(entity) == {"id"} for entity in stack["service"].latest_removal(job)["snapshot"]["entities"])
+    monkeypatch.setattr(type(stack["service"]), "remove_document_record", remove)
+    result = stack["docs"].remove_document_details(job)
+    assert result["status"] == "complete" and result["derived_entities_removed"] == 1
+    assert left(stack) == []
 
 
 def test_a_removal_completes_while_the_store_is_read_and_the_next_sweep_empties_its_log(stack):

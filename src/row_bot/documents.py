@@ -890,7 +890,7 @@ def _remove_document_details(document_id: str, *, removal_id: str | None, bulk: 
                         result["removed"] = True
                 service.delete_document_notes(document_id, **checks)
                 result["status"] = "complete"
-                service.finish_removal(result["removal_id"], result)
+                service.save_removal_result(result["removal_id"], result)
                 return result
 
             for stage in ("index", "source", "raw_copy", "derived_knowledge", "markers", "record"):
@@ -963,14 +963,14 @@ def _remove_document_details(document_id: str, *, removal_id: str | None, bulk: 
                         service.remove_document_record(document_id, **checks)
                 elif stage == "record":
                     service.remove_document_record(document_id, **checks)
-                    service.delete_document_notes(document_id, **checks)
                 result["stages"][stage] = "complete"
                 service.save_removal_result(result["removal_id"], result)
+            service.delete_document_notes(document_id, **checks)
             result["removed"] = True
             result["status"] = "complete"
             _delete_retired_index(result)
             _delete_work_copy(service, document_id)
-            service.finish_removal(result["removal_id"], result)
+            service.save_removal_result(result["removal_id"], result)
         except Exception as exc:
             result["status"] = "partial"
             result["failures"] = [{"stage": stage, "code": f"{stage}_failed", "message": str(exc)}]
