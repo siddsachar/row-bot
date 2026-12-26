@@ -1941,23 +1941,20 @@ export default function Conversation({
     };
   }, [id, hasLiveTranscript]);
   useEffect(() => {
-    if (
-      focusConversationId &&
-      focusConversationId === state.conversation?.id &&
-      !state.loadingConversation
-    ) {
+    // At once, not when the chat has opened: what somebody types meanwhile has nowhere else to go.
+    if (focusConversationId && focusConversationId === id) {
       // Not again when the field already has it: typed before the chat finished opening, a second focus()
       // lands under the cursor, and WebKit restores the field's old selection late (the text went astray).
       if (document.activeElement !== composerRef.current)
         composerRef.current?.focus();
-      onComposerFocused?.();
+      // Not on screen yet, so it couldn't: once more when the chat has opened.
+      if (
+        document.activeElement === composerRef.current ||
+        !state.loadingConversation
+      )
+        onComposerFocused?.();
     }
-  }, [
-    state.conversation?.id,
-    state.loadingConversation,
-    focusConversationId,
-    onComposerFocused,
-  ]);
+  }, [id, state.loadingConversation, focusConversationId, onComposerFocused]);
   useEffect(() => {
     if (!state.historyFocus || !state.history) return;
     const row = Array.from(

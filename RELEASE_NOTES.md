@@ -90,11 +90,28 @@ one chat can run a whole project.
 - **Downloads ask in plain words** - when Row-Bot needs to download something once, its card says what for and how big,
   such as "To transcribe this, Row-Bot needs a one-time 486 MB speech download.", with **Download** and **Not now**.
   Where it comes from and its licence are still on the card. Cards in chat apps keep Approve and Deny.
+- **You approve only what you can read** - on your phone's Home and in Buddy's window, **Approve** is there while the
+  whole request is on screen: what will run, in which folder, and why the reviewer asked you. When some of it doesn't
+  fit, **Review** opens all of it. While Row-Bot uses your computer, Buddy's bar grows to show the whole request with
+  **Approve** and **Deny**, clear of what it asks about, and goes back once you answer; one that needs more than a third
+  of the screen is approved in Row-Bot. An approval card no longer cuts a long command to one line.
+- **See all of what gets sent** - when Row-Bot is about to send from an app on your computer, its approval shows
+  everyone in the To box and the whole message. Before, it stopped after 160 characters. A very long message says that
+  it was cut, and how long it is.
+- **Chat apps show the whole request too** - in Telegram, Slack, Discord, WhatsApp and SMS, a long request comes in
+  several messages, with **Approve** only under the last one. One that is too long (more than 3 SMS, or 8 messages
+  elsewhere) or didn't all get through has only **Deny**, and says what to do.
+- **Each answer goes to its own request** - in Telegram, Slack and Discord, the buttons on an earlier request no longer
+  answer a newer one. Where a plain "yes" could mean another request, Row-Bot asks for a short code, like YES 47. A
+  plain "no" denies whatever waits in that chat.
 
 ### Chats, Tools And Answers
 
 - **Row-Bot links to your other chats** - ask it to find a chat, and its answer has a link that opens it, under the
   chat's current name. In chat apps, emails and exports, the name stands there instead.
+- **A new chat leaves you where you are** - over a slow connection, a new chat could move you to its message box after
+  you had already pressed something else, which on a phone brought up the keyboard. It now goes there only if you haven't,
+  and what you type while the chat still opens is all in the box.
 
 ### Apps
 
@@ -109,6 +126,9 @@ one chat can run a whole project.
   date, and Home no longer loads again each time you come back. They stay quick when you tap from chat to chat.
 - **Chats open faster** - Row-Bot asks for a chat the moment you tap it, and coming from a long chat costs less time than
   before. Back brings you to the same place in Chats, also far down the list.
+- **A calmer, tighter look** - text, icons and buttons on a phone are smaller and the same size everywhere, on one
+  background, with a box only around what needs you. The filters in Chats, Files, Workflows and Knowledge are icons, and
+  the chosen one says its name. Sheets and menus follow the same sizes. Everything is as easy to hit as before.
 - **A message from Home always starts its own chat** - over a slow connection, a message sent from Home could open a
   chat you were already using, and the message was lost. It now always gets a new chat, or stays on Home with a line
   that says why. If you go elsewhere while the chat is made, the message still goes, and a notice opens it.

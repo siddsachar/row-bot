@@ -143,13 +143,15 @@ export const smallControls = (page: Page) =>
   page.evaluate(() =>
     [
       ...document.querySelectorAll<HTMLElement>(
-        'a, button, input, textarea, [role="radio"]',
+        'a, button, input, textarea, [role="radio"], [role="menuitem"]',
       ),
     ]
       .map((control) => ({
         name: control.getAttribute('aria-label') ?? control.textContent ?? '',
         box: control.getBoundingClientRect(),
-        hidden: control.tabIndex < 0 && control.role !== 'radio',
+        hidden:
+          control.tabIndex < 0 &&
+          !['radio', 'menuitem'].includes(control.role ?? ''),
       }))
       .filter(
         ({ box, hidden }) =>

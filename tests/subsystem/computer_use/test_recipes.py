@@ -112,6 +112,18 @@ def test_save_as_never_answers_a_replace_prompt_and_says_how_far_it_got(turn, de
     assert not [entry for entry in desktop.inputs if entry["kind"] == "click"]
 
 
+@pytest.mark.parametrize("before", [0, 3_000])
+def test_a_document_that_speaks_of_replacing_a_file_still_saves(turn, desktop, tmp_path, before):
+    window = _notepad(desktop)
+    window.controls[0].value = "x" * before + " If the file already exists, do you want to replace it?"
+    _ready(turn)
+    target = tmp_path / "notes.txt"
+
+    said = turn.call("save_as", path=str(target))
+
+    assert f"Saved as {target}." in said and "A prompt asks" not in said
+
+
 def test_a_path_in_row_bots_private_data_is_refused_before_any_input(turn, desktop, monkeypatch, tmp_path):
     from row_bot import data_paths
 

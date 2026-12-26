@@ -438,3 +438,18 @@ def test_the_activity_reads_who_let_an_action_run():
     assert classify_tool_result(
         "Approval: asked; denied by you — did not run. The reviewer asked you: Not asked\nAction cancelled by user."
     ) == "cancelled"
+
+
+def test_a_card_says_when_its_question_or_setting_was_cut() -> None:
+    """A place that offers Approve beside the words must know that some are missing."""
+    from row_bot.application.approval_projection import project_approval_context
+
+    path = "reports/" * 40 + "q3.txt"
+    asked = project_approval_context({"tool": "workspace_file_write", "question": f"Edit {path} in the workspace?"})
+    assert len(asked["question"]) <= 240
+    assert asked["question"].endswith(f"(cut here: {len(path) + 23} characters in all)")
+    whole = "Edit notes.txt in the workspace?"
+    assert project_approval_context({"tool": "workspace_file_write", "question": whole})["question"] == whole
+    change = {"label": "Personality", "before": "a" * 400, "after": "b" * 400}
+    card = project_approval_context({"tool": "row_bot_update_setting", "change": change})["setting_change"]
+    assert "cut here: 400 characters" in card["before"] and "cut here: 400 characters" in card["after"]

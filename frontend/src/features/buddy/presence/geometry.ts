@@ -114,13 +114,18 @@ export function beside(
 /** The pill's frame on a display (screen units), as the native host places it. */
 export const PILL = { width: 480, height: 64, margin: 12 } as const;
 
+/** How tall the pill may grow on a display to show a whole request (CSS pixels): a third of it, as the host allows. */
+export const pillMost = (display: Box, ppu: number) =>
+  Math.floor(display[3] / ppu / 3);
+
 export function pillFrame(
   display: Box,
   ppu: number,
   side: 'top' | 'bottom',
+  tall: number = PILL.height,
 ): Box {
   const width = PILL.width * ppu;
-  const height = PILL.height * ppu;
+  const height = tall * ppu;
   const margin = PILL.margin * ppu;
   const x = Math.round(display[0] + (display[2] - width) / 2);
   const y = Math.round(
@@ -223,4 +228,30 @@ export function layout(
       return chosen;
     },
   );
+}
+
+/**
+ * The edge the pill sits at: the top, or the bottom when it would cover where
+ * Row-Bot acts or the control an approval asks about. A grown pill is at most
+ * a third of the display, so one of the two is always clear of a point.
+ */
+export function pillSide(
+  display: Box,
+  ppu: number,
+  tall: number,
+  { points, box }: { points: Point[]; box: Box | null },
+): 'top' | 'bottom' {
+  const frames = {
+    top: pillFrame(display, ppu, 'top', tall),
+    bottom: pillFrame(display, ppu, 'bottom', tall),
+  };
+  const near = (frame: Box) =>
+    points.some((at) => contains(frame, at, 24 * ppu));
+  if (near(frames.top)) return near(frames.bottom) ? 'top' : 'bottom';
+  return box &&
+    overlap(frames.top, box) > 0 &&
+    overlap(frames.bottom, box) === 0 &&
+    !near(frames.bottom)
+    ? 'bottom'
+    : 'top';
 }

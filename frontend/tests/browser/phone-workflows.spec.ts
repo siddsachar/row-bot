@@ -7,7 +7,13 @@ import {
   screenshot,
   test,
 } from './evidence';
-import { asPairedPhone, onPhone, PHONES, tapPath } from './phone-helpers';
+import {
+  asPairedPhone,
+  onPhone,
+  PHONES,
+  smallControls,
+  tapPath,
+} from './phone-helpers';
 import { fixtureHeaders } from './surface-helpers';
 import { composer } from './unified-helpers';
 
@@ -157,6 +163,7 @@ for (const phone of PHONES)
         runs.getByRole('button', { name: /^Yesterday/ }),
       ).toHaveAttribute('aria-expanded', 'true');
       await assertNoOverflow(page);
+      expect(await smallControls(page)).toEqual([]);
       await screenshot(page, info, `phone-workflow-sheet-${width}`);
       await accessibility(page, info, `phone-workflow-sheet-${width}`);
       // Open chat goes to the workflow's one conversation.

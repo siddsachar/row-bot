@@ -30,6 +30,7 @@ import OverviewHome, { type OverviewHomeProps } from './OverviewHome';
 import AttentionIndicator from '../shell/AttentionIndicator';
 import { setHomeDraft } from '../shell/new-chat';
 import { voiceReasons } from '../shell/voice-reasons';
+import { textRoom } from '../../../tests/text-room';
 
 const runtime = vi.hoisted(() => ({
   approval: vi.fn(),
@@ -2113,6 +2114,7 @@ function onPhone() {
 const voice = { dictate: true, talk: true };
 
 it('a phone shows Needs you with Approve and Deny, then Now and Recent, over the docked Ask box', async () => {
+  textRoom();
   onPhone();
   proactive.on = true;
   const forYou = vi.fn(() => <section aria-label="For you" />);

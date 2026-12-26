@@ -330,4 +330,80 @@ for (const mode of ['light', 'dark'] as const) {
     }
     await accessibility(page, testInfo, `pill-axe-${mode}`);
   });
+
+  test(`Buddy's pill grows to show a whole request with Approve and Deny; one too long keeps Deny in ${mode}`, async ({
+    page,
+  }, testInfo) => {
+    await appearance(page, mode);
+    const open = async (name: string, display = DISPLAY) => {
+      await page.setViewportSize({ width: 480, height: 64 });
+      await page.goto(
+        `/app-v2/buddy-overlay?surface=pill&display=${display}&storyboard=${name}&upTo=3`,
+      );
+      await expect(page.locator('.pill-buddy > *').first()).toBeVisible();
+      return page.locator('.pill-copy').evaluate((copy) => {
+        const { height } = copy.getBoundingClientRect();
+        return Math.ceil(height);
+      });
+    };
+    const pill = page.getByRole('status');
+    const approve = page.getByRole('button', { name: 'Approve' });
+    const read = pill.getByText('Read it in Row-Bot to approve');
+
+    // On the low display Send would be under a grown pill at the top, so it sits at the bottom.
+    for (const [side, display] of [
+      ['top', DISPLAY],
+      ['bottom', '0,0,1440,600'],
+    ]) {
+      const needs = await open('approval-long', display);
+      await expect(pill).toHaveAttribute('data-side', side);
+      expect(needs).toBeLessThanOrEqual(200);
+      // Until its window has grown there is no Approve, and the pill is as it was.
+      await expect(read).toBeVisible();
+      await expect(approve).toHaveCount(0);
+      expect((await pill.boundingBox())!.height).toBe(64);
+      // Where the buttons are, from the pill's edge of the screen.
+      const place = async (name: string) => {
+        const box = (await page.getByRole('button', { name }).boundingBox())!;
+        const { height } = page.viewportSize()!;
+        return [box.x, side === 'top' ? box.y : height - box.y].map(Math.round);
+      };
+      const before = [await place('Deny'), await place('Stop')];
+      // The host's part: the window it asks for.
+      await page.setViewportSize({ width: 480, height: needs });
+      await expect(approve).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Deny' })).toBeVisible();
+      await expect(read).toHaveCount(0);
+      await expect(pill).toContainText("can't be unsent.");
+      const whole = await pill.evaluate((box) => ({
+        height: box.getBoundingClientRect().height,
+        cut: [...box.querySelectorAll('.pill-says, button')].filter((part) => {
+          const { bottom, right } = part.getBoundingClientRect();
+          return (
+            bottom > innerHeight ||
+            right > innerWidth ||
+            part.scrollHeight > part.clientHeight + 1
+          );
+        }).length,
+      }));
+      expect(whole).toEqual({ height: needs, cut: 0 });
+      // Deny and Stop stay under the pointer as it grows.
+      const after = [await place('Deny'), await place('Stop')];
+      for (const [index, at] of after.entries())
+        for (const axis of [0, 1])
+          expect(Math.abs(at[axis] - before[index][axis])).toBeLessThanOrEqual(
+            1,
+          );
+      await screenshot(page, testInfo, `pill-grown-${side}-${mode}`);
+      await accessibility(page, testInfo, `pill-grown-axe-${side}-${mode}`);
+    }
+
+    expect(await open('approval-too-long')).toBeGreaterThan(300);
+    await page.setViewportSize({ width: 480, height: 300 });
+    await expect(read).toBeVisible();
+    await expect(approve).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Deny' })).toBeVisible();
+    await page.setViewportSize({ width: 480, height: 64 });
+    await screenshot(page, testInfo, `pill-too-long-${mode}`);
+  });
 }
