@@ -153,6 +153,8 @@ one chat can run a whole project.
   are icons, and the chosen one says its name. Sheets and menus follow the same sizes. Everything is as easy to hit as
   before. In **Apps**, the other filters are inside the search box and **Advanced** is in the header's **⋯**. Who made
   an app, whether it is out of date and what it may do still show without a tap.
+- **Empty details stay closed** - after you opened Conversation details in a chat with nothing in them, the chat's next
+  visit opened them and closed them again a moment later. They now start closed, and a press still opens them.
 - **A tap elsewhere wins over a new chat** - on a slow phone, a chat started from Home could still open just after you
   had tapped Chats or another page. You now stay where you went, and Row-Bot answers in the new chat.
 - **A message from Home always starts its own chat** - over a slow connection, a message sent from Home could open a
