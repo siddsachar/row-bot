@@ -63,6 +63,11 @@
       "title": "Limit",
       "type": "integer"
     },
+    "memory_off": {
+      "default": false,
+      "title": "Memory Off",
+      "type": "boolean"
+    },
     "project_id": {
       "maxLength": 128,
       "minLength": 1,

@@ -1243,7 +1243,7 @@ export function ToolSettingsUnreadable({
           presentation="button"
           variant="primary"
           icon={<RotateCcw size={14} aria-hidden />}
-          confirm={`Tools go back to their defaults, and your blocked commands are cleared. ${folderWords} The unreadable file is kept so nothing is lost.`}
+          confirm={`Tools go back to their defaults, and your blocked commands are cleared. Memory will be on with them, and nothing you said until then is read for memories. ${folderWords} The unreadable file is kept so nothing is lost.`}
         />
       </div>
     </div>

@@ -250,6 +250,18 @@ def test_a_project_search_never_widens_while_its_documents_are_read_or_unreadabl
     assert '"Uploaded brief.txt": already in Knowledge but not read yet; the person presses Start reading' in waiting
     assert "not as files in the workspace" in waiting
 
+    # With memory off nothing reads it: neither the page nor the tool says to start reading.
+    from row_bot.tools import registry
+
+    view = lambda: client.get(f"/api/v1/projects/{seeds}/documents", headers=headers).json()
+    assert view()["memory_off"] is False
+    registry.set_enabled("memory", False)
+    assert view()["memory_off"] is True
+    off = _search(_chat_in(seeds), "contract")
+    assert "Start reading" not in off
+    assert "not searchable yet; memory is off, so the person presses Make searchable beside it" in off
+    registry.set_enabled("memory", True)
+
     # One was read: it is searched, and the result names the others, so what they say isn't taken for missing.
     assert _add(client, headers, seeds, ["doc-garden"]).status_code == 200
     for query in ("tomato", "contract"):

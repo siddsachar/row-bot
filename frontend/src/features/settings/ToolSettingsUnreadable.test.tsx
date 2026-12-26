@@ -76,6 +76,9 @@ it('says tools are off while the file is unreadable and resets only after a conf
   );
   const dialog = await screen.findByRole('dialog');
   expect(dialog).toHaveTextContent('your blocked commands are cleared');
+  expect(dialog).toHaveTextContent(
+    'Memory will be on with them, and nothing you said until then is read for memories.',
+  );
   expect(io.review).not.toHaveBeenCalled();
 
   fireEvent.click(

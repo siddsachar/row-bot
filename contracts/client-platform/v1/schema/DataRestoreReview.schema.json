@@ -76,6 +76,11 @@
       "maxLength": 200,
       "title": "Source Name",
       "type": "string"
+    },
+    "turns_memory_on": {
+      "default": false,
+      "title": "Turns Memory On",
+      "type": "boolean"
     }
   },
   "required": [

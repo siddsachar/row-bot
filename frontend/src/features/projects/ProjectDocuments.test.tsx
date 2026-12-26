@@ -395,3 +395,28 @@ it("Upload goes through Knowledge's upload and adds what it uploaded to the proj
     within(list).getByRole('link', { name: 'Start reading' }),
   ).toHaveAttribute('href', '/?tab=knowledge&view=documents');
 });
+
+it('offers to make a waiting document searchable, not to read it, while memory is off', async () => {
+  const { card } = await setup((transport) => {
+    transport.projectDocumentLinks.set('p-writing', [
+      { id: 'waiting', always_include: false, added_at: '2026-12-01T09:00:00' },
+    ]);
+    transport.knowledgeDocuments.push({
+      ...transport.knowledgeDocuments[0],
+      id: 'waiting',
+      name: 'Boiler manual.pdf',
+      status: 'queued',
+      stage: 'paused',
+      record_state: 'job_only',
+    });
+    const list = transport.listProjectDocuments.bind(transport);
+    transport.listProjectDocuments = async (...args) => ({
+      ...(await list(...args)),
+      memory_off: true,
+    });
+  });
+  expect(
+    await within(card).findByRole('link', { name: 'Make searchable' }),
+  ).toHaveAttribute('href', '/?tab=knowledge&view=documents');
+  expect(within(card).queryByText('Start reading')).toBeNull();
+});

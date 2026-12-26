@@ -55,6 +55,10 @@ one chat can run a whole project.
   sheet with its links, where it came from and its actions. Documents, Review, Activity and Scope work there too.
 - **One settings page for memory and documents** - Settings › Memory & documents holds what the Memory and Documents
   pages did, and old links still work. Adding documents and seeing how your memories link are now in Knowledge.
+- **Memory off means off** - with memory switched off in Settings › Memory & documents, Row-Bot saves no
+  memories by itself and recalls none, and documents you add are only made searchable. What is saved stays, and what
+  you say meanwhile isn't read for memories later. Asked in a chat to turn memory on again, Row-Bot always asks you
+  first, also on Hands-off; restoring a backup and **Start from defaults** say so when they turn it on.
 - **The search model is in Settings › Models** - it finds your memories and your documents, so it moved there from
   Settings › Documents. When search isn't working, Row-Bot says the cause and links to the setting that fixes it.
 
