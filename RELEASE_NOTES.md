@@ -100,8 +100,11 @@ one chat can run a whole project.
 - **Only the app in Row-Bot's pictures** - on Windows, a picture Row-Bot took of an app's open menu could also show
   Buddy's marks or bar on top of it, and the model could take their words for the app's. They now stay out of it.
 - **See all of what gets sent** - when Row-Bot is about to send from an app on your computer, its approval shows
-  everyone in the To box and the whole message. Before, it stopped after 160 characters. A very long message says that
-  it was cut, and how long it is.
+  everyone it goes to, in To, Cc and Bcc, and the whole message. When there are more people than it can read, it says
+  so. Before, it named only who was in To and stopped after 160 characters. A very long message says that it was cut,
+  and how long it is. A command for a terminal and the names of files to upload show whole too, and Row-Bot types exactly
+  what you approved: a text too long to type at once is refused, never cut. What Row-Bot couldn't read or had to cut
+  can't be approved from a chat app, and neither can a click in a window whose controls it can't read.
 - **Chat apps show the whole request too** - in Telegram, Slack, Discord, WhatsApp and SMS, a long request comes in
   several messages, with **Approve** only under the last one. One that is too long (more than 3 SMS, or 8 messages
   elsewhere) or didn't all get through has only **Deny**, and says what to do.
