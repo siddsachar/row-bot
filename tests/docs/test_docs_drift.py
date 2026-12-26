@@ -81,6 +81,22 @@ def test_the_labels_a_how_to_tells_you_to_use_are_the_bold_words_after_an_instru
     assert [label for _offset, label in ui_labels.labels_in(text)] == ["Alpha", "Home › Gamma", "Delta"]
 
 
+def test_bold_words_a_page_says_a_control_does_something_with_are_labels_but_lead_ins_are_not() -> None:
+    text = (
+        "**Add it in Gamma** on this page goes there. **Open the Delta** opens it. **A Zorblax card** shows its"
+        " name. **Safer by default.** Nothing goes there. **Epsilon** link."
+    )
+
+    assert [label for _offset, label in ui_labels.labels_in(text)] == ["Add it in Gamma", "Open the Delta"]
+
+
+def test_a_drawn_back_arrow_or_an_added_question_mark_is_not_part_of_the_label() -> None:
+    shown = settings_paths._settings()["rows"][0]["label"]
+
+    assert ui_labels.missing(f"‹ {shown}") == []
+    assert ui_labels.missing(f"{shown}?") == []
+    assert ui_labels.missing(f"‹ {INVENTED}?") == [f"‹ {INVENTED}?"]
+
 def test_a_label_the_app_does_not_show_is_flagged_and_one_it_shows_passes() -> None:
     shown = settings_paths._settings()["rows"][0]["label"]
 

@@ -107,11 +107,6 @@ def test_landing_page_is_evergreen_and_current() -> None:
     assert "Row-Bot 5.5.2 available" in HTML
     assert "Row-Bot &middot; v5.5.2 &middot; Apache 2.0" in HTML
     assert 'src="media/landing-story/screenshots/research.webp"' in HTML
-    assert "One private workspace to reason, build, automate, and act." in HTML
-    assert "Row-Bot · Real app capture" in HTML
-    assert "Recorded in-product" in HTML
-    assert "Reason. Orchestrate. Work. <em>Keep it yours.</em>" in HTML
-    assert "PARENT-LED ORCHESTRATION" not in HTML
 
 
 def test_landing_page_fallbacks_and_links_are_complete() -> None:

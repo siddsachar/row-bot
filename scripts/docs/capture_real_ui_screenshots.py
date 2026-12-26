@@ -1110,6 +1110,36 @@ def _capture_profile(
     return records
 
 
+CLIENT_BUILD_COMMAND = "npm --prefix frontend run build"
+
+
+def _client_build_problem(root: Path = ROOT) -> str:
+    """Why the checkout's page build can't be captured, or "": none yet, or older than the client's sources.
+
+    A capture shows the pages in frontend/dist, so an old build shows yesterday's app with today's server. The
+    same comparison as the app's own (``row_bot.client_assets.checkout_client_build``), plus the contracts'
+    TypeScript client the build also reads; done here so the docs tools need no web packages.
+    """
+    frontend = root / "frontend"
+    try:
+        built = (frontend / "dist" / ".vite" / "manifest.json").stat().st_mtime
+    except OSError:
+        return f"There is no client build in frontend/dist. Build it first: {CLIENT_BUILD_COMMAND}"
+    contracts = root / "contracts" / "client-platform" / "v1" / "typescript"
+    sources = [
+        frontend / "index.html",
+        *(path for path in (frontend / "src").rglob("*") if path.is_file() and ".test." not in path.name),
+        *contracts.rglob("*.ts"),
+    ]
+    newest = max((path.stat().st_mtime for path in sources if path.is_file()), default=0.0)
+    if newest > built:
+        return (
+            "frontend/dist is older than the client's sources, so the screenshots would show an old app. "
+            f"Build it first: {CLIENT_BUILD_COMMAND}"
+        )
+    return ""
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Capture or validate real Row-Bot UI screenshots")
     parser.add_argument("--scenario", default="full")
@@ -1158,6 +1188,10 @@ def main() -> int:
     if args.validate_only:
         summary = validate_committed(manifest)
     else:
+        problem = _client_build_problem()
+        if problem:
+            print(f"ERROR: {problem}", file=sys.stderr)
+            return 1
         try:
             summary = capture(
                 manifest,

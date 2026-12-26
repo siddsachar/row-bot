@@ -171,7 +171,7 @@ screenshots:
     title: Workflows Home tab
     output: home-workflows.png
     alt: The Workflows tab with five demonstration workflows, their schedules, recent runs, one running and one failed run, and Start from a template below.
-    docs_pages: [/docs/home/workflows, /docs/guides/workflows]
+    docs_pages: [/docs/guides/workflows]
     route: /app-v2/?tab=workflows
     capture_selector: '[data-home-tab="workflows"]'
     expected_text: ["Morning Brief", "Launch Summary", "Research Digest"]
@@ -222,7 +222,7 @@ screenshots:
     title: Knowledge Home tab
     output: knowledge-graph.png
     alt: The Knowledge tab's graph of fictional demonstration memories, coloured by kind, with Scope and search in the header, the Memories, Documents, Review and Activity views and a legend.
-    docs_pages: [/docs/knowledge/, /docs/home/knowledge]
+    docs_pages: [/docs/knowledge/]
     route: /app-v2/?tab=knowledge
     actions:
       - wait_ms: 3000
@@ -232,17 +232,18 @@ screenshots:
   home-knowledge:
     <<: *desktop
     # The marketing landing page's hand-curated image (see
-    # screenshot_policies.yml); the docs use knowledge-graph instead.
+    # screenshot_policies.yml); no docs page shows it (they use knowledge-graph),
+    # so docs_pages names the page about its tab.
     title: Knowledge Home tab (landing image)
     output: home-knowledge.png
     alt: Knowledge graph Home tab with deterministic fictional entities, relations, and provenance.
-    docs_pages: [/docs/knowledge/, /docs/home/knowledge]
+    docs_pages: [/docs/knowledge/]
   home-monitor:
     <<: *desktop
     title: Monitor Home tab
     output: home-monitor.png
     alt: The Monitor tab with an area for each part of Row-Bot, a stopped WhatsApp channel with its Restart fix, a failed workflow with Open Workflows, and the activity and maintenance history.
-    docs_pages: [/docs/monitor/, /docs/home/monitor]
+    docs_pages: [/docs/monitor/]
     route: /app-v2/?tab=monitor
     capture_selector: '[data-home-tab="monitor"]'
     expected_text: ["System Monitor", "Restart WhatsApp"]
