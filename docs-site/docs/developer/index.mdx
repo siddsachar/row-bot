@@ -72,9 +72,9 @@ Nothing is read from folders above the one you chose, and `CLAUDE.md` imports (`
 1. Bind or clone the folder in a conversation.
 2. Check the folder name, branch and changes in the panel.
 3. Ask a question about the code, or describe the change you want.
-4. Approve only the commands and edits you understand.
+4. Row-Bot edits the files without asking, unless the conversation is on **Block**. It asks before commands that aren't read-only, and before branches, commits and pushes, by the conversation's **Approvals**. Approve only what you understand.
 5. Run the checks from **Run**.
-6. Review **Changes** before committing, then commit and push from **Git**.
+6. Review **Changes**, and undo what you don't want, before committing, then commit and push from **Git**.
 
 ## Parallel Child Workspaces
 
@@ -133,6 +133,6 @@ Each connected editor shows when it was last used. **Disconnect** stops it reach
 - If the folder you want isn't listed on a phone or in a browser, it isn't inside Row-Bot's workspace folder: move it there, clone it there, or choose it in the desktop app.
 - If tests in the container say pytest or a module isn't installed, use **Prepare container**; if Docker isn't running, start Docker Desktop (or Docker) and choose **Check again**.
 - If an Agent folder assignment is rejected, confirm that the directory already exists and pass either that folder or an existing workspace ID, not both.
-- If a command asks for approval, read the exact command and folder before approving. Only read-only commands such as `git status` run without asking in **Ask** mode.
+- If a command asks for approval, read the exact command and folder before approving. In **Ask** mode, read-only commands such as `git status` run without asking, and so do the checks Row-Bot detected when the folder uses a container.
 - Undo on a **Created code folder** card in the chat removes the folder only while it is still empty; once files are added, it keeps them and says so.
 - If a container import is offered, read the change on its card before you approve it. A long one goes on in **Details**.

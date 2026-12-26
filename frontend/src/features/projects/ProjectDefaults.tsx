@@ -17,9 +17,9 @@ import {
   type ComboboxOption,
 } from '../../ui/primitives';
 import {
-  APPROVAL_DESCRIPTIONS,
   APPROVAL_ICONS,
   APPROVAL_LABELS,
+  approvalDescriptions,
   approvalLevel,
 } from '../shell/approval-levels';
 import { favouritesFirst, modelRefName } from '../shell/model-choices';
@@ -323,7 +323,7 @@ function DefaultsForm({
               return {
                 value: level,
                 label: APPROVAL_LABELS[level],
-                description: APPROVAL_DESCRIPTIONS[level],
+                description: approvalDescriptions(!!draft.workspace_id)[level],
                 icon: <Icon size={15} aria-hidden />,
               };
             }),

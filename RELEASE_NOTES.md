@@ -97,7 +97,7 @@ one chat can run a whole project.
   of the screen is approved in Row-Bot. An approval card no longer cuts a long command to one line.
 - **See what changes in a code folder** - the card to apply container changes lists each file and shows the change
   itself, and Row-Bot asks again if a file changed before you answered. Cards for commits, pushes, merges and pull
-  requests list what goes in them.
+  requests list what goes in them. Ask and Auto now say that Row-Bot edits files in a code folder without asking.
 - **See all of what gets sent** - when Row-Bot is about to send from an app on your computer, its approval shows
   everyone in the To box and the whole message. Before, it stopped after 160 characters. A very long message says that
   it was cut, and how long it is.
