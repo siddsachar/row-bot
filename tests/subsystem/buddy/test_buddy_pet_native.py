@@ -134,6 +134,7 @@ def test_on_windows_opening_the_stage_and_pill_leaves_the_focus_where_it_is(monk
     from webview.platforms.winforms import BrowserView
 
     from row_bot.buddy import pet_native as module
+    from row_bot.buddy.stage_host import PILL_TITLE, STAGE_TITLE
 
     user32 = ctypes.WinDLL("user32")
     user32.CreateDesktopW.restype = ctypes.c_void_p
@@ -184,10 +185,10 @@ def test_on_windows_opening_the_stage_and_pill_leaves_the_focus_where_it_is(monk
         try:
             assert desktop and user32.SetThreadDesktop(desktop)
             native = pet_native()
-            native.float_over_apps(("Row-Bot pill",))
+            native.float_over_apps((STAGE_TITLE, PILL_TITLE))
             in_use = Windows.Forms.Form()
             in_use.Show()
-            for title, on_top in (("Row-Bot pill", False), ("Row-Bot", True)):
+            for title, on_top in ((STAGE_TITLE, False), (PILL_TITLE, False), ("Row-Bot", True)):
                 user32.SetActiveWindow(in_use.Handle.ToInt64())
                 form = open_as_pywebview_does(title, native, on_top)
                 style = native.user32.GetWindowLongPtrW(ctypes.c_void_p(form.Handle.ToInt64()), native.GWL_EXSTYLE)
@@ -214,9 +215,10 @@ def test_on_windows_opening_the_stage_and_pill_leaves_the_focus_where_it_is(monk
     finally:
         module._made_not_to_activate.cache_clear()
 
+    beside = {"took the focus": False, "a click takes it": False, "seen": True, "on top": True, "takes clicks": True}
     assert found == {
-        "Row-Bot pill": {"took the focus": False, "a click takes it": False, "seen": True, "on top": True,
-                         "takes clicks": True},
+        STAGE_TITLE: beside,
+        PILL_TITLE: beside,
         "Row-Bot": {"took the focus": True, "a click takes it": True, "seen": True, "on top": True,
                     "takes clicks": True},
     }
