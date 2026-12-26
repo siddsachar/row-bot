@@ -100,6 +100,12 @@ one chat can run a whole project.
   so. Before, it named only who was in To and stopped after 160 characters. A very long message says that it was cut,
   and how long it is. A command for a terminal and the names of files to upload show whole too, and Row-Bot types exactly
   what you approved: a text too long to type at once is refused, never cut.
+- **Chat apps show the whole request too** - in Telegram, Slack, Discord, WhatsApp and SMS, a long request comes in
+  several messages, with **Approve** only under the last one. One that is too long (more than 3 SMS, or 8 messages
+  elsewhere) or didn't all get through has only **Deny**, and says what to do.
+- **Each answer goes to its own request** - in Telegram, Slack and Discord, the buttons on an earlier request no longer
+  answer a newer one. Where a plain "yes" could mean another request, Row-Bot asks for a short code, like YES 47. A
+  plain "no" denies whatever waits in that chat.
 
 ### Chats, Tools And Answers
 
@@ -115,6 +121,9 @@ one chat can run a whole project.
 
 ### On Your Phone
 
+- **A calmer, tighter look** - text, icons and buttons on a phone are smaller and the same size everywhere, on one
+  background, with a box only around what needs you. The filters in Chats, Files, Workflows and Knowledge are icons, and
+  the chosen one says its name. Sheets and menus follow the same sizes. Everything is as easy to hit as before.
 - **A message from Home always starts its own chat** - over a slow connection, a message sent from Home could open a
   chat you were already using, and the message was lost. It now always gets a new chat, or stays on Home with a line
   that says why. If you go elsewhere while the chat is made, the message still goes, and a notice opens it.

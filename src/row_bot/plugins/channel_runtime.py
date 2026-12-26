@@ -257,6 +257,12 @@ async def handle_plugin_channel_approval(
     try:
         from row_bot.channels import runtime as channel_runtime
 
+        if approved:
+            whole, refusal = _waits_whole(_safe_thread_id(thread_id), interrupt_ids)
+            if not whole:
+                await _send_text(callbacks, refusal)  # It still waits: only a no is taken here.
+                return ChannelRunResult(thread_id=_safe_thread_id(thread_id), handled=True, interrupted=True,
+                                        error="approval_not_shown_whole")
         config = _runtime_config(
             thread_id=_safe_thread_id(thread_id),
             channel_name=channel_name,
@@ -876,19 +882,46 @@ async def _send_approval_request(
     interrupt_data: Any,
     config: dict,
 ) -> str | None:
+    """Ask for a turn's approval through the plugin. Its own card is told all the request says and whether that is
+    ``whole``; Approve is refused in ``handle_plugin_channel_approval`` when it isn't, whatever the card shows."""
+    from row_bot.channels import approval as approval_helpers
+
+    if approval_helpers.question_of(interrupt_data) is not None:
+        text, whole = approval_helpers.interrupt_prompt(interrupt_data, ""), True
+        told: dict[str, Any] = config
+    else:
+        words = approval_helpers.asked_words(interrupt_data)
+        messages = approval_helpers.approval_messages(words.text, words.whole, limit=approval_helpers.PLUGIN_CHARS,
+                                                      most=1)
+        whole = messages.approve
+        text = f"{messages.last}\n\n" + ("Reply yes or no." if whole else "Reply no to deny it.")
+        told = {**config, "approval": {"text": messages.last, "whole": whole}}
     if callbacks.send_approval_request:
         try:
-            ref = await _maybe_await(callbacks.send_approval_request(interrupt_data, config))
+            ref = await _maybe_await(callbacks.send_approval_request(interrupt_data, told))
             if ref:
                 return str(ref)
         except Exception:
             log.debug("Plugin channel approval callback failed", exc_info=True)
 
-    from row_bot.channels.approval import format_interrupt_text
-
-    detail = format_interrupt_text(interrupt_data)
-    await _send_text(callbacks, f"{detail}\n\nReply yes or no.")
+    await _send_text(callbacks, text)
     return None
+
+
+def _waits_whole(thread_id: str, interrupt_ids: list[str] | None) -> tuple[bool, str]:
+    """Whether what a plugin's chat waits on could be shown there whole, read from the paused turn itself, so it
+    depends neither on the plugin nor on Row-Bot having run since it asked. With why not, for the person."""
+    from row_bot.channels import approval as approval_helpers
+    from row_bot.threads import waiting_interrupts
+
+    waiting = waiting_interrupts(thread_id)
+    # An id that names none of them (an older card's) answers for all that wait.
+    asked = [item for item in waiting if item["__interrupt_id"] in (interrupt_ids or ())] or waiting
+    if not asked or approval_helpers.question_of(asked) is not None:
+        return True, ""
+    words = approval_helpers.asked_words(asked)
+    messages = approval_helpers.approval_messages(words.text, words.whole, limit=approval_helpers.PLUGIN_CHARS, most=1)
+    return messages.approve, messages.refusal
 
 
 async def _run_goal_loop(

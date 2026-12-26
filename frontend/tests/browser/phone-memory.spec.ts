@@ -203,6 +203,17 @@ for (const phone of PHONES)
         sheet.getByRole('region', { name: 'Where it was used' }),
       ).toBeVisible();
       await assertNoOverflow(page);
+      expect(await smallControls(page)).toEqual([]);
+      // Close is beside its name, in line with the end of the words.
+      const edge = async (part: Locator) => {
+        const { x, width: across } = (await part.boundingBox())!;
+        return x + across;
+      };
+      const close = sheet.getByRole('button', { name: 'Close dialog' });
+      const end = await edge(
+        sheet.getByRole('group', { name: 'Memory actions' }),
+      );
+      expect(Math.abs((await edge(close)) - 6 - end)).toBeLessThanOrEqual(1);
       await screenshot(page, info, `phone-memory-sheet-${width}`);
       await accessibility(page, info, `phone-memory-sheet-${width}`);
       await page.goBack();
@@ -329,6 +340,11 @@ for (const phone of PHONES)
       const more = page.getByRole('button', { name: 'More', exact: true });
       const choose = (name: string) =>
         tapPath(page, [more, page.getByRole('menuitem', { name })]);
+      await more.tap();
+      await expect(page.getByRole('menu')).toBeVisible();
+      expect(await smallControls(page)).toEqual([]);
+      await page.goBack();
+      await expect(page.getByRole('menu')).toHaveCount(0);
       await choose('Import memories');
       const importing = page.getByRole('dialog', { name: 'Import memories' });
       await expect(
