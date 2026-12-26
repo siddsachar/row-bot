@@ -7,6 +7,7 @@ import { receiveBuddyVoice } from '../features/buddy/living/voice';
 import { keepNativeLease, reloadWhenLeaseLapses } from '../native-lease';
 import { ThemeProvider } from '../ui/theme';
 import { installInputModality } from '../ui/input-modality';
+import { keepTypedText } from '../ui/keep-typed';
 import BuddyOverlay from './BuddyOverlay';
 import './overlay.css';
 
@@ -17,6 +18,7 @@ import './overlay.css';
  */
 async function start() {
   installInputModality();
+  keepTypedText();
   const params = new URLSearchParams(location.search);
   const query = params.get('fixture');
   const fixture = [
