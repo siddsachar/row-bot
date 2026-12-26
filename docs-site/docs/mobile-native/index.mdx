@@ -9,7 +9,7 @@ import Screenshot from '@site/src/components/Screenshot';
 
 A phone connected to your Row-Bot gets the whole owner product in a layout made for a small screen: conversations, Home with Overview, Workflows, Knowledge, Monitor and Insights, approvals, and every Settings page. The native desktop app adds operating-system integration such as the window, tray, microphone, the system's file and folder pickers, and the terminal. Layout never changes Row-Bot's authority or the approval rules of the underlying task.
 
-<Screenshot id="mobile-chat-detail" alt="Phone-sized Row-Bot conversation for a fictional launch checklist." caption="A conversation on a phone keeps the transcript, approvals and composer controls, with Find, details, export and panels in the header's menu." />
+<Screenshot id="mobile-chat-detail" alt="A conversation on a phone with the fictional launch checklist answer and a one-line message field." caption="A conversation on a phone: its name over its model at the top, and a one-line message field that opens as you type. Find, details, export and panels are in the ⋯ menu." />
 
 ## The Phone Layout
 
@@ -17,11 +17,12 @@ Row-Bot switches to the phone layout when the window is narrow, whatever the dev
 
 - A bar at the bottom goes to **Home**, **Chats**, **Workflows** and **Settings**, and Home's icon counts what needs you. **Chats** lists your conversations, with their files under **Files**.
 - The header names the place you're in and has **Search** for chats, files and settings.
+- On an Android phone, Row-Bot follows the text size set on the phone, larger or smaller, in browsers that offer it.
 - A conversation fills the screen without the bottom bar; **‹** at the top goes back. Its header's **⋯** menu holds **Find in conversation**, **Conversation details**, **Export conversation**, **Rename conversation**, the conversation's panels, and [Forget what Row-Bot learned from this chat](/docs/chat/#forget-what-a-chat-taught).
 - Design and Developer panels open as full-screen sheets.
 - **Settings** starts with **This phone** (its notifications and theme) and the pages a phone uses most. **More settings** lists every other page, in the same groups as on the desktop.
 
-<Screenshot id="mobile-chat-list" alt="Phone-sized Row-Bot Chats page." caption="Chats on a phone lists your conversations with search and filters, above the bar that goes to Home, Chats, Workflows and Settings." />
+<Screenshot id="mobile-chat-list" alt="Chats on a phone with project chips, search, filters and a list of demonstration conversations." caption="Chats on a phone lists your conversations, with your projects, search and filters above them. Files is beside Chats at the top." />
 
 Files Row-Bot sends to your devices show in the conversation on the phone too, for as long as the conversation keeps them; only a file too large for a conversation is a download, which ends after 7 days (see [Sending Files](/docs/chat/tools-approvals-and-terminal#sending-files)).
 
@@ -39,12 +40,12 @@ Home's **Knowledge** row says how much Row-Bot has saved, and when search needs 
 - **Show as a graph**, the button in the header, draws your memories and their links instead. It starts with you, or with your most linked memory, and what that links to. Drag to move, pinch to zoom, and tap a memory to open it. **Show more** adds more memories, and **Show as a list** goes back.
 - **Documents** adds files from your phone and shows how far Row-Bot has read each one. Tap a document's name to open its own page, with its summary, its sections and the facts found in it; **‹ Documents** goes back. Retry or remove a document on its row.
 - **Review** holds the memories Row-Bot was unsure about, the clean-up suggestions and any documents it couldn't read.
-- **Scope**, beside the title, shows everything, only general memory, or one project's memories and documents. It appears once you have a project. **Review** always shows everything.
-- **⋯** has **Import memories**, **Activity** (recent changes, what was recalled, how your memories link, and **Run Dream Cycle**) and the settings.
+- **Scope**, the button beside the views, shows everything, only general memory, or one project's memories and documents. It appears once you have a project. **Review** always shows everything.
+- **⋯** has **Import memories**, **Export memories**, **Activity** (recent changes, what was recalled, how your memories link, and **Run Dream Cycle**) and the settings.
 
 The graph's filters are on the computer. For what each part does, see [Knowledge](/docs/knowledge/).
 
-<Screenshot id="mobile-knowledge" alt="Phone-sized Row-Bot Knowledge with a searchable list of memories." caption="Knowledge on a phone opens as a list you can search and narrow by type. The button in the header shows the same memories as a graph." />
+<Screenshot id="mobile-knowledge" alt="Knowledge on a phone with Memories, Documents and Review, and a searchable list of demonstration memories." caption="Knowledge on a phone opens as a list you can search and narrow by type. The button in the header shows the same memories as a graph." />
 
 ## Connect A Phone
 
@@ -61,11 +62,11 @@ The code expires after 10 minutes and works once. Opening it does not use it up 
 
 Connecting grants access to your local Row-Bot instance. Do not share a code, expose the local server broadly, or use Same Wi-Fi HTTP on an untrusted network. Tailscale or an operator-managed HTTPS address is preferred and is required for browser microphone use away from the computer. See [Remote Access And Server Mode](/docs/operations/remote-access) for the complete connection and recovery model.
 
-<Screenshot id="mobile-activity" alt="Phone-sized Row-Bot Home Overview with Needs you and the live status." caption="Overview on a phone puts Needs you first, with Approve and Deny in place, then live status and recent work." />
+<Screenshot id="mobile-activity" alt="Home on a phone with an approval and a failed workflow under Needs you, a running workflow, recent chats and the message field." caption="Home on a phone puts Needs you first, with Approve and Deny in place, then what is running now and your recent chats." />
 
-<Screenshot id="mobile-workflows" alt="Phone-sized Row-Bot Workflows tab." caption="The Workflows tab on a phone lists saved workflows and runs them in one click, with the same delivery and approval rules." />
+<Screenshot id="mobile-workflows" alt="Workflows on a phone with five demonstration workflows, their schedules and a switch for each." caption="Workflows on a phone: tap one to run it, see its runs or answer what it asks. The switch turns it on or off." />
 
-<Screenshot id="mobile-settings" alt="Phone-sized Row-Bot Settings page." caption="Settings on a phone starts with This phone and the pages a phone uses most; More settings lists every other page." />
+<Screenshot id="mobile-settings" alt="Settings on a phone, starting with This phone and the pages a phone uses most." caption="Settings on a phone starts with This phone and the pages a phone uses most; More settings lists every other page." />
 
 ## Troubleshooting
 

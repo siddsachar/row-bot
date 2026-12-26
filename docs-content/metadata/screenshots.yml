@@ -371,7 +371,7 @@ screenshots:
     <<: *mobile
     title: Phone conversation list
     output: mobile-chat-list.png
-    alt: The Chats page on a phone with search, filters and the demonstration conversations, above the bar with Home, Chats, Workflows and Settings.
+    alt: Chats on a phone with project chips, search, filters and the demonstration conversations, above the bar with Home, Chats, Workflows and Settings.
     docs_pages: [/docs/mobile-native/]
     route: /app-v2/library
     capture_selector: '[aria-label="Conversation library"]'
@@ -380,16 +380,16 @@ screenshots:
     <<: *mobile
     title: Phone conversation
     output: mobile-chat-detail.png
-    alt: A conversation on a phone with the fictional launch checklist answer and the compact composer.
+    alt: A conversation on a phone with the fictional launch checklist answer and a one-line message field.
     docs_pages: [/docs/mobile-native/]
     route: /app-v2/conversations/docs-demo-chat
     capture_selector: form.composer
     expected_text: ["Here is the checklist"]
   mobile-activity:
     <<: *mobile
-    title: Phone Home Overview
+    title: Phone Home
     output: mobile-activity.png
-    alt: Home Overview on a phone with the greeting, the composer and Needs you with two approvals to answer in place.
+    alt: Home on a phone with an approval and a failed workflow under Needs you, a running workflow, recent chats and the message field.
     docs_pages: [/docs/mobile-native/]
     route: /app-v2/
     capture_selector: '[data-home-tab="overview"]'
@@ -398,7 +398,7 @@ screenshots:
     <<: *mobile
     title: Phone Workflows
     output: mobile-workflows.png
-    alt: The Workflows tab on a phone with demonstration workflows, their schedules and run controls.
+    alt: Workflows on a phone with demonstration workflows, their schedules and a switch for each.
     docs_pages: [/docs/mobile-native/]
     route: /app-v2/?tab=workflows
     capture_selector: '[data-home-tab="workflows"]'
@@ -407,7 +407,7 @@ screenshots:
     <<: *mobile
     title: Phone Knowledge
     output: mobile-knowledge.png
-    alt: Knowledge on a phone with a searchable list of demonstration memories and their type chips.
+    alt: Knowledge on a phone with Memories, Documents and Review, and a searchable list of demonstration memories with their type chips.
     docs_pages: [/docs/mobile-native/]
     route: /app-v2/?tab=knowledge
     capture_selector: '[data-home-tab="knowledge"]'

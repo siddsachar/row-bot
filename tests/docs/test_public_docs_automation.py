@@ -510,6 +510,56 @@ def test_capture_preserves_hand_curated_screenshot_without_opening_a_browser() -
     assert record["reason"] == "hand-curated asset preserved"
 
 
+def test_phone_shots_are_a_connected_phone_and_computer_shots_are_not(tmp_path, monkeypatch) -> None:
+    import scripts.docs.capture_real_ui_screenshots as capture
+
+    monkeypatch.setattr(capture, "REPORT", tmp_path / "report.json")
+    opened: dict[str, dict] = {}
+    routes: list[str] = []
+
+    class Page:
+        def route(self, pattern, _handler):
+            routes.append(pattern)
+
+        def goto(self, *_args, **_kwargs):
+            raise RuntimeError("far enough")
+
+        def close(self):
+            pass
+
+    class Browser:
+        def new_page(self, **kwargs):
+            opened[current] = kwargs
+            return Page()
+
+    for current in ("desktop", "mobile"):
+        capture._capture_one(Browser(), 1, current, {"viewport": current, "route": "/app-v2/", "capture_selector": "body"})
+    assert opened["mobile"]["has_touch"] and opened["mobile"]["is_mobile"]
+    assert "has_touch" not in opened["desktop"]
+    assert routes == ["**/api/v1/handshake"]
+
+    class Response:
+        def json(self):
+            return {
+                "application_capabilities": ["client:settings", "native:terminal", "computer:interactive"],
+                "place": {"kind": "this_computer", "host_name": None},
+                "authentication_kind": "local_owner",
+            }
+
+    class Route:
+        def fetch(self):
+            return Response()
+
+        def fulfill(self, *, response, json):
+            self.view = json
+
+    route = Route()
+    capture._as_connected_phone(route)
+    assert route.view["application_capabilities"] == ["client:settings"]
+    assert route.view["place"] == {"kind": "server", "host_name": None}
+    assert route.view["authentication_kind"] == "session"
+
+
 def test_mobile_screenshots_render_at_native_width() -> None:
     component = (ROOT / "docs-site" / "src" / "components" / "Screenshot.tsx").read_text(encoding="utf-8")
     styles = (ROOT / "docs-site" / "src" / "css" / "custom.css").read_text(encoding="utf-8")
