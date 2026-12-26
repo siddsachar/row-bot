@@ -61,14 +61,14 @@
 .conversation-model-switch > svg {
   flex: none;
 }
-.conversation-model-switch:hover:not(:disabled) {
+.conversation-model-switch:hover:not([aria-disabled='true']) {
   color: var(--text-primary);
 }
 .conversation-model-switch:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 0;
 }
-.conversation-model-switch:disabled {
+.conversation-model-switch[aria-disabled='true'] {
   cursor: default;
   opacity: 0.6;
 }

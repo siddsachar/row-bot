@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
+from row_bot import turn_approval
 from row_bot.application.live_updates import publishes as _publishes_live
 
 logger = logging.getLogger(__name__)
@@ -2552,6 +2553,7 @@ def _default_parent_executor(
             "root_objective": str(orchestration["root_objective"]),
             "model_override": str(orchestration["model_ref"]),
             "approval_mode": str(orchestration["approval_mode"]),
+            "approval_turn": turn_approval.carried_on(config),
             "runtime_surface": str(orchestration.get("runtime_surface") or "normal_chat"),
             "orchestration_id": str(orchestration["id"]),
             "thread_event_context": True,
@@ -3028,6 +3030,7 @@ def resume_parent_orchestration(
             "model_override": str(orchestration["model_ref"]),
             "approval_mode": level_to_resume_on(
                 str(orchestration["parent_thread_id"]), orchestration["approval_mode"]),
+            "approval_turn": turn_approval.carried_on(config),
             "runtime_surface": str(orchestration.get("runtime_surface") or "normal_chat"),
             "orchestration_id": str(orchestration_id),
             "orchestration_internal_wake": True,
@@ -4697,6 +4700,7 @@ def _repair_interrupted_parent_checkpoint(
         "root_objective": str(orchestration.get("root_objective") or ""),
         "model_override": str(orchestration.get("model_ref") or ""),
         "approval_mode": str(orchestration.get("approval_mode") or ""),
+        "approval_turn": turn_approval.carried_on(config),
         "runtime_surface": str(
             orchestration.get("runtime_surface") or "normal_chat"
         ),

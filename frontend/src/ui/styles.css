@@ -1612,7 +1612,7 @@ progress {
     top: auto;
     bottom: 0;
     max-height: min(85dvh, 85%);
-    border-radius: 14px 14px 0 0;
+    border-radius: var(--phone-radius-sheet) var(--phone-radius-sheet) 0 0;
   }
   .dialog-header {
     padding: 20px 16px 12px;

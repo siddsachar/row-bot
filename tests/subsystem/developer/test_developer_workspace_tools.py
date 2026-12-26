@@ -26,6 +26,17 @@ def _fresh_modules(tmp_path, reload_for_data_dir):
     return storage, tool_context, edits, change_ledger, sandbox_runtime, developer_tool
 
 
+@pytest.fixture
+def begin_turn():
+    """``begin_turn(thread_id)``: from here on the chat's turn runs, on the level the chat is on."""
+    from row_bot import agent
+    from row_bot.threads import _get_thread_approval_mode
+
+    before = agent._approval_mode_var.get()
+    yield lambda thread_id: agent._approval_mode_var.set(_get_thread_approval_mode(thread_id))
+    agent._approval_mode_var.set(before)
+
+
 def _init_repo(path):
     path.mkdir()
     subprocess.run(["git", "init"], cwd=str(path), check=True, capture_output=True, text=True)
@@ -967,7 +978,7 @@ def test_docker_sandbox_reuses_persistent_container(tmp_path, monkeypatch, reloa
     assert docker_state["execs"] == 2
 
 
-def test_import_sandbox_changes_applies_patch_to_host_workspace(tmp_path, monkeypatch, reload_for_data_dir):
+def test_import_sandbox_changes_applies_patch_to_host_workspace(tmp_path, monkeypatch, reload_for_data_dir, begin_turn):
     storage, tool_context, _edits, _ledger, sandbox_runtime, developer_tool = _fresh_modules(tmp_path, reload_for_data_dir)
     repo = tmp_path / "repo"
     _init_repo(repo)
@@ -977,6 +988,7 @@ def test_import_sandbox_changes_applies_patch_to_host_workspace(tmp_path, monkey
     storage.set_workspace_approval_mode(workspace.id, "full")
     workspace = storage.get_workspace(workspace.id)
     thread_id = storage.ensure_workspace_thread(workspace.id)
+    begin_turn(thread_id)
 
     monkeypatch.setattr(
         sandbox_runtime,
@@ -1016,7 +1028,7 @@ def test_import_sandbox_changes_applies_patch_to_host_workspace(tmp_path, monkey
     assert sandbox_runtime.get_pending_change(outcome.pending_change_id).imported is True
 
 
-def _two_sandbox_changes(tmp_path, monkeypatch, reload_for_data_dir, approval_mode):
+def _two_sandbox_changes(tmp_path, monkeypatch, reload_for_data_dir, begin_turn, approval_mode):
     """A Docker workspace whose sandbox made two changes to README.md, the second building on the first."""
     storage, tool_context, _edits, _ledger, sandbox_runtime, developer_tool = _fresh_modules(tmp_path, reload_for_data_dir)
     repo = tmp_path / "repo"
@@ -1027,6 +1039,7 @@ def _two_sandbox_changes(tmp_path, monkeypatch, reload_for_data_dir, approval_mo
     storage.set_workspace_approval_mode(workspace.id, approval_mode)
     workspace = storage.get_workspace(workspace.id)
     thread_id = storage.ensure_workspace_thread(workspace.id)
+    begin_turn(thread_id)
     monkeypatch.setattr(sandbox_runtime, "detect_container_runtime",
                         lambda: sandbox_runtime.SandboxProbe(True, binary="docker", version="Docker version test"))
     real_subprocess_run = subprocess.run
@@ -1055,10 +1068,10 @@ def _two_sandbox_changes(tmp_path, monkeypatch, reload_for_data_dir, approval_mo
 
 
 def test_importing_the_newest_sandbox_change_brings_in_the_earlier_ones_first(tmp_path, monkeypatch,
-                                                                               reload_for_data_dir):
+                                                                               reload_for_data_dir, begin_turn):
     """B303: sandbox changes build on each other; importing the latest no longer fails with a git error."""
     repo, sandbox_runtime, developer_tool, first, second, reset = _two_sandbox_changes(
-        tmp_path, monkeypatch, reload_for_data_dir, "full")
+        tmp_path, monkeypatch, reload_for_data_dir, begin_turn, "full")
     try:
         result = developer_tool._import_sandbox_changes(second.pending_change_id, "Import the latest change")
     finally:
@@ -1070,10 +1083,10 @@ def test_importing_the_newest_sandbox_change_brings_in_the_earlier_ones_first(tm
                for change in (first.pending_change_id, second.pending_change_id))
 
 
-def test_one_approval_applies_every_pending_sandbox_change(tmp_path, monkeypatch, reload_for_data_dir):
+def test_one_approval_applies_every_pending_sandbox_change(tmp_path, monkeypatch, reload_for_data_dir, begin_turn):
     """F21: importing the oldest change asks once and applies all of them; later calls ask nothing."""
     repo, sandbox_runtime, developer_tool, first, second, reset = _two_sandbox_changes(
-        tmp_path, monkeypatch, reload_for_data_dir, "approve")
+        tmp_path, monkeypatch, reload_for_data_dir, begin_turn, "approve")
     approvals = []
     monkeypatch.setattr(developer_tool, "interrupt", lambda request: approvals.append(request) or True)
     try:
@@ -1089,7 +1102,7 @@ def test_one_approval_applies_every_pending_sandbox_change(tmp_path, monkeypatch
 
 
 def test_an_agent_branch_switch_makes_the_workspace_card_read_the_folder_again(tmp_path, monkeypatch,
-                                                                                reload_for_data_dir):
+                                                                                reload_for_data_dir, begin_turn):
     """B302: the card kept "main · 0 changed" after the agent created a branch."""
     storage, tool_context, _edits, _ledger, _sandbox_runtime, developer_tool = _fresh_modules(tmp_path, reload_for_data_dir)
     from row_bot.developer import inspector_snapshot
@@ -1099,6 +1112,7 @@ def test_an_agent_branch_switch_makes_the_workspace_card_read_the_folder_again(t
     workspace = storage.add_or_update_local_workspace(str(repo))
     storage.set_workspace_approval_mode(workspace.id, "full")
     thread_id = storage.ensure_workspace_thread(workspace.id)
+    begin_turn(thread_id)
     monkeypatch.setattr(inspector_snapshot, "_changes", {})
     cards = [SimpleNamespace(workspace_id=workspace.id, changes_seen=0),  # this chat's card and its parent's
              SimpleNamespace(workspace_id="other", changes_seen=0)]
@@ -1115,7 +1129,7 @@ def test_an_agent_branch_switch_makes_the_workspace_card_read_the_folder_again(t
     assert [inspector_snapshot.snapshot_is_current(card) for card in cards] == [False, True]
 
 
-def test_a_git_step_in_a_folder_that_isnt_a_repository_says_so(tmp_path, reload_for_data_dir):
+def test_a_git_step_in_a_folder_that_isnt_a_repository_says_so(tmp_path, reload_for_data_dir, begin_turn):
     """qwen's WP7 check: a branch asked for in a new code folder came back as 'exit status 128'."""
     storage, tool_context, _edits, _ledger, _sandbox_runtime, developer_tool = _fresh_modules(tmp_path, reload_for_data_dir)
     folder = tmp_path / "notes-app"
@@ -1124,6 +1138,7 @@ def test_a_git_step_in_a_folder_that_isnt_a_repository_says_so(tmp_path, reload_
     workspace = storage.add_or_update_local_workspace(str(folder))
     storage.set_workspace_approval_mode(workspace.id, "full")
     thread_id = storage.ensure_workspace_thread(workspace.id)
+    begin_turn(thread_id)
     tools = {tool.name: tool for tool in developer_tool.DeveloperTool().as_langchain_tools()}
     tokens = tool_context.set_context(workspace_id=workspace.id, thread_id=thread_id)
     try:
@@ -1151,7 +1166,7 @@ def test_a_git_step_that_fails_says_what_git_said(tmp_path):
 _DATES = "line one\nline two\nline three\nline four\nline five\nline six\nline seven\n"
 
 
-def _change_made_before_the_first_was_imported(tmp_path, monkeypatch, reload_for_data_dir, second):
+def _change_made_before_the_first_was_imported(tmp_path, monkeypatch, reload_for_data_dir, begin_turn, second):
     """B334: change A fixes line two; the sandbox is then rebuilt from the code folder while A still waits,
     and change B is made there. So B was made before A was imported, not on top of it."""
     storage, tool_context, _edits, _ledger, sandbox_runtime, developer_tool = _fresh_modules(tmp_path, reload_for_data_dir)
@@ -1163,6 +1178,7 @@ def _change_made_before_the_first_was_imported(tmp_path, monkeypatch, reload_for
     storage.set_workspace_approval_mode(workspace.id, "full")
     workspace = storage.get_workspace(workspace.id)
     thread_id = storage.ensure_workspace_thread(workspace.id)
+    begin_turn(thread_id)
     monkeypatch.setattr(sandbox_runtime, "detect_container_runtime",
                         lambda: sandbox_runtime.SandboxProbe(True, binary="docker", version="Docker version test"))
     real_subprocess_run = subprocess.run
@@ -1197,11 +1213,11 @@ def _change_made_before_the_first_was_imported(tmp_path, monkeypatch, reload_for
             lambda: tool_context.reset_context(tokens))
 
 
-def test_a_later_sandbox_change_is_carried_over_onto_the_imported_one(tmp_path, monkeypatch, reload_for_data_dir):
+def test_a_later_sandbox_change_is_carried_over_onto_the_imported_one(tmp_path, monkeypatch, reload_for_data_dir, begin_turn):
     """B334: B's lines don't overlap A's, so it goes in on top of A instead of failing."""
     repo, workspace, thread_id, sandbox_runtime, developer_tool, first, later, _shadow, _docker, reset = (
         _change_made_before_the_first_was_imported(
-            tmp_path, monkeypatch, reload_for_data_dir, _DATES.replace("line four", "line FOUR")))
+            tmp_path, monkeypatch, reload_for_data_dir, begin_turn, _DATES.replace("line four", "line FOUR")))
     try:
         result = developer_tool._import_sandbox_changes()
     finally:
@@ -1215,12 +1231,12 @@ def test_a_later_sandbox_change_is_carried_over_onto_the_imported_one(tmp_path, 
 
 
 def test_a_later_sandbox_change_that_can_t_be_carried_over_is_set_aside_and_said(tmp_path, monkeypatch,
-                                                                                  reload_for_data_dir):
+                                                                                  reload_for_data_dir, begin_turn):
     """B334: an overlapping change is never left waiting: it is set aside, the sandbox agrees with the code
     folder again, the agent is told to make it again, and making it again goes in."""
     repo, workspace, thread_id, sandbox_runtime, developer_tool, first, later, shadow, docker, reset = (
         _change_made_before_the_first_was_imported(
-            tmp_path, monkeypatch, reload_for_data_dir, _DATES.replace("line two", " line two")))
+            tmp_path, monkeypatch, reload_for_data_dir, begin_turn, _DATES.replace("line two", " line two")))
     fixed = _DATES.replace("line two", "line TWO fixed")
     try:
         result = developer_tool._import_sandbox_changes()

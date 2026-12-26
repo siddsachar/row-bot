@@ -484,23 +484,43 @@ def reconcile_setup_receipt(result: dict) -> dict:
             "confirmed_stages": stages, "code": result.get("code") or "setup_stage_failed"}
 
 
+def conversation_controls(identity: str, row: dict) -> dict:
+    """The chat's model, mode, agent and approval level, as its turns use them."""
+    from row_bot import full_autonomy
+    from row_bot.approval_policy import normalize_approval_mode
+    from row_bot.models import get_current_model
+    from row_bot.providers.selection import model_choice_value, parse_model_ref
+    from row_bot.turn_approval import capped_by_agent
+    model = model_choice_value(row.get("model_override") or get_current_model())
+    level = full_autonomy.cap_for_conversation(identity, normalize_approval_mode(row.get("approval_mode")))
+    parsed = parse_model_ref(model)
+    return {"model_selection": {"provider_id": parsed[0], "model_ref": model} if parsed else None,
+            "runtime_mode": row.get("client_runtime_mode") or "agent", "profile_id": row.get("agent_profile_id") or "",
+            # The level its turns run at: Hands-off is Auto where others share it or an editor reached it, and its
+            # agent's own level counts when that is stricter.
+            "approval_mode": capped_by_agent(level, _agent(row))}
+
+
+def _agent(row: dict) -> dict | None:
+    """The chat's agent (its saved profile), or None when it has none."""
+    from row_bot.agent_profiles import get_agent_profile
+    chosen = str(row.get("agent_profile_id") or row.get("agent_profile_slug") or "")
+    return get_agent_profile(chosen, enabled_only=False) if chosen else None
+
+
 def conversation_workspace(service: Any, identity: str) -> dict:
     from row_bot import threads
-    from row_bot.approval_policy import normalize_approval_mode
     from row_bot.agent_profiles import list_agent_profiles
     from row_bot.conversation_resources import list_bindings, describe
-    from row_bot.providers.selection import parse_model_ref, model_choice_value
+    from row_bot.providers.selection import model_choice_value
     from row_bot.models import get_current_model
     from row_bot.application.conversation_composer import read_conversation_composer
     row = service._metadata(identity)
-    model = model_choice_value(row.get("model_override") or get_current_model())
-    parsed = parse_model_ref(model)
     from row_bot import full_autonomy
+    from row_bot.turn_approval import agents_own
     hands_off_available = full_autonomy.hands_off_available(identity)
-    controls = {"model_selection": {"provider_id": parsed[0], "model_ref": model} if parsed else None,
-                "runtime_mode": row.get("client_runtime_mode") or "agent", "profile_id": row.get("agent_profile_id") or "",
-                # The level its turns run at: Hands-off is Auto where others share it or an editor reached it.
-                "approval_mode": full_autonomy.cap_for_conversation(identity, normalize_approval_mode(row.get("approval_mode")))}
+    controls = conversation_controls(identity, row)
+    model = model_choice_value(row.get("model_override") or get_current_model())
     resources = []
     for binding in list_bindings(identity).bindings:
         if binding.kind not in {"artifact", "workspace"}:
@@ -531,7 +551,8 @@ def conversation_workspace(service: Any, identity: str) -> dict:
             ),
             "profiles": _people_facing_profiles(str(row.get("agent_profile_id") or "")),
             "approval": {"full_autonomy_confirmed": full_autonomy.is_confirmed(),
-                         "full_autonomy_available": hands_off_available},
+                         "full_autonomy_available": hands_off_available,
+                         "agent_level": agents_own(_agent(row)) or None},
             "resources": resources, "actions": [
                 {"action": action, "ready": ready, "code": None if ready else "model_configuration_required"}
                 for action in ("send", "generate")] + [

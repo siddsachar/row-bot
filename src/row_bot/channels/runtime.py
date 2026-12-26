@@ -25,6 +25,15 @@ def approval_mode_for_config(config: dict) -> str:
         return DEFAULT_APPROVAL_MODE
 
 
+def level_for_config(config: dict, purpose: str) -> dict[str, Any]:
+    """The approval level a channel's turn starts on, or goes on at once its card is answered (*purpose*
+    "approval"), and since when a change of it counts."""
+    from row_bot.turn_approval import from_a_chat_app
+
+    thread_id = str((config.get("configurable") or {}).get("thread_id") or "")
+    return from_a_chat_app(thread_id, lambda: approval_mode_for_config(config), resuming=purpose == "approval")
+
+
 @dataclass(frozen=True)
 class ChannelGoalStart:
     """Prepared channel Goal start that should enter the normal agent path."""

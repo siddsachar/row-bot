@@ -260,7 +260,7 @@ def _mentions_bot(text: str) -> bool:
 # Agent execution
 # ──────────────────────────────────────────────────────────────────────
 def build_channel_runtime_config(config: dict, purpose: str) -> dict:
-    from row_bot.channels.runtime import approval_mode_for_config
+    from row_bot.channels.runtime import level_for_config
 
     if purpose == "approval":
         runtime_surface = "approval"
@@ -275,7 +275,7 @@ def build_channel_runtime_config(config: dict, purpose: str) -> dict:
             "runtime_surface": runtime_surface,
             "runtime_mode": runtime_mode,
             "channel_streaming": purpose != "approval",
-            "approval_mode": approval_mode_for_config(config),
+            **level_for_config(config, purpose),
         },
     }
 

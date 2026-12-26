@@ -127,6 +127,8 @@ class ConversationApprovalView(WireModel):
     full_autonomy_confirmed: bool
     # False where other people share the conversation (a channel thread): Auto at most.
     full_autonomy_available: bool
+    # The level the chat's agent works on at most, whatever the chat's own; None when it follows the chat's.
+    agent_level: Literal["block", "approve", "auto", "full"] | None = None
 
 
 class ConversationAppPayload(WireModel):

@@ -47,7 +47,8 @@ def approval_view(service) -> dict:
 def test_full_autonomy_needs_the_dialog_the_first_time_and_never_again(platform, data_dir):
     from row_bot.application.client_platform import ClientPlatformError
 
-    assert approval_view(platform) == {"full_autonomy_confirmed": False, "full_autonomy_available": True}
+    assert approval_view(platform) == {"full_autonomy_confirmed": False, "full_autonomy_available": True,
+                                       "agent_level": None}
     with pytest.raises(ClientPlatformError, match="full_autonomy_unconfirmed"):
         save_level(platform, "full-unconfirmed", "full")
     assert level(platform) == "approve"
@@ -59,6 +60,32 @@ def test_full_autonomy_needs_the_dialog_the_first_time_and_never_again(platform,
     save_level(platform, "back-to-auto", "auto")
     save_level(platform, "full-again", "full")  # Remembered on this install: no dialog again.
     assert level(platform) == "full"
+
+
+def test_an_agents_own_level_shows_and_the_chats_level_comes_back_with_another_agent(platform, data_dir):
+    from row_bot.agent_profiles import save_agent_profile
+
+    def agent(name, mode):
+        return save_agent_profile(display_name=name, description=name, instructions="Help.",
+                                  approval_policy_json={"mode": mode})["id"]
+
+    careful, easy = agent("Careful", "approve"), agent("Easy", "inherit")
+    save_level(platform, "hands-off", "full", confirm_full_autonomy=True)
+    save_level(platform, "careful", "full", profile_id=careful)
+    assert level(platform) == "approve"
+    assert approval_view(platform)["agent_level"] == "approve"
+
+    # The client sends the level it shows along with every other change.
+    save_level(platform, "chat-only", "approve", profile_id=careful, runtime_mode="chat_only")
+    save_level(platform, "easy", "approve", profile_id=easy)
+    assert level(platform) == "full"
+    assert approval_view(platform)["agent_level"] is None
+
+    save_level(platform, "careful-again", "full", profile_id=careful)
+    save_level(platform, "block", "block", profile_id=careful)  # Stricter than the agent's: the person's choice.
+    assert level(platform) == "block"
+    save_level(platform, "no-agent", "block")
+    assert level(platform) == "block"
 
 
 def test_the_level_the_person_chooses_is_where_the_next_new_conversation_starts(platform, data_dir):
@@ -86,7 +113,8 @@ def test_a_conversation_other_people_share_can_not_turn_on_full_autonomy(platfor
     tasks.record_thread_channel_ref("conversation-a", channel="slack", target="C1:1700000000.000100",
                                     external_conversation_id="C1:1700000000.000100", shared=True)
 
-    assert approval_view(platform) == {"full_autonomy_confirmed": True, "full_autonomy_available": False}
+    assert approval_view(platform) == {"full_autonomy_confirmed": True, "full_autonomy_available": False,
+                                       "agent_level": None}
     with pytest.raises(ClientPlatformError, match="full_autonomy_shared_conversation"):
         save_level(platform, "shared-full", "full", confirm_full_autonomy=True)
     save_level(platform, "shared-auto", "auto")
