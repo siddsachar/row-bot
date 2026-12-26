@@ -122,9 +122,10 @@ def refuse_git_folder(root: pathlib.Path, rel_path: str, target: pathlib.Path) -
         raise ValueError(GIT_FOLDER_REFUSAL)
 
 
-def refuse_git_folder_patch(root: pathlib.Path, patch: str) -> None:
+def refuse_git_folder_patch(root: pathlib.Path, patch: str) -> set[str]:
     """The same for every path Git itself reads from *patch*, whatever its headers look like (quoted names,
-    renames, no ``a/`` and ``b/``), and for the old name of what it moves."""
+    renames, no ``a/`` and ``b/``), and for the old name of what it moves. Returns those whose lines it changes."""
+    changed: set[str] = set()
     with git_without_folder_settings(root) as env:
         for direction in ([], ["-R"]):
             listed = subprocess.run(["git", "apply", "--numstat", "-z", *direction, "-"], cwd=str(root),
@@ -132,9 +133,13 @@ def refuse_git_folder_patch(root: pathlib.Path, patch: str) -> None:
             if listed.returncode:
                 continue  # Git can't read it, so it won't apply it either: it says why.
             for row in listed.stdout.split(b"\0"):
-                path = row.split(b"\t", 2)[-1].decode("utf-8", errors="surrogateescape")
+                *counts, name = row.split(b"\t", 2)
+                path = name.decode("utf-8", errors="surrogateescape")
                 if path:
                     refuse_git_folder(root, path, _inside_root(root, path))
+                if path and not direction and counts != [b"0", b"0"]:
+                    changed.add(path)
+    return changed
 
 
 # What decides how a patch reads and writes a file's lines; nothing here can name a program.
@@ -270,7 +275,11 @@ def apply_patch_to_workspace(
 
     root = _workspace_root(workspace_id)
     paths = paths_from_patch(root, patch)
-    refuse_git_folder_patch(root, patch)
+    changing = refuse_git_folder_patch(root, patch)
+
+    def stored() -> dict[str, bytes | None]:
+        found = {path: _validate_relative_path(root, path, strip_git_prefix=False) for path in {*paths, *changing}}
+        return {path: target.read_bytes() if target.is_file() else None for path, target in found.items()}
     before: dict[str, str | None] = {}
     for path in paths:
         target = _validate_relative_path(root, path, strip_git_prefix=False)
@@ -278,7 +287,11 @@ def apply_patch_to_workspace(
 
     # A patch's paths count from the code folder, also when that is a folder inside a bigger repository: there Git
     # works from the repository's own folder, as it reads the two kinds of patch headers differently anywhere else.
-    prefix, env = pathlib.PurePosixPath(folder_prefix(root)), own_git_environment(root)
+    inside, env = folder_prefix(root), own_git_environment(root)
+    if inside is None:
+        raise ValueError("Git didn't say where this folder is in its repository, so Row-Bot didn't apply the patch. "
+                         "Try again.")
+    prefix, kept = pathlib.PurePosixPath(inside), stored()
     top = root.parents[len(prefix.parts) - 1] if prefix.parts else root
     apply = ["git", "apply", *([f"--directory={prefix}"] if prefix.parts else [])]
     check = subprocess.run(
@@ -305,8 +318,13 @@ def apply_patch_to_workspace(
         diagnostic = applied.stderr or applied.stdout or "Patch failed while applying."
         raise ValueError((diagnostic.decode("utf-8", errors="replace") if isinstance(diagnostic, bytes) else diagnostic).strip())
 
+    # Git can leave a file out and still report success: what it left out isn't called applied.
+    now = stored()
+    left_out = sorted(path for path in kept if kept[path] == now[path] and (path in changing or now[path] is None))
     files: list[FileChange] = []
     for path in paths:
+        if path in left_out:
+            continue
         target = _validate_relative_path(root, path, strip_git_prefix=False)
         after = target.read_text(encoding="utf-8", errors="replace") if target.exists() else None
         before_text = before[path]
@@ -331,7 +349,10 @@ def apply_patch_to_workspace(
         thread_id=thread_id,
         summary=summary or "Developer patch",
         files=files,
-    )
+    ) if files else None
+    if left_out:
+        raise ValueError(f"Git didn't change {', '.join(left_out)}, so the patch isn't applied there."
+                         + (" What it did change is listed in Changes." if files else ""))
     return change_set, decision
 
 

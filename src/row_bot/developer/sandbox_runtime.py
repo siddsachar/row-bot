@@ -9,6 +9,7 @@ import os
 import pathlib
 import shlex
 import shutil
+import stat
 import subprocess
 import tempfile
 import time
@@ -578,7 +579,7 @@ def run_docker_sandbox_command(
             returncode=None,
             stderr=str(exc),
         )
-    before, links = _snapshot_text_files(shadow), _files_and_links_out(shadow)[1]
+    before, links = _snapshot(shadow)
     docker_args = _docker_exec_args(probe.binary, container_name, command)
     started = time.perf_counter()
     try:
@@ -1302,10 +1303,49 @@ def _files_and_links_out(root: pathlib.Path) -> tuple[list[pathlib.Path], list[s
     return files, links
 
 
+def _read_kept(root: pathlib.Path, path: pathlib.Path) -> bytes | None:
+    """The start of a file kept in *root*, one byte more than a text may have at most. OSError when what is there by
+    now isn't a file in it: something still running in the container can put a link in its place at any moment, so
+    what was opened counts, not the name."""
+    real = root.resolve()
+    parts = path.resolve(strict=True).relative_to(real).parts
+    if os.name == "nt":
+        with path.open("rb") as handle:
+            if not _opened_inside(handle.fileno(), real):
+                raise PermissionError(f"{path.name} leads out of the copy.")
+            return handle.read(_TEXT_LIMIT + 1)
+    folder = os.open(real, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for part in parts[:-1]:
+            inner = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=folder)
+            os.close(folder)
+            folder = inner
+        with os.fdopen(os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder), "rb") as handle:
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                raise PermissionError(f"{path.name} isn't a file.")
+            return handle.read(_TEXT_LIMIT + 1)
+    finally:
+        os.close(folder)
+
+
+def _opened_inside(descriptor: int, real: pathlib.Path) -> bool:
+    """Whether Windows says that the file opened as *descriptor* is in *real*."""
+    import ctypes
+    import msvcrt
+
+    name = ctypes.create_unicode_buffer(32_768)
+    ask = ctypes.WinDLL("kernel32", use_last_error=True).GetFinalPathNameByHandleW
+    ask.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32]
+    if not 0 < ask(msvcrt.get_osfhandle(descriptor), name, len(name), 0) < len(name):
+        return False
+    plain = name.value.removeprefix("\\\\?\\")
+    return pathlib.Path("\\\\" + plain[4:] if plain.startswith("UNC\\") else plain).is_relative_to(real)
+
+
 def _after_command(shadow: pathlib.Path, before: dict[str, str | None], links: list[str]) -> tuple[dict, str]:
     """The copy's files after a command, and what its result says about links it made that lead out of the copy.
     What such a link stands in for counts as unchanged, not as deleted."""
-    after, out = _snapshot_text_files(shadow), _files_and_links_out(shadow)[1]
+    after, out = _snapshot(shadow)
     for name, text in before.items():
         if name not in after and any(name == link or name.startswith(f"{link}/") for link in out):
             after[name] = text
@@ -1316,19 +1356,26 @@ def _after_command(shadow: pathlib.Path, before: dict[str, str | None], links: l
     return after, f"Skipped, because it's a link that leads out of the code folder's copy: {shown}"
 
 
-def _snapshot_text_files(root: pathlib.Path) -> dict[str, str | None]:
+def _snapshot(root: pathlib.Path) -> tuple[dict[str, str | None], list[str]]:
+    """The texts kept in *root*, and the names of the links in it that lead out."""
     snapshot: dict[str, str | None] = {}
-    for path in _files_and_links_out(root)[0]:
+    files, links = _files_and_links_out(root)
+    for path in files:
         rel = path.relative_to(root).as_posix()
-        if path.stat().st_size > _TEXT_LIMIT:
-            continue
-        if not _looks_text(path):
-            continue
         try:
-            snapshot[rel] = path.read_text(encoding="utf-8", errors="replace")
-        except Exception:
+            data = _read_kept(root, path)
+        except FileNotFoundError:
+            continue  # Deleted by now.
+        except (OSError, ValueError):
+            links.append(rel)
             continue
-    return snapshot
+        if len(data) <= _TEXT_LIMIT and b"\0" not in data[:4096]:
+            snapshot[rel] = data.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+    return snapshot, links
+
+
+def _snapshot_text_files(root: pathlib.Path) -> dict[str, str | None]:
+    return _snapshot(root)[0]
 
 
 @_pending_mutation
@@ -1415,14 +1462,6 @@ def _is_skipped_path(rel_path: str) -> bool:
     from row_bot.developer.edits import is_git_name
 
     return any(part in _SNAPSHOT_SKIP_DIRS or is_git_name(part) for part in pathlib.PurePosixPath(rel_path).parts)
-
-
-def _looks_text(path: pathlib.Path, *, sniff_bytes: int = 4096) -> bool:
-    try:
-        data = path.read_bytes()[:sniff_bytes]
-    except Exception:
-        return False
-    return b"\0" not in data
 
 
 def _load_pending_payload() -> dict:

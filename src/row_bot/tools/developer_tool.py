@@ -28,7 +28,12 @@ from row_bot.developer.git import (
 from row_bot.developer.github import create_pull_request, push_current_branch, record_pull_request_result
 from row_bot.developer.sandbox import ApprovalDecision, decide_action
 from row_bot.developer.review import get_file_diff, get_file_diff_stats, list_changed_files
-from row_bot.developer.runtime import detect_project_commands, run_workspace_command, run_workspace_shell_command
+from row_bot.developer.runtime import (
+    classify_command_action,
+    detect_project_commands,
+    run_workspace_command,
+    run_workspace_shell_command,
+)
 from row_bot.developer.sandbox_runtime import (
     apply_patch_in_docker_sandbox,
     get_pending_change,
@@ -434,7 +439,8 @@ def _run_command(command: str, timeout: int = 120, approval_reason: str = "") ->
         from row_bot.tools.approval_gate import decided_by
         from row_bot.tools.shell_tool import GIT_LOOKALIKE_LINE, git_reads_a_lookalike
 
-        reads_files = workspace.execution_mode != "docker" and git_reads_a_lookalike(command, workspace.path)
+        reads_files = (workspace.execution_mode != "docker" and classify_command_action(command) == "run_safe_command"
+                       and git_reads_a_lookalike(command, workspace.path))
         approval = _ask({
             "tool": "developer_run_command",
             "label": "Run Developer shell command",
