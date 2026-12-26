@@ -1133,7 +1133,7 @@ async def _send_slack_approval_card(client, *, channel_id: str, interrupt_data: 
         with _pending_lock:
             # With the one this replaces, if any: a yes may still be on its way for that.
             others = [_pending_interrupts.pop(key, None), _waiting_task_approval(_slack_target(channel_id, thread_ts)), _waiting_task_approval(channel_id)]
-        how = approval_helpers.answerable(messages, others)
+        how = approval_helpers.answerable(messages, others, ("slack", channel_id))
         try:
             resp, how["approve"] = await approval_helpers.deliver_approval_async(messages, send, last)
             msg_ts = _response_ts(resp) or None
@@ -1355,7 +1355,20 @@ async def _handle_dm(
     with _pending_lock:
         _ts_key = _approval_by_channel.get(approval_key)
         task_approval = _pending_task_approvals.get(_ts_key) if _ts_key else None
-    if task_approval and task_approval.get("data") is not None:
+        waiting = [(ts, entry) for ts, entry in reversed(_pending_task_approvals.items())
+                   if entry.get("lookup_key", entry.get("dm_channel_id")) == approval_key and entry.get("data") is None]
+    # In a channel only this Slack thread's own approval counts; another thread's is not answered here.
+    incoming_thread_ts = event.get("thread_ts") or event.get("ts")
+    interrupt = _peek_slack_interrupt(
+        channel_id=channel_id,
+        thread_ts=incoming_thread_ts,
+        exact=conv_ts is not None,
+    )
+    asks_approval = interrupt is not None and approval_helpers.question_of(interrupt.get("data")) is None
+    # A reply with a waiting approval's code is for that one, also while a question waits.
+    coded = approval_helpers.names_one(
+        text, [*([interrupt] if asks_approval else []), *(entry for _ts, entry in waiting)])
+    if task_approval and task_approval.get("data") is not None and not coded:
         # Row-Bot's question from a workflow or a helper (N4): one reply per question, then it goes on.
         buttons = bool(approval_helpers.question_progress(task_approval).get("token"))
         state, value = approval_helpers.question_reply(task_approval, text, numbered=not buttons)
@@ -1379,23 +1392,12 @@ async def _handle_dm(
         else:
             await say(done, **reply_kwargs)
         return
-    # In a channel only this Slack thread's own approval counts; another thread's is not answered here.
-    incoming_thread_ts = event.get("thread_ts") or event.get("ts")
-    interrupt = _peek_slack_interrupt(
-        channel_id=channel_id,
-        thread_ts=incoming_thread_ts,
-        exact=conv_ts is not None,
-    )
-    asks_approval = interrupt is not None and approval_helpers.question_of(interrupt.get("data")) is None
     if any(approval_helpers.said_while_sending(text, "slack", place)
            for place in {"", _slack_interrupt_context_key(channel_id, incoming_thread_ts), str(channel_id)}):
         await say(approval_helpers.STILL_SENDING, **reply_kwargs)
         return
     decision = None
-    with _pending_lock:
-        waiting = [(ts, entry) for ts, entry in reversed(_pending_task_approvals.items())
-                   if entry.get("lookup_key", entry.get("dm_channel_id")) == approval_key and entry.get("data") is None]
-    if not waiting and interrupt is None and (gone := approval_helpers.old_code(text)):
+    if not waiting and interrupt is None and (gone := approval_helpers.old_code(text, "slack", channel_id)):
         await say(gone, **reply_kwargs)
         return
     if waiting or asks_approval:
@@ -2530,7 +2532,7 @@ class SlackChannel(Channel):
                     others = [_waiting_task_approval(_slack_target(dm_channel_id, thread_ts)),
                               _pending_interrupts.get(_slack_interrupt_context_key(dm_channel_id, thread_ts)),
                               _pending_interrupts.get(_interrupt_by_channel.get(dm_channel_id, ""))]
-                entry.update(approval_helpers.answerable(messages, others), approve=approve)
+                entry.update(approval_helpers.answerable(messages, others, ("slack", dm_channel_id)), approve=approve)
             entry["dm_channel_id"] = dm_channel_id
             entry["lookup_key"] = lookup_key = _slack_target(dm_channel_id, thread_ts)
             with _pending_lock:

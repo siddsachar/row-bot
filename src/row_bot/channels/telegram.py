@@ -1849,6 +1849,8 @@ async def _run_agent_for_message(
 
     if await _answer_question_by_reply(update, context, user_text):
         return
+    if await _deny_by_reply(update, context, user_text):
+        return
     # Block while interrupt is pending
     if chat_id in _pending_interrupts:  # race-free: dict 'in' is atomic under GIL
         await _say_what_waits(msg, chat_id)
@@ -2135,6 +2137,56 @@ async def _handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     action = "Approved ✅" if approved else "Denied ❌"
     await query.edit_message_text(f"{action} — processing…")
     await _continue_after_interrupt(update, context, chat_id, pending, approved, query.message)
+
+
+async def _deny_by_reply(update: Update, context: ContextTypes.DEFAULT_TYPE, text: str) -> bool:
+    """A plain "no" denies every approval that waits in this chat, each by its name; True when it was one. A yes is
+    given only on the request's own button."""
+    from row_bot.channels import approval as approval_helpers
+
+    if approval_helpers.is_approval_text(text.strip().rstrip(".!")) is not False:
+        return False
+    chat_id, msg = update.effective_chat.id, update.message
+    with _pending_lock:
+        pending = _pending_interrupts.get(chat_id)
+        if pending is not None and (pending.get("sending")
+                                    or approval_helpers.question_of(pending.get("data")) is not None):
+            return False
+        _pending_interrupts.pop(chat_id, None)
+        waiting = [(message_id, entry) for message_id, entry in _pending_task_approvals.items()
+                   if entry.get("chat_id") == chat_id and entry.get("data") is None]
+        for message_id, _entry in waiting:
+            _pending_task_approvals.pop(message_id)
+    if pending is None and not waiting:
+        return False
+
+    async def close(message_id: int | None, words: str) -> None:
+        """The words where the person looks: on the request's own card, without its buttons, and as a reply."""
+        if message_id is not None:
+            try:
+                await context.bot.edit_message_text(chat_id=chat_id, message_id=message_id, text=words)
+            except Exception:
+                log.debug("Could not edit a Telegram approval card", exc_info=True)
+        await msg.reply_text(words)
+
+    for message_id, entry in waiting:
+        try:
+            from row_bot.tasks import respond_to_approval
+
+            token = entry["resume_token"]
+            result = await asyncio.get_event_loop().run_in_executor(
+                None, lambda token=token: respond_to_approval(token, False, note="Denied via Telegram",
+                                                              source="telegram"))
+            await close(message_id, f"❌ Denied — {entry['task_name']}" if result
+                        else approval_helpers.not_taken_text(token))
+        except Exception as exc:
+            log.error("Task approval error: %s", exc)
+            await msg.reply_text(f"⚠️ Error: {exc}")
+    if pending is not None:
+        await close(pending.get("message_id"), f"❌ Denied — {approval_helpers.request_name(pending)}" if waiting
+                    else "❌ Denied")
+        await _continue_after_interrupt(update, context, chat_id, pending, False, msg)
+    return True
 
 
 async def _say_what_waits(msg, chat_id: int) -> None:
@@ -2879,6 +2931,7 @@ def send_task_approval(chat_id: int, resume_token: str,
                 "resume_token": resume_token,
                 "task_name": task_name,
                 "approve": may_approve,
+                "chat_id": int(chat_id),
                 "_ts": _time.time(),
             }
         _sent_msg_id[0] = sent.message_id

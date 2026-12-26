@@ -588,7 +588,13 @@ async def _handle_inbound_sms(request) -> Any:
     from row_bot.channels import approval as approval_helpers
     with _pending_lock:
         task_approval = _pending_task_approvals.get(from_number)
-    if task_approval and task_approval.get("data") is not None:
+        interrupt = _pending_interrupts.get(from_number)
+        waiting = [entry for entry in approval_helpers.all_waiting(_pending_task_approvals, from_number)
+                   if entry.get("data") is None]
+    asks_approval = interrupt is not None and approval_helpers.question_of(interrupt.get("data")) is None
+    # A reply with a waiting approval's code is for that one, also while a question waits.
+    coded = approval_helpers.names_one(body, [*([interrupt] if asks_approval else []), *waiting])
+    if task_approval and task_approval.get("data") is not None and not coded:
         # Row-Bot's question from a workflow or a helper (N4): one reply per question, then it goes on.
         state, value = approval_helpers.question_reply(task_approval, body)
         if state in {"again", "next"}:
@@ -603,16 +609,11 @@ async def _handle_inbound_sms(request) -> Any:
         _send_reply(from_number, approval_helpers.answered_text(task_approval["data"], value) if result
                     else "This question can no longer be answered.")
         return Response("<Response/>", media_type=_XML)
-    with _pending_lock:
-        interrupt = _pending_interrupts.get(from_number)
-        waiting = [entry for entry in approval_helpers.all_waiting(_pending_task_approvals, from_number)
-                   if entry.get("data") is None]
-    asks_approval = interrupt is not None and approval_helpers.question_of(interrupt.get("data")) is None
     decision = None
     if approval_helpers.said_while_sending(body, "sms", from_number):
         _send_reply(from_number, approval_helpers.STILL_SENDING)
         return Response("<Response/>", media_type=_XML)
-    if not waiting and interrupt is None and (gone := approval_helpers.old_code(body)):
+    if not waiting and interrupt is None and (gone := approval_helpers.old_code(body, "sms", from_number)):
         _send_reply(from_number, gone)
         return Response("<Response/>", media_type=_XML)
     if waiting or asks_approval:

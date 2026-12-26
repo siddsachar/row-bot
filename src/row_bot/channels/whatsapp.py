@@ -830,7 +830,13 @@ def _run_text_turn(chat_id: str, body: str, msg_key: dict | None, *, voice_reply
     from row_bot.channels import approval as approval_helpers
     with _pending_lock:
         task_approval = _pending_task_approvals.get(chat_id)
-    if task_approval and task_approval.get("data") is not None:
+        interrupt = _pending_interrupts.get(chat_id)
+        waiting = [entry for entry in approval_helpers.all_waiting(_pending_task_approvals, chat_id)
+                   if entry.get("data") is None]
+    asks_approval = interrupt is not None and approval_helpers.question_of(interrupt.get("data")) is None
+    # A reply with a waiting approval's code is for that one, also while a question waits.
+    coded = approval_helpers.names_one(body, [*([interrupt] if asks_approval else []), *waiting])
+    if task_approval and task_approval.get("data") is not None and not coded:
         # Row-Bot's question from a workflow or a helper (N4): one reply per question, then it goes on.
         state, value = approval_helpers.question_reply(task_approval, body)
         if state in {"again", "next"}:
@@ -844,16 +850,11 @@ def _run_text_turn(chat_id: str, body: str, msg_key: dict | None, *, voice_reply
         _send_message_sync(chat_id, approval_helpers.answered_text(task_approval["data"], value) if result
                            else "This question can no longer be answered.")
         return
-    with _pending_lock:
-        interrupt = _pending_interrupts.get(chat_id)
-        waiting = [entry for entry in approval_helpers.all_waiting(_pending_task_approvals, chat_id)
-                   if entry.get("data") is None]
-    asks_approval = interrupt is not None and approval_helpers.question_of(interrupt.get("data")) is None
     decision = None
     if approval_helpers.said_while_sending(body, "whatsapp", chat_id):
         _send_message_sync(chat_id, approval_helpers.STILL_SENDING)
         return
-    if not waiting and interrupt is None and (gone := approval_helpers.old_code(body)):
+    if not waiting and interrupt is None and (gone := approval_helpers.old_code(body, "whatsapp", chat_id)):
         _send_message_sync(chat_id, gone)
         return
     if waiting or asks_approval:
@@ -1347,8 +1348,14 @@ def _edit_message_sync(chat_id: str, msg_key: dict, text: str) -> None:
 
 
 def _exact(text: str) -> str:
-    """*text* as WhatsApp shows it unchanged: in its fixed-width block when it holds signs WhatsApp formats with."""
-    return f"```{text}```" if "```" not in text and _re.search(r"[*_~`]", text) else text
+    """*text* as WhatsApp shows it unchanged: in its fixed-width block when it holds signs WhatsApp formats with. A
+    block's own ``` inside it is broken up by spaces of no width, or it would end the block."""
+    if not _re.search(r"[*_~`]", text):
+        return text
+    return f"```{text.replace('```', FENCE_APART)}```"
+
+
+FENCE_APART = "`\u200b`\u200b`"
 
 
 def _ask(chat_id: str, interrupt_data: Any, config: dict) -> None:
@@ -1370,7 +1377,8 @@ def _ask_approval(chat_id: str, entry: dict, words: Any, store: dict[str, dict],
     approval_helpers.ask_in_words(
         "whatsapp", chat_id, entry, words, store=store, stores=(_pending_interrupts, _pending_task_approvals),
         lock=_pending_lock, send=lambda text: _send_message_sync(chat_id, _exact(text), exact=True),
-        limit=WA_MAX_MESSAGE_LEN - len("``````"), in_app=in_app)
+        limit=WA_MAX_MESSAGE_LEN - len("``````"), in_app=in_app,
+        size=lambda text: len(text.replace("```", FENCE_APART)))
 
 
 def _send_message_sync(chat_id: str, text: str, *, wait_key: bool = False, exact: bool = False) -> dict | None:

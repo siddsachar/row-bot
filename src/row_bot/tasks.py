@@ -3617,6 +3617,16 @@ def fits_a_chat_app(text: str, channel_name: str) -> bool:
     return channel_name in OWN_CHANNELS or len(text) <= PLUGIN_CHARS
 
 
+def approval_shown_whole(resume_token: str) -> bool:
+    """Whether a chat app could show all that a waiting request says (True for one that is gone, or that asks)."""
+    conn = _get_conn()
+    try:
+        row = conn.execute("SELECT * FROM approval_requests WHERE resume_token = ?", (resume_token,)).fetchone()
+    finally:
+        conn.close()
+    return row is None or _shown_whole(dict(row), "")
+
+
 def _shown_whole(row: Mapping[str, Any], source: str) -> bool:
     """Whether a chat app could show all that a helper's request says. A yes from there is refused when it couldn't,
     whatever its card looked like."""

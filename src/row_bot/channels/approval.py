@@ -18,6 +18,7 @@ import logging
 import re
 import secrets
 import threading
+import time
 from collections import Counter, deque
 from collections.abc import Awaitable, Callable, Iterator, Sequence
 from contextlib import contextmanager
@@ -275,16 +276,17 @@ def is_sending(channel: str, place: Any) -> bool:
 _codes: deque[str] = deque(maxlen=40)  # The last ones given out: an old one never fits a newer request.
 
 
-def answerable(messages: ApprovalMessages, others: Sequence[dict | None]) -> dict[str, Any]:
+def answerable(messages: ApprovalMessages, others: Sequence[dict | None], at: tuple[str, Any]) -> dict[str, Any]:
     """What a waiting request's entry keeps about how it may be answered. A yes in words needs its ``code`` when it
-    came in several messages or another request waits in the same chat: the yes may have been meant for that one."""
+    came in several messages or another request waits in the same chat: the yes may have been meant for that one.
+    ``at``: the chat app and the chat it waits in."""
     waiting = [entry for entry in others if entry]
     taken = {entry.get("code") for entry in waiting}
     with _sending_lock:
         free = [code for code in map(str, range(10, 100)) if code not in taken]
         code = secrets.choice([code for code in free if code not in _codes] or free or [""])
         _codes.append(code)
-    return {"approve": messages.approve, "refusal": messages.refusal, "code": code,
+    return {"approve": messages.approve, "refusal": messages.refusal, "code": code, "at": (at[0], str(at[1])),
             "needs_code": bool(messages.before or waiting)}
 
 
@@ -293,11 +295,16 @@ def may_approve(entry: dict | None) -> bool:
 
 
 def how_to_answer(entry: dict[str, Any]) -> str:
-    """The line that ends a request answered in words: "Reply YES or NO."."""
+    """The line that ends a request answered in words: "Reply YES or NO.". A code it names is one the person knows."""
+    if entry.get("needs_code") and entry.get("at"):
+        with _sending_lock:
+            _told.append((entry["at"], entry["code"], time.monotonic()))
     code = f" {entry['code']}" if entry.get("needs_code") else ""
     return f"Reply YES{code} or NO{code}." if may_approve(entry) else f"Reply NO{code} to deny it."
 
 
+_told: deque[tuple[tuple[str, str], str, float]] = deque(maxlen=200)  # The codes said in each chat, and when.
+_TOLD_SECONDS = 30 * 60
 # The longest line how_to_answer writes, with the space around it.
 ANSWER_ROOM = len("\n\nReply YES 47 or NO 47.")
 _ANSWER = re.compile(r"\s*(?:(\d{2})\s*)?([a-z]+)[\s,.:!#]*(\d{2})?[\s.!]*", re.IGNORECASE)
@@ -357,11 +364,26 @@ def no_longer_waits(code: str) -> str:
 _CODED = re.compile(r"\s*(?:(?:yes|no)\s*(\d{2})|(\d{2})\s*(?:yes|no))\s*", re.IGNORECASE)
 
 
-def old_code(text: str) -> str:
-    """What to say to "yes 47" when nothing waits here: that request was answered elsewhere, or is gone after a
-    restart. Empty for any other text."""
+def old_code(text: str, channel: str, place: Any) -> str:
+    """What to say to "yes 47" when nothing waits in this chat: that request was answered already. Only for a code the
+    chat was told a short while ago; anything else is an ordinary message ("Yes 20", to "how many?"), and is empty."""
     given = _CODED.fullmatch(str(text or ""))
-    return no_longer_waits(given.group(1) or given.group(2)) if given else ""
+    code = given and (given.group(1) or given.group(2))
+    known = code and _was_told((channel, str(place)), code, since=time.monotonic() - _TOLD_SECONDS)
+    return no_longer_waits(code) if known else ""
+
+
+def _was_told(at: tuple[str, str] | None, code: str, *, since: float = 0) -> bool:
+    with _sending_lock:
+        return any(told == at and said == code and when >= since for told, said, when in _told)
+
+
+def names_one(text: str, waiting: Sequence[dict | None]) -> bool:
+    """Whether a reply is a yes or no with the code of one of these requests, so it is for that one, whatever else
+    waits for an answer in the chat. A code nobody was told is only a number: "Yes 20", to a question."""
+    decision, code = _answer(text)
+    return decision is not None and bool(code) and any(
+        entry and entry.get("code") == code and _was_told(entry.get("at"), code) for entry in waiting)
 
 
 # Where an approval is answered in words, one chat can have several helpers' requests waiting: the newest is kept
@@ -414,18 +436,19 @@ def said_while_sending(text: str, channel: str, place: Any) -> bool:
 
 def ask_in_words(channel: str, place: str, entry: dict[str, Any], words: ApprovalText, *, store: dict[str, dict],
                  stores: Sequence[dict[str, dict]], lock: Any, send: Callable[[str], Any], limit: int,
-                 most: int = MOST_MESSAGES, in_app: bool = False) -> None:
+                 most: int = MOST_MESSAGES, in_app: bool = False, size: Callable[[str], int] = len) -> None:
     """Ask for an approval where it is answered in words (SMS, WhatsApp): all of it, then how to answer. It waits in
     ``store`` (one of the chat's ``stores``) once its last message is out. Raises when nothing of a request that
     waits in Row-Bot could be sent."""
-    messages = approval_messages(words.text, words.whole, limit=limit - ANSWER_ROOM, most=most, in_app=in_app)
+    messages = approval_messages(words.text, words.whole, limit=limit - ANSWER_ROOM, most=most, size=size,
+                                 in_app=in_app)
     with sending(channel, place):
         with lock:
             # With the one this replaces, if any: a yes may still be on its way for that.
             others = [entry for kept in stores for entry in all_waiting(kept, place)]
             if not in_app:
                 store.pop(place, None)  # A turn waits on one request at a time.
-        entry.update(answerable(messages, others))
+        entry.update(answerable(messages, others, (channel, place)))
 
         def last(text: str, approve: bool) -> Any:
             return send(f"{text}\n\n{how_to_answer({**entry, 'approve': approve})}")
@@ -679,6 +702,10 @@ def not_taken_text(resume_token: str) -> str:
     if status == "cancelled":
         return "↩️ Withdrawn, so it wasn't run."
     if status == "pending":
+        from row_bot.tasks import approval_shown_whole
+
+        if not approval_shown_whole(resume_token):
+            return READ_IN_APP  # Trying again never helps.
         return "That answer didn't go through. Try again, or answer in Row-Bot."
     return NO_LONGER_PENDING
 
