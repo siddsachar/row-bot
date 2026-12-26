@@ -48,10 +48,14 @@ EXCEPT_CODE_FOLDER_EDITS = ", except edits to files in this chat's code folder"
 
 
 def approval_line(mode: str, *, code_folder: bool) -> str:
-    """The chat's level as the model is told it, with what Ask and Auto leave out where a code folder is open."""
-    line = f"Approval level for this chat: {approval_label(mode)}."
-    if code_folder and normalize_approval_mode(mode) in {"approve", "auto"}:
-        line += " Edits to files in its code folder run without asking; other changes there follow the level."
+    """The chat's level as the model is told it: Block never asks, and with a code folder open, Ask and Auto don't
+    ask about edits there."""
+    line, level = f"Approval level for this chat: {approval_label(mode)}.", normalize_approval_mode(mode)
+    if level == "block":
+        line += " Changes are refused, not asked about."
+    elif code_folder and level in {"approve", "auto"}:
+        line += (" Edits to files in its code folder run without asking at every level but Block, which refuses them; "
+                 "other changes follow the level.")
     return line
 
 

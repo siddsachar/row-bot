@@ -1332,7 +1332,7 @@ def _prepare_learning(setting: Setting, value: str) -> Change:
 # Row-Bot only makes a chat stricter; loosening it (Hands-off above all) is the person's own, in its level menu.
 _STRICTER = {"block": "Block", "approve": "Ask", "auto": "Auto"}
 # What each level does, as the level picker says it under its name.
-_LEVEL_DOES = {"block": "nothing that makes changes runs", "approve": "it asks before anything that makes changes",
+_LEVEL_DOES = {"block": "nothing that makes changes runs or asks", "approve": "it asks before anything that makes changes",
                "auto": "a reviewer approves what the person asked for; the rest asks"}
 # How people say the level they want, as the picker names it: "ask first" is Ask; Block changes nothing at all.
 _LEVEL_WORDS = {
