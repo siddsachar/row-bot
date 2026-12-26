@@ -255,6 +255,10 @@ def workspace_target(root: Path, value: str) -> tuple[Path, str, bool]:
         raise SourceError(f"{value} can't be written.") from None
     if is_private_data_path(target):
         raise SourceError("That path is inside Row-Bot's private data folder, which tools can't change.")
+    from row_bot.developer.edits import GIT_FOLDER_REFUSAL, in_git_folder
+
+    if in_git_folder(relative, target.resolve(), root.resolve()):
+        raise SourceError(GIT_FOLDER_REFUSAL)
     if target.exists() and not target.is_file():
         raise SourceError(f"{value} is a folder.")
     return target, "/".join(parts), target.exists()

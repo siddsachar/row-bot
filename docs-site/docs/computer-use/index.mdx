@@ -41,7 +41,7 @@ If you ask Row-Bot to use an app before computer use is set up, the chat shows t
 
 Everything except payments follows the chat's approval level: **Ask** asks you, **Auto**'s reviewer approves what clearly matches your request (otherwise it asks you), **Hands-off** goes ahead, and **Block** refuses.
 
-Row-Bot never types a password, one-time code or card number: it asks you to type it, then carries on. It doesn't control password managers, Row-Bot itself or protected system screens, and it doesn't press the keys that open other apps (the Windows key, Spotlight, Ctrl+Alt+Delete). In a terminal it types each command and never pastes, and every command is checked as its shell tool checks one: a read-only command such as `git status` just runs, anything else asks by the approval level on the same **Run shell command** card, and blocked commands and Row-Bot's private data never run. That lets it use a REPL or an interactive command-line tool.
+Row-Bot never types a password, one-time code or card number: it asks you to type it, then carries on. It doesn't control password managers, Row-Bot itself or protected system screens, and it doesn't press the keys that open other apps (the Windows key, Spotlight, Ctrl+Alt+Delete). In a terminal it types each command and never pastes, and every command is checked as its shell tool checks one: a read-only command such as `ls` just runs, anything else asks by the approval level on the same **Run shell command** card, and blocked commands and Row-Bot's private data never run. A Git command asks too, because Row-Bot can't tell which folder that terminal is in. That lets it use a REPL or an interactive command-line tool.
 
 ## How It Works
 

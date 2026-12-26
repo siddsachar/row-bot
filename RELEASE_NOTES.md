@@ -95,6 +95,8 @@ one chat can run a whole project.
   fit, **Review** opens all of it. While Row-Bot uses your computer, Buddy's bar grows to show the whole request with
   **Approve** and **Deny**, clear of what it asks about, and goes back once you answer; one that needs more than a third
   of the screen is approved in Row-Bot. An approval card no longer cuts a long command to one line.
+- **Buddy's bar leaves the keyboard alone** - on Windows, Buddy's bar and marks no longer take the keyboard from the
+  app you or Row-Bot are using when they open.
 - **See all of what gets sent** - when Row-Bot is about to send from an app on your computer, its approval shows
   everyone it goes to, in To, Cc and Bcc, and the whole message. When there are more people than it can read, it says
   so. Before, it named only who was in To and stopped after 160 characters. A very long message says that it was cut,
@@ -112,6 +114,12 @@ one chat can run a whole project.
 
 - **Row-Bot links to your other chats** - ask it to find a chat, and its answer has a link that opens it, under the
   chat's current name. In chat apps, emails and exports, the name stands there instead.
+- **File edits leave Git's own files alone** - Row-Bot's file edits don't change `.git`, in a code folder or anywhere
+  else. Branches and commits go through Git, as before, and files like `.gitignore` and `.github` are edited as usual.
+  In a code folder inside a bigger repository, a patch now lands in that folder.
+- **A new chat leaves you where you are** - over a slow connection, a new chat could move you to its message box after
+  you had already pressed something else, which on a phone brought up the keyboard. It now goes there only if you haven't,
+  and what you type while the chat still opens is all in the box.
 
 ### Apps
 
@@ -123,8 +131,10 @@ one chat can run a whole project.
 ### On Your Phone
 
 - **A calmer, tighter look** - text, icons and buttons on a phone are smaller and the same size everywhere, on one
-  background, with a box only around what needs you. The filters in Chats, Files, Workflows and Knowledge are icons, and
-  the chosen one says its name. Sheets and menus follow the same sizes. Everything is as easy to hit as before.
+  background, with a box only around what needs you. The filters in Chats, Files, Workflows, Knowledge, Apps and Skills
+  are icons, and the chosen one says its name. Sheets and menus follow the same sizes. Everything is as easy to hit as
+  before. In **Apps**, the other filters are inside the search box and **Advanced** is in the header's **⋯**. Who made
+  an app, whether it is out of date and what it may do still show without a tap.
 - **A message from Home always starts its own chat** - over a slow connection, a message sent from Home could open a
   chat you were already using, and the message was lost. It now always gets a new chat, or stays on Home with a line
   that says why. If you go elsewhere while the chat is made, the message still goes, and a notice opens it.

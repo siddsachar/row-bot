@@ -202,6 +202,42 @@ async function look(
   await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
 }
 
+test('a speaker chosen while a new microphone is still opening stays chosen', async ({
+  page,
+}) => {
+  const { bar, send } = await scriptedVoice(page);
+  send({ type: 'ready', output_sample_rate: 24000 });
+  send({ type: 'state', state: 'listening', muted: false });
+  await expect(bar).toHaveAttribute('data-state', 'listening');
+  const menu = bar.getByRole('button', { name: 'Microphone and speaker' });
+  await expect.poll(() => lastAsked(page)).toContain('echoCancellation');
+  // The new microphone's own set-up waits, as on a busy computer.
+  await page.evaluate(() => {
+    const add = AudioWorklet.prototype.addModule;
+    const held = new Promise<void>((ready) =>
+      Object.assign(window, { __micReady: ready }),
+    );
+    AudioWorklet.prototype.addModule = async function (...args) {
+      await held;
+      return add.apply(this, args);
+    };
+  });
+  const headset = page.getByRole('menuitem', { name: 'Headset (WH-1000XM5)' });
+  await menu.click();
+  await headset.first().click();
+  await expect.poll(() => lastAsked(page)).toContain('"exact":"headset"');
+  await menu.click();
+  await headset.last().click();
+  await page.evaluate(() =>
+    (window as unknown as { __micReady: () => void }).__micReady(),
+  );
+  // Unplugged at once, perhaps still opening: the default takes over all the same.
+  await expect.poll(() => lastSink(page)).toBe('headphones');
+  await unplug(page, 'headset');
+  await expect(bar).toContainText('Your chosen microphone isn’t available');
+  expect(await lastSink(page)).toBe('headphones');
+});
+
 for (const viewport of VIEWPORTS)
   for (const scheme of ['light', 'dark'] as const)
     test(`the voice bar picks the microphone and speaker, and says when the default stands in · ${viewport.label} · ${scheme}`, async ({

@@ -133,6 +133,7 @@ Each connected editor shows when it was last used. **Disconnect** stops it reach
 - If the folder you want isn't listed on a phone or in a browser, it isn't inside Row-Bot's workspace folder: move it there, clone it there, or choose it in the desktop app.
 - If tests in the container say pytest or a module isn't installed, use **Prepare container**; if Docker isn't running, start Docker Desktop (or Docker) and choose **Check again**.
 - If an Agent folder assignment is rejected, confirm that the directory already exists and pass either that folder or an existing workspace ID, not both.
-- If a command asks for approval, read the exact command and folder before approving. Only read-only commands such as `git status` run without asking in **Ask** mode.
+- If a command asks for approval, read the exact command and folder before approving. Only read-only commands such as `git status` run without asking in **Ask** mode. In a bare Git repository those ask too. **Hands-off** doesn't ask, and Git leaves that repository alone; with a Git older than 2.38 Row-Bot doesn't run the command there.
 - Undo on a **Created code folder** card in the chat removes the folder only while it is still empty; once files are added, it keeps them and says so.
-- If a container import is offered, review the patch before importing it into the real project.
+- If a container import is offered, review the patch before importing it into the real project. Links a container command made to places outside its copy are skipped, and the command's result names them.
+- If Row-Bot says it doesn't change Git's own files, ask it to use Git for that change. It edits files such as `.gitignore`, `.gitattributes` and `.github` as usual.

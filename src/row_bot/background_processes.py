@@ -509,6 +509,7 @@ def start(
     folder: str,
     kind: Kind = "process",
     env: dict[str, str] | None = None,
+    own_env: dict[str, str] | None = None,
     name: str = "",
     inline: bool = False,
 ) -> BackgroundProcess:
@@ -517,6 +518,7 @@ def start(
     *command* is what the person and the agent see. A ``command`` (run_command) that ends on
     its own leaves what it deliberately opened running, as a plain subprocess did; a
     ``process`` (start_process) takes everything it started with it.
+    *own_env*: variables Row-Bot adds itself, not shown with the ones given in *env*.
     Raises ProcessLimitError at the caps and ProcessStartError when it can't start.
     """
     from row_bot.developer import runtime
@@ -560,7 +562,7 @@ def start(
             process_id=str(uuid.uuid4()),
             metadata={"background_process": process_id, "conversation_id": conversation},
             on_quiesced=on_quiesced,
-            env=env or None,
+            env={**(env or {}), **(own_env or {})} or None,
             on_output=on_output,
             release_on_exit=kind == "command",
             registry_key=REGISTRY_KEY,
@@ -923,6 +925,7 @@ def run_command(
     folder: str,
     timeout: float = INLINE_SECONDS,
     background: bool = False,
+    own_env: dict[str, str] | None = None,
 ) -> CommandRun:
     """Run a command for run_command: in the turn when it ends within *timeout*, else in the background.
 
@@ -933,9 +936,9 @@ def run_command(
 
     scope = current_cancellation_scope()
     if background:
-        record = start(conversation_id, argv, command=command, folder=folder, kind="command")
+        record = start(conversation_id, argv, command=command, folder=folder, kind="command", own_env=own_env)
         return CommandRun(record, finished=False)
-    record = start(conversation_id, argv, command=command, folder=folder, kind="command", inline=True)
+    record = start(conversation_id, argv, command=command, folder=folder, kind="command", inline=True, own_env=own_env)
     unregister = scope.register(lambda: stop(record.process_id, by="you"), "subprocess.terminate") if scope else None
     try:
         done = wait(record, timeout)

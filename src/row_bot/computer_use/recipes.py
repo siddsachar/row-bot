@@ -117,6 +117,11 @@ def _file(path: str, recipe: str) -> Path:
         raise ComputerError("That's in Row-Bot's private data folder (conversations, settings, keys), which computer "
                             "use never saves into or opens.", code="not_allowed",
                             fix="Use a folder of the person's, such as Documents.")
+    if recipe == "save_as":
+        from row_bot.developer.edits import GIT_FOLDER_REFUSAL, in_git_folder
+
+        if in_git_folder(text, target.resolve()):
+            raise ComputerError(GIT_FOLDER_REFUSAL, code="not_allowed", fix="Choose another folder.")
     if recipe in {"open_file", "upload_files"} and not target.is_file():
         raise ComputerError(f"There's no file at {target}.", code="input", fix="Check the path, then try again.")
     return target

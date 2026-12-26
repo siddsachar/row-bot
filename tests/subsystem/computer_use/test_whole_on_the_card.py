@@ -50,6 +50,25 @@ def test_a_command_for_a_terminal_is_on_its_card_whole_and_is_typed_as_it_was_ap
     assert _typed(desktop) == [command]
 
 
+def test_a_long_git_command_that_only_reads_is_on_its_card_whole_with_why_it_asks(turn, desktop):
+    """Row-Bot doesn't know the terminal's folder, so Git asks there; the reason stands below the whole command."""
+
+    paths = " ".join(f"src/a-folder-with-a-long-name/file-{number:03}.txt" for number in range(88))
+    command = f"git diff -- {paths} the-last-one.txt"
+    assert 3_500 < len(command) < 4_000
+    _in_a_terminal(turn)
+
+    turn.call("type", text=command)
+
+    [card] = turn.asked
+    assert card["args"]["command"] == command and card["grant_kind"] == "git_unknown_folder"
+    typed, why = card["description"].split("\n")
+    assert typed.endswith(f"and run: {command}") and "can't tell which folder that terminal is in" in why
+    said = _in_a_chat(card)
+    assert said.whole and command in said.text and why in said.text  # So a chat app offers Approve.
+    assert _typed(desktop) == [command]
+
+
 def test_a_text_too_long_to_type_is_refused_before_anything_is_asked_or_typed(turn, desktop):
     _in_a_terminal(turn)
 
