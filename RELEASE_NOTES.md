@@ -94,6 +94,10 @@ one chat can run a whole project.
 
 ### On Your Phone
 
+- **A calmer look on a phone** - Home, Chats, Workflows, Projects, Knowledge, Apps and Skills use smaller text, plain
+  rows and icons instead of boxes and text buttons, so more fits on a screen. Buttons are as easy to tap as before. In
+  **Apps**, the filters are inside the search box and **Advanced** is in the header's **⋯**. Who made an app, whether it
+  is out of date and what it may do still show without a tap.
 - **A message from Home always starts its own chat** - over a slow connection, a message sent from Home could open a
   chat you were already using, and the message was lost. It now always gets a new chat, or stays on Home with a line
   that says why. If you go elsewhere while the chat is made, the message still goes, and a notice opens it.

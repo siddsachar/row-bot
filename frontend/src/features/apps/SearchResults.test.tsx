@@ -352,3 +352,55 @@ it('browsing without a search shows no filters and keeps the page to its own kin
     expect.anything(),
   );
 });
+
+it('on a phone, says what asking further sends: in ⋯ for newer lists, under the results for skills', async () => {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query === '(max-width: 767px)',
+    media: query,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+  }));
+  try {
+    show('/settings/apps?q=notion', () =>
+      page([notion], { best_match_id: notion.id }),
+    );
+    await screen.findByRole('link', { name: /^Notion/ });
+    // Searching apps: nothing typed leaves, so it waits in the menu.
+    expect(
+      screen.queryByRole('button', { name: 'Refresh catalogs' }),
+    ).toBeNull();
+    // Searching skills may send the words: the button and that line stand together.
+    fireEvent.click(screen.getByRole('button', { name: /^Filters/ }));
+    const sheet = await screen.findByRole('dialog', { name: 'Filters' });
+    fireEvent.click(within(sheet).getByRole('radio', { name: 'Skills' }));
+    fireEvent.click(within(sheet).getByRole('button', { name: /^Show / }));
+    expect(
+      await screen.findByRole('button', { name: 'Search online catalogs' }),
+    ).toHaveAccessibleDescription(
+      'Also searches ClawHub and GitHub, which may get what you typed.',
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('on a phone, an empty search says what Refresh catalogs does', async () => {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query === '(max-width: 767px)',
+    media: query,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+  }));
+  try {
+    show('/settings/apps?q=nothing', () => page([]));
+    expect(
+      await screen.findByRole('button', { name: 'Refresh catalogs' }),
+    ).toHaveAccessibleDescription(/What you typed isn’t sent/);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

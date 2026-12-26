@@ -212,7 +212,13 @@ async function openAppsAdvancedFromHome(page: Page) {
     path: '/app-v2/settings/apps',
     headingName: 'Apps',
   });
-  await page.getByRole('link', { name: 'Advanced', exact: true }).click();
+  if (onPhoneWidth(page))
+    await chooseFromMenu(
+      page.locator('.settings-shell-header'),
+      'More for Apps',
+      'Advanced',
+    );
+  else await page.getByRole('link', { name: 'Advanced', exact: true }).click();
   await expect(page).toHaveURL(/\/app-v2\/settings\/apps\?view=advanced$/);
 }
 
@@ -226,10 +232,16 @@ async function openInstalled(page: Page, name: string) {
   await expect(page.getByRole('article', { name, exact: true })).toBeVisible();
 }
 
+/** Where an app's page keeps its ⋯: beside its name, which a phone shows in the header. */
+const pageMenu = (page: Page, name: string) =>
+  onPhoneWidth(page)
+    ? page.locator('.settings-shell-header')
+    : page.getByRole('article', { name, exact: true });
+
 /** An installed item's own editor: its page's ⋯ › Advanced settings. */
 async function openAdvancedSettings(page: Page, name: string) {
   await chooseFromMenu(
-    page.getByRole('article', { name, exact: true }),
+    pageMenu(page, name),
     `More for ${name}`,
     'Advanced settings',
   );
@@ -2004,7 +2016,7 @@ async function continueSetup(page: Page) {
 /** Turn off: a reviewed plan that stops the connection, keeping settings. */
 async function turnOff(page: Page) {
   await chooseFromMenu(
-    page.getByRole('article', { name: SYNTHETIC_MCP, exact: true }),
+    pageMenu(page, SYNTHETIC_MCP),
     `More for ${SYNTHETIC_MCP}`,
     'Turn off',
   );
@@ -2036,7 +2048,12 @@ async function expectSession(page: Page, present: boolean) {
   await expect(own).toHaveCount(1);
   if (present) await expect(own).toContainText('connection present');
   else await expect(own).not.toContainText('connection present');
-  await page.getByRole('link', { name: 'Back', exact: true }).click();
+  await page
+    .getByRole(onPhoneWidth(page) ? 'button' : 'link', {
+      name: 'Back',
+      exact: true,
+    })
+    .click();
   await expect(
     page.getByRole('article', { name: SYNTHETIC_MCP, exact: true }),
   ).toBeVisible();

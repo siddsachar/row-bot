@@ -100,6 +100,9 @@
   align-items: center;
   gap: var(--space-2);
 }
+.apps-search-place {
+  display: contents;
+}
 .apps-search {
   position: relative;
   display: flex;

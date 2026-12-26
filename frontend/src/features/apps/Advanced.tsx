@@ -13,7 +13,10 @@ import type {
 } from '../../api/types';
 import { relativeTime } from '../../ui/format';
 import { Button, Field, Select, Toggle } from '../../ui/primitives';
+import { usePhone } from '../../ui/on-your-computer';
+import { PhoneBack } from '../projects/PhoneProjects';
 import { SettingsGroup, StatusLine } from '../settings/anatomy';
+import { PhonePlace } from '../shell/PhonePlace';
 import RuntimeInstallations from '../mcp/RuntimeInstallations';
 
 /** Where a catalog stands, in plain words. */
@@ -235,6 +238,7 @@ function AppViews() {
 export default function Advanced() {
   const { controller } = useRuntime();
   const place = usePlace();
+  const phone = usePhone();
   const [sources, setSources] = useState<IntegrationSourceView[]>([]);
   const [schedule, setSchedule] = useState<CatalogSchedule | null>(null);
   const [error, setError] = useState('');
@@ -297,10 +301,16 @@ export default function Advanced() {
     }
   };
   return (
-    <div className="stack">
-      <Link className="settings-link app-back" to="/settings/apps">
-        <ArrowLeft size={14} aria-hidden /> Apps
-      </Link>
+    <div className="apps-advanced stack">
+      {phone ? (
+        <PhonePlace back={<PhoneBack to="/settings/apps" />}>
+          <h1>Advanced</h1>
+        </PhonePlace>
+      ) : (
+        <Link className="settings-link app-back" to="/settings/apps">
+          <ArrowLeft size={14} aria-hidden /> Apps
+        </Link>
+      )}
       <SettingsGroup title="Apps in chats" anchor="chats">
         <UseApps />
         <AppViews />
