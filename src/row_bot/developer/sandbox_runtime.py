@@ -9,6 +9,7 @@ import os
 import pathlib
 import shlex
 import shutil
+import stat
 import subprocess
 import tempfile
 import time
@@ -578,7 +579,7 @@ def run_docker_sandbox_command(
             returncode=None,
             stderr=str(exc),
         )
-    before = _snapshot_text_files(shadow)
+    before, links = _snapshot(shadow)
     docker_args = _docker_exec_args(probe.binary, container_name, command)
     started = time.perf_counter()
     try:
@@ -592,14 +593,15 @@ def run_docker_sandbox_command(
             check=False,
         )
     except subprocess.TimeoutExpired as exc:
-        after_timeout = _snapshot_text_files(shadow)
+        after_timeout, skipped = _after_command(shadow, before, links)
         pending = _record_pending_change(workspace, thread_id, command, before, after_timeout)
         return SandboxCommandOutcome(
             command=command,
             cwd="/workspace",
             returncode=None,
             stdout=(exc.stdout or "")[-20_000:] if isinstance(exc.stdout, str) else "",
-            stderr=_with_network_note(workspace.id, f"Container command timed out after {timeout}s."),
+            stderr=_with_network_note(workspace.id, "\n".join(filter(None, [
+                f"Container command timed out after {timeout}s.", skipped]))),
             changed_files=pending.files if pending else [],
             pending_change_id=pending.id if pending else "",
             sandbox_workspace=str(shadow),
@@ -608,14 +610,15 @@ def run_docker_sandbox_command(
     elapsed = time.perf_counter() - started
     if elapsed > 5:
         logger.info("developer sandbox command completed in %.3fs workspace=%s", elapsed, workspace.id)
-    after = _snapshot_text_files(shadow)
+    after, skipped = _after_command(shadow, before, links)
     pending = _record_pending_change(workspace, thread_id, command, before, after)
     return SandboxCommandOutcome(
         command=command,
         cwd="/workspace",
         returncode=completed.returncode,
         stdout=(completed.stdout or "")[-20_000:],
-        stderr=_with_network_note(workspace.id, (completed.stderr or "")[-20_000:]),
+        stderr=_with_network_note(workspace.id, "\n".join(filter(None, [
+            (completed.stderr or "")[-20_000:], skipped]))),
         changed_files=pending.files if pending else [],
         pending_change_id=pending.id if pending else "",
         sandbox_workspace=str(shadow),
@@ -728,28 +731,25 @@ def apply_patch_in_docker_sandbox(
         paths = _paths_from_patch(shadow, patch)
         if not paths:
             raise ValueError("Patch did not include any workspace file paths.")
-        check = subprocess.run(
-            ["git", "apply", "--check", "--whitespace=nowarn", "-"],
-            cwd=str(shadow),
-            input=patch,
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
-        )
-        if check.returncode != 0:
-            raise ValueError((check.stderr or check.stdout or "Patch did not apply.").strip())
-        applied = subprocess.run(
-            ["git", "apply", "--whitespace=nowarn", "-"],
-            cwd=str(shadow),
-            input=patch,
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
-        )
-        if applied.returncode != 0:
-            raise ValueError((applied.stderr or applied.stdout or "Patch failed while applying.").strip())
+        from row_bot.developer.edits import git_without_folder_settings, refuse_git_folder_patch
+
+        refuse_git_folder_patch(shadow.resolve(), patch)
+        # The code folder's own line endings and attributes count here, never settings in the container's copy.
+        host_root = pathlib.Path(workspace.path).expanduser().resolve()
+        with git_without_folder_settings(shadow.resolve(), like=host_root) as env:
+            for step, failed in ((["--check"], "Patch did not apply."), ([], "Patch failed while applying.")):
+                done = subprocess.run(
+                    ["git", "apply", *step, "--whitespace=nowarn", "-"],
+                    cwd=str(shadow),
+                    env=env,
+                    input=patch,
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    check=False,
+                )
+                if done.returncode != 0:
+                    raise ValueError((done.stderr or done.stdout or failed).strip())
     except Exception as exc:
         return SandboxCommandOutcome(
             command=summary or "apply patch",
@@ -1249,6 +1249,9 @@ def _validate_shadow_relative_path(root: pathlib.Path, rel_path: str) -> pathlib
         target.relative_to(root)
     except ValueError as exc:
         raise ValueError(f"Path escapes the container's workspace: {rel_path}") from exc
+    from row_bot.developer.edits import refuse_git_folder
+
+    refuse_git_folder(root, clean, target)
     return target
 
 
@@ -1275,23 +1278,103 @@ def _paths_from_patch(root: pathlib.Path, patch: str) -> list[str]:
     return paths
 
 
-def _snapshot_text_files(root: pathlib.Path) -> dict[str, str | None]:
+def _files_and_links_out(root: pathlib.Path) -> tuple[list[pathlib.Path], list[str]]:
+    """The files kept in *root*, and the names of the links in it that lead out of it: a container can make those,
+    and what they lead to on this computer is never read."""
+    real, files, links = root.resolve(), [], []
+    for folder, folders, names in os.walk(root):
+        for name in [*folders, *names]:
+            path = pathlib.Path(folder, name)
+            rel = path.relative_to(root).as_posix()
+            if _is_skipped_path(rel):
+                continue
+            try:
+                link = path.is_symlink() or path.is_junction()
+                if link and not path.resolve().is_relative_to(real):
+                    links.append(rel)
+                elif path.is_file():
+                    files.append(path)
+            except OSError:  # It can't be followed, so it isn't read.
+                links.append(rel)
+        folders[:] = [name for name in folders
+                      if not _is_skipped_path(pathlib.Path(folder, name).relative_to(root).as_posix())
+                      and not pathlib.Path(folder, name).is_junction()]
+    return files, links
+
+
+def _read_kept(root: pathlib.Path, path: pathlib.Path) -> bytes | None:
+    """The start of a file kept in *root*, one byte more than a text may have at most. OSError when what is there by
+    now isn't a file in it: something still running in the container can put a link in its place at any moment, so
+    what was opened counts, not the name."""
+    real = root.resolve()
+    parts = path.resolve(strict=True).relative_to(real).parts
+    if os.name == "nt":
+        with path.open("rb") as handle:
+            if not _opened_inside(handle.fileno(), real):
+                raise PermissionError(f"{path.name} leads out of the copy.")
+            return handle.read(_TEXT_LIMIT + 1)
+    folder = os.open(real, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for part in parts[:-1]:
+            inner = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=folder)
+            os.close(folder)
+            folder = inner
+        with os.fdopen(os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder), "rb") as handle:
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                raise PermissionError(f"{path.name} isn't a file.")
+            return handle.read(_TEXT_LIMIT + 1)
+    finally:
+        os.close(folder)
+
+
+def _opened_inside(descriptor: int, real: pathlib.Path) -> bool:
+    """Whether Windows says that the file opened as *descriptor* is in *real*."""
+    import ctypes
+    import msvcrt
+
+    name = ctypes.create_unicode_buffer(32_768)
+    ask = ctypes.WinDLL("kernel32", use_last_error=True).GetFinalPathNameByHandleW
+    ask.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32]
+    if not 0 < ask(msvcrt.get_osfhandle(descriptor), name, len(name), 0) < len(name):
+        return False
+    plain = name.value.removeprefix("\\\\?\\")
+    return pathlib.Path("\\\\" + plain[4:] if plain.startswith("UNC\\") else plain).is_relative_to(real)
+
+
+def _after_command(shadow: pathlib.Path, before: dict[str, str | None], links: list[str]) -> tuple[dict, str]:
+    """The copy's files after a command, and what its result says about links it made that lead out of the copy.
+    What such a link stands in for counts as unchanged, not as deleted."""
+    after, out = _snapshot(shadow)
+    for name, text in before.items():
+        if name not in after and any(name == link or name.startswith(f"{link}/") for link in out):
+            after[name] = text
+    new = [name for name in out if name not in links]
+    if not new:
+        return after, ""
+    shown = ", ".join(new[:5]) + (f" and {len(new) - 5} more" if len(new) > 5 else "")
+    return after, f"Skipped, because it's a link that leads out of the code folder's copy: {shown}"
+
+
+def _snapshot(root: pathlib.Path) -> tuple[dict[str, str | None], list[str]]:
+    """The texts kept in *root*, and the names of the links in it that lead out."""
     snapshot: dict[str, str | None] = {}
-    for path in root.rglob("*"):
-        if not path.is_file():
-            continue
+    files, links = _files_and_links_out(root)
+    for path in files:
         rel = path.relative_to(root).as_posix()
-        if _is_skipped_path(rel):
-            continue
-        if path.stat().st_size > _TEXT_LIMIT:
-            continue
-        if not _looks_text(path):
-            continue
         try:
-            snapshot[rel] = path.read_text(encoding="utf-8", errors="replace")
-        except Exception:
+            data = _read_kept(root, path)
+        except FileNotFoundError:
+            continue  # Deleted by now.
+        except (OSError, ValueError):
+            links.append(rel)
             continue
-    return snapshot
+        if len(data) <= _TEXT_LIMIT and b"\0" not in data[:4096]:
+            snapshot[rel] = data.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+    return snapshot, links
+
+
+def _snapshot_text_files(root: pathlib.Path) -> dict[str, str | None]:
+    return _snapshot(root)[0]
 
 
 @_pending_mutation
@@ -1375,15 +1458,9 @@ def _unified_file_patch(path: str, before: str | None, after: str | None) -> str
 
 
 def _is_skipped_path(rel_path: str) -> bool:
-    return any(part in _SNAPSHOT_SKIP_DIRS for part in pathlib.PurePosixPath(rel_path).parts)
+    from row_bot.developer.edits import is_git_name
 
-
-def _looks_text(path: pathlib.Path, *, sniff_bytes: int = 4096) -> bool:
-    try:
-        data = path.read_bytes()[:sniff_bytes]
-    except Exception:
-        return False
-    return b"\0" not in data
+    return any(part in _SNAPSHOT_SKIP_DIRS or is_git_name(part) for part in pathlib.PurePosixPath(rel_path).parts)
 
 
 def _load_pending_payload() -> dict:

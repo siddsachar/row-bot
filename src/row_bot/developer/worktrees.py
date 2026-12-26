@@ -13,6 +13,7 @@ from datetime import datetime
 from typing import Any, Mapping
 
 from row_bot.developer.git import create_worktree, get_git_status, git_reason, sanitize_branch_name
+from row_bot.developer.git_places import own_git_environment
 
 
 OWNER_KINDS = {"thread", "agent_run", "workflow_run"}
@@ -112,6 +113,7 @@ def _run_git_text(path: pathlib.Path, args: list[str], *, timeout: int = 10) -> 
         capture_output=True,
         text=True,
         timeout=timeout,
+        env=own_git_environment(path),
     )
     return result.stdout.strip()
 
@@ -122,6 +124,7 @@ def _run_git_bytes(path: pathlib.Path, args: list[str], *, timeout: int = 10) ->
         check=True,
         capture_output=True,
         timeout=timeout,
+        env=own_git_environment(path),
     )
     return result.stdout
 
@@ -132,7 +135,7 @@ def _apply_patch_bytes(path: pathlib.Path, patch: bytes, *, staged: bool) -> Non
     args = ["git", "-C", str(path), "apply", "--whitespace=nowarn"]
     if staged:
         args.append("--index")
-    subprocess.run(args, input=patch, check=True, capture_output=True, timeout=30)
+    subprocess.run(args, input=patch, check=True, capture_output=True, timeout=30, env=own_git_environment(path))
 
 
 def _git_top_level(path: pathlib.Path) -> pathlib.Path:
@@ -633,6 +636,7 @@ def worktree_diff_summary(owner_kind: str, owner_id: str | None = None) -> dict[
     try:
         status_out = subprocess.run(
             ["git", "-C", str(path), "status", "--porcelain"],
+            env=own_git_environment(path),
             check=True,
             capture_output=True,
             text=True,
@@ -796,6 +800,7 @@ def cleanup_thread_developer_state(
         if safe_worktree_path.exists():
             subprocess.run(
                 ["git", "-C", str(project_path), "worktree", "remove", str(safe_worktree_path)],
+                env=own_git_environment(project_path, reads=False),
                 check=True,
                 capture_output=True,
                 text=True,

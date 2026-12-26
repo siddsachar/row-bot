@@ -146,10 +146,10 @@ def test_git_status_head_and_snapshot_helpers(monkeypatch, tmp_path) -> None:
 
     def fake_run(argv, **_kwargs):
         if argv[:3] == ["git", "status", "--porcelain"]:
-            return subprocess.CompletedProcess(argv, 0, stdout=" M text.txt\n?? binary.bin\n D gone.txt\nR  old.txt -> new.txt\n")
+            return subprocess.CompletedProcess(argv, 0, stdout=b" M text.txt\0?? binary.bin\0 D gone.txt\0R  new.txt\0old.txt\0")
         if argv[:2] == ["git", "show"]:
             return subprocess.CompletedProcess(argv, 0, stdout="old text")
-        return subprocess.CompletedProcess(argv, 1, stdout="")
+        return subprocess.CompletedProcess(argv, 128, stdout="")
 
     monkeypatch.setattr(runtime.subprocess, "run", fake_run)
 
