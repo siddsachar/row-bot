@@ -3299,6 +3299,15 @@ class SearchHealthView(WireModel):
     action: SearchHealthAction | None = None
 
 
+class KnowledgeAtAGlance(WireModel):
+    """What a phone's Home says of Knowledge, in one read. A part that can't be read is left out."""
+
+    schema_version: Literal[1]
+    memories: int | None = Field(default=None, ge=0)
+    documents: int | None = Field(default=None, ge=0)
+    search: SearchHealthView | None = None
+
+
 class SpeechModelInstallRequest(WireModel):
     model_id: SpeechModelId
     # The size the Download button showed; the download starts only while it still holds.

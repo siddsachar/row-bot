@@ -228,6 +228,7 @@ import { voiceReasons } from './voice-reasons';
 import { ProjectMark } from '../projects/ProjectMark';
 import { useProjectActions } from '../projects/project-actions';
 import { useProjects } from '../projects/projects-store';
+import { besideChat } from '../../api/read-place';
 
 const EMPTY_ROWS: readonly TranscriptRow[] = [];
 const NO_RESOURCES: ResourceView[] = [];
@@ -3564,7 +3565,10 @@ export default function Conversation({
         ? (generation?.generation_id ?? '')
         : '',
     readWaiting: (conversation, signal) =>
-      controller.waitingMessages(conversation, signal),
+      controller.waitingMessages(
+        conversation,
+        besideChat(conversation, signal),
+      ),
     readSteering: (conversation, run, signal) =>
       controller.steering(conversation, run, undefined, signal),
   });
@@ -3687,7 +3691,10 @@ export default function Conversation({
   const processes = useMemo<ProcessIo>(
     () => ({
       load: (conversation, signal) =>
-        controller.backgroundProcesses(conversation, signal),
+        controller.backgroundProcesses(
+          conversation,
+          besideChat(conversation, signal),
+        ),
       output: (process, after, limit, signal) =>
         controller.backgroundProcessOutput(process, after, limit, signal),
       stop: (process) => controller.stopBackgroundProcess(process),
@@ -3697,7 +3704,7 @@ export default function Conversation({
   const recordings = useMemo<RecordingIo>(
     () => ({
       load: (conversation, signal) =>
-        controller.recordings(conversation, signal),
+        controller.recordings(conversation, besideChat(conversation, signal)),
       stop: (recording) => controller.stopRecording(recording),
       save: (recording) => controller.saveRecording(recording),
       reveal: (recording) => controller.revealRecording(recording),
@@ -3714,7 +3721,7 @@ export default function Conversation({
   const videoEdits = useMemo<VideoEditIo>(
     () => ({
       load: (conversation, signal) =>
-        controller.videoEdits(conversation, signal),
+        controller.videoEdits(conversation, besideChat(conversation, signal)),
       stop: (edit) => controller.stopVideoEdit(edit),
     }),
     [controller],
@@ -5031,7 +5038,12 @@ export default function Conversation({
               )}
               io={{
                 load: (conversation, signal) =>
-                  controller.goals(conversation, '', undefined, signal),
+                  controller.goals(
+                    conversation,
+                    '',
+                    undefined,
+                    besideChat(conversation, signal),
+                  ),
                 review: controller.reviewGoal,
                 execute: controller.executeGoal,
               }}

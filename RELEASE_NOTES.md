@@ -129,6 +129,10 @@ one chat can run a whole project.
 
 ### On Your Phone
 
+- **Chats and Home open at once** - Chats shows the chats Row-Bot already knows right away and then brings the list up to
+  date, and Home no longer loads again each time you come back. They stay quick when you tap from chat to chat.
+- **Chats open faster** - Row-Bot asks for a chat the moment you tap it, and coming from a long chat costs less time than
+  before. Back brings you to the same place in Chats, also far down the list.
 - **A calmer, tighter look** - text, icons and buttons on a phone are smaller and the same size everywhere, on one
   background, with a box only around what needs you. The filters in Chats, Files, Workflows, Knowledge, Apps and Skills
   are icons, and the chosen one says its name. Sheets and menus follow the same sizes. Everything is as easy to hit as

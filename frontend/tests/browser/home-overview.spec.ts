@@ -397,28 +397,22 @@ test('empty profile: the greeting, "All quiet", the Ask box and quick starts', a
   page,
 }, info) => {
   await stage(context, page, {});
-  // Earlier specs in the same backend save memories and documents.
-  for (const kind of ['entities', 'documents'])
-    await page.route(`**/api/v1/knowledge/${kind}?*`, (route) =>
-      patched(route, () => ({
-        schema_version: 1,
-        revision: 'a'.repeat(64),
-        items: [],
-        total: 0,
-        next_cursor: null,
-        availability: 'available',
-      })),
-    );
-  // The row says when search needs the person; this server has no search model.
-  await page.route('**/api/v1/knowledge/search-health', (route) =>
+  // Earlier specs in the same backend save memories and documents, and this
+  // server has no search model, which the row would say.
+  await page.route('**/api/v1/knowledge/at-a-glance', (route) =>
     route.fulfill({
       json: {
         schema_version: 1,
-        state: 'ready',
-        line: 'Search ready · on this computer',
-        detail: '',
-        percent: null,
-        action: null,
+        memories: 0,
+        documents: 0,
+        search: {
+          schema_version: 1,
+          state: 'ready',
+          line: 'Search ready · on this computer',
+          detail: '',
+          percent: null,
+          action: null,
+        },
       },
     }),
   );

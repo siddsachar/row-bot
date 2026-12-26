@@ -108,11 +108,12 @@ const mock = vi.hoisted(() => ({
     }[],
   },
   controller: {
-    showConversation: vi.fn(),
+    askForConversation: vi.fn(),
     onboardingCommand: vi.fn(),
     onboarding: vi.fn(),
     knowledgeGraph: vi.fn(),
     searchHealth: vi.fn(),
+    knowledgeAtAGlance: vi.fn(),
     monitorSnapshot: vi.fn(),
     notices: vi.fn(),
     attention: vi.fn(),
@@ -247,6 +248,7 @@ beforeEach(() => {
     total: 0,
   });
   mock.controller.searchHealth.mockResolvedValue(undefined);
+  mock.controller.knowledgeAtAGlance.mockResolvedValue(undefined);
   mock.controller.monitorSnapshot.mockResolvedValue(monitorSnapshot);
   mock.controller.notices.mockResolvedValue({
     server_epoch: 'epoch',
@@ -334,7 +336,7 @@ it('keeps the old welcome, examples, and connection chrome out of Overview while
   fireEvent.click(
     within(recent).getByRole('button', { name: 'Open Design review' }),
   );
-  expect(mock.controller.showConversation).toHaveBeenCalledWith('chat-a');
+  expect(mock.controller.askForConversation).toHaveBeenCalledWith('chat-a');
   expect(location()).toBe('/conversations/chat-a');
   await waitFor(() =>
     expect(mock.controller.savedTasks).toHaveBeenCalledTimes(1),
@@ -463,7 +465,7 @@ it('starts a new chat from Overview through the shell’s New chat owner', async
   fireEvent.click(screen.getByRole('button', { name: 'Start chat' }));
   expect(onAsk).toHaveBeenCalledWith('Plan my week');
   // Overview itself never creates a conversation.
-  expect(mock.controller.showConversation).not.toHaveBeenCalled();
+  expect(mock.controller.askForConversation).not.toHaveBeenCalled();
 });
 
 it('opens New design and New code folder setup, and a new workflow’s editor', async () => {
@@ -1078,6 +1080,10 @@ it('asks to connect when the workspace is disconnected', () => {
 });
 
 it('opens Setup instead of Home until a model is chosen (decision 10)', async () => {
+  mock.state.handshake = {
+    instance_id: 'server-a',
+    client_session_id: 'first-opening',
+  };
   sessionStorage.removeItem('row-bot:setup-later:v1');
   mock.controller.onboarding.mockResolvedValueOnce(
     onboarding({
@@ -1094,6 +1100,31 @@ it('opens Setup instead of Home until a model is chosen (decision 10)', async ()
     screen.queryByRole('tablist', { name: 'Home capabilities' }),
   ).toBeNull();
   expect(mock.controller.onboardingCommand).not.toHaveBeenCalled();
+});
+
+it('draws at once when the person comes back, and still opens Setup if the model is gone', async () => {
+  sessionStorage.removeItem('row-bot:setup-later:v1');
+  show();
+  await screen.findByRole('tablist', { name: 'Home capabilities' });
+  cleanup();
+  let answer!: (value: ReturnType<typeof onboarding>) => void;
+  mock.controller.onboarding.mockReturnValueOnce(
+    new Promise((resolve) => (answer = resolve)),
+  );
+  show();
+  expect(
+    screen.getByRole('tablist', { name: 'Home capabilities' }),
+  ).toBeVisible();
+  const gone = onboarding({ setup_complete: false, needs_model: true });
+  await act(async () => answer(gone));
+  expect(location()).toBe('/setup');
+  cleanup();
+  // Not taken for set up from before: Home waits for the answer again.
+  mock.controller.onboarding.mockReturnValueOnce(new Promise(() => undefined));
+  show();
+  expect(
+    screen.queryByRole('tablist', { name: 'Home capabilities' }),
+  ).toBeNull();
 });
 
 it('never traps a deep link or "Set up later" in Setup', async () => {
@@ -1339,12 +1370,13 @@ it('a phone reads Dream Cycle for Knowledge’s Activity, so it can run there', 
 
 it('a phone’s Home has a Knowledge row that counts what is saved and opens it', async () => {
   onPhone();
-  mock.controller.savedEntities.mockResolvedValue({
-    availability: 'available',
-    total: 1240,
-  });
   // A count that can't be read is left out; the row still opens Knowledge.
-  mock.controller.savedDocuments.mockRejectedValue(new Error('offline'));
+  mock.controller.knowledgeAtAGlance.mockResolvedValue({
+    schema_version: 1,
+    memories: 1240,
+    documents: null,
+    search: null,
+  });
   show();
   fireEvent.click(
     await screen.findByRole('button', {
@@ -1356,10 +1388,6 @@ it('a phone’s Home has a Knowledge row that counts what is saved and opens it'
 
 it('a phone’s Knowledge row says when search needs the person, and stays quiet while it doesn’t', async () => {
   onPhone();
-  mock.controller.savedEntities.mockResolvedValue({
-    availability: 'available',
-    total: 12,
-  });
   const paused = {
     schema_version: 1,
     state: 'memory_paused',
@@ -1372,7 +1400,13 @@ it('a phone’s Knowledge row says when search needs the person, and stays quiet
       href: '/settings/knowledge',
     },
   };
-  mock.controller.searchHealth.mockResolvedValue(paused);
+  const glance = (search: object) => ({
+    schema_version: 1,
+    memories: 12,
+    documents: null,
+    search,
+  });
+  mock.controller.knowledgeAtAGlance.mockResolvedValue(glance(paused));
   const { unmount } = show();
   expect(
     await screen.findByRole('button', {
@@ -1381,12 +1415,14 @@ it('a phone’s Knowledge row says when search needs the person, and stays quiet
   ).toBeVisible();
   unmount();
 
-  mock.controller.searchHealth.mockResolvedValue({
-    ...paused,
-    state: 'ready',
-    line: 'Search ready · on this computer',
-    action: null,
-  });
+  mock.controller.knowledgeAtAGlance.mockResolvedValue(
+    glance({
+      ...paused,
+      state: 'ready',
+      line: 'Search ready · on this computer',
+      action: null,
+    }),
+  );
   show();
   expect(
     await screen.findByRole('button', { name: 'Open Knowledge: 12 memories' }),

@@ -1,5 +1,18 @@
-import { Fragment, useEffect, useId, useRef, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import {
+  Fragment,
+  type MouseEvent as ReactMouseEvent,
+  useDeferredValue,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react';
+import {
+  Link,
+  useLocation,
+  useNavigate,
+  useSearchParams,
+} from 'react-router-dom';
 import {
   ChevronLeft,
   ChevronRight,
@@ -51,6 +64,7 @@ import ConversationActions, {
 } from '../settings/ConversationActions';
 import { ConversationGlyph } from './ConversationGlyph';
 import { deleteWithUndo, useDeletingConversations } from './delete-with-undo';
+import { listPlace, useListPlace } from './list-place';
 import { useLongPress } from './long-press';
 import {
   CONVERSATION_TYPES,
@@ -63,6 +77,7 @@ import { SearchResults } from './SearchConversations';
 import { useProjectActions } from '../projects/project-actions';
 import { ProjectDot, ProjectMark } from '../projects/ProjectMark';
 import { useProjects } from '../projects/projects-store';
+import { readFirst } from '../../api/read-place';
 
 type FailedDelete = {
   row: ConversationView;
@@ -79,6 +94,8 @@ type PendingRecovery = {
 };
 
 const PAGE_SIZE = 100;
+/** The rows a screen shows at once, and some more: drawn first, the others of the page right after. */
+const FIRST_ROWS = { phone: 20, computer: 40 };
 /**
  * A helper's own thread is reached from the chat that started it, as in the
  * sidebar (U12); one whose chat is gone stays listed so it can be found.
@@ -231,6 +248,7 @@ function PhoneRow({
   checked,
   busy,
   onToggle,
+  onOpen,
   actions,
   project,
 }: {
@@ -240,6 +258,7 @@ function PhoneRow({
   checked: boolean;
   busy: boolean;
   onToggle: () => void;
+  onOpen: (event: ReactMouseEvent<HTMLAnchorElement>) => void;
   actions: MenuAction[];
   /** The project it is in, when the list shows more than that project. */
   project?: ProjectView;
@@ -315,7 +334,10 @@ function PhoneRow({
           className="phone-row-main"
           to={`/conversations/${encodeURIComponent(row.id)}`}
           onClick={(event) => {
-            if (!longPressed.current) return;
+            if (!longPressed.current) {
+              onOpen(event);
+              return;
+            }
             longPressed.current = false;
             event.preventDefault();
           }}
@@ -370,12 +392,22 @@ export default function ConversationLibrary({
   const overlay = useOverlay();
   const projectActions = useProjectActions();
   const navigate = useNavigate();
-  const [rows, setRows] = useState<ConversationView[] | null>(null);
+  // What this window already knows shows at once, then the read's answer replaces it.
+  const [known] = useState(() => controller.listedLibrary());
+  const [rows, setRows] = useState<ConversationView[] | null>(
+    known.rows.length ? known.rows : null,
+  );
+  // Whether `rows` holds every chat: only then does a count or "nothing here" mean anything.
+  const [whole, setWhole] = useState(known.whole);
   const [error, setError] = useState('');
   const [fresh, setFresh] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
-  const [filter, setFilter] = useState<ConversationType>('all');
-  const [page, setPage] = useState(0);
+  // From the first picture on, as the list is read when it opens: a line to refresh it would move the rows.
+  const [refreshing, setRefreshing] = useState(true);
+  // Back returns to where this visit was left.
+  const visit = useLocation().key;
+  const [left] = useState(() => listPlace<ConversationType>(visit));
+  const [filter, setFilter] = useState<ConversationType>(left?.filter ?? 'all');
+  const [page, setPage] = useState(left?.page ?? 0);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState<'' | 'delete' | 'bulk'>('');
   const [completed, setCompleted] = useState(0);
@@ -420,14 +452,22 @@ export default function ConversationLibrary({
   const initialSelection = useRef(Boolean(initialSelectedId));
   const headingId = useId();
 
-  async function refresh(signal?: AbortSignal) {
+  async function refresh(signal?: AbortSignal, opening = false) {
     setError('');
     setFresh(false);
     setRefreshing(true);
     try {
-      const result = await controller.readConversationLibrary(signal);
+      const result = await controller.readConversationLibrary(
+        signal,
+        whole
+          ? undefined
+          : (sofar) => {
+              if (mounted.current && !signal?.aborted) setRows(sofar);
+            },
+      );
       if (!mounted.current) return;
       setRows(result);
+      setWhole(true);
       setFresh(true);
       if (initialSelection.current && initialSelectedId) {
         initialSelection.current = false;
@@ -437,7 +477,7 @@ export default function ConversationLibrary({
         ).findIndex((row) => row.id === initialSelectedId);
         setPage(index >= 0 ? Math.floor(index / PAGE_SIZE) : 0);
         setSelected(index >= 0 ? new Set([initialSelectedId]) : new Set());
-      } else {
+      } else if (!opening) {
         setPage(0);
       }
       setSelected((previous) => {
@@ -455,7 +495,7 @@ export default function ConversationLibrary({
   useEffect(() => {
     mounted.current = true;
     const abort = new AbortController();
-    void refresh(abort.signal);
+    void refresh(readFirst(abort.signal), true);
     return () => {
       mounted.current = false;
       cancel.current = true;
@@ -493,6 +533,15 @@ export default function ConversationLibrary({
     now,
   );
   const visible = matching.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+  // A full page of rows takes a phone longer to draw than anything else here, and one screen of it
+  // shows. Search, selection and counts go by every chat, drawn or not.
+  const [firstRows] = useState(() =>
+    Math.max(FIRST_ROWS[phone ? 'phone' : 'computer'], (left?.rows ?? 0) + 5),
+  );
+  const everyRow = useDeferredValue(true, false);
+  const drawn = everyRow ? visible : visible.slice(0, firstRows);
+  const list = useRef<HTMLDivElement>(null);
+  useListPlace(list, visit, { filter, page, rows: drawn.length }, left);
   const selectedRows = (rows ?? []).filter((row) => selected.has(row.id));
   const allSelected =
     matching.length > 0 && matching.every((row) => selected.has(row.id));
@@ -500,6 +549,23 @@ export default function ConversationLibrary({
   const allPinned =
     selectedRows.length > 0 && selectedRows.every((row) => row.pinned);
   const searching = Boolean(searchedFor) && hasSearch;
+
+  // Asks for the chat on the press itself, not once its page has been drawn.
+  // A press that opens a tab or a window of its own leaves this one alone.
+  function openNow(event: ReactMouseEvent<HTMLAnchorElement>, id: string) {
+    if (
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    )
+      return;
+    // Pressed twice before its page came: one step, so one Back returns here.
+    if (event.currentTarget.pathname === window.location.pathname)
+      event.preventDefault();
+    else void controller.askForConversation(id);
+  }
 
   // A tick toggles one row; Shift extends from the last ticked row to this
   // one, setting the whole range the way this row goes.
@@ -1291,7 +1357,7 @@ export default function ConversationLibrary({
         </div>
       )}
       {recoveryStatus && <p role="status">{recoveryStatus}</p>}
-      {rows && !fresh && (
+      {rows && !fresh && !refreshing && (
         <p role="status">Refresh the library before reviewing deletion.</p>
       )}
       {searching ? (
@@ -1382,7 +1448,9 @@ export default function ConversationLibrary({
               </Toolbar>
             ) : (
               <p className="library-summary">
-                {count(matching.length)} · newest first
+                {whole
+                  ? `${count(matching.length)} · newest first`
+                  : 'Loading conversations…'}
               </p>
             )}
           </div>
@@ -1428,14 +1496,21 @@ export default function ConversationLibrary({
               )}
             </div>
           )}
-          {matching.length === 0 ? (
+          {matching.length === 0 && !whole ? (
+            <ListSkeleton
+              label="Loading all conversations"
+              rows={phone ? 9 : 14}
+              className="library-list-loading"
+            />
+          ) : matching.length === 0 ? (
             <p>Nothing in this filter.</p>
           ) : (
             <div
+              ref={list}
               className={phone ? 'phone-chat-list' : 'library-list'}
               data-selecting={showBar || undefined}
             >
-              {groupConversations(visible, now).map((group) => (
+              {groupConversations(drawn, now).map((group) => (
                 <Fragment key={group.id}>
                   <h2 id={`${headingId}-${group.id}`} className="library-group">
                     {group.label}
@@ -1452,6 +1527,7 @@ export default function ConversationLibrary({
                             checked={selected.has(row.id)}
                             busy={Boolean(busy)}
                             onToggle={() => toggle(row.id, false)}
+                            onOpen={(event) => openNow(event, row.id)}
                             actions={rowActions(row)}
                             project={
                               row.project_id !== project
@@ -1496,6 +1572,7 @@ export default function ConversationLibrary({
                           <Link
                             className="library-row-link"
                             to={`/conversations/${encodeURIComponent(row.id)}`}
+                            onClick={(event) => openNow(event, row.id)}
                             onKeyDown={(event) => {
                               // Space ticks the focused row (Enter opens it).
                               if (event.key !== ' ' || busy) return;

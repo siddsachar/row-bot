@@ -220,6 +220,9 @@ BROWSER_SMOKE_SPECS = (
     # Apps and Skills on a phone: one header line, filters inside the search, Advanced behind ⋯, and an app's
     # maker, warning and where words go without a tap. Appended likewise.
     "phone-apps",
+    # Opening a chat on a phone: asked for once, on the tap, whichever way; the chat left behind never shows on
+    # the way; Back returns to the same place in Chats. Appended likewise.
+    "phone-open-chat",
 )
 # Nightly at desktop width, in four fixture runs (each run starts a fresh backend).
 BROWSER_NIGHTLY_SPECS = (

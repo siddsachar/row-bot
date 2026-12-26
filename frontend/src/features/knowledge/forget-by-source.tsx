@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { Eraser, Undo2 } from 'lucide-react';
 import { clientError } from '../../api/errors';
 import type {
@@ -11,6 +11,11 @@ import { useOverlay } from '../../ui/overlays';
 import { useRuntime } from '../../runtime';
 import { useBackgroundReady } from '../../shell-settled';
 import { named, VaultLeaves } from './vault-leaves';
+import {
+  CHAT_SETTLED_MS,
+  chatShown,
+  watchChatShown,
+} from '../../api/read-place';
 import './forget-by-source.css';
 
 const memories = (count: number) =>
@@ -37,7 +42,11 @@ const LOADING: Kept = { status: 'loading', copies: [] };
  * The kept copies of a source's forgets that can still be brought back. A read
  * that failed says so: it never passes for "nothing is kept".
  */
-function useForgetCopies(source: KnowledgeForgetSource | null): Kept {
+function useForgetCopies(
+  source: KnowledgeForgetSource | null,
+  /** Read once it has been on show this long (ms). */
+  settle = 0,
+): Kept {
   const { controller } = useRuntime();
   const kind = source?.kind;
   const id = source?.id;
@@ -66,13 +75,15 @@ function useForgetCopies(source: KnowledgeForgetSource | null): Kept {
             });
         },
       );
-    read();
+    const timer = settle ? window.setTimeout(read, settle) : 0;
+    if (!settle) read();
     copiesChanged.add(read);
     return () => {
       live = false;
+      window.clearTimeout(timer);
       copiesChanged.delete(read);
     };
-  }, [controller, kind, id]);
+  }, [controller, kind, id, settle]);
   return found.key === key ? found.kept : LOADING;
 }
 
@@ -408,8 +419,14 @@ export function useForgetChatMenu(
   const bringBack = useBringBackForgotten();
   // The menu is closed on the first screen, so its read never competes with it.
   const ready = useBackgroundReady();
+  const shown = useSyncExternalStore(watchChatShown, () =>
+    chatShown(conversationId),
+  );
   const { copies } = useForgetCopies(
-    ready && conversationId ? { kind: 'chat', id: conversationId } : null,
+    ready && shown && conversationId
+      ? { kind: 'chat', id: conversationId }
+      : null,
+    CHAT_SETTLED_MS,
   );
   const kept = copies.length > 0;
   return useCallback(
