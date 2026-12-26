@@ -350,6 +350,9 @@ once.
 
 - **Stop ends a Gemini reply at once** - with a Gemini model, Stop did nothing until Google answered. It now ends the
   request straight away, as with the other providers.
+- **Quick clicks no longer run into "too many requests"** - trying a video again and again, or changing screens fast,
+  could have Row-Bot refuse one of the window's own reads. The window now waits its turn. What you type in Claude's
+  sign-in also shows at once, and no longer holds up the rest of the window.
 - **Stop ends a picture or video being made** - Stop waited until the provider had finished, for up to minutes, with
   every provider except ChatGPT. It now ends the request, the wait for a video and its download at once, and the watching
   of a video too. A video the provider has already started may still be finished, and charged, there.

@@ -31,6 +31,9 @@ import {
   readNativeTerminal,
   readVideoSceneFrame,
   writeNativeTerminal,
+  readClaudeSignIn,
+  writeClaudeSignIn,
+  getProfiles,
   sendBrowserInput,
   type ConversationRenameCommand,
   type SessionProof,
@@ -214,6 +217,85 @@ it('sends typed terminal keys and the reads that echo them on their own budget (
     ),
   );
   expect(fetcher).toHaveBeenCalledTimes(128);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('sends the keys typed in Claude’s sign-in, and the reads that echo them, on the terminal’s budget', async () => {
+  vi.useFakeTimers();
+  const { proof, command } = mutationFixture();
+  const fetcher = vi.fn(async (url: string) => ({
+    ok: true,
+    json: async () =>
+      url.endsWith('/input')
+        ? { ok: true }
+        : url.includes('/claude-plan/sign-in/')
+          ? {
+              cursor: 0,
+              latest: 0,
+              truncated: false,
+              frames: [],
+              status: 'running',
+              progress: 'waiting',
+            }
+          : { command_id: crypto.randomUUID(), status: 'accepted' },
+  }));
+  vi.stubGlobal('fetch', fetcher);
+  // Forty keys, each followed by a read of its echo, go out at once.
+  const typed = Promise.allSettled(
+    Array.from({ length: 40 }, (_, index) =>
+      Promise.allSettled([
+        writeClaudeSignIn('', proof, 'sign-in-a', { data: String(index) }),
+        readClaudeSignIn('', proof, 'sign-in-a', index),
+      ]),
+    ),
+  );
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  expect(fetcher).toHaveBeenCalledTimes(80);
+  await typed;
+  // Commands and background reads keep their whole budgets.
+  void Promise.allSettled([
+    ...Array.from({ length: 8 }, () =>
+      sendConversationCommand('', 'conversation-a', command(), proof, 'key'),
+    ),
+    ...Array.from({ length: 20 }, () => listConversations('', proof)),
+  ]);
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  expect(fetcher).toHaveBeenCalledTimes(108);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('never sends more views than the server lets through, whichever screens ask for them', async () => {
+  // The Video panel, tried again and again: its reads, the outputs and the profiles are all views on the
+  // server (60, and 4 a second). The profiles used to go out as background reads on top of the rest (429).
+  vi.useFakeTimers();
+  let tokens = 60;
+  let at = performance.now();
+  const refused: string[] = [];
+  const fetcher = vi.fn(async (url: string) => {
+    const now = performance.now();
+    tokens = Math.min(60, tokens + ((now - at) * 4) / 1000);
+    at = now;
+    if (tokens < 1) refused.push(url);
+    else tokens--;
+    return { ok: true, json: async () => ({}) };
+  });
+  vi.stubGlobal('fetch', fetcher);
+  const proof: SessionProof = {
+    client_session_id: crypto.randomUUID(),
+    csrf_token: 'synthetic'.repeat(8),
+  };
+  const reads = Promise.allSettled(
+    Array.from({ length: 20 }, () => [
+      getOutputs('', proof),
+      getVideoEdits('', proof),
+      getOutputs('', proof),
+      getProfiles('', proof),
+    ]).flat(),
+  );
+  await vi.runAllTimersAsync();
+  await reads;
+  expect(fetcher).toHaveBeenCalledTimes(80);
+  expect(refused).toEqual([]);
   expect(vi.getTimerCount()).toBe(0);
 });
 
