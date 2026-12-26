@@ -1,0 +1,46 @@
+name: Browser probe
+on:
+  push:
+    branches: [probe/mv22]
+permissions:
+  contents: read
+jobs:
+  specs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: new-c, engine: chromium, burn: 0, code: new, old: 'x', args: '--repeat-each=5 -g "keeps.its.shape|about.to.press" "/video-panel\.spec\.ts"'}
+          - {name: new-w, engine: webkit, burn: 0, code: new, old: 'x', args: '--repeat-each=5 -g "keeps.its.shape|about.to.press" "/video-panel\.spec\.ts"'}
+          - {name: shot-new-c, engine: chromium, burn: 0, code: new, old: 'x', args: '"/zz-shots\.spec\.ts"'}
+          - {name: shot-new-w, engine: webkit, burn: 0, code: new, old: 'x', args: '"/zz-shots\.spec\.ts"'}
+    steps:
+      - uses: actions/checkout@v7
+        with: {fetch-depth: 0}
+      - if: matrix.code == 'old'
+        run: git checkout -q origin/main -- ${{ matrix.old }}
+      - uses: ./.github/actions/build-client
+      - uses: actions/setup-python@v7
+        id: python
+        with: {python-version: "3.12"}
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.13.8"
+          python-version: ${{ steps.python.outputs.python-path }}
+      - run: bash scripts/ci_apt_install.sh libgl1 libegl1 libglib2.0-0 libxcb-cursor0
+      - run: uv sync --locked --all-extras --group test
+      - env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.tmp/p2-browser-cache
+        run: |
+          bash scripts/ci_apt_install.sh --browser ${{ matrix.engine }}
+          cd frontend && node node_modules/@playwright/test/cli.js install --with-deps ${{ matrix.engine }}
+      - env:
+          ROW_BOT_INSTALL_COUNT: "0"
+        run: |
+          for i in $(seq 1 ${{ matrix.burn }}); do (while :; do :; done) & done
+          uv run python tests/browser/client_workspace/run_browser.py --engine ${{ matrix.engine }} --timeout 2200 -- --project=${{ matrix.engine }}-desktop ${{ matrix.args }}
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: {name: 'zz-${{ matrix.name }}', path: zzout, if-no-files-found: ignore}
