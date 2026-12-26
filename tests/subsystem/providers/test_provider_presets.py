@@ -26,6 +26,8 @@ class _Response:
                                         response=httpx.Response(self.status_code))
 
     def json(self):
+        if isinstance(self.payload, Exception):
+            raise self.payload
         return self.payload
 
 
@@ -44,6 +46,7 @@ def _serve(monkeypatch, provider_id: str, payload, status_code: int = 200) -> di
 
     def fake_get(url, **kwargs):
         seen["url"], seen["headers"] = url, dict(kwargs.get("headers") or {})
+        seen["follow_redirects"] = kwargs.get("follow_redirects")
         return _Response(payload, status_code)
 
     monkeypatch.setattr(auth_store, "get_provider_secret",
@@ -57,7 +60,7 @@ def _snapshot(provider_id: str, model_id: str) -> dict:
 
 
 def test_every_preset_is_a_keyed_provider_with_its_own_key_and_billing():
-    assert len(PRESETS) == 14
+    assert len(PRESETS) == 15
     for preset in PRESETS.values():
         definition = get_provider_definition(preset.id)
         assert definition is not None and definition.display_name == preset.name
@@ -65,7 +68,7 @@ def test_every_preset_is_a_keyed_provider_with_its_own_key_and_billing():
         assert definition.base_url == preset.base_url
         assert PROVIDER_API_KEY_ENV[preset.id] == preset.key_env
         assert provider_billing(preset.id) in {"pay_per_use", "credits"}
-    assert len({preset.key_env for preset in PRESETS.values()}) == 14
+    assert len({preset.key_env for preset in PRESETS.values()}) == 15
 
 
 def test_a_keyed_preset_is_listed_among_configured_providers(monkeypatch):
@@ -188,6 +191,39 @@ def test_martllm_reads_its_tools_vision_and_context_fields(monkeypatch, cloud_ca
     assert get_provider_definition("martllm").risk_label == "third_party_router"
 
 
+def test_xindu_lists_chat_models_and_keeps_rows_with_empty_endpoint_types(monkeypatch, cloud_cache):
+    seen = _serve(monkeypatch, "xindu", {"object": "list", "data": [
+        {"id": "deepseek-v3.2", "object": "model", "supported_endpoint_types": []},
+        {"id": "claude-sonnet-4-6", "object": "model", "supported_endpoint_types": ["openai", "anthropic"],
+         "supports_tools": True, "supports_vision": True, "context_length": 1_000_000},
+        {"id": "gpt-5.4-mini", "object": "model", "context_window": 400_000},
+        {"id": "claude-opus-4-6", "object": "model", "supported_endpoint_types": ["anthropic"]},
+    ]})
+
+    assert models.fetch_cloud_models("xindu") == 3
+    assert seen["url"] == "https://xindu.xyz/v1/models"
+    assert seen["headers"] == {"Authorization": "Bearer xindu-key"}
+    listed = {key for key in cloud_cache if key.startswith("model:xindu:")}
+    assert listed == {
+        "model:xindu:deepseek-v3.2",
+        "model:xindu:claude-sonnet-4-6",
+        "model:xindu:gpt-5.4-mini",
+    }
+    sonnet = _snapshot("xindu", "claude-sonnet-4-6")
+    assert sonnet["tool_calling"] is True and "image" in sonnet["input_modalities"]
+    assert models.get_cloud_model_context("model:xindu:claude-sonnet-4-6") == 1_000_000
+    assert get_provider_definition("xindu").risk_label == "third_party_router"
+
+
+def test_an_error_envelope_on_http_200_keeps_the_saved_models(monkeypatch, cloud_cache):
+    cloud_cache["model:xindu:deepseek-v3.2"] = {"provider": "xindu", "label": "deepseek-v3.2", "ctx": 128_000}
+    _serve(monkeypatch, "xindu", {"error": {"message": "upstream maintenance"}, "data": [{"id": "gpt-5.4"}]},
+           status_code=200)
+
+    assert models.fetch_cloud_models("xindu") == 0
+    assert sorted(cloud_cache) == ["model:xindu:deepseek-v3.2"]
+
+
 def test_a_failed_list_keeps_the_saved_models(monkeypatch, cloud_cache):
     cloud_cache["model:groq:llama-3.3-70b-versatile"] = {"provider": "groq", "label": "Llama", "ctx": 131_072}
     _serve(monkeypatch, "groq", {"error": "busy"}, status_code=503)
@@ -296,7 +332,29 @@ def test_first_run_checks_a_preset_key_against_its_model_list(monkeypatch, statu
 
     assert seen["url"] == "https://api.moonshot.ai/v1/models"
     assert seen["headers"]["Authorization"] == "Bearer sk-synthetic-moonshot-key"
+    assert seen["follow_redirects"] is False
     assert result["state"] == state
+
+
+@pytest.mark.parametrize(("provider_id", "payload", "status_code", "expected"), [
+    ("together", [], 200, "valid"),
+    ("xindu", {"error": {"message": "Invalid API key"}}, 200, "invalid"),
+    ("xindu", {"success": False, "message": "Invalid token"}, 200, "invalid"),
+    ("xindu", ValueError("<html>login</html>"), 200, "unreachable"),
+    ("xindu", {"status": "maintenance"}, 200, "unreachable"),
+    ("xindu", {"data": []}, 302, "unreachable"),
+])
+def test_first_run_key_check_rejects_error_envelopes_redirects_and_non_catalog_bodies(
+    monkeypatch, provider_id, payload, status_code, expected,
+):
+    from row_bot.application.client_first_run import check_provider_key
+
+    seen = _serve(monkeypatch, provider_id, payload, status_code=status_code)
+
+    result = check_provider_key(provider_id, "sk-synthetic-router-key")
+
+    assert seen["follow_redirects"] is False
+    assert result["state"] == expected
 
 
 def test_mistral_lists_each_model_once_not_once_per_alias(monkeypatch, cloud_cache):

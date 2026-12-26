@@ -569,3 +569,28 @@ it('shows a provider’s notice before its key is saved, and only for that provi
   await screen.findByLabelText('API key');
   expect(document.querySelector('[data-provider-notice]')).toBeNull();
 });
+
+it('links Xindu’s key dialog directly to its homepage without a notice', async () => {
+  const xindu = {
+    ...snapshot,
+    provider_id: 'xindu',
+    display_name: 'Xindu',
+    configured: false,
+  };
+  render(
+    <ProviderSettingsEditor
+      {...props()}
+      providerId="xindu"
+      load={vi.fn().mockResolvedValue(xindu)}
+      review={vi.fn().mockResolvedValue(xindu)}
+      compact
+    />,
+  );
+  const input = await screen.findByLabelText('API key');
+  expect(screen.getByRole('link', { name: 'Get a key' })).toHaveAttribute(
+    'href',
+    'https://xindu.xyz',
+  );
+  expect(input).toHaveAccessibleDescription('Starts with sk-');
+  expect(document.querySelector('[data-provider-notice]')).toBeNull();
+});

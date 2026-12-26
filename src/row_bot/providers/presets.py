@@ -82,6 +82,8 @@ PRESETS: dict[str, ProviderPreset] = {
                        "credits", "OC", risk_label="third_party_router"),
         ProviderPreset("martllm", "MartLLM", "https://api.martllm.com/v1", "MARTLLM_API_KEY",
                        "credits", "ML", risk_label="third_party_router"),
+        ProviderPreset("xindu", "Xindu", "https://xindu.xyz/v1", "XINDU_API_KEY",
+                       "credits", "XD", risk_label="third_party_router"),
     )
 }
 
@@ -122,6 +124,8 @@ def models_url(preset: ProviderPreset) -> str:
 
 def _rows(payload: Any) -> list[dict[str, Any]]:
     # Together answers with a bare list; the others wrap it in "data".
+    if isinstance(payload, dict) and (payload.get("error") or payload.get("success") is False):
+        return []
     rows = payload.get("data") if isinstance(payload, dict) else payload
     return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
 
@@ -152,7 +156,7 @@ def _is_chat(preset: ProviderPreset, row: dict[str, Any]) -> bool:
         return False
     # OrcaRouter names the APIs a model takes; one it serves only through Anthropic's can't chat here.
     endpoints = row.get("supported_endpoint_types")
-    if isinstance(endpoints, list) and "openai" not in {str(kind).lower() for kind in endpoints}:
+    if isinstance(endpoints, list) and endpoints and "openai" not in {str(kind).lower() for kind in endpoints}:
         return False
     return row.get("supports_chat") is not False
 
@@ -267,13 +271,29 @@ def model_infos_from_catalog(preset: ProviderPreset, payload: Any, *, verified_a
     return infos
 
 
+def _has_model_list(payload: Any) -> bool:
+    return isinstance(payload, list) or (isinstance(payload, dict) and isinstance(payload.get("data"), list))
+
+
 def validate_preset_key(provider_id: str, api_key: str) -> bool:
     """Ask the provider whether the key works by listing its models."""
     import httpx
 
     preset = PRESETS[provider_id]
-    response = httpx.get(models_url(preset), headers={"Authorization": f"Bearer {api_key}"}, timeout=10)
+    response = httpx.get(
+        models_url(preset),
+        headers={"Authorization": f"Bearer {api_key}"},
+        follow_redirects=False,
+        timeout=10,
+    )
     if response.status_code in (401, 403):
         return False
     response.raise_for_status()
+    if response.status_code != 200:
+        raise ValueError(f"Unexpected status {response.status_code} from {preset.id} models list")
+    payload = response.json()
+    if isinstance(payload, dict) and (payload.get("error") or payload.get("success") is False):
+        return False
+    if not _has_model_list(payload):
+        raise ValueError(f"Unexpected models payload from {preset.id}")
     return True
