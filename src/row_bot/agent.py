@@ -2819,6 +2819,39 @@ def _duplicate_references(
     return duplicates
 
 
+# A computer-use loop on a local model (5.6 S7): each computer result but the newest is sent as a receipt, what
+# was done (with the control's id) and the window it left. The controls it listed belong to a picture that is
+# gone. A receipt depends on the stored result alone, so it is the same bytes on every later call, and the prompt
+# cache of llama.cpp or Ollama keeps everything before the newest two steps. Not on cloud models: a Claude cache
+# entry ends on the newest result, and folding it on the next call would leave that entry unread.
+_COMPUTER_RECEIPT_CHARS = 300
+
+
+def _older_computer_results(views: list[_ToolResultView], policy: Any, boundary: int) -> frozenset[int]:
+    """The positions of the computer results to send as receipts: every one since *boundary* but the newest."""
+    from row_bot.local_runtime import is_local_runtime_provider
+
+    provider = str(getattr(policy, "provider_id", "") or _active_provider_id() or "")
+    if provider != "ollama" and not is_local_runtime_provider(provider):
+        return frozenset()
+    computer = [view.position for view in views if view.name == "computer" and view.position >= boundary]
+    return frozenset(computer[:-1])
+
+
+def _computer_receipt(text: str) -> str:
+    """A computer result in one line: what was done and the window it left, or the result itself when it
+    showed no window (an error, an app's last window closed)."""
+    lines = [line.strip() for line in str(text or "").splitlines() if line.strip()]
+    at = next((index for index, line in enumerate(lines) if " · screenshot " in line), None)
+    if at is None or not at:
+        return text
+    done = " ".join(lines[:at])
+    if len(done) > _COMPUTER_RECEIPT_CHARS:
+        done = done[:_COMPUTER_RECEIPT_CHARS - 1].rstrip() + "…"
+    window = lines[at].split(" · screenshot ", 1)[0]
+    return f"{done} Then: {window}. (An earlier step: its controls are left out.)"
+
+
 def _render_tool_results(
     views: list[_ToolResultView],
     marks: history_hygiene.Marks,
@@ -2826,8 +2859,9 @@ def _render_tool_results(
     boundary: int,
     shrink_budget: int | None = None,
     clear: frozenset[int] = frozenset(),
+    folded: frozenset[int] = frozenset(),
 ) -> dict[int, Any]:
-    """The model-facing content of each tool result, by position.
+    """The model-facing content of each tool result, by position (*folded*: computer results sent as receipts).
 
     Deterministic in the stored result and the marks, so a result renders the same bytes on every
     call until a jump clears it. Untrusted text is fenced after any shortening, so the tags are
@@ -2841,6 +2875,9 @@ def _render_tool_results(
             inner[view.position] = _browser_stub(view) if view.browser else _summarize_tool_result(
                 view.name or "tool", view.text
             )
+            rescan.add(view.position)
+        elif view.position in folded:
+            inner[view.position] = _computer_receipt(view.text)
             rescan.add(view.position)
         elif view.position in duplicates:
             reference = duplicates[view.position]
@@ -2974,6 +3011,7 @@ def _apply_history_hygiene(
     def request_size(summary: str, part: list) -> int:
         return _calibrated_tokens(_request_tokens(system, summary, part), policy)
 
+    folded = _older_computer_results(views, policy, boundary)
     target = _hygiene_jump_target(views, visible, marks, boundary)
     clearable = sum(
         view.tokens
@@ -2989,7 +3027,7 @@ def _apply_history_hygiene(
         elif clearable >= history_hygiene.jump_threshold(max_tokens):
             reason = "batch"
         elif compact_at:
-            rendered = _render_tool_results(views, marks, boundary=boundary)
+            rendered = _render_tool_results(views, marks, boundary=boundary, folded=folded)
             current = _with_rendered_results(visible, rendered)
             if request_size(summary_text, current[boundary:]) >= compact_at:
                 reason = "compaction point"
@@ -3009,7 +3047,7 @@ def _apply_history_hygiene(
             )
 
     if rendered is None:
-        rendered = _render_tool_results(views, marks, boundary=boundary)
+        rendered = _render_tool_results(views, marks, boundary=boundary, folded=folded)
         current = _with_rendered_results(visible, rendered)
     current = _without_earlier_reasoning(current, before=newest_person)
     # The part only clearing can shorten: the turn in flight, or under pressure (compaction couldn't make room, or
@@ -3032,14 +3070,14 @@ def _apply_history_hygiene(
             if request_size("", current[kept_whole:]) < limit:
                 break
             cleared.add(position)
-            rendered = _render_tool_results(views, marks, boundary=boundary, clear=frozenset(cleared))
+            rendered = _render_tool_results(views, marks, boundary=boundary, clear=frozenset(cleared), folded=folded)
             current = _without_earlier_reasoning(_with_rendered_results(visible, rendered), before=len(visible))
         # The shrink budget counts plain tokens and the limit calibrated ones: it tightens until the turn fits. One
         # fixed budget left a local model's turn over the usable input once Ollama's count raised the factor, so the
         # run ended (5.5.0 RC no-harm read, T074: three long reads, nothing older to clear or summarize).
         budget = int(max_tokens * 0.65)
         while request_size("", current[kept_whole:]) >= limit:
-            rendered = _render_tool_results(views, marks, boundary=boundary, shrink_budget=budget,
+            rendered = _render_tool_results(views, marks, boundary=boundary, shrink_budget=budget, folded=folded,
                                             clear=frozenset(cleared))
             current = _without_earlier_reasoning(_with_rendered_results(visible, rendered), before=len(visible))
             budget = budget * 4 // 5
