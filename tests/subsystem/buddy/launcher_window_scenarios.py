@@ -127,12 +127,13 @@ def overlay_lifecycle(webview: Any, script: Any, report: dict[str, Any]) -> None
     report["main_status"] = main.dispatch("buddy_placement", {"action": "status"})
 
 
-def _control(script: Any, route: str) -> list[Any]:
+def _control(script: Any, route: str, headers: dict[str, str] | None = None) -> list[Any]:
     import urllib.error
     import urllib.request
 
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{script._CONTROL_PORT}{route}", timeout=5) as response:
+        request = urllib.request.Request(f"http://127.0.0.1:{script._CONTROL_PORT}{route}", headers=headers or {})
+        with urllib.request.urlopen(request, timeout=5) as response:
             return [response.status, json.loads(response.read())]
     except urllib.error.HTTPError as error:
         body = error.read()
@@ -178,6 +179,9 @@ def startup_and_tray(webview: Any, script: Any, report: dict[str, Any]) -> None:
     # Computer use's allow-foreground asks only with the token the launcher piped to the window.
     report["allow_foreground_without_token"] = _control(script, "/main/allow-foreground?pid=4242")
     report["layers_without_token"] = _control(script, "/layers/leave")
+    script.WINDOW_TOKEN = "the-window-s-token"
+    report["layers_with_token"] = [_control(script, route, {"X-Row-Bot-Window-Token": script.WINDOW_TOKEN})
+                                   for route in ("/layers/leave", "/layers/back")]
 
 
 def desktop_save_and_tear_off_rounds(webview: Any, script: Any, report: dict[str, Any]) -> None:

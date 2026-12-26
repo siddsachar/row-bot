@@ -366,8 +366,7 @@ def _with_the_stage_up(desktop) -> None:
 
     desktop.screen_copies = True
     desktop.row_bot_pids.add(4242_0001)
-    desktop.overlays += [(7102, 4242_0001, (150, 200, 30, 30)), (7101, 4242_0001, (0, 0, 1, 1080))]
-    desktop.overlays[-1] = (7101, 4242_0001, (0, 0, 1920, 1080))
+    desktop.overlays += [(7102, 4242_0001, (150, 200, 30, 30)), (7101, 4242_0001, (0, 0, 1920, 1080))]
     desktop.titles.update({7101: "Row-Bot stage", 7102: "Row-Bot pill"})
     seen = desktop.window_at  # The stage and the pill let the mouse through.
 
@@ -383,9 +382,12 @@ def _with_the_stage_up(desktop) -> None:
 
 def test_row_bots_own_layers_are_never_in_its_own_picture_and_come_back_after_it(turn, desktop, paint_with_file):
     _with_the_stage_up(desktop)
+    asked, row_bot_process = [], desktop.row_bot_process
+    desktop.row_bot_process = lambda pid: asked.append(pid) or row_bot_process(pid)
 
     opened = click(turn, paint_with_file, "File")
 
+    assert asked == [4242_0001]  # Once for a picture: Windows takes long to say whose a process is.
     shot = turn.service.ids_now().shot
     assert "cut from a picture" not in opened and shot.window.window_id == FILE_MENU
     assert MAGENTA not in _colours(shot) and _colour_at(shot, 111 + 250, 141 + 88) == GREEN

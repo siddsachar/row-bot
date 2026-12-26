@@ -1318,14 +1318,15 @@ def _its_own(window_id: int, pid: int, found: tuple[int, int] | None, owner_of: 
     return False
 
 
-def _only_its_own(window_id: int, pid: int, box: tuple[int, int, int, int], desk: Any) -> list[int] | None:
+def _only_its_own(window_id: int, pid: int, box: tuple[int, int, int, int], desk: Any,
+                  ours: dict[int, bool]) -> list[int] | None:
     """Row-Bot's own layers that reach into *box* when nothing but the app's own windows shows there beside them;
     None when something else may.
 
     Nine points in *box* land in the window, a window of its process or one it owns, and every window in front of it
     that reaches into *box* is one of those, or one of Row-Bot's own layers (Buddy's stage and pill, the Stop bar): by
     its title *and* its process, Row-Bot's own (``row_bot_process``). Another program's window with that title is
-    another app's."""
+    another app's. *ours* keeps that answer by process for one picture: asking takes Windows about 50 ms."""
 
     if not all(_its_own(window_id, pid, desk.window_at(*point), desk.owner_of) for point in sample_points(box)):
         logger.info("Row-Bot's own picture: another app's window is where the window is; no picture taken")
@@ -1337,9 +1338,12 @@ def _only_its_own(window_id: int, pid: int, box: tuple[int, int, int, int], desk
     for item in above:
         if _overlap(item.frame, box) is None:
             continue
-        if item.title.casefold() in _OWN_LAYERS and desk.row_bot_process(item.pid):
-            layers.append(item.window_id)
-            continue
+        if item.title.casefold() in _OWN_LAYERS:
+            if item.pid not in ours:
+                ours[item.pid] = desk.row_bot_process(item.pid)
+            if ours[item.pid]:
+                layers.append(item.window_id)
+                continue
         if not _its_own(window_id, pid, (item.window_id, item.pid), desk.owner_of):
             logger.info("Row-Bot's own picture: another app's window lies over the window; no picture taken")
             return None
@@ -1392,7 +1396,8 @@ def _copy(window_id: int, pid: int, box: tuple[int, int, int, int], desk: Any,
     Row-Bot's own layers over it leave copies of the screen for that moment (*leave*); if Windows doesn't say that
     every one of them did, nothing is copied."""
 
-    layers = _only_its_own(window_id, pid, box, desk)
+    ours: dict[int, bool] = {}
+    layers = _only_its_own(window_id, pid, box, desk, ours)
     if layers is None:
         return None
     if layers and leave is None:
@@ -1404,7 +1409,7 @@ def _copy(window_id: int, pid: int, box: tuple[int, int, int, int], desk: Any,
                 logger.info("Row-Bot's own picture: its own layers didn't leave the screen's copy; no picture taken")
                 return None
         pixels = desk.grab(box)
-        after = _only_its_own(window_id, pid, box, desk)
+        after = _only_its_own(window_id, pid, box, desk, ours)
         if after is None or not all(desk.out_of_captures(layer) for layer in after):
             return None  # It changed while it was copied: another window, or a layer that is in copies again.
         return pixels
