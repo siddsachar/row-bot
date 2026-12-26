@@ -1116,18 +1116,23 @@ CLIENT_BUILD_COMMAND = "npm --prefix frontend run build"
 def _client_build_problem(root: Path = ROOT) -> str:
     """Why the checkout's page build can't be captured, or "": none yet, or older than the client's sources.
 
-    A capture shows the pages in frontend/dist, so an old build shows yesterday's app with today's server.
+    A capture shows the pages in frontend/dist, so an old build shows yesterday's app with today's server. The
+    same comparison as the app's own (``row_bot.client_assets.checkout_client_build``), plus the contracts'
+    TypeScript client the build also reads; done here so the docs tools need no web packages.
     """
-    from row_bot.client_assets import checkout_client_build
-
-    times = checkout_client_build(root)
-    if times is None:
+    frontend = root / "frontend"
+    try:
+        built = (frontend / "dist" / ".vite" / "manifest.json").stat().st_mtime
+    except OSError:
         return f"There is no client build in frontend/dist. Build it first: {CLIENT_BUILD_COMMAND}"
-    built, newest = times
-    # The client is built from the contracts' TypeScript client too.
     contracts = root / "contracts" / "client-platform" / "v1" / "typescript"
-    newest_time = max([newest.timestamp(), *(path.stat().st_mtime for path in contracts.rglob("*.ts"))])
-    if newest_time > built.timestamp():
+    sources = [
+        frontend / "index.html",
+        *(path for path in (frontend / "src").rglob("*") if path.is_file() and ".test." not in path.name),
+        *contracts.rglob("*.ts"),
+    ]
+    newest = max((path.stat().st_mtime for path in sources if path.is_file()), default=0.0)
+    if newest > built:
         return (
             "frontend/dist is older than the client's sources, so the screenshots would show an old app. "
             f"Build it first: {CLIENT_BUILD_COMMAND}"
