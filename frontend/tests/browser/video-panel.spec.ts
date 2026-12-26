@@ -512,6 +512,34 @@ test('what the person is about to press stays where it is when the video arrives
   expect(Math.abs((await top()) - before)).toBeLessThan(100);
 });
 
+test('a tall video has the panel’s whole width, as a wide one', async ({
+  page,
+}) => {
+  await page.setViewportSize(DESKTOP);
+  await page.route(/\/api\/v1\/video-projects\/vid-[^/]+$/, async (route) => {
+    const response = await route.fetch();
+    const view = await response.json();
+    view.edit = { ...view.edit, width: 1080, height: 1920 };
+    await route.fulfill({ response, json: view });
+  });
+  await newConversation(page);
+  await composer(page).fill('b3 video fixture');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await page
+    .getByRole('log', { name: 'Conversation' })
+    .getByRole('group', { name: 'Launch demo · video' })
+    .getByRole('button', { name: 'Open' })
+    .click();
+  const panel = page.getByRole('region', { name: 'Launch demo video' });
+  const video = panel.getByLabel('Launch demo, version 2');
+  await expect(video).toHaveAttribute('src', /attachment-frames/);
+  const width = async (it: Locator) => (await it.boundingBox())!.width;
+  expect(await width(video)).toBeCloseTo(
+    await width(panel.getByRole('list', { name: 'Storyboard' })),
+    0,
+  );
+});
+
 test('another shape says why it couldn’t be made, shows Making at once, also after a reload, and its file comes by itself', async ({
   page,
 }, info) => {

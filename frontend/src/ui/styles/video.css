@@ -48,6 +48,8 @@
 .video-player-stage {
   position: relative;
   display: grid;
+  /* Named, or Safari narrows a tall video's place to what its height allows. */
+  width: 100%;
   aspect-ratio: 16 / 9;
   max-height: 52vh;
 }
