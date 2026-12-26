@@ -873,7 +873,79 @@ def test_the_capture_browser_never_signs_in_to_a_microsoft_account(monkeypatch) 
 
     monkeypatch.setattr(capture, "_managed_chromium", lambda: "C:/Program Files/Microsoft/Edge/Application/msedge.exe")
     assert capture._browser_type(SimpleNamespace(chromium=SimpleNamespace(launch=launch))) == "browser"
-    assert [options["args"] for options in launches] == [["--disable-features=msImplicitSignin"]] * 2
+    assert all("--disable-features=msImplicitSignin" in options["args"] for options in launches)
+    assert len(launches) == 2
+
+
+def test_the_capture_browser_runs_at_the_scale_its_pages_emulate(monkeypatch) -> None:
+    # A browser at another scale than its page draws a design's scaled slide only in part.
+    import scripts.docs.capture_real_ui_screenshots as capture
+
+    launches: list[dict] = []
+    monkeypatch.setattr(capture, "_managed_chromium", lambda: "")
+    pw = SimpleNamespace(chromium=SimpleNamespace(launch=lambda **options: launches.append(options) or "browser"))
+
+    for viewport in ("desktop", "mobile"):
+        capture._browser_type(pw, capture._shot_scale({"viewport": viewport}))
+
+    assert [options["args"][-1] for options in launches] == [
+        f"--force-device-scale-factor={capture.DEVICE_SCALE['desktop']}",
+        f"--force-device-scale-factor={capture.DEVICE_SCALE['mobile']}",
+    ]
+
+
+def test_each_scale_gets_its_own_browser_and_a_failed_one_blocks_only_its_shots(monkeypatch, tmp_path: Path) -> None:
+    import contextlib
+    import sys
+    import types
+
+    import scripts.docs.capture_real_ui_screenshots as capture
+
+    launched: list[int] = []
+    closed: list[int] = []
+
+    class Browser:
+        def __init__(self, scale: int) -> None:
+            self.scale = scale
+
+        def close(self) -> None:
+            closed.append(self.scale)
+
+    def browser_type(pw, scale=1):
+        launched.append(scale)
+        if scale == 1:
+            raise RuntimeError("no phone browser")
+        return Browser(scale)
+
+    playwright = types.ModuleType("playwright.sync_api")
+    playwright.sync_playwright = lambda: contextlib.nullcontext(object())
+    monkeypatch.setitem(sys.modules, "playwright.sync_api", playwright)
+    monkeypatch.setattr(capture, "_safe_capture_data_dir", lambda *a, **k: (tmp_path, None))
+    monkeypatch.setattr(capture, "_free_port", lambda: 1)
+    monkeypatch.setattr(capture, "_port_open", lambda port: False)
+    monkeypatch.setattr(capture, "_start_demo_ollama", lambda stack: "")
+    monkeypatch.setattr(capture, "_launch_app", lambda *a, **k: (SimpleNamespace(poll=lambda: 0), "secret"))
+    monkeypatch.setattr(capture, "_wait_ping", lambda *a, **k: None)
+    monkeypatch.setattr(capture, "_browser_type", browser_type)
+    monkeypatch.setattr(capture, "_capture_one", lambda browser, port, shot_id, shot, **k: {
+        "id": shot_id, "status": "captured", "scale": browser.scale})
+
+    manifest = {
+        "hand": {"viewport": "desktop", "capture_policy": "hand-curated", "output": "hand.png"},
+        "desk-1": {"viewport": "desktop"},
+        "phone-1": {"viewport": "mobile"},
+        "desk-2": {"viewport": "desktop"},
+        "phone-2": {"viewport": "mobile"},
+    }
+    records = capture._capture_profile(manifest, "full", timeout=1, data_dir=tmp_path, seed_demo_data=False,
+                                       use_temp_data=False, authorize_real_data=False)
+    by_id = {record["id"]: record for record in records}
+
+    assert launched == [2, 1]  # once each, in the order shots need them; never for the hand-curated one
+    assert by_id["hand"].get("preserved") is True
+    assert by_id["desk-1"]["scale"] == by_id["desk-2"]["scale"] == 2
+    assert all(by_id[shot]["deferred"] and "no phone browser" in by_id[shot]["reason"] for shot in ("phone-1", "phone-2"))
+    assert closed == [2]
 
 
 def test_a_search_model_cache_is_refused_for_a_real_profile(tmp_path: Path) -> None:
