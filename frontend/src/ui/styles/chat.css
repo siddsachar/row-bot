@@ -1307,7 +1307,7 @@ button.conversation-waiting-chip:hover {
   gap: 2px;
   min-width: 0;
   font-size: var(--text-13);
-  line-height: 20px;
+  line-height: var(--leading-13);
 }
 .approval-card-context strong,
 .turn-notice-text strong {
@@ -1367,7 +1367,7 @@ button.conversation-waiting-chip:hover {
   font-weight: var(--weight-medium);
 }
 .file-change code {
-  font: var(--text-12) / 18px var(--font-mono);
+  font: var(--text-12) / var(--leading-12) var(--font-mono);
 }
 .file-change code[data-line='added'] {
   background: var(--diff-add-background);
@@ -1406,7 +1406,7 @@ button.conversation-waiting-chip:hover {
 .approval-card-argument {
   overflow-wrap: anywhere;
   color: var(--text-secondary);
-  font: var(--text-12) / 18px var(--font-mono);
+  font: var(--text-12) / var(--leading-12) var(--font-mono);
 }
 .approval-card-meta {
   color: var(--text-muted);
@@ -2751,9 +2751,10 @@ button.conversation-waiting-chip:hover {
   flex: none;
 }
 
+/* With large text the names wrap before the values lose their room. */
 .approval-detail dl {
   display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
+  grid-template-columns: minmax(min-content, max-content) minmax(6em, 1fr);
   gap: 0.4rem 0.75rem;
 }
 .approval-detail dd {

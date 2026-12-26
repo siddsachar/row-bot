@@ -89,6 +89,48 @@ test('starting a process asks first, saying what runs where', async ({
   await card.getByRole('button', { name: 'Deny', exact: true }).click();
 });
 
+test('an approval reads well on a phone with text twice the size', async ({
+  page,
+}) => {
+  await page.setViewportSize(PHONE);
+  await newConversation(page);
+  await send(page, 's2 process approval fixture');
+  const card = page.getByRole('complementary', {
+    name: /Approval required for/,
+  });
+  await expect(card).toContainText('python dev_server.py');
+  // A phone's text is 87.5% of the browser's.
+  await page.addStyleTag({ content: ':root { font-size: 175% !important }' });
+
+  const context = card.locator('.approval-card-context');
+  await expect
+    .poll(() =>
+      context.evaluate((node) =>
+        [node, ...node.querySelectorAll('strong, span, code')]
+          .filter((part) => part.checkVisibility())
+          .filter((part) => {
+            const { fontSize, lineHeight } = getComputedStyle(part);
+            return parseFloat(lineHeight) < parseFloat(fontSize);
+          })
+          .map((part) => part.textContent?.slice(0, 40)),
+      ),
+    )
+    .toEqual([]);
+  await card.getByRole('button', { name: 'Details', exact: true }).click();
+  const value = page.getByRole('dialog').locator('dd').first();
+  await expect
+    .poll(() =>
+      value.evaluate(
+        (node) =>
+          node.getBoundingClientRect().width /
+          parseFloat(getComputedStyle(node).fontSize),
+      ),
+    )
+    .toBeGreaterThan(5);
+  await page.keyboard.press('Escape');
+  await card.getByRole('button', { name: 'Deny', exact: true }).click();
+});
+
 test('a process runs in the background: view its output, then stop it', async ({
   page,
 }, info) => {
