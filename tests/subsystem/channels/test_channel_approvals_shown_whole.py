@@ -93,6 +93,16 @@ def test_keeping_a_sandboxs_item_says_every_change_it_makes() -> None:
         assert part in words.text
 
 
+def test_a_helpers_memory_is_said_in_full_before_it_can_be_saved() -> None:
+    item = {"tool": "save_memory", "question": "Save this to memory?", "memory_save": {"text": "Ana is allergic. " * 30}}
+
+    words = said.helper_words(said.normalize_interrupts([item], source_label="Helper"))
+
+    assert words.whole and item["memory_save"]["text"].strip() in words.text
+    assert not said.helper_words(said.normalize_interrupts(
+        [{**item, "memory_save": {"text": "Ana", "more": "x"}}], source_label="Helper")).whole
+
+
 def test_a_paid_picture_says_its_price_and_the_whole_prompt(monkeypatch) -> None:
     from row_bot.tools import approval_gate, image_gen_tool
 
@@ -149,7 +159,8 @@ def test_whatever_the_apps_card_reads_is_said_in_a_chat_or_the_request_isnt_whol
 PART_NOT_WORDS = {
     "price": {"status", "low_usd", "high_usd"}, "change": {"tier", "href", "action"},
     "sandbox_keep": {"name", "kind", "new"}, "x_post": {"account_id", "target_id", "limit"}, "sandbox": set(),
-    "card": set(), "payment": set(), "setup": set()}
+    "card": set(), "payment": set(), "setup": set(),
+    "memory_save": set()}
 
 
 @pytest.mark.parametrize("part", sorted(PART_NOT_WORDS))

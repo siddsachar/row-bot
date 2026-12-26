@@ -437,7 +437,13 @@ def _rule_card_says(card: Mapping[str, Any]) -> tuple[list[str], bool]:
             *files], whole and read
 
 
-_PARTS = {"price": _price_says, "change": _change_says, "sandbox_keep": _keep_says, "x_post": _post_says,
+def _memory_says(memory: Mapping[str, Any]) -> tuple[list[str], bool]:
+    """The exact text a helper asks to save (N11)."""
+    (text,), whole = _take(memory, "text")
+    return [text], whole and bool(text)
+
+
+_PARTS = {"memory_save": _memory_says, "price": _price_says, "change": _change_says, "sandbox_keep": _keep_says, "x_post": _post_says,
           "payment": _payment_says, "sandbox": _sandbox_says, "setup": _setup_says, "card": _rule_card_says}
 
 
