@@ -1,16 +1,18 @@
 import { useId, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ChevronRight, SlidersHorizontal } from 'lucide-react';
+import { ChevronRight, SlidersHorizontal, X } from 'lucide-react';
 import type { IntegrationEntry, IntegrationEntryPage } from '../../api/types';
 import {
   Button,
   Disclosure,
+  IconButton,
   Segmented,
   Select,
   StatusDot,
   Toggle,
 } from '../../ui/primitives';
 import { Drawer } from '../../ui/overlays';
+import { usePhone } from '../../ui/on-your-computer';
 import { usePlace, type PlaceWords } from '../../api/place';
 import {
   AppIcon,
@@ -100,58 +102,72 @@ export function FilterBar({
   onChange: (next: Filters) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const phone = usePhone();
   const active = activeFilters(filters, pageKind);
   const runs = runOptions(usePlace());
   const set = (change: Partial<Filters>) => onChange({ ...filters, ...change });
   return (
     <>
-      <div className="apps-filters" role="group" aria-label="Filters">
-        {KINDS.map(({ value, label }) => (
-          <Button
-            key={value}
-            className="app-chip-button"
-            aria-pressed={filters.kind === value}
-            onClick={() => set({ kind: value })}
-          >
-            {label}
-          </Button>
-        ))}
-        <span className="apps-filters-gap" aria-hidden />
-        <Button
-          className="app-chip-button"
-          aria-pressed={filters.backed}
-          onClick={() => set({ backed: !filters.backed })}
-        >
-          Official &amp; reviewed only
-        </Button>
-        <Select
-          className="apps-filters-runs"
-          aria-label="Where it runs"
-          value={filters.runs}
-          onChange={(event) => set({ runs: event.target.value as Runs })}
-        >
-          {runs.map(({ value, label }) => (
-            <option key={value} value={value}>
-              {value === 'anywhere' ? 'Runs anywhere' : label}
-            </option>
+      {!phone && (
+        <div className="apps-filters" role="group" aria-label="Filters">
+          {KINDS.map(({ value, label }) => (
+            <Button
+              key={value}
+              className="app-chip-button"
+              aria-pressed={filters.kind === value}
+              onClick={() => set({ kind: value })}
+            >
+              {label}
+            </Button>
           ))}
-        </Select>
-        <Button
-          className="app-chip-button"
-          aria-pressed={filters.noSignIn}
-          onClick={() => set({ noSignIn: !filters.noSignIn })}
+          <span className="apps-filters-gap" aria-hidden />
+          <Button
+            className="app-chip-button"
+            aria-pressed={filters.backed}
+            onClick={() => set({ backed: !filters.backed })}
+          >
+            Official &amp; reviewed only
+          </Button>
+          <Select
+            className="apps-filters-runs"
+            aria-label="Where it runs"
+            value={filters.runs}
+            onChange={(event) => set({ runs: event.target.value as Runs })}
+          >
+            {runs.map(({ value, label }) => (
+              <option key={value} value={value}>
+                {value === 'anywhere' ? 'Runs anywhere' : label}
+              </option>
+            ))}
+          </Select>
+          <Button
+            className="app-chip-button"
+            aria-pressed={filters.noSignIn}
+            onClick={() => set({ noSignIn: !filters.noSignIn })}
+          >
+            No sign-in
+          </Button>
+        </div>
+      )}
+      {phone ? (
+        <IconButton
+          size="sm"
+          label={active ? `Filters · ${active}` : 'Filters'}
+          aria-haspopup="dialog"
+          onClick={() => setOpen(true)}
         >
-          No sign-in
+          <SlidersHorizontal size={18} aria-hidden />
+        </IconButton>
+      ) : (
+        <Button
+          className="apps-filters-open"
+          aria-haspopup="dialog"
+          onClick={() => setOpen(true)}
+        >
+          <SlidersHorizontal size={16} aria-hidden />
+          {active ? `Filters · ${active}` : 'Filters'}
         </Button>
-      </div>
-      <Button
-        className="apps-filters-open"
-        aria-haspopup="dialog"
-        onClick={() => setOpen(true)}
-      >
-        <SlidersHorizontal size={16} aria-hidden />
-        {active ? `Filters · ${active}` : 'Filters'}
-      </Button>
+      )}
       <Drawer open={open} onOpenChange={setOpen} modal title="Filters">
         <div className="apps-filter-sheet">
           <label className="apps-filter-row">
@@ -198,6 +214,50 @@ export function FilterBar({
         </div>
       </Drawer>
     </>
+  );
+}
+
+/** What a phone's search is narrowed to, in words under its field, and the way back to everything. */
+export function FiltersOn({
+  filters,
+  pageKind,
+  onChange,
+}: {
+  filters: Filters;
+  pageKind: Kind;
+  onChange: (next: Filters) => void;
+}) {
+  const runs = runOptions(usePlace());
+  if (!activeFilters(filters, pageKind)) return null;
+  return (
+    <p className="library-scope">
+      <span>
+        {[
+          filters.kind !== pageKind &&
+            KINDS.find((kind) => kind.value === filters.kind)?.label,
+          filters.backed && 'Official & reviewed only',
+          filters.runs !== 'anywhere' &&
+            runs.find((option) => option.value === filters.runs)?.label,
+          filters.noSignIn && 'No sign-in',
+        ]
+          .filter(Boolean)
+          .join(' · ')}
+      </span>
+      <IconButton
+        size="sm"
+        label="Clear filters"
+        onClick={() =>
+          onChange({
+            kind: pageKind,
+            backed: false,
+            runs: 'anywhere',
+            noSignIn: false,
+          })
+        }
+      >
+        <X size={16} aria-hidden />
+      </IconButton>
+    </p>
   );
 }
 
@@ -262,19 +322,27 @@ function BestMatch({
   revision?: string;
 }) {
   const place = usePlace();
+  const phone = usePhone();
   const how = wayLabel(entry, place);
   const signals = signalsLine(entry);
   return (
     <Link className="app-hero" to={itemHref(entry, revision)}>
-      <AppIcon icon={entry.icon} size={48} />
+      <AppIcon icon={entry.icon} size={phone ? 32 : 48} />
       <span className="app-hero-text">
-        <strong>{nameOf(entry, place)}</strong>
+        {phone ? (
+          <span className="app-card-name">
+            <strong>{nameOf(entry, place)}</strong>
+            <UpkeepChip entry={entry} />
+          </span>
+        ) : (
+          <strong>{nameOf(entry, place)}</strong>
+        )}
         <span className="app-hero-job">
           {summary || entry.description || 'No description.'}
         </span>
         <span className="app-card-meta">
           <Publisher entry={entry} />
-          <UpkeepChip entry={entry} />
+          {!phone && <UpkeepChip entry={entry} />}
           {how && <span className="app-chip">{how}</span>}
           {signals && <span className="app-signals">{signals}</span>}
         </span>

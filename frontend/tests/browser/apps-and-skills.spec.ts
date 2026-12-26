@@ -846,7 +846,7 @@ test('a picked bundle is checked, reviewed and asks for its own settings', async
   await expect(page.getByLabel('Notes folder (optional)')).toHaveValue('notes');
 });
 
-/** The ⋯ menu is beside the app's name, which wraps, and a main button has the row below to itself. */
+/** The ⋯ menu is beside the app's name, which wraps; a main button is a pill below, beside who made it. */
 async function phoneHeader(page: Page, name: string, main?: string) {
   const heading = page.getByRole('heading', { name, exact: true });
   const menu = page.getByRole('button', { name: `More for ${name}` });
@@ -868,9 +868,14 @@ async function phoneHeader(page: Page, name: string, main?: string) {
       .getByRole('article')
       .getByRole('button', { name: main, exact: true })
       .boundingBox())!;
+    // A pill under the header: at the end of the line that says who made it, or under that line on a small phone.
     expect(button.y).toBeGreaterThanOrEqual(more.y + more.height);
     expect(button.y).toBeGreaterThanOrEqual(about.y + about.height);
-    expect(button.width).toBeGreaterThan(width * 0.8);
+    expect(button.height).toBeGreaterThanOrEqual(44);
+    expect(button.width).toBeLessThan(width * 0.6);
+    if (width === 390)
+      expect(button.x + button.width).toBeGreaterThan(width - 24);
+    expect(button.x + button.width).toBeLessThanOrEqual(width);
   }
 }
 

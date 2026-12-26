@@ -156,7 +156,9 @@
 
 /* A choice of a few: a finger high, its thumb drawn 38px in it. */
 .segmented.phone-settings-theme,
-.settings-shell[data-mode] .settings-page-content .segmented {
+.settings-shell[data-mode]
+  .settings-page-content
+  .segmented:where(:not(.phone-chips)) {
   padding: 0;
   border: 0;
   border-radius: var(--phone-radius-card);
@@ -167,11 +169,15 @@
 }
 /* With large text the choices take a second line rather than lose a word. */
 .segmented.phone-settings-theme,
-.settings-shell[data-mode] .settings-page-content .segmented {
+.settings-shell[data-mode]
+  .settings-page-content
+  .segmented:where(:not(.phone-chips)) {
   flex-wrap: wrap;
 }
 .segmented.phone-settings-theme .segmented-option,
-.settings-shell[data-mode] .settings-page-content .segmented-option {
+.settings-shell[data-mode]
+  .settings-page-content
+  .segmented-option:where(:not(.phone-chips > *)) {
   /* Over the 44px every button gets on a touch screen, which is !important. */
   min-width: max-content !important;
   min-height: var(--phone-tap);
@@ -188,7 +194,7 @@
 .segmented.phone-settings-theme .segmented-option[aria-checked='true'],
 .settings-shell[data-mode]
   .settings-page-content
-  .segmented-option[aria-checked='true'] {
+  .segmented-option[aria-checked='true']:where(:not(.phone-chips > *)) {
   background: var(--surface-overlay) padding-box;
   box-shadow: none;
   color: var(--text-primary);
