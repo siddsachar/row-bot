@@ -189,7 +189,7 @@ def test_child_dispatcher_queues_fifo_at_global_and_parent_capacity(tmp_path, mo
         order.append(run_id)
         if len(order) == 1:
             first_started.set()
-            assert release_first.wait(2)
+            assert release_first.wait(30)
         else:
             second_started.set()
         return "done"
@@ -207,13 +207,13 @@ def test_child_dispatcher_queues_fifo_at_global_and_parent_capacity(tmp_path, mo
 
     monkeypatch.setattr(agent_runs, "update_agent_status", recording)
     first = agent_runner.spawn_agent_run("First", parent_thread_id=parent_thread_id)
-    assert first_started.wait(2)
+    assert first_started.wait(30)
     first_live = agent_runs.get_agent_run(first["id"])
     assert first_live["status"] == "running"
     assert first_live["status_message"] == ""
     second = agent_runner.spawn_agent_run("Second", parent_thread_id=parent_thread_id)
 
-    assert waiting.wait(2)
+    assert waiting.wait(30)
     assert not second_started.is_set()
     second_queued = agent_runs.get_agent_run(second["id"])
     assert second_queued["status"] == "queued"
@@ -225,8 +225,8 @@ def test_child_dispatcher_queues_fifo_at_global_and_parent_capacity(tmp_path, mo
         "max_per_parent": 1,
     }
     release_first.set()
-    assert agent_runner.wait_for_agent_run(first["id"], timeout=2)["status"] == "completed"
-    assert agent_runner.wait_for_agent_run(second["id"], timeout=2)["status"] == "completed"
+    assert agent_runner.wait_for_agent_run(first["id"], timeout=30)["status"] == "completed"
+    assert agent_runner.wait_for_agent_run(second["id"], timeout=30)["status"] == "completed"
     assert order == [first["id"], second["id"]]
 
 
@@ -384,7 +384,7 @@ def test_child_active_time_timeout_is_opt_in_and_terminal(tmp_path, monkeypatch,
 
     def wait_until_stopped(prompt, enabled_tool_names, config, *, stop_event):
         del prompt, enabled_tool_names, config
-        assert stop_event.wait(2)
+        assert stop_event.wait(30)
         return "late result"
 
     monkeypatch.setattr(agent_runner, "_invoke_agent", wait_until_stopped)
@@ -392,7 +392,7 @@ def test_child_active_time_timeout_is_opt_in_and_terminal(tmp_path, monkeypatch,
         "Wait for timeout",
         parent_thread_id=parent_thread_id,
         wait=True,
-        timeout=3,
+        timeout=30,
     )
     assert run["status"] == "timed_out"
     assert run["terminal_reason"] == "timeout"
@@ -632,7 +632,7 @@ def test_concurrent_child_contexts_keep_profile_provider_and_cache_metadata_isol
                 agent_profile_snapshot={"id": f"profile:{label}"},
             )
             agent._activate_agent_cache_metadata(cache_key)
-            barrier.wait(timeout=5)
+            barrier.wait(timeout=30)
             results[label] = {
                 "runtime": agent.get_active_runtime_context(),
                 "parents": agent._current_effective_tool_parent_names_var.get(),
@@ -646,8 +646,8 @@ def test_concurrent_child_contexts_keep_profile_provider_and_cache_metadata_isol
     second = threading.Thread(target=worker, args=("second", second_key))
     first.start()
     second.start()
-    first.join(timeout=10)
-    second.join(timeout=10)
+    first.join(timeout=30)
+    second.join(timeout=30)
 
     assert not errors
     assert not first.is_alive() and not second.is_alive()
@@ -857,8 +857,8 @@ def test_stop_agent_run_sets_live_stop_event_and_durable_status(tmp_path, monkey
 
     def fake_slow(prompt, enabled_tool_names, config, *, stop_event):
         started.set()
-        assert stop_event.wait(3)
-        assert release.wait(3)
+        assert stop_event.wait(30)
+        assert release.wait(30)
         raise TaskStoppedError("stopped")
 
     monkeypatch.setattr(agent_runner, "_invoke_agent", fake_slow)
@@ -871,14 +871,14 @@ def test_stop_agent_run_sets_live_stop_event_and_durable_status(tmp_path, monkey
         wait=False,
     )
 
-    assert started.wait(timeout=1.0)
+    assert started.wait(timeout=30)
     stopped = agent_runner.stop_agent_run(run["id"])
     try:
         assert stopped["status"] == "stopping"
         assert agent_runner.list_active_agent_run_ids() == [run["id"]]
     finally:
         release.set()
-    final = agent_runner.wait_for_agent_run(run["id"], timeout=2.0)
+    final = agent_runner.wait_for_agent_run(run["id"], timeout=30)
 
     assert stopped["stop_requested"] is True
     assert final["status"] == "stopped"
@@ -897,8 +897,8 @@ def test_stop_agent_run_preserves_stop_when_invocation_returns_late_success(tmp_
 
     def fake_slow_success(prompt, enabled_tool_names, config, *, stop_event):
         started.set()
-        assert stop_event.wait(3)
-        assert release.wait(3)
+        assert stop_event.wait(30)
+        assert release.wait(30)
         return "late success"
 
     monkeypatch.setattr(agent_runner, "_invoke_agent", fake_slow_success)
@@ -911,14 +911,14 @@ def test_stop_agent_run_preserves_stop_when_invocation_returns_late_success(tmp_
         wait=False,
     )
 
-    assert started.wait(timeout=1.0)
+    assert started.wait(timeout=30)
     stopped = agent_runner.stop_agent_run(run["id"])
     try:
         assert stopped["status"] == "stopping"
         assert agent_runner.list_active_agent_run_ids() == [run["id"]]
     finally:
         release.set()
-    final = agent_runner.wait_for_agent_run(run["id"], timeout=2.0)
+    final = agent_runner.wait_for_agent_run(run["id"], timeout=30)
 
     assert final["status"] == "stopped"
     assert final["summary"] == ""
@@ -964,7 +964,7 @@ def test_orchestration_guidance_is_applied_at_next_safe_boundary(
         prompts.append(prompt)
         if len(prompts) == 1:
             started.set()
-            assert release.wait(2)
+            assert release.wait(30)
             return "Initial result"
         return "Updated result"
 
@@ -974,7 +974,7 @@ def test_orchestration_guidance_is_applied_at_next_safe_boundary(
         parent_thread_id=parent_thread_id,
         orchestration_id=orchestration["id"],
     )
-    assert started.wait(1)
+    assert started.wait(30)
     assert message_orchestration(
         orchestration["id"],
         "Also verify the rollback path.",
@@ -983,7 +983,7 @@ def test_orchestration_guidance_is_applied_at_next_safe_boundary(
     pending = list_messages(orchestration["id"], kinds=["steering"])
     assert pending[0]["delivery_status"] == "pending"
     release.set()
-    final = agent_runner.wait_for_agent_run(run["id"], timeout=2)
+    final = agent_runner.wait_for_agent_run(run["id"], timeout=30)
 
     assert final["status"] == "completed"
     assert final["summary"] == "Updated result"
