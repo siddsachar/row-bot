@@ -5,12 +5,15 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
+import { useState } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import type {
   ProviderLiveCard,
   ProviderLiveSnapshot,
   SubscriptionAccountsSnapshot,
 } from '../../api/types';
+import { useSettingsAnchor } from './anatomy';
 import ProviderStatus from './ProviderStatus';
 import { setPlace } from '../../api/place';
 
@@ -470,6 +473,69 @@ it('keeps a runtime that isn’t running in Add a provider when Local lists the 
   expect(
     within(gallery).getByRole('button', { name: /Ollama Local/ }),
   ).toBeVisible();
+});
+
+/** Follows a settings link to the providers, as the Settings page does. */
+function followLink(anchor: string, providers: ProviderLiveCard[]) {
+  Element.prototype.scrollIntoView = vi.fn();
+  function Page() {
+    const [root, setRoot] = useState<HTMLElement | null>(null);
+    useSettingsAnchor(root);
+    return (
+      <div ref={setRoot}>
+        <ProviderStatus
+          load={async () => ({ schema_version: 1, providers })}
+          refresh={vi.fn()}
+          refreshState={vi.fn()}
+          localAbove
+        />
+      </div>
+    );
+  }
+  render(
+    <MemoryRouter initialEntries={[`/settings/models#${anchor}`]}>
+      <Page />
+    </MemoryRouter>,
+  );
+}
+
+it.each([
+  ['providers-api', 'API key', 'OpenAI API'],
+  ['providers-subscription', 'Subscription', 'Grok'],
+])(
+  'a link to %s ends at Add a provider while none is connected, which opens on that kind',
+  async (anchor, tab, name) => {
+    followLink(anchor, [
+      { ...unconnected('ollama', 'Ollama'), group: 'local' },
+      unconnected('openai', 'OpenAI API'),
+      { ...unconnected('xai_oauth', 'Grok'), group: 'subscription' },
+    ]);
+    const add = await screen.findByRole('button', { name: 'Add a provider' });
+    await waitFor(() => expect(add).toHaveFocus());
+    expect(vi.mocked(add.scrollIntoView)).toHaveBeenCalled();
+    // Nothing opens by itself, and Tab still reaches the button.
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(add.tabIndex).toBe(0);
+    fireEvent.click(add);
+    const gallery = await screen.findByRole('dialog');
+    expect(within(gallery).getByRole('tab', { name: tab })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(
+      within(gallery).getByRole('button', { name: new RegExp(`^${name}`) }),
+    ).toBeVisible();
+  },
+);
+
+it('a link to the API keys goes to them once one is connected', async () => {
+  followLink('providers-api', [
+    card,
+    { ...unconnected('xai_oauth', 'Grok'), group: 'subscription' },
+  ]);
+  await waitFor(() =>
+    expect(screen.getByLabelText('API providers')).toHaveFocus(),
+  );
 });
 
 it('Find a provider narrows the gallery, and says when nothing matches', async () => {
