@@ -228,6 +228,95 @@ for (const phone of PHONES)
         .tap();
     });
 
+    test('Approve is on Home only while every word of the approval shows; otherwise Review opens it', async ({
+      page,
+    }, info) => {
+      const shown = (title: string) =>
+        card(page, title)
+          .locator('.phone-approval-reason')
+          .evaluate(
+            (text) =>
+              text.scrollHeight <= text.clientHeight + 1 &&
+              text.scrollWidth <= text.clientWidth + 1,
+          );
+      const long = `Volunteer notes ${width}`;
+      const ordinary = `Interview ${width}`;
+      await chatWith(page, long, 'c1 long approval fixture');
+      await expect(page.getByText(/--bcc/).first()).toBeVisible();
+      await chatWith(
+        page,
+        ordinary,
+        'Transcribe interview.mp4 speech download fixture',
+      );
+      await expect(page.getByText(/^To transcribe this/).first()).toBeVisible();
+      await openHome(page);
+
+      // An ordinary text shows whole, with its two buttons.
+      const download = card(page, ordinary).getByRole('button', {
+        name: /^Download: /,
+      });
+      await expect(download).toBeVisible();
+      expect(await shown(ordinary)).toBe(true);
+      // On the narrowest phones too.
+      const size = page.viewportSize()!;
+      await page.setViewportSize({ width: 360, height: size.height });
+      await expect(download).toBeVisible();
+      expect(await shown(ordinary)).toBe(true);
+      await screenshot(page, info, `phone-review-narrow-${width}`);
+      await page.setViewportSize(size);
+
+      // A long one is cut, at any size: nobody approves what they can't read.
+      const review = card(page, long).getByRole('button', {
+        name: /^Review: /,
+      });
+      await expect(review).toBeVisible();
+      expect(await shown(long)).toBe(false);
+      await expect(
+        card(page, long).getByRole('button', { name: /^Approve: / }),
+      ).toHaveCount(0);
+      await expect(
+        card(page, long).getByRole('button', { name: /^Deny: / }),
+      ).toBeVisible();
+      expect(await smallControls(page)).toEqual([]);
+      await review.scrollIntoViewIfNeeded();
+      for (const colorScheme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme });
+        await screenshot(page, info, `phone-review-${colorScheme}-${width}`);
+      }
+      await review.tap();
+      const sheet = page.getByRole('dialog', { name: 'Review and approve' });
+      await expect(sheet).toContainText('--bcc press@example.com');
+      await expect(
+        sheet.getByRole('button', { name: 'Approve' }),
+      ).toBeVisible();
+      await page.goBack();
+      await expect(sheet).toHaveCount(0);
+
+      // Larger text cuts the ordinary one too, and it is measured again at once.
+      await page.addStyleTag({
+        content: ':root { font-size: 175% !important }',
+      });
+      await expect(
+        card(page, ordinary).getByRole('button', { name: /^Review: / }),
+      ).toBeVisible();
+      await expect(download).toHaveCount(0);
+      expect(await shown(ordinary)).toBe(false);
+      await assertNoOverflow(page);
+      await card(page, ordinary)
+        .getByRole('button', { name: /^Review: / })
+        .evaluate((button) => button.scrollIntoView({ block: 'center' }));
+      await screenshot(page, info, `phone-review-large-text-${width}`);
+      await card(page, ordinary)
+        .getByRole('button', { name: /^Not now: / })
+        .tap();
+      await card(page, long)
+        .getByRole('button', { name: /^Deny: / })
+        .tap();
+      await expect(
+        card(page, long).getByRole('button', { name: /^Review: / }),
+      ).toHaveCount(0);
+    });
+
     test('Now lists a chat at work and opens it in one tap; Recent opens a chat in one tap', async ({
       page,
     }, info) => {

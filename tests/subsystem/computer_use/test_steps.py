@@ -120,13 +120,13 @@ def test_a_terminal_command_in_a_batch_is_checked_as_one_on_its_own(turn, deskto
     turn.mode, turn.answers = "approve", [True]
     turn.call("screenshot", app="Terminal")
 
-    result = turn.call("steps", steps=[{"action": "type", "text": "git status\n"},
+    result = turn.call("steps", steps=[{"action": "type", "text": "ls -la dir\n"},
                                        {"action": "type", "text": "npm install left-pad\n"},
-                                       {"action": "type", "text": "git log\n"}])
+                                       {"action": "type", "text": "ls\n"}])
 
     assert result.splitlines()[0].startswith("Step 1: Typed 11 characters.")
     assert result.splitlines()[1].startswith('Step 2 wasn\'t done: "Run shell command" needs the person\'s OK.')
-    assert [text for _window, text in desktop.typed] == ["git status\n"]
+    assert [text for _window, text in desktop.typed] == ["ls -la dir\n"]
 
 
 def test_esc_during_a_step_stops_the_batch_and_nothing_after_it_runs(turn, desktop, form, stopped_turns):

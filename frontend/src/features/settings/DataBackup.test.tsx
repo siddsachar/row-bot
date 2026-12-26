@@ -150,6 +150,7 @@ it('checks a picked backup, and restores it on restart only after confirming', a
   expect(signIns).toHaveTextContent('OpenAI (provider)');
   expect(signIns).toHaveTextContent('Gmail account');
   expect(signIns).toHaveTextContent('1 webhook workflow: new webhook secrets');
+  expect(group).not.toHaveTextContent('Memory');
   // Looking changes nothing; Cancel leaves no trace.
   fireEvent.click(within(group).getByRole('button', { name: 'Cancel' }));
   expect(
@@ -157,7 +158,9 @@ it('checks a picked backup, and restores it on restart only after confirming', a
   ).toBeNull();
   expect(fake.send).toHaveBeenCalledTimes(1);
 
-  fake.send.mockResolvedValueOnce(receipt(idle, { review }));
+  fake.send.mockResolvedValueOnce(
+    receipt(idle, { review: { ...review, turns_memory_on: true } }),
+  );
   fireEvent.click(screen.getByRole('button', { name: 'Restore from backup…' }));
   const again = await screen.findByRole('group', {
     name: 'Restore this backup?',

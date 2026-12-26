@@ -6,6 +6,8 @@ import re
 import subprocess
 from dataclasses import dataclass
 
+from row_bot.developer.git_places import own_git_environment
+
 logger = logging.getLogger(__name__)
 
 
@@ -39,6 +41,9 @@ class GitError(subprocess.CalledProcessError):
         return f"git {self.cmd[3]} failed: {line}"
 
 
+_MAY_RUN_HOOKS = {"checkout", "commit", "merge", "switch", "worktree"}
+
+
 def _run_git(path: pathlib.Path, args: list[str], *, timeout: int = 10) -> str:
     try:
         result = subprocess.run(
@@ -47,6 +52,7 @@ def _run_git(path: pathlib.Path, args: list[str], *, timeout: int = 10) -> str:
             capture_output=True,
             text=True,
             timeout=timeout,
+            env=own_git_environment(path, reads=args[0] not in _MAY_RUN_HOOKS),
         )
     except subprocess.CalledProcessError as exc:
         raise GitError(exc.returncode, exc.cmd, exc.output, exc.stderr) from None

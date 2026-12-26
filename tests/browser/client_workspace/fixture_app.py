@@ -1456,6 +1456,24 @@ def reset_full_autonomy(x_fixture_token: str = Header(default="")) -> dict:
     return {"reset": True}
 
 
+@app.post("/__a0_fixture/agent-on-ask/{name}")
+def agent_on_ask(name: str, x_fixture_token: str = Header(default="")) -> dict:
+    """An agent whose own approval level is Ask."""
+    predecessor._authorize(x_fixture_token)
+    from row_bot.agent_profiles import save_agent_profile
+
+    return {"id": save_agent_profile(display_name=name, description="Asks before each change.",
+                                     instructions="Ask first.", approval_policy_json={"mode": "approve"})["id"]}
+
+
+@app.delete("/__a0_fixture/agent-on-ask/{profile_id}")
+def no_agent_on_ask(profile_id: str, x_fixture_token: str = Header(default="")) -> dict:
+    predecessor._authorize(x_fixture_token)
+    from row_bot.agent_profiles import delete_agent_profile
+
+    return {"deleted": delete_agent_profile(profile_id)}
+
+
 @app.get("/__p3_fixture/calls")
 def phase3_calls(x_fixture_token: str = Header(default="")) -> dict:
     predecessor._authorize(x_fixture_token)
@@ -5888,7 +5906,7 @@ def phone_e2_graph(state: str, x_fixture_token: str = Header(default="")) -> dic
     return {"state": state, "memories": 300 if state == "seeded" else 0}
 
 
-_C1_PROMPTS = frozenset({"c1 commit fixture", "c1 working fixture"})
+_C1_PROMPTS = frozenset({"c1 commit fixture", "c1 long approval fixture", "c1 working fixture"})
 # A "c1 working fixture" turn keeps working until its conversation is released here (or stopped).
 _C1_WORKING: dict[str, threading.Event] = {}
 
@@ -5912,6 +5930,19 @@ def _c1_stream(text: str, config: dict, stop_event=None):
             yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"),
                                  "tool": "developer_commit_changes", "label": "Commit changes",
                                  "description": "Commit 3 changed files: Tidy the release notes", "args": args}]
+            return
+        if text == "c1 long approval fixture":
+            # Under 700 characters, and still more than a phone's card on Home holds: the last name is what matters.
+            tool_id = fixture_id(identity + ":tool")
+            command = ("send-notes --to " + " ".join(f"volunteer{number}@example.com" for number in range(1, 16))
+                       + " --bcc press@example.com")
+            args = {"command": command}
+            append_checkpoint_messages(thread, [AIMessage(id=fixture_id(identity + ":tool-call"), content="",
+                tool_calls=[{"id": tool_id, "name": "run_command", "args": args}])])
+            yield "tool_call", {"tool_call_id": tool_id, "name": "run_command", "args": args}
+            yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"),
+                                 "tool": "run_command", "label": "Run a command",
+                                 "description": "Run shell command: " + command, "args": args}]
             return
         release = _C1_WORKING.setdefault(thread, threading.Event())
         yield "token", "Working through the launch checklist."
@@ -10677,6 +10708,11 @@ def l2c_learning(action: str, name: str = "", x_fixture_token: str = Header(defa
         if not isinstance(current, _FixtureDownloads):
             raise HTTPException(409, "Install the L1a stand-ins first")
         current.set("installed")
+        # A running Row-Bot with Learning on by default has its store: start-up makes it (O195), and this
+        # fixture never runs start-up. The count needs it, whichever spec runs first.
+        from row_bot import learning
+
+        learning.ensure_store()
         planner, makes, engine = _FixturePlanner(), _FixtureReleases(), FakeEngine(seconds_per_step=_L2C_SECONDS)
         lease = FakeLease(since_activity=3600.0)
         runner.configure(engine=engine, dataset=FakeDataset(examples=_L2C_EXAMPLES), lease=lease, planner=planner,
@@ -10692,11 +10728,6 @@ def l2c_learning(action: str, name: str = "", x_fixture_token: str = Header(defa
     supervisor = runner.get().supervisor
     if action == "examples":  # name: "37" (needs more), "154" (enough) or "counting" (not counted yet, L-4)
         if name == "counting":
-            # A running Row-Bot with Learning on by default has its store: start-up makes it (O195), and this
-            # fixture never runs start-up. The count needs it.
-            from row_bot import learning
-
-            learning.ensure_store()
             planner.counts = None
         else:
             counted = planner.counts is None

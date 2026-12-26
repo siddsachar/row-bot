@@ -1307,7 +1307,7 @@ button.conversation-waiting-chip:hover {
   gap: 2px;
   min-width: 0;
   font-size: var(--text-13);
-  line-height: 20px;
+  line-height: var(--leading-13);
 }
 .approval-card-context strong,
 .turn-notice-text strong {
@@ -1361,8 +1361,31 @@ button.conversation-waiting-chip:hover {
 .approval-card-actions-list li::marker {
   color: var(--text-muted);
 }
+/* A file's change: what happens to the file, then its difference as code. */
+.file-change strong {
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+}
+.file-change code {
+  font: var(--text-12) / var(--leading-12) var(--font-mono);
+}
+.file-change code[data-line='added'] {
+  background: var(--diff-add-background);
+  color: var(--diff-add-text);
+}
+.file-change code[data-line='removed'] {
+  background: var(--diff-remove-background);
+  color: var(--diff-remove-text);
+}
+.file-change code[data-line='place'] {
+  color: var(--text-muted);
+}
+.approval-card-actions-list [data-long] .file-change,
+.approval-card-reason[data-long]:has(.file-change) {
+  -webkit-line-clamp: 10;
+}
 .approval-detail .approval-card-actions-list [data-long] span {
-  -webkit-line-clamp: none;
+  display: block;
 }
 .approval-card-changed {
   display: flex;
@@ -1379,12 +1402,11 @@ button.conversation-waiting-chip:hover {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* What will run, whole: it is what Approve says yes to. */
 .approval-card-argument {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   color: var(--text-secondary);
-  font: var(--text-12) / 18px var(--font-mono);
+  font: var(--text-12) / var(--leading-12) var(--font-mono);
 }
 .approval-card-meta {
   color: var(--text-muted);
@@ -2729,9 +2751,10 @@ button.conversation-waiting-chip:hover {
   flex: none;
 }
 
+/* With large text the names wrap before the values lose their room. */
 .approval-detail dl {
   display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
+  grid-template-columns: minmax(min-content, max-content) minmax(6em, 1fr);
   gap: 0.4rem 0.75rem;
 }
 .approval-detail dd {
@@ -5827,6 +5850,12 @@ a.chat-document-name:hover {
 }
 .menu-item-label small {
   display: block;
+  color: var(--text-muted);
+  font-size: var(--text-12);
+}
+.menu-note {
+  max-width: 300px;
+  padding: 6px 10px;
   color: var(--text-muted);
   font-size: var(--text-12);
 }

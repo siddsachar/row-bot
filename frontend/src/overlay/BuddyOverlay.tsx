@@ -31,9 +31,11 @@ import { resolveApproval } from '../features/shell/resolve-approval';
 import {
   actionWords,
   answersInline,
+  approvalSays,
   answerWords,
 } from '../features/shell/approval-inline';
-import { approvalQuestion, keyArgument } from '../features/shell/tool-activity';
+import { approvalQuestion } from '../features/shell/tool-activity';
+import { useWholeText } from '../ui/use-whole-text';
 import { IconButton } from '../ui/primitives';
 import { useGlobalBuddy } from '../features/buddy/use-global-buddy';
 import { buddyListening } from '../features/buddy/living/voice';
@@ -338,6 +340,8 @@ export default function BuddyOverlay({
   }
   async function resolve(decision: 'approve' | 'reject') {
     if (!approval || resolving) return;
+    // Measured again as it is pressed: what isn't all on screen is never approved.
+    if (decision === 'approve' && !approvalText.check()) return;
     setResolving(decision);
     setError('');
     try {
@@ -381,9 +385,22 @@ export default function BuddyOverlay({
       );
   }
 
-  // One line holds a plain yes or no, or a memory's text; anything else is answered on its card, in full view.
+  const actionLabel = approval?.action_label || hint?.action_label || '';
+  // A memory write in an incognito chat (N11): its own question and the exact text; Save or Don't save.
+  const memory = approval?.memory_text ? { question: approval.question } : null;
+  // A one-time download's buttons say "Download" and "Not now", as on its card.
+  const answers = answerWords(approval);
+  const approvalTitle = memory
+    ? memory.question
+    : approval
+      ? actionWords(approval)
+      : approvalQuestion(actionLabel);
+  const approvalDetail = approval ? approvalSays(approval) : hint?.reason;
+  const approvalText = useWholeText(`${approvalTitle}\n${approvalDetail}`);
+  // A plain yes or no, or a memory's text, is answered here while every word of it shows; anything else on
+  // its card, in full view.
   const inWindow = Boolean(
-    approval && (approval.memory_text || answersInline(approval)),
+    approval && (memory || answersInline(approval)) && approvalText.whole,
   );
   // Keyboard: Enter sends, Shift+Enter breaks the line, Mod+Enter approves.
   function onComposerKey(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -556,22 +573,6 @@ export default function BuddyOverlay({
             : phase === 'completed'
               ? 'Response ready.'
               : '';
-  const actionLabel = approval?.action_label || hint?.action_label || '';
-  const argument = keyArgument(approval?.safe_argument_summary);
-  // A memory write in an incognito chat (N11): its own question and the exact text; Save or Don't save.
-  const memory = approval?.memory_text
-    ? { question: approval.question, text: approval.memory_text }
-    : null;
-  // A one-time download's buttons say "Download" and "Not now", as on its card.
-  const answers = answerWords(approval);
-  const approvalTitle = memory
-    ? memory.question
-    : approval
-      ? actionWords(approval)
-      : approvalQuestion(actionLabel);
-  const approvalDetail = memory
-    ? memory.text
-    : argument || approval?.reason || hint?.reason;
 
   const card = (
     <>
@@ -746,16 +747,9 @@ export default function BuddyOverlay({
             className="buddy-overlay-approval-icon"
           />
           <span
+            ref={approvalText.ref}
             className="buddy-overlay-approval-text"
-            title={[
-              approvalTitle,
-              approvalDetail,
-              // Under Auto: why the reviewer asked, quietly, in the one-line overlay.
-              approval?.reviewer_reason &&
-                `The reviewer asked you: ${approval.reviewer_reason}`,
-            ]
-              .filter(Boolean)
-              .join(' · ')}
+            title={[approvalTitle, approvalDetail].filter(Boolean).join('\n')}
           >
             <strong>{approvalTitle}</strong>
             {approvalDetail && <span> {approvalDetail}</span>}

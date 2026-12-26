@@ -63,6 +63,14 @@ def _constant(_value):
     raise ValueError
 
 
+def parse(data: bytes) -> dict:
+    """The document the saved file's bytes hold; ``ValueError`` for anything but tool settings."""
+    document = json.loads(data.decode("utf-8"), object_pairs_hook=_object, parse_constant=_constant)
+    if type(document) is not dict or any(key in document and type(document[key]) is not dict for key in ("tools", "tool_configs", "global")):
+        raise ValueError
+    return document
+
+
 def read_saved(path: Path | None = None) -> SavedToolConfiguration:
     """Read exact bounded bytes through the existing native directory guard.
 
@@ -100,10 +108,7 @@ def _read_saved(path: Path) -> SavedToolConfiguration:
                         info.st_ctime_ns if os.name != "nt" else None)
             if len(data) > BYTE_LIMIT or identity(opened) != identity(finished) or identity(finished) != identity(current):
                 raise ValueError
-        document = json.loads(data.decode("utf-8"), object_pairs_hook=_object, parse_constant=_constant)
-        if type(document) is not dict or any(key in document and type(document[key]) is not dict for key in ("tools", "tool_configs", "global")):
-            raise ValueError
-        return SavedToolConfiguration(document, hashlib.sha256(data).hexdigest(), True, f"{opened.st_dev}:{opened.st_ino}")
+        return SavedToolConfiguration(parse(data), hashlib.sha256(data).hexdigest(), True, f"{opened.st_dev}:{opened.st_ino}")
     except (ValueError, OSError, UnicodeError, RecursionError):
         raise ToolConfigurationError("tool_configuration_unavailable") from None
 

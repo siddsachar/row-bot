@@ -1,0 +1,159 @@
+{
+  "$defs": {
+    "SearchHealthAction": {
+      "additionalProperties": false,
+      "description": "The setting that fixes it; a Download there still shows its size and asks.",
+      "properties": {
+        "href": {
+          "maxLength": 128,
+          "title": "Href",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "download",
+            "retry",
+            "rebuild",
+            "add_key",
+            "turn_on"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "label": {
+          "maxLength": 32,
+          "title": "Label",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "label",
+        "href"
+      ],
+      "title": "SearchHealthAction",
+      "type": "object"
+    },
+    "SearchHealthView": {
+      "additionalProperties": false,
+      "description": "Whether memories and documents can be searched by meaning: one state, its cause first.",
+      "properties": {
+        "action": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SearchHealthAction"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "detail": {
+          "maxLength": 512,
+          "title": "Detail",
+          "type": "string"
+        },
+        "line": {
+          "maxLength": 256,
+          "title": "Line",
+          "type": "string"
+        },
+        "percent": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Percent"
+        },
+        "schema_version": {
+          "const": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "state": {
+          "enum": [
+            "ready",
+            "needs_model",
+            "downloading",
+            "loading",
+            "model_failed",
+            "needs_key",
+            "index_failed",
+            "needs_rebuild",
+            "memory_paused",
+            "catching_up"
+          ],
+          "title": "State",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema_version",
+        "state",
+        "line",
+        "detail"
+      ],
+      "title": "SearchHealthView",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "What a phone's Home says of Knowledge, in one read. A part that can't be read is left out.",
+  "properties": {
+    "documents": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Documents"
+    },
+    "memories": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Memories"
+    },
+    "schema_version": {
+      "const": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "search": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SearchHealthView"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    }
+  },
+  "required": [
+    "schema_version"
+  ],
+  "title": "KnowledgeAtAGlance",
+  "type": "object"
+}

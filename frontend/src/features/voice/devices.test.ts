@@ -287,6 +287,53 @@ it('switches microphone at once when the person chooses another, and keeps a mut
   audio.close();
 });
 
+it('keeps what the person chooses or unplugs while a microphone is still being set up', async () => {
+  const sinks = fakeContexts(true);
+  const { audio, notices } = await started();
+  let ready = () => {};
+  const Base = AudioContext as unknown as new () => object;
+  vi.stubGlobal(
+    'AudioContext',
+    class extends Base {
+      audioWorklet = {
+        addModule: () => new Promise<void>((resolve) => (ready = resolve)),
+      };
+    },
+  );
+  const settle = () => new Promise((done) => setTimeout(done, 0));
+  const opening = async (deviceId: string, count: number) => {
+    await vi.waitFor(() => expect(devices.tracks).toHaveLength(count));
+    expect(devices.tracks.at(-1)?.deviceId).toBe(deviceId);
+    await settle();
+  };
+
+  // A speaker, chosen while the headset's microphone opens, stays chosen.
+  chooseDevice({ input: 'headset' });
+  await opening('headset', 2);
+  chooseDevice({ output: 'phones' });
+  ready();
+  await settle();
+  expect(sinks.at(-1)).toBe('phones');
+  expect(notices).toEqual([]);
+
+  // Another microphone, chosen meanwhile, is the one it listens with.
+  chooseDevice({ input: 'laptop' });
+  await opening('laptop', 3);
+  chooseDevice({ input: 'headset' });
+  ready();
+  await opening('headset', 4);
+  expect(devices.tracks[2].stop).toHaveBeenCalled();
+
+  // Unplugged meanwhile: the default takes over and the bar says so.
+  devices.unplug('headset');
+  ready();
+  await opening('laptop', 5);
+  ready();
+  await vi.waitFor(() => expect(notices).toEqual(['input']));
+  expect(devices.tracks[4].stop).not.toHaveBeenCalled();
+  audio.close();
+});
+
 it('says when no microphone is left, and listens again once one is connected', async () => {
   fakeContexts(true);
   const { audio, notices } = await started();

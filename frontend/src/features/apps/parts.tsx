@@ -1,6 +1,17 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { BadgeCheck } from 'lucide-react';
+import {
+  BadgeCheck,
+  Code,
+  Database,
+  Laptop,
+  ListChecks,
+  Mail,
+  MessagesSquare,
+  Palette,
+  Wallet,
+  type LucideIcon,
+} from 'lucide-react';
 import { useRuntime } from '../../runtime';
 import type {
   AppView,
@@ -8,8 +19,10 @@ import type {
   IntegrationEntry,
 } from '../../api/types';
 import { usePlace, type PlaceWords } from '../../api/place';
+import { usePhone } from '../../ui/on-your-computer';
 import { StatusDot, type Tone } from '../../ui/primitives';
 import './apps.css';
+import './phone-apps.css';
 
 type Controller = ReturnType<typeof useRuntime>['controller'];
 
@@ -197,6 +210,19 @@ export const categories: [AppView['category'] | typeof CHAT_APPS, string][] = [
   ['finance', 'Finance'],
   ['local_tools', 'Local tools'],
 ];
+
+/** On a phone the categories are icons, and the chosen one says its name. */
+export const categoryIcons: Record<(typeof categories)[number][0], LucideIcon> =
+  {
+    [CHAT_APPS]: MessagesSquare,
+    productivity: ListChecks,
+    developer: Code,
+    data: Database,
+    design: Palette,
+    communication: Mail,
+    finance: Wallet,
+    local_tools: Laptop,
+  };
 
 const readiness: Record<string, [Tone, string]> = {
   ready: ['success', 'Ready'],
@@ -440,6 +466,7 @@ export function ItemCard({
 }) {
   const status = statusOf(entry);
   const place = usePlace();
+  const phone = usePhone();
   const skill = entry.kind === 'skill';
   const name = placedName((!skill && entry.app?.name) || entry.name, place);
   const chips = [...new Set(ways.map((way) => wayLabel(way, place)))].filter(
@@ -448,15 +475,22 @@ export function ItemCard({
   return (
     <li>
       <Link className="app-card" to={itemHref(entry, revision)}>
-        <AppIcon icon={entry.icon} />
+        <AppIcon icon={entry.icon} size={phone ? 32 : 40} />
         <span className="app-card-text">
-          <strong>{name}</strong>
+          {phone ? (
+            <span className="app-card-name">
+              <strong>{name}</strong>
+              <UpkeepChip entry={entry} />
+            </span>
+          ) : (
+            <strong>{name}</strong>
+          )}
           <span className="app-card-job">
             {(!skill && app?.summary) || entry.description || 'No description.'}
           </span>
           <span className="app-card-meta">
             {ways.length === 1 && <Publisher entry={entry} />}
-            <UpkeepChip entry={entry} />
+            {!phone && <UpkeepChip entry={entry} />}
             {chips.map((label) => (
               <span key={label} className="app-chip">
                 {label}

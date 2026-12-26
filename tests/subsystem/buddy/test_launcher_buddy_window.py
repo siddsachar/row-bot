@@ -313,3 +313,5 @@ def test_start_up_docks_buddy_first_and_the_tray_controls_follow_placement(tmp_p
     assert report["after_close"] == [True, "desktop"]
     assert report["unknown"] == [404, None]
     assert report["allow_foreground_without_token"] == [409, {"ok": False}]
+    assert report["layers_without_token"] == [409, {"ok": False}]
+    assert report["layers_with_token"] == [[200, {"ok": True}]] * 2

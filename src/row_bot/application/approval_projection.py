@@ -39,7 +39,7 @@ def _words(value: Any, maximum: int = REASON_CHARS) -> str:
     return text[:maximum - len(note)].rstrip() + note
 
 
-def _listed(actions: list[str]) -> list[str]:
+def listed_actions(actions: list[str]) -> list[str]:
     """Every action on one card: the long ones share what the short ones leave, so a long one never hides another."""
     more = len(actions) - ACTIONS_MAX
     if more > 0:
@@ -92,7 +92,7 @@ def project_approval_context(value: Any, *, fallback_reason: str = "") -> dict[s
     tool_name = _text(item.get("tool") or item.get("name"), 180)
     action_label = canonical_tool_name(tool_name) if tool_name else "Requested action"
     # One yes covers every action asked together, so the card names each of them.
-    actions = _listed([_action_words(entry) for entry in items if isinstance(entry, Mapping)] if len(items) > 1 else
+    actions = listed_actions([_action_words(entry) for entry in items if isinstance(entry, Mapping)] if len(items) > 1 else
                       [str(entry) for entry in item.get("actions") or [] if _words(entry)])
     reason = _words(
         "\n".join(f"{number}. {words}" for number, words in enumerate(actions, 1))
@@ -132,12 +132,14 @@ def project_approval_context(value: Any, *, fallback_reason: str = "") -> dict[s
     }
     if actions:
         projected["actions"] = actions
+    if len(items) == 1 and item.get("file_changes") is True:
+        projected["file_changes"] = True  # Its text is a file's difference, or one for each file: shown as code.
     if item.get("changed") is True:  # Asked again: what the person answered a moment ago is no longer what it asks.
         projected["changed"] = True
     asked = reviewer_reason(item)
     if asked:  # Under Auto: why the reviewer asked the person rather than approving.
         projected["reviewer_reason"] = _text(asked, 240)
-    question = _text(item.get("question"), 240) if len(items) == 1 else f"Allow these {len(items)} actions?"
+    question = _words(item.get("question"), 240) if len(items) == 1 else f"Allow these {len(items)} actions?"
     if question:  # Written by the tool (never the model), e.g. naming the local address it opens.
         projected["question"] = question
     verb = item.get("approve_verb") if len(items) == 1 else None
@@ -261,13 +263,13 @@ _SETTINGS_HREF = re.compile(r"^/settings/[A-Za-z0-9/?=&#._:-]{0,189}$")
 
 def _setting_change_card(change: Mapping[str, Any]) -> dict[str, Any] | None:
     """A setting change as its card shows it, checked field by field; None without a name or new value."""
-    label, after = _text(change.get("label"), 120), _text(change.get("after"), 240)
+    label, after = _text(change.get("label"), 120), _words(change.get("after"), 240)
     if not label or not after:
         return None
     href = _text(change.get("href"), 200)
     card = {"label": label, "where": _text(change.get("where"), 200),
             "href": href if _SETTINGS_HREF.fullmatch(href) else "",
-            "before": _text(change.get("before"), 240), "after": after}
+            "before": _words(change.get("before"), 240), "after": after}
     action = change.get("action")
     if isinstance(action, Mapping) and not card["before"]:
         # An action (nothing it was): its card asks "{after}?" with its own verb, never one guessed from words.

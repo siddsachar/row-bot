@@ -38,6 +38,8 @@ export type BuddyPanelTransport = {
   snapshot(signal?: AbortSignal): Promise<BuddySnapshot>;
   packs(cursor?: string): Promise<BuddyPackPage>;
   pack(id: string): Promise<BuddyPack>;
+  /** The first Buddy that shows this session mounted, or the last one went. */
+  observed?(): void;
   review(request: HatchRequest): Promise<HatchReview>;
   execute(command: BuddyCommand): Promise<BuddyReceipt>;
   receipt(commandId: string): Promise<BuddyReceipt>;
@@ -326,6 +328,7 @@ export function createBuddyPanelSession(
         delay = POLL_FAST_MS;
         schedule();
         document.addEventListener('visibilitychange', onVisible);
+        transport.observed?.();
       }
       let released = false;
       return () => {
@@ -337,9 +340,12 @@ export function createBuddyPanelSession(
           timer = null;
           observation?.abort();
           document.removeEventListener('visibilitychange', onVisible);
+          transport.observed?.();
         }
       };
     },
+    /** Whether a Buddy that shows this session is on the page. */
+    isObserved: () => observers > 0,
     /** The open chat's turn runs (or has ended): hold the fast pace meanwhile. */
     hold(running: boolean) {
       if (held === running) return;

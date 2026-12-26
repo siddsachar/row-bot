@@ -185,6 +185,26 @@ for (const appearance of ['light', 'dark'] as const) {
     ).toBeVisible({ timeout: 20_000 });
     await expect(approve).toHaveCount(0);
 
+    // A longer one is cut in the small window: Review instead of Approve, all buttons in view.
+    await buddyMessage(overlay).fill('c1 long approval fixture');
+    await overlay.getByRole('button', { name: 'Send', exact: true }).click();
+    const request = overlay.locator('.buddy-overlay-approval');
+    await expect(request).toContainText('send-notes', { timeout: 20_000 });
+    await expect(
+      request.getByRole('button', { name: 'Review', exact: true }),
+    ).toBeVisible();
+    await expect(approve).toHaveCount(0);
+    const deny = request.getByRole('button', { name: 'Deny', exact: true });
+    await expect(deny).toBeEnabled({ timeout: 20_000 });
+    await buddyMessage(overlay).fill('one\ntwo\nthree\nfour');
+    await fits(overlay);
+    await screenshot(overlay, testInfo, `overlay-review-${appearance}`);
+    await buddyMessage(overlay).press('Control+Enter');
+    await expect(deny).toBeEnabled();
+    await buddyMessage(overlay).fill('');
+    await deny.click();
+    await expect(request).toHaveCount(0, { timeout: 20_000 });
+
     // Open full thread: without the desktop bridge it opens a tab.
     const [opened] = await Promise.all([
       context.waitForEvent('page'),

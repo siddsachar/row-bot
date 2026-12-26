@@ -226,19 +226,19 @@ export default function PhoneMemorySheet({
         role="group"
         aria-label="Memory actions"
       >
-        <Button variant="secondary" onClick={() => leaveFor(onEdit)}>
+        <Button variant="ghost" onClick={() => leaveFor(onEdit)}>
           <Pencil size={18} aria-hidden />
           Edit
         </Button>
         {onMerge && (
-          <Button variant="secondary" onClick={() => leaveFor(onMerge)}>
+          <Button variant="ghost" onClick={() => leaveFor(onMerge)}>
             <GitMerge size={18} aria-hidden />
             Links and replacement
           </Button>
         )}
         {onLifecycle && !!value?.project_ids?.length && (
           <Button
-            variant="secondary"
+            variant="ghost"
             disabled={changing}
             onClick={() => void change('knowledge.make_general')}
           >
@@ -248,7 +248,7 @@ export default function PhoneMemorySheet({
         )}
         {onLifecycle && value?.can_archive && (
           <Button
-            variant="secondary"
+            variant="ghost"
             disabled={changing}
             onClick={() => void change('knowledge.archive')}
           >
@@ -258,7 +258,7 @@ export default function PhoneMemorySheet({
         )}
         {onLifecycle && value?.can_restore && (
           <Button
-            variant="secondary"
+            variant="ghost"
             disabled={changing}
             onClick={() => void change('knowledge.restore')}
           >
@@ -268,7 +268,8 @@ export default function PhoneMemorySheet({
         )}
         {onDelete && (
           <Button
-            variant="danger"
+            variant="ghost"
+            className="danger-text"
             onClick={() =>
               void onDelete(id, name).then((deleted) => {
                 if (deleted) onClose();

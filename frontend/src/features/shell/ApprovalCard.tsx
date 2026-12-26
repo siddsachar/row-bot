@@ -52,7 +52,9 @@ import {
   actionWords,
   answeredWords,
   answerWords,
+  fieldsWritten,
   LONG_REASON,
+  reasonWords,
   settingChangeTitle,
 } from './approval-inline';
 import XPostDetails, { XPostEditor } from './XPostDetails';
@@ -218,17 +220,6 @@ function plainArguments(summary: string): string[] {
   return [summary];
 }
 
-/** An app tool's reason is written in words already, as labelled fields (B332); others read their call in words. */
-function reasonWords(view: ApprovalView): string {
-  const reason = view.reason || view.summary || '';
-  return fieldsWritten(view) ? reason : plainApprovalReason(reason);
-}
-
-/** Whether the server wrote an app tool's arguments as labelled fields (one from before names its tool first). */
-function fieldsWritten(view: ApprovalView): boolean {
-  return Boolean(view.app?.tool && !/^mcp_/.test(view.reason || ''));
-}
-
 const ALLOW_IN_CHAT =
   'Approves this, and actions like it later in this chat, without asking. Sending, posting, deleting and paying still ask.';
 const AUTO_IN_CHAT =
@@ -264,11 +255,44 @@ function ReasonText({ text }: { text: string }) {
   );
 }
 
+const CHANGE_LINE: Record<string, string> = {
+  '+': 'added',
+  '-': 'removed',
+  '@': 'place',
+};
+
+/**
+ * A file's change, as the server wrote it: what happens to the file, then its
+ * difference line by line. A line's first character alone says what it is, so
+ * nothing in the file can pass for Row-Bot's own words.
+ */
+function ChangeText({ text }: { text: string }) {
+  const [file, ...lines] = text.split('\n');
+  const first = lines.findIndex((line) => line.startsWith('@@'));
+  return (
+    <span className="file-change">
+      <strong>{file}</strong>
+      {lines.map((line, index) => (
+        <Fragment key={index}>
+          {'\n'}
+          {first < 0 || index < first ? (
+            line
+          ) : (
+            <code data-line={CHANGE_LINE[line[0]]}>{line}</code>
+          )}
+        </Fragment>
+      ))}
+    </span>
+  );
+}
+
 /** Whether a card shows only the first lines of a text: Details has the rest, and the card says so. */
 function isLong(text: string, characters = LONG_REASON, lines = 8): boolean {
   return text.length > characters || text.split('\n').length > lines;
 }
 const longAction = (words: string) => isLong(words, 400, 6);
+/** A one-line change with the lines around it always shows whole. */
+const longChange = (words: string) => isLong(words, 900, 10);
 
 /** Said under a text the card doesn't show to its end: nothing is approved unread without knowing it. */
 function MoreInDetails({ texts }: { texts: string[] }) {
@@ -288,12 +312,27 @@ function MoreInDetails({ texts }: { texts: string[] }) {
 }
 
 /** Every action one yes covers, each in full or with its own "…": none is left off the card. */
-function ActionList({ actions }: { actions: string[] }) {
+function ActionList({
+  actions,
+  fileChanges,
+}: {
+  actions: string[];
+  fileChanges?: boolean;
+}) {
   return (
     <ol className="approval-card-actions-list">
       {actions.map((words, index) => (
-        <li key={index} data-long={longAction(words) || undefined}>
-          <span>{plainApprovalReason(words)}</span>
+        <li
+          key={index}
+          data-long={
+            (fileChanges ? longChange : longAction)(words) || undefined
+          }
+        >
+          {fileChanges ? (
+            <ChangeText text={words} />
+          ) : (
+            <span>{plainApprovalReason(words)}</span>
+          )}
         </li>
       ))}
     </ol>
@@ -320,10 +359,14 @@ function ApprovalDetails({
   return (
     <div className="approval-detail stack">
       {view.actions?.length ? (
-        <ActionList actions={view.actions} />
+        <ActionList actions={view.actions} fileChanges={view.file_changes} />
       ) : (
         <p className="approval-detail-reason">
-          {reason || 'Row-Bot needs your go-ahead.'}
+          {view.file_changes ? (
+            <ChangeText text={reason} />
+          ) : (
+            reason || 'Row-Bot needs your go-ahead.'
+          )}
         </p>
       )}
       <dl>
@@ -368,7 +411,7 @@ function ApprovalDetails({
         <dt>This approval covers</dt>
         <dd>
           {view.actions?.length
-            ? `These ${view.actions.length} actions, together.`
+            ? `These ${view.actions.length} ${view.file_changes ? 'changes' : 'actions'}, together.`
             : plainScope(view.scope, action)}
         </dd>
         {view.reviewer_reason && (
@@ -677,11 +720,13 @@ export default function ApprovalCard({
   const risk = view?.risk_class || hint?.risk_class || 'unknown';
   // A post on X (N7) shows exactly what goes out, and as whom, in place of the reason.
   const post = view?.x_post ?? null;
+  const longReason =
+    !!view && (view.file_changes ? longChange : isLong)(reasonWords(view));
   // The reason names every field already when an app's tool asks; the key argument would repeat one.
   const argument =
     post || (view && fieldsWritten(view))
       ? ''
-      : keyArgument(view?.safe_argument_summary);
+      : keyArgument(view?.safe_argument_summary, 400);
   const settled = busy || Boolean(resolution);
   // A payment's button says what it does: "Pay £60.00". When an earlier
   // payment may have gone through, the person says they checked.
@@ -1060,8 +1105,15 @@ export default function ApprovalCard({
               <PaymentParts payment={payment} />
             ) : view.actions?.length ? (
               <>
-                <ActionList actions={view.actions} />
-                <MoreInDetails texts={view.actions.filter(longAction)} />
+                <ActionList
+                  actions={view.actions}
+                  fileChanges={view.file_changes}
+                />
+                <MoreInDetails
+                  texts={view.actions.filter(
+                    view.file_changes ? longChange : longAction,
+                  )}
+                />
               </>
             ) : (
               <>
@@ -1072,12 +1124,22 @@ export default function ApprovalCard({
                     reasonWords(view).includes('\n') ||
                     undefined
                   }
-                  data-long={isLong(reasonWords(view)) || undefined}
+                  data-long={longReason || undefined}
                 >
-                  <ReasonText text={reasonWords(view)} />
+                  {view.file_changes ? (
+                    <ChangeText text={reasonWords(view)} />
+                  ) : (
+                    <ReasonText text={reasonWords(view)} />
+                  )}
                 </span>
                 <MoreInDetails
-                  texts={isLong(reasonWords(view)) ? [reasonWords(view)] : []}
+                  texts={
+                    longReason
+                      ? [reasonWords(view)]
+                      : argument.length >= 400
+                        ? [argument]
+                        : []
+                  }
                 />
               </>
             )}

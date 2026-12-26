@@ -1265,6 +1265,9 @@ export class HttpTransport implements ClientTransport {
   repairLocalModelRuntime(signal?: AbortSignal) {
     return wire.repairLocalModelRuntime(this.base, this.session(), signal);
   }
+  knowledgeAtAGlance(signal?: AbortSignal) {
+    return wire.getKnowledgeAtAGlance(this.base, this.session(), signal);
+  }
   searchHealth(signal?: AbortSignal) {
     return wire.getSearchHealth(this.base, this.session(), signal);
   }

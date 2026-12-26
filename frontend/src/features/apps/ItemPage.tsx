@@ -33,6 +33,9 @@ import {
 import { ModalTask } from '../../ui/overlays';
 import { SettingsGroup, StatusLine } from '../settings/anatomy';
 import { APP_APPROVALS } from '../shell/approval-levels';
+import { usePhone } from '../../ui/on-your-computer';
+import { PhoneBack } from '../projects/PhoneProjects';
+import { PhonePlace, PhonePlaceActions } from '../shell/PhonePlace';
 import { useWorkspaceActions } from '../shell/workspace-actions';
 import AccessSheet, { ToolGroups } from './AccessSheet';
 import { TryInSandbox, useSandboxesOpenHere } from '../settings/TryInSandbox';
@@ -478,6 +481,7 @@ function Detail({
   const { controller } = useRuntime();
   const navigate = useNavigate();
   const workspace = useWorkspaceActions();
+  const phone = usePhone();
   const catalog = useAppCatalog();
   const heading = useRef<HTMLHeadingElement>(null);
   const [detail, setDetail] = useState<IntegrationDetail | null>(null);
@@ -791,18 +795,42 @@ function Detail({
   const skillsFor = appSkills.items.filter(
     (skill) => skill.parent_id !== entry.id,
   );
+  const more = menu.length > 0 && (
+    <Menu
+      label={`More for ${name}`}
+      actions={menu}
+      iconOnly
+      variant="ghost"
+      className={phone ? 'icon-action icon-action-sm' : undefined}
+    >
+      <MoreHorizontal size={phone ? 20 : 18} aria-hidden />
+    </Menu>
+  );
   return (
     <article className="app-detail stack" aria-labelledby="app-detail-title">
-      <Link className="settings-link app-back" to={back}>
-        <ArrowLeft size={14} aria-hidden />{' '}
-        {kind === 'skill' ? 'Skills' : 'Apps'}
-      </Link>
+      {phone ? (
+        <>
+          <PhonePlace back={<PhoneBack to={back} />}>
+            <h1 id="app-detail-title" ref={heading} tabIndex={-1}>
+              {name}
+            </h1>
+          </PhonePlace>
+          <PhonePlaceActions>{more}</PhonePlaceActions>
+        </>
+      ) : (
+        <Link className="settings-link app-back" to={back}>
+          <ArrowLeft size={14} aria-hidden />{' '}
+          {kind === 'skill' ? 'Skills' : 'Apps'}
+        </Link>
+      )}
       <header className="app-detail-header">
-        <AppIcon icon={entry.icon} size={56} />
+        <AppIcon icon={entry.icon} size={phone ? 40 : 56} />
         <div className="app-detail-title">
-          <h3 id="app-detail-title" ref={heading} tabIndex={-1}>
-            {name}
-          </h3>
+          {!phone && (
+            <h3 id="app-detail-title" ref={heading} tabIndex={-1}>
+              {name}
+            </h3>
+          )}
           <span className="app-card-meta">
             {/* An account's overview says it's part of Row-Bot: no "Built in" chip as well. */}
             {!account && <Publisher entry={entry} />}
@@ -814,16 +842,7 @@ function Detail({
         </div>
         <div className="app-detail-actions">
           {primary}
-          {menu.length > 0 && (
-            <Menu
-              label={`More for ${name}`}
-              actions={menu}
-              iconOnly
-              variant="ghost"
-            >
-              <MoreHorizontal size={18} aria-hidden />
-            </Menu>
-          )}
+          {!phone && more}
         </div>
       </header>
       {about.package && (

@@ -127,6 +127,8 @@ class ConversationApprovalView(WireModel):
     full_autonomy_confirmed: bool
     # False where other people share the conversation (a channel thread): Auto at most.
     full_autonomy_available: bool
+    # The level the chat's agent works on at most, whatever the chat's own; None when it follows the chat's.
+    agent_level: Literal["block", "approve", "auto", "full"] | None = None
 
 
 class ConversationAppPayload(WireModel):
@@ -3307,6 +3309,15 @@ class SearchHealthView(WireModel):
     action: SearchHealthAction | None = None
 
 
+class KnowledgeAtAGlance(WireModel):
+    """What a phone's Home says of Knowledge, in one read. A part that can't be read is left out."""
+
+    schema_version: Literal[1]
+    memories: int | None = Field(default=None, ge=0)
+    documents: int | None = Field(default=None, ge=0)
+    search: SearchHealthView | None = None
+
+
 class SpeechModelInstallRequest(WireModel):
     model_id: SpeechModelId
     # The size the Download button showed; the download starts only while it still holds.
@@ -5282,6 +5293,8 @@ class DataRestoreReview(WireModel):
     bytes: int = Field(ge=0)
     left_out: list[Annotated[str, StringConstraints(max_length=200)]] = Field(max_length=10)
     sign_in_again: list[DataBackupSignIn] = Field(max_length=100)
+    # Memory is off now and on in this backup: the review says so before the person confirms.
+    turns_memory_on: bool = False
 
 
 class DataBackupCommand(WireModel):
@@ -10861,6 +10874,8 @@ class ApprovalRequired(WireModel):
     reason: str = Field(default="", max_length=1024)
     # Asked again because what it asks changed after the person answered.
     changed: bool = False
+    # Its reason (or each action) is a file and its difference, line by line: shown as code.
+    file_changes: bool = False
     risk_class: Literal["low", "medium", "high", "critical", "unknown"] = "unknown"
     scope: str = Field(default="", max_length=1024)
     safe_argument_summary: str = Field(default="", max_length=1024)
@@ -11694,6 +11709,8 @@ class ProjectDocumentList(WireModel):
     revision: str = Field(min_length=64, max_length=64)
     items: list[ProjectDocument] = Field(max_length=100)
     limit: int = Field(ge=1, le=100)
+    # Memory is off: a waiting document is only made searchable, never read.
+    memory_off: bool = False
 
 
 class ProjectDocumentsAddRequest(WireModel):
@@ -12534,6 +12551,8 @@ class ApprovalView(WireModel):
                                                                                              max_length=200)
     # Asked again because what it asks changed after the person answered.
     changed: bool = False
+    # Its reason (or each action) is a file and its difference, line by line: shown as code.
+    file_changes: bool = False
     risk_class: Literal["low", "medium", "high", "critical", "unknown"] = "unknown"
     scope: str = Field(default="", max_length=1024)
     safe_argument_summary: str = Field(default="", max_length=1024)

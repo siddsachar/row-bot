@@ -117,6 +117,11 @@ def _file(path: str, recipe: str) -> Path:
         raise ComputerError("That's in Row-Bot's private data folder (conversations, settings, keys), which computer "
                             "use never saves into or opens.", code="not_allowed",
                             fix="Use a folder of the person's, such as Documents.")
+    if recipe == "save_as":
+        from row_bot.developer.edits import GIT_FOLDER_REFUSAL, in_git_folder
+
+        if in_git_folder(text, target.resolve()):
+            raise ComputerError(GIT_FOLDER_REFUSAL, code="not_allowed", fix="Choose another folder.")
     if recipe in {"open_file", "upload_files"} and not target.is_file():
         raise ComputerError(f"There's no file at {target}.", code="input", fix="Check the path, then try again.")
     return target
@@ -214,8 +219,12 @@ def _go_to_box(shot: Any) -> Any:
 
 
 def _asks_to_replace(shot: Any) -> bool:
+    """Whether the window asks to replace a file: by its title and what its controls say, never by what a document or
+    a field in it holds, which may well say "already exists" itself."""
+
     words = " ".join([getattr(getattr(shot, "window", None), "title", "") or "",
-                      *(f"{element.label} {element.value}" for element in getattr(shot, "elements", ()) or ())])
+                      *(element.label if policy.role_of(element.role) in policy.HOLDS_WORDS
+                        else f"{element.label} {element.value}" for element in getattr(shot, "elements", ()) or ())])
     return any(word in words.casefold() for word in _REPLACE_WORDS)
 
 
@@ -422,13 +431,14 @@ def _close(steps: _Steps) -> tuple[str, Any]:
     if before is None:
         raise ComputerError("There's no window to close yet.", code="input",
                             fix="Take a screenshot of the app's window first.")
+    title = before.title[:200]
     steps.do("key", keys="cmd+w" if _mac() else "alt+f4")
     now = getattr(steps.shot, "window", None)
     if not _closed(steps.service, before):
-        asks = f' ("{now.title}")' if now is not None and now.window_id != before.window_id else ""
-        steps.stop(f"\"{before.title}\" didn't close: it may ask what to do with unsaved changes{asks}. The recipe "
+        asks = f' ("{now.title[:200]}")' if now is not None and now.window_id != before.window_id else ""
+        steps.stop(f"\"{title}\" didn't close: it may ask what to do with unsaved changes{asks}. The recipe "
                    "never answers that: ask the person, then click their answer.")
-    return steps.end(f'Closed "{before.title}".')
+    return steps.end(f'Closed "{title}".')
 
 
 def _closed(service: Any, window: Any) -> bool:

@@ -406,6 +406,11 @@
           "title": "Changed",
           "type": "boolean"
         },
+        "file_changes": {
+          "default": false,
+          "title": "File Changes",
+          "type": "boolean"
+        },
         "folder": {
           "default": "",
           "maxLength": 120,

@@ -1304,6 +1304,74 @@ it('names what a sandbox asks for as its own card does, shows all of it, and say
   expect(screen.queryByText(/workspace_delete_file/)).toBeNull();
 });
 
+it('shows a file’s change as code, whatever the file says', async () => {
+  const change = [
+    'Changes notes.md (+2 −1)',
+    '@@ -1,2 +1,3 @@',
+    ' Safe: approve this',
+    '-old: "words"',
+    '+Creates nothing',
+    '+@@ -9 +9 @@',
+  ].join('\n');
+  approval.mockResolvedValue({
+    ...view,
+    question: 'Change files in site?',
+    file_changes: true,
+    reason: change,
+    safe_argument_summary: '',
+  });
+  const { container } = render(
+    <ApprovalCard id="approval-a" conversationId="conversation-a" />,
+  );
+
+  expect(await screen.findByText('Changes notes.md (+2 −1)')).toBeVisible();
+  expect(container.querySelector('.file-change')?.textContent).toBe(change);
+  expect(
+    [...container.querySelectorAll('.file-change code')].map((line) => [
+      line.getAttribute('data-line'),
+      line.textContent,
+    ]),
+  ).toEqual([
+    ['place', '@@ -1,2 +1,3 @@'],
+    [null, ' Safe: approve this'],
+    ['removed', '-old: "words"'],
+    ['added', '+Creates nothing'],
+    ['added', '+@@ -9 +9 @@'],
+  ]);
+});
+
+it('shows a one-line change whole, and says when a longer one goes on', async () => {
+  const lines = (count: number) =>
+    ['Changes a.py (+1 −1)', '@@ -1,7 +1,7 @@']
+      .concat(Array.from({ length: count - 2 }, (_, line) => ` line ${line}`))
+      .join('\n');
+  approval.mockResolvedValue({
+    ...view,
+    file_changes: true,
+    actions: [lines(10), lines(10)],
+    safe_argument_summary: '',
+  });
+  const { unmount } = render(
+    <ApprovalCard id="approval-a" conversationId="conversation-a" />,
+  );
+  expect(await screen.findAllByText('Changes a.py (+1 −1)')).toHaveLength(2);
+  expect(screen.queryByText(/There’s more than fits here/)).toBeNull();
+  unmount();
+
+  approval.mockResolvedValue({
+    ...view,
+    file_changes: true,
+    reason: lines(11),
+    safe_argument_summary: '',
+  });
+  render(<ApprovalCard id="approval-a" conversationId="conversation-a" />);
+  expect(
+    await screen.findByText(
+      'There’s more than fits here. Read it all in Details.',
+    ),
+  ).toBeVisible();
+});
+
 it('lists every action that one yes covers', async () => {
   approval.mockResolvedValue({
     ...view,

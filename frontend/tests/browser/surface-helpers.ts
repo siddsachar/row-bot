@@ -6,6 +6,7 @@ import {
   screenshot,
   writeEvidence,
 } from './evidence';
+import type { LearningSnapshot } from '../../src/api/types';
 import { openConversation } from './unified-helpers';
 
 export function fixtureHeaders(): Record<string, string> {
@@ -20,6 +21,41 @@ export function fixtureHeaders(): Record<string, string> {
     // fixture call then fails with ECONNRESET.
     Connection: 'close',
   };
+}
+
+/**
+ * Turns on "Train during quiet hours" on Settings › Learning, and waits until
+ * the page has read the change: an answer to the download ask sent before that
+ * is refused (409) and sent again, which the browser logs.
+ */
+export async function trainInQuietHours(page: Page) {
+  const changed = page.waitForResponse(
+    async (response) =>
+      new URL(response.url()).pathname === '/api/v1/learning' &&
+      (await response
+        .json()
+        .then(
+          (learning: LearningSnapshot) =>
+            learning.personal_model.train_in_quiet_hours,
+        )
+        .catch(() => false)),
+  );
+  await page.getByRole('switch', { name: 'Train during quiet hours' }).click();
+  await changed;
+}
+
+/** The same, answering its download ask with "Not now". */
+export async function trainWithoutDownload(page: Page) {
+  await trainInQuietHours(page);
+  await page
+    .getByRole('dialog', { name: /^Download the training engine/ })
+    .getByRole('button', { name: 'Not now', exact: true })
+    .click();
+  await expect(
+    page
+      .locator('.toast-message')
+      .filter({ hasText: 'Not downloading for now.' }),
+  ).toBeVisible();
 }
 
 /**

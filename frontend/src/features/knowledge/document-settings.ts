@@ -14,6 +14,10 @@ import {
 export function useDocumentSettings(): {
   documents: SettingsSnapshot['documents'] | undefined;
   mutation: SettingsMutationIO | null;
+  /** Memory is off: no model reads a document, it is only made searchable. */
+  memoryOff: boolean;
+  /** A check said otherwise: memory was switched in a chat or on another device. */
+  memoryChecked: (off: boolean) => void;
 } {
   const { controller } = useRuntime();
   const state = useClientState('handshake');
@@ -27,6 +31,7 @@ export function useDocumentSettings(): {
   const drafts = useRef({ session, owner: new SettingsDraftOwner() });
   if (drafts.current.session !== session)
     drafts.current = { session, owner: new SettingsDraftOwner() };
+  const [reads, setReads] = useState(0);
   useEffect(() => {
     if (!session) return;
     const abort = new AbortController();
@@ -38,7 +43,7 @@ export function useDocumentSettings(): {
       () => undefined,
     );
     return () => abort.abort();
-  }, [controller, session, epoch]);
+  }, [controller, session, epoch, reads]);
   const snapshot = loaded?.session === session ? loaded.snapshot : null;
   const mutation: SettingsMutationIO | null = snapshot
     ? {
@@ -55,5 +60,16 @@ export function useDocumentSettings(): {
         defaults: snapshot.defaults?.documents,
       }
     : null;
-  return { documents: snapshot?.documents, mutation };
+  // Settings that can't be read leave memory off, as the server does.
+  const memoryOff =
+    snapshot?.knowledge.memory_enabled === false ||
+    snapshot?.tool_settings_unreadable === true;
+  return {
+    documents: snapshot?.documents,
+    mutation,
+    memoryOff,
+    memoryChecked: (off) => {
+      if (snapshot && off !== memoryOff) setReads((value) => value + 1);
+    },
+  };
 }

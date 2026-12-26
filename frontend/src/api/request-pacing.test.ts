@@ -1,6 +1,11 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import {
   handshake,
+  placeRead,
+  readPlacesChanged,
+  getSkillOffers,
+  getAttention,
+  type ReadPlace,
   listConversations,
   getConversation,
   getConversationLinks,
@@ -31,6 +36,9 @@ import {
   readNativeTerminal,
   readVideoSceneFrame,
   writeNativeTerminal,
+  readClaudeSignIn,
+  writeClaudeSignIn,
+  getProfiles,
   sendBrowserInput,
   type ConversationRenameCommand,
   type SessionProof,
@@ -214,6 +222,85 @@ it('sends typed terminal keys and the reads that echo them on their own budget (
     ),
   );
   expect(fetcher).toHaveBeenCalledTimes(128);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('sends the keys typed in Claude’s sign-in, and the reads that echo them, on the terminal’s budget', async () => {
+  vi.useFakeTimers();
+  const { proof, command } = mutationFixture();
+  const fetcher = vi.fn(async (url: string) => ({
+    ok: true,
+    json: async () =>
+      url.endsWith('/input')
+        ? { ok: true }
+        : url.includes('/claude-plan/sign-in/')
+          ? {
+              cursor: 0,
+              latest: 0,
+              truncated: false,
+              frames: [],
+              status: 'running',
+              progress: 'waiting',
+            }
+          : { command_id: crypto.randomUUID(), status: 'accepted' },
+  }));
+  vi.stubGlobal('fetch', fetcher);
+  // Forty keys, each followed by a read of its echo, go out at once.
+  const typed = Promise.allSettled(
+    Array.from({ length: 40 }, (_, index) =>
+      Promise.allSettled([
+        writeClaudeSignIn('', proof, 'sign-in-a', { data: String(index) }),
+        readClaudeSignIn('', proof, 'sign-in-a', index),
+      ]),
+    ),
+  );
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  expect(fetcher).toHaveBeenCalledTimes(80);
+  await typed;
+  // Commands and background reads keep their whole budgets.
+  void Promise.allSettled([
+    ...Array.from({ length: 8 }, () =>
+      sendConversationCommand('', 'conversation-a', command(), proof, 'key'),
+    ),
+    ...Array.from({ length: 20 }, () => listConversations('', proof)),
+  ]);
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  expect(fetcher).toHaveBeenCalledTimes(108);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('never sends more views than the server lets through, whichever screens ask for them', async () => {
+  // The Video panel, tried again and again: its reads, the outputs and the profiles are all views on the
+  // server (60, and 4 a second). The profiles used to go out as background reads on top of the rest (429).
+  vi.useFakeTimers();
+  let tokens = 60;
+  let at = performance.now();
+  const refused: string[] = [];
+  const fetcher = vi.fn(async (url: string) => {
+    const now = performance.now();
+    tokens = Math.min(60, tokens + ((now - at) * 4) / 1000);
+    at = now;
+    if (tokens < 1) refused.push(url);
+    else tokens--;
+    return { ok: true, json: async () => ({}) };
+  });
+  vi.stubGlobal('fetch', fetcher);
+  const proof: SessionProof = {
+    client_session_id: crypto.randomUUID(),
+    csrf_token: 'synthetic'.repeat(8),
+  };
+  const reads = Promise.allSettled(
+    Array.from({ length: 20 }, () => [
+      getOutputs('', proof),
+      getVideoEdits('', proof),
+      getOutputs('', proof),
+      getProfiles('', proof),
+    ]).flat(),
+  );
+  await vi.runAllTimersAsync();
+  await reads;
+  expect(fetcher).toHaveBeenCalledTimes(80);
+  expect(refused).toEqual([]);
   expect(vi.getTimerCount()).toBe(0);
 });
 
@@ -1102,4 +1189,98 @@ it('opens the chat the person picked before its panels’ reads, and a burst of 
   await vi.runAllTimersAsync();
   await Promise.all([panels, ...opens]);
   expect(vi.getTimerCount()).toBe(0);
+});
+
+function readFixture() {
+  const proof: SessionProof = {
+    client_session_id: crypto.randomUUID(),
+    csrf_token: 'synthetic'.repeat(8),
+  };
+  const sent: string[] = [];
+  vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
+    // Not what an earlier test left waiting.
+    if (JSON.stringify(init.headers).includes(proof.client_session_id))
+      sent.push(`${init.method} ${url.replace('/api/v1', '')}`);
+    return new Promise(() => undefined);
+  });
+  /** 20 answered at once, then as many as asked for wait in the line. */
+  const fill = async (waiting: number) => {
+    for (let i = 0; i < 20 + waiting; i++)
+      void getAttention('', proof).catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(0);
+    sent.length = 0;
+  };
+  return { proof, sent, fill };
+}
+const placed = (place: () => ReadPlace) => {
+  const abort = new AbortController();
+  placeRead(abort.signal, place);
+  return abort;
+};
+
+it('sends what the screen on show needs before 30 background reads that were waiting', async () => {
+  vi.useFakeTimers();
+  const { proof, sent, fill } = readFixture();
+  await fill(30);
+  const { signal } = placed(() => 'first');
+  void listConversations('', proof, 200, undefined, signal).catch(() => {});
+  await vi.advanceTimersByTimeAsync(0);
+  expect(sent).toEqual(['GET /conversations?limit=200']);
+
+  // Screens opened over and over stay under the server's 30: then they take turns too.
+  for (let i = 0; i < 20; i++)
+    void listConversations('', proof, 200, undefined, signal).catch(() => {});
+  await vi.advanceTimersByTimeAsync(0);
+  expect(sent.length).toBeLessThanOrEqual(6);
+});
+
+it('holds a read whose screen was left, at no cost to the others, until that screen shows again', async () => {
+  vi.useFakeTimers();
+  const { proof, sent, fill } = readFixture();
+  await fill(0);
+  let onShow = true;
+  const { signal } = placed(() => (onShow ? 'turn' : 'later'));
+  void getSkillOffers('', proof, 'chat-a', signal).catch(() => {});
+  void listConversations('', proof, 50).catch(() => {});
+  onShow = false;
+  readPlacesChanged();
+  // The next free place goes to the read behind it, and the held one is never sent.
+  await vi.advanceTimersByTimeAsync(600);
+  expect(sent).toEqual(['GET /conversations?limit=50']);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(sent).toHaveLength(1);
+
+  onShow = true;
+  readPlacesChanged();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(sent[1]).toBe('GET /conversations/chat-a/skill-offers');
+});
+
+it('gives the place of a read that was called off to the next one at once', async () => {
+  vi.useFakeTimers();
+  const { proof, sent, fill } = readFixture();
+  await fill(0);
+  const called = Array.from({ length: 10 }, () => new AbortController());
+  for (const { signal } of called)
+    void getSkillOffers('', proof, 'chat-a', signal).catch(() => {});
+  void listConversations('', proof, 50).catch(() => {});
+  await vi.advanceTimersByTimeAsync(0);
+  called.forEach((abort) => abort.abort());
+  await vi.advanceTimersByTimeAsync(600);
+  expect(sent).toEqual(['GET /conversations?limit=50']);
+});
+
+it('never holds back a write, whatever its screen', async () => {
+  vi.useFakeTimers();
+  const { proof, fetcher } = mutationFixture();
+  const { signal } = placed(() => 'later');
+  void saveDraft(
+    '',
+    proof,
+    'conversation-a',
+    { expected_revision: '0', text: 'kept', attachment_refs: [] },
+    signal,
+  ).catch(() => {});
+  await vi.advanceTimersByTimeAsync(0);
+  expect(fetcher).toHaveBeenCalledTimes(1);
 });
