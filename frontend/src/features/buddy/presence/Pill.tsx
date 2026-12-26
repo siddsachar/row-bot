@@ -6,6 +6,7 @@ import {
   useState,
   type CSSProperties,
 } from 'react';
+import { flushSync } from 'react-dom';
 import { BuddyAvatar } from '../BuddyAvatar';
 import type { LivingBuddyHandle } from '../living/LivingBuddy';
 import type { BuddyMediaLoader } from '../media';
@@ -98,9 +99,21 @@ export function Pill({
       setWraps(Boolean(question && question.offsetHeight > 30));
     };
     measure();
+    if (!copy) return;
+    // Its window can open at another width than it keeps: on a scaled display, or as it moves to one. The copy is
+    // as tall as its words need, whatever the window's height, so growing never measures again. Drawn at once:
+    // Approve is never painted by an older measurement.
+    const sizes =
+      typeof ResizeObserver === 'undefined'
+        ? null
+        : new ResizeObserver(() => flushSync(measure));
+    sizes?.observe(copy);
     const fonts = document.fonts as FontFaceSet | undefined;
     fonts?.addEventListener?.('loadingdone', measure);
-    return () => fonts?.removeEventListener?.('loadingdone', measure);
+    return () => {
+      sizes?.disconnect();
+      fonts?.removeEventListener?.('loadingdone', measure);
+    };
   }, [copy, label, says]);
   const more = asking && (Boolean(says) || wraps);
   const grows =
