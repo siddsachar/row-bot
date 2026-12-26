@@ -35,6 +35,7 @@ import {
 import {
   VideoEditIoContext,
   editLive,
+  editStatus,
   editTitle,
   useVideoEdits,
 } from './video-edits';
@@ -150,7 +151,7 @@ function RunningSection({ conversationId }: { conversationId: string }) {
     ...edits.items.filter(editLive).map((view) => ({
       id: `edit:${view.edit_id}`,
       name: editTitle(view),
-      meta: view.progress == null ? 'Working' : `${view.progress}%`,
+      meta: editStatus(view, null).label,
       stopLabel: `Stop ${editTitle(view)}`,
       stop: async () => {
         if (editIo) edits.merge(await editIo.stop(view.edit_id));
