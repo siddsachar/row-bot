@@ -164,8 +164,12 @@ def _wait_for(kind: str, label: str, then: str = "", process_id: str = "", comma
                 if refusal:
                     return refusal
                 from row_bot.data_paths import workspace_folder
+                from row_bot.tools.approval_gate import decided_by
+                from row_bot.tools.shell_tool import classify_command
 
-                spec.update(command=command, text=text, folder=str(workspace_folder()))
+                spec.update(command=command, text=text, folder=str(workspace_folder()),
+                            reads=classify_command(command) == "safe" and (
+                                classify_command(command, cwd=workspace_folder()) == "safe" or decided_by() != "person"))
             else:
                 spec.update(url=url, text=text)
         elif kind == "time":

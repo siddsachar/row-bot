@@ -103,8 +103,9 @@ one chat can run a whole project.
 
 - **Row-Bot links to your other chats** - ask it to find a chat, and its answer has a link that opens it, under the
   chat's current name. In chat apps, emails and exports, the name stands there instead.
-- **Developer edits leave Git's own files alone** - in a code folder, Row-Bot's file edits don't change `.git`. Branches
-  and commits go through Git, as before, and files like `.gitignore` and `.github` are edited as usual.
+- **File edits leave Git's own files alone** - Row-Bot's file edits don't change `.git`, in a code folder or anywhere
+  else. Branches and commits go through Git, as before, and files like `.gitignore` and `.github` are edited as usual.
+  In a code folder inside a bigger repository, a patch now lands in that folder.
 
 ### Apps
 

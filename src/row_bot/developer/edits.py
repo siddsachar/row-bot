@@ -17,6 +17,7 @@ import uuid
 from row_bot import text_files
 from row_bot.developer import change_ledger
 from row_bot.developer.change_ledger import ChangeSet, FileChange
+from row_bot.developer.git_places import folder_prefix, looks_like_git_folder, own_git_environment
 from row_bot.developer.sandbox import ApprovalDecision, decide_action
 from row_bot.developer.state import ApprovalMode
 from row_bot.developer.storage import get_workspace
@@ -96,8 +97,19 @@ def _is_git_folder(folder: pathlib.Path) -> bool:
     if not os.path.lexists(folder):
         return False
     beside = folder.parent / ".git"
-    return (os.path.lexists(beside) and os.path.samefile(folder, beside)) or (
-        (folder / "HEAD").is_file() and (folder / "objects").is_dir() and (folder / "refs").is_dir())
+    return (os.path.lexists(beside) and os.path.samefile(folder, beside)) or looks_like_git_folder(folder)
+
+
+def in_git_folder(written: str, target: pathlib.Path, root: pathlib.Path | None = None) -> bool:
+    """Whether *written*, which leads to *target* once links are followed, is inside Git's own folder, at any depth
+    below *root* (the whole path without one). What can't be read counts as inside."""
+    names = [*written.replace("\\", "/").split("/"), *(target.relative_to(root) if root else target).parts]
+    folders = [folder for folder in (target, *target.parents)
+               if root is None or (folder != root and folder.is_relative_to(root))]
+    try:
+        return any(is_git_name(name) for name in names) or any(_is_git_folder(folder) for folder in folders)
+    except OSError:
+        return True
 
 
 def refuse_git_folder(root: pathlib.Path, rel_path: str, target: pathlib.Path) -> None:
@@ -106,13 +118,7 @@ def refuse_git_folder(root: pathlib.Path, rel_path: str, target: pathlib.Path) -
     *target* is where *rel_path* leads once links are followed; both are checked, at any depth. What can't be read
     is refused too.
     """
-    names = [*rel_path.replace("\\", "/").split("/"), *target.relative_to(root).parts]
-    inside = [folder for folder in (target, *target.parents) if folder != root and folder.is_relative_to(root)]
-    try:
-        refused = any(is_git_name(name) for name in names) or any(_is_git_folder(folder) for folder in inside)
-    except OSError:
-        refused = True
-    if refused:
+    if in_git_folder(rel_path, target, root):
         raise ValueError(GIT_FOLDER_REFUSAL)
 
 
@@ -270,9 +276,15 @@ def apply_patch_to_workspace(
         target = _validate_relative_path(root, path, strip_git_prefix=False)
         before[path] = target.read_text(encoding="utf-8", errors="replace") if target.exists() else None
 
+    # A patch's paths count from the code folder, also when that is a folder inside a bigger repository: there Git
+    # works from the repository's own folder, as it reads the two kinds of patch headers differently anywhere else.
+    prefix, env = pathlib.PurePosixPath(folder_prefix(root)), own_git_environment(root)
+    top = root.parents[len(prefix.parts) - 1] if prefix.parts else root
+    apply = ["git", "apply", *([f"--directory={prefix}"] if prefix.parts else [])]
     check = subprocess.run(
-        ["git", "apply", "--check", "--whitespace=nowarn", "-"],
-        cwd=str(root),
+        [*apply, "--check", "--whitespace=nowarn", "-"],
+        cwd=str(top),
+        env=env,
         input=patch.encode("utf-8"),
         capture_output=True,
         timeout=30,
@@ -282,8 +294,9 @@ def apply_patch_to_workspace(
         raise ValueError((diagnostic.decode("utf-8", errors="replace") if isinstance(diagnostic, bytes) else diagnostic).strip())
 
     applied = subprocess.run(
-        ["git", "apply", "--whitespace=nowarn", "-"],
-        cwd=str(root),
+        [*apply, "--whitespace=nowarn", "-"],
+        cwd=str(top),
+        env=env,
         input=patch.encode("utf-8"),
         capture_output=True,
         timeout=30,

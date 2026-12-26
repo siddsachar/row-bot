@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 
 from row_bot.developer import change_ledger
 from row_bot.developer.change_ledger import FileChange
+from row_bot.developer.git_places import folder_prefix, own_git_environment, unasked_git_environment
 from row_bot.developer.sandbox import ApprovalDecision, decide_action
 from row_bot.developer.state import ApprovalMode
 from row_bot.process_cancellation import run_cancellable_subprocess
@@ -674,6 +675,13 @@ def _command_environment() -> dict[str, str]:
     return command_environment()
 
 
+def _workspace_environment(root: pathlib.Path, *, reads: bool, lookalike: bool) -> dict[str, str]:
+    """The same for a command that only *reads* and that the person didn't approve themself: Git uses no folder that
+    only looks like its own."""
+    env = _command_environment()
+    return {**env, **unasked_git_environment(root, env, lookalike=lookalike)} if reads or lookalike else env
+
+
 def command_environment() -> dict[str, str]:
     """A workspace command's environment (the agent's shell, Developer Studio): Row-Bot's, without saved keys
     or Row-Bot's own secrets, and without Row-Bot's own Python (G8: ``pip install`` went into the app itself).
@@ -1097,6 +1105,12 @@ def run_workspace_command(
             )
     if refused := _outside_refusal(command, workspace, root):
         return refused
+    lookalike = False
+    if action == "run_safe_command" and not reviewed_tool and getattr(workspace, "execution_mode", "") != "docker":
+        from row_bot.tools.shell_tool import git_reads_a_lookalike
+
+        lookalike = git_reads_a_lookalike(command, root)
+        action = "run_command" if lookalike else action
     decision = decide_action(approval_mode, action)  # type: ignore[arg-type]
     if decision.requires_approval and detected_test and getattr(workspace, "execution_mode", "") == "docker":
         decision = ApprovalDecision("allow", "The project's detected commands run in the container without asking.")
@@ -1138,7 +1152,8 @@ def run_workspace_command(
         cwd=str(root),
         timeout=timeout,
         text=True,
-        env=_command_environment(),
+        env=_workspace_environment(root, reads=action == "run_safe_command" and not reviewed_tool,
+                                   lookalike=lookalike and not confirmed),
     )
     if completed.timed_out:
         return CommandResult(
@@ -1187,15 +1202,18 @@ def run_workspace_shell_command(
     thread_id: str,
     timeout: int = 120,
     confirmed: bool = False,
+    by_person: bool | None = None,
 ) -> CommandResult:
     """Run a shell command in the workspace and ledger file side effects.
 
     This is the Developer-native escape hatch for repo-specific commands.
-    Action-capable commands follow the shared thread approval mode.
+    Action-capable commands follow the shared thread approval mode. *by_person*: whether the person themself
+    *confirmed* it (as when it isn't given), not the reviewer or a standing rule.
     """
     from row_bot.data_paths import is_private_data_path
     from row_bot.tools.command_paths import Reach
-    from row_bot.tools.shell_tool import outside_workspace_reach, private_data_reach, private_data_refusal
+    from row_bot.tools.shell_tool import (git_reads_a_lookalike, outside_workspace_reach, private_data_reach,
+                                          private_data_refusal)
 
     root = pathlib.Path(workspace_path).expanduser().resolve()
     if not root.exists() or not root.is_dir():
@@ -1217,13 +1235,16 @@ def run_workspace_shell_command(
         )
     if refused := _outside_refusal(command, workspace, root):
         return refused
+    lookalike = False
     if getattr(workspace, "execution_mode", "") != "docker":
         reach = Reach.NO if is_private_data_path(root) else private_data_reach(command, root)
         if reach is Reach.YES and (refused := private_data_refusal()):
             return CommandResult(command=command, cwd=str(root), returncode=None, stderr=refused,
                                  decision=ApprovalDecision("block", refused))
         # A read outside the code folder asks, as the file tools do (5.6 run_cmd); in the container it can't reach.
-        if action == "run_safe_command" and (reach is not Reach.NO or outside_workspace_reach(command, root, root)):
+        lookalike = action == "run_safe_command" and git_reads_a_lookalike(command, root)
+        if action == "run_safe_command" and (lookalike or reach is not Reach.NO
+                                            or outside_workspace_reach(command, root, root)):
             action = "run_command"
     decision = decide_action(approval_mode, action)  # type: ignore[arg-type]
     decision = _apply_docker_network_policy(workspace, action, decision)
@@ -1267,7 +1288,8 @@ def run_workspace_shell_command(
         cwd=str(root),
         timeout=timeout,
         text=True,
-        env=_command_environment(),
+        env=_workspace_environment(root, reads=action == "run_safe_command",
+                                   lookalike=lookalike and not (confirmed if by_person is None else by_person)),
     )
     if completed.timed_out:
         return CommandResult(
@@ -1383,6 +1405,7 @@ def _git_status_paths(root: pathlib.Path) -> set[str]:
         proc = subprocess.run(
             ["git", "status", "--porcelain", "-uall"],
             cwd=str(root),
+            env=own_git_environment(root),
             capture_output=True,
             text=True,
             timeout=10,
@@ -1400,14 +1423,17 @@ def _git_status_paths(root: pathlib.Path) -> set[str]:
             paths.add(old_path.strip())
             rel = new_path.strip()
         paths.add(rel)
-    return paths
+    # Git counts these from the top of the repository; the code folder may be a folder inside it.
+    prefix = folder_prefix(root) if paths else ""
+    return {path.removeprefix(prefix) for path in paths if path.startswith(prefix)}
 
 
 def _head_text(root: pathlib.Path, rel_path: str) -> str | None:
     try:
         proc = subprocess.run(
-            ["git", "show", f"HEAD:{rel_path}"],
+            ["git", "show", f"HEAD:./{rel_path}"],
             cwd=str(root),
+            env=own_git_environment(root),
             capture_output=True,
             text=True,
             timeout=10,

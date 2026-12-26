@@ -368,6 +368,8 @@ def test_prepared_edits_import_through_existing_git_eol_policy(domain, monkeypat
     pending = d.sandbox.get_pending_change(saved.pending_change_id)
     calls = []
     def local_apply_only(args, **kwargs):
+        if args[-2:] == ["rev-parse", "--show-prefix"]:  # Where the folder is inside its repository.
+            return d.original_run(args, **kwargs)
         assert args[:2] == ["git", "apply"] and kwargs["cwd"] == str(d.root)
         if "--numstat" not in args:  # That only lists the patch's paths.
             calls.append(args)

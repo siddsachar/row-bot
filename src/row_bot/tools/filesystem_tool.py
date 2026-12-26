@@ -244,6 +244,15 @@ def _whole_workspace_refusal(operation: str, kwargs: dict, root_dir: str) -> str
         return ""
 
 
+def _git_folder_refusal(target: Path, written: str, root_dir: str = "") -> str:
+    """The refusal when a file saved as *written* would land in Git's own folder; "" for every other file. The same
+    at every approval level, as for Developer's edits."""
+    from row_bot.developer.edits import GIT_FOLDER_REFUSAL, in_git_folder
+
+    root = Path(root_dir).resolve() if root_dir else None
+    return f"{BLOCKED_PREFIX}{GIT_FOLDER_REFUSAL}" if in_git_folder(written, target, root) else ""
+
+
 # File operations that only read: outside the workspace they still ask, since they reach the person's
 # other files, but the card says reading.
 _READING_OPERATIONS = {"read_file", "list_directory", "file_search"}
@@ -740,6 +749,8 @@ def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
         asking = [path for key, path in paths.items() if not _within(path, root_dir)
                   and not (operation == "copy_file" and key == "source_path" and sandbox_files(path))]
         saving = paths.get(_SAVED_TO.get(operation, ""))
+        if saving is not None and (refusal := _git_folder_refusal(saving, kwargs[_SAVED_TO[operation]])):
+            return refusal
         if asking:
             # A file there now that this overwrites is said on the same card (#1822).
             replacing = [saving] if (saving is not None and operation in {"write_file", "copy_file"}
@@ -770,6 +781,13 @@ def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
             return _where_saved(operation, result, given, paths[_SAVED_TO[operation]], root_dir)
         return result
 
+    def _moves_into_git(kwargs: dict) -> str:
+        to = kwargs.get(_SAVED_TO.get(operation, ""))
+        if not isinstance(to, str) or not to.strip():
+            return ""
+        target = _absolute(to, root_dir)
+        return _git_folder_refusal(target, to, root_dir if _within(target, root_dir) else "")
+
     def _wrapped(**kwargs):
         given_source = kwargs.get("source_path")
         whole = (_delete_refusal(kwargs, root_dir) if operation == "file_delete" else
@@ -789,6 +807,8 @@ def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
         change = None
         if isinstance(saving, str):
             target = (Path(root_dir) / saving).resolve()
+            if _within(target, root_dir) and (refusal := _git_folder_refusal(target, saving, root_dir)):
+                return refusal
             # A path that climbs out is the tool's to refuse; anything else it changes asks by the level first.
             change = _change_for(operation, kwargs, target, root_dir, tool=card_name) if _within(target, root_dir) \
                 else None
@@ -827,7 +847,8 @@ def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
         _wrapped.row_bot_card = lambda kwargs: _delete_card(kwargs, root_dir)
     elif operation in _WHOLE_WORKSPACE_REFUSALS:
         # Read by the approval gate before it asks: moving the whole workspace gets no card (5.6 Shell-b).
-        _wrapped.row_bot_refuses_first = lambda kwargs: _whole_workspace_refusal(operation, kwargs, root_dir)
+        _wrapped.row_bot_refuses_first = lambda kwargs: (_whole_workspace_refusal(operation, kwargs, root_dir)
+                                                         or _moves_into_git(kwargs))
 
     # Rename to workspace_*; the scope note goes once, on the tool that saves a new file.
     new_name = _RENAMED.get(tool.name, f"workspace_{tool.name}")
@@ -1098,6 +1119,9 @@ def _make_export_to_pdf_tool(root_dir: str):
         out_path = _absolute(fname, root_dir)
         if is_private_data_path(out_path):
             return PRIVATE_DATA_PATH_REFUSAL
+        inside = _within(out_path, root_dir)
+        if refusal := _git_folder_refusal(out_path, fname, root_dir if inside else ""):
+            return refusal
         there = out_path.is_file()
         if _is_outside_workspace(fname, root_dir):
             refusal, _line = outside_workspace_refusal("export_to_pdf", [out_path], tool="export_to_pdf",

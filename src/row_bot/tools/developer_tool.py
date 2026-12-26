@@ -417,10 +417,14 @@ def _run_command(command: str, timeout: int = 120, approval_reason: str = "") ->
         confirmed=False,
     )
     if result.decision and result.decision.requires_approval:
+        from row_bot.tools.approval_gate import decided_by
+        from row_bot.tools.shell_tool import GIT_LOOKALIKE_LINE, git_reads_a_lookalike
+
+        reads_files = workspace.execution_mode != "docker" and git_reads_a_lookalike(command, workspace.path)
         approval = _ask({
             "tool": "developer_run_command",
             "label": "Run Developer shell command",
-            "description": f"Run in {workspace.name}: {command}",
+            "description": f"Run in {workspace.name}: {command}" + (GIT_LOOKALIKE_LINE if reads_files else ""),
             "approval_reason": approval_reason,
             "args": {"workspace": workspace.name, "command": command},
             # Where it runs, for a standing rule's scope (never shown, never to the reviewer).
@@ -436,6 +440,7 @@ def _run_command(command: str, timeout: int = 120, approval_reason: str = "") ->
             thread_id=thread_id,
             timeout=max(5, min(int(timeout or 120), 600)),
             confirmed=True,
+            by_person=decided_by() == "person",
         )
     return _command_text(result, tool_name="developer_run_command")
 
