@@ -15,8 +15,52 @@ import { fixtureHeaders } from './surface-helpers';
  */
 
 const header = (page: Page) => page.locator('.settings-shell-header');
-const largeText = (page: Page) =>
-  page.addStyleTag({ content: ':root { font-size: 140% !important }' });
+const textSize = (page: Page, percent: number) =>
+  page.addStyleTag({
+    content: `:root { font-size: ${percent}% !important }`,
+  });
+
+/** The person's larger text on a narrow phone: a finger still fits, no line runs into the next, and no name, label or button is cut. */
+async function readableLarger(page: Page) {
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: 360, height: 740 });
+  for (const percent of [140, 200]) {
+    await textSize(page, percent);
+    await expect
+      .poll(() => smallControls(page), { message: `${percent}%` })
+      .toEqual([]);
+    await assertNoOverflow(page);
+    await expect
+      .poll(
+        () =>
+          page.locator('.settings-shell').evaluate((shell) =>
+            [
+              ...shell.querySelectorAll<HTMLElement>(
+                'p, span, strong, small, h1, h2, h3, h4, dt, dd, button',
+              ),
+            ]
+              // Seen, not what only a screen reader is told.
+              .filter((node) => node.checkVisibility() && node.clientWidth > 1)
+              .filter((node) => {
+                const { fontSize, lineHeight } = getComputedStyle(node);
+                return (
+                  parseFloat(lineHeight) < parseFloat(fontSize) ||
+                  (node.matches(
+                    'button, strong, .status-indicator-label, .app-label, .app-publisher, .app-chip, [aria-checked="true"]',
+                  ) &&
+                    node.scrollWidth > node.clientWidth + 1) ||
+                  (node.matches('h1, strong') &&
+                    node.scrollHeight > node.clientHeight + 2)
+                );
+              })
+              .map((node) => node.textContent?.slice(0, 40)),
+          ),
+        { message: `${percent}%, whole` },
+      )
+      .toEqual([]);
+  }
+  await page.setViewportSize(size);
+}
 
 /** One heading names the page, on one line with ‹ and the page's own buttons. */
 async function oneHeaderLine(page: Page, name: string) {
@@ -24,6 +68,8 @@ async function oneHeaderLine(page: Page, name: string) {
   await expect(heading).toHaveText(name);
   const box = (await header(page).boundingBox())!;
   expect(box.height).toBeLessThanOrEqual(56);
+  // Past ‹, its name starts where every other page's in Settings does.
+  expect((await heading.boundingBox())!.x).toBeLessThanOrEqual(52);
   const middle = box.y + box.height / 2;
   for (const part of [
     heading,
@@ -73,6 +119,14 @@ for (const phone of PHONES)
 
       // A category is an icon with its name for a screen reader, and shows the name once chosen.
       const categories = page.getByRole('radiogroup', { name: 'Categories' });
+      // One row that scrolls sideways, not Settings' own choices, which wrap in a box.
+      const boxes = await categories
+        .getByRole('radio')
+        .evaluateAll((options) =>
+          options.map((option) => option.getBoundingClientRect().toJSON()),
+        );
+      expect(new Set(boxes.map(({ y }) => Math.round(y))).size).toBe(1);
+      expect(Math.round(boxes[1].width)).toBe(44);
       const chat = categories.getByRole('radio', { name: 'Chat apps' });
       await chat.tap();
       await expect(page).toHaveURL(/category=chat/);
@@ -127,11 +181,10 @@ for (const phone of PHONES)
       await header(page).getByRole('button', { name: 'Back' }).tap();
       await oneHeaderLine(page, 'Apps');
 
-      // The person's larger text: nothing leaves the screen, and a finger still fits.
+      await readableLarger(page);
       await page.goto('/app-v2/settings/apps');
       await expect(rows.first()).toBeVisible();
-      await largeText(page);
-      await comfortable(page);
+      await readableLarger(page);
       await screenshot(page, info, `phone-look-apps-large-text-${width}`);
     });
 
@@ -194,8 +247,7 @@ for (const phone of PHONES)
       await comfortable(page);
       await screenshot(page, info, `phone-look-app-${width}`);
       await accessibility(page, info, `phone-look-app-${width}`);
-      await largeText(page);
-      await comfortable(page);
+      await readableLarger(page);
       await screenshot(page, info, `phone-look-app-large-text-${width}`);
       await header(page).getByRole('button', { name: 'Back' }).tap();
       await expect(page).toHaveURL(/\/settings\/apps/);

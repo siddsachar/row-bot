@@ -2,7 +2,8 @@
  * Apps and Skills on a phone, in the look of Chats and Projects: one header
  * line, a search field with its + and filters, icon categories, flat rows and
  * a flat page for each app. Below 768px only; the shared rows, filters and
- * sizes are phone-chats.css's. Sheets keep their own look.
+ * sizes are phone-chats.css's, the background, headings and groups
+ * phone-settings.css's. Sheets keep their own look.
  */
 @media (max-width: 767px) {
   /* A page that names itself in Settings' header takes the place of its ‹ and name. */
@@ -14,28 +15,19 @@
   .settings-shell-header > .phone-title-slot .phone-place {
     margin-inline-start: -4px;
   }
+  /* An app's name shows only here, so large text never cuts it. */
   .settings-shell[data-mode] .settings-shell-header .phone-place > h1 {
-    margin-inline-start: 8px;
     white-space: normal;
+    -webkit-line-clamp: none;
   }
   .settings-shell-header > .phone-header-slot:empty {
     display: none;
-  }
-  .settings-shell-header .phone-place > h1:focus {
-    outline: none;
   }
 
   /* What Apps is, in one place: the page's own words, not Settings' line above them too. */
   .settings-page-content:has(.apps-library, .app-detail, .apps-advanced)
     > .settings-pane-header {
     display: none;
-  }
-  .settings-shell[data-mode='page']
-    .settings-page-content:has(.apps-library, .app-detail) {
-    background: var(--surface);
-  }
-  .settings-shell:has(.apps-library, .app-detail) > .settings-shell-header {
-    background: var(--surface);
   }
 
   .apps-library.stack {
@@ -73,9 +65,6 @@
     letter-spacing: 0;
     text-transform: none;
   }
-  .apps-library .settings-group-head {
-    padding: 0;
-  }
   .apps-results {
     gap: 0;
   }
@@ -90,7 +79,8 @@
   }
   :is(.app-card, .app-row, .app-hero) {
     display: grid;
-    grid-template-columns: 32px minmax(0, 1fr) auto;
+    /* With large text its state takes two lines before a name is broken. */
+    grid-template-columns: 32px minmax(0, 1fr) fit-content(40%);
     align-items: start;
     gap: 0 12px;
     height: auto;
@@ -144,6 +134,13 @@
     color: var(--text-secondary);
     font-size: var(--phone-label);
     line-height: var(--phone-row-line);
+    align-items: flex-start;
+  }
+  :is(.app-card, .app-row) > .status-indicator > .status-indicator-label {
+    white-space: normal;
+  }
+  :is(.app-card, .app-row) > .status-indicator > .status-indicator-dot {
+    margin-top: calc((var(--phone-row-line) - 7px) / 2);
   }
   .app-card-job,
   .app-hero-job {
@@ -273,6 +270,22 @@
   :is(.app-detail, .apps-advanced) .button.primary:hover:not(:disabled) {
     background-clip: padding-box;
   }
+  /* Advanced: the shared groups, and in them the shared rows' sizes. */
+  .apps-advanced .app-section {
+    padding: 8px 14px;
+  }
+  .apps-advanced .field.is-row {
+    padding-block: 4px;
+  }
+  .apps-advanced :is(.field.is-row > .field-label, .catalog-list strong) {
+    font-size: var(--phone-body);
+    line-height: var(--phone-row-line);
+    font-weight: var(--weight-regular);
+  }
+  .apps-advanced :is(.field.is-row > small, .catalog-list small) {
+    font-size: var(--phone-meta);
+    line-height: var(--phone-meta-line);
+  }
   /* A catalog's words give way, so its switch or button stays beside them. */
   .apps-advanced .catalog-list > li > span:first-child {
     flex: 1 1 0;
@@ -287,18 +300,6 @@
   }
   .app-detail .plan-progress {
     padding: 12px;
-  }
-  .app-detail .settings-group {
-    gap: 0;
-  }
-  .app-detail .settings-group-head {
-    padding: 0;
-  }
-  .app-detail .settings-group-head h3 {
-    margin: 0;
-    color: var(--text-muted);
-    font-size: var(--phone-label);
-    line-height: var(--phone-label-line);
   }
   .app-detail .settings-group-surface {
     overflow: visible;

@@ -6679,11 +6679,6 @@ ul.sandbox-items-said {
   white-space: nowrap;
 }
 @media (max-width: 767px) {
-  /* Room under the drag handle, as the title and close sit apart from it. */
-  .dialog.sheet.local-model-sheet > .dialog-header {
-    align-items: flex-start;
-    padding-top: 18px;
-  }
   .local-model-sheet-picker.button {
     width: 100%;
   }
