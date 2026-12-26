@@ -1,6 +1,6 @@
 import type { Page, TestInfo } from '@playwright/test';
 import { accessibility, assertNoOverflow, expect, test } from './evidence';
-import { fixtureHeaders } from './surface-helpers';
+import { fixtureHeaders, trainWithoutDownload } from './surface-helpers';
 
 // Learning (preview), L4a: how Row-Bot learns. The fixture writes learning methods, their trials and a
 // night's switch directly (no model): the Overview's method row and Overnight line with Undo, the How
@@ -80,12 +80,7 @@ async function turnOn(page: Page) {
   await page.goto('/app-v2/settings/learning');
   // Learning is on by default (O195): training a personal model is the person's own
   // step, and turning it on asks to download.
-  await page.getByRole('switch', { name: 'Train during quiet hours' }).click();
-  await page
-    .getByRole('dialog', { name: /^Download the training engine/ })
-    .getByRole('button', { name: 'Not now', exact: true })
-    .click();
-  await expect(notice(page, 'Not downloading for now.')).toBeVisible();
+  await trainWithoutDownload(page);
   // Comparing ways of learning is experimental learning, off until the person turns it on (O195).
   await page.getByRole('switch', { name: 'Try experimental learning' }).click();
   await expect(

@@ -1,6 +1,6 @@
 import type { Page, TestInfo } from '@playwright/test';
 import { accessibility, assertNoOverflow, expect, test } from './evidence';
-import { fixtureHeaders } from './surface-helpers';
+import { fixtureHeaders, trainWithoutDownload } from './surface-helpers';
 
 // Learning (preview), L3a: the night's look for things to improve. The fixture writes last
 // night's report and two drafted changes directly (no model, GPU or download): the Overview's
@@ -70,23 +70,13 @@ async function shoot(page: Page, info: TestInfo, name: string) {
   await page.emulateMedia({ colorScheme: 'light' });
 }
 
-/** A notice by its words (not Radix's announcement copy of them). */
-function notice(page: Page, text: string | RegExp) {
-  return page.locator('.toast-message').filter({ hasText: text });
-}
-
 async function turnOn(page: Page) {
   await l1a(page, 'stand-ins');
   await l1a(page, 'gpu');
   await page.goto('/app-v2/settings/learning');
   // Learning is on by default (O195): training a personal model is the person's own
   // step, and turning it on asks to download.
-  await page.getByRole('switch', { name: 'Train during quiet hours' }).click();
-  await page
-    .getByRole('dialog', { name: /^Download the training engine/ })
-    .getByRole('button', { name: 'Not now', exact: true })
-    .click();
-  await expect(notice(page, 'Not downloading for now.')).toBeVisible();
+  await trainWithoutDownload(page);
 }
 
 async function open(page: Page, view = 'overview') {
