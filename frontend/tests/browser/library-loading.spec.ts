@@ -78,8 +78,9 @@ async function knowNoChat(page: Page, info: TestInfo): Promise<void> {
 }
 
 /**
- * The window knows its two newest chats and that there are more, as with a
- * long list. The sidebar's own next page never comes.
+ * The window knows the first two chats and that there are more, as with a
+ * long list. Which two is the server's order: one that another spec pinned
+ * comes before the newest. The sidebar's own next page never comes.
  */
 async function knowTwoChats(page: Page): Promise<void> {
   await page.route(
@@ -197,15 +198,27 @@ async function knownThenWhole(
   await expect(library.locator('.skeleton-row')).toHaveCount(0);
   // How many there are isn't known yet, so nothing says a number.
   await expect(library.getByText(/\d+ conversations?/)).toHaveCount(0);
-  const newest = rows.filter({ hasText: 'Loading spec budget' }).first();
-  await expect(rows.first()).toContainText('Loading spec budget');
-  const before = await top(newest);
+  const chats = () =>
+    rows.evaluateAll((all) =>
+      all.map((row) =>
+        (row.closest('a') ?? row.querySelector('a'))?.getAttribute('href'),
+      ),
+    );
+  const places = async () => [await top(rows.first()), await top(rows.nth(1))];
+  const known = await chats();
+  expect(known).toEqual([
+    expect.stringContaining('/conversations/'),
+    expect.stringContaining('/conversations/'),
+  ]);
+  const before = await places();
   await views(page, info, `${name}-known`);
 
   release();
   await expect(rows.nth(2)).toBeVisible();
-  await expect(rows.first()).toContainText('Loading spec budget');
-  expect(Math.abs((await top(newest)) - before)).toBeLessThanOrEqual(2);
+  // The same chats, in the same order and the same place.
+  expect((await chats()).slice(0, 2)).toEqual(known);
+  for (const [n, place] of (await places()).entries())
+    expect(Math.abs(place - before[n])).toBeLessThanOrEqual(2);
   await views(page, info, `${name}-known-then-whole`);
 }
 
