@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import atexit
 import builtins
 import errno
 import gc
@@ -13,9 +14,12 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import socket
 import sqlite3
 import sys
+import tempfile
+import time
 import types
 from contextlib import closing
 from pathlib import Path
@@ -27,10 +31,7 @@ from tests.helpers.turn_workers import join_turn_workers, running_turn_workers, 
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-# pytest-xdist workers run side by side: each gets its own data folder (temporary
-# files already get unique names per process).
-XDIST_WORKER = os.environ.get("PYTEST_XDIST_WORKER", "")
-DEFAULT_TEST_DATA_DIR = PROJECT_ROOT / ".tmp" / "pytest_row_bot" / XDIST_WORKER
+TEST_DATA_ROOT = PROJECT_ROOT / ".tmp" / "pytest_row_bot"
 DEFAULT_TEST_TMP_DIR = PROJECT_ROOT / ".tmp" / "pytest_tmp"
 LEGACY_DATA_DIR_NAME = ".thoth"
 LIVE_LEGACY_DATA_DIR = Path.home() / LEGACY_DATA_DIR_NAME
@@ -77,19 +78,33 @@ def _raise_live_write(path: Any, operation: str) -> None:
         return
     raise AssertionError(
         f"pytest attempted to {operation} live app user state: {path}. "
-        f"Use ROW_BOT_DATA_DIR under {DEFAULT_TEST_DATA_DIR.parent} for tests."
+        f"Use ROW_BOT_DATA_DIR under {TEST_DATA_ROOT} for tests."
     )
 
 
-# Establish a non-live data directory before test modules import app code. If a
-# developer shell already points at live user state, override it for test safety.
-existing_data_dir = os.environ.get("ROW_BOT_DATA_DIR")
-if not existing_data_dir or _is_live_user_state_path(existing_data_dir):
-    existing_data_dir = str(DEFAULT_TEST_DATA_DIR)
-elif XDIST_WORKER:
-    existing_data_dir = str(Path(existing_data_dir) / XDIST_WORKER)
-os.environ["ROW_BOT_DATA_DIR"] = existing_data_dir
-DEFAULT_TEST_DATA_DIR.mkdir(parents=True, exist_ok=True)
+def _new_test_data_dir() -> Path:
+    """An empty data folder for this test process, gone again when it ends.
+
+    One folder for every run kept what earlier ones saved there, so a checkout's tests ran with the settings an old
+    version of a test had left (a ``wiki_config.json`` failed the forget-by-source tests until it was moved away).
+    Only folders made here are ever removed: this one, and those that a run cut short, or a file still open on
+    Windows, left a day ago or longer."""
+    TEST_DATA_ROOT.mkdir(parents=True, exist_ok=True)
+    for left in TEST_DATA_ROOT.glob("run-????????"):
+        try:
+            if time.time() - left.stat().st_mtime > 24 * 60 * 60:
+                shutil.rmtree(left, ignore_errors=True)
+        except OSError:
+            continue  # Another test process removed it first.
+    made = Path(tempfile.mkdtemp(prefix="run-", dir=TEST_DATA_ROOT))
+    atexit.register(shutil.rmtree, made, ignore_errors=True)  # Registered first, so it runs after the app's own.
+    return made
+
+
+# Establish a non-live data directory before test modules import app code, whatever
+# folder the shell or the test matrix points at.
+DEFAULT_TEST_DATA_DIR = _new_test_data_dir()
+_set_default_test_data_env()
 DEFAULT_TEST_TMP_DIR.mkdir(parents=True, exist_ok=True)
 os.environ.setdefault("TMP", str(DEFAULT_TEST_TMP_DIR))
 os.environ.setdefault("TEMP", str(DEFAULT_TEST_TMP_DIR))
