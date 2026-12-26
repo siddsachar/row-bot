@@ -1,0 +1,171 @@
+import type { Locator, Page } from '@playwright/test';
+import { expect, test } from './evidence';
+import { onPhone, onPhoneWidth, PHONES } from './phone-helpers';
+import {
+  composer,
+  fixtureState,
+  newConversation,
+  releaseProducer,
+} from './unified-helpers';
+
+// The composer's last button changes: Stop turns into Send as an answer ends and, on a phone, Send takes the place
+// of ∞ with the first letter and gives it back once the field is empty. A press counts for what the person saw.
+const DRAFT = 'Not finished yet';
+
+const button = (page: Page, name: string) =>
+  page
+    .getByRole('form', { name: 'Message composer' })
+    .getByRole('button', { name, exact: true });
+const keepGoing = (page: Page) => button(page, "Keep going until it's done");
+
+async function centre(target: Locator): Promise<[number, number]> {
+  await target.click({ trial: true });
+  const box = (await target.boundingBox())!;
+  return [box.x + box.width / 2, box.y + box.height / 2];
+}
+
+/** A press there, without waiting for the page: a finger on a phone, else the mouse. */
+async function press(page: Page, [x, y]: [number, number]): Promise<void> {
+  if (onPhoneWidth(page)) await page.touchscreen.tap(x, y);
+  else await page.mouse.click(x, y);
+}
+
+/** At the very moment it is there: a locator would wait until it takes presses (evidence.ts). */
+async function appeared(page: Page, selector: string): Promise<void> {
+  await page.waitForFunction(
+    (css) => document.querySelector(css)?.checkVisibility(),
+    selector,
+  );
+}
+
+/** An answer that goes on until `end()`, with a draft in the field. */
+async function answering(page: Page): Promise<() => Promise<void>> {
+  await newConversation(page);
+  await composer(page).fill('target fixture');
+  await button(page, 'Send').click();
+  await expect(button(page, 'Stop')).toBeEnabled();
+  await expect(page.getByText('Captured target is active.')).toBeVisible();
+  await composer(page).fill(DRAFT);
+  const held = (await fixtureState(page)).calls.at(-1)!;
+  return async () => releaseProducer(page, held);
+}
+
+/** Send came and nobody pressed it: the draft is still there and nothing went out. */
+async function notSent(page: Page, draft: string, sent: number) {
+  await expect(button(page, 'Send')).toBeEnabled();
+  await page.waitForTimeout(800);
+  await expect(composer(page)).toHaveValue(draft);
+  await expect(page.locator('.message-user')).toHaveCount(sent);
+}
+
+/** Later, Send does what it says. */
+async function thenSends(page: Page, sent: number) {
+  await press(page, await centre(button(page, 'Send')));
+  await expect(composer(page)).toHaveValue('');
+  await expect(page.locator('.message-user')).toHaveCount(sent + 1);
+}
+
+function stopTurnsIntoSend() {
+  test('a press begun on Stop never sends the draft', async ({ page }) => {
+    const end = await answering(page);
+    const [x, y] = await centre(button(page, 'Stop'));
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await end();
+    await expect(button(page, 'Send')).toBeEnabled();
+    await page.waitForTimeout(600);
+    await page.mouse.up();
+    await notSent(page, DRAFT, 1);
+    await thenSends(page, 1);
+  });
+
+  test('a press on Stop as it turns into Send never sends the draft', async ({
+    page,
+  }) => {
+    const end = await answering(page);
+    const at = await centre(button(page, 'Stop'));
+    await end();
+    await appeared(page, '.composer-send');
+    await press(page, at);
+    await notSent(page, DRAFT, 1);
+    await thenSends(page, 1);
+  });
+
+  for (const key of ['Enter', 'Space'])
+    test(`${key} on Stop as it turns into Send never sends the draft`, async ({
+      page,
+    }) => {
+      const end = await answering(page);
+      await button(page, 'Stop').focus();
+      await end();
+      await appeared(page, '.composer-send');
+      await page.keyboard.press(key);
+      await notSent(page, DRAFT, 1);
+      await page.keyboard.press(key);
+      await expect(page.locator('.message-user')).toHaveCount(2);
+    });
+
+  test('Stop works at once, also right after sending', async ({ page }) => {
+    await newConversation(page);
+    await composer(page).fill('burst fixture');
+    const at = await centre(button(page, 'Send'));
+    await press(page, at);
+    await appeared(page, '.composer-stop:enabled');
+    await press(page, at);
+    await expect(button(page, 'Stop')).toHaveCount(0);
+  });
+}
+
+test.describe('on the computer', () => {
+  stopTurnsIntoSend();
+
+  test('Enter in the field sends at once', async ({ page }) => {
+    await newConversation(page);
+    await composer(page).pressSequentially('Hi');
+    await composer(page).press('Enter');
+    await expect(composer(page)).toHaveValue('');
+    await expect(page.locator('.message-user')).toHaveCount(1);
+  });
+});
+
+test.describe('on the phone', () => {
+  onPhone(PHONES[0]);
+  stopTurnsIntoSend();
+
+  test('a tap meant for ∞ as the first letter comes never sends it', async ({
+    page,
+  }) => {
+    await newConversation(page);
+    const at = await centre(keepGoing(page));
+    await composer(page).press('H');
+    await page.touchscreen.tap(...at);
+    await notSent(page, 'H', 0);
+    await thenSends(page, 0);
+  });
+
+  test('a second tap on Send never turns ∞ on', async ({ page }) => {
+    await newConversation(page);
+    await composer(page).fill('H');
+    const at = await centre(button(page, 'Send'));
+    await composer(page).press('Backspace');
+    await page.touchscreen.tap(...at);
+    await page.waitForTimeout(800);
+    await expect(keepGoing(page)).toHaveAttribute('aria-pressed', 'false');
+    // Later, ∞ does what it says.
+    await page.touchscreen.tap(...(await centre(keepGoing(page))));
+    await expect(keepGoing(page)).toHaveAttribute('aria-pressed', 'true');
+    await keepGoing(page).tap();
+
+    // Sent, and tapped again: whatever is there by then, ∞ isn't on after the answer.
+    await composer(page).fill('Hello there');
+    const send = await centre(button(page, 'Send'));
+    await page.touchscreen.tap(...send);
+    await page.touchscreen.tap(...send);
+    await expect(page.locator('.message-user')).toHaveCount(1);
+    const stop = button(page, 'Stop');
+    await expect(stop.or(keepGoing(page))).toBeVisible();
+    const { calls } = await fixtureState(page);
+    if (await stop.isVisible()) await releaseProducer(page, calls.at(-1)!);
+    await expect(keepGoing(page)).toHaveAttribute('aria-pressed', 'false');
+  });
+});

@@ -47,6 +47,51 @@ async function expectSingleToolbarRow(page: import('@playwright/test').Page) {
   expect(layout.scrollWidth).toBeLessThanOrEqual(layout.clientWidth + 1);
 }
 
+/** An empty field on a phone: + | the hint | the actions, all on one line. */
+async function expectOneRow(page: import('@playwright/test').Page) {
+  const layout = await page.locator('.composer-field').evaluate((field) => {
+    const box = (selector: string) =>
+      field.querySelector(selector)!.getBoundingClientRect();
+    const text = field.querySelector<HTMLTextAreaElement>('.message-composer')!;
+    const style = getComputedStyle(text);
+    const pen = document.createElement('canvas').getContext('2d')!;
+    pen.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    const parts = [
+      box('.composer-control-cluster'),
+      text.getBoundingClientRect(),
+      box('.composer-actions'),
+    ];
+    const composer = field.closest('.composer')!;
+    return {
+      middles: parts.map((part) => part.top + part.height / 2),
+      // What the text overlaps of the buttons beside it.
+      overlap: Math.max(
+        parts[0].right - parts[1].left,
+        parts[1].right - parts[2].left,
+      ),
+      right: parts[2].right,
+      fieldRight: field.getBoundingClientRect().right,
+      hint: pen.measureText(text.placeholder).width,
+      room:
+        text.clientWidth -
+        parseFloat(style.paddingLeft) -
+        parseFloat(style.paddingRight),
+      overflow: getComputedStyle(composer).overflowY,
+      scrollWidth: composer.scrollWidth,
+      clientWidth: composer.clientWidth,
+    };
+  });
+  expect(
+    Math.max(...layout.middles) - Math.min(...layout.middles),
+  ).toBeLessThan(8);
+  expect(layout.overlap).toBeLessThanOrEqual(1);
+  expect(layout.hint).toBeGreaterThan(0);
+  expect(layout.room).toBeGreaterThanOrEqual(layout.hint);
+  expect(layout.right).toBeLessThanOrEqual(layout.fieldRight + 1);
+  expect(layout.overflow).toBe('visible');
+  expect(layout.scrollWidth).toBeLessThanOrEqual(layout.clientWidth + 1);
+}
+
 test('context card and composer stay compact through panels, narrowing, keyboard use, and 200% zoom', async ({
   page,
 }, info) => {
@@ -242,7 +287,16 @@ test('context card and composer stay compact through panels, narrowing, keyboard
   await page.evaluate(() => {
     document.documentElement.style.zoom = '2';
   });
+  // 700px at 200% zoom is a 350px composer on the phone layout: the empty
+  // field is one row, and its first letter gives the text a row of its own.
+  await expect(page.locator('.composer').first()).toHaveAttribute(
+    'data-single-line',
+  );
+  await expectOneRow(page);
+  await draft.fill('Hi');
   await expectSingleToolbarRow(page);
+  await draft.fill('');
+  await expectOneRow(page);
   const extras = page.getByRole('button', { name: 'Attachments and audio' });
   if (await extras.isVisible()) {
     await extras.click();
@@ -251,12 +305,7 @@ test('context card and composer stay compact through panels, narrowing, keyboard
     ).toBeVisible();
     await extras.click();
   }
-  // 700px at 200% zoom is a 350px composer on the phone layout: two rows,
-  // with approvals and the mode in + › Chat settings (B2; the mode switches
-  // after the zoom lands).
-  await expect(page.locator('.composer').first()).toHaveAttribute(
-    'data-single-line',
-  );
+  // Approvals and the mode are in + › Chat settings (B2).
   await page
     .getByRole('button', { name: 'Add files and more', exact: true })
     .click();

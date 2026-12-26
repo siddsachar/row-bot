@@ -127,10 +127,25 @@ def test_a_dropdowns_list_is_told_by_its_class_and_any_other_popup_only_as_maybe
     assert display.dropdown_kind(class_name, style, ex_style) == kind
 
 
+@pytest.mark.parametrize(("class_name", "kind"), [
+    ("SysListView32", "list"),
+    ("SysTreeView32", "list"),
+    ("ListBox", "list"),
+    ("DirectUIHWND", "maybe"),  # File Explorer's file list (25 Dec), or a search box drawn without its own window.
+    ("Edit", ""),  # Its rename box, a text box of its own.
+    ("RichEditD2DPT", ""),  # Notepad.
+    ("Chrome_RenderWidgetHostHWND", ""),
+    ("", ""),
+])
+def test_a_list_that_takes_no_text_is_told_by_its_class(class_name, kind):
+    assert display.list_class(class_name) == kind
+
+
 def test_a_dropdowns_list_is_never_read_off_windows(monkeypatch):
     monkeypatch.setattr(display.sys, "platform", "darwin")
 
     assert display.list_items(1234) is None and display.dropdown_list_kind(1234) == ""
+    assert display.list_kind(1234) == ""
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows only")

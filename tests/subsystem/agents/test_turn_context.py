@@ -497,6 +497,19 @@ def test_a_chat_goes_on_when_the_memories_cant_be_read(env, monkeypatch):
     assert "notes.txt" in str(env.call(state, "turn-2")) and asked
 
 
+@pytest.mark.parametrize(("level", "said"), [("approve", True), ("auto", True), ("full", False), ("block", False)])
+def test_the_level_says_what_runs_without_asking_in_a_code_folder(env, monkeypatch, tmp_path, level, said):
+    from row_bot.tools import row_bot_status_tool
+
+    env.approval = level
+    words = "Edits to files in its code folder run without asking"
+    assert words not in _block(env.call(env.new_turn(None, "Will you ask?", "t1"), "t1"))
+    monkeypatch.setattr("row_bot.agent._code_folder", lambda: str(tmp_path))
+
+    assert (words in _block(env.call(env.new_turn(None, "Will you ask?", "t2"), "t2"))) is said
+    assert (words in row_bot_status_tool._query_overview()) is said
+
+
 def test_after_the_first_the_turn_context_says_only_what_changed(env):
     env.memories = [MEMORY_A]
     state = env.new_turn(None, "Summarise notes.txt.", "t1")

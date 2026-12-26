@@ -55,7 +55,7 @@ from langgraph.types import interrupt, Command
 from row_bot.threads import pick_or_create_thread, checkpointer
 import logging
 
-from row_bot.approval_policy import DEFAULT_APPROVAL_MODE, approval_label, decision_for_action, normalize_approval_mode
+from row_bot.approval_policy import DEFAULT_APPROVAL_MODE, approval_line, decision_for_action, normalize_approval_mode
 from row_bot.agent_budget import (
     AgentNoProgress,
     claim_budget_finalization,
@@ -1590,7 +1590,7 @@ def _runtime_turn_fields(tool_names: list[str]) -> list:
         )
     fields = [
         # In the person's words (Ask, Auto, Hands-off, Block), so Row-Bot never says "full mode" (G10).
-        ContextField("approval", f"Approval level for this chat: {approval_label(get_approval_mode())}."),
+        ContextField("approval", approval_line(get_approval_mode(), code_folder=bool(_code_folder()))),
         ContextField("workspace", _workspace_line()),
         ContextField("workspace_skills", _workspace_skills_block(), "No skills in this folder now."),
         ContextField("documents", _chat_documents_line("documents" in in_turn),

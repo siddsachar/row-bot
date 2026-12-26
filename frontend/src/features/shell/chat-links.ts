@@ -11,6 +11,8 @@ import { useOptionalRuntime } from '../../runtime';
  */
 const CHAT_ID = /^[A-Za-z0-9][A-Za-z0-9:_-]{0,127}$/;
 const LINK = /\[([^\]\n]{1,300})\]\((?:\/app-v2)?\/conversations\/([^\s)]*)\)/g;
+/** A link to a Home tab, such as a cited document's page; a model leaves the first slash out at times. */
+const HOME_LINK = /\[([^\]\n]{1,300})\]\((?:\/app-v2)?\/?\?tab=[^\s)]*\)/g;
 /** An address under the chats' own. */
 const CHATS = /^(\/app-v2)?\/conversations(?![\w-])/;
 /** The most ids one read asks for (MAX_LOOKUPS on the server). */
@@ -153,14 +155,17 @@ export function useLinkedChat(id: string): Known | undefined {
   );
 }
 
-/** Text to copy, each chat link as the chat's name: nothing outside Row-Bot opens one. */
+/** Text to copy, each chat link as the chat's name and each link to a Home tab or a cited document as its words:
+ * nothing outside Row-Bot opens one. */
 export function chatLinksAsWords(
   text: string,
   controller: ClientController,
   viewer: string | null,
 ) {
-  return text.replace(LINK, (_link, words: string, id: string) => {
-    const known = viewer && STORES.get(controller)?.known(viewer, id);
-    return (known && known.state === 'present' && known.name) || words;
-  });
+  return text
+    .replace(LINK, (_link, words: string, id: string) => {
+      const known = viewer && STORES.get(controller)?.known(viewer, id);
+      return (known && known.state === 'present' && known.name) || words;
+    })
+    .replace(HOME_LINK, (_link, words: string) => words);
 }

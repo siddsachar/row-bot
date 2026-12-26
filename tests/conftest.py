@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import ast
+import atexit
 import builtins
 import errno
 import gc
 import importlib
+import importlib.util
 import io
 import ipaddress
 import itertools
@@ -11,9 +14,12 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import socket
 import sqlite3
 import sys
+import tempfile
+import time
 import types
 from contextlib import closing
 from pathlib import Path
@@ -25,10 +31,7 @@ from tests.helpers.turn_workers import join_turn_workers, running_turn_workers, 
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-# pytest-xdist workers run side by side: each gets its own data folder (temporary
-# files already get unique names per process).
-XDIST_WORKER = os.environ.get("PYTEST_XDIST_WORKER", "")
-DEFAULT_TEST_DATA_DIR = PROJECT_ROOT / ".tmp" / "pytest_row_bot" / XDIST_WORKER
+TEST_DATA_ROOT = PROJECT_ROOT / ".tmp" / "pytest_row_bot"
 DEFAULT_TEST_TMP_DIR = PROJECT_ROOT / ".tmp" / "pytest_tmp"
 LEGACY_DATA_DIR_NAME = ".thoth"
 LIVE_LEGACY_DATA_DIR = Path.home() / LEGACY_DATA_DIR_NAME
@@ -75,19 +78,33 @@ def _raise_live_write(path: Any, operation: str) -> None:
         return
     raise AssertionError(
         f"pytest attempted to {operation} live app user state: {path}. "
-        f"Use ROW_BOT_DATA_DIR under {DEFAULT_TEST_DATA_DIR.parent} for tests."
+        f"Use ROW_BOT_DATA_DIR under {TEST_DATA_ROOT} for tests."
     )
 
 
-# Establish a non-live data directory before test modules import app code. If a
-# developer shell already points at live user state, override it for test safety.
-existing_data_dir = os.environ.get("ROW_BOT_DATA_DIR")
-if not existing_data_dir or _is_live_user_state_path(existing_data_dir):
-    existing_data_dir = str(DEFAULT_TEST_DATA_DIR)
-elif XDIST_WORKER:
-    existing_data_dir = str(Path(existing_data_dir) / XDIST_WORKER)
-os.environ["ROW_BOT_DATA_DIR"] = existing_data_dir
-DEFAULT_TEST_DATA_DIR.mkdir(parents=True, exist_ok=True)
+def _new_test_data_dir() -> Path:
+    """An empty data folder for this test process, gone again when it ends.
+
+    One folder for every run kept what earlier ones saved there, so a checkout's tests ran with the settings an old
+    version of a test had left (a ``wiki_config.json`` failed the forget-by-source tests until it was moved away).
+    Only folders made here are ever removed: this one, and those that a run cut short, or a file still open on
+    Windows, left a day ago or longer."""
+    TEST_DATA_ROOT.mkdir(parents=True, exist_ok=True)
+    for left in TEST_DATA_ROOT.glob("run-????????"):
+        try:
+            if time.time() - left.stat().st_mtime > 24 * 60 * 60:
+                shutil.rmtree(left, ignore_errors=True)
+        except OSError:
+            continue  # Another test process removed it first.
+    made = Path(tempfile.mkdtemp(prefix="run-", dir=TEST_DATA_ROOT))
+    atexit.register(shutil.rmtree, made, ignore_errors=True)  # Registered first, so it runs after the app's own.
+    return made
+
+
+# Establish a non-live data directory before test modules import app code, whatever
+# folder the shell or the test matrix points at.
+DEFAULT_TEST_DATA_DIR = _new_test_data_dir()
+_set_default_test_data_env()
 DEFAULT_TEST_TMP_DIR.mkdir(parents=True, exist_ok=True)
 os.environ.setdefault("TMP", str(DEFAULT_TEST_TMP_DIR))
 os.environ.setdefault("TEMP", str(DEFAULT_TEST_TMP_DIR))
@@ -353,17 +370,46 @@ def _put_back_row_bot_modules(before: dict[str, tuple[types.ModuleType, Any]]) -
     )
 
 
-def _put_back_the_pause(before: dict[str, tuple[types.ModuleType, Any]]) -> None:
-    """Give a module that this test was the first to import LangGraph's own ``interrupt``.
+def _names_taken(module: types.ModuleType) -> dict[str, list[tuple[str, str]]]:
+    """The names *module* takes from others as it loads (``from x import y as z``): z, and each (x, y) it may be."""
+    try:
+        tree = ast.parse(Path(module.__file__ or "").read_bytes())
+    except (OSError, SyntaxError):
+        return {}
+    taken: dict[str, list[tuple[str, str]]] = {}
+    own: set[str] = set()  # Also bound by the module itself: its own value, never put back.
+    waiting = list(tree.body)
+    while waiting:
+        node = waiting.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            own.add(node.name)
+            continue
+        if isinstance(node, ast.ImportFrom):
+            source = importlib.util.resolve_name("." * node.level + (node.module or ""), module.__package__)
+            for name in node.names:
+                taken.setdefault(name.asname or name.name, []).append((source, name.name))
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            own.add(node.id)
+        waiting.extend(ast.iter_child_nodes(node))
+    return {name: sources for name, sources in taken.items() if name not in own}
 
-    ``row_bot.agent`` imports it by name. A test that answers the cards itself patches ``langgraph.types.interrupt``,
-    and when the agent was first imported meanwhile, it kept that test's answer for the rest of the process: no
-    later turn ever paused for the person (12 workflow tests failed after the browser tool's).
+
+def _put_back_names_taken(before: dict[str, tuple[types.ModuleType, Any]]) -> None:
+    """Give the modules that this test was the first to import the real things they take by name.
+
+    A module loaded while a test has a function patched keeps the test's stand-in for the rest of the process, since
+    undoing the patch only reaches the module it was made on. ``row_bot.agent`` never paused for the person again
+    after a test that answers the cards itself (12 workflow tests failed after the browser tool's), and
+    ``providers.readiness`` could check no model after a headless run's (the backup model's tests failed).
     """
-    langgraph_types = sys.modules.get("langgraph.types")
     for name, (module, _spec) in _row_bot_modules().items():
-        if langgraph_types is not None and name not in before and "interrupt" in vars(module):
-            module.interrupt = langgraph_types.interrupt
+        if name in before:
+            continue
+        for taken, sources in _names_taken(module).items():
+            real = [vars(sys.modules[source])[original] for source, original in sources
+                    if source in sys.modules and original in vars(sys.modules[source])]
+            if taken in vars(module) and real and not any(vars(module)[taken] is value for value in real):
+                setattr(module, taken, real[0])
 
 
 # Credentials in the environment are put back too. Saving a key writes os.environ outside
@@ -412,13 +458,11 @@ def pytest_runtest_teardown(item: pytest.Item, nextitem: pytest.Item | None):
     before = item.stash.get(_ROW_BOT_MODULES, {})
     try:
         result = yield
-    except BaseException:
-        _put_back_row_bot_modules(before)
-        raise
     finally:
         _put_back_credential_env(item.stash.get(_CREDENTIAL_ENV, _credential_env()))
-        _put_back_the_pause(before)
-    if message := _put_back_row_bot_modules(before):
+        message = _put_back_row_bot_modules(before)
+        _put_back_names_taken(before)
+    if message:
         pytest.fail(message, pytrace=False)
     if nextitem is None or nextitem.path != item.path:
         _keep_out_of_later_collections()  # What a file's tests imported stays too.

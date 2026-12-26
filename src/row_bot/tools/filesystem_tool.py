@@ -1179,7 +1179,9 @@ def _make_export_to_pdf_tool(root_dir: str):
         if refusal:
             return refusal
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        return _render_pdf(content, out_path)
+        from row_bot.chat_links import as_words
+
+        return _render_pdf(as_words(content), out_path)
 
     return StructuredTool.from_function(
         func=export_to_pdf,
