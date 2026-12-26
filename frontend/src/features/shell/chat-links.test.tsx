@@ -171,3 +171,18 @@ it('copies as names, the current one where it is known', async () => {
     ),
   ).toBe('See New kitchen, Boat and [docs](/docs/chat/).');
 });
+
+it('copies a cited document as its name and page', () => {
+  const { controller } = app({});
+  const page = 'tab=knowledge&view=documents&doc=0f8c-4b1e&page=3';
+
+  expect(
+    chatLinksAsWords(
+      `See [Lease.pdf, p. 3](/?${page}), [p. 4](?${page}) and [a site](https://example.test/?tab=a).`,
+      controller as never,
+      'open-chat',
+    ),
+  ).toBe(
+    'See Lease.pdf, p. 3, p. 4 and [a site](https://example.test/?tab=a).',
+  );
+});

@@ -3,7 +3,8 @@
 The tools that name a chat give this link in their result, so Row-Bot can hand it to the person as it is. The app
 shows it as the chat's current name and opens the chat; it does nothing else. What the link's own words say is
 never trusted there (a web page or a document could have written them), and an address that isn't exactly one
-chat's is only its words. Where nothing can open it (a chat app, an email, an export), the name stands alone.
+chat's is only its words. Where nothing can open it (a chat app, an email, an export), the name stands alone. The
+same goes there for a link to a Home tab, such as the page of a document an answer cites.
 """
 
 from __future__ import annotations
@@ -21,6 +22,8 @@ _NAME_CHARS = 120
 _ID = re.compile(CHAT_ID)
 _ADDRESS = re.compile(rf"(?:/app-v2)?/conversations/({CHAT_ID})")
 _LINK = re.compile(r"\[([^\]\n]{1,300})\]\((?:/app-v2)?/conversations/([^\s)]*)\)")
+# ``[Lease.pdf, p. 3](/?tab=knowledge&view=documents&doc=…&page=3)``; a model leaves the first slash out at times.
+_HOME = re.compile(r"\[([^\]\n]{1,300})\]\((?:/app-v2)?/?\?tab=[^\s)]*\)")
 
 
 class LinkedChat(TypedDict):
@@ -50,8 +53,9 @@ def linked_id(text: str) -> str:
 
 
 def as_words(text: str, names: Mapping[str, str] | None = None) -> str:
-    """*text* with each chat link as its name: the one in *names* by id, else the link's own words."""
-    return _LINK.sub(lambda found: (names or {}).get(found[2]) or found[1], text)
+    """*text* with each chat link as its name (the one in *names* by id, else the link's own words) and each link
+    to a Home tab, a cited document's too, as its words."""
+    return _HOME.sub(r"\1", _LINK.sub(lambda found: (names or {}).get(found[2]) or found[1], text))
 
 
 def linked_ids(text: str) -> list[str]:
@@ -93,7 +97,7 @@ def look_up(conversation_ids: Iterable[str], *, viewer: str) -> list[LinkedChat]
 
 
 def with_names(text: str, *, viewer: str) -> str:
-    """*text* with each chat link as that chat's name now, for a copy that leaves the app (an export)."""
+    """:func:`as_words` with each chat's name now, for a copy that leaves the app (an export)."""
     ids = linked_ids(text)
     if not ids:
         return as_words(text)

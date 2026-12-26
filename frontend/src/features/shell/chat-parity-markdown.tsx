@@ -131,9 +131,13 @@ function inAppLink(words: string, target: string, key: number): ReactNode {
   if (chat === null) return <Fragment key={key}>{label}</Fragment>;
   if (/^\/docs\/[A-Za-z0-9/_#-]*$/.test(target))
     return <GuideLink key={key} route={target} label={label} />;
-  if (/^\/\?tab=[a-z-]+(&[A-Za-z0-9=&_-]*)?$/.test(target))
+  // A model leaves the first slash out at times.
+  const home = /^(?:\/app-v2)?\/?(\?tab=[a-z-]+(?:&[A-Za-z0-9=&_-]*)?)$/.exec(
+    target,
+  );
+  if (home)
     return (
-      <AppLink key={key} className="settings-link-chip" to={target}>
+      <AppLink key={key} className="settings-link-chip" to={`/${home[1]}`}>
         <span>{label}</span>
       </AppLink>
     );
