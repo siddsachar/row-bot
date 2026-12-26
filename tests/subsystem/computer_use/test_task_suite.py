@@ -213,6 +213,40 @@ def test_typing_says_what_the_field_shows_not_only_that_keys_were_sent(turn, des
                                       "picture to see that the words are there.")
 
 
+@pytest.mark.parametrize(("class_name", "said"), [
+    ("SysListView32", "But a list had the keyboard, not a text box, so nothing was written: letters there only pick an "
+                      "item, and Enter would open it. Open the text box first, then type."),
+    # File Explorer's list, or a search box that Windows draws there without a window of its own: never a firm no.
+    ("DirectUIHWND", "But a list seems to have the keyboard, not a text box, so probably nothing was written: check the "
+                     "picture. If the words aren't there, don't press Enter, which could open an item: open the text "
+                     "box first, then type."),
+])
+def test_typing_with_a_list_in_front_says_nothing_was_written(turn, desktop, monkeypatch, class_name, said):
+    """The gate's T1, 25 Dec: no rename box had opened, the letters only picked a file, the answer said they were
+    typed, and Enter then opened the file."""
+
+    monkeypatch.setattr(platform, "system", lambda: "Windows")
+    turn.mode = "full"
+    files = FakeWindow(pid=9004_0001, window_id=9104, process="explorer.exe", title="folder - File Explorer",
+                       bounds=(100, 100, 900, 700))
+    report = FakeControl("ListItem", "report.txt", (100, 200, 400, 30), class_name=class_name)
+    files.controls = [FakeControl("List", "Items View", (100, 150, 600, 400)), report]
+    desktop.apps[9004_0001] = "File Explorer"
+    desktop.open_window(files)
+    shown = turn.call("screenshot", app="File Explorer")
+    assert "folder - File Explorer" in shown
+    desktop.focused = report
+    missed = turn.call("type", text="report-2026").splitlines()[0]
+    assert missed == f"Typed 11 characters. {said}"
+
+    # The rename box is open: a text box of its own, and nothing to warn about.
+    box = FakeControl("Edit", "report.txt", (100, 200, 400, 30), class_name="Edit")
+    files.controls.append(box)
+    turn.call("screenshot", app="File Explorer")
+    desktop.focused = box
+    assert turn.call("type", text="report-2026").splitlines()[0] == "Typed 11 characters."
+
+
 def test_words_a_long_document_already_held_are_no_proof_that_they_were_typed(turn, desktop):
     turn.mode = "full"
     desktop.window(701).control("Text editor").value = "Dear all, " * 300
