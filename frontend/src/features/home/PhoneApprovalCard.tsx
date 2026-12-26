@@ -5,6 +5,7 @@ import { clientError } from '../../api/errors';
 import { useRuntime } from '../../runtime';
 import { useOverlay } from '../../ui/overlays';
 import { Button } from '../../ui/primitives';
+import { useWholeText } from '../../ui/use-whole-text';
 import { openApprovalSheet, WaitingSince } from '../shell/InPlaceApproval';
 import { readPendingApprovalsNow } from '../shell/pending-approvals';
 import { resolveApproval } from '../shell/resolve-approval';
@@ -13,14 +14,17 @@ import {
   answeredWords,
   answersInline,
   answerWords,
+  approvalSays,
 } from '../shell/approval-inline';
 
 /**
  * A waiting approval on the phone's Home (D4): the action, the chat it is in
  * and why, with Deny and Approve, answered exactly as its card answers them
- * (the nonce of the view shown, bound to its revision). A tap on the card
- * opens that card in a sheet with every other choice; Always allow and Allow
- * in this chat are never on Home.
+ * (the nonce of the view shown, bound to its revision). Approve is here only
+ * while every word of the approval is on screen: when some of it is cut, or
+ * its own card says more, Review stands in its place and opens that card, as a
+ * tap on this one does, in a sheet with every other choice. Always allow and
+ * Allow in this chat are never on Home.
  */
 export default function PhoneApprovalCard({
   item,
@@ -56,11 +60,24 @@ export default function PhoneApprovalCard({
   const inline = Boolean(view && answersInline(view));
   const answers = answerWords(view);
   // A payment's question is the heading and says it all: its card's lines stay on the card.
-  const said = view?.payment ? '' : view?.reason?.trim() || item.what;
+  const said = view?.payment ? '' : view ? approvalSays(view) : item.what;
   const reason = said === action ? '' : said;
+  const text = useWholeText(reason);
+  const readable = !reason || text.whole;
+
+  const review = (from: HTMLElement) =>
+    openApprovalSheet(overlay, {
+      approvalId: item.id,
+      subject: item.title,
+      kind: item.kind,
+      onResolved: onChanged,
+      returnFocusTo: from,
+    });
 
   async function decide(decision: 'approve' | 'reject') {
     if (!view || busy || answered) return;
+    // Measured again as it is pressed: what isn't all on screen is never approved.
+    if (decision === 'approve' && reason && !text.check()) return;
     setBusy(true);
     setError('');
     try {
@@ -83,15 +100,7 @@ export default function PhoneApprovalCard({
         type="button"
         className="phone-approval-open"
         aria-label={`Open ${action}, ${item.title}`}
-        onClick={(event) =>
-          openApprovalSheet(overlay, {
-            approvalId: item.id,
-            subject: item.title,
-            kind: item.kind,
-            onResolved: onChanged,
-            returnFocusTo: event.currentTarget,
-          })
-        }
+        onClick={(event) => review(event.currentTarget)}
       >
         <span className="overview-tile" data-tone="warning" aria-hidden>
           {question ? (
@@ -111,7 +120,11 @@ export default function PhoneApprovalCard({
               </>
             )}
           </span>
-          {reason && <span className="phone-approval-reason">{reason}</span>}
+          {reason && (
+            <span ref={text.ref} className="phone-approval-reason">
+              {reason}
+            </span>
+          )}
         </span>
       </button>
       {answered ? (
@@ -119,23 +132,36 @@ export default function PhoneApprovalCard({
           {answered}
         </p>
       ) : (
-        inline && (
+        view && (
           <div className="phone-approval-decide">
-            <Button
-              aria-label={`${answers.reject}: ${action}`}
-              disabled={busy}
-              onClick={() => void decide('reject')}
-            >
-              {answers.reject}
-            </Button>
-            <Button
-              variant="primary"
-              aria-label={`${answers.approve}: ${action}`}
-              disabled={busy}
-              onClick={() => void decide('approve')}
-            >
-              {answers.approve}
-            </Button>
+            {inline && (
+              <Button
+                aria-label={`${answers.reject}: ${action}`}
+                disabled={busy}
+                onClick={() => void decide('reject')}
+              >
+                {answers.reject}
+              </Button>
+            )}
+            {inline && readable ? (
+              <Button
+                variant="primary"
+                aria-label={`${answers.approve}: ${action}`}
+                disabled={busy}
+                onClick={() => void decide('approve')}
+              >
+                {answers.approve}
+              </Button>
+            ) : (
+              <Button
+                variant="primary"
+                aria-label={`Review: ${action}`}
+                disabled={busy}
+                onClick={(event) => review(event.currentTarget)}
+              >
+                Review
+              </Button>
+            )}
           </div>
         )
       )}

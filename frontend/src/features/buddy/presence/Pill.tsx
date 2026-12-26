@@ -5,6 +5,7 @@ import type { LivingBuddyHandle } from '../living/LivingBuddy';
 import type { BuddyMediaLoader } from '../media';
 import type { BuddyPack, BuddySnapshot } from '../../shell/BuddyControls';
 import { Button, IconButton } from '../../../ui/primitives';
+import { useWholeText } from '../../../ui/use-whole-text';
 import type { Point, Scene } from './scene';
 import type { PillApproval } from './use-pill-approval';
 import './stage.css';
@@ -12,7 +13,8 @@ import './stage.css';
 /**
  * Buddy's pill (WP5): in place of the Tk Stop bar while the stage is up.
  * Buddy, what Row-Bot is doing, Esc and Stop. While computer use waits for
- * the person's OK on a plain yes-or-no, Deny and Approve sit here too
+ * the person's OK on a plain yes-or-no, Deny sits here too, and Approve while
+ * the pill shows all that is asked; otherwise it says to read it in Row-Bot
  * (computer use sends no input meanwhile, so only the person presses them).
  * Its window takes clicks but never the keyboard, so the app Row-Bot works
  * in keeps its focus.
@@ -59,6 +61,8 @@ export function Pill({
   const state = scene.state ?? 'acting';
   const asking = state === 'waiting' && approval !== null;
   const label = asking ? approval.words : scene.label || WORDS[state];
+  const text = useWholeText(label);
+  const answerable = asking && approval.whole && text.whole;
   const activity =
     state === 'acting'
       ? ('tool' as const)
@@ -95,10 +99,13 @@ export function Pill({
       <div className="pill-text">
         <span className="pill-label">
           <span className="pill-dot" aria-hidden="true" />
-          <span>{label}</span>
+          <span ref={text.ref}>{label}</span>
         </span>
-        {scene.app && state !== 'done' && (
-          <span className="pill-app">{scene.app}</span>
+        {asking && !answerable ? (
+          <span className="pill-app">Read it in Row-Bot to approve</span>
+        ) : (
+          scene.app &&
+          state !== 'done' && <span className="pill-app">{scene.app}</span>
         )}
       </div>
       {asking && (
@@ -111,14 +118,21 @@ export function Pill({
           >
             {approval.answers.reject}
           </Button>
-          <Button
-            className="pill-answer-button"
-            variant="primary"
-            disabled={approval.busy}
-            onClick={() => approval.decide('approve')}
-          >
-            {approval.answers.approve}
-          </Button>
+          {approval.whole && (
+            // Unseen, it keeps its place: without it the question would have
+            // room, show whole, and be cut again the moment it came back.
+            <Button
+              className="pill-answer-button"
+              variant="primary"
+              style={{ visibility: answerable ? undefined : 'hidden' }}
+              disabled={approval.busy}
+              onClick={() => {
+                if (text.check()) approval.decide('approve');
+              }}
+            >
+              {approval.answers.approve}
+            </Button>
+          )}
         </div>
       )}
       {onStop && state !== 'done' && (
