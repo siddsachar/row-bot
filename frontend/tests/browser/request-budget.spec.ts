@@ -234,6 +234,9 @@ test('opening the app and one reply stay within their request budgets', async ({
 // chat that was left were held back and Home's Knowledge row became one read, 64
 // before that held for its goal, files and Buddy too).
 const TAPS_BUDGET = 64;
+type Clocked = typeof window & {
+  tapped?: { pressed: number; chats: number };
+};
 
 test.describe('a phone tapping on', () => {
   onPhone(PHONES[1]);
@@ -258,18 +261,26 @@ test.describe('a phone tapping on', () => {
     }
     await asPairedPhone(page);
     const requests = counter(page);
-    // The page's own clock says when a finger went down and when each read
-    // went out. Home's own first reads go out as it shows, which can be just
-    // before the finger is on Chats: those don't go ahead of Chats.
+    // By the page's own clock: when a finger went down, when Chats came on the
+    // page, and when each read went out.
     await page.addInitScript(() => {
       performance.setResourceTimingBufferSize(5_000);
+      const at = ((window as Clocked).tapped = { pressed: 0, chats: 0 });
       addEventListener(
         'touchstart',
         (event) => {
-          document.documentElement.dataset.pressed = String(event.timeStamp);
+          at.pressed = event.timeStamp;
         },
         { capture: true, passive: true },
       );
+      let shown = false;
+      new MutationObserver(() => {
+        const now = Boolean(
+          document.querySelector('[aria-label="Conversation library"]'),
+        );
+        if (now && !shown) at.chats = performance.now();
+        shown = now;
+      }).observe(document, { childList: true, subtree: true });
     });
     await page.goto('/app-v2/');
     const main = page.getByRole('navigation', { name: 'Main' });
@@ -305,21 +316,34 @@ test.describe('a phone tapping on', () => {
     await expect
       .poll(() => requests.paths.slice(before).includes(LIST))
       .toBe(true);
+    // From when Chats is on the page: until then it asks for no list, so
+    // nothing can make it wait.
     const ahead = await page.evaluate(
-      async (list) => {
-        const pressed = Number(document.documentElement.dataset.pressed);
-        const since = () =>
+      async (path) => {
+        const { pressed, chats } = (window as Clocked).tapped!;
+        const sent = () =>
           performance
             .getEntriesByType('resource')
-            .filter((entry) => entry.startTime >= pressed)
-            .sort((a, b) => a.startTime - b.startTime)
-            .map((entry) => new URL(entry.name).pathname)
-            // The live stream's acknowledgements wait in no line.
-            .filter((path) => path.startsWith('/api/') && !/\/ack$/.test(path));
+            .map((entry) => ({
+              at: entry.startTime,
+              path: new URL(entry.name).pathname,
+            }))
+            .filter((read) => read.path.startsWith('/api/'))
+            .sort((a, b) => a.at - b.at);
+        const asked = () =>
+          sent().find((read) => read.at >= pressed && read.path === path);
         // A read is on record once it is answered.
-        while (!since().includes(list))
+        for (let n = 0; !asked() && n < 200; n++)
           await new Promise((next) => setTimeout(next, 50));
-        return since().slice(0, since().indexOf(list));
+        const list = asked()?.at;
+        if (list === undefined) throw new Error('No list was asked for.');
+        return (
+          sent()
+            .filter((read) => read.at >= chats && read.at < list)
+            .map((read) => read.path)
+            // The live channel has its own allowance.
+            .filter((read) => !/\/(subscriptions|ack|events)$/.test(read))
+        );
       },
       LIST.replace('GET ', ''),
     );
