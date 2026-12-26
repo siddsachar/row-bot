@@ -45,6 +45,12 @@ body {
   backdrop-filter: blur(14px);
 }
 
+/* A blur on the navbar confines its fixed children to the navbar's own box, so the phone menu would open
+   59 px tall and show nothing below its header: no blur while the menu is open. */
+.navbar.navbar-sidebar--show {
+  backdrop-filter: none;
+}
+
 .navbar__brand,
 .navbar__link,
 .footer__link-item {
@@ -303,4 +309,68 @@ tr:nth-child(2n) {
   .rowBotSearchForm {
     flex-direction: column;
   }
+}
+
+.rowBotNavbarSearch {
+  display: flex;
+  align-items: center;
+  margin: 0 0.5rem;
+}
+
+.rowBotNavbarSearch input {
+  width: 12rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.4rem 0.7rem;
+  font: inherit;
+  font-size: 0.9rem;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.rowBotNavbarSearch input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* Below Infima's 997px breakpoint the navbar's own items move into the phone menu, and so does the box:
+   this rule comes after .rowBotNavbarSearch's display, so it wins in the header. */
+@media (max-width: 996px) {
+  .rowBotNavbarSearch.navbar__item {
+    display: none;
+  }
+}
+
+/* The name and the links never shrink or wrap; the navbar is fullest just above the breakpoint, so there
+   its links sit closer and the box is narrower. */
+.navbar__brand {
+  flex-shrink: 0;
+}
+
+.navbar__link {
+  white-space: nowrap;
+}
+
+@media (min-width: 997px) and (max-width: 1199px) {
+  .navbar {
+    --ifm-navbar-item-padding-horizontal: 0.45rem;
+  }
+
+  .rowBotNavbarSearch input {
+    width: 7.5rem;
+  }
+}
+
+.rowBotNavbarSearchMobile {
+  margin: 0.5rem 0.75rem;
+}
+
+/* 16px or more, or an iPhone zooms the page into the field. */
+.rowBotNavbarSearchMobile input {
+  width: 100%;
+  font-size: 16px;
+}
+
+.navbar-sidebar {
+  background-color: var(--bg-alt);
 }

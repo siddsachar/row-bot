@@ -64,6 +64,9 @@ def test_every_version_file_follows_the_new_release(checkout: Path) -> None:
     screenshot = (checkout / "docs-site/src/components/Screenshot.tsx").read_text(encoding="utf-8")
     assert "const SCREENSHOT_REVISION = '9.8.7';" in screenshot
 
+    docs_home = (checkout / "docs-site/docs/index.mdx").read_text(encoding="utf-8")
+    assert "These pages describe Row-Bot 9.8.7." in docs_home.splitlines()
+
 
 def _steps(monkeypatch, *, fail: str = "", signed: bool = False) -> list[tuple[list[str], str]]:
     """The programs a cut would start, with the token each could read; none runs. ``signed``: what the

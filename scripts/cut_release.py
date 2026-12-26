@@ -37,6 +37,7 @@ VERSION_FILES = (
     "installer/Row-Bot.app/Contents/Info.plist",
     ".github/ISSUE_TEMPLATE/bug_report.yml",
     "docs-site/src/components/Screenshot.tsx",
+    "docs-site/docs/index.mdx",
     "RELEASE_NOTES.md",
 )
 
@@ -144,6 +145,12 @@ def bump(root: Path, version: str) -> None:
         root / "docs-site" / "src" / "components" / "Screenshot.tsx",
         r"const SCREENSHOT_REVISION = '[^']+';",
         f"const SCREENSHOT_REVISION = '{version}';",
+    )
+    # The docs say which release they describe; the site published with the release says it.
+    replace_once(
+        root / "docs-site" / "docs" / "index.mdx",
+        rf"^These pages describe Row-Bot {VERSION_PATTERN}\.$",
+        f"These pages describe Row-Bot {version}.",
     )
     add_release_notes_section(root / "RELEASE_NOTES.md", version)
 
