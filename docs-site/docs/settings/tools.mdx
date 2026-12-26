@@ -9,7 +9,7 @@ import Screenshot from '@site/src/components/Screenshot';
 
 Tools settings control how Row-Bot exposes enabled external capabilities to the model, its search and retrieval helpers, the small built-in tools it can use, and the custom tools you add.
 
-<Screenshot id="settings-tools" alt="Settings: Tools in Row-Bot." caption="The Tools page includes progressive capability loading, search and knowledge tools, built-in tools and custom tools." />
+<Screenshot id="settings-tools" alt="Settings: Tools in Row-Bot." caption="The Tools page lists the search and knowledge tools and the built-in tools; how tools from apps and plugins are offered is under Advanced." />
 
 ## Where To Find It
 
@@ -17,7 +17,7 @@ Open **Settings**, then choose **Tools** in the **Capabilities** group, or searc
 
 ## Capability Loading
 
-**How tools are offered** is under **Advanced** at the end of the page, since it rarely changes.
+**How tools are offered**, progressive capability loading, is under **Advanced** at the end of the page, since it rarely changes.
 
 - **Only the ones a request needs (recommended)** lets Row-Bot search enabled MCP, plugin, Custom Tool and channel capabilities when a request needs them. The tools Row-Bot uses all the time (pages, questions, helpers, the shell and background processes, workflows, memory and the web) are always there; rarely used built-in ones, such as the tracker, video editing and the updater, are found the same way as app tools.
 - **All of them, every time** is the eager compatibility mode. It sends every enabled external schema allowed by the current provider and policy, which can consume more context.

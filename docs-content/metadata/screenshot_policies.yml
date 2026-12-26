@@ -14,3 +14,6 @@ screenshots:
   projects-delete:
     # Cut to the part the text describes (its crop_selector), so it reads at docs width.
     dimension_policy: cropped
+  settings-providers:
+    # Cut to where models come from (its crop_selector), so it reads at docs width.
+    dimension_policy: cropped

@@ -835,6 +835,54 @@ def test_authorized_real_capture_does_not_offer_fake_provider_choices(
     assert env["ROW_BOT_DOCS_FAKE_PROVIDERS"] == "0"
 
 
+def test_the_demo_app_works_in_its_own_workspace_and_reads_a_present_search_model_offline(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import scripts.docs.capture_real_ui_screenshots as capture
+
+    launched: dict[str, object] = {}
+    monkeypatch.setattr(capture, "LOG_ROOT", tmp_path / "logs")
+    monkeypatch.setattr(capture.subprocess, "Popen", lambda *_a, **kwargs: launched.update(kwargs))
+    monkeypatch.delenv("HF_HUB_CACHE", raising=False)
+    monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
+    profile = tmp_path / "profile"
+    with ExitStack() as stack:
+        capture._launch_app(43123, profile, stack, ollama_host="http://127.0.0.1:1", search_model_cache=tmp_path / "hf")
+    env = launched["env"]
+    assert env["ROW_BOT_WORKSPACE"] == str(profile / "docs-demo-workspace")
+    assert env["HF_HUB_CACHE"] == str(tmp_path / "hf")
+    assert env["HF_HUB_OFFLINE"] == "1"
+
+    launched.clear()
+    with ExitStack() as stack:
+        capture._launch_app(43123, profile, stack, ollama_host="http://127.0.0.1:1")
+    assert "HF_HUB_CACHE" not in launched["env"]
+
+
+def test_the_capture_browser_never_signs_in_to_a_microsoft_account(monkeypatch) -> None:
+    import scripts.docs.capture_real_ui_screenshots as capture
+
+    launches: list[dict] = []
+
+    def launch(**options):
+        launches.append(options)
+        if len(launches) == 1:
+            raise RuntimeError("that executable would not start")
+        return "browser"
+
+    monkeypatch.setattr(capture, "_managed_chromium", lambda: "C:/Program Files/Microsoft/Edge/Application/msedge.exe")
+    assert capture._browser_type(SimpleNamespace(chromium=SimpleNamespace(launch=launch))) == "browser"
+    assert [options["args"] for options in launches] == [["--disable-features=msImplicitSignin"]] * 2
+
+
+def test_a_search_model_cache_is_refused_for_a_real_profile(tmp_path: Path) -> None:
+    import scripts.docs.capture_real_ui_screenshots as capture
+
+    with pytest.raises(RuntimeError, match="demo profile only"):
+        capture.capture({}, scenario="full", authorize_real_data=True, search_model_cache=tmp_path / "hf")
+
+
 
 def test_demo_capture_runs_against_a_display_only_local_runtime(
     tmp_path: Path,

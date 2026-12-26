@@ -30,7 +30,7 @@ screenshots:
     scenario: first-run
     source: isolated-first-launch
     output: first-launch-setup-wizard.png
-    alt: The first run asks how Row-Bot should think, with cards for a model on this computer, a subscription and an API key, plus a custom endpoint.
+    alt: The first run asks how Row-Bot should think, with cards for a model on this computer, a subscription, an API key and Try it free, with links for a custom endpoint and Set up later.
     docs_pages: [/docs/getting-started/first-launch]
     route: /app-v2/
     capture_selector: section.first-run
@@ -39,7 +39,7 @@ screenshots:
     <<: *desktop
     title: Setup Center
     output: setup-center.png
-    alt: Setup Center with the areas to use, progress 4 of 11, and a card for each area with its state and next step.
+    alt: Setup Center with the areas to use, progress 4 of 10, and a card for each area with its state and next step.
     docs_pages: [/docs/getting-started/first-launch]
     route: /app-v2/setup
     capture_selector: '#workspace-columns'
@@ -48,7 +48,7 @@ screenshots:
     <<: *desktop
     title: Row-Bot window on Home
     output: app-shell-overview.png
-    alt: The whole Row-Bot window on Home, Overview, with the sidebar of agents and conversations on the left and Overview's one column of Needs you, Recent and Today.
+    alt: The whole Row-Bot window on Home, Overview, with the sidebar of projects, conversations and agents on the left and Overview's one column with the note that Row-Bot learns from your corrections, Needs you, For you and Recent.
     docs_pages: [/docs/app-shell/navigation]
     route: /app-v2/
     capture_selector: '[data-home-tab="overview"]'
@@ -57,7 +57,7 @@ screenshots:
     <<: *desktop
     title: Home Overview
     output: home-overview.png
-    alt: Home Overview with the sidebar collapsed, showing the greeting and the Ask box, Needs you with two approvals, the recent conversations and today's few facts in one column.
+    alt: Home Overview with the sidebar collapsed, showing the greeting and the Ask box, the learning note, Needs you with an approval and a failed workflow, For you and Recent in one column.
     docs_pages: [/docs/home/overview]
     route: /app-v2/
     actions:
@@ -103,7 +103,7 @@ screenshots:
     <<: *desktop
     title: Approve or deny in place
     output: chat-approval.png
-    alt: A conversation waiting for approval to commit a change in a demo code folder, with Details, Deny and Approve on the card in the conversation.
+    alt: A conversation waiting for approval to commit a change in a demo code folder, with Details, More, Deny and Approve on the card in the conversation.
     docs_pages: [/docs/privacy-safety/, /docs/privacy-safety/agent-in-bounds, /docs/chat/tools-approvals-and-terminal]
     route: /app-v2/conversations/docs-demo-code
     actions:
@@ -114,39 +114,41 @@ screenshots:
     <<: *desktop
     title: Conversation actions
     output: chat-export.png
-    alt: The Conversation actions dialog with the conversation's name, Pin, export to Markdown or PDF, and Delete conversation.
+    alt: The actions dialog for the Demo launch checklist conversation, with its name, Pin, Export as Markdown or PDF, and Delete conversation.
     docs_pages: [/docs/chat/]
     route: /app-v2/conversations/docs-demo-chat
     actions:
-      - click_selector: button[aria-label="Share or export"]
+      - click_selector: '[role="group"][aria-label="Conversation actions"] button[aria-label="Export"]'
     capture_selector: '[role="dialog"]'
-    expected_text: ["Export", "Markdown", "Delete conversation"]
+    expected_text: ["Saves a copy as a file.", "Markdown", "Delete conversation"]
   goal-and-agents:
     <<: *desktop
     title: Goal and agents in the Context card
     output: goal-and-agents.png
-    alt: A conversation's Context card showing two agents at work and one done, and the conversation's goal with its progress, turn count, Pause and Stop.
+    alt: A conversation keeping going, with the Keep going row above the composer and the details rail listing the Launch coordinator and its helpers.
     docs_pages: [/docs/profiles-goals-agents/]
     route: /app-v2/conversations/docs-demo-chat
-    capture_selector: form.composer
-    expected_text: ["Launch coordinator", "Prepare and verify the fictional launch checklist", "Pause"]
+    capture_selector: 'aside[aria-label="Conversation details"]'
+    expected_text: ["Keeping going", "Agents", "Launch coordinator"]
+    actions:
+      - click_selector: button[aria-label="Conversation details"]
   agents-dialog:
     <<: *desktop
     title: Agents dialog
     output: agents-dialog.png
-    alt: The Agents dialog opened from the sidebar, with the profile library grouped into Everyday, Work, Creative, Developer, Advanced and My Profiles.
+    alt: The Agents dialog opened from the sidebar, with search, Create profile and the profiles grouped into Everyday, Work, Creative, Developer, Advanced/Internal and My Profiles.
     docs_pages: [/docs/profiles-goals-agents/]
     route: /app-v2/
     actions:
       - click_selector: button.nav-all-agents
-      - click_text: My Profiles
+      - click_selector: 'details.profile-library-group > summary:has-text("My Profiles")'
     capture_selector: '[role="dialog"]'
-    expected_text: ["Agent profiles", "Research Guide", "Project Coordinator"]
+    expected_text: ["Start a chat with an agent", "Research Guide", "Project Coordinator"]
   command-palette:
     <<: *desktop
     title: Command palette
     output: command-palette.png
-    alt: The command palette open over Home with the question "connect telegram" and the matching action, Connect Telegram in Channels settings.
+    alt: The command palette open over Home with the question "connect telegram" and the matching action, Connect Telegram, in Apps.
     docs_pages: [/docs/app-shell/navigation]
     route: /app-v2/
     actions:
@@ -159,7 +161,7 @@ screenshots:
     <<: *desktop
     title: Conversation library
     output: conversation-library.png
-    alt: The Conversation library listing every conversation with its kind and last activity, with search and filters.
+    alt: The Library's Conversations view, grouped by day, each with its kind, project and last activity, with search, type and project filters.
     docs_pages: [/docs/chat/]
     route: /app-v2/library
     capture_selector: '#workspace-columns'
@@ -168,7 +170,7 @@ screenshots:
     <<: *desktop
     title: Workflows Home tab
     output: home-workflows.png
-    alt: The Workflows tab with five demonstration workflows, their schedules, recent runs, one waiting for approval and one failed run.
+    alt: The Workflows tab with five demonstration workflows, their schedules, recent runs, one running and one failed run, and Start from a template below.
     docs_pages: [/docs/home/workflows, /docs/guides/workflows]
     route: /app-v2/?tab=workflows
     capture_selector: '[data-home-tab="workflows"]'
@@ -177,14 +179,14 @@ screenshots:
     <<: *desktop
     title: Workflow editor
     output: workflow-editor.png
-    alt: The New workflow editor with a name, description and first step filled in, and the schedule, delivery and model and approvals panels.
+    alt: The New workflow editor with a name, description and first message filled in, and the Schedule, Delivery and Model and approvals panels.
     docs_pages: [/docs/guides/workflows]
     route: /app-v2/?tab=workflows
     actions:
       - click_selector: 'button:has-text("New workflow")'
       - fill: {selector: 'input[placeholder="Morning briefing"]', value: Weekly reading list}
       - fill: {selector: 'textarea[placeholder="What it does, in a sentence"]', value: Collects the links I saved this week into a short list.}
-      - fill: {selector: 'textarea[placeholder="What should Row-Bot do first?"]', value: Gather the links I saved this week and group them by topic.}
+      - fill: {selector: '[aria-label="Workflow messages"] textarea', value: Gather the links I saved this week and group them by topic.}
       - click_text: Repeats
     capture_selector: '[data-home-tab="workflows"]'
     expected_text: ["New workflow", "Schedule", "Delivery"]
@@ -196,8 +198,8 @@ screenshots:
     docs_pages: [/docs/designer/]
     route: /app-v2/conversations/docs-demo-design
     actions:
-      - click_selector: button[title="Open Community Workshop Deck"]
-      - click_selector: button[aria-label="Conversation details"]
+      - click_selector: button[aria-label="Open panel"]
+      - click_selector: '[role="menuitem"]:has-text("Community Workshop Deck")'
     capture_selector: form.composer
     expected_text: ["Community Workshop Deck", "Preview", "Edit"]
     settle_ms: 2500
@@ -209,8 +211,8 @@ screenshots:
     docs_pages: [/docs/developer/]
     route: /app-v2/conversations/docs-demo-code
     actions:
-      - click_selector: button[title="Open demo-release-notes"]
-      - click_selector: button[aria-label="Conversation details"]
+      - click_selector: button[aria-label="Open panel"]
+      - click_selector: '[role="menuitem"]:has-text("demo-release-notes")'
       - click_selector: button[aria-label="Show changes in README.md"]
     capture_selector: form.composer
     expected_text: ["demo-release-notes", "docs/demo-checklist", "Changes"]
@@ -257,20 +259,24 @@ screenshots:
     <<: *desktop
     title: Providers settings
     output: settings-providers.png
-    alt: Providers settings with the local Ollama connected, subscriptions and API providers not connected, and a demo custom endpoint; no credentials are shown.
+    alt: Settings › Models where models come from, with Local showing Ollama Local connected and the starred models, and Connected with Add a provider and a demo endpoint under Your servers; no credentials are shown.
     docs_pages: [/docs/settings/providers]
-    route: /app-v2/settings/providers
-    capture_selector: '#workspace-columns'
-    expected_text: ["Where Row-Bot", "Ollama Local"]
+    route: /app-v2/settings/models
+    capture_selector: '[data-setting-anchor="connections"]'
+    expected_text: ["Ollama Local", "Your servers", "Demo Local Endpoint"]
+    actions:
+      - scroll_into_view: '[data-setting-anchor="custom-endpoints"]'
+    crop_selector: '[data-setting-anchor="local-models"], [data-setting-anchor="connections"], [data-setting-anchor="custom-endpoints"]'
+    crop_margin: 24
   settings-models:
     <<: *desktop
     title: Models settings
     output: settings-models.png
-    alt: Models settings choosing which model does each job, with the local llama3.1:8b as the Brain and Vision models.
+    alt: Models settings with the defaults, the local llama3.1:8b as the main model, and the vision, image, video and search models.
     docs_pages: [/docs/settings/models]
     route: /app-v2/settings/models
     capture_selector: '#workspace-columns'
-    expected_text: ["Which model does each job", "Brain"]
+    expected_text: ["What Row-Bot thinks with", "Defaults", "Main model"]
   settings-knowledge:
     <<: *desktop
     title: Memory & documents settings
@@ -296,7 +302,7 @@ screenshots:
     <<: *desktop
     title: Voice settings
     output: settings-voice.png
-    alt: Voice settings for Talk, dictation and read aloud, with speech recognition on this computer.
+    alt: Voice settings for Talk, dictation and read aloud, with speech recognition on this computer, and Set up voice offering Install for the speech model and the Kokoro voice.
     docs_pages: [/docs/settings/voice]
     route: /app-v2/settings/voice
     capture_selector: '#workspace-columns'
@@ -314,7 +320,7 @@ screenshots:
     <<: *desktop
     title: Devices & remote access settings
     output: settings-remote-access.png
-    alt: Devices and remote access settings with Connect a phone or computer, one paired demo phone with Sign out, and the advanced network options folded away.
+    alt: Devices and remote access settings with Connect a phone or computer, one paired demo phone, Editors, Notifications, and the advanced network options folded away.
     docs_pages: [/docs/settings/system, /docs/operations/remote-access]
     route: /app-v2/settings/access
     capture_selector: '#workspace-columns'
@@ -327,7 +333,7 @@ screenshots:
     docs_pages: [/docs/operations/remote-access, /docs/operations/docker, /docs/mobile-native/]
     route: /app-v2/settings/access
     actions:
-      - click_selector: 'button.primary:has-text("Connect a phone or computer")'
+      - click_selector: button[aria-label="Connect a phone or computer"]
     capture_selector: '#workspace-columns'
     expected_text: ["How will it reach this computer?", "Scan the code"]
     settle_ms: 2000
@@ -353,16 +359,16 @@ screenshots:
     <<: *desktop
     title: Tools settings
     output: settings-tools.png
-    alt: Tools settings with how tools are offered, and the search and knowledge tools the assistant can use.
+    alt: Tools settings with the search and knowledge tools the assistant can use, some needing a key, and the built-in tools.
     docs_pages: [/docs/settings/tools]
     route: /app-v2/settings/tools
     capture_selector: '#workspace-columns'
-    expected_text: ["Search", "research and built-in tools", "How tools are offered"]
+    expected_text: ["Search, research and built-in tools", "Search and knowledge tools", "Built-in tools"]
   settings-preferences:
     <<: *desktop
     title: Preferences settings
     output: settings-preferences.png
-    alt: Preferences settings for the assistant's name and personality, learning new skills, how Row-Bot opens, and the overnight Dream Cycle.
+    alt: Preferences settings for the assistant's name and personality, how Row-Bot opens, notifications, Keep going and the overnight tidy-up.
     docs_pages: [/docs/settings/preferences]
     route: /app-v2/settings/preferences
     capture_selector: '#workspace-columns'
