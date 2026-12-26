@@ -152,6 +152,9 @@ one chat can run a whole project.
 
 ### Apps
 
+- **The live preview has your video's shape** - as you edit a tall or square video, you see it in that shape, with its
+  title and caption where the video will have them, and what's below stays in place. Beside a chat, a video edit that is
+  40% done now says 40%, not 0.4%.
 - **Old app sign-ins leave your keychain** - signing in to an app again replaces its earlier sign-in. The earlier one
   could stay in your system keychain if Row-Bot closed at that moment. Row-Bot now deletes it the next time it starts,
   and **Remove…** with **Also delete saved keys and data** deletes every earlier sign-in and key of that app. A
