@@ -1821,8 +1821,8 @@ def resolve_model_update_value(value: str, *, surface: str) -> tuple[str | None,
                               "metadata for it. Choose a Vision model from Settings › Models.")
         return model_id, None
     if model_id not in set(list_cloud_models(provider_id)):
-        return None, (f"Provider model '{raw}' is not in the current catalog. Refresh Providers or pin it from "
-                      "Settings › Models first.")
+        return None, (f"Provider model '{raw}' is not in the current catalog. Refresh the catalog in "
+                      "Settings › Models or pin the model there first.")
     if surface == "vision" and model_id not in set(list_cloud_vision_models()):
         from row_bot.models import is_cloud_vision_model
 

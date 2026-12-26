@@ -92,7 +92,7 @@ const ORIGINS = new Set(['', 'front', 'row_bot']);
 
 const ERRORS: Record<string, string> = {
   realtime_auth_unavailable:
-    'The provider refused its key. Check it in Providers.',
+    'The provider refused its key. Check it in Models.',
   realtime_quota_or_rate_limit:
     'The provider’s quota or rate limit was reached. Try again later.',
   realtime_provider_unavailable:

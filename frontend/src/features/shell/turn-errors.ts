@@ -55,6 +55,6 @@ export function turnError(text: string): TurnError | null {
 export const RECOVERY_LABELS: Record<RecoveryAction, string> = {
   retry: 'Retry',
   model: 'Switch model',
-  providers: 'Open providers',
+  providers: 'Open Models',
   new: 'New chat',
 };
