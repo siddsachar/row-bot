@@ -371,6 +371,8 @@ once.
 
 - **Stop ends a Gemini reply at once** - with a Gemini model, Stop did nothing until Google answered. It now ends the
   request straight away, as with the other providers.
+- **Larger text on an iPhone keeps its lines apart** - with a large text size, some lines on an iPhone or iPad could run
+  into the next. Their height now grows with the text.
 - **Stop ends a picture or video being made** - Stop waited until the provider had finished, for up to minutes, with
   every provider except ChatGPT. It now ends the request, the wait for a video and its download at once, and the watching
   of a video too. A video the provider has already started may still be finished, and charged, there.
