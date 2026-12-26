@@ -37,7 +37,7 @@ import DocumentsCatalog, {
   documentState,
   listOnlyDocument,
 } from '../knowledge/DocumentsCatalog';
-import DocumentPage from './DocumentPage';
+import DocumentPage, { citedPlace } from './DocumentPage';
 import {
   batchTitle,
   KNOWLEDGE_DOCUMENTS_HREF,
@@ -215,12 +215,17 @@ export default function KnowledgeDocuments({
   const pageOf = (item: Summary) => {
     const next = new URLSearchParams(search);
     next.set('doc', item.id);
+    // Where a citation opened another document.
+    next.delete('page');
+    next.delete('part');
     return `?${next}`;
   };
   const closeDocument = () =>
     setSearch((current) => {
       const next = new URLSearchParams(current);
       next.delete('doc');
+      next.delete('page');
+      next.delete('part');
       return next;
     });
   const notify = useNotify();
@@ -499,6 +504,7 @@ export default function KnowledgeDocuments({
         <DocumentPage
           key={openDocument}
           id={openDocument}
+          at={citedPlace(search)}
           changes={changes}
           onBack={phone ? undefined : closeDocument}
           onRemove={

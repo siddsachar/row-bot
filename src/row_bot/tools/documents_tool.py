@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import logging
-from typing import Literal
+from typing import Any, Literal
 
 from langchain_core.tools import StructuredTool
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from row_bot.tools import registry
 from row_bot.tools.base import BaseTool, NullMeansUnset
@@ -18,6 +18,14 @@ class DocumentsInput(NullMeansUnset):
     query: str
     mode: Literal["search", "outline", "deep_read"] = "search"
     document: str = Field(default="", description="its name")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _an_outline_asks_nothing(cls, values: Any) -> Any:
+        # Required of the model, so that a search always has one; an outline without it is no mistake.
+        if isinstance(values, dict) and values.get("mode") == "outline" and values.get("query") is None:
+            return {**values, "query": ""}
+        return values
 
 
 class DocumentsTool(BaseTool):
@@ -35,7 +43,8 @@ class DocumentsTool(BaseTool):
         return (
             "Search the person's uploaded documents and files: their notes, reports, manuals. "
             "Check here first when a question could be about their own materials. outline: a document's summary "
-            "and sections; deep_read: reads all of one to answer query."
+            "and sections; deep_read: reads all of one to answer query. "
+            "Cite a passage you use by its SOURCE link."
         )
 
     @property
@@ -52,7 +61,7 @@ class DocumentsTool(BaseTool):
         return {self.name}
 
     def as_langchain_tool(self) -> StructuredTool:
-        def _run(query: str, mode: str = "search", document: str = "") -> str:
+        def _run(query: str = "", mode: str = "search", document: str = "") -> str:
             from langgraph.errors import GraphBubbleUp
 
             try:
@@ -67,6 +76,7 @@ class DocumentsTool(BaseTool):
                                             args_schema=DocumentsInput)
 
     def execute(self, query: str, mode: str = "search", document: str = "") -> str:
+        from row_bot.document_citations import cited
         from row_bot.document_index import DocumentSearchUnavailable
         from row_bot.embedding_providers import LocalEmbeddingUnavailable, SearchModelError
         from row_bot.memory_policy import fallback_next_action
@@ -111,14 +121,16 @@ class DocumentsTool(BaseTool):
         scope = whose.format(len(document_ids), "" if len(document_ids) == 1 else "s") if document_ids is not None else ""
         if not docs:
             return f"Nothing in {scope} matched: {query}{unread}" if scope else f"No results found for: {query}"
-        parts = [f"[Result {i}]\n{doc.page_content}\nSOURCE_URL: {doc.metadata.get('source', 'Unknown')}"
-                 for i, doc in enumerate(docs, 1)]
+        parts = []
+        for i, doc in enumerate(docs, 1):
+            name, source = cited(doc.metadata or {})
+            parts.append(f"[Result {i}: {name}]\n{doc.page_content}\nSOURCE_URL: {source}")
         found = "\n\n---\n\n".join(parts)
         return f"Searched {scope} only.\n\n{found}{unread}" if scope else found
 
     def get_retriever(self, **kwargs):
         import row_bot.documents as documents
-        search = {"k": 5}
+        search = {"k": 8}
         if kwargs.get("document_ids") is not None:
             search["document_ids"] = kwargs["document_ids"]
         retriever = documents.get_vector_store().as_retriever(search_kwargs=search)

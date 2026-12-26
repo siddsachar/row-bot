@@ -289,4 +289,5 @@ def test_a_library_with_documents_is_searched_as_before(documents_tool, monkeypa
 
     answer = tool.invoke({"query": "client dinners"})
 
-    assert answer == "[Result 1]\nClient dinners: up to 85 EUR per person.\nSOURCE_URL: travel.md"
+    assert answer == ("[Result 1: travel.md]\nClient dinners: up to 85 EUR per person.\n"
+                      "SOURCE_URL: /?tab=knowledge&view=documents&doc=travel&part=0")
