@@ -510,6 +510,18 @@ def test_the_level_says_what_runs_without_asking_in_a_code_folder(env, monkeypat
     assert (words in row_bot_status_tool._query_overview()) is said
 
 
+@pytest.mark.parametrize("folder", ["", "code"])
+def test_block_says_that_changes_are_refused_and_only_block_does(env, monkeypatch, folder):
+    monkeypatch.setattr("row_bot.agent._code_folder", lambda: folder)
+    said = {}
+    for level in ("block", "approve", "auto", "full"):
+        env.approval = level
+        said[level] = "Changes are refused, not asked about" in _block(
+            env.call(env.new_turn(None, "Will you ask?", level), level))
+
+    assert said == {"block": True, "approve": False, "auto": False, "full": False}
+
+
 def test_after_the_first_the_turn_context_says_only_what_changed(env):
     env.memories = [MEMORY_A]
     state = env.new_turn(None, "Summarise notes.txt.", "t1")

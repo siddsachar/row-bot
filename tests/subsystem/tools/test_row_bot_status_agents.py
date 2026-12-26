@@ -698,7 +698,7 @@ def test_how_people_say_a_stricter_level_lands_on_the_level_the_picker_names(
 
     assert threads._get_thread_approval_mode(thread_id) == level
     assert result.startswith(f"This chat's approval level is now {words} (")
-    does = {"approve": "asks before anything that makes changes", "block": "nothing that makes changes runs"}
+    does = {"approve": "asks before anything that makes changes", "block": "nothing that makes changes runs or asks"}
     assert does[level] in result
     assert "code folder" not in result
 
