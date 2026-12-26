@@ -369,7 +369,8 @@ def test_prepared_edits_import_through_existing_git_eol_policy(domain, monkeypat
     calls = []
     def local_apply_only(args, **kwargs):
         assert args[:2] == ["git", "apply"] and kwargs["cwd"] == str(d.root)
-        calls.append(args)
+        if "--numstat" not in args:  # That only lists the patch's paths.
+            calls.append(args)
         return d.original_run(args, **kwargs)
     monkeypatch.setattr(d.edits.subprocess, "run", local_apply_only)
     change, decision = d.edits.apply_patch_to_workspace(workspace_id=workspace.id, thread_id="chat",

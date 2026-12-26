@@ -3,12 +3,14 @@ from __future__ import annotations
 import pathlib
 import re
 import subprocess
+from contextlib import contextmanager
 from dataclasses import dataclass
 from collections.abc import Callable
 import hashlib
 import os
 import stat
 import sys
+import tempfile
 import time
 import uuid
 
@@ -76,6 +78,105 @@ def _workspace_root(workspace_id: str) -> pathlib.Path:
     return root
 
 
+GIT_FOLDER_REFUSAL = "Row-Bot doesn't change Git's own files here."
+# Characters macOS leaves out when it compares file names, as Git's own check has them.
+_IGNORED_IN_NAMES = dict.fromkeys([*range(0x200C, 0x2010), *range(0x202A, 0x202F), *range(0x206A, 0x2070), 0xFEFF])
+
+
+def is_git_name(name: str) -> bool:
+    """Whether a file system may read *name* as ``.git``: letter case, trailing dots and spaces, a stream suffix or
+    a short name. ``.gitignore``, ``.gitattributes`` and ``.github`` are names of their own."""
+    plain = name.translate(_IGNORED_IN_NAMES).split(":", 1)[0].rstrip(". ").casefold()
+    return plain == ".git" or re.fullmatch(r"git~\d+", plain) is not None
+
+
+def _is_git_folder(folder: pathlib.Path) -> bool:
+    """Git's own folder by what it is: the ``.git`` beside it, or a repository's data under another name
+    (``git init --separate-git-dir``, a bare repository)."""
+    if not os.path.lexists(folder):
+        return False
+    beside = folder.parent / ".git"
+    return (os.path.lexists(beside) and os.path.samefile(folder, beside)) or (
+        (folder / "HEAD").is_file() and (folder / "objects").is_dir() and (folder / "refs").is_dir())
+
+
+def refuse_git_folder(root: pathlib.Path, rel_path: str, target: pathlib.Path) -> None:
+    """Every file edit goes through here: none of them writes to Git's own folder, at any approval level.
+
+    *target* is where *rel_path* leads once links are followed; both are checked, at any depth. What can't be read
+    is refused too.
+    """
+    names = [*rel_path.replace("\\", "/").split("/"), *target.relative_to(root).parts]
+    inside = [folder for folder in (target, *target.parents) if folder != root and folder.is_relative_to(root)]
+    try:
+        refused = any(is_git_name(name) for name in names) or any(_is_git_folder(folder) for folder in inside)
+    except OSError:
+        refused = True
+    if refused:
+        raise ValueError(GIT_FOLDER_REFUSAL)
+
+
+def refuse_git_folder_patch(root: pathlib.Path, patch: str) -> None:
+    """The same for every path Git itself reads from *patch*, whatever its headers look like (quoted names,
+    renames, no ``a/`` and ``b/``), and for the old name of what it moves."""
+    with git_without_folder_settings(root) as env:
+        for direction in ([], ["-R"]):
+            listed = subprocess.run(["git", "apply", "--numstat", "-z", *direction, "-"], cwd=str(root),
+                                    input=patch.encode("utf-8"), capture_output=True, timeout=30, env=env)
+            if listed.returncode:
+                continue  # Git can't read it, so it won't apply it either: it says why.
+            for row in listed.stdout.split(b"\0"):
+                path = row.split(b"\t", 2)[-1].decode("utf-8", errors="surrogateescape")
+                if path:
+                    refuse_git_folder(root, path, _inside_root(root, path))
+
+
+# What decides how a patch reads and writes a file's lines; nothing here can name a program.
+_PATCH_SETTINGS = ("core.autocrlf", "core.eol", "core.safecrlf", "core.symlinks", "core.fileMode",
+                   "core.attributesFile", "apply.ignoreWhitespace")
+
+
+@contextmanager
+def git_without_folder_settings(folder: pathlib.Path, *, like: pathlib.Path | None = None):
+    """An environment for Git with *folder* as its files that reads none of the settings kept in *folder*.
+
+    Git gets a new folder of its own, outside *folder*. It still reads the person's own settings, and from the
+    code folder *like* only how lines and attributes are handled. Without a repository there, Git finds none here
+    either, and leaves ``.gitattributes`` alone as it does there.
+    """
+    from row_bot.developer.review import _git_read_metadata
+
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    with tempfile.TemporaryDirectory(prefix="row-bot-git-") as temporary:
+        own = pathlib.Path(temporary).resolve()
+        settings = []
+        if like is not None and os.path.lexists(like / ".git"):
+            for name in ("objects", "refs", "info"):
+                (own / name).mkdir()
+            (own / "HEAD").write_bytes(b"ref: refs/heads/main\n")
+            settings.append(("core.bare", "false"))
+            for name in _PATCH_SETTINGS:
+                code, value = _git_read_metadata(str(like), ["config", "--get", name])
+                if code == 0:
+                    settings.append((name, value.decode("utf-8").rstrip("\r\n")))
+            code, found = _git_read_metadata(str(like), ["rev-parse", "--git-path", "info/attributes"])
+            attributes = like / found.decode("utf-8").rstrip("\r\n") if code == 0 else None
+            if attributes is not None and attributes.is_file():
+                (own / "info" / "attributes").write_bytes(attributes.read_bytes())
+        env.update(GIT_DIR=str(own), GIT_WORK_TREE=str(folder), GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0",
+                   GIT_CONFIG_COUNT=str(len(settings)))
+        for index, (name, value) in enumerate(settings):
+            env[f"GIT_CONFIG_KEY_{index}"], env[f"GIT_CONFIG_VALUE_{index}"] = name, value
+        yield env
+
+
+def _inside_root(root: pathlib.Path, path: str) -> pathlib.Path:
+    target = (root / path).resolve()
+    if not target.is_relative_to(root):
+        raise ValueError(f"Patch path escapes workspace: {path}")
+    return target
+
+
 def _validate_relative_path(root: pathlib.Path, rel_path: str, *, strip_git_prefix: bool = True) -> pathlib.Path:
     clean = (rel_path or "").strip().replace("\\", "/")
     if not clean or clean == "/dev/null":
@@ -89,6 +190,7 @@ def _validate_relative_path(root: pathlib.Path, rel_path: str, *, strip_git_pref
         target.relative_to(root)
     except ValueError as exc:
         raise ValueError(f"Patch path escapes workspace: {rel_path}") from exc
+    refuse_git_folder(root, clean, target)
     return target
 
 
@@ -128,6 +230,7 @@ def paths_from_patch(root: pathlib.Path, patch: str) -> list[str]:
 def preview_patch(workspace_id: str, patch: str) -> str:
     root = _workspace_root(workspace_id)
     paths = paths_from_patch(root, patch)
+    refuse_git_folder_patch(root, patch)
     return "Patch looks structurally valid for:\n" + "\n".join(f"- {path}" for path in paths)
 
 
@@ -161,6 +264,7 @@ def apply_patch_to_workspace(
 
     root = _workspace_root(workspace_id)
     paths = paths_from_patch(root, patch)
+    refuse_git_folder_patch(root, patch)
     before: dict[str, str | None] = {}
     for path in paths:
         target = _validate_relative_path(root, path, strip_git_prefix=False)
@@ -1092,6 +1196,7 @@ def _edit_path(root: pathlib.Path, relative_path: str) -> pathlib.Path:
         target = parent / parts[-1]
         if os.path.lexists(target):
             scoped_workspace_path(root, "/".join(parts))
+        refuse_git_folder(root.resolve(), relative_path, target.resolve())
         return target
     except (OSError, ValueError):
         raise FileEditError("workspace_path_denied") from None

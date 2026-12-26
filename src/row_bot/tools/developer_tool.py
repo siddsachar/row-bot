@@ -705,7 +705,12 @@ def _import_sandbox_changes(pending_change_id: str = "", summary: str = "") -> s
             try:
                 change_set, decision = apply(change, change.patch)
                 outcome = "imported"
-            except ValueError:
+            except ValueError as exc:
+                if str(exc) == developer_edits.GIT_FOLDER_REFUSAL:
+                    set_pending_change_aside(change.id, "code_folder_changed")
+                    held.update(change.files)
+                    lines.append(f"Set aside, not imported: container change {change.id} ({', '.join(change.files)}). {exc}")
+                    continue
                 change_set, decision, outcome = carry_over(change)
         if outcome == "already":
             mark_pending_change_imported(change.id)

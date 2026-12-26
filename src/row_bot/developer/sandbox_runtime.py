@@ -728,28 +728,25 @@ def apply_patch_in_docker_sandbox(
         paths = _paths_from_patch(shadow, patch)
         if not paths:
             raise ValueError("Patch did not include any workspace file paths.")
-        check = subprocess.run(
-            ["git", "apply", "--check", "--whitespace=nowarn", "-"],
-            cwd=str(shadow),
-            input=patch,
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
-        )
-        if check.returncode != 0:
-            raise ValueError((check.stderr or check.stdout or "Patch did not apply.").strip())
-        applied = subprocess.run(
-            ["git", "apply", "--whitespace=nowarn", "-"],
-            cwd=str(shadow),
-            input=patch,
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
-        )
-        if applied.returncode != 0:
-            raise ValueError((applied.stderr or applied.stdout or "Patch failed while applying.").strip())
+        from row_bot.developer.edits import git_without_folder_settings, refuse_git_folder_patch
+
+        refuse_git_folder_patch(shadow.resolve(), patch)
+        # The code folder's own line endings and attributes count here, never settings in the container's copy.
+        host_root = pathlib.Path(workspace.path).expanduser().resolve()
+        with git_without_folder_settings(shadow.resolve(), like=host_root) as env:
+            for step, failed in ((["--check"], "Patch did not apply."), ([], "Patch failed while applying.")):
+                done = subprocess.run(
+                    ["git", "apply", *step, "--whitespace=nowarn", "-"],
+                    cwd=str(shadow),
+                    env=env,
+                    input=patch,
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    check=False,
+                )
+                if done.returncode != 0:
+                    raise ValueError((done.stderr or done.stdout or failed).strip())
     except Exception as exc:
         return SandboxCommandOutcome(
             command=summary or "apply patch",
@@ -1249,6 +1246,9 @@ def _validate_shadow_relative_path(root: pathlib.Path, rel_path: str) -> pathlib
         target.relative_to(root)
     except ValueError as exc:
         raise ValueError(f"Path escapes the container's workspace: {rel_path}") from exc
+    from row_bot.developer.edits import refuse_git_folder
+
+    refuse_git_folder(root, clean, target)
     return target
 
 
@@ -1375,7 +1375,9 @@ def _unified_file_patch(path: str, before: str | None, after: str | None) -> str
 
 
 def _is_skipped_path(rel_path: str) -> bool:
-    return any(part in _SNAPSHOT_SKIP_DIRS for part in pathlib.PurePosixPath(rel_path).parts)
+    from row_bot.developer.edits import is_git_name
+
+    return any(part in _SNAPSHOT_SKIP_DIRS or is_git_name(part) for part in pathlib.PurePosixPath(rel_path).parts)
 
 
 def _looks_text(path: pathlib.Path, *, sniff_bytes: int = 4096) -> bool:
