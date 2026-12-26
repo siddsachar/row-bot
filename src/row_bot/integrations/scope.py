@@ -173,6 +173,45 @@ def apps_not_ready(message: str, messages: Iterable[Any] = (), conversation_id: 
     return [app.name for app in called.values() if app.id in waiting and app.name not in shown]
 
 
+def packages_ended(message: str, messages: Iterable[Any] = ()) -> list[str]:
+    """What the directory says of each ended package a person's message names, in a line for the model. Its reason is
+    the directory's own note, as search and the app's page give it. Some of these servers were never the vendor's own
+    (the MCP project's one for GitHub), so the line says what a server is for, not whose it is."""
+    from row_bot.application.client_integrations import app_ways
+    from row_bot.integrations import upkeep
+    shown, lines = _cards_shown(messages), []
+    help_ = "help them add it in Settings › Apps as a custom connection; don't refuse."
+    for app, way, state in upkeep.packages_named(message):
+        line = (f"PACKAGE THIS MESSAGE NAMES: {way.package.partition(':')[2]} is an old server for {app.name} "
+                f"({'renamed' if state['state'] == 'moved' else state['state']}). {state['note'].rstrip('.')}."
+                + (" It gets no more security fixes." if state["no_fixes"] else ""))
+        if app.name in shown:
+            line += f" This chat has already shown {app.name}'s card. If the person still wants the old one, {help_}"
+        elif any(other["supported"] and not upkeep.ended(other) for other in app_ways(app)):
+            line += (" If the person wants it set up or asks about it, tell them this in one sentence, and to set it up call "
+                     f"suggest_apps with {app.name} first: its card offers the current one. Nothing needs looking up before "
+                     f"that. If they still want the old one after that, {help_}")
+        else:
+            line += (" If the person wants it set up or asks about it, tell them this in one sentence; nothing needs looking "
+                     f"up before that. If they still want it, {help_}")
+        lines.append(line)
+    return lines
+
+
+def fixes_ended(message: str) -> list[str]:
+    """For each app a person's message names whose server here gets no more security fixes, a line that says so.
+    Found live: "is the old Stripe server still getting security fixes?" was searched for on the web for 69 seconds."""
+    from row_bot.integrations.asked import apps_talked_of
+    called = {app.id: app.name for app in apps_talked_of(message) if any(way.no_fixes for way in app.ways)}
+    if not called:
+        return []
+    notes = {(item.get("app") or {}).get("id"): item["upkeep"]["note"].rstrip(".") for item in _mcp_items()
+             if (item.get("upkeep") or {}).get("no_fixes")}
+    return [f"ADDED HERE, AN OLD SERVER: {name}. {notes[ident]}. It gets no more security fixes. If the person asks whether it "
+            "is still kept up, updated or safe, answer from this: nothing needs looking up. Otherwise leave it out."
+            for ident, name in called.items() if ident in notes]
+
+
 def _cards_shown(messages: Iterable[Any]) -> set[str]:
     """The names on the app cards a chat has shown so far."""
     names: set[str] = set()
@@ -376,14 +415,15 @@ _SENSITIVE = frozenset("accounts bank banking billing credentials credit crypto 
 def suggestions(need: str, message: str = "") -> list[dict]:
     """Apps that could do what a chat needs, from what is set up here and the local catalogs only (no
     network). One the person added answers alone: unfinished or off, its card turns it on, where adding it
-    again would be refused; ready, it comes back marked ``ready`` (it is only out of this turn). Then an app
+    again would be refused; ready, it comes back marked ``ready`` (it is only out of this turn). ``no_fixes``: it
+    gets no more security fixes. Then an app
     the need names answers alone, by its own ways: never lookalikes beside it, even when Row-Bot can't set it
     up by itself (``advanced``). Otherwise apps a vendor or Row-Bot stands behind, and only when there are
     none, community servers (``_community``). One nobody stands behind says what it does (``about``) and, when its
     words don't cover what the need or the person's ``message`` asks for, what is missing (``unsaid``); it is left
     out when another one covers it. Only ids come back; nothing is installed."""
     from row_bot.application.client_integrations import app_ways, read_items
-    from row_bot.integrations import apps, upkeep
+    from row_bot.integrations import apps, builtin, upkeep
     need = " ".join(str(need or "").split())[:200]
     if not need:
         return []
@@ -394,8 +434,10 @@ def suggestions(need: str, message: str = "") -> list[dict]:
 
     def own(app: apps.App) -> list[dict]:
         """The app's own way (its card opens it; the others are on its page) and its channel: talking to
-        Row-Bot from the app is its own card beside it ("connect Slack" can mean either)."""
+        Row-Bot from the app is its own card beside it ("connect Slack" can mean either). Row-Bot's own GitHub sign-in
+        brings a chat no tools, so GitHub's server is offered instead."""
         ways = [way for way in app_ways(app) if not upkeep.ended(way)]
+        ways = [way for way in ways if not builtin.only_a_sign_in(way["id"])] or ways
         ids = [way["id"] for way in ways]
         chosen = ids[:1] + [id_ for id_ in ids[1:] if id_.startswith("builtin:channel:")][:1]
         supported = {way["id"]: way["supported"] for way in ways}
@@ -414,22 +456,28 @@ def suggestions(need: str, message: str = "") -> list[dict]:
         return []  # A presentation is a design here: an app only when one is named.
     sure = [] if called else apps.doing(need, sure=True)
     found, satisfied, seen = [], set(), set()
+    old = {app.id for text in (need, message) for app, *_ in upkeep.packages_named(text)}
     for query in dict.fromkeys([need, *(app.name for app in called or sure), *added]):
-        # An old server its vendor ended comes after what replaced it, unless it is the one that works.
-        for row in sorted(search(query, "installed"), key=lambda row: upkeep.ended(row) and row["readiness"] != "ready"):
+        # An old server its vendor ended comes after what replaced it, unless it is the one that works; Row-Bot's own
+        # sign-in without chat tools after any server the person added.
+        for row in sorted(search(query, "installed"), key=lambda row: (
+                builtin.only_a_sign_in(row["id"]), upkeep.ended(row) and row["readiness"] != "ready")):
             app = (row.get("app") or {}).get("id") or ""
             if query not in {need, *added} and not called and app not in {a.id for a in sure}:
                 continue
             meant = {app} & {a.id for a in called} or {a.id for a in apps.named(row["name"])} & {a.id for a in called}
             if called and not meant or row["id"] in seen:
                 continue  # "Canva" never means an added "Canvas".
+            ready = row["lifecycle"] == "installed" and row["readiness"] == "ready"
+            if builtin.only_a_sign_in(row["id"]) and (not ready or app in old):
+                continue  # No use to a chat unfinished, nor to one who asks for the app's old server: its current one is.
             if not row["id"].startswith("builtin:channel:"):  # Talking to Row-Bot from Slack isn't Slack's own app.
                 satisfied |= meant
             if app and app in seen:
                 continue
             seen |= {row["id"], app}
             if row["compatibility"] != "unsupported" and (card := app_card(row["id"])):
-                ready = row["lifecycle"] == "installed" and row["readiness"] == "ready"
+                card = {**card, "no_fixes": bool((row.get("upkeep") or {}).get("no_fixes"))}
                 # Added but off or unfinished: its card offers what it needs ("Turn on"), never to connect again.
                 found.append({**card, "ready": True} if ready else {**card, "starting": True} if row["readiness"] == "working"
                              else {**card, "action": row["next_action"]["label"], **_replaced(row)})
@@ -455,7 +503,9 @@ def suggestions(need: str, message: str = "") -> list[dict]:
     backed = said or ([] if apps.asks_for_one_thing(need) else backed)
     if backed:  # An app perhaps named ("tickets in plain") comes first, never instead of what the words ask for.
         found = [card for app in guessed if apps.on_topic(app, need) for card in own(app)]
-        return _fitting(_once([*found, *filter(None, (app_card(row["id"]) for row in backed))], *asked))
+        found += [card for row in backed for card in (
+            own(apps.catalog()[0][row["app"]["id"]])[:1] if builtin.only_a_sign_in(row["id"]) else [app_card(row["id"])]) if card]
+        return _fitting(_once(found, *asked))
     for app in guessed:
         found += own(app)
     return _once(found or working(apps.doing(need)), *asked) or _once(

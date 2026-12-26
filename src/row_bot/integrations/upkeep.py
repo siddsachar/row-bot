@@ -5,6 +5,7 @@ A reviewed way decides for itself: a vendor's hosted server is not archived beca
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -35,6 +36,30 @@ def of_way(app: apps.App, way: apps.Way) -> dict | None:
     after = successor(app, way)
     moved = after is not None and after.kind == way.kind and not way.made_by
     return _state("moved" if moved else way.lifecycle, way.note, since=way.since, no_fixes=way.no_fixes)
+
+
+# What may stand in a package's name, its version or a path to it. A path or an address is one word, so never a name.
+_WORD = re.compile(r"[\w@./~-]+")
+_REGISTRIES = {"npm": frozenset({"bunx", "npm", "npx", "pnpm", "yarn"}), "pypi": frozenset({"pip", "pipx", "pypi", "uv", "uvx"})}
+
+
+def packages_named(text: str) -> list[tuple[apps.App, apps.Way, dict]]:
+    """The ended packages the directory lists that *text* names exactly ("npx -y @stripe/mcp@0.2.5"), each with its app,
+    its way and its state. A longer name, a path or an address isn't the package; nor is the same name in the other
+    registry when the text says which it means."""
+    words = {word.strip(".-/~").casefold() for word in _WORD.findall(text)}
+    said = {registry for registry, tools in _REGISTRIES.items() if tools & words}
+    # "@stripe/mcp@0.2.5" and "pagerduty-mcp@latest" name the package; PyPI reads "_", "." and "-" as the same.
+    names = {word[:1] + word[1:].partition("@")[0] for word in words}
+    alike = {re.sub(r"[-_.]+", "-", name) for name in names}
+    found = []
+    for app in apps.catalog()[0].values():
+        for way in app.ways:
+            registry, _, name = way.package.partition(":")
+            if name and way.lifecycle in apps.ENDED and name.casefold() in (alike if registry == "pypi" else names) and (
+                    not said or registry in said) and (state := of_way(app, way)):
+                found.append((app, way, state))
+    return found
 
 
 def _way_state(way: apps.Way) -> dict | None:

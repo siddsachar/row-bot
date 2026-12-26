@@ -1662,16 +1662,18 @@ def _apps_asked_field(messages: list) -> Any:
 
     named: list[str] = []
     waiting: list[str] = []
+    ended: list[str] = []
     offered = set(_current_effective_tool_parent_names_var.get()) | {
         str(parent) for parent, _tool in _current_on_demand_tools_var.get().values()}
     if ("conversation_setup" in offered and _current_runtime_surface_var.get("") in _CARD_SURFACES
             and not current_turn_kind() and not _code_folder()):  # A code folder has its own git and CLIs.
         try:
             from row_bot.approval_review import person_messages
-            from row_bot.integrations.scope import apps_not_ready, apps_to_connect
+            from row_bot.integrations.scope import apps_not_ready, apps_to_connect, fixes_ended, packages_ended
             said = "".join(person_messages(messages, limit=1))
             named = apps_to_connect(said, messages)
             waiting = apps_not_ready(said, messages, _current_thread_id_var.get(""))
+            ended = [*packages_ended(said, messages), *fixes_ended(said)]
         except Exception:
             logger.debug("Which apps the message asks for is unavailable", exc_info=True)
     lines = []
@@ -1686,7 +1688,8 @@ def _apps_asked_field(messages: list) -> Any:
             "If the person wants something looked up or done there, or asks if it is ready, your first tool call is "
             "suggest_apps with that name: its card shows where it stands and anything left to do. No website, command, memory or "
             "tool search before it.")
-    return ContextField("apps_asked", "\n".join(lines))
+    # Found live: asked to install pagerduty-mcp, archived, the same model called it a little-known package.
+    return ContextField("apps_asked", "\n".join([*lines, *ended]))
 
 
 # The person's own paired account (R14): "Hi, it's <family name>, remember me?" on it was answered with the

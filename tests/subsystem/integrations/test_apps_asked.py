@@ -10,6 +10,7 @@ from row_bot import agent
 from row_bot.integrations import apps, asked, builtin, facts, plans, scope
 from row_bot.mcp_client import config
 from row_bot.tools.conversation_setup_tool import suggest_apps
+from tests.helpers.registry import use_directory
 
 CATALOG = apps.catalog()[0]
 NOT_READY = "APPS THIS MESSAGE ASKS FOR, ADDED BUT NOT READY YET"
@@ -283,7 +284,7 @@ WORST = {
     "marks then a letter": "!" * 19_999 + "x", "is and spaces": "is" + " " * 19_990 + "ready",
     **{f"{word} over and over": f"{word} " * (20_000 // (len(word) + 1)) for word in (
         "please", "in", "is", "this", "that", "to-do", "write", "Box", "x", "the file", "attached Figma", "tell Sam that Box is",
-        "find in Box,", "In X?", "what is", "not", "my")}}
+        "find in Box,", "Stripe", "In X?", "what is", "not", "my")}}
 
 
 @pytest.mark.parametrize("shape", WORST)
@@ -293,7 +294,7 @@ def test_no_text_makes_reading_it_slow(shape):
     text = WORST[shape][:20_000]
     for message in (text, text[:380], f"{text[:380]}\n{'z ' * 300}\n{text[:379]}!"):  # Whole, and as the lines that are read.
         started = time.perf_counter()
-        asked.apps_asked(message), asked.apps_checked(message)
+        asked.apps_asked(message), asked.apps_checked(message), asked.apps_talked_of(message)
         assert time.perf_counter() - started < 0.5, len(message)
 
 
@@ -339,3 +340,96 @@ def test_setups_under_way_are_read_from_the_saved_plans(chat, monkeypatch):
     assert plans.being_set_up() == {"canva"}
     assert scope.apps_to_connect("Find my designs in Canva") == [] and scope.apps_not_ready("Find my designs in Canva") == ["Canva"]
     assert scope.apps_to_connect("List the merge requests in GitLab") == ["GitLab"]
+
+
+PACKAGE = "PACKAGE THIS MESSAGE NAMES"
+ENDED = [(app, way, *way.package.split(":", 1)) for app in CATALOG.values() for way in app.ways
+         if way.package and way.lifecycle in apps.ENDED]
+OLD = [pytest.param(app, way, registry, name, id=name) for app, way, registry, name in ENDED]
+
+
+@pytest.mark.parametrize(("app", "way", "registry", "name"), OLD)
+def test_an_old_servers_package_name_brings_what_the_directory_says_of_it(chat, app, way, registry, name):
+    runs = {"npm": f"npx -y {name}@1.2.3", "pypi": f"uvx {name}==1.2.3"}[registry]
+    # Its card is promised only when there is one that sets the app up here.
+    offered = any(card["name"] == app.name and not card.get("advanced") for card in scope.suggestions(app.name))
+    for message in (f"Install {name} for me.", f"What is `{name}`?", runs, json.dumps({"args": ["-y", name]}), f"add {name}."):
+        [line] = [line for line in chat(message).splitlines() if line.startswith(PACKAGE)]
+        assert line.startswith(f"{PACKAGE}: {name} is an old server for {app.name} (") and way.note.rstrip(".") in line
+        assert ("no more security fixes" in line) == way.no_fixes
+        assert (f"suggest_apps with {app.name} first" in line) is offered
+
+
+def test_an_old_server_the_vendor_never_made_isnt_called_its_own(chat, tmp_path, monkeypatch):
+    """The MCP project's old server for an app: it is for that app, and no card is promised when nothing replaces it."""
+    use_directory(monkeypatch, tmp_path, {
+        "id": "acme", "name": "Acme", "publisher": "Acme", "category": "developer", "summary": "Acme for people.", "refs": [],
+        "variants": ["local_mcp"], "synonyms": [], "auth": "none", "vendor": {"domains": ["acme.example"], "github_orgs": []},
+        "ways": [{"kind": "local", "auth": "none", "package": "npm:@mcp-project/server-acme", "lifecycle": "archived", "since": "2025-05-29",
+                  "note": "Made by the MCP project, not Acme, and no longer maintained.", "reviewed": "2026-12-01"}]})
+    told = chat("Install @mcp-project/server-acme for me.")
+    assert "is an old server for Acme (archived). Made by the MCP project, not Acme" in told and "help them add it" in told
+    assert not any(words in told for words in ("Acme's old", "security fixes", "suggest_apps", "the current one"))
+
+
+def test_an_old_server_offers_the_apps_card_when_the_directory_names_no_successor(chat, tmp_path, monkeypatch):
+    """GitHub's own ways are recipes, so its entry holds none to name as what replaces the MCP project's server."""
+    github = next(app for app in json.loads(apps._PATH.read_text(encoding="utf-8"))["apps"] if app["id"] == "github")
+    use_directory(monkeypatch, tmp_path, {**github, "ways": [{
+        "kind": "local", "auth": "none", "package": "npm:@mcp-project/server-hub", "lifecycle": "archived", "since": "2025-05-29",
+        "note": "Made by the MCP project, not GitHub, and no longer maintained.", "reviewed": "2026-12-01"}]})
+    assert "suggest_apps with GitHub first: its card offers the current one" in chat("Install @mcp-project/server-hub")
+
+
+def _add_old_servers(**extra):
+    config.CONFIG_PATH.write_text(json.dumps({"version": 1, "enabled": True, "servers": {
+        "Stripe": {"transport": "stdio", "enabled": True, "command": "npx", "args": ["-y", "@stripe/mcp@0.2.5"], **extra},
+        "Todoist": {"transport": "stdio", "enabled": True, "command": "npx", "args": ["-y", "@doist/todoist-ai@4.0.0"]}}}))
+    config._config_cache = None
+    facts.invalidate()
+
+
+@pytest.mark.parametrize("state", ["never finished", "off", "working"])
+def test_an_added_server_without_security_fixes_is_told_when_its_app_is_named(chat, monkeypatch, state):
+    """qwen searched the web for 69 s for what ships with Row-Bot, and never reached the tool that says it."""
+    _add_old_servers(enabled=state != "off")
+    if state == "working":
+        monkeypatch.setattr(facts, "mcp_blockers", lambda *a, **k: [])
+        facts.invalidate()
+    told = chat("Is the old Stripe server in Row-Bot still getting security fixes?")
+    assert "ADDED HERE, AN OLD SERVER: Stripe. " in told and "It gets no more security fixes." in told
+    # Old too, but nobody says its fixes stopped; an app that isn't here; and a message that names neither.
+    for message in ("Is my Todoist server still getting security fixes?", "Is PagerDuty still getting security fixes?", "Any security news today?",
+                    "Fix the grammar:\n```\nIs Stripe still getting fixes\n```"):
+        assert "ADDED HERE" not in chat(message), message
+
+
+@pytest.mark.parametrize(("app", "way", "registry", "name"), OLD)
+def test_only_the_exact_package_name_counts(chat, app, way, registry, name):
+    other = {"npm": "from PyPI", "pypi": "from npm"}[registry]
+    for message in (f"Install {name}-next", f"Install my-{name}", f"Open https://example.com/{name}", f"Fix src/{name}/main.py",
+                    f"Install {name} {other}", f"Install {name.rpartition('/')[2]}-server2"):
+        assert PACKAGE not in chat(message), message
+
+
+def test_a_package_the_directory_doesnt_list_as_old_changes_nothing(chat):
+    kept_up = [way.package.split(":", 1)[1] for app in CATALOG.values() for way in app.ways
+               if way.package and way.lifecycle not in apps.ENDED]
+    assert kept_up
+    for name in [*kept_up, "mcp-server-sqlite", "left-pad", "@example/mcp"]:
+        assert PACKAGE not in chat(f"Install {name} for me."), name
+
+
+def test_after_its_card_the_old_package_is_helped_with(chat):
+    app, _, _, name = ENDED[0]
+    card = ToolMessage(content=json.dumps({"names": [app.name]}), name="suggest_apps", tool_call_id="1")
+    told = chat(f"No, I still want {name}.", [HumanMessage(content=f"Install {name}"), AIMessage(content=""), card])
+    assert "help them add it" in told and "suggest_apps" not in told
+
+
+def test_a_turn_row_bot_starts_is_told_of_no_package(chat):
+    app, _, _, name = ENDED[0]
+    for var, value in ((agent._current_turn_kind_var, "workflow"), (agent._current_runtime_surface_var, "channel")):
+        token = var.set(value)
+        assert chat(f"Install {name}") == ""
+        var.reset(token)

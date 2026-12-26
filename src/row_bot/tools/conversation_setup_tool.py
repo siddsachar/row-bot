@@ -327,6 +327,7 @@ def suggest_apps(need: str, changes: bool = False) -> str:
     """Suggest apps from Row-Bot's local catalogs that could do the work; a card offers to connect them."""
     from row_bot.integrations.scope import not_connectable, out_of_turn, suggestions, without_own_app
     from row_bot.integrations.apps import made_here
+    from row_bot.integrations.builtin import only_a_sign_in
     own = _own_tool_off(need)
     if own:
         name, label = own
@@ -349,17 +350,28 @@ def suggest_apps(need: str, changes: bool = False) -> str:
     allow = [app for app in found if changes and reasons.get(app["item_id"]) == "changes_off"]
     added = [app for app in found if app.get("ready") and app not in allow]
     found = [app for app in found if not app.get("ready")]
+    signed_in = [app for app in added if only_a_sign_in(app["item_id"])]  # A sign-in alone, never an app of theirs.
     why = " ".join(app["name"] + {
         "off": " is already added but switched off in this chat; the person can switch it on in + › Apps.",
         "left_out": " is already added and on, but this message @mentions other apps, so it isn't in this turn.",
         "changes_off": " is already added and on, but can't do everything yet: use its tools for what they do. For "
                        "anything else, such as a change, call suggest_apps again with changes: true.",
-    }.get(reasons[app["item_id"]], " is already added and on in this turn: use its tools.") for app in added)
+    }.get(reasons[app["item_id"]], " is already added and on in this turn: use its tools.") for app in added if app not in signed_in)
+    # Found live: told that GitHub "is already added", the model said GitHub's own MCP server was.
+    account = " ".join(f"Row-Bot has a {app['name']} sign-in, which only its own {app['name']} tools use: getting skills, and the "
+                       f"Developer tools in a code folder. It brings no {app['name']} tools to this chat, and no {app['name']} app "
+                       f"or MCP server is added. Say so, and that they can add one in Settings › Apps › {app['name']}."
+                       for app in signed_in)
+    why = " ".join(filter(None, [why, account]))
+    old = "".join(f" The {app['name']} here is an old server that gets no more security fixes: say so if the person asks "
+                  "about that; there is nothing to look up." for app in [*allow, *added, *found] if app.get("no_fixes"))
     if not found and not allow and added:
-        return _json({"ok": True, "kind": "apps_added", "display_summary": "Already added: "
-                      + ", ".join(app["name"] for app in added), "next": why
-                      + ("" if "changes_off" in reasons.values() else " Say so in one sentence.")
-                      + " Don't suggest other apps, websites or commands."})
+        here = [app["name"] for app in added if app not in signed_in]
+        return _json({"ok": True, "kind": "apps_added", "display_summary": "; ".join(filter(None, [
+                          "Already added: " + ", ".join(here) if here else "",
+                          "Signed in, no app added: " + ", ".join(app["name"] for app in signed_in) if signed_in else ""])),
+                      "next": why + ("" if signed_in or "changes_off" in reasons.values() else " Say so in one sentence.")
+                      + " Don't suggest other apps, websites or commands." + old})
     if not found and not allow and made_here(need) and not alone:
         return _json({"ok": True, "kind": "no_apps", "display_summary": "No app needed",
                       "next": "No app is needed: you make this yourself with your own tools (a presentation or poster is a "
@@ -416,7 +428,7 @@ def suggest_apps(need: str, changes: bool = False) -> str:
         "names": names,
         "display_summary": "Suggested " + ", ".join(names),
         **({"community": [{"name": app["name"], "says": app.get("about", "")[:160]} for app in claims]} if claims else {}),
-        "next": " ".join(offer) + ending + (" " + why if why else ""),
+        "next": " ".join(offer) + ending + (" " + why if why else "") + old,
     })
 
 

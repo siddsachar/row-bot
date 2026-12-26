@@ -296,7 +296,8 @@ once.
   is still connecting or waits for your sign-in, the chat says so and shows its card.
 - **Know when an app is no longer kept up** - archived, deprecated, moved and early access servers say so in search and
   on their pages, are never suggested, and are added only with **Install anyway**. If you have one, **Switch** sets up
-  what replaces it, with your agreement, and removes the old one only once the new one works.
+  what replaces it, with your agreement, and removes the old one only once the new one works. Name one
+  by its exact package in a chat, and Row-Bot says so and offers the current app first.
 - **Setup steps first** - a Google account that isn't connected shows only its setup steps; what Row-Bot may do with
   Gmail and Calendar comes once you're signed in. An app you can also chat from, such as Slack, says which way is which.
 - **Outlook in one step** - Outlook signs in with Row-Bot's own Microsoft app, so there's nothing to register first.
