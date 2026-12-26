@@ -263,6 +263,106 @@ test('what is typed while a new chat opens is not focused again under the cursor
   await page.unroute('**/api/v1/conversations/*/open');
 });
 
+/** Row-Bot, connected, whose new chats don't finish opening before `open()`. */
+async function slowToOpen(page: Page, path = '/app-v2/') {
+  let open = () => {};
+  const held = new Promise<void>((resolve) => (open = resolve));
+  await page.route('**/api/v1/conversations/*/open', async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto(path);
+  await expect(page.locator('.connection-status.connected')).toHaveText(
+    'Connected',
+  );
+  return open;
+}
+
+const opening = (page: Page) =>
+  page.getByLabel('Opening conversation', { exact: true });
+
+test('on a phone, the chat’s menu opened while a new chat still opens stays, and gets the focus back', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const open = await slowToOpen(page, '/app-v2/?new=chat');
+  await expect(opening(page)).toBeVisible();
+  const more = page.getByRole('button', { name: 'Conversation menu' });
+  await more.click();
+  const menu = page.getByRole('menu');
+  await expect(menu).toBeVisible();
+  open();
+  await expect(opening(page)).toHaveCount(0);
+  await expect(menu).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await expect(more).toBeFocused();
+});
+
+for (const pause of [0, 1] as const)
+  test(`a double click on New chat${pause ? ', its second click once the chat is there,' : ''} still puts the focus in the field`, async ({
+    page,
+  }) => {
+    const open = await slowToOpen(page);
+    const newChat = page.getByRole('button', { name: 'New chat', exact: true });
+    if (pause) {
+      await newChat.click();
+      await expect(opening(page)).toBeVisible();
+      await newChat.click();
+    } else await newChat.dblclick();
+    await expect(opening(page)).toBeVisible();
+    open();
+    await expect(opening(page)).toHaveCount(0);
+    await expect(composer(page)).toBeFocused();
+    await page.keyboard.type('Straight on');
+    await expect(composer(page)).toHaveValue('Straight on');
+  });
+
+test('what somebody types while a new chat opens is all in its field, without a click on it', async ({
+  page,
+}) => {
+  const open = await slowToOpen(page);
+  await page.getByRole('button', { name: 'New chat', exact: true }).click();
+  await expect(opening(page)).toBeVisible();
+  await page.keyboard.type('Book a table', { delay: 20 });
+  open();
+  await page.keyboard.type(' for two', { delay: 20 });
+  await expect(opening(page)).toHaveCount(0);
+  await page.keyboard.type(' at eight', { delay: 20 });
+  await expect(composer(page)).toBeFocused();
+  await expect(composer(page)).toHaveValue('Book a table for two at eight');
+});
+
+test('what somebody types right after the New chat shortcut is all in the new chat’s field', async ({
+  page,
+}) => {
+  const used = await newConversation(page);
+  await send(page, 'Say hello');
+  await expect(
+    page.getByRole('button', { name: 'Stop', exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole('log', { name: 'Conversation' }).getByText('Say hello'),
+  ).toBeVisible();
+  await composer(page).focus();
+  let open = () => {};
+  const held = new Promise<void>((resolve) => (open = resolve));
+  await page.route('**/api/v1/conversations/*/open', async (route) => {
+    if (!route.request().url().includes(used)) await held;
+    await route.continue();
+  });
+  await page.keyboard.press('ControlOrMeta+Shift+KeyO');
+  await page.keyboard.type('Book a table', { delay: 20 });
+  await expect(page).not.toHaveURL(new RegExp(used));
+  await expect(opening(page)).toBeVisible();
+  await page.keyboard.type(' for two', { delay: 20 });
+  open();
+  await page.keyboard.type(' at eight', { delay: 20 });
+  await expect(opening(page)).toHaveCount(0);
+  await expect(composer(page)).toBeFocused();
+  await expect(composer(page)).toHaveValue('Book a table for two at eight');
+});
+
 test('Enter while a new chat is still opening sends the message once (R2)', async ({
   page,
 }) => {

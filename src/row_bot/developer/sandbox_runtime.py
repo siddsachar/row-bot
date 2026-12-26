@@ -578,7 +578,7 @@ def run_docker_sandbox_command(
             returncode=None,
             stderr=str(exc),
         )
-    before = _snapshot_text_files(shadow)
+    before, links = _snapshot_text_files(shadow), _files_and_links_out(shadow)[1]
     docker_args = _docker_exec_args(probe.binary, container_name, command)
     started = time.perf_counter()
     try:
@@ -592,14 +592,15 @@ def run_docker_sandbox_command(
             check=False,
         )
     except subprocess.TimeoutExpired as exc:
-        after_timeout = _snapshot_text_files(shadow)
+        after_timeout, skipped = _after_command(shadow, before, links)
         pending = _record_pending_change(workspace, thread_id, command, before, after_timeout)
         return SandboxCommandOutcome(
             command=command,
             cwd="/workspace",
             returncode=None,
             stdout=(exc.stdout or "")[-20_000:] if isinstance(exc.stdout, str) else "",
-            stderr=_with_network_note(workspace.id, f"Container command timed out after {timeout}s."),
+            stderr=_with_network_note(workspace.id, "\n".join(filter(None, [
+                f"Container command timed out after {timeout}s.", skipped]))),
             changed_files=pending.files if pending else [],
             pending_change_id=pending.id if pending else "",
             sandbox_workspace=str(shadow),
@@ -608,14 +609,15 @@ def run_docker_sandbox_command(
     elapsed = time.perf_counter() - started
     if elapsed > 5:
         logger.info("developer sandbox command completed in %.3fs workspace=%s", elapsed, workspace.id)
-    after = _snapshot_text_files(shadow)
+    after, skipped = _after_command(shadow, before, links)
     pending = _record_pending_change(workspace, thread_id, command, before, after)
     return SandboxCommandOutcome(
         command=command,
         cwd="/workspace",
         returncode=completed.returncode,
         stdout=(completed.stdout or "")[-20_000:],
-        stderr=_with_network_note(workspace.id, (completed.stderr or "")[-20_000:]),
+        stderr=_with_network_note(workspace.id, "\n".join(filter(None, [
+            (completed.stderr or "")[-20_000:], skipped]))),
         changed_files=pending.files if pending else [],
         pending_change_id=pending.id if pending else "",
         sandbox_workspace=str(shadow),
@@ -728,28 +730,26 @@ def apply_patch_in_docker_sandbox(
         paths = _paths_from_patch(shadow, patch)
         if not paths:
             raise ValueError("Patch did not include any workspace file paths.")
-        # As bytes: sent as text, Windows ends every line of the patch with a CR, and Git finds no such lines.
-        check = subprocess.run(
-            ["git", "apply", "--check", "--whitespace=nowarn", "-"],
-            cwd=str(shadow),
-            input=patch.encode("utf-8"),
-            capture_output=True,
-            timeout=30,
-            check=False,
-        )
-        if check.returncode != 0:
-            raise ValueError((check.stderr or check.stdout or b"Patch did not apply.").decode("utf-8", "replace").strip())
-        applied = subprocess.run(
-            ["git", "apply", "--whitespace=nowarn", "-"],
-            cwd=str(shadow),
-            input=patch.encode("utf-8"),
-            capture_output=True,
-            timeout=30,
-            check=False,
-        )
-        if applied.returncode != 0:
-            raise ValueError(
-                (applied.stderr or applied.stdout or b"Patch failed while applying.").decode("utf-8", "replace").strip())
+        from row_bot.developer.edits import git_without_folder_settings, refuse_git_folder_patch
+
+        refuse_git_folder_patch(shadow.resolve(), patch)
+        # The code folder's own line endings and attributes count here, never settings in the container's copy.
+        host_root = pathlib.Path(workspace.path).expanduser().resolve()
+        with git_without_folder_settings(shadow.resolve(), like=host_root) as env:
+            # As bytes: sent as text, Windows ends every line of the patch with a CR, and Git finds no such lines.
+            for step, failed in ((["--check"], "Patch did not apply."), ([], "Patch failed while applying.")):
+                done = subprocess.run(
+                    ["git", "apply", *step, "--whitespace=nowarn", "-"],
+                    cwd=str(shadow),
+                    env=env,
+                    input=patch.encode("utf-8"),
+                    capture_output=True,
+                    timeout=30,
+                    check=False,
+                )
+                if done.returncode != 0:
+                    raise ValueError(
+                        (done.stderr or done.stdout or failed.encode()).decode("utf-8", "replace").strip())
     except Exception as exc:
         return SandboxCommandOutcome(
             command=summary or "apply patch",
@@ -1249,6 +1249,9 @@ def _validate_shadow_relative_path(root: pathlib.Path, rel_path: str) -> pathlib
         target.relative_to(root)
     except ValueError as exc:
         raise ValueError(f"Path escapes the container's workspace: {rel_path}") from exc
+    from row_bot.developer.edits import refuse_git_folder
+
+    refuse_git_folder(root, clean, target)
     return target
 
 
@@ -1275,14 +1278,48 @@ def _paths_from_patch(root: pathlib.Path, patch: str) -> list[str]:
     return paths
 
 
+def _files_and_links_out(root: pathlib.Path) -> tuple[list[pathlib.Path], list[str]]:
+    """The files kept in *root*, and the names of the links in it that lead out of it: a container can make those,
+    and what they lead to on this computer is never read."""
+    real, files, links = root.resolve(), [], []
+    for folder, folders, names in os.walk(root):
+        for name in [*folders, *names]:
+            path = pathlib.Path(folder, name)
+            rel = path.relative_to(root).as_posix()
+            if _is_skipped_path(rel):
+                continue
+            try:
+                link = path.is_symlink() or path.is_junction()
+                if link and not path.resolve().is_relative_to(real):
+                    links.append(rel)
+                elif path.is_file():
+                    files.append(path)
+            except OSError:  # It can't be followed, so it isn't read.
+                links.append(rel)
+        folders[:] = [name for name in folders
+                      if not _is_skipped_path(pathlib.Path(folder, name).relative_to(root).as_posix())
+                      and not pathlib.Path(folder, name).is_junction()]
+    return files, links
+
+
+def _after_command(shadow: pathlib.Path, before: dict[str, str | None], links: list[str]) -> tuple[dict, str]:
+    """The copy's files after a command, and what its result says about links it made that lead out of the copy.
+    What such a link stands in for counts as unchanged, not as deleted."""
+    after, out = _snapshot_text_files(shadow), _files_and_links_out(shadow)[1]
+    for name, text in before.items():
+        if name not in after and any(name == link or name.startswith(f"{link}/") for link in out):
+            after[name] = text
+    new = [name for name in out if name not in links]
+    if not new:
+        return after, ""
+    shown = ", ".join(new[:5]) + (f" and {len(new) - 5} more" if len(new) > 5 else "")
+    return after, f"Skipped, because it's a link that leads out of the code folder's copy: {shown}"
+
+
 def _snapshot_text_files(root: pathlib.Path) -> dict[str, str | None]:
     snapshot: dict[str, str | None] = {}
-    for path in root.rglob("*"):
-        if not path.is_file():
-            continue
+    for path in _files_and_links_out(root)[0]:
         rel = path.relative_to(root).as_posix()
-        if _is_skipped_path(rel):
-            continue
         if path.stat().st_size > _TEXT_LIMIT:
             continue
         if not _looks_text(path):
@@ -1375,7 +1412,9 @@ def _unified_file_patch(path: str, before: str | None, after: str | None) -> str
 
 
 def _is_skipped_path(rel_path: str) -> bool:
-    return any(part in _SNAPSHOT_SKIP_DIRS for part in pathlib.PurePosixPath(rel_path).parts)
+    from row_bot.developer.edits import is_git_name
+
+    return any(part in _SNAPSHOT_SKIP_DIRS or is_git_name(part) for part in pathlib.PurePosixPath(rel_path).parts)
 
 
 def _looks_text(path: pathlib.Path, *, sniff_bytes: int = 4096) -> bool:

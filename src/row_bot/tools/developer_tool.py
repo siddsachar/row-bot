@@ -431,10 +431,14 @@ def _run_command(command: str, timeout: int = 120, approval_reason: str = "") ->
         confirmed=False,
     )
     if result.decision and result.decision.requires_approval:
+        from row_bot.tools.approval_gate import decided_by
+        from row_bot.tools.shell_tool import GIT_LOOKALIKE_LINE, git_reads_a_lookalike
+
+        reads_files = workspace.execution_mode != "docker" and git_reads_a_lookalike(command, workspace.path)
         approval = _ask({
             "tool": "developer_run_command",
             "label": "Run Developer shell command",
-            "description": f"Run in {workspace.name}: {command}",
+            "description": f"Run in {workspace.name}: {command}" + (GIT_LOOKALIKE_LINE if reads_files else ""),
             "approval_reason": approval_reason,
             "args": {"workspace": workspace.name, "command": command},
             # Where it runs, for a standing rule's scope (never shown, never to the reviewer).
@@ -450,6 +454,7 @@ def _run_command(command: str, timeout: int = 120, approval_reason: str = "") ->
             thread_id=thread_id,
             timeout=max(5, min(int(timeout or 120), 600)),
             confirmed=True,
+            by_person=decided_by() == "person",
         )
     return _command_text(result, tool_name="developer_run_command")
 
@@ -590,7 +595,7 @@ def _create_pull_request(title: str = "", body: str = "", draft: bool = True) ->
         if not _ask_for(lambda: change_cards.text_card("developer_create_pull_request", "Open pull request", [
             f"Open a {'draft ' if draft else ''}pull request from {workspace.name}: {change_cards.visible(title)}",
             *change_cards.pull_request_target(workspace.path), *(["", change_cards.visible(body)] if body else []),
-        ], args={"workspace": workspace.name, "title": title, "draft": draft},
+        ], args={"workspace": workspace.name, "title": title, "draft": draft, **({"body": body} if body else {})},
                 made_from=change_cards.head(workspace.path))):
             return "Pull request cancelled by user."
         result = create_pull_request(
@@ -713,7 +718,12 @@ def _import_sandbox_changes(pending_change_id: str = "", summary: str = "") -> s
             try:
                 change_set, decision = apply(change, change.patch)
                 outcome = "imported"
-            except ValueError:
+            except ValueError as exc:
+                if str(exc) == developer_edits.GIT_FOLDER_REFUSAL:
+                    set_pending_change_aside(change.id, "code_folder_changed")
+                    held.update(change.files)
+                    lines.append(f"Set aside, not imported: container change {change.id} ({', '.join(change.files)}). {exc}")
+                    continue
                 change_set, decision, outcome = carry_over(change)
         if outcome == "already":
             mark_pending_change_imported(change.id)

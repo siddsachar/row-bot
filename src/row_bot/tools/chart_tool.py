@@ -494,6 +494,10 @@ def _create_chart(
                     pass
                 if not save_path.is_absolute():
                     save_path = Path.cwd() / save_name
+            from row_bot.developer.edits import GIT_FOLDER_REFUSAL, in_git_folder
+
+            if in_git_folder(save_name, save_path.resolve()):
+                raise ValueError(GIT_FOLDER_REFUSAL)
             save_path.parent.mkdir(parents=True, exist_ok=True)
             fig.write_image(str(save_path), width=1200, height=700, scale=2)
             result += f"\n\n📁 Chart saved to: {save_path}"
