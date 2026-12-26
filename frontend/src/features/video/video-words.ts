@@ -21,6 +21,14 @@ export const SHAPES = [
   { shape: 'gif', label: 'GIF', fits: 'Anywhere, without sound', limit: 0 },
 ] as const;
 
+/** Its video's width over its height; before it's made, those of the shape it was asked in; null when neither says. */
+export function shapeOf(view: VideoProjectView): number | null {
+  if (view.edit?.width && view.edit.height)
+    return view.edit.width / view.edit.height;
+  const [width, height] = (view.aspect ?? '').split(':').map(Number);
+  return width && height ? width / height : null;
+}
+
 /** Where a shape fits, and when the video is too long for it: "Shorts, Reels · longer than Shorts allow (1:00)". */
 export function shapeHint(
   item: (typeof SHAPES)[number],

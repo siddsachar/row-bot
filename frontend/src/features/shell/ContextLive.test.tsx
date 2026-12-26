@@ -355,7 +355,7 @@ const EDIT: VideoEditView = {
 };
 
 /** The details panel beside the chat the person is in, reading through the real paced client. */
-async function panelWithVideoEdits() {
+async function panelWithVideoEdits(edit = EDIT) {
   const conversation = await new FixtureTransport().getConversation(
     'conversation-a',
   );
@@ -366,7 +366,7 @@ async function panelWithVideoEdits() {
       !url.includes('/video-edits')
         ? conversation
         : url.includes('stayed')
-          ? { items: [EDIT], running: 1 }
+          ? { items: [edit], running: 1 }
           : { items: [], running: 0 },
   }));
   vi.stubGlobal('fetch', fetcher);
@@ -412,6 +412,33 @@ async function panelWithVideoEdits() {
       fetcher.mock.calls.filter(([url]) => url.includes('/video-edits')),
   };
 }
+
+it.each([
+  [{ progress: 0 }, 'Editing · 0%'],
+  [{ progress: 0.4 }, 'Editing · 40%'],
+  [{ progress: 0.99 }, 'Editing · 99%'],
+  [{ progress: null }, 'Editing…'],
+  [{ status: 'preparing', progress: null }, 'Getting ready…'],
+  [{ status: 'saving', progress: 1 }, 'Saving the video…'],
+  [{ kind: 'frames', progress: null }, 'Taking the stills…'],
+  [
+    {
+      status: 'getting_ffmpeg',
+      progress: 0.4,
+      download_received: 12_000_000,
+      download_total: 30_000_000,
+    },
+    /^Downloading · 1\d MB of \d\d MB$/,
+  ],
+] as [Partial<VideoEditView>, string | RegExp][])(
+  'says how far a video edit is: %j',
+  async (change, words) => {
+    const { pass, show } = await panelWithVideoEdits({ ...EDIT, ...change });
+    await show('stayed');
+    await pass(1000);
+    expect(screen.getByText(words)).toBeVisible();
+  },
+);
 
 it('going quickly through chats spends one read a chat, so opening one never waits', async () => {
   const { fetcher, pass, show, editReads } = await panelWithVideoEdits();
