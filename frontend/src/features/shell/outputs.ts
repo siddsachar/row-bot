@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { File, FileText, Film, Image, Music } from 'lucide-react';
 import { clientError } from '../../api/errors';
 import type { OutputFilter, OutputPage, OutputView } from '../../api/types';
+import { besideChat } from '../../api/read-place';
 import { useRuntime } from '../../runtime';
 import { useFileChanges } from './deleted-files';
 
@@ -164,8 +165,11 @@ export function useOutputs(filter: OutputFilter, refresh = '', enabled = true) {
   useEffect(() => {
     if (!enabled) return;
     const abort = new AbortController();
+    const asked = JSON.parse(key) as OutputFilter;
+    // A chat's own files are listed beside it, never behind another page.
+    if (asked.conversation_id) besideChat(asked.conversation_id, abort.signal);
     const load = () =>
-      controller.outputs(JSON.parse(key) as OutputFilter, abort.signal).then(
+      controller.outputs(asked, abort.signal).then(
         (result) => {
           if (abort.signal.aborted) return;
           fetched.current = key;

@@ -94,6 +94,7 @@ class LauncherControlServer:
         relaunch_launcher: Callable[[], None] | None = None,
         quit_launcher: Callable[[], None] | None = None,
         stage: Callable[[bool], bool] | None = None,
+        layers: Callable[[bool], bool] | None = None,
         allow_foreground: Callable[[int], bool] | None = None,
         secret: str | None = None,
         now: Callable[[], float] = time.monotonic,
@@ -107,6 +108,9 @@ class LauncherControlServer:
         self.quit_launcher = quit_launcher
         # Buddy's stage windows (WP2): the server opens them while computer use runs, with the secret.
         self.stage = stage
+        # Computer use (Windows): the app window's layers leave copies of the screen for a moment (True), or come back,
+        # with the secret (``computer_use.captures``).
+        self.layers = layers
         # Computer use (Windows): the app window, while it is the one in front, lets Cua Driver's process bring
         # the app Row-Bot works in forward; with the secret, and only for a process the server started.
         self.allow_foreground = allow_foreground
@@ -207,6 +211,14 @@ class LauncherControlServer:
                         (lambda: controller.stage(False)) if controller.stage else None,
                         controller.secret,
                     ),
+                    "/v1/layers-leave": (
+                        (lambda: controller.layers(True)) if controller.layers else None,
+                        controller.secret,
+                    ),
+                    "/v1/layers-back": (
+                        (lambda: controller.layers(False)) if controller.layers else None,
+                        controller.secret,
+                    ),
                     "/v1/allow-foreground": (controller.allow_foreground, controller.secret),
                 }
                 callback, token = routes.get(self.path, (None, ""))
@@ -253,6 +265,12 @@ class LauncherControlServer:
                         self._respond(202, {"ok": True, "accepted": True})
                     else:
                         self._respond(409, {"ok": False, "error": "stage_unavailable"})
+                    return
+                if self.path in {"/v1/layers-leave", "/v1/layers-back"}:
+                    if callback():
+                        self._respond(202, {"ok": True, "accepted": True})
+                    else:
+                        self._respond(409, {"ok": False, "error": "layers_unavailable"})
                     return
                 self._respond(202, {"ok": True, "accepted": True})
                 threading.Thread(
@@ -415,6 +433,17 @@ def request_stage(
     )
 
 
+def request_layers(
+    leave: bool,
+    *,
+    environ: Mapping[str, str] | None = None,
+    timeout: float = 1.0,
+) -> LauncherControlResult:
+    """Ask the owning launcher to have the app window's layers leave copies of the screen for a moment, or come back.
+    They come back by themselves too (``computer_use.captures.OUT_SECONDS``)."""
+    return _request_launcher("/v1/layers-leave" if leave else "/v1/layers-back", environ=environ, timeout=timeout)
+
+
 def request_open_window(
     port: int, token: str, *, timeout: float = 3.0
 ) -> LauncherControlStatus:
@@ -480,6 +509,7 @@ __all__ = [
     "LauncherControlStatus",
     "request_allow_foreground",
     "request_launcher_relaunch",
+    "request_layers",
     "request_launcher_restart",
     "request_open_link",
     "request_open_window",

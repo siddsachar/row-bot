@@ -1,5 +1,6 @@
 import { act, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { showChat } from '../../api/read-place';
 import { useBuddyStill } from './BuddyStill';
 
 const mock = vi.hoisted(() => {
@@ -62,7 +63,10 @@ beforeEach(() => {
       new Blob([packId], { type: 'image/png' }),
   );
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  showChat(undefined);
+  vi.unstubAllGlobals();
+});
 
 it('shows the selected pack’s still and follows a change of pack (B271)', async () => {
   // The sidebar's Buddy has read the session; its pack is not known yet.
@@ -108,6 +112,20 @@ it('leaves a read already under way to the Buddy that started it', async () => {
   render(<Still />);
   await act(async () => new Promise((done) => setTimeout(done, 0)));
   expect(mock.session.load).not.toHaveBeenCalled();
+});
+
+it('asks for no still behind another page, and asks once when its chat shows', async () => {
+  mock.buddyMedia.mockClear();
+  showChat(null);
+  mock.set({ snapshot: {}, selectedPack: pack('fern'), busy: false });
+  render(<Still />);
+  await act(async () => new Promise((done) => setTimeout(done, 0)));
+  expect(mock.buddyMedia).not.toHaveBeenCalled();
+  act(() => showChat('conversation-a'));
+  expect(await screen.findByText('blob:still-1')).toBeVisible();
+  act(() => showChat(null));
+  act(() => showChat('conversation-a'));
+  expect(mock.buddyMedia).toHaveBeenCalledOnce();
 });
 
 it('gives the turn markers no blob: still while the page unloads', async () => {

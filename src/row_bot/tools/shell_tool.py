@@ -421,6 +421,83 @@ def _is_read_only(words: list[str]) -> bool:
     return False
 
 
+def _parts_words(line: str) -> list[list[str] | None]:
+    """The words of each program on *line*, as the shell reads them; None for a part they can't be read from."""
+    words = _shell_words(line)
+    if words is not None:
+        return [words]
+    return [_shell_words(part) for part in _pipe_parts(line) or () if not _where_filter(part)] or [None]
+
+
+def runs_git(command: str) -> bool:
+    """Whether *command* may run Git, by the words the shell reads and not by how they are typed: a line they can't be
+    read from counts."""
+    def is_git(word: str) -> bool:  # A backslash separates folders, or sh leaves it out.
+        return "git" in {name.lower().removesuffix(".exe") for name in (re.split(r"[\\/]", word)[-1], word.replace("\\", ""))}
+    return any(words is None or (words and is_git(words[0]))
+               for line in command.splitlines() if not line.strip().startswith("#")
+               for words in _parts_words(line.strip()))
+
+
+_MOVES_FOLDER = frozenset({"cd", "chdir", "sl", "set-location", "pushd", "push-location", "popd", "pop-location"})
+
+
+def _moved(here: Path, words: list[str]) -> Path | None:
+    """The folder that a "cd" of these *words* leads to from *here*, or None when that isn't certain: a "cd" that
+    fails leaves the shell where it was."""
+    follows, options = (({"cd", "chdir", "sl", "set-location", "pushd", "push-location"}, {"--", "-path", "-literalpath"})
+                        if _IS_WINDOWS else ({"cd"}, {"--"}))
+    name = words[0].lower() if _IS_WINDOWS else words[0]
+    places = [word for word in words[1:] if word.lower() not in options]
+    if name not in follows or len(places) != 1 or re.search(r"[*?\[\]$%~`]|^-|^[a-z]:(?![\\/])", places[0], re.IGNORECASE):
+        return None
+    there = here / places[0]
+    whole = Path(os.path.abspath(there))  # As the shell reads "..", also after a link.
+    return whole if there.is_dir() and whole.is_dir() and os.access(whole, os.X_OK) else None
+
+
+def git_reads_a_lookalike(command: str, cwd: str | os.PathLike[str]) -> bool:
+    """Whether a read-only *command*, started in *cwd*, may run Git where it would take ordinary files for its own
+    folder (``finds_a_lookalike``): then it isn't read-only. A "cd" moves the lines after it; one that can't be
+    followed counts."""
+    from row_bot.developer.git_places import finds_a_lookalike
+
+    here: Path | None = Path(cwd)
+    for line in command.splitlines():
+        parts = _parts_words(line.strip())
+        moves = any(words and words[0].lower() in _MOVES_FOLDER for words in parts)
+        if runs_git(line) and (here is None or moves or finds_a_lookalike(here)):
+            return True
+        if moves:
+            here = _moved(here, parts[0]) if here is not None and len(parts) == 1 and parts[0] else None
+    return False
+
+
+OLD_GIT_REFUSAL = ("This folder's own files look like a Git repository, and the Git on this computer is too old to leave "
+                   "them alone, so Row-Bot didn't run the command. Git 2.38 or later can.")
+
+
+def unasked_git(lookalike: bool, env: Mapping[str, str]) -> dict[str, str]:
+    """What *env* gets for a command that only reads and that the person didn't approve themself (the reviewer's or
+    Hands-off's yes isn't theirs): the Git it runs, or that a program it runs starts, leaves lookalikes alone. A
+    ValueError says why a command that would use *lookalike* files can't run: a Git too old to be told that."""
+    from row_bot.developer.git_places import git_too_old, only_named_repositories
+
+    if lookalike and git_too_old(env):
+        raise ValueError(OLD_GIT_REFUSAL)
+    return only_named_repositories(env)
+
+
+def _added_to_git(classification: str, reads: bool, lookalike: bool) -> dict[str, str] | None:
+    """``unasked_git`` for a command as just decided; None for one that does more than read, or that the person
+    approved."""
+    from row_bot.developer.runtime import command_environment
+
+    if not reads or (classification != "safe" and approval_gate.decided_by() == "person"):
+        return None
+    return unasked_git(lookalike, command_environment())
+
+
 # Ways a command can name the home folder, so "~/.row-bot" and "$env:USERPROFILE\.row-bot" both match.
 _HOME_REFERENCES = re.compile(r"(\$env:userprofile|\$env:home|%userprofile%|\$\{home\}|\$home|~)(?=/|$)")
 # A relative ".row-bot" (the data folder named from the home folder). A project's own ".row-bot"
@@ -724,6 +801,8 @@ def classify_command(
                 return "private_data"
             if reach is Reach.UNSURE:
                 return "needs_approval"
+        if worst == "safe" and cwd is not None and git_reads_a_lookalike(cmd, cwd):
+            return "needs_approval"
         return worst
 
     # Check built-in blocked patterns
@@ -748,11 +827,11 @@ def classify_command(
     # writes or runs.
     words = _shell_words(cmd)
     if words and _is_read_only(words):
-        return "safe"
+        return "needs_approval" if cwd is not None and git_reads_a_lookalike(cmd, cwd) else "safe"
     # A read-only listing piped into a sort, a pick or a count still only reads ("Get-ChildItem -Recurse |
     # Sort-Object LastWriteTime | Select-Object -First 20"), so a Block workflow can use it.
     if words is None and _read_only_pipeline(cmd):
-        return "safe"
+        return "needs_approval" if cwd is not None and git_reads_a_lookalike(cmd, cwd) else "safe"
     return "needs_approval"
 
 
@@ -1063,8 +1142,9 @@ class ShellSession:
         *,
         conversation_id: str = "default",
         background: bool = False,
+        env: dict[str, str] | None = None,
     ) -> dict:
-        """Execute *command* and return a result dict.
+        """Execute *command* and return a result dict. *env*: variables to add to its environment.
 
         Returns
         -------
@@ -1089,6 +1169,7 @@ class ShellSession:
                     folder=self.cwd,
                     timeout=timeout,
                     background=background,
+                    **({"own_env": env} if env else {}),
                 )
             except background_processes.ProcessLimitError as exc:
                 return {"command": command, "output": f"Error: {exc}", "exit_code": -1, "cwd": self.cwd,
@@ -1097,7 +1178,7 @@ class ShellSession:
                 if background:
                     raise
                 # Without process containment here (an old Linux kernel), commands still run in the turn.
-                return self._run_plain(command, timeout, start)
+                return self._run_plain(command, timeout, start, env)
             except Exception as exc:
                 return {"command": command, "output": f"Error: {exc}", "exit_code": -1, "cwd": self.cwd,
                         "duration": round(time.time() - start, 2)}
@@ -1126,7 +1207,7 @@ class ShellSession:
                 "duration": round(time.time() - start, 2),
             }
 
-    def _run_plain(self, command: str, timeout: int, start: float) -> dict:
+    def _run_plain(self, command: str, timeout: int, start: float, env: dict[str, str] | None = None) -> dict:
         """Run *command* as a plain subprocess (no background continuation): stopped at *timeout*."""
         # Saved keys, Row-Bot's own secrets and its own Python stay out of the command's environment.
         from row_bot.developer.runtime import command_environment
@@ -1138,7 +1219,7 @@ class ShellSession:
                 timeout=timeout,
                 text=True,
                 encoding="utf-8", errors="replace",
-                env=command_environment(),
+                env={**command_environment(), **(env or {})},
             )
             if proc.timed_out:
                 return {"command": command, "output": f"Command timed out after {timeout}s", "exit_code": -1,
@@ -1487,6 +1568,8 @@ class ShellTool(BaseTool):
         unread_refusal = _unread_delete_refusal(unread_delete)
         if unread_refusal:
             return unread_refusal
+        reads = classification == "safe"
+        lookalike = reads and git_reads_a_lookalike(command, session.cwd)
         if classification != "private_data":
             reach = private_data_reach(command, session.cwd)
             if reach is Reach.YES:
@@ -1496,11 +1579,12 @@ class ShellTool(BaseTool):
         # A read-only command that reaches outside the workspace asks, as the file tools do (5.6 run_cmd).
         outside = classification == "safe" and outside_workspace_reach(
             command, session.cwd, session.cwd, self._workspace_root_for(runtime_config))
-        if outside:
+        if outside or (classification == "safe" and lookalike):
             classification = "needs_approval"
 
         risks: tuple[str, ...] = (COMMAND_RISK, *((UNREAD_DELETE_RISK,) if unread_delete else ()),
-                                  *((OUTSIDE_WORKSPACE_RISK,) if outside else ()))
+                                  *((OUTSIDE_WORKSPACE_RISK,) if outside else ()),
+                                  *((GIT_LOOKALIKE_RISK,) if lookalike else ()))
         if background:
             risks += (_BACKGROUND_RISK,)
         if _sets_git_identity(command):
@@ -1515,7 +1599,8 @@ class ShellTool(BaseTool):
             payload={
                 "tool": "run_command",
                 "label": "Run shell command",
-                "description": f"Run shell command: {command}" + (_UNREAD_DELETE_LINE if unread_delete else ""),
+                "description": (f"Run shell command: {command}" + (_UNREAD_DELETE_LINE if unread_delete else "")
+                                + (GIT_LOOKALIKE_LINE if lookalike else "")),
                 "approval_reason": approval_reason,
                 "args": {"command": command},
                 # Where it runs, by the folder's name only, as Settings names it (U7).
@@ -1556,10 +1641,15 @@ class ShellTool(BaseTool):
 
         # ── Execute ──────────────────────────────────────────────────────
         try:
+            added = _added_to_git(classification, reads, lookalike)
+        except ValueError as exc:
+            return with_approval(approval, f"{BLOCKED_PREFIX}{exc}")
+        try:
             minutes = _wait_minutes(wait_minutes)
             seconds = _wait_seconds(minutes)
             result = session.run_command(command, timeout=seconds, conversation_id=thread_id,
-                                         background=background)
+                                         background=background,
+                                         env=added)
         except Exception as exc:
             from row_bot.background_processes import ProcessStartError
 
@@ -1638,7 +1728,11 @@ class ShellTool(BaseTool):
         # The folder it starts in is the model's choice: only the workspace and the shell's own folder are inside.
         outside = classification == "safe" and outside_workspace_reach(
             whole, where, session.cwd, self._workspace_root_for(runtime_config))
-        if outside:
+        reads = classify_command(whole) == "safe"
+        lookalike = reads and git_reads_a_lookalike(command, where)
+        # Git also takes its folder, its settings and programs from variables.
+        if outside or (classification == "safe" and variables and (
+                runs_git(command) or any(name.upper().startswith("GIT_") for name in variables))):
             classification = "needs_approval"
         label = " ".join(str(name or "").split())[: processes.MAX_NAME_CHARS]
         unread_delete = delete_check(whole, where)[1]
@@ -1648,6 +1742,8 @@ class ShellTool(BaseTool):
         payload = start_process_approval(command, str(where), variables, label, approval_reason)
         if unread_delete:
             payload["description"] = str(payload.get("description") or "") + _UNREAD_DELETE_LINE
+        if lookalike:
+            payload["description"] = str(payload.get("description") or "") + GIT_LOOKALIKE_LINE
         refusal, approval = self._gate(
             command=command,
             classification=classification,
@@ -1656,6 +1752,7 @@ class ShellTool(BaseTool):
                 COMMAND_RISK,
                 *((UNREAD_DELETE_RISK,) if unread_delete else ()),
                 *((OUTSIDE_WORKSPACE_RISK,) if outside else ()),
+                *((GIT_LOOKALIKE_RISK,) if lookalike else ()),
                 _BACKGROUND_RISK,
                 *((approval_gate.GIT_IDENTITY_RISK,) if _sets_git_identity(command) else ()),
             ),
@@ -1674,6 +1771,10 @@ class ShellTool(BaseTool):
         if missing:
             return with_approval(approval, missing)
         try:
+            added = _added_to_git(classification, reads, lookalike)
+        except ValueError as exc:
+            return with_approval(approval, f"{BLOCKED_PREFIX}{exc}")
+        try:
             record = processes.start(
                 thread_id,
                 shell_argv(command, report_cwd=False),
@@ -1681,6 +1782,7 @@ class ShellTool(BaseTool):
                 folder=str(where),
                 kind="process",
                 env=variables,
+                own_env=added,
                 name=label,
             )
         except (processes.ProcessLimitError, processes.ProcessStartError) as exc:
@@ -1879,6 +1981,10 @@ class ShellTool(BaseTool):
 # ═════════════════════════════════════════════════════════════════════════════
 
 OUTSIDE_WORKSPACE_RISK = "reaches files outside the workspace"
+GIT_LOOKALIKE_RISK = "runs Git in a folder whose own files can pass for a repository, with settings of its own"
+GIT_UNKNOWN_FOLDER_RISK = "runs Git in a folder that Row-Bot doesn't know, with the settings kept there"
+GIT_UNKNOWN_FOLDER_LINE = "\nRow-Bot can't tell which folder that terminal is in, so it can't check what Git would use there."
+GIT_LOOKALIKE_LINE = "\nThis folder's own files look like a Git repository, and Git would use the settings in them."
 _BACKGROUND_RISK = "keeps running in the background after this reply, until it ends, is stopped or Row-Bot quits"
 # start_process watches a new process this long for an early failure or its local address.
 START_WATCH_SECONDS = 5.0

@@ -3562,13 +3562,14 @@ def push_approval_to_parent_channel(approval_id: str) -> bool:
         if _approval_channel_ref_exists(str(approval.get("id") or ""), channel_name):
             return True
         try:
-            from row_bot.approval_messages import channel_message, payload_from_row
+            from row_bot.approval_messages import helper_words, payload_from_row
             from row_bot.channels import registry as channel_registry
 
             ch = channel_registry.get(channel_name)
             if not ch or not ch.is_running():
                 return False
             payload = payload_from_row(approval)
+            words = helper_words(payload)
             from row_bot.questions import stored_question
 
             msg_ref = ch.send_approval_request(
@@ -3582,7 +3583,9 @@ def push_approval_to_parent_channel(approval_id: str) -> bool:
                         or approval.get("source_label")
                         or "Child Agent"
                     ),
-                    "message": channel_message(payload),
+                    # All it says, and whether that is all of it: a card that can't show it whole has no Approve.
+                    "message": words.text,
+                    "whole": words.whole and fits_a_chat_app(words.text, channel_name),
                     "resume_token": str(approval.get("resume_token") or ""),
                     "approval_id": str(approval.get("id") or ""),
                     "agent_run_id": str(approval.get("agent_run_id") or ""),
@@ -3604,6 +3607,33 @@ def push_approval_to_parent_channel(approval_id: str) -> bool:
                 exc,
             )
             return False
+
+
+def fits_a_chat_app(text: str, channel_name: str) -> bool:
+    """Whether a request may be approved in a plugin's chat app: Row-Bot can't see how much its card shows, so a
+    very long one waits for the app. Row-Bot's own channels each count their messages."""
+    from row_bot.channels.approval import OWN_CHANNELS, PLUGIN_CHARS
+
+    return channel_name in OWN_CHANNELS or len(text) <= PLUGIN_CHARS
+
+
+def approval_shown_whole(resume_token: str) -> bool:
+    """Whether a chat app could show all that a waiting request says (True for one that is gone, or that asks)."""
+    conn = _get_conn()
+    try:
+        row = conn.execute("SELECT * FROM approval_requests WHERE resume_token = ?", (resume_token,)).fetchone()
+    finally:
+        conn.close()
+    return row is None or _shown_whole(dict(row), "")
+
+
+def _shown_whole(row: Mapping[str, Any], source: str) -> bool:
+    """Whether a chat app could show all that a helper's request says. A yes from there is refused when it couldn't,
+    whatever its card looked like."""
+    from row_bot.approval_messages import helper_words, payload_from_row
+
+    words = helper_words(payload_from_row(row))
+    return words.whole and fits_a_chat_app(words.text, source)
 
 
 def _resolve_approval_on_channels(approval_id: str, status: str,
@@ -5000,6 +5030,10 @@ def respond_to_approval(resume_token: str, approved: bool,
     asked = questions.stored_question(r.get("approval_payload_json"))
     if asked is None and answer is not None:
         conn.close()
+        return False
+    if approved and asked is None and source != APP_SOURCE and not _shown_whole(r, source):
+        conn.close()
+        logger.info("Approval %s can't be shown whole in %s: it waits for the app", r["id"], source)
         return False
     if asked is not None:
         if answer is None and approved:

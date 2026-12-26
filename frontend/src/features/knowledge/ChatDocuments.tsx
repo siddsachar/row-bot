@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { Link } from 'react-router-dom';
 import { FileText, LibraryBig, X } from 'lucide-react';
 import type {
@@ -7,12 +13,13 @@ import type {
 } from '../../api/types';
 import type { ClientController } from '../../api/controller';
 import { clientError } from '../../api/errors';
-import { useLiveUpdate } from '../../live';
+import { useLive, useLiveUpdate } from '../../live';
 import { useRuntime } from '../../runtime';
 import { useOverlay } from '../../ui/overlays';
 import { IconButton } from '../../ui/primitives';
 import { KnowledgePicker, linkable } from '../projects/KnowledgePicker';
 import type { MentionItem } from '../shell/MentionPalette';
+import { besideChat } from '../../api/read-place';
 
 type Source = Pick<
   ClientController,
@@ -20,14 +27,27 @@ type Source = Pick<
 >;
 
 /** What each chat is pointed at, shared by its chips, its dialog and "@". */
-const shared = new WeakMap<
-  object,
-  { lists: Map<string, ConversationDocuments>; watchers: Set<() => void> }
->();
+type Lists = {
+  lists: Map<string, ConversationDocuments>;
+  watchers: Set<() => void>;
+  /**
+   * The chats known to be about no documents: not asked again until a chat is
+   * pointed somewhere. Holds only while live updates arrive and are heard.
+   */
+  none: Set<string>;
+  /** Moves on with every such change, so an answer from before it isn't kept. */
+  change: number;
+};
+const shared = new WeakMap<object, Lists>();
 function store(source: object) {
   let found = shared.get(source);
   if (!found) {
-    found = { lists: new Map(), watchers: new Set() };
+    found = {
+      lists: new Map(),
+      watchers: new Set(),
+      none: new Set(),
+      change: 0,
+    };
     shared.set(source, found);
   }
   return found;
@@ -53,31 +73,69 @@ export async function pointChatAt(
 /** The documents a chat is pointed at (5.6 H3): its search reads only those. */
 export function useChatDocuments(conversation: string | null) {
   const { controller } = useRuntime();
-  const { lists, watchers } = store(controller);
+  const live = useLive();
+  const known = store(controller);
+  const { lists, watchers } = known;
   const list = useSyncExternalStore(
     useCallback(
       (notify) => {
         watchers.add(notify);
-        return () => watchers.delete(notify);
+        return () => {
+          watchers.delete(notify);
+          // Nobody hears the changes now.
+          if (!watchers.size) known.none.clear();
+        };
       },
-      [watchers],
+      [known, watchers],
     ),
     () => (conversation ? lists.get(conversation) : undefined),
   );
+  // One read at a time: behind another page it waits for its chat to show, so
+  // a newer one, another chat and the end of this one each call it off.
+  const reading = useRef<AbortController | null>(null);
   const read = useCallback(() => {
+    reading.current?.abort();
     if (!conversation) return;
+    const abort = new AbortController();
+    reading.current = abort;
+    const change = known.change;
+    const heard = live?.connected;
     Promise.resolve()
-      .then(() => controller.conversationDocuments(conversation))
+      .then(() =>
+        controller.conversationDocuments(
+          conversation,
+          besideChat(conversation, abort.signal),
+        ),
+      )
       .then(
-        (next) => next && keep(controller, next),
+        (next) => {
+          if (!next || abort.signal.aborted) return;
+          keep(controller, next);
+          if (
+            heard &&
+            live.connected &&
+            change === known.change &&
+            !next.all &&
+            !next.items.length
+          )
+            known.none.add(conversation);
+        },
         // The chips stay as they were; the server still limits the search.
         () => undefined,
       );
-  }, [controller, conversation]);
-  useEffect(() => read(), [read]);
+  }, [controller, conversation, known, live]);
+  useEffect(() => {
+    if (!(conversation && live?.connected && known.none.has(conversation)))
+      read();
+    return () => reading.current?.abort();
+  }, [conversation, known, live, read]);
   // Pointed elsewhere in another window. A topic of its own: chats change all
   // the time, and none of that changes what this one is about.
-  useLiveUpdate(['chat_documents'], read);
+  useLiveUpdate(['chat_documents'], () => {
+    known.none.clear();
+    known.change += 1;
+    read();
+  });
   return list;
 }
 

@@ -234,6 +234,34 @@ def test_on_a_mac_row_bots_own_input_goes_out_only_once_the_bar_has_heard_it_is_
     bar.close()
 
 
+def test_the_bar_leaves_copies_of_the_screen_as_the_line_comes_in_and_never_starts_for_it():
+    class Layers:
+        def __init__(self) -> None:
+            self.told: list[str] = []
+
+        def leave(self) -> None:
+            self.told.append("leave")
+
+        def back(self) -> None:
+            self.told.append("back")
+
+    layers, process = Layers(), _Process([])
+    bar = ControlBar(on_stop=lambda _by: None, on_input=lambda _kind: None, launch=lambda: process)
+    bar.leave_copies(True)
+    assert bar.pid == 0  # No helper, no bar to leave.
+
+    bar.show("Row-Bot is using Notepad")
+    sent: list[str] = []
+    process.stdin.write = sent.append
+    bar.leave_copies(True)
+    bar.leave_copies(False)
+    handled = [control_bar.take_copies(json.loads(line), layers) for line in sent]
+    bar.close()
+
+    assert handled[:2] == [True, True] and layers.told == ["leave", "back"]
+    assert control_bar.take_copies({"words": "Row-Bot is using Notepad"}, layers) is False
+
+
 def test_a_bar_that_cant_start_never_stops_computer_use():
     def launch():
         raise OSError("no display")

@@ -35,6 +35,8 @@ const settingsRoutes = [
 const firefoxPhoneRoutes = new Set(['models', 'system', 'apps', 'preferences']);
 
 // Legacy ids and moved pages redirect to their new page (and row).
+// Google isn't set up in the fixture, so its app opens straight into its setup.
+const GOOGLE_SETUP = 'apps/item?id=builtin%3Aaccount%3Agoogle&edit=1';
 const aliases = [
   ['integrations', 'apps', 'Apps'],
   ['plugins', 'apps', 'Apps'],
@@ -46,11 +48,11 @@ const aliases = [
   ['cloud', 'models', 'Models'],
   ['providers', 'models', 'Models'],
   // Accounts and channels are apps: their old pages open the app.
-  ['google', 'apps/google', 'Apps'],
-  ['gmail', 'apps/google', 'Apps'],
-  ['calendar', 'apps/google', 'Apps'],
+  ['google', GOOGLE_SETUP, 'Apps'],
+  ['gmail', GOOGLE_SETUP, 'Apps'],
+  ['calendar', GOOGLE_SETUP, 'Apps'],
   ['accounts', 'apps', 'Apps'],
-  ['channels', 'apps', 'Apps'],
+  ['channels', 'apps?category=communication', 'Apps'],
   ['migration', 'data', 'Data'],
   ['search', 'tools', 'Tools'],
   ['utilities', 'tools', 'Tools'],
@@ -287,11 +289,8 @@ test('Settings groups list every page, and search finds pages and rows', async (
   await expect(google).toBeVisible();
   await google.focus();
   await page.keyboard.press('Enter');
-  // Google isn't set up in the fixture, so its app opens straight into its setup.
   await expect(page).toHaveURL(
-    new RegExp(
-      `${settingsPath('apps/item')}\\?id=builtin%3Aaccount%3Agoogle&edit=1$`,
-    ),
+    ({ pathname, search }) => pathname + search === settingsPath(GOOGLE_SETUP),
   );
   await expect(
     page.getByRole('heading', { name: 'Connect Google', exact: true }),
@@ -407,10 +406,21 @@ test('Settings shell preserves the exact owner order aliases history and reload'
   for (const [index, [alias, destination, label]] of aliases.entries()) {
     if (index === 0) await page.goto(settingsPath(alias));
     else await navigateInApp(page, settingsPath(alias));
-    await expect
-      .poll(() => new URL(page.url()).pathname)
-      .toBe(settingsPath(destination));
-    await waitForSettings(page, label);
+    // Where it ends up: an address it only passes through may be gone before it is read.
+    await expect(page).toHaveURL(
+      ({ pathname, search }) => pathname + search === settingsPath(destination),
+    );
+    // On a phone an app's own settings page names itself in the header row.
+    await waitForSettings(
+      page,
+      destination === GOOGLE_SETUP && page.viewportSize()!.width < 768
+        ? 'Advanced settings'
+        : label,
+    );
+    if (destination === GOOGLE_SETUP)
+      await expect(
+        page.getByRole('heading', { name: 'Connect Google', exact: true }),
+      ).toBeVisible();
   }
   // Goals belong to one conversation: the old page opens a conversation.
   await navigateInApp(page, settingsPath('goals'));

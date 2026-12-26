@@ -200,8 +200,8 @@
   margin: 0;
 }
 .phone-memory-sheet-words {
-  font-size: var(--text-15);
-  line-height: var(--leading-15);
+  font-size: var(--phone-body);
+  line-height: var(--phone-body-line);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
@@ -217,10 +217,16 @@
   border: 1px solid var(--border-hairline);
   border-radius: 12px;
 }
-.phone-memory-sheet-links h3 {
+.phone-memory-sheet h3 {
   margin: 0 0 4px;
-  color: var(--text-secondary);
-  font-size: var(--text-13);
+  color: var(--text-muted);
+  font-size: var(--phone-label);
+  line-height: var(--phone-label-line);
+  font-weight: var(--weight-semibold);
+}
+.phone-memory-sheet .home-caption {
+  font-size: var(--phone-meta);
+  line-height: var(--phone-meta-line);
 }
 .phone-memory-sheet-links ul {
   margin: 0;
@@ -239,6 +245,8 @@
   background: none;
   color: var(--text-primary);
   font: inherit;
+  font-size: var(--phone-body);
+  line-height: var(--phone-row-line);
   text-align: start;
 }
 .phone-memory-sheet-links button > span {
@@ -246,15 +254,36 @@
 }
 .phone-memory-sheet-links small {
   flex: none;
+  font-size: var(--phone-label);
   color: var(--text-muted);
 }
+/* What can be done with it: a menu's rows, Delete in red. */
 .phone-memory-sheet-actions {
   display: grid;
-  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-hairline);
 }
 .phone-memory-sheet-actions .button {
   justify-content: flex-start;
-  min-height: 48px;
+  gap: 12px;
+  min-height: var(--phone-tap);
+  margin-inline: -8px;
+  padding: 5px 8px;
+  border-radius: var(--phone-radius-card);
+  font-size: var(--phone-body);
+  line-height: var(--phone-row-line);
+  font-weight: var(--weight-regular);
+}
+.phone-memory-sheet-actions .button:not(.danger-text) {
+  color: var(--text-primary);
+}
+.phone-memory-sheet-actions .button > svg {
+  width: var(--phone-icon-column);
+  height: var(--phone-icon);
+  stroke-width: 1.75;
+}
+.phone-memory-sheet-actions .button:not(.danger-text) > svg {
+  color: var(--text-muted);
 }
 /* The clean-up's button is as wide as its card here: clear of the words above. */
 .phone-knowledge-review .memory-review-inline .memory-import-footer {

@@ -162,6 +162,7 @@ import { useBackgroundNotices } from './background-notices';
 import { useApprovalNotices } from './InPlaceApproval';
 import type { ProfileSummary } from '../settings/GoalProfileSettings';
 import { rememberOutsideSettings } from '../settings/return-path';
+import { showChat } from '../../api/read-place';
 import '../../ui/styles/phone-shell.css';
 
 const subscriptions = new PanelSubscriptions();
@@ -830,17 +831,32 @@ export default function Workspace() {
     state.status === 'disconnected' &&
     Boolean(state.error) &&
     (homeOpen || !(chatOpening || routeOpen || compact || terminalSheet));
+  // A panel over the chat still shows this chat; Home and the other pages don't.
+  const shownChat = homeOpen || routeOpen ? null : state.selectedConversationId;
+  useLayoutEffect(() => {
+    showChat(shownChat);
+    return () => showChat(undefined);
+  }, [shownChat]);
   useLayoutEffect(() => {
     appPwaClient.showBanner(bannerShown);
     return () => appPwaClient.showBanner(false);
   }, [bannerShown]);
-  useEffect(() => {
+  // Before anything shows: the chat that was open stays on the page behind the others, and drawing a long one
+  // again took longer than opening the new one.
+  // Only as the address changes: a press in a list picks the chat first, and the address follows it.
+  const [drawnFor, setDrawnFor] = useState(conversationId);
+  const chatChanging =
+    Boolean(state.handshake && conversationId) &&
+    conversationId !== drawnFor &&
+    conversationId !== state.selectedConversationId;
+  useLayoutEffect(() => {
+    setDrawnFor(conversationId);
     if (
-      routeConversation &&
-      routeConversation !== controller.getSnapshot().selectedConversationId
+      conversationId &&
+      conversationId !== controller.getSnapshot().selectedConversationId
     )
-      void controller.selectConversation(decodeURIComponent(routeConversation));
-  }, [controller, routeConversation]);
+      void controller.selectConversation(conversationId);
+  }, [controller, conversationId]);
   // The open conversation was deleted in another window (or found deleted): go Home and say so, rather than
   // leave an empty chat with no composer on its address. Only the server saying so counts: a sign-in
   // replaced after a restart also closes the chat for a moment, and reopens it.
@@ -1334,7 +1350,7 @@ export default function Workspace() {
             if (profile) void creation.newChat('', profile);
           }}
           onOpenConversation={(row: ConversationView) => {
-            void controller.showConversation(row.id);
+            void controller.askForConversation(row.id);
             go(`/conversations/${row.id}`);
           }}
           onOpenSearchHit={openSearchHit}
@@ -1379,7 +1395,7 @@ export default function Workspace() {
           commands={[]}
           loadFiles={loadFiles}
           onOpenConversation={(row: ConversationView) => {
-            void controller.showConversation(row.id);
+            void controller.askForConversation(row.id);
             go(`/conversations/${row.id}`);
           }}
           onOpenSearchHit={openSearchHit}
@@ -2282,6 +2298,7 @@ export default function Workspace() {
                         hidden={
                           homeOpen ||
                           routeOpen ||
+                          chatChanging ||
                           Boolean(compact) ||
                           terminalSheet
                         }

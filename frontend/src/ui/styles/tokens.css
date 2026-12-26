@@ -136,6 +136,13 @@
     /* The width a row keeps for its icon, so every row's text lines up. */
     --phone-icon-column: 20px;
     --phone-radius-card: 12px;
+    --phone-radius-sheet: 20px;
+  }
+  /* What text without a line height of its own inherits. Safari's engine takes a
+     rem in the root's own line-height as the browser's 16px, not the root's size,
+     so there it stayed at 24px however large the text: the body sets it again. */
+  body {
+    line-height: var(--type-line-body);
   }
 }
 @media (prefers-reduced-motion: reduce) {

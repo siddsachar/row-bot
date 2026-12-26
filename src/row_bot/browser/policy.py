@@ -263,8 +263,7 @@ def _consequence(action: str, control: str, role: str, page: PageFacts, site: st
 
 
 def upload_consequence(url: str, files: list[str]) -> Consequence:
-    names = ", ".join(files[:3]) + (f" and {len(files) - 3} more" if len(files) > 3 else "")
-    return Consequence("upload", site_of(url) or "this site", names or "a file")
+    return Consequence("upload", site_of(url) or "this site", ", ".join(files) or "a file")
 
 
 def approval_request(tool: str, consequence: Consequence, *, url: str, verb: str = "click") -> dict[str, Any]:

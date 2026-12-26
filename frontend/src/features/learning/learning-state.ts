@@ -259,6 +259,8 @@ class LearningStore {
         void this.reload();
         throw cause;
       }
+      // A read under way may be from before that change, and would be refused again.
+      await this.reading;
       snapshot = await this.reload();
       if (!snapshot) throw cause;
       receipt = await send(snapshot.revision);

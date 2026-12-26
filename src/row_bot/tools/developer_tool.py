@@ -28,7 +28,12 @@ from row_bot.developer.git import (
 from row_bot.developer.github import create_pull_request, push_current_branch, record_pull_request_result
 from row_bot.developer.sandbox import ApprovalDecision, decide_action
 from row_bot.developer.review import get_file_diff, get_file_diff_stats, list_changed_files
-from row_bot.developer.runtime import detect_project_commands, run_workspace_command, run_workspace_shell_command
+from row_bot.developer.runtime import (
+    classify_command_action,
+    detect_project_commands,
+    run_workspace_command,
+    run_workspace_shell_command,
+)
 from row_bot.developer.sandbox_runtime import (
     _client_file_patch,
     apply_patch_in_docker_sandbox,
@@ -417,10 +422,15 @@ def _run_command(command: str, timeout: int = 120, approval_reason: str = "") ->
         confirmed=False,
     )
     if result.decision and result.decision.requires_approval:
+        from row_bot.tools.approval_gate import decided_by
+        from row_bot.tools.shell_tool import GIT_LOOKALIKE_LINE, git_reads_a_lookalike
+
+        reads_files = (workspace.execution_mode != "docker" and classify_command_action(command) == "run_safe_command"
+                       and git_reads_a_lookalike(command, workspace.path))
         approval = _ask({
             "tool": "developer_run_command",
             "label": "Run Developer shell command",
-            "description": f"Run in {workspace.name}: {command}",
+            "description": f"Run in {workspace.name}: {command}" + (GIT_LOOKALIKE_LINE if reads_files else ""),
             "approval_reason": approval_reason,
             "args": {"workspace": workspace.name, "command": command},
             # Where it runs, for a standing rule's scope (never shown, never to the reviewer).
@@ -436,6 +446,7 @@ def _run_command(command: str, timeout: int = 120, approval_reason: str = "") ->
             thread_id=thread_id,
             timeout=max(5, min(int(timeout or 120), 600)),
             confirmed=True,
+            by_person=decided_by() == "person",
         )
     return _command_text(result, tool_name="developer_run_command")
 
@@ -579,7 +590,7 @@ def _create_pull_request(title: str = "", body: str = "", draft: bool = True) ->
             "tool": "developer_create_pull_request",
             "label": "Open pull request",
             "description": f"Open a {'draft ' if draft else ''}pull request from {workspace.name}: {title}",
-            "args": {"workspace": workspace.name, "title": title, "draft": draft},
+            "args": {"workspace": workspace.name, "title": title, "draft": draft, **({"body": body} if body else {})},
         })
         if not approval:
             return "Pull request cancelled by user."
@@ -705,7 +716,12 @@ def _import_sandbox_changes(pending_change_id: str = "", summary: str = "") -> s
             try:
                 change_set, decision = apply(change, change.patch)
                 outcome = "imported"
-            except ValueError:
+            except ValueError as exc:
+                if str(exc) == developer_edits.GIT_FOLDER_REFUSAL:
+                    set_pending_change_aside(change.id, "code_folder_changed")
+                    held.update(change.files)
+                    lines.append(f"Set aside, not imported: container change {change.id} ({', '.join(change.files)}). {exc}")
+                    continue
                 change_set, decision, outcome = carry_over(change)
         if outcome == "already":
             mark_pending_change_imported(change.id)

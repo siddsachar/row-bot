@@ -50,7 +50,7 @@ def _kind(item: Any) -> str | None:
         action = classify_command_action(str(args.get("command") or ""))
         if action in _ALWAYS_ASK_COMMANDS or _ALWAYS_ASK.search(str(item.get("label") or "")):
             return None
-        return f"{tool}:{action}"
+        return f"{tool}:{item.get('grant_kind') or action}"  # A card may name a narrower kind, as below.
     if _ALWAYS_ASK.search(tool) or _ALWAYS_ASK.search(str(item.get("label") or "")):
         return None
     # A card may name a narrower kind than its tool: a file tool's new files and its changes to files there

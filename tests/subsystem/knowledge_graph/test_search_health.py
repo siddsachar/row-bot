@@ -144,6 +144,27 @@ def test_the_search_models_download_says_how_far_it_is():
     assert search_health._percent() is None
 
 
+def test_a_phones_home_reads_the_counts_and_the_search_at_once(api, monkeypatch):  # noqa: F811
+    from row_bot.application import knowledge_glance
+
+    monkeypatch.setattr(settings_snapshot, "_local_embedding_status",
+                        lambda _config: {"state": "missing", "detail": "Not available in the local cache."})
+    client, headers = api[0], api[1]
+    body = client.get("/api/v1/knowledge/at-a-glance", headers=headers).json()
+    listed = client.get("/api/v1/knowledge/entities", headers=headers).json()
+    kept = client.get("/api/v1/knowledge/documents", headers=headers).json()
+    assert body["memories"] == (listed["total"] or 0) and body["documents"] == (kept["total"] or 0)
+    assert body["search"]["state"] == "needs_model"
+
+    # One part that can't be read never takes the others with it.
+    def broken() -> dict:
+        raise OSError("disk")
+
+    monkeypatch.setattr("row_bot.application.search_health.read_search_health", broken)
+    again = knowledge_glance.read_at_a_glance()
+    assert again["search"] is None and again["memories"] == body["memories"]
+
+
 def test_the_client_reads_it(api, monkeypatch):  # noqa: F811
     monkeypatch.setattr(settings_snapshot, "_local_embedding_status",
                         lambda _config: {"state": "missing", "detail": "Not available in the local cache."})

@@ -554,12 +554,15 @@ def _store_discord_interrupt(
     thread_id: int | None = None,
     message_id: int | None = None,
     question_progress: dict | None = None,
+    how: dict | None = None,
 ) -> str:
+    """Keep a waiting request; ``how`` it may be answered comes from ``approval.answerable``."""
     import time as _time
 
     context_key = _discord_context_key(channel_id, thread_id)
     with _pending_lock:
         _pending_interrupts[context_key] = {
+            **(how or {}),
             "data": interrupt_data,
             "config": config,
             "channel_id": int(channel_id),
@@ -569,6 +572,8 @@ def _store_discord_interrupt(
             **({"question_progress": question_progress} if question_progress is not None else {}),
         }
         _interrupt_by_channel[int(channel_id)] = context_key
+        for older in [ident for ident, key in _interrupt_by_message.items() if key == context_key]:
+            _interrupt_by_message.pop(older)  # An earlier card's buttons never answer this request.
         if message_id is not None:
             _interrupt_by_message[int(message_id)] = context_key
     return context_key
@@ -590,10 +595,13 @@ def _pop_discord_interrupt(
     thread_id: int | None = None,
     message_id: int | None = None,
 ) -> dict | None:
+    """Take a pending approval. ``message_id``: the card whose button was pressed, which answers only its own."""
     with _pending_lock:
         context_key = None
         if message_id is not None:
             context_key = _interrupt_by_message.pop(int(message_id), None)
+            if context_key is None:
+                return None
         if context_key is None:
             exact_key = _discord_context_key(channel_id, thread_id)
             if exact_key in _pending_interrupts:
@@ -611,11 +619,41 @@ def _pop_discord_interrupt(
         return pending
 
 
+def _discord_literal(text: str) -> str:
+    """*text* as Discord shows it unchanged: its Markdown signs escaped, so none formats or hides a word, and the "<"
+    of what it draws as something else (a person, a channel, a time)."""
+    try:
+        from discord.utils import escape_markdown
+    except ImportError:
+        return text
+    return escape_markdown(text).replace("<", "\\<")
+
+
+async def _send_discord_approval(channel, words, make_view, *, in_app: bool = False) -> tuple[Any, bool, Any]:
+    """Send one approval, all of it, with its buttons under its last message only: that message, whether it may be
+    approved there, and what was sent. ``make_view(approve)``: its buttons, or None without discord.py's views."""
+    from row_bot.channels import approval as approval_helpers
+
+    how = "\n\nReply yes or no."
+    messages = approval_helpers.approval_messages(words.text, words.whole, limit=DISCORD_MAX_LEN - len(how),
+                                                  size=lambda text: len(_discord_literal(text)), in_app=in_app)
+
+    async def last(text: str, approve: bool) -> Any:
+        view = make_view(approve)
+        words_shown = _discord_literal(text) + ("" if view is not None else how if approve else "\n\nReply no.")
+        return await channel.send(words_shown, **({"view": view} if view is not None else {}))
+
+    sent, approve = await approval_helpers.deliver_approval_async(
+        messages, lambda text: channel.send(_discord_literal(text)), last)
+    return sent, approve, messages
+
+
 def _discord_channel_thread_id(channel) -> int | None:
     return int(getattr(channel, "id", 0) or 0) if getattr(channel, "type", None) else None
 
 
-def _make_discord_interrupt_view():
+def _make_discord_interrupt_view(approve: bool = True):
+    """Approve and Deny, or Deny alone under a request that isn't shown whole."""
     try:
         import discord
     except Exception:
@@ -662,10 +700,11 @@ def _make_discord_interrupt_view():
                 user_id=getattr(interaction.user, "id", None),
             )
 
-    return InterruptApprovalView()
+    return _deny_only(InterruptApprovalView(), approve)
 
 
-def _make_discord_task_approval_view():
+def _make_discord_task_approval_view(approve: bool = True):
+    """Approve and Deny, or Deny alone under a request that isn't shown whole."""
     try:
         import discord
     except Exception:
@@ -712,7 +751,13 @@ def _make_discord_task_approval_view():
                 user_id=getattr(interaction.user, "id", None),
             )
 
-    return TaskApprovalView()
+    return _deny_only(TaskApprovalView(), approve)
+
+
+def _deny_only(view, approve: bool):
+    if not approve:
+        view.remove_item(next(item for item in view.children if item.custom_id.endswith("_approve")))
+    return view
 
 
 def _make_discord_question_view(item: dict, progress: dict):
@@ -827,23 +872,20 @@ async def _send_discord_interrupt_approval_card(
     from row_bot.channels import approval as approval_helpers
 
     item = approval_helpers.question_of(interrupt_data)
-    progress = None
-    if item is not None:
-        # Row-Bot's question (N4): a button per option (S19), or numbered text answered by reply.
-        progress = approval_helpers.start_question({})
-        view = _make_discord_question_view(item, progress)
-        if view is None:
-            progress = None
-        text = (approval_helpers.question_card_text(item, 0) if view is not None
-                else approval_helpers.interrupt_prompt(interrupt_data, ""))
-    else:
-        detail = approval_helpers.format_interrupt_text(interrupt_data)
-        view = _make_discord_interrupt_view()
-        text = detail if view is not None else f"{detail}\n\nReply **yes** or **no**."
+    channel_id = int(getattr(channel, "id", 0))
+    if item is None:
+        return await _send_discord_turn_approval(channel, channel_id, interrupt_data, config)
+    # Row-Bot's question (N4): a button per option (S19), or numbered text answered by reply.
+    progress = approval_helpers.start_question({})
+    view = _make_discord_question_view(item, progress)
+    if view is None:
+        progress = None
+    text = (approval_helpers.question_card_text(item, 0) if view is not None
+            else approval_helpers.interrupt_prompt(interrupt_data, ""))
     sent = await channel.send(text, **({"view": view} if view is not None else {}))
     message_id = getattr(sent, "id", None)
     _store_discord_interrupt(
-        channel_id=int(getattr(channel, "id", 0)),
+        channel_id=channel_id,
         interrupt_data=interrupt_data,
         config=config,
         thread_id=None,
@@ -852,6 +894,31 @@ async def _send_discord_interrupt_approval_card(
     )
     return int(message_id) if message_id is not None else None
 
+
+async def _send_discord_turn_approval(channel, channel_id: int, interrupt_data: Any, config: dict) -> int | None:
+    """Ask for a turn's approval, all of it, with the buttons on its last message."""
+    from row_bot.channels import approval as approval_helpers
+
+    with approval_helpers.sending("discord", channel_id):
+        with _pending_lock:
+            # With the one this replaces, if any: a yes may still be on its way for that.
+            others = [_pending_interrupts.pop(_discord_context_key(channel_id), None),
+                      _waiting_task_approval(channel_id)]
+        try:
+            sent, approve, messages = await _send_discord_approval(
+                channel, approval_helpers.asked_words(interrupt_data), _make_discord_interrupt_view)
+            how = {**approval_helpers.answerable(messages, others, ("discord", channel_id)), "approve": approve}
+            message_id = getattr(sent, "id", None)
+        except Exception:
+            # Nothing got through. It still waits, so the person's next message is told about it, with only no.
+            messages = approval_helpers.approval_messages("", False, limit=DISCORD_MAX_LEN)
+            how = {**approval_helpers.answerable(messages, others, ("discord", channel_id)),
+                   "refusal": f"{approval_helpers.NOT_ALL_SENT} {approval_helpers.ASK_IN_APP}"}
+            message_id = None
+            log.error("An approval request couldn't be sent to Discord", exc_info=True)
+        _store_discord_interrupt(channel_id=channel_id, interrupt_data=interrupt_data, config=config, thread_id=None,
+                                 message_id=int(message_id) if message_id is not None else None, how=how)
+    return int(message_id) if message_id is not None else None
 
 
 def _make_discord_surface_view(buttons: list[tuple[str, str]]):
@@ -968,6 +1035,13 @@ async def _handle_discord_interrupt_button(channel, message, *, approved: bool, 
         return
     channel_id = int(getattr(channel, "id", 0))
     message_id = getattr(message, "id", None)
+    from row_bot.channels import approval as approval_helpers
+
+    with _pending_lock:
+        waits = _pending_interrupts.get(_interrupt_by_message.get(int(message_id or 0), ""))
+    if approved and not approval_helpers.may_approve(waits):
+        await channel.send(waits["refusal"])
+        return
     pending = _pop_discord_interrupt(
         channel_id=channel_id,
         message_id=int(message_id) if message_id is not None else None,
@@ -1064,30 +1138,61 @@ async def _resume_discord_interrupt(channel, pending: dict, approved: bool, *,
             )
 
 
+async def _answer_discord_task_in_words(channel, message_id: int, entry: dict, decision: bool) -> None:
+    from row_bot.channels import approval as approval_helpers
+
+    with _pending_lock:
+        _pending_task_approvals.pop(message_id, None)
+        _forget_discord_lookup(entry, message_id, int(getattr(channel, "id", 0)))
+    try:
+        from row_bot.tasks import respond_to_approval
+
+        result = await asyncio.get_event_loop().run_in_executor(
+            None, lambda: respond_to_approval(entry["resume_token"], decision, source="discord",
+                                              note=f"{'Approved' if decision else 'Denied'} via Discord"))
+        await channel.send(f"{'✅ Approved' if decision else '❌ Denied'} — {entry['task_name']}" if result
+                           else approval_helpers.not_taken_text(entry["resume_token"]))
+    except Exception as exc:
+        log.error("Task approval error: %s", exc)
+        await channel.send(f"⚠️ Error processing approval: {exc}")
+
+
+def _waiting_task_approval(channel_id: int) -> dict | None:
+    """The newest helper's request waiting in a channel or DM (call with the lock held)."""
+    return next((entry for key, entry in reversed(_pending_task_approvals.items())
+                 if int(entry.get("dm_channel_id") or key) == channel_id), None)
+
+
+def _forget_discord_lookup(info: dict, message_id: int, channel_id: int) -> None:
+    """A helper's request is done: a reply no longer finds it. A newer one asked there meanwhile still is found."""
+    place = int(info.get("dm_channel_id") or channel_id)
+    if _task_approval_by_channel.get(place) in (None, message_id):
+        _task_approval_by_channel.pop(place, None)
+
+
 async def _handle_discord_task_approval_button(channel, message, *, approved: bool, user_id: int | None) -> None:
+    from row_bot.channels import approval as approval_helpers
+
     if not _pressed_by_owner(user_id):
         return
     channel_id = int(getattr(channel, "id", 0))
     message_id = getattr(message, "id", None)
     with _pending_lock:
-        info = (
+        # A button answers its own card's request, never another one waiting in the same place.
+        info = _pending_task_approvals.get(int(message_id or 0))
+        unread = approved and not approval_helpers.may_approve(info)
+        if info and not unread:
             _pending_task_approvals.pop(int(message_id), None)
-            if message_id is not None
-            else None
-        )
-        if info is None:
-            fallback_id = _task_approval_by_channel.get(channel_id)
-            info = _pending_task_approvals.pop(fallback_id, None) if fallback_id else None
-        if info:
-            _task_approval_by_channel.pop(int(info.get("dm_channel_id") or channel_id), None)
+            _forget_discord_lookup(info, int(message_id), channel_id)
+    if unread:
+        await channel.send(approval_helpers.READ_IN_APP)
+        return
     if info is None:
         try:
             await message.edit(content=NO_LONGER_PENDING, view=None)
         except Exception:
             pass
         return
-
-    from row_bot.channels import approval as approval_helpers
 
     task_name = info.get("task_name", "Task")
 
@@ -1162,25 +1267,6 @@ def send_outbound(channel_id: int, text: str) -> None:
 
     fut = _schedule_coro(_send())
     fut.result(timeout=30)
-
-
-def _resolve_dm_channel_id(user_id: int) -> int:
-    """Return the DM channel ID for a Discord user ID.
-
-    Opens (or reuses) a DM channel and returns its integer ID so
-    ``_pending_task_approvals`` keys match the ``channel_id`` seen
-    in ``on_message``.
-    """
-    if not _running or _client is None:
-        return user_id  # best-effort fallback
-
-    async def _open():
-        user = await _client.fetch_user(user_id)
-        dm = await user.create_dm()
-        return dm.id
-
-    fut = _schedule_coro(_open())
-    return fut.result(timeout=15)
 
 
 def send_photo(channel_id: int, file_path: str,
@@ -1534,7 +1620,14 @@ async def _process_message(client, message, is_mention: bool = False) -> None:
     with _pending_lock:
         _msg_key = _task_approval_by_channel.get(channel_id)
         task_approval = _pending_task_approvals.get(_msg_key) if _msg_key else None
-    if task_approval and task_approval.get("data") is not None:
+        waiting = [(key, entry) for key, entry in reversed(_pending_task_approvals.items())
+                   if int(entry.get("dm_channel_id") or key) == channel_id and entry.get("data") is None]
+    interrupt = _peek_discord_interrupt(channel_id)
+    asks_approval = interrupt is not None and approval_helpers.question_of(interrupt.get("data")) is None
+    # A reply with a waiting approval's code is for that one, also while a question waits.
+    coded = approval_helpers.names_one(
+        text, [*([interrupt] if asks_approval else []), *(entry for _key, entry in waiting)])
+    if task_approval and task_approval.get("data") is not None and not coded:
         # Row-Bot's question from a workflow or a helper (N4): one reply per question, then it goes on.
         buttons = bool(approval_helpers.question_progress(task_approval).get("token"))
         state, value = approval_helpers.question_reply(task_approval, text, numbered=not buttons)
@@ -1558,45 +1651,29 @@ async def _process_message(client, message, is_mention: bool = False) -> None:
         else:
             await message.channel.send(done)
         return
-    if task_approval:
-        decision = approval_helpers.is_approval_text(text)
-        if decision is None:
-            await message.channel.send(
-                "There's a pending approval - use the buttons, "
-                "or reply yes/no."
-            )
+    if any(approval_helpers.said_while_sending(text, "discord", place) for place in ("", channel_id)):
+        await message.channel.send(approval_helpers.STILL_SENDING)
+        return
+    decision = None
+    if not waiting and interrupt is None and (gone := approval_helpers.old_code(text, "discord", channel_id)):
+        await message.channel.send(gone)
+        return
+    if waiting or asks_approval:
+        decision, answered, reply = approval_helpers.answer_in_words(
+            text, [*([interrupt] if asks_approval else []), *(entry for _key, entry in waiting)],
+            ask="There's a pending approval - use the buttons, or reply yes/no.")
+        if not answered:
+            await message.channel.send(reply)
             return
-        if decision is not None:
-            with _pending_lock:
-                _pending_task_approvals.pop(_msg_key, None)
-                _task_approval_by_channel.pop(channel_id, None)
-            try:
-                from row_bot.tasks import respond_to_approval
-                result = await asyncio.get_event_loop().run_in_executor(
-                    None,
-                    lambda: respond_to_approval(
-                        task_approval["resume_token"], decision,
-                        note=f"{'Approved' if decision else 'Denied'} via Discord",
-                        source="discord",
-                    ),
-                )
-                action = "✅ Approved" if decision else "❌ Denied"
-                if result:
-                    await message.channel.send(
-                        f"{action} — {task_approval['task_name']}")
-                else:
-                    from row_bot.channels import approval as approval_helpers
-
-                    await message.channel.send(approval_helpers.not_taken_text(task_approval["resume_token"]))
-            except Exception as exc:
-                log.error("Task approval error: %s", exc)
-                await message.channel.send(
-                    f"⚠️ Error processing approval: {exc}")
+        if len(answered) > 1 and asks_approval:
+            await message.channel.send(f"❌ Denied — {approval_helpers.request_name(interrupt)}")
+        for key, entry in waiting:
+            if any(entry is one for one in answered):
+                await _answer_discord_task_in_words(message.channel, key, entry, decision)
+        if not any(entry is interrupt for entry in answered):
             return
 
     # Check pending live-chat interrupts
-    interrupt = _peek_discord_interrupt(channel_id)
-
     if interrupt:
         resume_values = None
         if approval_helpers.question_of(interrupt.get("data")) is not None:
@@ -1612,16 +1689,7 @@ async def _process_message(client, message, is_mention: bool = False) -> None:
             resume_values = approval_helpers.question_resume(interrupt.get("data"), value)
             chosen = approval_helpers.answered_text(interrupt.get("data"), value)
             decision = True
-        else:
-            decision = approval_helpers.is_approval_text(text)
-        if decision is None:
-            await message.channel.send(
-                "There's a pending approval - please use the approval "
-                "buttons or reply yes/no first."
-            )
-            return
-        interrupt = _pop_discord_interrupt(channel_id=channel_id)
-        if interrupt is None:
+        if _pop_discord_interrupt(channel_id=channel_id) is not interrupt:
             await message.channel.send(NO_LONGER_PENDING)
             return
         if resume_values is not None and card_id:
@@ -2040,66 +2108,45 @@ class DiscordChannel(Channel):
         approval_kind = str(config.get("approval_kind") or "task")
         subject_label = "Agent" if approval_kind == "agent_run" else "Task"
         task_name = config.get("task_name", "Unknown task")
-        message = config.get("message", "Approval required to continue.")
         resume_token = config.get("resume_token", "")
         from row_bot.channels import approval as approval_helpers
 
         question = approval_helpers.question_of(interrupt_data)
         progress = approval_helpers.start_question({}) if question else None
-        rich_text = (
-            f"**{subject_label}:** {task_name}\n{approval_helpers.question_card_text(question, 0)}" if question else
-            "Approval Required\n"
-            f"**{subject_label}:** {task_name}\n"
-            f"{message}\n\n"
-            "Reply **yes** or **no**."
-        )
+
+        async def _send() -> tuple[int, int, dict]:
+            # A user id opens their DM; a conversation's channel or
+            # Discord thread (a parent thread's target) is used as is.
+            channel = await _resolve_send_channel(int(target))
+            if question:
+                # A question has a button per option (S19), never Approve / Deny.
+                view = _make_discord_question_view(question, progress)
+                sent = await channel.send(
+                    f"**{subject_label}:** {task_name}\n{approval_helpers.question_card_text(question, 0)}",
+                    **({"view": view} if view is not None else {}))
+                how: dict = {"data": question, "question_progress": progress}
+            else:
+                sent, approve, messages = await _send_discord_approval(
+                    channel, approval_helpers.pushed_words(f"Approval Required\n{subject_label}: {task_name}", config),
+                    _make_discord_task_approval_view, in_app=True)
+                with _pending_lock:
+                    others = [_waiting_task_approval(int(channel.id)),
+                              _pending_interrupts.get(_discord_context_key(int(channel.id)))]
+                how = {**approval_helpers.answerable(messages, others, ("discord", channel.id)), "approve": approve}
+            return int(channel.id), int(getattr(sent, "id", channel.id)), how
+
         try:
             if not _running or _client is None:
                 raise RuntimeError("Discord bot is not running")
-
-            async def _send():
-                # A user id opens their DM; a conversation's channel or
-                # Discord thread (a parent thread's target) is used as is.
-                channel = await _resolve_send_channel(int(target))
-                # A question has a button per option (S19), never Approve / Deny.
-                view = (_make_discord_question_view(question, progress) if question
-                        else _make_discord_task_approval_view())
-                kwargs = {"view": view} if view is not None else {}
-                sent = await channel.send(rich_text, **kwargs)
-                return int(channel.id), int(getattr(sent, "id", channel.id))
-
-            dm_channel_id, msg_id = _schedule_coro(_send()).result(timeout=30)
             import time as _time
-            with _pending_lock:
-                _pending_task_approvals[msg_id] = {
-                    "resume_token": resume_token,
-                    "task_name": task_name,
-                    "dm_channel_id": dm_channel_id,
-                    "_ts": _time.time(),
-                    **({"data": question, "question_progress": progress} if question else {}),
-                }
-                _task_approval_by_channel[dm_channel_id] = msg_id
+
+            with approval_helpers.sending("discord", ""):  # A person's id doesn't name their DM yet.
+                dm_channel_id, msg_id, how = _schedule_coro(_send()).result(timeout=120)
+                with _pending_lock:
+                    _pending_task_approvals[msg_id] = {**how, "resume_token": resume_token, "task_name": task_name,
+                                                       "dm_channel_id": dm_channel_id, "_ts": _time.time()}
+                    _task_approval_by_channel[dm_channel_id] = msg_id
             return str(msg_id)
-        except Exception as exc:
-            log.warning("Failed to send Discord approval: %s", exc)
-            return None
-        text = (
-            f"⚠️ **Approval Required**\n"
-            f"**{subject_label}:** {task_name}\n"
-            f"{message}\n\n"
-            "Reply **yes** or **no**."
-        )
-        try:
-            dm_channel_id = _resolve_dm_channel_id(int(target))
-            send_outbound(dm_channel_id, text)
-            import time as _time
-            with _pending_lock:
-                _pending_task_approvals[dm_channel_id] = {
-                    "resume_token": resume_token,
-                    "task_name": task_name,
-                    "_ts": _time.time(),
-                }
-            return str(dm_channel_id)
         except Exception as exc:
             log.warning("Failed to send Discord approval: %s", exc)
             return None
@@ -2115,7 +2162,7 @@ class DiscordChannel(Channel):
         with _pending_lock:
             info = _pending_task_approvals.pop(ref_int, None)
             if info:
-                _task_approval_by_channel.pop(int(info.get("dm_channel_id", ref_int)), None)
+                _forget_discord_lookup(info, ref_int, ref_int)
         from row_bot.channels.approval import resolution_words
 
         action = resolution_words(status)

@@ -357,5 +357,63 @@ def test_a_window_titled_as_row_bots_stage_is_allowed_only_from_row_bots_own_pro
     opened = click(turn, paint_with_file, "File")
 
     assert ("cut from a picture of the Paint window behind it" in opened) is not own
-    if not own:
-        assert MAGENTA not in _colours(turn.service.ids_now().shot)
+    assert MAGENTA not in _colours(turn.service.ids_now().shot)
+    assert desktop.layer_asks == ([True, False] if own else [])
+
+
+def _with_the_stage_up(desktop) -> None:
+    """Row-Bot's stage over the whole screen and its pill over the menu, as when it works."""
+
+    desktop.screen_copies = True
+    desktop.row_bot_pids.add(4242_0001)
+    desktop.overlays += [(7102, 4242_0001, (150, 200, 30, 30)), (7101, 4242_0001, (0, 0, 1920, 1080))]
+    desktop.titles.update({7101: "Row-Bot stage", 7102: "Row-Bot pill"})
+    seen = desktop.window_at  # The stage and the pill let the mouse through.
+
+    def under_the_layers(x, y):
+        layers, desktop.overlays = desktop.overlays, []
+        try:
+            return seen(x, y)
+        finally:
+            desktop.overlays = layers
+
+    desktop.window_at = under_the_layers
+
+
+def test_row_bots_own_layers_are_never_in_its_own_picture_and_come_back_after_it(turn, desktop, paint_with_file):
+    _with_the_stage_up(desktop)
+    asked, row_bot_process = [], desktop.row_bot_process
+    desktop.row_bot_process = lambda pid: asked.append(pid) or row_bot_process(pid)
+
+    opened = click(turn, paint_with_file, "File")
+
+    assert asked == [4242_0001]  # Once for a picture: Windows takes long to say whose a process is.
+    shot = turn.service.ids_now().shot
+    assert "cut from a picture" not in opened and shot.window.window_id == FILE_MENU
+    assert MAGENTA not in _colours(shot) and _colour_at(shot, 111 + 250, 141 + 88) == GREEN
+    assert desktop.layer_asks == [True, False] and desktop.left_out == set()
+
+
+@pytest.mark.parametrize("fault", ["one never leaves", "one is back during the copy", "the copy fails"])
+def test_without_every_layer_out_there_is_no_picture_of_row_bots_own_and_they_come_back(
+        turn, desktop, paint_with_file, fault):
+    _with_the_stage_up(desktop)
+    copied, grab = [], desktop.grab
+    if fault == "one never leaves":
+        desktop.stuck_layers.add(7102)
+
+    def copy(box):
+        copied.append(box)
+        if fault == "the copy fails":
+            return None
+        picture = grab(box)
+        desktop.left_out.discard(7102)
+        return picture
+
+    desktop.grab = copy
+
+    opened = click(turn, paint_with_file, "File")
+
+    assert "cut from a picture of the Paint window behind it" in opened  # Not Row-Bot's own picture.
+    assert bool(copied) is (fault != "one never leaves")
+    assert desktop.layer_asks == [True, False] and desktop.left_out == set()

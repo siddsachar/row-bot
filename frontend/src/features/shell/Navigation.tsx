@@ -708,9 +708,12 @@ export default function Navigation({
                 : undefined
             }
             onClick={() => {
-              void controller.showConversation(conversation.id);
-              if (location.pathname !== `/conversations/${conversation.id}`)
+              if (location.pathname === `/conversations/${conversation.id}`)
+                void controller.showConversation(conversation.id);
+              else {
+                void controller.askForConversation(conversation.id);
                 navigate(`/conversations/${conversation.id}`);
+              }
               onOpenConversation?.();
               overlay.close();
             }}

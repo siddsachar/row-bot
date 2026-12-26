@@ -37,8 +37,7 @@ import type {
 import { VaultLeaves } from '../knowledge/vault-leaves';
 import type { KnowledgeLifecycleAction } from '../home/KnowledgeReview';
 import type { BackgroundProcessesIo } from '../home/BackgroundProcesses';
-import OverviewHome, { type KnowledgeCounts } from '../home/OverviewHome';
-import { useBackgroundReady } from '../../shell-settled';
+import OverviewHome from '../home/OverviewHome';
 import PhoneNotificationsOffer from '../home/PhoneNotificationsOffer';
 import { BuddyPortrait } from '../buddy/BuddySurface';
 import { AppLink } from '../../ui/app-link';
@@ -61,7 +60,8 @@ import {
   KNOWLEDGE_DOCUMENTS_HREF,
   SEARCH_MODEL_HREF,
 } from '../knowledge/document-words';
-import SearchHealth, { useSearchHealth } from '../knowledge/SearchHealth';
+import SearchHealth from '../knowledge/SearchHealth';
+import { useKnowledgeGlance } from '../knowledge/knowledge-glance';
 import { holdsEverything } from '../home/knowledge-scope';
 import { neverUsed, type HomeVoice } from './new-chat';
 import { useAttention } from './needs';
@@ -69,6 +69,7 @@ import { LEARNING_VIEWS, type LearningView } from '../learning/learning-views';
 import { learningTabShown, useLearning } from '../learning/learning-state';
 import { LearningIntro } from '../learning/LearningIntro';
 import { useProjects } from '../projects/projects-store';
+import { readFirst } from '../../api/read-place';
 
 // Home opens on Overview; the code of its other tabs comes right after it.
 const TaskLibrary = loadedPage(() => import('../tasks/TaskLibrary'));
@@ -133,6 +134,8 @@ const REUSE_MS = 20_000;
 const GRAPH_DEFAULT_LIMIT = 2000;
 const GRAPH_ALL_LIMIT = 5000;
 const NO_PROBLEMS: AttentionProblem[] = [];
+/** The connections whose Row-Bot was set up when Home first asked: it draws at once from then on. */
+const setUp = new WeakMap<object, string>();
 
 export default function Home({
   onAsk,
@@ -263,12 +266,18 @@ export default function Home({
     );
   });
   useEffect(() => () => window.clearTimeout(liveMonitor.current.timer), []);
+  const identity =
+    state.status === 'ready' && state.handshake
+      ? `${state.handshake.instance_id}:${state.handshake.client_session_id}`
+      : null;
   const [setup, setSetup] = useState<OnboardingSnapshot | null>(null);
   // Until a default model exists, opening Row-Bot opens Setup (decision 10).
   // Only the plain Home address does: a deep link, a Home tab or "Set up
   // later" always lands where it points, on phones and remote devices too.
   const gated = !requestedTab && !setupDeferred();
-  const [gateChecked, setGateChecked] = useState(!gated);
+  const [gateChecked, setGateChecked] = useState(
+    !gated || (identity !== null && setUp.get(controller) === identity),
+  );
   const [setupDismissError, setSetupDismissError] = useState('');
   const [cleanUpWaiting, setCleanUpWaiting] = useState(false);
   const [dreamState, setDreamState] = useState<KnowledgeDreamState>({
@@ -277,10 +286,6 @@ export default function Home({
     state: 'idle',
     message: '',
   });
-  const identity =
-    state.status === 'ready' && state.handshake
-      ? `${state.handshake.instance_id}:${state.handshake.client_session_id}`
-      : null;
   // What the sidebar's indicator counts, listed first in Monitor (rows 12,
   // 13): the sidebar's own shared read, not a second one.
   const loadAttention = identity ? controller.attention : undefined;
@@ -301,41 +306,11 @@ export default function Home({
     );
     return () => abort.abort();
   }, [controller, identity, tab]);
-  // A phone's Home says how much Knowledge holds, once its first screen is up.
-  const backgroundReady = useBackgroundReady();
-  const [known, setKnown] = useState<KnowledgeCounts>({});
-  useEffect(() => {
-    if (!phone || !identity || !backgroundReady || tab !== 'overview') return;
-    const abort = new AbortController();
-    const count = (
-      key: 'memories' | 'documents',
-      read: Promise<{ availability: string; total: number | null }>,
-    ) =>
-      read.then(
-        (page) => {
-          if (abort.signal.aborted) return;
-          const total =
-            page.availability === 'missing' ? 0 : (page.total ?? undefined);
-          setKnown((value) => ({ ...value, [key]: total }));
-        },
-        // Its row still opens Knowledge; only the number is left out.
-        () => undefined,
-      );
-    void count(
-      'memories',
-      controller.savedEntities('', undefined, undefined, abort.signal),
-    );
-    void count(
-      'documents',
-      controller.savedDocuments('', undefined, undefined, abort.signal),
-    );
-    return () => abort.abort();
-  }, [backgroundReady, controller, identity, knowledgeReload, phone, tab]);
-  // And when search needs the person: Knowledge itself has the fix.
-  const searchHealth = useSearchHealth(
-    phone && identity && backgroundReady && tab === 'overview'
-      ? controller.searchHealth
-      : undefined,
+  // A phone's Home says how much Knowledge holds and when its search needs the
+  // person, once its first screen is up. What it said last shows meanwhile.
+  const glance = useKnowledgeGlance(
+    phone && tab === 'overview' ? identity : null,
+    knowledgeReload,
   );
   const { value: attention, refresh: refreshAttention } =
     useAttention(loadAttention);
@@ -366,9 +341,13 @@ export default function Home({
   useEffect(() => {
     if (!identity) return;
     const abort = new AbortController();
-    controller.onboarding(abort.signal).then(
+    // Home draws nothing before the first answer; from then on it is read behind Home.
+    const signal = gateChecked ? abort.signal : readFirst(abort.signal);
+    controller.onboarding(signal).then(
       (value) => {
         if (value) setSetup(value);
+        if (value?.needs_model) setUp.delete(controller);
+        else if (value) setUp.set(controller, identity);
         if (value?.needs_model && gated) navigate('/setup', { replace: true });
         else setGateChecked(true);
       },
@@ -600,7 +579,7 @@ export default function Home({
   }
 
   const openConversation = (id: string) => {
-    void controller.showConversation(id);
+    void controller.askForConversation(id);
     navigate(`/conversations/${encodeURIComponent(id)}`);
   };
   /** Open the memory in the editor, then its relations and replacement. */
@@ -858,8 +837,9 @@ export default function Home({
                   }
                   onOpenTab={(next) => chooseTab(next)}
                   knowledge={{
-                    ...known,
-                    search: searchHealth?.action ? searchHealth.line : '',
+                    memories: glance?.memories ?? undefined,
+                    documents: glance?.documents ?? undefined,
+                    search: glance?.search?.action ? glance.search.line : '',
                   }}
                   refreshConversation={refreshConversation}
                   onResumeAgentWork={async (row) => {

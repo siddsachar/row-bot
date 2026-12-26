@@ -1,4 +1,10 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
 import type { ClientController } from '../../api/controller';
@@ -103,6 +109,54 @@ it('once the examples are counted the Personal model shows the count without a r
   ).toBeVisible();
   expect(screen.queryByText('Counting your examples…')).toBeNull();
   expect(learning).toHaveBeenCalledTimes(2);
+});
+
+it('an answer refused because Learning changed is sent again with what a new read says, never an older one', async () => {
+  const at = (revision: string) => learningSnapshot({ state: 'on', revision });
+  const reads: ((snapshot: ReturnType<typeof at>) => void)[] = [];
+  const executeLearning = vi.fn(async (command: { revision: string }) => {
+    if (command.revision !== 'after')
+      throw { code: 'learning_revision_conflict', status: 409 };
+    return { snapshot: at('after') };
+  });
+  const controller = {
+    subscribe: () => () => {},
+    getSnapshot: () => ({
+      status: 'ready',
+      handshake: {
+        instance_id: 'instance',
+        client_session_id: 'conflict-session',
+        application_capabilities: [],
+      },
+    }),
+    learning: () =>
+      new Promise((resolve) => {
+        reads.push(resolve);
+      }),
+    executeLearning,
+  } as unknown as ClientController;
+  const { result } = renderHook(() => useLearning()!, {
+    wrapper: ({ children }) => (
+      <RuntimeContext.Provider
+        value={{ controller, platform: createFakePlatform() }}
+      >
+        {children}
+      </RuntimeContext.Provider>
+    ),
+  });
+  await act(async () => reads[0](at('before')));
+  // A read from before the change is still on its way when the answer is refused.
+  act(() => void result.current.reload());
+  const answered = result.current.run('answer_download', { answer: 'not_now' });
+  await waitFor(() => expect(executeLearning).toHaveBeenCalledOnce());
+  await act(async () => reads[1](at('before')));
+  await waitFor(() => expect(reads).toHaveLength(3));
+  await act(async () => reads[2](at('after')));
+  await expect(answered).resolves.toBeTruthy();
+  expect(executeLearning.mock.calls.map(([sent]) => sent.revision)).toEqual([
+    'before',
+    'after',
+  ]);
 });
 
 it('a version made ready in the background shows at once, without a reload (O127)', async () => {

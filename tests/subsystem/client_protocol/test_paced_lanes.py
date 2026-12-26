@@ -21,9 +21,11 @@ pytestmark = pytest.mark.subsystem
 
 ROOT = Path(__file__).resolve().parents[3]
 SOME_ID = "11111111-1111-4111-8111-111111111111"
-# What a click opens: a chat's outputs, the rest of a reply, a memory and Settings.
+# What a click opens (a chat's outputs, the rest of a reply, a memory, Settings) and what a screen reads beside
+# itself as it shows: a chat's documents and kept forgets, and Home's Knowledge row.
 OPENED = ("/outputs", "/conversations/{conversation_id}/text/{message_id}", "/knowledge/entities/{entity_id}",
-          "/settings/snapshot")
+          "/settings/snapshot", "/conversations/{conversation_id}/documents", "/knowledge/forget-copies",
+          "/knowledge/at-a-glance")
 
 
 @pytest.fixture(scope="module")
@@ -82,7 +84,7 @@ def test_the_page_paces_every_read_in_the_lane_the_server_counts(service, genera
     assert paced("post", generator.QUERY_POSTS) == lanes["post", "query"] - {"/handshake"}
 
 
-def test_what_a_person_opens_answers_while_background_reads_wait(service):
+def test_what_a_person_looks_at_answers_while_background_reads_wait(service):
     """A view still answers with the query budget used up, and is refused once its own budget is: a click is
     never behind background reads, and clicks can't flood."""
     security = ClientSecurity("fixture-instance", clock=lambda: 10)

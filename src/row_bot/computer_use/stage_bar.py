@@ -34,6 +34,14 @@ def ask_launcher(show: bool) -> bool:
     return request_stage(show).accepted
 
 
+def ask_layers(leave: bool) -> bool:
+    """Ask the desktop app's window to leave its layers out of copies of the screen, or put them back (``captures``)."""
+
+    from row_bot.access.launcher_control import request_layers
+
+    return request_layers(leave).accepted
+
+
 def _later(seconds: float, work: Callable[[], None]) -> Callable[[], None]:
     timer = threading.Timer(seconds, work)
     timer.daemon = True
@@ -55,12 +63,14 @@ class StageBar:
         on_input: Callable[[str], None],
         helper: Any | None = None,
         ask_stage: Callable[[bool], bool] = ask_launcher,
+        ask_window: Callable[[bool], bool] = ask_layers,
         bus: presence.PresenceBus | None = None,
         later: Callable[[float, Callable[[], None]], Callable[[], None]] = _later,
         soon: Callable[[Callable[[], None]], None] = _soon,
     ) -> None:
         self._helper = helper if helper is not None else ControlBar(on_stop=on_stop, on_input=on_input)
         self._ask = ask_stage
+        self._ask_window = ask_window
         self._bus = bus or presence.bus()
         self._later = later
         self._soon = soon
@@ -126,6 +136,20 @@ class StageBar:
 
     def avoid(self, point: tuple[float, float]) -> None:
         self._helper.avoid(point)
+
+    def leave_copies(self, leave: bool) -> None:
+        """Row-Bot's own layers leave copies of the screen for a moment (True), or come back (False). Asked and not
+        waited for: Windows says when they are out (``display.wait_out_of_captures``)."""
+
+        self._helper.leave_copies(leave)
+
+        def ask() -> None:
+            try:
+                self._ask_window(leave)
+            except Exception:
+                logger.debug("The app window couldn't be asked about its layers", exc_info=True)
+
+        self._soon(ask)
 
     def close(self) -> None:
         with self._lock:

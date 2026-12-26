@@ -73,6 +73,21 @@ export default function useNewChat() {
     setFirstPrompt(null);
     started.current = new Set();
   }, [instance]);
+  // The new chat's message field takes the focus once the chat has opened. Not from someone who already
+  // pressed something else: their sheet would close onto the field, and a phone would bring up its keyboard.
+  useEffect(() => {
+    if (!focusConversationId) return;
+    const elsewhere = (event: Event) => {
+      if (event instanceof KeyboardEvent && event.key !== 'Tab') return;
+      setFocusConversationId(null);
+    };
+    document.addEventListener('pointerdown', elsewhere, true);
+    document.addEventListener('keydown', elsewhere, true);
+    return () => {
+      document.removeEventListener('pointerdown', elsewhere, true);
+      document.removeEventListener('keydown', elsewhere, true);
+    };
+  }, [focusConversationId]);
 
   /**
    * Whether nobody has used this chat, as Row-Bot has it now. A phone's own

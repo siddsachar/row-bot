@@ -91,7 +91,7 @@ MODELS = {name: getattr(schemas, name) for name in (
     "InsightsSnapshot", "InsightCommand", "InsightReceipt",
     "LearningSnapshot", "LearningTraining", "LearningDownload", "LearningHardware", "LearningModelSearch", "LearningConversation", "LearningLessonPage", "LearningCommand", "LearningReceipt", "LearningVersionDetails",
     "KnowledgeEditorState", "KnowledgeReviewRequest", "KnowledgeReview", "KnowledgeReceipt",
-    "KnowledgeGraphSnapshot", "BackgroundProcessView", "BackgroundProcessPage", "BackgroundProcessOutput", "RecordingView", "RecordingPage", "VideoEditView", "VideoEditPage", "VideoScene", "VideoSceneWrite", "VideoVersionView", "VideoBrand", "AppearancePreference", "VideoExportView", "RowBotSandboxView", "RowBotSandboxPage", "WatchWorkflowDraft", "WatchView", "WaitView", "WaitPage", "WatchCreate", "WatchControl", "ProactiveAction", "ProactiveMomentView", "ProactiveMomentPage", "ProactiveEvidence", "ProactiveActivityEntry", "ProactiveMomentDetail", "ProactiveFeedback", "ProactiveActivityPage", "ProactiveLevelView", "ProactiveSourceView", "ProactiveKindView", "ProactiveRuleView", "ProactiveSettingsView", "ProactiveSettingsChange", "ProactiveRuleWrite", "ProactiveDraftView", "ProactiveDraftPage", "ProactiveBoundary", "ProactiveBoundaryNoted", "ProactiveKindCounts", "ProactiveDraftSendCard", "ProactiveDraftEdit", "ProactiveDraftSendAnswer", "ProactiveDraftSendOutcome", "ProactivePreviewItem", "ProactivePreviewLevel", "ProactivePreview", "RowBotSandboxCreate", "RowBotSandboxLink", "RowBotSandboxDiagnostics", "RowBotSandboxItem", "RowBotSandboxItems", "RowBotSandboxBring", "RowBotSandboxBrought", "RowBotSandboxKeepRequest", "RowBotSandboxKeepView", "VideoProjectExport", "VideoProjectView", "VideoProjectChange", "VideoProjectRestore", "VideoProjectStop", "VideoProjectMake", "VideoSceneApproval", "DeliveryView", "DeliveryPage", "PageDecisionView", "PageView", "PagePage", "MediaItem", "MediaPage", "MediaTagsWrite", "MediaTags", "OutputVersionView", "OutputView", "OutputCounts", "OutputPage", "ChatFileRef", "ChatFileDeletePlan", "DeletedChatFile", "ChatFileUndo", "ChatFileDeleteResult", "PageTheme", "PageFrameRequest", "PageFrame", "AttachmentFrame", "PageStateWrite", "PageDecisionWrite", "WorkspaceFolderPage", "SandboxJobView", "SandboxJobPage", "SandboxStatusView", "SandboxStartPayload", "LocalAddressGrantView", "LocalAddressPage", "MonitorSnapshot", "MonitorLogs", "SystemDiagnosis", "SystemDiagnosisSettings", "DiagnosticsCopy", "InstallCountSnapshot", "InstallCountChoice", "InstallCountDeletion", "UpdateRelease", "UpdateEngineView", "UpdateHostRequest", "UpdateHostView", "UpdateHeldBack", "UpdateSnapshot", "UpdateCommand", "UpdateReceipt", "MigrationScanRequest", "MigrationSource", "MigrationSources", "MigrationPreviewSummary", "MigrationPreviewItem", "MigrationPreview", "MigrationApplyReviewRequest", "MigrationApplyReview", "MigrationApplyCommand", "MigrationFailedItem", "MigrationReplacedKey", "MigrationKeyRestoreRequest", "MigrationApplyReceipt", "OnboardingSnapshot", "OnboardingCommand", "OnboardingReceipt", "LocalRuntimeSnapshot", "LocalModelRuntimeView", "LocalModelInstallRequest", "LocalModelRemoveRequest", "SettingsDownloadsView", "SearchHealthView", "SpeechModelsView", "SpeechModelInstallRequest", "SpeechModelRemoveRequest", "LocalServersSnapshot", "LocalServerConnectRequest", "LocalServerConnection", "ModelTestResult", "ProviderKeyCheckRequest", "ProviderKeyCheck", "DreamRunRequest", "DreamRunReview", "DreamRunCommand", "DreamRunReceipt", "PaymentsLinkView", "PaymentsAllowanceView", "PaymentsRecordView", "PaymentsView", "PaymentsSettingsChange", "PaymentsPause", "PaymentsAllowanceWrite", "PaymentsLinkSignIn",
+    "KnowledgeGraphSnapshot", "BackgroundProcessView", "BackgroundProcessPage", "BackgroundProcessOutput", "RecordingView", "RecordingPage", "VideoEditView", "VideoEditPage", "VideoScene", "VideoSceneWrite", "VideoVersionView", "VideoBrand", "AppearancePreference", "VideoExportView", "RowBotSandboxView", "RowBotSandboxPage", "WatchWorkflowDraft", "WatchView", "WaitView", "WaitPage", "WatchCreate", "WatchControl", "ProactiveAction", "ProactiveMomentView", "ProactiveMomentPage", "ProactiveEvidence", "ProactiveActivityEntry", "ProactiveMomentDetail", "ProactiveFeedback", "ProactiveActivityPage", "ProactiveLevelView", "ProactiveSourceView", "ProactiveKindView", "ProactiveRuleView", "ProactiveSettingsView", "ProactiveSettingsChange", "ProactiveRuleWrite", "ProactiveDraftView", "ProactiveDraftPage", "ProactiveBoundary", "ProactiveBoundaryNoted", "ProactiveKindCounts", "ProactiveDraftSendCard", "ProactiveDraftEdit", "ProactiveDraftSendAnswer", "ProactiveDraftSendOutcome", "ProactivePreviewItem", "ProactivePreviewLevel", "ProactivePreview", "RowBotSandboxCreate", "RowBotSandboxLink", "RowBotSandboxDiagnostics", "RowBotSandboxItem", "RowBotSandboxItems", "RowBotSandboxBring", "RowBotSandboxBrought", "RowBotSandboxKeepRequest", "RowBotSandboxKeepView", "VideoProjectExport", "VideoProjectView", "VideoProjectChange", "VideoProjectRestore", "VideoProjectStop", "VideoProjectMake", "VideoSceneApproval", "DeliveryView", "DeliveryPage", "PageDecisionView", "PageView", "PagePage", "MediaItem", "MediaPage", "MediaTagsWrite", "MediaTags", "OutputVersionView", "OutputView", "OutputCounts", "OutputPage", "ChatFileRef", "ChatFileDeletePlan", "DeletedChatFile", "ChatFileUndo", "ChatFileDeleteResult", "PageTheme", "PageFrameRequest", "PageFrame", "AttachmentFrame", "PageStateWrite", "PageDecisionWrite", "WorkspaceFolderPage", "SandboxJobView", "SandboxJobPage", "SandboxStatusView", "SandboxStartPayload", "LocalAddressGrantView", "LocalAddressPage", "MonitorSnapshot", "MonitorLogs", "SystemDiagnosis", "SystemDiagnosisSettings", "DiagnosticsCopy", "InstallCountSnapshot", "InstallCountChoice", "InstallCountDeletion", "UpdateRelease", "UpdateEngineView", "UpdateHostRequest", "UpdateHostView", "UpdateHeldBack", "UpdateSnapshot", "UpdateCommand", "UpdateReceipt", "MigrationScanRequest", "MigrationSource", "MigrationSources", "MigrationPreviewSummary", "MigrationPreviewItem", "MigrationPreview", "MigrationApplyReviewRequest", "MigrationApplyReview", "MigrationApplyCommand", "MigrationFailedItem", "MigrationReplacedKey", "MigrationKeyRestoreRequest", "MigrationApplyReceipt", "OnboardingSnapshot", "OnboardingCommand", "OnboardingReceipt", "LocalRuntimeSnapshot", "LocalModelRuntimeView", "LocalModelInstallRequest", "LocalModelRemoveRequest", "SettingsDownloadsView", "SearchHealthView", "KnowledgeAtAGlance", "SpeechModelsView", "SpeechModelInstallRequest", "SpeechModelRemoveRequest", "LocalServersSnapshot", "LocalServerConnectRequest", "LocalServerConnection", "ModelTestResult", "ProviderKeyCheckRequest", "ProviderKeyCheck", "DreamRunRequest", "DreamRunReview", "DreamRunCommand", "DreamRunReceipt", "PaymentsLinkView", "PaymentsAllowanceView", "PaymentsRecordView", "PaymentsView", "PaymentsSettingsChange", "PaymentsPause", "PaymentsAllowanceWrite", "PaymentsLinkSignIn",
     "KnowledgeMaintenanceRequest", "KnowledgeMaintenanceReview", "KnowledgeMaintenanceCommand", "KnowledgeMaintenanceReceipt", "KnowledgeForgetUndoReceipt", "KnowledgeForgetCopies", "KnowledgeForgetCopyReview", "KnowledgeForgetCopyDeleted",
     "KnowledgeRelationPage", "KnowledgeRelationReviewRequest", "KnowledgeRelationReview", "KnowledgeRelationReceipt",
     "SubscriptionAccountsSnapshot", "SubscriptionFlowSnapshot", "SubscriptionActionReview",
@@ -385,6 +385,7 @@ OPERATIONS = (
     ("post", "/local-runtime/repair", None, "LocalModelRuntimeView"),
     ("get", "/settings/downloads", None, "SettingsDownloadsView"),
     ("get", "/knowledge/search-health", None, "SearchHealthView"),
+    ("get", "/knowledge/at-a-glance", None, "KnowledgeAtAGlance"),
     ("get", "/voice/speech-models", None, "SpeechModelsView"),
     ("post", "/voice/speech-models/install", "SpeechModelInstallRequest", "SpeechModelsView"),
     ("post", "/voice/speech-models/stop", None, "SpeechModelsView"),
@@ -809,6 +810,7 @@ VIEW_READS = (
     "/knowledge/entities/{entity_id}",
     "/knowledge/entities/{entity_id}/provenance",
     "/knowledge/entities/editor",
+    "/knowledge/at-a-glance",
     "/knowledge/relations",
     "/knowledge/review/overview",
     "/knowledge/import/sources",
@@ -1043,7 +1045,20 @@ function proofHeaders(proof?: SessionProof): Record<string, string> {
 // budgets. Pending work is bounded and abortable; no mutation is replayed.
 // Kept by session, not by proof: a page that reconnects resumes its session with a new proof, and the server
 // goes on counting where it was.
-type Bucket = {tokens:number; at:number; waiting:number; queue:object[]};
+/**
+ * Where a waiting read stands. `first`: the screen on show can't draw without it. `turn`: first come, first
+ * served. `later`: only a screen that isn't on show wants it; it is not sent, uses no allowance and holds nobody
+ * up until a screen that wants it shows again. Only reads step aside: a write always keeps its turn.
+ */
+export type ReadPlace = 'first' | 'turn' | 'later';
+const places = new WeakMap<AbortSignal, () => ReadPlace>();
+const waitingReads = new Set<() => void>();
+/** Say where the read made with this signal stands; asked again each time the line moves. */
+export function placeRead(signal: AbortSignal, place: () => ReadPlace): void { places.set(signal, place); }
+/** A screen showed or was left: every waiting read looks at its place again. */
+export function readPlacesChanged(): void { [...waitingReads].forEach(look => look()); }
+type Turn = {place: () => ReadPlace};
+type Bucket = {tokens:number; at:number; waiting:number; queue:Turn[]};
 const budgets = new Map<string, Map<string, Bucket>>();
 function refilled(session: string, lane: string): {rate:number; bucket:Bucket} {
   let lanes = budgets.get(session);
@@ -1092,25 +1107,41 @@ async function pace(proof: SessionProof | undefined, path: string, method: strin
   // make, and may use a little of the headroom left under the server's view budget (50 of its 60), so
   // flicking between chats never leaves the chat queued behind its own side reads.
   const opening = method === 'GET' && /^\/conversations\/[^/?]+\/open(?:\?|$)/.test(path);
-  const floor = opening ? -4 : 1;
+  // So does what the screen on show can't draw without (`placeRead`), such as the chat list or Home: in the
+  // query lane too, a little of the headroom under the server's budget (20 of its 30).
   // Otherwise first come, first served: a request that is waiting is never overtaken by
   // a newer one, so a card read can't starve behind a stream of fresh reads.
-  const turn = {};
+  const said = method === 'GET' && signal ? places.get(signal) : undefined;
+  const turn: Turn = {place: () => opening ? 'first' : said?.() ?? 'turn'};
   if (opening) bucket.queue.unshift(turn); else bucket.queue.push(turn);
   bucket.waiting++;
   try {
     while (true) {
       signal?.throwIfAborted();
       refilled(proof.client_session_id, lane);
-      const ahead = bucket.queue.indexOf(turn);
-      if (ahead === 0 && bucket.tokens >= floor) { bucket.tokens--; return; }
+      const place = turn.place();
+      const floor = place === 'first' ? -4 : 1;
+      const index = bucket.queue.indexOf(turn);
+      const ahead = bucket.queue.filter((other, at) => {
+        const its = other.place();
+        return its !== 'later' && (its === place ? at < index : its === 'first');
+      }).length;
+      if (place !== 'later' && ahead === 0 && bucket.tokens >= floor) { bucket.tokens--; return; }
       await new Promise<void>((resolve,reject) => {
-        const abort = () => { clearTimeout(timer); reject(new DOMException('Cancelled','AbortError')); };
-        const timer = setTimeout(() => { signal?.removeEventListener('abort',abort); resolve(); }, Math.max(1, Math.ceil((ahead+floor-bucket.tokens)*1000/rate)));
+        const done = () => { clearTimeout(timer); waitingReads.delete(look); signal?.removeEventListener('abort',abort); };
+        const abort = () => { done(); reject(new DOMException('Cancelled','AbortError')); };
+        const look = () => { done(); resolve(); };
+        // One whose screen was left waits for `readPlacesChanged`, not for a turn.
+        const timer = place === 'later' ? undefined : setTimeout(look, Math.max(1, Math.ceil((ahead+floor-bucket.tokens)*1000/rate)));
+        waitingReads.add(look);
         signal?.addEventListener('abort',abort,{once:true});
       });
     }
-  } finally { bucket.waiting--; bucket.queue.splice(bucket.queue.indexOf(turn), 1); }
+  } finally {
+    bucket.waiting--; bucket.queue.splice(bucket.queue.indexOf(turn), 1);
+    // One called off gives its place to those behind it now, not when their old wait ends.
+    if (signal?.aborted) readPlacesChanged();
+  }
 }
 async function jsonRequest<T>(baseUrl: string, path: string, schema: string,
   proof?: SessionProof, method = 'GET', body?: unknown, key?: string, signal?: AbortSignal, keepalive = false): Promise<T> {
@@ -1635,6 +1666,9 @@ export const removeLocalModelRuntime = (base: string, proof: SessionProof, body:
   jsonRequest(base, '/local-runtime/remove', 'LocalModelRuntimeView', proof, 'POST', validateWire('LocalModelRemoveRequest', body), undefined, signal);
 export const repairLocalModelRuntime = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<LocalModelRuntimeView> =>
   jsonRequest(base, '/local-runtime/repair', 'LocalModelRuntimeView', proof, 'POST', undefined, undefined, signal);
+/** How much Knowledge holds and whether its search needs the person, in one read (a phone's Home). */
+export const getKnowledgeAtAGlance = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<KnowledgeAtAGlance> =>
+  jsonRequest(base, '/knowledge/at-a-glance', 'KnowledgeAtAGlance', proof, 'GET', undefined, undefined, signal);
 export const getSearchHealth = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<SearchHealthView> =>
   jsonRequest(base, '/knowledge/search-health', 'SearchHealthView', proof, 'GET', undefined, undefined, signal);
 export const getSettingsDownloads = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<SettingsDownloadsView> =>
