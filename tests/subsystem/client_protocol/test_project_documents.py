@@ -248,6 +248,7 @@ def test_a_project_search_never_widens_while_its_documents_are_read_or_unreadabl
     waiting = _search(_chat_in(seeds), "contract")
     assert waiting.startswith("Nothing was searched")
     assert '"Uploaded brief.txt": already in Knowledge but not read yet; the person presses Start reading' in waiting
+    assert "turning memory on" not in waiting
     assert "not as files in the workspace" in waiting
 
     # With memory off nothing reads it: neither the page nor the tool says to start reading.
@@ -260,6 +261,10 @@ def test_a_project_search_never_widens_while_its_documents_are_read_or_unreadabl
     off = _search(_chat_in(seeds), "contract")
     assert "Start reading" not in off
     assert "not searchable yet; memory is off, so the person presses Make searchable beside it" in off
+    # Nor does it leave turning memory on as the way: a model offered that for a summary, and it reads nothing.
+    whole = _search(_chat_in(seeds), "a summary", mode="deep_read", document="Uploaded brief.txt")
+    for told in (off, whole):
+        assert "Make searchable is enough: turning memory on doesn't read it." in told
     registry.set_enabled("memory", True)
 
     # One was read: it is searched, and the result names the others, so what they say isn't taken for missing.

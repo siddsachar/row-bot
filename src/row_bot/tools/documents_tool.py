@@ -134,7 +134,8 @@ _UNREAD = {
 }
 _WAITING_MEMORY_OFF = (
     "already in Knowledge but not searchable yet; memory is off, so the person presses Make searchable beside it, under "
-    "Being added in Home › Knowledge › Documents, and Row-Bot has none of the text until then")
+    "Being added in Home › Knowledge › Documents, and Row-Bot has none of the text until then. Make searchable is "
+    "enough: turning memory on doesn't read it")
 
 
 def _unread(documents: tuple[tuple[str, str], ...]) -> str:
