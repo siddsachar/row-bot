@@ -109,6 +109,9 @@ one chat can run a whole project.
 
 - **Row-Bot links to your other chats** - ask it to find a chat, and its answer has a link that opens it, under the
   chat's current name. In chat apps, emails and exports, the name stands there instead.
+- **A new chat leaves you where you are** - over a slow connection, a new chat could move you to its message box after
+  you had already pressed something else, which on a phone brought up the keyboard. It now goes there only if you haven't,
+  and what you type while the chat still opens is all in the box.
 
 ### Apps
 

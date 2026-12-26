@@ -416,6 +416,40 @@ test('on a phone an ended watch becomes a workflow in the chat: a sheet says wha
   await expect(card(page)).toHaveCount(0);
 });
 
+test('on a phone, a watch pressed while its new chat still opens gets the focus back after Cancel', async ({
+  page,
+}) => {
+  await page.setViewportSize(PHONE);
+  const hold = async (pattern: RegExp) => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route(pattern, async (route) => {
+      await held;
+      await route.continue();
+    });
+    return release;
+  };
+  const open = await hold(/\/conversations\/[^/]+\/open$/);
+  await page.goto('/app-v2/?new=chat');
+  await expect(page).toHaveURL(/\/app-v2\/conversations\/[^/?]+/);
+  const conversation = new URL(page.url()).pathname.split('/').at(-1)!;
+  await seed(page, conversation, 'expired', 'command');
+  const make = card(page).getByRole('button', { name: 'Make this a workflow' });
+  await expect(make).toBeVisible();
+  const read = await hold(/\/api\/v1\/waits$/);
+  await make.click();
+  // The chat has opened: it follows what happens there now.
+  const following = page.waitForResponse(/\/subscriptions$/);
+  open();
+  await following;
+  await expect(make).toBeFocused();
+  read();
+  const review = page.getByRole('dialog', { name: 'Make this a workflow' });
+  await review.getByRole('button', { name: 'Cancel' }).click();
+  await expect(review).toHaveCount(0);
+  await expect(make).toBeFocused();
+});
+
 test('a watch that could not be put away when its workflow was saved keeps its card, which says so', async ({
   page,
 }, info) => {
