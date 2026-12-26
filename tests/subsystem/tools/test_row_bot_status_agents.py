@@ -700,3 +700,22 @@ def test_how_people_say_a_stricter_level_lands_on_the_level_the_picker_names(
     assert result.startswith(f"This chat's approval level is now {words} (")
     does = {"approve": "asks before anything that makes changes", "block": "nothing that makes changes runs"}
     assert does[level] in result
+    assert "code folder" not in result
+
+
+@pytest.mark.parametrize(("phrase", "said"), [("ask me before anything", True), ("read only", False)])
+def test_a_stricter_level_in_a_code_folder_chat_says_that_edits_there_do_not_ask(
+        tmp_path, monkeypatch, reload_for_data_dir, phrase, said):
+    threads, agent, status_tool, thread_id = _chat_at(tmp_path, reload_for_data_dir, "auto")
+    from row_bot.application.client_platform import client_platform_service
+
+    monkeypatch.setattr("row_bot.developer.tool_context.infer_workspace_id_from_thread", lambda _thread: "folder")
+    monkeypatch.setattr("row_bot.self_settings.approve", lambda _change: None)
+    monkeypatch.setattr(client_platform_service.projection, "publish", lambda *_args: None)
+    agent._set_active_runtime_context(thread_id=thread_id, runtime_surface="chat")
+    try:
+        result = status_tool._update_setting("chat_approval_level", phrase)
+    finally:
+        agent._set_active_runtime_context()
+
+    assert ("except edits to files in this chat's code folder" in result) is said
