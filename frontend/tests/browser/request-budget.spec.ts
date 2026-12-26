@@ -230,9 +230,10 @@ test('opening the app and one reply stay within their request budgets', async ({
 // Reads from 14 taps on a phone, one after the other as fast as each page
 // shows: Chats, five chats and back, Home, Chats, Home. Each chat and Home may
 // read only what it shows: the taps share one allowance, so a read too many on
-// one screen makes the next one wait. Measured 64 (102 before the reads of a
-// chat that was left were held back and Home's Knowledge row became one read).
-const TAPS_BUDGET = 70;
+// one screen makes the next one wait. Measured 53-58 (102 before the reads of a
+// chat that was left were held back and Home's Knowledge row became one read, 64
+// before that held for its goal, files and Buddy too).
+const TAPS_BUDGET = 64;
 
 test.describe('a phone tapping on', () => {
   onPhone(PHONES[1]);
@@ -257,6 +258,19 @@ test.describe('a phone tapping on', () => {
     }
     await asPairedPhone(page);
     const requests = counter(page);
+    // The page's own clock says when a finger went down and when each read
+    // went out. Home's own first reads go out as it shows, which can be just
+    // before the finger is on Chats: those don't go ahead of Chats.
+    await page.addInitScript(() => {
+      performance.setResourceTimingBufferSize(5_000);
+      addEventListener(
+        'touchstart',
+        (event) => {
+          document.documentElement.dataset.pressed = String(event.timeStamp);
+        },
+        { capture: true, passive: true },
+      );
+    });
     await page.goto('/app-v2/');
     const main = page.getByRole('navigation', { name: 'Main' });
     const library = page.getByRole('region', {
@@ -291,9 +305,24 @@ test.describe('a phone tapping on', () => {
     await expect
       .poll(() => requests.paths.slice(before).includes(LIST))
       .toBe(true);
-    const ahead = requests.paths
-      .slice(before)
-      .slice(0, requests.paths.slice(before).indexOf(LIST));
+    const ahead = await page.evaluate(
+      async (list) => {
+        const pressed = Number(document.documentElement.dataset.pressed);
+        const since = () =>
+          performance
+            .getEntriesByType('resource')
+            .filter((entry) => entry.startTime >= pressed)
+            .sort((a, b) => a.startTime - b.startTime)
+            .map((entry) => new URL(entry.name).pathname)
+            // The live stream's acknowledgements wait in no line.
+            .filter((path) => path.startsWith('/api/') && !/\/ack$/.test(path));
+        // A read is on record once it is answered.
+        while (!since().includes(list))
+          await new Promise((next) => setTimeout(next, 50));
+        return since().slice(0, since().indexOf(list));
+      },
+      LIST.replace('GET ', ''),
+    );
     await main.getByRole('link', { name: 'Home', exact: true }).tap();
     await expect(home).toBeVisible();
     await requests.idle();
@@ -305,6 +334,10 @@ test.describe('a phone tapping on', () => {
       paths: tally(reads),
     });
     expect(ahead).toEqual([]);
+    // Buddy's look is asked for only where a Buddy shows: Home shows the last
+    // chat's, and nobody sees those of the chats passed through.
+    const looks = reads.filter((path) => /\/buddy\/packs$/.test(path));
+    expect(looks.length, JSON.stringify(looks)).toBeLessThanOrEqual(1);
     expect(reads.length, JSON.stringify(tally(reads))).toBeLessThanOrEqual(
       TAPS_BUDGET,
     );

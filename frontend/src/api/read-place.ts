@@ -44,6 +44,23 @@ export function besideChat(
   return signal;
 }
 
+/**
+ * A read that a chat's screen and other screens show too, each only while it
+ * is on show (Buddy, which Home and Settings also draw): `wanted` says whether
+ * one of those shows it now. When that changes, tell `readWantedChanged`.
+ */
+export function besideChatOr(
+  conversation: string,
+  wanted: () => boolean,
+  signal: AbortSignal,
+): AbortSignal {
+  placeRead(signal, () =>
+    chatShown(conversation) || wanted() ? 'turn' : 'later',
+  );
+  return signal;
+}
+export { readPlacesChanged as readWantedChanged };
+
 /** The screen on show can't draw without this read: it goes before the waiting ones. */
 export function readFirst(signal: AbortSignal): AbortSignal {
   placeRead(signal, () => 'first');

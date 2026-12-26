@@ -3724,7 +3724,7 @@ export default function Conversation({
   const videoEdits = useMemo<VideoEditIo>(
     () => ({
       load: (conversation, signal) =>
-        controller.videoEdits(conversation, signal),
+        controller.videoEdits(conversation, besideChat(conversation, signal)),
       stop: (edit) => controller.stopVideoEdit(edit),
     }),
     [controller],
@@ -5041,7 +5041,12 @@ export default function Conversation({
               )}
               io={{
                 load: (conversation, signal) =>
-                  controller.goals(conversation, '', undefined, signal),
+                  controller.goals(
+                    conversation,
+                    '',
+                    undefined,
+                    besideChat(conversation, signal),
+                  ),
                 review: controller.reviewGoal,
                 execute: controller.executeGoal,
               }}

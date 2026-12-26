@@ -1,9 +1,20 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import {
+  getBuddy,
+  getBuddyPack,
+  getBuddyPacks,
+  type SessionProof,
+} from '../../../../contracts/client-platform/v1/typescript/client';
 import type { ClientController } from '../../api/controller';
+import { showChat } from '../../api/read-place';
 import { createBuddySessions } from './buddy-sessions';
 
 beforeEach(() => vi.useFakeTimers());
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  showChat(undefined);
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
 
 it('reads Buddy again soon after a reply ends, not at the end of an idle wait', async () => {
   let listener = () => {};
@@ -89,5 +100,105 @@ it('follows a new turn at the fast pace, however long Buddy took to move', async
   // Backing off during the turn (2, 4, 8 s) would show it only at 14 s.
   expect(session.getSnapshot().snapshot?.status.label).toBe('Thinking');
   stop();
+  sessions.dispose();
+});
+
+/** Buddy's sessions over the real paced reads; `known` says that Buddy's view is in. */
+function pacedSessions() {
+  const proof: SessionProof = {
+    client_session_id: crypto.randomUUID(),
+    csrf_token: 'synthetic'.repeat(8),
+  };
+  const sent: string[] = [];
+  vi.stubGlobal('fetch', (url: string) => {
+    sent.push(url.replace('/api/v1/conversations/', '').replace(/\?.*$/, ''));
+    return new Promise(() => undefined);
+  });
+  let known = () => {};
+  const view = new Promise<void>((resolve) => (known = resolve));
+  const sessions = createBuddySessions({
+    getSnapshot: () => ({
+      handshake: {
+        instance_id: 'i',
+        server_epoch: 'e',
+        client_session_id: 'c',
+      },
+      activity: [],
+    }),
+    subscribe: () => () => undefined,
+    // The view itself is answered here; the look is asked for over the wire.
+    buddy: async (conversation: string, signal?: AbortSignal) => {
+      void getBuddy('', proof, conversation, signal).catch(() => undefined);
+      await view;
+      return { preferences: { pack_id: 'glyph' }, status: { label: 'Ready' } };
+    },
+    buddyPacks: (conversation: string, cursor?: string, signal?: AbortSignal) =>
+      getBuddyPacks('', proof, conversation, cursor, signal),
+    buddyPack: (conversation: string, pack: string, signal?: AbortSignal) =>
+      getBuddyPack('', proof, conversation, pack, signal),
+  } as unknown as ClientController);
+  return {
+    sessions,
+    sent,
+    settle: () => vi.advanceTimersByTimeAsync(0),
+    known: () => known(),
+  };
+}
+const LOOK = ['chat-a/buddy/packs', 'chat-a/buddy/packs/glyph'];
+
+it('asks for no look behind Chats, and asks once its chat shows again', async () => {
+  const { sessions, sent, settle, known } = pacedSessions();
+  showChat('chat-a');
+  void sessions
+    .get('chat-a')
+    .load()
+    .catch(() => undefined);
+  await settle();
+  expect(sent).toEqual(['chat-a/buddy']);
+  // Back to Chats before Buddy's view is in.
+  showChat(null);
+  known();
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(sent).toEqual(['chat-a/buddy']);
+  // Another chat doesn't show this one's Buddy either.
+  showChat('chat-b');
+  await settle();
+  expect(sent).toEqual(['chat-a/buddy']);
+  showChat('chat-a');
+  await settle();
+  expect(sent.slice(1)).toEqual(LOOK);
+  sessions.dispose();
+});
+
+it('asks for the look at once where a Buddy shows it: Home, the sidebar or Settings', async () => {
+  const { sessions, sent, settle, known } = pacedSessions();
+  showChat(null);
+  const session = sessions.get('chat-a');
+  void session.load().catch(() => undefined);
+  known();
+  await settle();
+  expect(sent).toEqual([]);
+  const stop = session.observe();
+  await settle();
+  expect(sent).toEqual(['chat-a/buddy', ...LOOK]);
+  stop();
+  sessions.dispose();
+});
+
+it('forgets the waiting reads of a session that made room for another chat', async () => {
+  const { sessions, sent, settle, known } = pacedSessions();
+  showChat('chat-a');
+  void sessions
+    .get('chat-a')
+    .load()
+    .catch(() => undefined);
+  await settle();
+  showChat(null);
+  known();
+  await settle();
+  for (let n = 0; n < 8; n++) sessions.get(`other-${n}`);
+  showChat('chat-a');
+  await settle();
+  expect(sent).toEqual(['chat-a/buddy']);
   sessions.dispose();
 });
