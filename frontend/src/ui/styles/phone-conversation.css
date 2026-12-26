@@ -22,7 +22,7 @@
 .conversation-heading[data-layout='phone']
   .conversation-title-block:has(> .conversation-model-switch)
   > h1 {
-  line-height: 20px;
+  line-height: calc(20 * var(--text-px));
 }
 /* The incognito mark and an agent's way back stay reachable above it. */
 .conversation-title-block:has(> .conversation-model-switch)
@@ -42,15 +42,15 @@
   min-width: 0;
   max-width: 100%;
   min-height: 44px;
-  margin: -20px 0 0;
-  padding: 20px 0 6px;
+  margin: calc(-20 * var(--text-px)) 0 0;
+  padding: calc(20 * var(--text-px)) 0 6px;
   border: 0;
   border-radius: 6px;
   background: none;
   color: var(--text-muted);
   font: inherit;
   font-size: var(--text-13);
-  line-height: 18px;
+  line-height: calc(18 * var(--text-px));
   text-align: start;
   cursor: pointer;
 }
@@ -102,6 +102,7 @@
 }
 .working-on-label {
   min-width: 0;
+  line-height: calc(20 * var(--text-px));
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

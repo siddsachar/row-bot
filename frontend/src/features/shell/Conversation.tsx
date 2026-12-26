@@ -40,6 +40,7 @@ import {
 } from '../../shell-settled';
 import { useOverlay } from '../../ui/overlays';
 import { fitField, stableGutterWidth, useTouchFirst } from '../../ui/use-media';
+import { useLargeText } from '../../ui/text-size';
 import {
   applyComposerEdit,
   enterEdit,
@@ -506,6 +507,7 @@ export default function Conversation({
   );
   // The phone layout: the workspace folds the header's actions into ⋯.
   const phone = Boolean(headerMenu);
+  const largeText = useLargeText();
   // Its project (5.6): the list row first, which a move refreshes.
   const projects = useProjects(useBackgroundReady());
   const projectActions = useProjectActions();
@@ -4387,9 +4389,11 @@ export default function Conversation({
     !!pendingUploads.length ||
     (singleLine && needsModel) ||
     !!answeringBackup;
-  // A phone's composer is one row until there is something to send.
+  // A phone's composer is one row until there is something to send, or while
+  // large text needs the row for a longer hint.
+  const longHint = largeText && (isRunning || incognito || keepGoing);
   const composerRows = singleLine
-    ? draftEmpty && !chipsShown
+    ? draftEmpty && !chipsShown && !longHint
       ? 'one'
       : 'two'
     : undefined;

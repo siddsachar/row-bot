@@ -5261,7 +5261,7 @@ a.settings-row-open:hover {
 .settings-page-content .document-dropzone .document-dropzone-text > small {
   max-width: none;
   font-size: var(--text-13);
-  line-height: 18px;
+  line-height: calc(18 * var(--text-px));
 }
 .settings-page-content .document-dropzone-choose.button {
   flex: none;

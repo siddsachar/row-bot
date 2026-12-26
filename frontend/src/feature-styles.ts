@@ -22,4 +22,5 @@ import './ui/styles/phone-conversation.css';
 import './ui/styles/phone-panels.css';
 import './ui/styles/phone-shell.css';
 import './features/apps/phone-apps.css';
+import './ui/styles/phone-large-text.css';
 import './features/shell/DesktopReconnecting.css';

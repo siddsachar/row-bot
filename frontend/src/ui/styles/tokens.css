@@ -12,6 +12,8 @@
     'Geist Mono', ui-monospace, 'SF Mono', 'Cascadia Code', Consolas, monospace;
   font-family: var(--font-sans);
 
+  /* One pixel, which grows with the person's font size on a phone (below). */
+  --text-px: 1px;
   /* Type scale: 12 / 13 / 14 / 15 (chat body) / 17 / 20 / 26. */
   --text-12: 12px;
   --leading-12: 18px;

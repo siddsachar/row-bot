@@ -27,6 +27,7 @@ import { clientError } from '../../api/errors';
 import { useLiveUpdate } from '../../live';
 import { useRuntime } from '../../runtime';
 import { usePhone } from '../../ui/on-your-computer';
+import { useLargeText } from '../../ui/text-size';
 import { absoluteTime } from '../../ui/format';
 import {
   Button,
@@ -94,6 +95,7 @@ function Project({ project }: { project: ProjectView }) {
   const navigate = useNavigate();
   const workspace = useWorkspaceActions();
   const phone = usePhone();
+  const largeText = useLargeText();
   const chats = useProjectChats(project.id);
   const [first, setFirst] = useState('');
   const start = (event: FormEvent) => {
@@ -213,7 +215,7 @@ function Project({ project }: { project: ProjectView }) {
         <form className="project-composer" onSubmit={start}>
           <Input
             aria-label={`New chat in ${project.name}`}
-            placeholder={`New chat in ${project.name}`}
+            placeholder={largeText ? 'New chat' : `New chat in ${project.name}`}
             value={first}
             maxLength={8000}
             onChange={(event) => setFirst(event.target.value)}

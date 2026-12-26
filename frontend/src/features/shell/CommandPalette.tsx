@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { useClientState, useRuntime } from '../../runtime';
 import { IconButton, Kbd } from '../../ui/primitives';
+import { useLargeText } from '../../ui/text-size';
 import { useOptionalTheme } from '../../ui/theme';
 import type { Appearance } from '../../ui/theme-model';
 import type { ConversationView, OutputView, SearchHit } from '../../api/types';
@@ -288,6 +289,7 @@ export default function CommandPalette({
   const { controller } = useRuntime();
   const theme = useOptionalTheme();
   const [query, setQuery] = useState('');
+  const largeText = useLargeText();
   // The words the shown message hits were found for, marked in each.
   const [searched, setSearched] = useState('');
   // The result Enter runs when it was chosen with the arrows or the pointer;
@@ -779,9 +781,11 @@ export default function CommandPalette({
           autoComplete="off"
           spellCheck={false}
           placeholder={
-            phone
-              ? 'Search chats, files and settings'
-              : 'Search conversations, commands, settings…'
+            largeText
+              ? 'Search'
+              : phone
+                ? 'Search chats, files and settings'
+                : 'Search conversations, commands, settings…'
           }
           value={query}
           onChange={(event) => setQuery(event.target.value)}

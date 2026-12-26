@@ -229,6 +229,9 @@ BROWSER_SMOKE_SPECS = (
     # Stop, Send and Keep going change places: a press counts for what the person saw, by mouse, touch and key,
     # on the computer and a phone. Appended likewise.
     "composer-press",
+    # A phone with text twice the size: names on two lines, times under names, short hints, no line over another.
+    # Appended likewise.
+    "phone-large-text",
 )
 # Nightly at desktop width, in four fixture runs (each run starts a fresh backend).
 BROWSER_NIGHTLY_SPECS = (

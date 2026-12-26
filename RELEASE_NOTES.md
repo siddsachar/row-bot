@@ -157,6 +157,8 @@ one chat can run a whole project.
   before. In **Apps**, the other filters are inside the search box and **Advanced** is in the header's **⋯**. Who made
   an app, whether it is out of date and what it may do still show without a tap. In a chat, the message field is one
   row until you type, and a new chat's suggestions are names: a tap puts the whole message in the field to read first.
+- **Large text** - with large text on a phone, names take a second line, times go under names and search hints are
+  short, so nothing is cut or printed over something else.
 - **A tap does what you saw** - when an answer ends just as you press **Stop**, your unfinished message is no longer
   sent, on the computer too. On a phone, a tap on **Keep going** as you type the first letter doesn't send it, and a
   second tap on **Send** doesn't turn **Keep going** on.

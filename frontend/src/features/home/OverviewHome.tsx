@@ -60,6 +60,7 @@ import { writeClipboardText } from '../../platform/clipboard';
 import { useRuntime } from '../../runtime';
 import { Hint, IconButton } from '../../ui/primitives';
 import { usePhone } from '../../ui/on-your-computer';
+import { useLargeText } from '../../ui/text-size';
 import { useRootMark } from '../../ui/root-mark';
 import { fitField, useTouchFirst } from '../../ui/use-media';
 import { updateReminderPending, UpdateLink } from '../shell/AttentionIndicator';
@@ -353,6 +354,7 @@ function AskBox({
 }) {
   const text = useHomeDraft();
   const touchFirst = useTouchFirst();
+  const largeText = useLargeText();
   const [focused, setFocused] = useState(false);
   useRootMark('phone-asking', Boolean(docked) && focused);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
@@ -372,7 +374,13 @@ function AskBox({
       className={docked ? 'phone-ask-input' : 'overview-ask-input'}
       rows={1}
       aria-label="Ask Row-Bot"
-      placeholder={docked ? 'Ask Row-Bot anything' : 'Ask Row-Bot anything…'}
+      placeholder={
+        largeText
+          ? 'Ask'
+          : docked
+            ? 'Ask Row-Bot anything'
+            : 'Ask Row-Bot anything…'
+      }
       enterKeyHint={touchFirst ? 'enter' : 'send'}
       autoComplete="off"
       value={text}

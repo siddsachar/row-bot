@@ -895,7 +895,7 @@ button.conversation-waiting-chip:hover {
   background: var(--surface);
   color: var(--text-muted);
   font-size: var(--text-13);
-  line-height: 20px;
+  line-height: calc(20 * var(--text-px));
   list-style: none;
   cursor: pointer;
   user-select: none;
@@ -966,7 +966,7 @@ button.conversation-waiting-chip:hover {
 .activity-step-duration {
   flex: none;
   color: var(--text-muted);
-  font: var(--text-12) / 18px var(--font-mono);
+  font: var(--text-12) / calc(18 * var(--text-px)) var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 .activity-chevron {
@@ -1161,7 +1161,7 @@ button.conversation-waiting-chip:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-muted);
-  font: var(--text-12) / 18px var(--font-mono);
+  font: var(--text-12) / calc(18 * var(--text-px)) var(--font-mono);
 }
 .activity-step-preview {
   font-family: var(--font-sans);
@@ -2916,7 +2916,8 @@ button.conversation-waiting-chip:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-primary);
-  font: var(--weight-semibold) var(--text-13) / 18px var(--font-sans);
+  font: var(--weight-semibold) var(--text-13) / calc(18 * var(--text-px))
+    var(--font-sans);
 }
 .rich-block-tools {
   display: flex;
@@ -3529,7 +3530,7 @@ button.conversation-waiting-chip:hover {
   border-radius: 0;
   background: transparent;
   color: var(--shiki-foreground);
-  font: 12.5px / 1.6 var(--font-mono);
+  font: calc(12.5 * var(--text-px)) / 1.6 var(--font-mono);
   white-space: pre;
   tab-size: 2;
 }

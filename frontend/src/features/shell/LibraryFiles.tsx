@@ -27,6 +27,7 @@ import {
   Menu,
   Segmented,
 } from '../../ui/primitives';
+import { useLargeText } from '../../ui/text-size';
 import { requestPagePanel } from '../pages/open-page';
 import { shortTime } from './conversation-groups';
 import { useDeleteFile } from './deleted-files';
@@ -232,6 +233,7 @@ export default function LibraryFiles({
     next: string | null;
   } | null>(null);
   const [more, setMore] = useState(false);
+  const largeText = useLargeText();
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
   const [kind, setKind] = useState<FileKind>(initialKind);
@@ -340,7 +342,7 @@ export default function LibraryFiles({
           <Input
             type="search"
             aria-label="Search what Row-Bot made"
-            placeholder="Search what Row-Bot made"
+            placeholder={largeText ? 'Search' : 'Search what Row-Bot made'}
             value={query}
             maxLength={200}
             onChange={(event) => setQuery(event.target.value)}

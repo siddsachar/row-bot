@@ -1,0 +1,252 @@
+/*
+ * A phone whose person chose large text (`data-large-text`, text-size.ts):
+ * names and descriptions take a second line instead of being cut, and what
+ * stands beside a name goes under it. At the usual size nothing here applies,
+ * and a computer never gets it. At the end, the phone's high contrast.
+ */
+@media (max-width: 767px) {
+  html[data-large-text]
+    :is(
+      .phone-row-title,
+      .phone-row-meta,
+      .project-row-description,
+      .project-chat .project-chat-title,
+      .chat-empty-recent-title,
+      .overview-row-title,
+      .app-card-job,
+      .command-palette-label,
+      .command-palette-detail,
+      .library-scope > span:not(.project-mark),
+      .working-on-label,
+      .keep-going-meta,
+      .model-picker-option-name,
+      .settings-default-model-name,
+      .settings-default-model-detail
+    ) {
+    display: -webkit-box;
+    overflow: hidden;
+    overflow-wrap: break-word;
+    white-space: normal;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+  /* Its second line may be what the chat does now. */
+  html[data-large-text]
+    :is(.project-chat .project-chat-title, .app-card .app-card-job) {
+    -webkit-line-clamp: 4;
+    line-clamp: 4;
+  }
+  /* With what it does under it, a name is whole. */
+  html[data-large-text]
+    .project-chat
+    .project-chat-title:has(> .project-chat-meta) {
+    display: block;
+  }
+  /* Whole, however many lines: nothing else says what notifications need. */
+  :root[data-large-text]
+    :is(.phone-settings, .phone-settings-proactive)
+    :is(.phone-row-title, .phone-row-meta),
+  :root[data-large-text] .learning-intro .overview-row-title,
+  :root[data-large-text] .phone-workflow-run[data-open] .phone-row-meta {
+    display: block;
+  }
+  html[data-large-text] .phone-row .phone-row-text,
+  html[data-large-text] .phone-row-main > .phone-row-title {
+    padding-block: 5px;
+  }
+
+  /* ---------------------------------------------------------- the header */
+  html[data-large-text]
+    .chat-content
+    > .conversation-heading[data-layout='phone']
+    .conversation-title-block
+    > h1 {
+    display: -webkit-box;
+    overflow-wrap: break-word;
+    white-space: normal;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+  /* A page's title fits its longest word beside the icons. */
+  html[data-large-text] .phone-place > :is(h1, h2) {
+    font-size: var(--phone-body);
+    line-height: var(--phone-row-line);
+  }
+
+  /* ------------------------------------------------------------ the chat */
+  html[data-large-text] .activity-summary-text {
+    white-space: normal;
+  }
+  html[data-large-text] .keep-going-summary {
+    flex-wrap: wrap;
+    gap: 0 8px;
+  }
+  /* The hint keeps its last letter beside the three buttons. */
+  html[data-large-text]
+    .chat-workspace
+    .composer[data-rows='one']
+    .message-composer {
+    padding-inline: 0;
+  }
+  html[data-large-text] .chat-empty-recent a {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0 12px;
+    padding-block: 5px;
+  }
+  html[data-large-text] .chat-empty-recent time {
+    grid-column: 2;
+    line-height: var(--phone-label-line);
+  }
+
+  html[data-large-text] .working-on.button {
+    text-align: start;
+  }
+
+  /* ----------------------------------------------------- lists and pages */
+  /* Home's times go under the name, past the icon. */
+  html[data-large-text]
+    .overview-home[data-layout='phone']
+    :is(.overview-row-button, .overview-row-body) {
+    grid-template-columns: var(--phone-icon-column) minmax(0, 1fr);
+  }
+  html[data-large-text] .overview-home[data-layout='phone'] .overview-row-time {
+    grid-column: 2;
+    justify-self: start;
+  }
+  /* The parts of a page wrap, so none hides behind the edge. */
+  html[data-large-text] .segmented.phone-switch {
+    flex-wrap: wrap;
+    overflow: visible;
+  }
+  html[data-large-text] .projects-list .project-chat {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0 12px;
+    padding-block: 5px;
+  }
+  html[data-large-text] .projects-list .project-row-meta {
+    grid-column: 2;
+  }
+  html[data-large-text] .project-default {
+    grid-template-columns: max-content minmax(0, 1fr) auto;
+  }
+  /* The bar over chosen chats: what doesn't fit goes on a second row. */
+  html[data-large-text] .library-selection {
+    flex-wrap: wrap;
+  }
+  html[data-large-text] .phone-project-chip {
+    max-width: 260px;
+  }
+  html[data-large-text] .phone-search .command-palette-text {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+  }
+  /* Settings' buttons and fields grow with their words. */
+  html[data-large-text]
+    .settings-row-control
+    :is(.button:not(.icon-action):not(.settings-link), .input) {
+    height: auto;
+    min-height: var(--phone-tap);
+    padding-block: 6px;
+  }
+  html[data-large-text] .phone-memory-sheet-actions .button {
+    text-align: start;
+  }
+  /* Two buttons side by side, each on its own row when its words don't fit. */
+  html[data-large-text] .phone-workflow-actions {
+    grid-auto-flow: row;
+  }
+  /* A model's button: its name, then where it runs. */
+  html[data-large-text] .settings-default-model.button {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 0;
+    padding-block: 6px;
+    text-align: start;
+  }
+  html[data-large-text] .settings-default-model > * {
+    grid-row: 1;
+  }
+  html[data-large-text]
+    .settings-default-model
+    > :first-child:not(.settings-default-model-name) {
+    margin-inline-end: 8px;
+  }
+  html[data-large-text] .settings-default-model > svg:last-child {
+    grid-column: 3;
+  }
+  html[data-large-text] .settings-default-model > .settings-default-model-name {
+    grid-column: 2;
+    max-width: none;
+  }
+  html[data-large-text]
+    .settings-default-model
+    > .settings-default-model-detail {
+    grid-area: 2 / 2;
+    line-height: var(--leading-12);
+  }
+  /* The picker's too: what stands beside a name goes under it. */
+  html[data-large-text] .model-picker-option {
+    flex-wrap: wrap;
+    row-gap: 0;
+    padding-block: 6px;
+  }
+  html[data-large-text] .model-picker-option-name {
+    flex: 1 0 100%;
+  }
+  /* An app's state goes under its name. */
+  html[data-large-text] .app-card {
+    grid-template-columns: 32px minmax(0, 1fr);
+  }
+  html[data-large-text] .app-card > .app-icon {
+    grid-row: 1 / span 4;
+  }
+  html[data-large-text] .app-card > .status-indicator {
+    grid-area: 2 / 2;
+  }
+  html[data-large-text] .app-card .app-card-job {
+    grid-area: 3 / 2;
+  }
+  html[data-large-text] .app-card .app-card-meta {
+    grid-area: 4 / 2;
+  }
+}
+
+/* High contrast draws every border: the see-through ones that keep 44px for a
+   finger become a thin line, not a thick frame. */
+@media (forced-colors: active) and (max-width: 767px) {
+  :is(
+    .button,
+    .button:hover,
+    .input,
+    .segmented-option,
+    .conversation-heading .working-on.button
+  ):is(
+    .app-detail *,
+    .apps-advanced *,
+    .project-composer *,
+    .library-search *,
+    .composer-primary,
+    .working-on,
+    .approval-card-actions *,
+    .turn-notice-actions *,
+    .phone-approval-decide *,
+    .phone-notify-actions *,
+    .learning-intro-actions *,
+    .phone-ask *,
+    .phone-settings-theme *,
+    .settings-page-content *,
+    .phone-workflow-actions *,
+    [data-sheet-close]
+  ) {
+    border-width: 1px !important;
+  }
+  /* The chosen one's frame stays inside its row, which cuts what is past it. */
+  :is(.phone-switch, .phone-chips) .segmented-option {
+    outline-offset: -2px !important;
+  }
+}

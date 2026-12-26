@@ -11,7 +11,7 @@
   list-style: none;
   color: var(--text-secondary);
   font-size: var(--text-13);
-  line-height: 19px;
+  line-height: calc(19 * var(--text-px));
 }
 .memory-review-promises > li {
   display: flex;
@@ -111,7 +111,7 @@
   border-radius: 999px;
   color: var(--text-secondary);
   font-size: var(--text-12);
-  line-height: 18px;
+  line-height: calc(18 * var(--text-px));
 }
 .memory-review-mark[data-mark='long_record'] {
   border-color: color-mix(
@@ -128,7 +128,7 @@
   margin: 0;
   color: var(--text-secondary);
   font-size: var(--text-13);
-  line-height: 18px;
+  line-height: calc(18 * var(--text-px));
 }
 .memory-review-reason > svg {
   flex: none;
@@ -146,7 +146,7 @@
   overflow-wrap: anywhere;
   color: var(--text-primary);
   font-size: var(--text-13);
-  line-height: 19px;
+  line-height: calc(19 * var(--text-px));
 }
 .memory-review-text[data-clamp='true'] {
   display: -webkit-box;
@@ -192,7 +192,7 @@
   overflow: auto;
   list-style: none;
   font-size: var(--text-13);
-  line-height: 18px;
+  line-height: calc(18 * var(--text-px));
 }
 .memory-review-actions {
   display: inline-flex;

@@ -36,6 +36,7 @@ import {
 } from '../../ui/primitives';
 import '../../ui/styles/phone-chats.css';
 import '../../ui/styles/phone-memory.css';
+import { useLargeText } from '../../ui/text-size';
 
 type SortKey =
   'subject' | 'entity_type' | 'source' | 'relation_count' | 'updated_at';
@@ -141,6 +142,7 @@ export function PhoneMemoryList({
   /** The way out of that: every memory again. */
   onShowEverything?: () => void;
 }) {
+  const largeText = useLargeText();
   const [query, setQuery] = useState('');
   const [chosen, setChosen] = useState<PhoneFilter>('');
   const chips = useMemo<SegmentedOption<PhoneFilter>[]>(() => {
@@ -267,9 +269,11 @@ export function PhoneMemoryList({
             type="search"
             aria-label="Search memories"
             placeholder={
-              total
+              total && !largeText
                 ? `Search ${plural(total, 'memory', 'memories')}`
-                : 'Search memories'
+                : largeText
+                  ? 'Search'
+                  : 'Search memories'
             }
             value={query}
             maxLength={200}
