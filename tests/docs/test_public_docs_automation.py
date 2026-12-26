@@ -835,6 +835,20 @@ def test_authorized_real_capture_does_not_offer_fake_provider_choices(
     assert env["ROW_BOT_DOCS_FAKE_PROVIDERS"] == "0"
 
 
+@pytest.mark.parametrize("real_data", [False, True])
+def test_the_captured_app_is_never_counted_as_an_installation(tmp_path: Path, monkeypatch, real_data) -> None:
+    import scripts.docs.capture_real_ui_screenshots as capture
+
+    launched: dict[str, object] = {}
+    monkeypatch.setenv("ROW_BOT_INSTALL_COUNT", "1")
+    monkeypatch.setattr(capture, "LOG_ROOT", tmp_path / "logs")
+    monkeypatch.setattr(capture.subprocess, "Popen", lambda *_a, **kwargs: launched.update(kwargs))
+    with ExitStack() as stack:
+        capture._launch_app(43123, tmp_path / "profile", stack, real_data=real_data, ollama_host="http://127.0.0.1:1")
+
+    assert launched["env"]["ROW_BOT_INSTALL_COUNT"] == "0"
+
+
 def test_the_demo_app_works_in_its_own_workspace_and_reads_a_present_search_model_offline(
     tmp_path: Path,
     monkeypatch,
