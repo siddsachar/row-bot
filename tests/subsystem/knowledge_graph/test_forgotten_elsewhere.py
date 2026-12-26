@@ -13,6 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from row_bot import kept_copies, sqlite_cleanup
+from tests.fixtures.learning import episode, save_learning_settings, signal
 from tests.subsystem.dream_cycle.test_dream_cycle_memory_upkeep import night  # noqa: F401
 from tests.subsystem.knowledge_graph.test_forget_by_source import clock  # noqa: F401
 from tests.subsystem.knowledge_graph.test_forgotten_text import HOLD, data, files_with_the_word, forget, learned, store  # noqa: F401
@@ -454,6 +455,33 @@ def test_a_store_in_use_saves_at_every_pause_of_a_sweep_that_a_reader_keeps_tryi
         kept_copies.sweep()
     assert 10 <= len(pauses) <= 11  # A second of trying, once in a sweep.
     assert rows() == before + 1 + len(pauses)
+
+
+@pytest.mark.parametrize("learning", [{}, {"enabled": False}, {"paused": True}], ids=["on", "off", "paused"])
+def test_a_purge_leaves_the_log_of_a_store_being_read_to_the_sweep_and_refuses_no_write(
+        everywhere, monkeypatch, learning):
+    store = everywhere[3].LearningStore()
+    store.create()
+    store.put_many([episode("chat-b"), signal("chat-b", note="zanzibarquux " * 30)])
+    save_learning_settings(data(), **learning)
+    written = []
+
+    def write_from_elsewhere() -> None:  # Another process: it doesn't share the store's own lock.
+        with closing(sqlite3.connect(data() / "learning.db", timeout=0)) as other, other:
+            other.execute("INSERT INTO meta VALUES (?, 'mint')", (f"garden {len(written)}",))
+        written.append(True)
+
+    at_each_pause(monkeypatch, write_from_elsewhere)
+    with closing(sqlite3.connect(data() / "learning.db", isolation_level=None)) as reader:
+        reader.execute("BEGIN")
+        reader.execute("SELECT count(*) FROM records").fetchone()
+        assert store.purge_thread("chat-b").total == 2
+        assert 10 <= len(written) <= 11  # A second of trying.
+        assert files_with_the_word()
+        reader.execute("COMMIT")
+        kept_copies.sweep()  # Its connection stays open: closing the last one would empty the log by itself.
+        assert files_with_the_word() == set()
+    assert store.find("signal") == [] and store.meta_value("garden 0") == "mint"
 
 
 @pytest.mark.slow

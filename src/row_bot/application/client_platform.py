@@ -2673,6 +2673,11 @@ class ClientPlatformService:
             self.projection.publish(conversation_id, "generation.activity", {
                 "state": "writing", "tool": canonical_tool_name(str(payload.get("name") or ""))[:120],
                 "bytes": max(0, int(payload.get("bytes") or 0))})
+        elif kind == "tool_progress" and isinstance(payload, dict):
+            # A document being read in full, section by section (H4).
+            self.projection.publish(conversation_id, "generation.activity", {
+                "state": "reading", "tool": str(payload.get("name") or "")[:120],
+                "done": max(0, int(payload.get("done") or 0)), "total": max(0, int(payload.get("total") or 0))})
         elif kind in {
             "context_usage",
             "compaction_started",

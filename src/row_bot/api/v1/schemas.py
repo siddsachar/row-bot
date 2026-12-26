@@ -10760,9 +10760,12 @@ class ToolActivity(WireModel):
 
 
 class GenerationActivity(WireModel):
-    state: Literal["thinking", "writing"]
+    state: Literal["thinking", "writing", "reading"]
     tool: str = Field(default="", max_length=120)
     bytes: int = Field(default=0, ge=0)
+    # "reading": the section a full read of a document is on (H4).
+    done: int = Field(default=0, ge=0)
+    total: int = Field(default=0, ge=0)
 
 
 class GenerationWait(WireModel):
@@ -10860,6 +10863,8 @@ class ApprovalRequired(WireModel):
     # The card's question in Row-Bot's own words, when the action has one ("Allow Row-Bot's browser to open
     # localhost:5173 in this chat?"); otherwise the card asks from the action's name.
     question: str = Field(default="", max_length=240)
+    # A one-time download's card: its approve button reads this ("Download", "Install"), the other "Not now".
+    approve_verb: Literal["", "Download", "Install"] = ""
     # Row-Bot's questions with options (N4): a question card, answered rather than approved.
     questions: list[ApprovalQuestion] = Field(default_factory=list, max_length=4)
     # A memory write in an incognito chat (N11): the exact text to save, Save or Don't save, the person's alone.
@@ -12533,6 +12538,8 @@ class ApprovalView(WireModel):
     reviewer_reason: str = Field(default="", max_length=240)
     # The card's question in Row-Bot's own words, when the action has one.
     question: str = Field(default="", max_length=240)
+    # A one-time download's card: its approve button reads this ("Download", "Install"), the other "Not now".
+    approve_verb: Literal["", "Download", "Install"] = ""
     # Row-Bot's questions with options (N4): a question card, answered (approval.resolve with answers) or skipped.
     questions: list[ApprovalQuestion] = Field(default_factory=list, max_length=4)
     # A memory write in an incognito chat (N11): the exact text to save, Save or Don't save, the person's alone.
@@ -13339,7 +13346,8 @@ IntegrationKind = Literal["skill", "mcp", "plugin", "builtin"]
 AccessPresetId = Literal["read_only", "ask", "full"]
 NextActionKind = Literal["connect", "add", "install", "set_up", "continue_setup", "sign_in", "add_key", "install_runtime", "open_app",
                          "turn_on", "fix", "retry", "try", "delete_data", "turn_off", "remove", "update", "none"]
-PlanIntent = Literal["connect", "add", "turn_on", "fix", "access", "settings", "sign_in", "turn_off", "remove", "update"]
+PlanIntent = Literal["connect", "add", "turn_on", "fix", "access", "settings", "sign_in", "turn_off", "remove", "update",
+                     "switch"]
 # ``first``: a change that uses the account's credits, asked the first time in each chat.
 ToolState = Literal["use", "ask", "first", "off"]
 ToolOverrides = dict[Annotated[str, StringConstraints(min_length=1, max_length=512)], ToolState]
@@ -13513,6 +13521,15 @@ class IntegrationNextAction(WireModel):
     label: str = Field(max_length=64)
 
 
+class IntegrationUpkeep(WireModel):
+    """Whether a server is still kept up, from what ships with Row-Bot. Archived, deprecated and moved ones are never
+    suggested; ``no_fixes``: its vendor says it gets no more security fixes."""
+    state: Literal["archived", "deprecated", "moved", "early_access"]
+    note: str = Field(default="", max_length=256)
+    since: str = Field(default="", max_length=10)
+    no_fixes: bool = False
+
+
 class IntegrationEntry(WireModel):
     id: str = Field(min_length=1, max_length=512)
     kind: IntegrationKind
@@ -13535,6 +13552,7 @@ class IntegrationEntry(WireModel):
     publisher: str = Field(max_length=160)
     # A community listing named after a vendor it doesn't belong to: that vendor's name ("Not made by Spotify").
     not_made_by: str = Field(default="", max_length=128)
+    upkeep: IntegrationUpkeep | None = None
     version: str = Field(max_length=128)
     installed: bool
     enabled: bool
@@ -13722,6 +13740,10 @@ class PlanConsent(WireModel):
     # Signed in already: what to allow was chosen then, so the sheet shows it instead of asking.
     signed_in: PlanSignedIn | None = None
     signed_before: PlanSignedBefore | None = None
+    # Adding a server that is no longer kept up: why not to. Its button says "Install anyway".
+    warning: str = Field(default="", max_length=256)
+    # Switch only: the old connection, removed with its saved key once the new one is connected.
+    replaces: str = Field(default="", max_length=256)
 
 
 class PlanBlockedBy(WireModel):
@@ -13765,6 +13787,15 @@ class IntegrationRequirement(WireModel):
     available: bool
 
 
+class IntegrationSuccessor(WireModel):
+    """What replaces an ended way: Switch sets it up, or opens the one already set up."""
+    id: str = Field(min_length=1, max_length=512)
+    name: str = Field(max_length=256)
+    method: Literal["hosted_sign_in", "api_key", "hosted", "local", "", "built_in"]
+    installed: bool
+    ready: bool
+
+
 class IntegrationWay(WireModel):
     """One way to connect an app (a hosted endpoint, a local package, an account...), from local catalogs."""
     id: str = Field(min_length=1, max_length=512)
@@ -13775,6 +13806,7 @@ class IntegrationWay(WireModel):
     publisher: str = Field(max_length=160)
     supported: bool
     recommended: bool = False
+    upkeep: IntegrationUpkeep | None = None
 
 
 class AppPermissions(WireModel):
@@ -13810,6 +13842,8 @@ class IntegrationAbout(WireModel):
     profiles: list[Annotated[str, StringConstraints(max_length=80)]] = Field(max_length=32)
     # Changes this item supports, for its menu.
     actions: list[Literal["turn_off", "update", "remove"]] = Field(max_length=3)
+    # What replaces it, when it is no longer kept up and Row-Bot can set that up.
+    successor: IntegrationSuccessor | None = None
     # Every way to connect its app, recommended first.
     ways: list[IntegrationWay] = Field(default_factory=list, max_length=24)
     # Its declared settings and keys as they are now (a key only as saved or not), changed through a `settings` plan.

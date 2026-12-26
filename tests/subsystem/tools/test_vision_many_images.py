@@ -172,7 +172,7 @@ def test_a_video_gives_frames_with_their_times_after_asking_to_download_ffmpeg(l
     result = looking.look("What happens?", files=["demo.mp4", "shots/step-01.png"], contact_sheet=True)
 
     [asked] = looking.asked
-    assert asked["question"] == "Looking at frames of a video needs ffmpeg (about 20 MB) from PyPI. Download it now?"
+    assert asked["question"] == "To look at a video, Row-Bot needs a one-time 20 MB video tool download."
     assert result.startswith("Approval: asked; approved by you\nLooked at a contact sheet of 13 pictures (a working")
     assert result.endswith("use watch_video to look at chosen moments.")
     [[message]] = looking.model.messages

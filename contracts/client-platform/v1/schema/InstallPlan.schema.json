@@ -175,6 +175,12 @@
           "title": "Permissions",
           "type": "array"
         },
+        "replaces": {
+          "default": "",
+          "maxLength": 256,
+          "title": "Replaces",
+          "type": "string"
+        },
         "runs_locally": {
           "title": "Runs Locally",
           "type": "boolean"
@@ -210,6 +216,12 @@
           "default": false,
           "title": "Turns On Mcp",
           "type": "boolean"
+        },
+        "warning": {
+          "default": "",
+          "maxLength": 256,
+          "title": "Warning",
+          "type": "string"
         }
       },
       "required": [
@@ -910,7 +922,8 @@
         "sign_in",
         "turn_off",
         "remove",
-        "update"
+        "update",
+        "switch"
       ],
       "title": "Intent",
       "type": "string"

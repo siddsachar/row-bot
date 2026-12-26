@@ -29,7 +29,7 @@ def ids(result: str) -> dict[str, int]:
 
 
 def _form(desktop: FakeDesktop, pressed: list[str]) -> FakeWindow:
-    window = FakeWindow(9001, 9101, "Forms.exe", "Order - Forms", (0, 0, 800, 600), controls=[
+    window = FakeWindow(9001_0001, 9101, "Forms.exe", "Order - Forms", (0, 0, 800, 600), controls=[
         FakeControl("Edit", "Name", (20, 60, 300, 30)),
         FakeControl("Edit", "Comment", (20, 100, 300, 30), keys_only=True),
         FakeControl("Edit", "Field 2", (20, 140, 300, 30), password=True, colour=(255, 0, 0)),
@@ -39,7 +39,7 @@ def _form(desktop: FakeDesktop, pressed: list[str]) -> FakeWindow:
         FakeControl("Button", "Show more", (20, 1900, 120, 30), on_click=lambda *_: pressed.append("Show more")),
     ])
     desktop.windows = [window]
-    desktop.apps = {9001: "Forms"}
+    desktop.apps = {9001_0001: "Forms"}
     return window
 
 
@@ -216,9 +216,9 @@ def test_zoom_shows_part_of_the_window_closer_with_secret_fields_still_covered(t
 
 
 def test_setting_a_settings_field_by_id_asks_first_as_typing_there_does(turn, desktop):
-    desktop.windows = [FakeWindow(9002, 9102, "SystemSettings.exe", "Settings", (0, 0, 800, 600), controls=[
+    desktop.windows = [FakeWindow(9002_0001, 9102, "SystemSettings.exe", "Settings", (0, 0, 800, 600), controls=[
         FakeControl("Edit", "Device name", (20, 60, 300, 30), value="DESK-1")])]
-    desktop.apps = {9002: "Settings"}
+    desktop.apps = {9002_0001: "Settings"}
     turn.mode = "full"
     listed = ids(turn.call("screenshot", app="Settings"))
     turn.mode, turn.answers = "approve", [False]
@@ -231,9 +231,9 @@ def test_setting_a_settings_field_by_id_asks_first_as_typing_there_does(turn, de
 
 
 def test_a_message_typed_by_id_into_a_chat_asks_first_as_a_send(turn, desktop):
-    desktop.windows = [FakeWindow(9003, 9103, "slack.exe", "general - Slack", (0, 0, 800, 600), controls=[
+    desktop.windows = [FakeWindow(9003_0001, 9103, "slack.exe", "general - Slack", (0, 0, 800, 600), controls=[
         FakeControl("Edit", "Message #general", (20, 500, 600, 40))])]
-    desktop.apps = {9003: "Slack"}
+    desktop.apps = {9003_0001: "Slack"}
     turn.mode = "full"
     listed = ids(turn.call("screenshot", app="Slack"))
     turn.mode, turn.answers = "approve", [False]
@@ -246,9 +246,9 @@ def test_a_message_typed_by_id_into_a_chat_asks_first_as_a_send(turn, desktop):
 
 
 def test_a_yes_to_a_chat_message_by_id_sends_it_once_with_one_card(turn, desktop):
-    desktop.windows = [FakeWindow(9003, 9103, "slack.exe", "general - Slack", (0, 0, 800, 600), controls=[
+    desktop.windows = [FakeWindow(9003_0001, 9103, "slack.exe", "general - Slack", (0, 0, 800, 600), controls=[
         FakeControl("Edit", "Message #general", (20, 500, 600, 40))])]
-    desktop.apps = {9003: "Slack"}
+    desktop.apps = {9003_0001: "Slack"}
     turn.mode = "full"
     listed = ids(turn.call("screenshot", app="Slack"))
     turn.mode, turn.answers = "approve", [True]

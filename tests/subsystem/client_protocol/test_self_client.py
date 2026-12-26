@@ -226,7 +226,8 @@ def test_a_download_row_bot_offers_reads_as_a_download_card_not_a_setting_change
 
     card = project_approval_context(self_settings.approval_payload(proposed))
 
-    assert card["question"] == "Set up voice? Row-Bot downloads the Kokoro voice (about 337 MB)."
+    assert card["question"] == "To set up voice, Row-Bot needs a one-time download: a voice (about 337 MB)."
+    assert card["approve_verb"] == "Download"
     assert "Kokoro voice (about 337 MB, from GitHub)" in card["reason"]
     assert card["risk_class"] == "medium" and "setting_change" not in card
 

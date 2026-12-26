@@ -98,6 +98,32 @@ def resolve_provider_config(
     )
 
 
+def where_it_runs(resolved: Any) -> str:
+    """Where the model runs, as far as Row-Bot knows: ``local`` only for this computer, ``cloud`` only for a
+    known cloud provider, and ``remote`` for a server the person connected, wherever that is."""
+    from row_bot.browser.addresses import url_host_kind
+
+    location = getattr(resolved, "execution_location", None)
+    location = str(getattr(location, "value", location) or "")
+    provider = str(getattr(resolved, "provider_id", "") or "")
+    if provider.startswith("custom_openai_"):
+        # Marked local means private, which may be another computer on the person's network; an address here
+        # that the person marked remote passes documents on.
+        here = url_host_kind(getattr(resolved, "base_url", "")) == "this_computer"
+        return "local" if here and location == "local" else "remote"
+    if location == "local" and provider == "ollama":
+        from row_bot.hosting import docker_host
+        from row_bot.models import _ollama_endpoint_parts
+
+        host = _ollama_endpoint_parts()[0]
+        here = url_host_kind(f"http://{f'[{host}]' if ':' in host else host}") == "this_computer"
+        return "local" if here or host == docker_host() else "remote"
+    if location == "local":
+        return "local"
+    known = get_provider_definition(provider) is not None
+    return "cloud" if known and location in {"remote", "cloud"} else "unknown"
+
+
 def _resolve_custom_openai(provider: str, model_id: str, source: str) -> ResolvedProviderConfig:
     from row_bot.providers.custom import endpoint_id_from_provider_id, get_custom_endpoint
 

@@ -8,7 +8,12 @@ import { Button } from '../../ui/primitives';
 import { openApprovalSheet, WaitingSince } from '../shell/InPlaceApproval';
 import { readPendingApprovalsNow } from '../shell/pending-approvals';
 import { resolveApproval } from '../shell/resolve-approval';
-import { actionWords, answersInline } from '../shell/approval-inline';
+import {
+  actionWords,
+  answeredWords,
+  answersInline,
+  answerWords,
+} from '../shell/approval-inline';
 
 /**
  * A waiting approval on the phone's Home (D4): the action, the chat it is in
@@ -49,6 +54,7 @@ export default function PhoneApprovalCard({
       ? actionWords(view)
       : 'Approval needed';
   const inline = Boolean(view && answersInline(view));
+  const answers = answerWords(view);
   // A payment's question is the heading and says it all: its card's lines stay on the card.
   const said = view?.payment ? '' : view?.reason?.trim() || item.what;
   const reason = said === action ? '' : said;
@@ -59,7 +65,7 @@ export default function PhoneApprovalCard({
     setError('');
     try {
       await resolveApproval(controller, item.id, view, { decision });
-      setAnswered(decision === 'approve' ? 'Approved.' : 'Denied.');
+      setAnswered(answeredWords(view, decision));
       readPendingApprovalsNow(controller.pendingApprovals);
       onChanged();
     } catch (cause) {
@@ -116,19 +122,19 @@ export default function PhoneApprovalCard({
         inline && (
           <div className="phone-approval-decide">
             <Button
-              aria-label={`Deny: ${action}`}
+              aria-label={`${answers.reject}: ${action}`}
               disabled={busy}
               onClick={() => void decide('reject')}
             >
-              Deny
+              {answers.reject}
             </Button>
             <Button
               variant="primary"
-              aria-label={`Approve: ${action}`}
+              aria-label={`${answers.approve}: ${action}`}
               disabled={busy}
               onClick={() => void decide('approve')}
             >
-              Approve
+              {answers.approve}
             </Button>
           </div>
         )

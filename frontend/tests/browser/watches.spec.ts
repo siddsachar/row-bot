@@ -362,6 +362,8 @@ test('on a phone an ended watch becomes a workflow in the chat: a sheet says wha
     'ProjectRelease 5.6',
     /^Approvals(Ask|Auto|Block)/,
   ]);
+  // Opened with a press, not a key: no focus ring on its Close.
+  await expect(review.locator(':focus-visible')).toHaveCount(0);
   await views(page, info, 'watch-workflow-phone-sheet', review);
   const level = await review
     .locator('dl > div')
@@ -372,6 +374,7 @@ test('on a phone an ended watch becomes a workflow in the chat: a sheet says wha
   // Cancel, and Back, change nothing: the chat and the watch stay.
   await review.getByRole('button', { name: 'Cancel' }).click();
   await expect(review).toHaveCount(0);
+  await expect(make).toBeFocused();
   await expect(card(page)).toContainText('Stopped watching CI on PR 590');
   await make.click();
   await expect(review).toBeVisible();

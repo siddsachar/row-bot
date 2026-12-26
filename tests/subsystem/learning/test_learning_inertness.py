@@ -7,9 +7,11 @@ a Settings read, start-up sweeps, a conversation deletion and a memory delete.""
 from __future__ import annotations
 
 import importlib
+import sqlite3
 import sys
 import threading
 import uuid
+from contextlib import closing
 from datetime import datetime
 
 import pytest
@@ -97,6 +99,25 @@ def test_start_up_sweeps_with_learning_off_leave_no_learning_files(tmp_path, rel
 
     assert stats["learning_threads"] == 0 and stats["google_data"] == 0
     assert learning_files(data_dir) == OFF_FILES
+    assert _learning_modules() in ([], ["row_bot.learning"])
+
+
+def test_the_sweep_empties_the_logs_learning_left_and_loads_and_makes_nothing_of_it(data_dir, no_learning_modules):
+    from row_bot import memory_traces
+
+    memory_traces.tidy_files()
+    assert learning_files(data_dir) == OFF_FILES
+
+    (data_dir / "learning").mkdir()
+    stores = [data_dir / "learning.db", data_dir / "learning" / "audit.db"]
+    with closing(sqlite3.connect(stores[0])) as first, closing(sqlite3.connect(stores[1])) as second:
+        for connection in (first, second):  # Open, so the log stays until something empties it.
+            connection.execute("PRAGMA journal_mode = WAL")
+            connection.execute("CREATE TABLE tasks (content TEXT)")
+        logs = [store.with_name(f"{store.name}-wal") for store in stores]
+        assert all(log.stat().st_size for log in logs)
+        memory_traces.tidy_files()
+        assert [log.stat().st_size for log in logs] == [0, 0]
     assert _learning_modules() in ([], ["row_bot.learning"])
 
 

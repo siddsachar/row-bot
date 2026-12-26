@@ -262,7 +262,8 @@ def test_ask_asks_with_the_size_source_and_licence_then_downloads(index, gate):
     found, line = ffmpeg_runtime.ensure("frames", "analyze_image")
 
     [asked] = gate.asked
-    assert asked["question"] == "Looking at frames of a video needs ffmpeg (about 1 MB) from PyPI. Download it now?"
+    assert asked["question"] == "To look at a video, Row-Bot needs a one-time 1 MB video tool download."
+    assert asked["approve_verb"] == "Download"
     assert "files.pythonhosted.org" in asked["description"] and "GPL version 3 or later" in asked["description"]
     assert asked["args"]["from"] == "files.pythonhosted.org"
     assert line == "Approval: asked; approved by you"
@@ -286,7 +287,7 @@ def test_block_refuses_without_asking_or_downloading(index, gate):
 
     found, refusal = ffmpeg_runtime.ensure("edit", "edit_video")
 
-    assert found is None and refusal.startswith("BLOCKED: Video editing needs ffmpeg")
+    assert found is None and refusal.startswith("BLOCKED: To edit videos, Row-Bot needs ffmpeg")
     assert gate.asked == [] and index.web.served == []
 
 

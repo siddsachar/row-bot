@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 import hashlib
 import json
+import logging
 import lzma
 import os
 from pathlib import Path
@@ -33,6 +34,9 @@ if TYPE_CHECKING:
     from row_bot.mcp_client.marketplace import MarketplaceEntry
 
 SCHEMA = 4
+log = logging.getLogger(__name__)
+# What reading a damaged index raises: not a database, a record that doesn't unpack, or one of another shape.
+UNREADABLE = (OSError, ValueError, TypeError, LookupError, AttributeError, sqlite3.Error, zlib.error)
 _GENERATION = re.compile(r"registry-[0-9a-f]{16}\.sqlite3")
 _LOCK = threading.RLock()
 _READY: dict = {}
@@ -390,6 +394,17 @@ def record(name: str) -> MarketplaceEntry | None:
     finally:
         db.close()
     return expand(json.loads(zlib.decompress(found[0]))) if found else None
+
+
+def status_of(name: str) -> str:
+    """What the Registry says about a record by its name, whichever version: ``active``, ``deprecated``, or "" when
+    this mirror doesn't have it or can't be read: a damaged list never costs the person their own connection."""
+    try:
+        found = record(name)
+        return str((found.metadata or {}).get("status", "")) if found else ""
+    except UNREADABLE as exc:
+        log.warning("The Registry's word on a connection could not be read: %s", type(exc).__name__)
+        return ""
 
 
 def icon_urls(index: dict) -> list[str]:

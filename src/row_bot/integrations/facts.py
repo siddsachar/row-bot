@@ -12,11 +12,10 @@ import copy
 import hashlib
 import os
 import re
-import sqlite3
 import threading
 from urllib.parse import urlsplit
 
-from row_bot.integrations import apps
+from row_bot.integrations import apps, upkeep
 from row_bot.integrations.safe import public_url
 
 # Blocking code -> (readiness, next action). Order is precedence.
@@ -125,7 +124,9 @@ def entry(kind: str, owner_ref: str, name: str, **fields) -> dict:
         "keywords": [], "sign_in": "unknown", "has_icon": False, "pushed_at": 0, "archived": False, "fork": False,
         "first_published": 0, "fork_parent": "", "forks": 0, "icon": apps.letter(name),
         # A community listing named after a vendor it doesn't belong to: that vendor's app id.
-        "not_made_by": ""}
+        "not_made_by": "",
+        # Whether it is still kept up (``upkeep``): archived, deprecated, moved or in early access; None says nothing.
+        "upkeep": None}
     row.update(fields)
     return row
 
@@ -189,6 +190,8 @@ def finish(row: dict) -> dict:
         row["verified"] = row["verified"] or row["app"]["verified"]
         row["icon"] = row["app"]["icon"] if row["icon"].startswith("letter:") else row["icon"]
         row["has_icon"] = row["has_icon"] or not row["app"]["icon"].startswith("letter:")
+    if row["lifecycle"] == "available" and row["next_action"]["kind"] != "none" and upkeep.ended(row):
+        row["next_action"]["label"] = "Install anyway"
     return row
 
 
@@ -319,7 +322,7 @@ def _at_its_record(cfg: dict) -> bool:
     if source.get("marketplace") == "official":
         try:
             record = index.record(str(source.get("registry_name") or ""))
-        except (OSError, ValueError, sqlite3.Error):
+        except index.UNREADABLE:
             record = None  # The local copy of the Registry can't be read: what it says is unknown.
     else:
         name = str(source.get("id") or "").lower()
@@ -444,7 +447,8 @@ def _static(validate: Callable[[], None]) -> tuple[list[dict], list[dict]]:
             rows.append(entry("mcp", _server_id(name), name, source=origin,
                 description="Tools from an external MCP server.", enabled=cfg.get("enabled") is True, revision=_revision(saved),
                 target={"kind": "standalone"}, source_url=public_url(source.get("url")),
-                app=identity(cfg), _mcp={"name": name, "cfg": cfg, "active": saved.document.get("enabled") is True, "taken": named}))
+                app=identity(cfg), upkeep=upkeep.saved(cfg),
+                _mcp={"name": name, "cfg": cfg, "active": saved.document.get("enabled") is True, "taken": named}))
     except (OSError, ValueError, KeyError, TypeError):
         errors.append({"source": "mcp", "status": "error", "message": "Row-Bot couldn't read your connections, so they aren't listed.", "fetched_at": None})
     return rows, errors
@@ -462,6 +466,8 @@ def identity(cfg: dict) -> dict | None:
     app = apps.match(refs) or (reviewed[0] if reviewed else None)
     if app is None:
         return None
+    if reviewed and reviewed[1].made_by:  # Known, but someone else's: whatever record it says it was added from.
+        return app.ref()
     return app.ref(verified=bool(reviewed and reviewed[0] == app) or apps.verified(app, [ref for ref in refs if "{" not in ref]))
 
 
@@ -503,7 +509,7 @@ def _package(plugin: dict, validate: Callable[[], None]) -> dict:
                 name, cfg = next(iter(saved.document["servers"].items()))
                 revision = read_mcp_configuration(validate=validate, target=target).revision or ""
                 excluded = get_mcp_child_overrides(plugin["plugin_id"], child["server_key"]).get("enabled") is False
-                row.update(revision=revision, enabled=plugin["enabled"] and cfg.get("enabled") is True,
+                row.update(revision=revision, enabled=plugin["enabled"] and cfg.get("enabled") is True, upkeep=upkeep.saved(cfg),
                     _mcp={"name": name, "cfg": cfg, "active": plugin["enabled"], "excluded": excluded})
             except (OSError, ValueError, KeyError, TypeError, StopIteration):
                 row.update(blockers=[blocker("included_attention", "This included connection is unavailable. Review its setup.")])

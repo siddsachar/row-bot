@@ -46,6 +46,19 @@ Each result says who stands behind it, decided by rule, never by what a listing 
 
 An app with both an official and a reviewed way shows **Official**; its page lists each way with its own label.
 
+### Whether It Is Still Kept Up
+
+A server that is no longer kept up, or isn't open to everyone yet, says so in results, on its card and on its page:
+
+- **Archived**: its source is archived, or its vendor shut it down. It gets no more updates.
+- **Deprecated**: its publisher says not to use it any more.
+- **Moved**: the same server under a new name.
+- **Early access**: its vendor lets only some people in for now.
+
+Archived, deprecated and moved servers come after the others in results. They are never the **Best match**, never **Recommended** and never suggested in a chat. You can still add one from its page with **Install anyway**, which says why not to first. When something replaces it, **Open the current one** takes you there. See [Switch to what replaces an app](#switch-to-what-replaces-an-app) for one you already have.
+
+Row-Bot knows this from the app list and catalogs on this computer. It never asks a service about the apps you have.
+
 ### Filters
 
 While you search, chips under the search box narrow the results. They apply to everything found, so the counts stay true:
@@ -176,6 +189,18 @@ A connected app's settings stay editable. Its **Settings** section shows what it
 - An app that was on reconnects with the new settings; one that was off stays off until you turn it on. The page then says **Settings saved.**
 
 A built-in way's settings are changed in its own settings: choose **Open**, or **⋯ › Open its settings**.
+
+## Switch To What Replaces An App
+
+When a server you connected is archived, deprecated or moved, its page says so, and since when if that is known. It keeps working as before; nothing changes by itself.
+
+If Row-Bot can set up what replaces it, choose **Switch**. You see what the new one does and where your requests go before you agree, and you sign in or add a key again if it needs one. It starts from what the old one may do: if that could only look things up, so can the new one until you choose otherwise. Changes ask first, even if the old one made them without asking.
+
+If you ask for the app in a chat before its old server was ever ready, the card there offers **Switch** too, not to finish the old one.
+
+The old one keeps working until the new one is connected and has tools to use. Then Row-Bot removes the old one with any saved key or sign-in. If you cancel, close Row-Bot halfway, or the new one doesn't work, the old one stays.
+
+If setting up the new one stopped halfway, **Finish the new one** opens it. When it is set up, **Open the current one** takes you to it, and you can remove the old one yourself. Home's **Needs you** mentions an old server only when it stops working, or when it works but its vendor stopped its security fixes.
 
 ## Turn Off Or Remove
 

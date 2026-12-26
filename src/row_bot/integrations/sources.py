@@ -17,7 +17,7 @@ import time
 from urllib.parse import parse_qsl, urlsplit
 
 from row_bot.hosting import on_server
-from row_bot.integrations import apps, facts, icons, index, inputs, pack, registry_rules
+from row_bot.integrations import apps, facts, icons, index, inputs, pack, registry_rules, upkeep
 from row_bot.integrations.safe import public_url
 
 
@@ -253,6 +253,7 @@ class _McpCatalog(Source):
         transport = (entry.install or {}).get("transport", "")
         row["identities"] += [mcp_identity({"transport": transport, "url": url}) for url in (way.addresses() if way else ())]
         row["blockers"] += [facts.blocker("note", note) for note in entry.notes[:8]]
+        row["upkeep"] = upkeep.listed(row, metadata.get("status", ""))
         return row, {"kind": "mcp", "entry": entry}
 
     def search(self, search: Search) -> Found:
@@ -895,16 +896,17 @@ def way_order(row: dict, app: apps.App | None) -> tuple:
     variants = app.variants if app else ()
     way = apps.way_at(row["id"], row["canonical_identity"]) if app and app.ways else None
     own = row["id"].startswith("mcp:curated:")  # Set up as reviewed, before the Registry's copy of the same server.
-    ended, admin, lead = (way.lifecycle in apps.ENDED, way.audience == "admin", way.lead) if way else (False, False, False)
-    return (row["compatibility"] == "unsupported", not (row["verified"] or how == "built_in" or way and own), ended, admin, not lead,
+    admin, lead = (way.audience == "admin", way.lead) if way else (False, False)
+    # An ended way comes after every other, even one Row-Bot can't set up by itself: it never leads.
+    return (upkeep.ended(row), row["compatibility"] == "unsupported", not (row["verified"] or how == "built_in" or way and own), admin, not lead,
             variants.index(kind) if kind in variants else len(variants), how == "local", not own, row["name"].casefold(), row["id"])
 
 
 def best_match(rows: list[dict]) -> str | None:
     """The first result leads as the best match only when its name matched and Row-Bot or the vendor stands
-    behind it, or many people use it and it is kept up (standing)."""
+    behind it, or many people use it and it is kept up (standing). An archived or deprecated one never does."""
     first = rows[0] if rows else None
-    if first is None or first.get("match") not in {"exact", "name"}:
+    if first is None or first.get("match") not in {"exact", "name"} or upkeep.ended(first):
         return None
     return first["id"] if first["label"] != "community" or first["standing"] >= BEST_STANDING else None
 
@@ -923,10 +925,12 @@ def rank(rows: list[dict], query: str, keep: Callable[[dict], bool] = lambda row
 
     def key(row: dict) -> tuple:
         app = row["app"] or {}
-        return order(match=MATCHES.index(row["match"]) if row["match"] else EXACT, label=row["label"],
+        relevance, *rest = order(match=MATCHES.index(row["match"]) if row["match"] else EXACT, label=row["label"],
                      featured_rank=row["featured_rank"] or app.get("featured_rank"), quality=row["quality"],
                      setup=setup_order(method(row), row["setup_tier"]), popularity=row["popularity"],
                      precedence=precedence(row), name=row["name"], ident=row["id"])
+        return relevance, upkeep.ended(row), *rest  # Ended servers come after the live ones that match as well.
+
     def absorb(primary: dict, row: dict) -> None:
         primary["attributions"].extend(a for a in row["attributions"] if a not in primary["attributions"])
         primary["forks"] += row["forks"]
@@ -997,8 +1001,9 @@ def rank(rows: list[dict], query: str, keep: Callable[[dict], bool] = lambda row
     return grouped
 
 
-def import_json(entry) -> str:
-    """A disabled, review-required MCP configuration for a catalog entry, as an import."""
+def import_json(entry, taken: frozenset[str] = frozenset()) -> str:
+    """A disabled, review-required MCP configuration for a catalog entry, as an import, under a name not ``taken``."""
     from row_bot.mcp_client.marketplace import entry_to_server_config
     name = re.sub(r"[^A-Za-z0-9_. -]", "-", entry.name).strip()[:64] or "Connection"
+    name = next(free for free in (name, *(f"{name[:60]} {n}" for n in range(2, 1000))) if free not in taken)
     return json.dumps({"mcpServers": {name: entry_to_server_config(entry)}})
