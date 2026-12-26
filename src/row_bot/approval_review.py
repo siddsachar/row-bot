@@ -71,6 +71,8 @@ TIMEOUT_REASON = "The review took too long."
 ERROR_REASON = "The review couldn't be completed."
 UNCLEAR_REASON = "The review's answer wasn't clear."
 TOO_LONG_REASON = "It's too long to review in full."
+# The payload says its words leave something out: a file that isn't text, or a list that was cut.
+NOT_WHOLE_REASON = "Some of what it changes can't be shown in full."
 UNREADABLE_SCRIPT_REASON = "The script it runs couldn't be read for the review."
 SCRIPT_CHANGED_REASON = "The script changed after the review."
 
@@ -309,7 +311,8 @@ def action_from_payload(payload: Mapping[str, Any], risks: Iterable[str] = ()) -
     label = _clean(payload.get("label"), 180)
     details = str(payload.get("description") or payload.get("reason") or "")
     summary = _clean(details, _MAX_SUMMARY_CHARS)
-    unseen = TOO_LONG_REASON if len(details.strip()) > _MAX_SUMMARY_CHARS else ""
+    unseen = (TOO_LONG_REASON if len(details.strip()) > _MAX_SUMMARY_CHARS
+              else NOT_WHOLE_REASON if payload.get("whole") is False else "")
     scripts: list[tuple[str, str]] = []
     files = [item for item in payload.get("review_files") or [] if isinstance(item, Mapping)]
     if len(files) > _MAX_SCRIPTS:

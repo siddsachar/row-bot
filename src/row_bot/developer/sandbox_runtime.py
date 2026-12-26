@@ -737,19 +737,20 @@ def apply_patch_in_docker_sandbox(
         # The code folder's own line endings and attributes count here, never settings in the container's copy.
         host_root = pathlib.Path(workspace.path).expanduser().resolve()
         with git_without_folder_settings(shadow.resolve(), like=host_root) as env:
+            # As bytes: sent as text, Windows ends every line of the patch with a CR, and Git finds no such lines.
             for step, failed in ((["--check"], "Patch did not apply."), ([], "Patch failed while applying.")):
                 done = subprocess.run(
                     ["git", "apply", *step, "--whitespace=nowarn", "-"],
                     cwd=str(shadow),
                     env=env,
-                    input=patch,
+                    input=patch.encode("utf-8"),
                     capture_output=True,
-                    text=True,
                     timeout=30,
                     check=False,
                 )
                 if done.returncode != 0:
-                    raise ValueError((done.stderr or done.stdout or failed).strip())
+                    raise ValueError(
+                        (done.stderr or done.stdout or failed.encode()).decode("utf-8", "replace").strip())
     except Exception as exc:
         return SandboxCommandOutcome(
             command=summary or "apply patch",

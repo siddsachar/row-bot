@@ -176,6 +176,21 @@ def test_full_autonomy_is_never_turned_on_from_a_channel(channel_threads, monkey
     assert full_autonomy.new_level() == "approve"
 
 
+def test_the_level_in_a_channel_says_a_code_folders_edits_do_not_ask(channel_threads, monkeypatch):
+    from row_bot import agent
+    from row_bot.channels.commands import cmd_approval
+    from row_bot.developer import tool_context
+
+    monkeypatch.setattr(agent, "clear_agent_cache", lambda: None)
+    said = "except edits to files in this chat's code folder"
+    assert said not in cmd_approval("Slack", "ask", thread_id="slack-dm")
+
+    monkeypatch.setattr(tool_context, "infer_workspace_id_from_thread", lambda _thread: "folder")
+    assert said in cmd_approval("Slack", "", thread_id="slack-dm")
+    assert said in cmd_approval("Slack", "auto", thread_id="slack-dm")
+    assert said not in cmd_approval("Slack", "block", thread_id="slack-dm")
+
+
 @pytest.mark.parametrize(("adapter", "shared"), [
     ("slack_dm", False), ("slack_thread", True), ("whatsapp_chat", False), ("whatsapp_group", True),
     ("telegram_chat", False), ("telegram_group", True),

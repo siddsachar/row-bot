@@ -613,6 +613,32 @@ it('asks once before a workflow runs on Hands-off, and saves the confirmation (A
   );
 });
 
+it('says that a workflow with a code folder edits it without asking, except on Block', async () => {
+  const callbacks = props({
+    load: vi.fn().mockResolvedValue(
+      snapshot({
+        fields: { ...fields, approval_mode: 'approve', workspace_id: 'code' },
+      }),
+    ),
+  });
+  render(<TaskSettingsEditor {...callbacks} />);
+  await findProfileField();
+  const edits = /edits its code folder without asking/;
+  expect(screen.getByText(edits)).toHaveTextContent(
+    'It pauses and asks you before other changes.',
+  );
+  fireEvent.change(screen.getByLabelText('Approval policy'), {
+    target: { value: 'auto' },
+  });
+  expect(screen.getByText(edits)).toHaveTextContent(
+    'A reviewer approves the rest',
+  );
+  fireEvent.change(screen.getByLabelText('Approval policy'), {
+    target: { value: 'block' },
+  });
+  expect(screen.queryByText(edits)).toBeNull();
+});
+
 it('never asks again once Hands-off was turned on on this install', async () => {
   const callbacks = props({
     load: vi

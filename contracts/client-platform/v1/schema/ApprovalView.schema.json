@@ -732,6 +732,11 @@
       "default": null,
       "title": "Expires At"
     },
+    "file_changes": {
+      "default": false,
+      "title": "File Changes",
+      "type": "boolean"
+    },
     "folder": {
       "default": "",
       "maxLength": 120,

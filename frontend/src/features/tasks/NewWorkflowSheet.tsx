@@ -7,8 +7,8 @@ import { Button } from '../../ui/primitives';
 import { scheduleWords } from '../home/home-format';
 import { useProjects } from '../projects/projects-store';
 import {
-  APPROVAL_DESCRIPTIONS,
   APPROVAL_LABELS,
+  approvalDescriptions,
   approvalLevel,
 } from '../shell/approval-levels';
 import type { TaskEditEntry } from './task-edit-sessions';
@@ -119,7 +119,7 @@ export default function NewWorkflowSheet({
             <dt>Approvals</dt>
             <dd>
               {APPROVAL_LABELS[level]}
-              <small>{APPROVAL_DESCRIPTIONS[level]}</small>
+              <small>{approvalDescriptions(false)[level]}</small>
             </dd>
           </div>
         </dl>

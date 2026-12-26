@@ -39,7 +39,7 @@ def _words(value: Any, maximum: int = REASON_CHARS) -> str:
     return text[:maximum - len(note)].rstrip() + note
 
 
-def _listed(actions: list[str]) -> list[str]:
+def listed_actions(actions: list[str]) -> list[str]:
     """Every action on one card: the long ones share what the short ones leave, so a long one never hides another."""
     more = len(actions) - ACTIONS_MAX
     if more > 0:
@@ -92,7 +92,7 @@ def project_approval_context(value: Any, *, fallback_reason: str = "") -> dict[s
     tool_name = _text(item.get("tool") or item.get("name"), 180)
     action_label = canonical_tool_name(tool_name) if tool_name else "Requested action"
     # One yes covers every action asked together, so the card names each of them.
-    actions = _listed([_action_words(entry) for entry in items if isinstance(entry, Mapping)] if len(items) > 1 else
+    actions = listed_actions([_action_words(entry) for entry in items if isinstance(entry, Mapping)] if len(items) > 1 else
                       [str(entry) for entry in item.get("actions") or [] if _words(entry)])
     reason = _words(
         "\n".join(f"{number}. {words}" for number, words in enumerate(actions, 1))
@@ -132,6 +132,8 @@ def project_approval_context(value: Any, *, fallback_reason: str = "") -> dict[s
     }
     if actions:
         projected["actions"] = actions
+    if len(items) == 1 and item.get("file_changes") is True:
+        projected["file_changes"] = True  # Its text is a file's difference, or one for each file: shown as code.
     if item.get("changed") is True:  # Asked again: what the person answered a moment ago is no longer what it asks.
         projected["changed"] = True
     asked = reviewer_reason(item)

@@ -42,6 +42,10 @@ APPROVAL_MODE_LABELS: dict[ApprovalMode, str] = {
     "full": "Hands-off",
 }
 
+# Said after what Ask or Auto does where a code folder is open: Row-Bot's own edits there run without a card at
+# every level but Block (``developer.edits.ordinary_edit_decision``).
+EXCEPT_CODE_FOLDER_EDITS = ", except edits to files in this chat's code folder"
+
 # How much each level lets run without the person: a profile or helper may
 # narrow its parent's level, never widen it.
 _APPROVAL_RANKS: dict[ApprovalMode, int] = {"block": 0, "approve": 1, "auto": 2, "full": 3}

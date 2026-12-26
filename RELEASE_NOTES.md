@@ -95,6 +95,9 @@ one chat can run a whole project.
   fit, **Review** opens all of it. While Row-Bot uses your computer, Buddy's bar grows to show the whole request with
   **Approve** and **Deny**, clear of what it asks about, and goes back once you answer; one that needs more than a third
   of the screen is approved in Row-Bot. An approval card no longer cuts a long command to one line.
+- **See what changes in a code folder** - the card to apply container changes lists each file and shows the change
+  itself, and Row-Bot asks again if a file changed before you answered. Cards for commits, pushes, merges and pull
+  requests list what goes in them. Ask and Auto now say that Row-Bot edits files in a code folder without asking.
 - **Buddy's bar leaves the keyboard alone** - on Windows, Buddy's bar and marks no longer take the keyboard from the
   app you or Row-Bot are using when they open.
 - **Only the app in Row-Bot's pictures** - on Windows, a picture Row-Bot took of an app's open menu could also show

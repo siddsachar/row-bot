@@ -119,6 +119,44 @@ def test_a_paid_picture_says_its_price_and_the_whole_prompt(monkeypatch) -> None
     assert words.whole and prompt in words.text and "Price: About $0.40 (the list price)" in words.text
 
 
+def _file_card(content: str, *, whole: bool = True) -> dict[str, Any]:
+    from row_bot.developer import change_cards
+
+    return change_cards.card("developer_write_file", "Write file", "Create notes.txt?",
+                             [change_cards.Shown(content, whole=whole)], args={"path": "notes.txt"})
+
+
+@pytest.mark.parametrize("lines", [1, 100])
+def test_a_file_change_shown_whole_can_be_approved_and_a_chat_shows_all_of_it(lines) -> None:
+    change = "Creates notes.txt\n\n" + "\n".join(f"+line {number} of the notes" for number in range(lines))
+
+    words = helpers.asked_words([_file_card(change)])
+
+    assert words.whole and change in words.text and "Create notes.txt?" in words.text
+
+
+def test_a_file_change_the_card_cut_has_only_deny() -> None:
+    card = _file_card("Creates notes.txt\n\n+line 1", whole=False)
+    assert "…" not in card["description"]
+
+    assert not helpers.asked_words([card]).whole
+    assert not said.helper_words(said.normalize_interrupts([card], source_label="Helper")).whole
+    assert said.helper_words(said.normalize_interrupts([{**card, "whole": True}], source_label="Helper")).whole
+
+
+def test_a_very_long_file_change_is_never_offered_shortened() -> None:
+    change = "Creates notes.txt\n\n" + "\n".join(f"+line {number}" for number in range(200_000))
+
+    assert not helpers.asked_words([_file_card(change)]).whole
+
+
+def test_a_file_change_mark_that_holds_more_isnt_whole() -> None:
+    card = _file_card("Creates notes.txt")
+
+    assert helpers.asked_words([card]).whole
+    assert not helpers.asked_words([{**card, "file_changes": ["more"]}]).whole
+
+
 class _Read(dict):
     """An item that notes each key the app's card reads from it."""
 
