@@ -8,7 +8,7 @@ import GeneratedNotice from '@site/src/components/GeneratedNotice';
 # Tools
 
 <!-- generated-from: scripts/docs/collect_inventory.py -->
-<!-- inventory-hash: 7bed8a658ec13e30 -->
+<!-- inventory-hash: a22ff2dc36c45760 -->
 
 <GeneratedNotice source="scripts/docs/collect_inventory.py" />
 
@@ -31,19 +31,20 @@ import GeneratedNotice from '@site/src/components/GeneratedNotice';
 | duckduckgo | Duckduckgo | DuckDuckGo web search tool - no API key required. | No tool-wide destructive classification |  | `src/row_bot/tools/duckduckgo_tool.py` |
 | file_delivery | file_delivery_guide | Show a finished file in this chat with present, once; send_file sends files to the person's devices or a chat app. | Operation-dependent approval | `tool_guides/file_delivery_guide/SKILL.md` | `src/row_bot/tools/file_delivery_tool.py` |
 | filesystem | filesystem_guide | Guidance for workspace file tools vs shell commands. | Approval-gated: workspace_delete_file, workspace_move_file | `tool_guides/filesystem_guide/SKILL.md` | `src/row_bot/tools/filesystem_tool.py` |
-| gmail | Gmail | Gmail tool - search, read, draft, and send emails via the Gmail API | Approval-gated: send_gmail_message |  | `src/row_bot/tools/gmail_tool.py` |
-| goal | goal_guide | Guidance for durable /goal progress tracking. | Operation-dependent approval | `tool_guides/goal_guide/SKILL.md` | `src/row_bot/tools/goal_tool.py` |
+| gmail | Gmail | Gmail tools: search, read, draft and send, through Google's own Gmail MCP server (G2) | Approval-gated: send_gmail_message |  | `src/row_bot/tools/gmail_tool.py` |
+| goal | goal_guide | Guidance for Keep going (/keepgoing) progress tracking. | Operation-dependent approval | `tool_guides/goal_guide/SKILL.md` | `src/row_bot/tools/goal_tool.py` |
+| google_workspace | Google Workspace | Google Workspace tools over Google's own MCP servers (G2): the shared call path, and Drive, Docs, Sheets and Tasks | Approval-gated: read |  | `src/row_bot/tools/google_workspace_tool.py` |
 | image_gen | Image Gen | Image generation tool - generate and edit images with any provider in providers/media.py | Operation-dependent approval |  | `src/row_bot/tools/image_gen_tool.py` |
-| linked_conversations | Linked Conversations | Linked conversations (5.3.1 C): start or propose a conversation, message another, list them. | Operation-dependent approval |  | `src/row_bot/tools/linked_conversations_tool.py` |
+| linked_conversations | Linked Conversations | Linked conversations (5.3.1 C): start or propose a conversation, message another, look into one, stop one, list them; what Row-Bot coordinates several chats with (5.5.2). | Operation-dependent approval |  | `src/row_bot/tools/linked_conversations_tool.py` |
 | mcp | mcp_guide | Guidance for using external MCP tools safely. | Approval-gated: MCP destructive tool lookup failed: %s | `tool_guides/mcp_guide/SKILL.md` | `src/row_bot/tools/mcp_tool.py` |
-| media | Media | Library Media for the agent (5.3.1 B3): ``media_find``, ``media_tag`` and ``media_bring`` | No tool-wide destructive classification |  | `src/row_bot/tools/media_tool.py` |
+| media | Media | Library Media for the agent (5.3.1 B3): ``media_find``, ``media_tag``, ``media_bring`` and ``media_delete`` | Approval-gated: media_delete |  | `src/row_bot/tools/media_tool.py` |
 | memory | Memory | Memory tool - save, search, list, update, delete, link, and explore memories | Approval-gated: delete_memory |  | `src/row_bot/tools/memory_tool.py` |
 | outlook | Outlook | Outlook mail and calendar through Microsoft Graph v1.0, signed in with Row-Bot's Microsoft app or the person's own | Operation-dependent approval |  | `src/row_bot/tools/outlook_tool.py` |
 | pages | pages_guide | Guidance for making interactive pages beside the chat with page_create, page_update and page_read. | Operation-dependent approval | `tool_guides/pages_guide/SKILL.md` | `src/row_bot/tools/pages_tool.py` |
 | present | Present | Present the finished work in the chat (finals first): one ``present`` tool, in its own group | No tool-wide destructive classification |  | `src/row_bot/tools/present_tool.py` |
 | row_bot_status | row_bot_status_guide | How Row-Bot answers about itself, walks the person through its guides, changes its settings and fixes what needs attention. | Operation-dependent approval | `tool_guides/row_bot_status_guide/SKILL.md` | `src/row_bot/tools/row_bot_status_tool.py` |
 | shell | shell_guide | Guidance for shell commands and system info queries. | Operation-dependent approval | `tool_guides/shell_guide/SKILL.md` | `src/row_bot/tools/shell_tool.py` |
-| sound | Sound | Voice files, music and transcripts for video work (5.3.1 B), all made on this computer | Operation-dependent approval |  | `src/row_bot/tools/sound_tool.py` |
+| sound | Sound | Voice files, music and transcripts for video work (5.3.1 B), made on this computer | Operation-dependent approval |  | `src/row_bot/tools/sound_tool.py` |
 | system_info | System Info | System Info tool - one-shot system overview via psutil | No tool-wide destructive classification |  | `src/row_bot/tools/system_info_tool.py` |
 | task | Task | Task tool - create, list, and run tasks from the agent | Approval-gated: task_delete |  | `src/row_bot/tools/task_tool.py` |
 | tracker | tracker_guide | Guidance for habit and activity tracking tools. | Approval-gated: tracker_delete | `tool_guides/tracker_guide/SKILL.md` | `src/row_bot/tools/tracker_tool.py` |
@@ -54,6 +55,7 @@ import GeneratedNotice from '@site/src/components/GeneratedNotice';
 | video_project | Video Project | The ``video`` tool (5.3.1 B3): a video project of scenes, shared with the Video panel | Operation-dependent approval |  | `src/row_bot/tools/video_project_tool.py` |
 | vision | vision_guide | Guidance for using webcam, screen capture, and image analysis. | Operation-dependent approval | `tool_guides/vision_guide/SKILL.md` | `src/row_bot/tools/vision_tool.py` |
 | waits | Waits | Waits tool (5.3.1): wait for something and carry on in this conversation when it happens | Operation-dependent approval |  | `src/row_bot/tools/waits_tool.py` |
+| watch_video | Watch Video | watch_video (5.6 W2): watch a stretch of a video, its frames at a chosen rate and what's said then | Operation-dependent approval |  | `src/row_bot/tools/watch_video_tool.py` |
 | weather | weather_guide | Guidance for using weather tools effectively. | No tool-wide destructive classification | `tool_guides/weather_guide/SKILL.md` | `src/row_bot/tools/weather_tool.py` |
 | web_search | Web Search | Web search retrieval tool (Tavily). | No tool-wide destructive classification |  | `src/row_bot/tools/web_search_tool.py` |
 | wiki | wiki_guide | Guidance for the Obsidian-compatible wiki vault. | No tool-wide destructive classification | `tool_guides/wiki_guide/SKILL.md` | `src/row_bot/tools/wiki_tool.py` |

@@ -6,8 +6,8 @@ Public documentation index for Row-Bot.
   Route: /docs/. The Row-Bot user guide: install, first steps, everyday use, settings, connections, privacy and troubleshooting.
 - [Getting Started](/docs/getting-started/)
   Route: /docs/getting-started/. Install Row-Bot, complete first launch, and learn the first choices that matter.
-- [What's New In 5.3](/docs/getting-started/whats-new)
-  Route: /docs/getting-started/whats-new. The highlights of Row-Bot 5.3 with links to each guide, and what to know before upgrading from 5.2.
+- [What's new in 5.6](/docs/getting-started/whats-new)
+  Route: /docs/getting-started/whats-new. The highlights of Row-Bot 5.6 with links to each guide, what to know before upgrading from 5.5.2, and summaries of 5.5 and 5.4.
 - [Installation](/docs/getting-started/installation)
   Route: /docs/getting-started/installation. Install Row-Bot on Windows, macOS or Linux, see where it keeps your data, move from 5.1, uninstall, or run it from source.
 - [Row-Bot In Your Browser](/docs/getting-started/in-your-browser)
@@ -34,6 +34,8 @@ Public documentation index for Row-Bot.
   Route: /docs/guides/morning-brief. Row-Bot's morning brief: when it appears, what it covers, how it ends, how to change it, and the optional end-of-day wrap-up.
 - [Chat](/docs/chat/)
   Route: /docs/chat/. Use Row-Bot conversations: the composer, models, incognito chats, attachments, tables, charts, choices and visuals in answers, pages, questions, context and token usage, apps and skills in a chat, approvals, the details card, and the conversation library.
+- [Projects](/docs/projects/)
+  Route: /docs/projects/. Group related chats in a project, give them shared instructions and starting settings, keep what they teach Row-Bot together, and run the project from one chat.
 - [Model Picker](/docs/chat/model-picker)
   Route: /docs/chat/model-picker. Choose a conversation's model from one list across local, subscription, pay-per-use and custom providers, and troubleshoot missing models.
 - [Reasoning Controls](/docs/chat/reasoning-controls)
@@ -49,11 +51,11 @@ Public documentation index for Row-Bot.
 - [Workflows](/docs/guides/workflows)
   Route: /docs/guides/workflows. Create, run, schedule, edit, deliver, and troubleshoot Row-Bot workflows.
 - [Designs](/docs/designer/)
-  Route: /docs/designer/. Create decks, documents, landing pages, app mockups and storyboards with Row-Bot, and edit, present, share and export them in a conversation's Design panel.
+  Route: /docs/designer/. Create decks, documents, landing pages, app mockups and storyboards with Row-Bot, and edit, present, share and export them in a conversation's Design panel. Start one by asking in a chat, from Home Overview New design, or from a chat's + menu Add resource... Design.
 - [Code Folders](/docs/developer/)
-  Route: /docs/developer/. Work on a folder or repository from a conversation: bind or clone it, review changes, run checks and use Git in the Developer panel.
+  Route: /docs/developer/. Work on a folder or repository from a conversation: bind or clone it, review changes, run checks and use Git in the Developer panel, and ask Row-Bot from Claude Code, Cursor, Codex or Zed.
 - [Knowledge](/docs/knowledge/)
-  Route: /docs/knowledge/. Explore, search, review and correct what Row-Bot remembers in Home Knowledge, and configure memory in Settings Memory.
+  Route: /docs/knowledge/. Explore, search, review and correct what Row-Bot remembers in Home Knowledge, and configure memory in Settings Memory & documents.
 - [Wiki Vault](/docs/knowledge/wiki-vault)
   Route: /docs/knowledge/wiki-vault. Keep a local Markdown vault of Row-Bot's memories, with readable file names, and sync your edits back.
 - [Knowledge Provenance And Repair](/docs/knowledge/provenance-repair)
@@ -103,13 +105,13 @@ Public documentation index for Row-Bot.
 - [Settings: Providers](/docs/settings/providers)
   Route: /docs/settings/providers. Connect local, hosted, subscription, and custom model providers.
 - [Settings: Models](/docs/settings/models)
-  Route: /docs/settings/models. Choose the main model and the models for Vision, Image and Video, keep your models starred, connect providers, set each local model's own settings, the Cloud reading limit and limits for long work.
+  Route: /docs/settings/models. Choose the main model and the models for Vision, Image, Video and search, keep your models starred, connect providers, set each local model's own settings, the Cloud reading limit and limits for long work.
 - [Settings: Voice](/docs/settings/voice)
   Route: /docs/settings/voice. Configure Talk, dictation, Read aloud, the speech models, and the voice Row-Bot speaks with.
-- [Settings: Memory](/docs/settings/knowledge)
-  Route: /docs/settings/knowledge. Turn remembering on or off, set the overnight Dream Cycle, check graph health, configure the wiki vault, and delete all knowledge in Settings Memory.
-- [Settings: Documents](/docs/settings/documents)
-  Route: /docs/settings/documents. Manage document ingestion, extraction, and vector indexing.
+- [Settings: Memory & documents](/docs/settings/knowledge)
+  Route: /docs/settings/knowledge. Turn remembering on or off, choose what reads your documents, set the overnight Dream Cycle, keep a Markdown copy, and delete all memories in Settings Memory & documents.
+- [Documents: reading and indexing](/docs/settings/documents)
+  Route: /docs/settings/documents. Where document settings are now, and how Row-Bot reads, indexes and stores the documents you add.
 - [Settings: Tracker](/docs/settings/tracker)
   Route: /docs/settings/tracker. Turn tracking on or off, open a tracker to see its entries, start one in chat, and delete trackers.
 - [Settings: Tools](/docs/settings/tools)
@@ -127,7 +129,7 @@ Public documentation index for Row-Bot.
 - [Extend Row-Bot](/docs/extending/)
   Route: /docs/extending/. Choose between built-in tools, Skills, Custom Tools, packages, apps, channels, and accounts, and how Row-Bot sets apps and skills up.
 - [Accounts And Authorisation](/docs/integrations/accounts)
-  Route: /docs/integrations/accounts. Connect your GitHub, Google, Outlook and X accounts as apps, set Google up with Google's Quick setup, sign in to Outlook with Row-Bot's app, use several X accounts, and keep scopes, tokens and data flow understandable.
+  Route: /docs/integrations/accounts. Connect your GitHub, Google, Outlook and X accounts as apps, set Google up with Google's Quick setup, sign in to Outlook with Row-Bot's app, use several Google or X accounts, and keep scopes, tokens and data flow understandable.
 - [Channels](/docs/integrations/channels)
   Route: /docs/integrations/channels. Connect Row-Bot to messaging channels as apps: setup steps, pairing, public addresses, conversations and threads, delivery, and safe external behavior.
 - [Skills](/docs/skills/)
@@ -135,7 +137,7 @@ Public documentation index for Row-Bot.
 - [Packages (Plugins)](/docs/integrations/plugins)
   Route: /docs/integrations/plugins. Add, turn off, and remove packages of apps and skills in Settings Apps.
 - [Hosted And Local Apps (MCP)](/docs/integrations/mcp)
-  Route: /docs/integrations/mcp. How apps that are hosted or run on this computer connect, which of their actions ask first, Windows connectors, the Composio broker, and turning apps off or removing them.
+  Route: /docs/integrations/mcp. How apps that are hosted or run on this computer connect, which of their actions need approval, Windows connectors, the Composio broker, and turning apps off or removing them.
 - [Voice And Buddy](/docs/voice-and-buddy/)
   Route: /docs/voice-and-buddy/. Use Dictate, Talk, Read aloud and Live voice, choose local or cloud speech, and set up Buddy.
 - [Catalog Source Adapters](/docs/extending/source-adapters)

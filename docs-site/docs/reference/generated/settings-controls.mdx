@@ -8,7 +8,7 @@ import GeneratedNotice from '@site/src/components/GeneratedNotice';
 # Settings Controls
 
 <!-- generated-from: frontend/src/features/settings/model.ts -->
-<!-- inventory-hash: 7bed8a658ec13e30 -->
+<!-- inventory-hash: a22ff2dc36c45760 -->
 
 <GeneratedNotice source="frontend/src/features/settings/model.ts" />
 
@@ -22,6 +22,7 @@ Group: General. Open in Row-Bot: `/app-v2/settings/preferences`. Guide: [/docs/s
 | Personality | behaviour tone | `/app-v2/settings/preferences#identity.personality` | `frontend/src/features/settings/model.ts#identity.personality` |
 | Open Row-Bot in | window mode app native browser launch | `/app-v2/settings/preferences#window_mode` | `frontend/src/features/settings/model.ts#window_mode` |
 | Desktop notifications | notify alerts sound toast workflow finished timer approval | `/app-v2/settings/preferences#desktop_notifications` | `frontend/src/features/settings/model.ts#desktop_notifications` |
+| Keep the computer awake | keep going sleep awake power plugged in goal | `/app-v2/settings/preferences#keep_awake` | `frontend/src/features/settings/model.ts#keep_awake` |
 
 ## Appearance Controls
 
@@ -95,10 +96,14 @@ Security: Credentials are stored through the configured secret store; values are
 | Main model | default model chat brain | `/app-v2/settings/models#default-model` | `frontend/src/features/settings/model.ts#default-model` |
 | Backup model | fallback outage down offline failover | `/app-v2/settings/models#backup-model` | `frontend/src/features/settings/model.ts#backup-model` |
 | Vision model | camera images screenshots see look | `/app-v2/settings/models#vision-model` | `frontend/src/features/settings/model.ts#vision-model` |
+| Watch videos with | video watch astra native sound | `/app-v2/settings/models#video-watch` | `frontend/src/features/settings/model.ts#video-watch` |
 | Image model | generation pictures | `/app-v2/settings/models#image-model` | `frontend/src/features/settings/model.ts#image-model` |
 | Video model | clips animate generation | `/app-v2/settings/models#video-model` | `frontend/src/features/settings/model.ts#video-model` |
+| Search model | embedding engine vectors semantic meaning memories documents search runs cloud free memory when idle | `/app-v2/settings/models#search-model` | `frontend/src/features/settings/model.ts#search-model` |
+| Search model files | embedding download repair retry | `/app-v2/settings/models#search-model-files` | `frontend/src/features/settings/model.ts#search-model-files` |
+| Search index | memory index document index rebuild vectors embedding dimensions size | `/app-v2/settings/models#search-index` | `frontend/src/features/settings/model.ts#search-index` |
 | Cloud reading limit | context window tokens cloud advanced | `/app-v2/settings/models#reading-limit` | `frontend/src/features/settings/model.ts#reading-limit` |
-| Limits for long work | helpers helper levels agents time limit goal turns | `/app-v2/settings/models#long-work` | `frontend/src/features/settings/model.ts#long-work` |
+| Limits for long work | helpers helper levels agents time limit | `/app-v2/settings/models#long-work` | `frontend/src/features/settings/model.ts#long-work` |
 | Model catalog | pin models | `/app-v2/settings/models#model-catalog` | `frontend/src/features/settings/model.ts#model-catalog` |
 
 ## Voice Controls
@@ -121,24 +126,18 @@ Dependencies: Voice extras, provider credentials, and OS audio permissions may b
 | Language | language detect automatically voice notes | `/app-v2/settings/voice#language` | `frontend/src/features/settings/model.ts#language` |
 | Live voice | openai realtime gemini live grok speech to speech realtime voice model | `/app-v2/settings/voice#live-voice` | `frontend/src/features/settings/model.ts#live-voice` |
 
-## Memory Controls
+## Memory & documents Controls
 
 Group: Knowledge. Open in Row-Bot: `/app-v2/settings/knowledge`. Guide: [/docs/settings/knowledge](/docs/settings/knowledge).
 
 | Setting | Search keywords | Open in Row-Bot | Source |
 | --- | --- | --- | --- |
 | Dream Cycle | overnight tidy-up background consolidation hours | `/app-v2/settings/knowledge#dream-cycle` | `frontend/src/features/settings/model.ts#dream-cycle` |
-| Graph health | memory graph entities relations | `/app-v2/settings/knowledge#memory-graph` | `frontend/src/features/settings/model.ts#memory-graph` |
-| Wiki vault | obsidian markdown vault path folder | `/app-v2/settings/knowledge#wiki-vault` | `frontend/src/features/settings/model.ts#wiki-vault` |
-
-## Documents Controls
-
-Group: Knowledge. Open in Row-Bot: `/app-v2/settings/documents`. Guide: [/docs/settings/documents](/docs/settings/documents).
-
-| Setting | Search keywords | Open in Row-Bot | Source |
-| --- | --- | --- | --- |
-| Search model | embedding engine vectors | `/app-v2/settings/documents#embedding` | `frontend/src/features/settings/model.ts#embedding` |
-| Upload documents | add files drop | `/app-v2/settings/documents#document-upload` | `frontend/src/features/settings/model.ts#document-upload` |
+| Remember and recall | enable memory on off pause forget | `/app-v2/settings/knowledge#memory_enabled` | `frontend/src/features/settings/model.ts#memory_enabled` |
+| Read documents with | reading model files pdf extraction | `/app-v2/settings/knowledge#processing_model` | `frontend/src/features/settings/model.ts#processing_model` |
+| Markdown copy (Obsidian) | wiki vault publish path folder | `/app-v2/settings/knowledge#wiki-vault` | `frontend/src/features/settings/model.ts#wiki-vault` |
+| Add documents | upload files drop library remove | `/app-v2/?tab=knowledge&view=documents` | `frontend/src/features/settings/model.ts#your-documents` |
+| How your memories link | graph health entities relations groups | `/app-v2/?tab=knowledge&view=activity` | `frontend/src/features/settings/model.ts#memory-graph` |
 
 ## Tracker Controls
 
