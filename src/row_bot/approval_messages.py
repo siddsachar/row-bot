@@ -474,6 +474,8 @@ def _beside(item: Mapping[str, Any]) -> tuple[list[str], bool]:
             said, all_there = ["This changed since you were last asked."], value is True
         elif key == "app_only":
             said, all_there = [], False  # A real payment: only the person approves it, and only in the app.
+        elif key == "incomplete":
+            said, all_there = [], False  # Computer use couldn't read or had to cut some of it, and its text says so.
         elif key in {"scope", "consequence", "origin_and_path"} and isinstance(value, str):
             said, all_there = [f"Page: {value}" if key == "origin_and_path" else value], True
         else:

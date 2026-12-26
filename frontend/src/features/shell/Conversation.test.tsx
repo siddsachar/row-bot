@@ -8,7 +8,15 @@ import {
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ComponentProps } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from 'vitest';
 import type {
   ApprovalView,
   AttachmentView,
@@ -65,7 +73,6 @@ const mock = vi.hoisted(() => ({
     suggestions: [],
   },
   version: 0,
-  path: '/conversations/conversation-a',
   navigate: vi.fn(),
   intent: vi.fn(),
   controlsSettled: vi.fn(),
@@ -123,7 +130,10 @@ vi.mock('react-router-dom', () => ({
     children?: import('react').ReactNode;
   }) => <a href={to}>{children}</a>,
   useNavigate: () => mock.navigate,
-  useLocation: () => ({ pathname: mock.path, search: '' }),
+  useLocation: () => ({
+    pathname: '/conversations/conversation-a',
+    search: '',
+  }),
   useInRouterContext: () => false,
 }));
 vi.mock('../../runtime', () => {
@@ -246,7 +256,6 @@ beforeEach(() => {
   localStorage.clear();
   setHomeDraft('');
   mock.version = 0;
-  mock.path = '/conversations/conversation-a';
   mock.state.selectedConversationId = null;
   mock.state.conversation = null;
   mock.state.projection = null;
@@ -4587,13 +4596,12 @@ async function leavesWhileMade() {
           });
       }),
   );
-  let rendered!: ReturnType<typeof conversation>;
-  await act(async () => {
-    rendered = conversation();
-  });
+  await act(async () => conversation());
   await press('Ask from Home');
-  mock.path = '/library';
-  await act(async () => rendered.rerender(<Conversation onPanel={vi.fn()} />));
+  // The address says Chats; the page itself is still being drawn.
+  const before = window.location.href;
+  window.history.pushState(null, '', '/library');
+  onTestFinished(() => window.history.replaceState(null, '', before));
   await act(async () => finish());
 }
 

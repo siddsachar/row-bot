@@ -116,6 +116,9 @@ class CuaResponse:
     elements: tuple[CuaElement, ...] = ()
     # What a dialog, or a small window such as a message box, says: its plain text, which Cua names only in its tree.
     says: str = field(default="", repr=False)
+    # Plain words that may say who a message goes to ("+3 more", "Cc: Sam Example"), each with the index of the
+    # element before it.
+    loose: tuple[tuple[int, str], ...] = field(default=(), repr=False)
     # The window holds only a tooltip, nothing to act on: WinUI apps show one in a window of its own ("Pop-upHost"),
     # in front of the app's window.
     tooltip: bool = False
@@ -258,6 +261,27 @@ def _read_dialogs(rows: list[str]) -> tuple[set[int], list[str]]:
     return found, says
 
 
+_ADDRESSED = re.compile(r"(?:to|cc|bcc):\s*\S", re.IGNORECASE)
+
+
+def _loose(rows: list[str]) -> tuple[tuple[int, str], ...]:
+    """The plain words that may count what a window leaves out ("+3 more") or name a message's recipients ("Cc: Sam
+    Example"), which Cua gives only in its tree."""
+
+    found: list[tuple[int, str]] = []
+    before = -1
+    for row in rows:
+        line = _TREE_LINE.match(row)
+        if line is not None and line["index"]:
+            before = int(line["index"])
+            continue
+        match = _TEXT_LINE.match(row.lstrip(" ").removeprefix("- "))
+        words = " ".join(match["words"].split()) if match else ""
+        if _ADDRESSED.match(words) or (len(words) <= 40 and any(character.isdigit() for character in words)):
+            found.append((before, words))
+    return tuple(found)
+
+
 def _says(rows: list[str], labels: set[str]) -> str:
     """The plain text among *rows*, less what a control's own name says already (a button's holds its label)."""
 
@@ -327,6 +351,7 @@ def parse_cua_result(result: Any) -> CuaResponse:
         image_height=height,
         elements=tuple(elements),
         says=_says(dialog_rows, {" ".join(element.label.split()).casefold() for element in controls}),
+        loose=_loose(tree),
         tooltip=not controls and any(
             (match := _TREE_LINE.match(row)) is not None and match["role"].casefold().removeprefix("ax") in _TOOLTIP_ROLES
             for row in tree),
