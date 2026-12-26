@@ -255,7 +255,7 @@ def _check_process(spec: dict[str, Any]) -> Outcome:
 
 def _check_command(conversation_id: str, spec: dict[str, Any]) -> Outcome:
     from row_bot.data_paths import workspace_folder
-    from row_bot.developer.git_places import unasked_git_environment
+    from row_bot.developer.git_places import only_named_repositories
     from row_bot.tools.shell_tool import classify_command, shell_argv
 
     command = str(spec.get("command") or "")
@@ -265,7 +265,7 @@ def _check_command(conversation_id: str, spec: dict[str, Any]) -> Outcome:
     if spec.get("reads", classify_command(command) == "safe"):
         if classify_command(command, cwd=folder) != "safe":
             return Outcome(True, "The check stopped: its command no longer only reads here. Set it again.")
-        env = {**os.environ, **unasked_git_environment(folder)}
+        env = {**os.environ, **only_named_repositories()}
     try:
         done = subprocess.run(shell_argv(command, report_cwd=False), cwd=folder, capture_output=True, env=env,  # noqa: S603
                               text=True, encoding="utf-8", errors="replace", timeout=CHECK_SECONDS)

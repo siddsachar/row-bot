@@ -448,15 +448,31 @@ def git_reads_a_lookalike(command: str, cwd: str | os.PathLike[str]) -> bool:
     return False
 
 
-def _unasked_git(command: str, folder: str | os.PathLike[str], safe: bool, lookalike: bool) -> dict[str, str] | None:
-    """What the environment of a Git command that only reads gets, unless the person approved it themself: not on the
-    reviewer's or Hands-off's word alone. None for any other command."""
-    from row_bot.developer.git_places import unasked_git_environment
+OLD_GIT_REFUSAL = ("This folder's own files look like a Git repository, and the Git on this computer is too old to leave "
+                   "them alone, so Row-Bot didn't run the command. Git 2.38 or later can.")
+
+
+def unasked_git(command: str, reads: bool, lookalike: bool, env: Mapping[str, str]) -> dict[str, str] | None:
+    """What *env* gets for a Git command that only *reads*, or that would use *lookalike* files without the person's
+    own yes (the reviewer's or Hands-off's isn't one): Git leaves such files alone. None for any other command. A
+    ValueError says why it can't run: a Git too old to be told that."""
+    from row_bot.developer.git_places import git_too_old, only_named_repositories
+
+    if not reads or not _USES_GIT.search(command):
+        return None
+    if lookalike and git_too_old(env):
+        raise ValueError(OLD_GIT_REFUSAL)
+    return only_named_repositories(env)
+
+
+def _added_to_git(command: str, classification: str, lookalike: bool) -> dict[str, str] | None:
+    """``unasked_git`` for a command as just decided."""
     from row_bot.developer.runtime import command_environment
 
-    if not _USES_GIT.search(command) or (not safe and (not lookalike or approval_gate.decided_by() == "person")):
+    alone = lookalike and approval_gate.decided_by() != "person"
+    if not _USES_GIT.search(command) or not (classification == "safe" or alone):
         return None
-    return unasked_git_environment(folder, command_environment(), lookalike=lookalike)
+    return unasked_git(command, True, alone, command_environment())
 
 
 # Ways a command can name the home folder, so "~/.row-bot" and "$env:USERPROFILE\.row-bot" both match.
@@ -1601,11 +1617,15 @@ class ShellTool(BaseTool):
 
         # ── Execute ──────────────────────────────────────────────────────
         try:
+            added = _added_to_git(command, classification, lookalike)
+        except ValueError as exc:
+            return with_approval(approval, f"{BLOCKED_PREFIX}{exc}")
+        try:
             minutes = _wait_minutes(wait_minutes)
             seconds = _wait_seconds(minutes)
             result = session.run_command(command, timeout=seconds, conversation_id=thread_id,
                                          background=background,
-                                         env=_unasked_git(command, session.cwd, classification == "safe", lookalike))
+                                         env=added)
         except Exception as exc:
             from row_bot.background_processes import ProcessStartError
 
@@ -1725,6 +1745,10 @@ class ShellTool(BaseTool):
         if missing:
             return with_approval(approval, missing)
         try:
+            added = _added_to_git(command, classification, lookalike)
+        except ValueError as exc:
+            return with_approval(approval, f"{BLOCKED_PREFIX}{exc}")
+        try:
             record = processes.start(
                 thread_id,
                 shell_argv(command, report_cwd=False),
@@ -1732,7 +1756,7 @@ class ShellTool(BaseTool):
                 folder=str(where),
                 kind="process",
                 env=variables,
-                own_env=_unasked_git(command, where, classification == "safe", lookalike),
+                own_env=added,
                 name=label,
             )
         except (processes.ProcessLimitError, processes.ProcessStartError) as exc:

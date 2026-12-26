@@ -16,7 +16,8 @@ from tests.subsystem.developer.test_edits_and_git_folder import Studio, _new_fil
 pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
 
 LEVELS = {"approve": "Ask", "auto": "Auto", "allow_all": "Auto, by its old name", "full": "Hands-off"}
-NO_REPOSITORY = "not a git repository"
+LEFT_ALONE = "cannot use bare repository"
+TOO_OLD = "too old to leave them alone"
 
 
 @pytest.fixture
@@ -69,6 +70,7 @@ class Shell:
 def old_git(monkeypatch):
     """A Git from before 2.38: it doesn't know the setting, so only what Row-Bot checks itself counts."""
     monkeypatch.setattr(git_places, "only_named_repositories", lambda _base=None: {})
+    monkeypatch.setattr(git_places, "_git_knows_the_setting", lambda _program: False)
 
 
 # ── A folder that only looks like a repository ───────────────────────────────
@@ -96,7 +98,8 @@ def test_a_yes_from_the_person_lets_git_read_it(tmp_path, monkeypatch):
 @pytest.mark.parametrize("level", ["auto", "allow_all", "full"])
 @pytest.mark.parametrize("version", ["this Git", "an older Git"])
 def test_no_other_yes_does(tmp_path, monkeypatch, request, level, version):
-    """Auto's reviewer and Hands-off let the command run, and Git finds no repository there."""
+    """Auto's reviewer and Hands-off let the command run, and Git leaves the folder alone; one too old to be told
+    that isn't started."""
     if version == "an older Git":
         request.getfixturevalue("old_git")
     notes = files_like_git_s(tmp_path / "ws" / "notes")
@@ -107,7 +110,54 @@ def test_no_other_yes_does(tmp_path, monkeypatch, request, level, version):
     assert not shell.cards
     assert bool(shell.reviews) == (level != "full")
     assert all(any("pass for a repository" in risk for risk in risks) for risks in shell.reviews)
-    assert NO_REPOSITORY in said or "bare repository" in said
+    assert (TOO_OLD if version == "an older Git" else LEFT_ALONE) in said
+    assert ("[Exit code" in said) == (version != "an older Git")
+
+
+def test_block_refuses_it(tmp_path, monkeypatch):
+    shell = Shell(files_like_git_s(tmp_path / "ws" / "notes"), monkeypatch, "block")
+
+    assert "BLOCKED" in shell.run("git status")
+    assert not shell.cards
+
+
+@pytest.mark.parametrize("kind", ["--bare", "--separate-git-dir"])
+def test_a_repository_the_person_made_works_once_they_approve(tmp_path, monkeypatch, kind):
+    history = tmp_path / "ws" / "history"
+    subprocess.run(["git", "init", "--quiet", *(["--bare", str(history)] if kind == "--bare" else
+                    [f"--separate-git-dir={history}", str(tmp_path / "ws" / "files")])], check=True, capture_output=True)
+    shell = Shell(history, monkeypatch, "approve")
+    shell.answer = True
+
+    assert "[Exit code: 0" in shell.run("git branch --list")
+    assert len(shell.cards) == 1
+    if kind != "--bare":  # Its working folder names it, so nothing is unclear there.
+        shell.tool._session_for(None)[2].cwd = str(tmp_path / "ws" / "files")
+        assert "On branch" in shell.run("git status")
+        assert len(shell.cards) == 1
+
+
+def test_what_cant_be_read_asks(tmp_path, monkeypatch):
+    (tmp_path / "ws").mkdir()
+    real = pathlib.Path.lstat
+
+    def lstat(path):
+        if path == tmp_path / "ws" / "HEAD":
+            raise PermissionError(13, "fixture")
+        return real(path)
+    monkeypatch.setattr(pathlib.Path, "lstat", lstat)
+    shell = Shell(tmp_path / "ws", monkeypatch, "approve")
+
+    shell.run("git status")
+    assert len(shell.cards) == 1
+
+
+def test_the_look_upwards_starts_nothing(tmp_path, monkeypatch):
+    (tmp_path / "a" / "b").mkdir(parents=True)
+    monkeypatch.setattr(subprocess, "Popen", lambda *_a, **_k: pytest.fail("a program was started"))
+    monkeypatch.setattr(pathlib.Path, "iterdir", lambda _path: pytest.fail("a folder was listed"))
+
+    git_places.finds_a_lookalike(tmp_path / "a" / "b")
 
 
 @pytest.mark.parametrize("level", LEVELS)
@@ -162,7 +212,16 @@ def test_a_developer_command_is_judged_the_same(folder, monkeypatch, level):
         folder.context.reset_context(tokens)
 
     assert (len(cards), len(reviews)) == {"approve": (1, 0), "full": (0, 0)}.get(level, (0, 1))
-    assert (NO_REPOSITORY in said or "bare repository" in said) == (level != "approve"), said
+    assert (LEFT_ALONE in said) == (level != "approve"), said
+
+
+def test_a_developer_command_isnt_started_with_an_older_git(folder, old_git):
+    files_like_git_s(folder.repo / "notes")
+    other = folder.storage.add_or_update_local_workspace(str(folder.repo / "notes"))
+
+    result = folder.tool.run_workspace_shell_command(other.path, "git status", "full", workspace_id=other.id,
+                                                     thread_id=folder.thread_id, confirmed=True, by_person=False)
+    assert result.returncode is None and TOO_OLD in result.stderr
 
 
 def test_a_developer_command_in_an_ordinary_folder_asks_nothing(folder):
@@ -199,6 +258,8 @@ def test_a_repository_s_own_folders_are_told_apart(tmp_path):
     assert not git_places.finds_a_lookalike(tmp_path / "repo")
     assert not git_places.finds_a_lookalike(tmp_path / "repo" / "a" / "b")
     assert not git_places.finds_a_lookalike(tmp_path / "half")
+    files_like_git_s(tmp_path / "repo")  # Its own .git comes first, for Git too.
+    assert not git_places.finds_a_lookalike(tmp_path / "repo" / "a")
     for asks in ("history", "notes", "notes/sub", "notes/objects"):
         assert git_places.finds_a_lookalike(tmp_path / asks), asks
 

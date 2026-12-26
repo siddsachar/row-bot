@@ -7,29 +7,41 @@ Row-Bot's own calls find no repository there.
 
 from __future__ import annotations
 
+import functools
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 from collections.abc import Mapping
 
 _HEAD = re.compile(rb"ref: ?refs/|[0-9a-f]{40}")
 
 
+def _there(path: pathlib.Path) -> bool:
+    """``os.path.lexists``, but one that can't be looked at is an OSError, not a no."""
+    try:
+        path.lstat()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return True
+
+
 def looks_like_git_folder(folder: pathlib.Path) -> bool:
     """Whether *folder*'s own files could make Git read it as a repository's data."""
-    def there(name: str) -> bool:
-        return os.path.lexists(folder / name)
-
-    return there("HEAD") and (there("commondir") or (there("objects") and there("refs")))
+    return _there(folder / "HEAD") and (
+        _there(folder / "commondir") or (_there(folder / "objects") and _there(folder / "refs")))
 
 
 def _is_repository(git: pathlib.Path) -> bool:
     """Whether ``.git`` is one that Git takes: a repository's folder, or a file that names one."""
+    if not _there(git):
+        return False
     if git.is_file():
         with git.open("rb") as handle:
             return handle.read(8) == b"gitdir: "
-    if not looks_like_git_folder(git):
+    if not looks_like_git_folder(git) or not (
+            (git / "commondir").is_file() or ((git / "objects").is_dir() and (git / "refs").is_dir())):
         return False
     with (git / "HEAD").open("rb") as handle:
         return _HEAD.match(handle.read(64)) is not None
@@ -47,10 +59,10 @@ def finds_a_lookalike(start: str | os.PathLike[str]) -> bool:
 
 def _lookalike_first(here: pathlib.Path) -> bool:
     for folder in (here, *here.parents):
-        if looks_like_git_folder(folder):
-            return True
         if _is_repository(folder / ".git"):
             return False
+        if looks_like_git_folder(folder):
+            return True
     return False
 
 
@@ -63,12 +75,22 @@ def only_named_repositories(base: Mapping[str, str] | None = None) -> dict[str, 
             f"GIT_CONFIG_VALUE_{index}": "explicit"}
 
 
-def unasked_git_environment(folder: str | os.PathLike[str], base: Mapping[str, str] | None = None, *,
-                            lookalike: bool = False) -> dict[str, str]:
-    """Variables to add for a command in *folder* that only reads and that the person didn't approve themself:
-    Git finds no repository in *lookalike* files, whatever its version."""
-    none = {"GIT_DIR": str(pathlib.Path(folder) / ".git" / "not-a-repository")} if lookalike else {}
-    return {**only_named_repositories(base), **none}
+@functools.lru_cache(maxsize=8)
+def _git_knows_the_setting(program: str) -> bool:
+    try:
+        done = subprocess.run([program, "--version"], capture_output=True, text=True, timeout=10, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    version = re.search(r"(\d+)\.(\d+)", done.stdout)
+    return version is not None and (int(version[1]), int(version[2])) >= (2, 38)
+
+
+def git_too_old(env: Mapping[str, str]) -> bool:
+    """Whether the Git that *env* finds is from before 2.38, or can't say: ``only_named_repositories`` does nothing
+    there. Asked only for a command that would use a lookalike."""
+    path = next((value for name, value in env.items() if name.upper() == "PATH"), None)
+    program = shutil.which("git", path=path)
+    return program is None or not _git_knows_the_setting(program)
 
 
 def own_git_environment(folder: str | os.PathLike[str], *, reads: bool = True) -> dict[str, str]:

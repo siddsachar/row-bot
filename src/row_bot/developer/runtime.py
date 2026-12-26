@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 
 from row_bot.developer import change_ledger
 from row_bot.developer.change_ledger import FileChange
-from row_bot.developer.git_places import folder_prefix, own_git_environment, unasked_git_environment
+from row_bot.developer.git_places import folder_prefix, own_git_environment
 from row_bot.developer.sandbox import ApprovalDecision, decide_action
 from row_bot.developer.state import ApprovalMode
 from row_bot.process_cancellation import run_cancellable_subprocess
@@ -675,11 +675,13 @@ def _command_environment() -> dict[str, str]:
     return command_environment()
 
 
-def _workspace_environment(root: pathlib.Path, *, reads: bool, lookalike: bool) -> dict[str, str]:
+def _workspace_environment(command: str, *, reads: bool, lookalike: bool) -> dict[str, str]:
     """The same for a command that only *reads* and that the person didn't approve themself: Git uses no folder that
-    only looks like its own."""
+    only looks like its own. A ValueError says why it can't run: a Git too old to be told that."""
+    from row_bot.tools.shell_tool import unasked_git
+
     env = _command_environment()
-    return {**env, **unasked_git_environment(root, env, lookalike=lookalike)} if reads or lookalike else env
+    return {**env, **(unasked_git(command, reads or lookalike, lookalike, env) or {})}
 
 
 def command_environment() -> dict[str, str]:
@@ -1147,13 +1149,18 @@ def run_workspace_command(
             sandbox_pending_change_id=outcome.pending_change_id,
         )
     args = split_command(command)
+    try:
+        env = _workspace_environment(command, reads=action == "run_safe_command" and not reviewed_tool,
+                                     lookalike=lookalike and not confirmed)
+    except ValueError as exc:
+        return CommandResult(command=command, cwd=str(root), returncode=None, stderr=str(exc),
+                             decision=ApprovalDecision("block", str(exc)))
     completed = run_cancellable_subprocess(
         args,
         cwd=str(root),
         timeout=timeout,
         text=True,
-        env=_workspace_environment(root, reads=action == "run_safe_command" and not reviewed_tool,
-                                   lookalike=lookalike and not confirmed),
+        env=env,
     )
     if completed.timed_out:
         return CommandResult(
@@ -1282,14 +1289,19 @@ def run_workspace_shell_command(
             sandbox_pending_change_id=outcome.pending_change_id,
         )
 
+    try:
+        env = _workspace_environment(command, reads=action == "run_safe_command",
+                                     lookalike=lookalike and not (confirmed if by_person is None else by_person))
+    except ValueError as exc:
+        return CommandResult(command=command, cwd=str(root), returncode=None, stderr=str(exc),
+                             decision=ApprovalDecision("block", str(exc)))
     before = _snapshot_changed_files(root)
     completed = run_cancellable_subprocess(
         _platform_shell_args(command),
         cwd=str(root),
         timeout=timeout,
         text=True,
-        env=_workspace_environment(root, reads=action == "run_safe_command",
-                                   lookalike=lookalike and not (confirmed if by_person is None else by_person)),
+        env=env,
     )
     if completed.timed_out:
         return CommandResult(

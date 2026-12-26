@@ -244,6 +244,15 @@ def _whole_workspace_refusal(operation: str, kwargs: dict, root_dir: str) -> str
         return ""
 
 
+def _taken_from_git(source: Path, written: str) -> str:
+    """The refusal for moving Git's own folder, or a file in it, away; a bare repository moves whole, as a folder."""
+    from row_bot.developer.edits import GIT_FOLDER_REFUSAL, in_git_folder, is_git_name
+
+    names = [*written.replace("\\", "/").split("/"), *source.parts]
+    refused = any(is_git_name(name) for name in names) or in_git_folder("", source.parent)
+    return f"{BLOCKED_PREFIX}{GIT_FOLDER_REFUSAL}" if refused else ""
+
+
 def _git_folder_refusal(target: Path, written: str, root_dir: str = "") -> str:
     """The refusal when a file saved as *written* would land in Git's own folder; "" for every other file. The same
     at every approval level, as for Developer's edits."""
@@ -781,7 +790,11 @@ def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
             return _where_saved(operation, result, given, paths[_SAVED_TO[operation]], root_dir)
         return result
 
-    def _moves_into_git(kwargs: dict) -> str:
+    def _moves_git(kwargs: dict) -> str:
+        source = kwargs.get("source_path")
+        if operation == "move_file" and isinstance(source, str) and source.strip() and (
+                refusal := _taken_from_git(_absolute(source, root_dir), source)):
+            return refusal
         to = kwargs.get(_SAVED_TO.get(operation, ""))
         if not isinstance(to, str) or not to.strip():
             return ""
@@ -792,7 +805,7 @@ def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
         given_source = kwargs.get("source_path")
         whole = (_delete_refusal(kwargs, root_dir) if operation == "file_delete" else
                  _whole_workspace_refusal(operation, kwargs, root_dir))
-        if whole:
+        if whole or (operation == "move_file" and (whole := _moves_git(kwargs))):
             return whole
         # A path outside the workspace asks first (5.3.1 B1); inside it, paths are normalised.
         if any(isinstance(kwargs.get(key), str) and _is_outside_workspace(kwargs[key], root_dir)
@@ -848,7 +861,7 @@ def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
     elif operation in _WHOLE_WORKSPACE_REFUSALS:
         # Read by the approval gate before it asks: moving the whole workspace gets no card (5.6 Shell-b).
         _wrapped.row_bot_refuses_first = lambda kwargs: (_whole_workspace_refusal(operation, kwargs, root_dir)
-                                                         or _moves_into_git(kwargs))
+                                                         or _moves_git(kwargs))
 
     # Rename to workspace_*; the scope note goes once, on the tool that saves a new file.
     new_name = _RENAMED.get(tool.name, f"workspace_{tool.name}")
