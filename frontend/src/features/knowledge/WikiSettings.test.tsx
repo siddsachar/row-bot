@@ -213,19 +213,20 @@ const statusLine = () =>
   screen.getByRole('status').closest<HTMLElement>('[data-tone]')!;
 
 it.each([
-  [
-    'nothing is wrong',
-    {},
-    {},
-    '12 saved articles; 0 edits; 0 need review.',
-    'success',
-  ],
+  ['nothing is wrong', {}, {}, 'No edits waiting.', 'success'],
   [
     'there is something to go through',
     { edited: 2, conflicts: 1 },
     {},
-    '12 saved articles; 2 edits; 1 need review. To go through them, choose this folder again with Change….',
+    '2 edits, 1 needs review. To go through them, choose this folder again with Change….',
     'warning',
+  ],
+  [
+    'one article was edited',
+    { edited: 1 },
+    {},
+    '1 edit. To go through it, choose this folder again with Change….',
+    'success',
   ],
   [
     'the copy is off',

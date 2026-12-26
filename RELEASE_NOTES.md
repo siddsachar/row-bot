@@ -60,7 +60,8 @@ one chat can run a whole project.
   you say meanwhile isn't read for memories later. Asked in a chat to turn memory on again, Row-Bot always asks you
   first, also on Hands-off; restoring a backup and **Start from defaults** say so when they turn it on.
 - **No false warning under the Markdown copy** - Settings › Memory & documents no longer asks you to choose the folder
-  again each time you open it. On this computer it shows how many articles are saved and which you edited.
+  again each time you open it. On this computer it says whether edits of yours wait to be synced, and the number of
+  articles counts those Row-Bot wrote, without its own lists or notes of yours in the same folder.
 - **The search model is in Settings › Models** - it finds your memories and your documents, so it moved there from
   Settings › Documents. When search isn't working, Row-Bot says the cause and links to the setting that fixes it.
 

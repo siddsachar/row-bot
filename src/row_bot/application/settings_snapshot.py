@@ -1145,11 +1145,9 @@ def _wiki(root: Path) -> dict[str, Any]:
         try:
             wiki_dir = vault / "wiki"
             if wiki_dir.is_dir():
-                articles = sum(
-                    1
-                    for item in wiki_dir.rglob("*.md")
-                    if item.name not in {"_index.md", "index.md"}
-                )
+                from row_bot.wiki_vault import articles_in
+
+                articles = articles_in(wiki_dir)
             conversations_dir = vault / "conversations"
             if conversations_dir.is_dir():
                 conversations = sum(1 for _item in conversations_dir.rglob("*.md"))
