@@ -167,19 +167,21 @@
 .segmented.phone-settings-theme {
   display: flex;
 }
-/* With large text the choices take a second line rather than lose a word. */
+/* With large text the choices take a second line rather than lose a word.
+   Activity's Show row scrolls sideways instead (activity.css). */
 .segmented.phone-settings-theme,
 .settings-shell[data-mode]
   .settings-page-content
-  .segmented:where(:not(.phone-chips)) {
+  .segmented:where(:not(.phone-chips, .alog-show)) {
   flex-wrap: wrap;
 }
 .segmented.phone-settings-theme .segmented-option,
 .settings-shell[data-mode]
   .settings-page-content
   .segmented-option:where(:not(.phone-chips > *)) {
-  /* Over the 44px every button gets on a touch screen, which is !important. */
-  min-width: max-content !important;
+  /* Never narrower than a finger, nor than its word. */
+  flex-shrink: 0;
+  min-width: var(--phone-tap);
   min-height: var(--phone-tap);
   border: 3px solid transparent;
   border-radius: var(--phone-radius-card);
@@ -189,6 +191,9 @@
 }
 .segmented.phone-settings-theme .segmented-option {
   flex: 1;
+  /* Equal thirds, each as wide as its word: over the 44px every button gets
+     on a touch screen, which is !important. A third is always wider. */
+  min-width: max-content !important;
   justify-content: center;
 }
 .segmented.phone-settings-theme .segmented-option[aria-checked='true'],

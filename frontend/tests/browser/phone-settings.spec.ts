@@ -238,6 +238,8 @@ for (const phone of PHONES)
         '/appearance',
         '/models',
         '/voice',
+        '/activity',
+        '/proactive',
       ]) {
         await page.goto(`/app-v2/settings${path}`);
         await expect(title(page)).toBeVisible();
@@ -292,6 +294,32 @@ for (const phone of PHONES)
           )
           .toEqual([]);
       }
+    });
+
+    test('Activity’s choices stay on one row that scrolls, also at twice the size', async ({
+      page,
+    }) => {
+      await page.goto('/app-v2/settings/activity');
+      const show = page.getByRole('radiogroup', { name: 'Show', exact: true });
+      const last = show.getByRole('radio').last();
+      const rows = () =>
+        show
+          .getByRole('radio')
+          .evaluateAll(
+            (all) =>
+              new Set(all.map((one) => one.getBoundingClientRect().top)).size,
+          );
+      await expect(last).toBeAttached();
+      expect(await rows()).toBe(1);
+      await page.addStyleTag({
+        content: ':root { font-size: 200% !important }',
+      });
+      await expect(show).toHaveClass(/alog-clip-end/);
+      expect(await rows()).toBe(1);
+      await last.tap();
+      await expect(last).toBeChecked();
+      await expect(last).toBeInViewport({ ratio: 0.99 });
+      await assertNoOverflow(page);
     });
 
     test('More settings reaches every other page; Updates is three taps and goes back to More settings', async ({
