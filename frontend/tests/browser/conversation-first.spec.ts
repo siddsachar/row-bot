@@ -318,60 +318,49 @@ for (const pause of [0, 1] as const)
     await expect(composer(page)).toHaveValue('Straight on');
   });
 
-test('what somebody types at once after the New chat shortcut is all in the new chat’s field', async ({
+test('what somebody types while a new chat opens is all in its field, without a click on it', async ({
   page,
 }) => {
-  await newConversation(page);
+  const open = await slowToOpen(page);
+  await page.getByRole('button', { name: 'New chat', exact: true }).click();
+  await expect(opening(page)).toBeVisible();
+  await page.keyboard.type('Book a table', { delay: 20 });
+  open();
+  await page.keyboard.type(' for two', { delay: 20 });
+  await expect(opening(page)).toHaveCount(0);
+  await page.keyboard.type(' at eight', { delay: 20 });
   await expect(composer(page)).toBeFocused();
-  const before = page.url();
+  await expect(composer(page)).toHaveValue('Book a table for two at eight');
+});
+
+test('what somebody types right after the New chat shortcut is all in the new chat’s field', async ({
+  page,
+}) => {
+  const used = await newConversation(page);
+  await send(page, 'Say hello');
+  await expect(
+    page.getByRole('button', { name: 'Stop', exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole('log', { name: 'Conversation' }).getByText('Say hello'),
+  ).toBeVisible();
+  await composer(page).focus();
   let open = () => {};
   const held = new Promise<void>((resolve) => (open = resolve));
   await page.route('**/api/v1/conversations/*/open', async (route) => {
-    await held;
+    if (!route.request().url().includes(used)) await held;
     await route.continue();
   });
-  // A used chat, so the shortcut makes another.
-  await send(page, 'Say hello');
-  await expect(composer(page)).toHaveValue('');
   await page.keyboard.press('ControlOrMeta+Shift+KeyO');
   await page.keyboard.type('Book a table', { delay: 20 });
-  await expect(page).not.toHaveURL(before);
+  await expect(page).not.toHaveURL(new RegExp(used));
   await expect(opening(page)).toBeVisible();
   await page.keyboard.type(' for two', { delay: 20 });
   open();
-  await page.keyboard.type(' tonight', { delay: 20 });
-  await expect(opening(page)).toHaveCount(0);
   await page.keyboard.type(' at eight', { delay: 20 });
-  await expect(composer(page)).toBeFocused();
-  await expect(composer(page)).toHaveValue(
-    'Book a table for two tonight at eight',
-  );
-});
-
-test('PROBE typing after a click on New chat', async ({ page }) => {
-  const open = await slowToOpen(page);
-  await page.getByRole('button', { name: 'New chat', exact: true }).click();
-  const active = () =>
-    page.evaluate(
-      () =>
-        document.activeElement?.id ||
-        document.activeElement?.outerHTML.slice(0, 80),
-    );
-  console.log('PROBE after click', await active());
-  await page.keyboard.type('Book a table', { delay: 20 });
-  await expect(opening(page)).toBeVisible();
-  console.log(
-    'PROBE opening',
-    await active(),
-    await composer(page).inputValue(),
-  );
-  await page.keyboard.type(' for two', { delay: 20 });
-  open();
-  await page.keyboard.type(' tonight', { delay: 20 });
   await expect(opening(page)).toHaveCount(0);
   await expect(composer(page)).toBeFocused();
-  await page.keyboard.type(' at eight', { delay: 20 });
-  console.log('PROBE value', await composer(page).inputValue());
+  await expect(composer(page)).toHaveValue('Book a table for two at eight');
 });
 
 test('Enter while a new chat is still opening sends the message once (R2)', async ({

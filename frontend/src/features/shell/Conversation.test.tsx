@@ -3238,7 +3238,7 @@ it('keeps what was typed while New chat is on its way out of the open chat and m
 });
 
 it.each([
-  ['takes the focus once it has opened', () => {}, true],
+  ['takes the focus as soon as it shows', () => {}, true],
   [
     'still takes the focus from someone who already types',
     () => fireEvent.keyDown(document.body, { key: 'B' }),
@@ -3275,14 +3275,10 @@ it.each([
     );
     expect(mock.navigate).toHaveBeenLastCalledWith('/conversations/made-1');
     await act(async () => meanwhile());
-    // Its own answer comes only now.
+    // It shows only now, and its own answer isn't here yet.
     mock.state.selectedConversationId = 'made-1';
-    mock.state.conversation = {
-      id: 'made-1',
-      title: 'New conversation',
-      revision: '1',
-      pinned: false,
-    };
+    mock.state.conversation = null;
+    mock.state.loadingConversation = true;
     await act(async () =>
       rendered.rerender(<Conversation onPanel={vi.fn()} />),
     );
