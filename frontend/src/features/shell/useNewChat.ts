@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { clientError, rejectedBeforeRunning } from '../../api/errors';
 import type { CommandReceipt } from '../../api/types';
 import { useClientSelector, useRuntime } from '../../runtime';
@@ -33,17 +33,19 @@ type Press = [
   options?: NewChatOptions,
 ];
 
+/**
+ * Where the person is. The address changes with their tap; the router's
+ * location only once the next page is drawn, which a slow phone takes a while
+ * for: a new chat that came meanwhile opened over the page they had chosen.
+ */
+const place = () => `${window.location.pathname}${window.location.search}`;
+
 /** Mount once in the persistent shell. Every New chat entry shares this owner. */
 export default function useNewChat() {
   const handshake = useClientSelector((value) => value.handshake);
   const { controller } = useRuntime();
   const { notify } = useOverlay();
   const navigate = useNavigate();
-  const { pathname, search } = useLocation();
-  const place = useRef('');
-  useLayoutEffect(() => {
-    place.current = `${pathname}${search}`;
-  }, [pathname, search]);
   const instance = handshake?.instance_id ?? '';
   const key = instance ? commandReceipts.scope(instance) : '';
   const [creatingChat, setCreatingChat] = useState(false);
@@ -234,14 +236,14 @@ export default function useNewChat() {
     const from = controller.getSnapshot().selectedConversationId;
     const before = from ? controller.getDraft(from) : null;
     const editsBefore = from ? controller.draftEdits(from) : 0;
-    const pressedAt = place.current;
+    const pressedAt = place();
     const connected = () =>
       alive.current &&
       controller.getSnapshot().handshake?.instance_id === instance;
     /** Still where New chat was pressed: the chat may open over it. */
     const here = () =>
       controller.getSnapshot().selectedConversationId === from &&
-      place.current === pressedAt;
+      place() === pressedAt;
     const opened = (conversationId: string) => {
       setFocusConversationId(conversationId);
       if (voice) startVoiceOnOpen(conversationId, voice);
