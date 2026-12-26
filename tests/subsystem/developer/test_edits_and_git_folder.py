@@ -31,7 +31,7 @@ class Studio:
         self.thread_id = self.storage.ensure_workspace_thread(self.workspace.id)
         self.root = self.repo
         monkeypatch.setattr(self.tool, "interrupt", lambda _card: True)
-        self.level("allow_all")
+        self.level("full")
         self.tokens = self.context.set_context(workspace_id=self.workspace.id, thread_id=self.thread_id)
 
     def level(self, mode: str) -> None:
@@ -91,7 +91,7 @@ def test_a_file_is_never_written_there(studio, path):
     assert studio.files() == before
 
 
-@pytest.mark.parametrize("mode", ["approve", "auto", "allow_all"])
+@pytest.mark.parametrize("mode", ["approve", "auto", "full"])
 def test_no_approval_level_opens_it(studio, mode):
     studio.level(mode)
     before = studio.files()
@@ -147,7 +147,7 @@ def test_generated_media_stays_out(folder, monkeypatch):
     with pytest.raises(ValueError, match=REFUSAL):
         folder.edits.import_conversation_media(
             workspace_id=folder.workspace.id, thread_id=folder.thread_id, media_ref=f"{folder.thread_id}:one",
-            path=".git/picture.png", approval_mode="allow_all")
+            path=".git/picture.png", approval_mode="full")
     assert folder.files() == before
 
 
