@@ -111,14 +111,7 @@ def _workspace_info() -> str:
 
 
 def _active_approval_mode() -> str:
-    thread_id = get_thread_id()
-    if thread_id:
-        try:
-            from row_bot.threads import _get_thread_approval_mode
-
-            return _get_thread_approval_mode(thread_id)
-        except Exception:
-            pass
+    """The level of the action this turn is running, as every other tool reads it."""
     try:
         from row_bot.agent import get_approval_mode
 

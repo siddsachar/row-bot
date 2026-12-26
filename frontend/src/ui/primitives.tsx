@@ -396,9 +396,12 @@ export function Menu({
   open,
   onOpenChange,
   tabIndex,
+  note,
 }: {
   label: string;
   actions: MenuAction[];
+  /** A line above the choices, about all of them. */
+  note?: string;
   children?: ReactNode;
   triggerRef?: RefObject<HTMLButtonElement | null>;
   focusAfterClose?: () => HTMLElement | null;
@@ -469,6 +472,9 @@ export function Menu({
             if (target?.isConnected) target.focus({ preventScroll: true });
           }}
         >
+          {note && (
+            <Dropdown.Label className="menu-note">{note}</Dropdown.Label>
+          )}
           {orderMenuActions(actions).map((action, index) => (
             // Two rows may share a label (a headset is a microphone and a speaker).
             <Fragment key={`${index}:${action.label}`}>

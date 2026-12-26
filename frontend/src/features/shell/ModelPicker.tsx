@@ -51,6 +51,8 @@ export default function ModelPicker({
   status,
   runtimeMode,
   disabled,
+  waits = '',
+  onWait,
   open,
   onOpenChange,
   onChoose,
@@ -73,6 +75,9 @@ export default function ModelPicker({
   status?: ConversationModelStatus | null;
   runtimeMode?: string;
   disabled: boolean;
+  /** Why the model can't change right now; pressing the control says it (*onWait*) instead of opening the list. */
+  waits?: string;
+  onWait?: () => void;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onChoose: (model: ModelChoice) => void;
@@ -158,7 +163,7 @@ export default function ModelPicker({
       {anchor ? (
         <Popover.Anchor virtualRef={anchor as RefObject<HTMLElement>} />
       ) : (
-        <Hint label={hint}>
+        <Hint label={waits ? `${hint} · ${waits}` : hint}>
           <Popover.Trigger asChild>
             <Button
               variant="ghost"
@@ -167,6 +172,12 @@ export default function ModelPicker({
               aria-description={hint}
               aria-haspopup="dialog"
               disabled={disabled}
+              aria-disabled={waits ? true : undefined}
+              onClick={(event) => {
+                if (!waits) return;
+                event.preventDefault();
+                onWait?.();
+              }}
               data-state-model={
                 missing ? 'missing' : unavailable ? 'unavailable' : 'ready'
               }
