@@ -84,8 +84,14 @@ export function useBuddyStill(conversation: string | null): string {
     return () => {
       stop();
       abort.abort();
-      // The still may show it until the next one commits.
-      if (url) revokeLater(url);
+      // The still may show it until the next one commits. None may come (a
+      // chat left before its Buddy was known): it's forgotten as it goes.
+      if (url)
+        revokeLater(url, () =>
+          setStill((shown) =>
+            shown.url === url ? { key: '', url: '' } : shown,
+          ),
+        );
     };
   }, [conversation, key, loadMedia, packId, revision]);
   return still.key === key && !unloading ? still.url : '';

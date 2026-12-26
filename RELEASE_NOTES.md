@@ -176,6 +176,8 @@ one chat can run a whole project.
 - **A tap does what you saw** - when an answer ends just as you press **Stop**, your unfinished message is no longer
   sent, on the computer too. On a phone, a tap on **Keep going** as you type the first letter doesn't send it, and a
   second tap on **Send** doesn't turn **Keep going** on.
+- **Buddy's picture doesn't blink out** - back in a chat, after another you left at once, Buddy's small picture beside
+  the answers could be missing for a moment. Row-Bot's own mark now stands there until it comes.
 - **Empty details stay closed** - after you opened Conversation details in a chat with nothing in them, the chat's next
   visit opened them and closed them again a moment later. They now start closed, and a press still opens them.
 - **A tap elsewhere wins over a new chat** - on a slow phone, a chat started from Home could still open just after you
