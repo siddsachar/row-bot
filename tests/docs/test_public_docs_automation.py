@@ -1126,6 +1126,23 @@ def test_react_settings_pages_and_home_tabs_have_docs_routes() -> None:
     assert all((ROOT / tab["source"]).is_file() for tab in tabs)
 
 
+def test_the_settings_reference_opens_each_row_where_the_apps_own_search_does() -> None:
+    """An Apps row is in the Advanced view (settingsRowHref): a link to the plain page lands on the list."""
+    from scripts.docs.collect_inventory import _settings_model, collect_settings_controls
+
+    own_page = {(row["leaf"], row["anchor"]): row["href"] for row in _settings_model()["rows"] if row.get("href")}
+    routes = {(row["page_id"], row["anchor"]): row["app_route"] for row in collect_settings_controls()}
+
+    assert any(page == "apps" and key not in own_page for key in routes for page in [key[0]])
+    for (page, anchor), route in routes.items():
+        if (page, anchor) in own_page:
+            assert route == f"/app-v2{own_page[page, anchor]}"  # a row that is its own page opens it
+        elif page == "apps":
+            assert route == f"/app-v2/settings/apps?view=advanced#{anchor}"
+        else:
+            assert route == f"/app-v2/settings/{page}#{anchor}"
+
+
 def test_validator_rejects_fake_docs_screenshot_route(monkeypatch) -> None:
     import scripts.docs.validate_public_docs as validator
 

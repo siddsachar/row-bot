@@ -262,11 +262,11 @@ screenshots:
     alt: Settings › Models where models come from, with Local showing Ollama Local connected and the starred models, and Connected with Add a provider and a demo endpoint under Your servers; no credentials are shown.
     docs_pages: [/docs/settings/providers]
     route: /app-v2/settings/models
-    capture_selector: '[data-setting-anchor="connections"]'
+    capture_selector: '[data-setting-anchor~="connections"]'
     expected_text: ["Ollama Local", "Your servers", "Demo Local Endpoint"]
     actions:
-      - scroll_into_view: '[data-setting-anchor="custom-endpoints"]'
-    crop_selector: '[data-setting-anchor="local-models"], [data-setting-anchor="connections"], [data-setting-anchor="custom-endpoints"]'
+      - scroll_into_view: '[data-setting-anchor~="custom-endpoints"]'
+    crop_selector: '[data-setting-anchor~="local-models"], [data-setting-anchor~="connections"], [data-setting-anchor~="custom-endpoints"]'
     crop_margin: 24
   settings-models:
     <<: *desktop

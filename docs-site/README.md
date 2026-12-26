@@ -59,11 +59,16 @@ audit fix or an unreviewed fork merely to silence the report.
 
 ## Publishable GitHub Pages Output
 
-The checked-in `docs/` tree must be generated with the pinned Linux, CPU
-architecture, and Node.js container used by `.github/workflows/docs.yml`.
-Pagefind and bundled asset filenames are platform-dependent, so output
-generated in a different environment can look correct locally but fail
-`sync_github_pages.py --check` on CI.
+On a publish, the Docs workflow builds the site in the pinned Linux, CPU
+architecture and Node.js container of `.github/workflows/docs.yml` and compares
+the checked-in `docs/` tree with it (`sync_github_pages.py --check`). The files
+the build owns (`assets/`, `docs/`, `img/`, `oauth/`, `search/`, `llms.txt`,
+`llms-full.txt` and `sitemap.xml`) must match byte for byte, except a
+hand-curated screenshot, which only has to be there. The Pagefind search index
+is compared by shape: its version, its page count per language, how many
+fragment, index and metadata files it has, and the names of its runtime,
+WebAssembly and style files. The landing page isn't compared. A publish on
+Windows with `python scripts/docs/publish.py` passes that check.
 
 The repository's `.gitattributes` keeps documentation build inputs and
 generated text output at LF line endings on every platform. Existing Windows
@@ -71,8 +76,8 @@ clones created before that policy was added should refresh the affected files
 from Git before regenerating the published tree, while preserving or committing
 any local documentation edits.
 
-On Windows, use Docker Desktop from the repository root to produce the
-canonical artifact:
+If the check reports a stale file, produce the canonical artifact in that
+container; on Windows, with Docker Desktop from the repository root:
 
 ```powershell
 docker run --rm --platform linux/amd64 --mount "type=bind,src=$PWD,dst=/repo" `
