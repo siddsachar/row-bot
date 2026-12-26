@@ -543,6 +543,48 @@ describe("Buddy's stage and pill pages", () => {
     );
   });
 
+  it('measures its request again when its width changes, and only then', async () => {
+    const sizes: (() => void)[] = [];
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(changed: ResizeObserverCallback) {
+          sizes.push(() => changed([], this as unknown as ResizeObserver));
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    const { requests, heights } = await asking('To ana@example.com', 200);
+    const approve = () => screen.queryByRole('button', { name: 'Approve' });
+    expect(approve()).toBeVisible();
+    const asked = requests.length;
+    // The window grew or shrank, its width the same: nothing to ask for.
+    vi.stubGlobal('innerHeight', 280);
+    act(() => {
+      fireEvent(window, new Event('resize'));
+      sizes.forEach((changed) => changed());
+    });
+    expect(requests).toHaveLength(asked);
+    expect(approve()).toBeVisible();
+    const needs = (height: number) =>
+      vi
+        .spyOn(HTMLElement.prototype, 'offsetHeight', 'get')
+        .mockReturnValue(height);
+    // Narrower, the request no longer fits: Approve is gone before anything is painted.
+    needs(400);
+    act(() => {
+      sizes.forEach((changed) => changed());
+      expect(approve()).toBeNull();
+    });
+    expect(heights().at(-1)).toBe(64);
+    needs(200);
+    act(() => sizes.forEach((changed) => changed()));
+    expect(heights().at(-1)).toBe(200);
+    expect(approve()).toBeVisible();
+  });
+
   it('takes a No at once', async () => {
     const { intent } = await asking('To ana@example.com', 200);
     fireEvent.click(screen.getByRole('button', { name: 'Deny' }));

@@ -261,6 +261,12 @@ export class BrowserVoiceAudio implements VoiceAudio {
     );
     const letGo = () => stream.getTracks().forEach((track) => track.stop());
     if (turn !== this.micTurn) return letGo();
+    let lost = false;
+    stream
+      .getAudioTracks()
+      .forEach((track) =>
+        track.addEventListener('ended', () => (lost = true), { once: true }),
+      );
     const context = await captureFrames(stream, {
       frame: (pcm) => this.capture?.frame(pcm),
       level: (level) => this.capture?.level(level),
@@ -280,6 +286,8 @@ export class BrowserVoiceAudio implements VoiceAudio {
       // The browser ends the track when the device goes away.
       track.addEventListener('ended', this.micLost);
     });
+    // Unplugged, or another chosen, while it was being set up.
+    if (lost || deviceChoice().input !== chosen) return this.reopenMic();
     this.tell();
   }
 
@@ -287,7 +295,7 @@ export class BrowserVoiceAudio implements VoiceAudio {
     if (!this.closed && this.stream) void this.reopenMic();
   };
 
-  private async reopenMic() {
+  private async reopenMic(): Promise<void> {
     this.closeMic();
     try {
       await this.openMic();
@@ -303,27 +311,29 @@ export class BrowserVoiceAudio implements VoiceAudio {
   /** A device came or went: go back to the chosen ones when they're here again. */
   private async recheck() {
     if (this.closed) return;
-    const chosen = deviceChoice();
     if (
       this.noInput ||
       (this.stream &&
         this.fellBack.input &&
-        (await connected('inputs', chosen.input)))
+        (await connected('inputs', deviceChoice().input)))
     )
       await this.reopenMic();
-    if (!this.playback || !chosen.output || !canChooseOutput()) return;
-    const present = await connected('outputs', chosen.output);
-    if (present === this.fellBack.output)
-      await this.useSpeaker(present ? chosen.output : '');
+    // Read only now: another speaker may have been chosen while the microphone opened.
+    const { output } = deviceChoice();
+    if (!this.playback || !output || !canChooseOutput()) return;
+    const present = await connected('outputs', output);
+    if (output === deviceChoice().output && present === this.fellBack.output)
+      await this.useSpeaker(present ? output : '');
   }
 
   /** The person chose another microphone or speaker. */
   private async chosen() {
     if (this.closed) return;
-    const chosen = deviceChoice();
-    if (this.stream && chosen.input !== this.micChosen) await this.reopenMic();
+    if (this.stream && deviceChoice().input !== this.micChosen)
+      await this.reopenMic();
+    // Read only now: another speaker may have been chosen while the microphone opened.
     if (this.playback && canChooseOutput())
-      await this.useSpeaker(chosen.output);
+      await this.useSpeaker(deviceChoice().output);
   }
 
   private async useSpeaker(id: string) {

@@ -139,32 +139,36 @@ def test_the_socket_needs_a_live_single_use_ticket(voice):
     assert voice.client.post(url, headers=voice.headers, json=identity).status_code == 410
 
 
-def test_a_hello_the_server_reads_late_still_opens_voice(voice, monkeypatch):
-    """5.6 S10: a cold Talk stalled the server's event loop 5.3 s, and the hello was waited for 5 s, so the socket
-    closed with its hello on the way. The hello is waited for while its ticket lives."""
+@pytest.fixture
+def late(monkeypatch):
+    """The server loop's clock stands still, so how slow this computer is adds nothing; `late(seconds)` moves it."""
     import asyncio
 
+    now = [time.monotonic()]
+    monkeypatch.setattr(asyncio.BaseEventLoop, "time", lambda loop: now[0])
+
+    def by(seconds: float) -> None:
+        now[0] += seconds
+
+    return by
+
+
+def test_a_hello_the_server_reads_late_still_opens_voice(voice, late):
+    """5.6 S10: a cold Talk stalled the server's event loop 5.3 s, and the hello was waited for 5 s, so the socket
+    closed with its hello on the way. The hello is waited for while its ticket lives."""
     started = _start(voice.client, voice.headers, voice.conversation, voice.body)
-    late = [0.0]
-    loop_time = asyncio.BaseEventLoop.time
-    monkeypatch.setattr(asyncio.BaseEventLoop, "time", lambda loop: loop_time(loop) + late[0])
     with voice.client.websocket_connect(STREAM, headers={"Origin": "http://localhost"}) as socket:
-        late[0] = 6.0  # The server's loop runs 6 s late before it reads the hello.
+        late(6.0)  # The server's loop runs 6 s late before it reads the hello.
         socket.send_text(json.dumps({"type": "hello", "ticket": started["ticket"]}))
         _until(socket, "ready")
         _end(socket)
 
 
-def test_a_socket_opened_before_its_ticket_still_waits_for_the_hello(voice, monkeypatch):
+def test_a_socket_opened_before_its_ticket_still_waits_for_the_hello(voice, late):
     """A window may open the socket and then ask for its ticket: with no ticket alive yet, the hello is still
     waited for a few seconds, not closed at once."""
-    import asyncio
-
-    late = [0.0]
-    loop_time = asyncio.BaseEventLoop.time
-    monkeypatch.setattr(asyncio.BaseEventLoop, "time", lambda loop: loop_time(loop) + late[0])
     with voice.client.websocket_connect(STREAM, headers={"Origin": "http://localhost"}) as socket:
-        late[0] = 4.0  # The ticket comes 4 s after the socket opened.
+        late(4.0)  # The ticket comes 4 s after the socket opened.
         started = _start(voice.client, voice.headers, voice.conversation, voice.body)
         socket.send_text(json.dumps({"type": "hello", "ticket": started["ticket"]}))
         _until(socket, "ready")

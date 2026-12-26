@@ -217,6 +217,9 @@ BROWSER_SMOKE_SPECS = (
     # A message from a phone's Home over a slow, stale or lossy link: always its own new chat, or kept in the
     # box; unsent text survives a reload and the app closing. Appended likewise.
     "phone-ask",
+    # Apps and Skills on a phone: one header line, filters inside the search, Advanced behind ⋯, and an app's
+    # maker, warning and where words go without a tap. Appended likewise.
+    "phone-apps",
     # Opening a chat on a phone: asked for once, on the tap, whichever way; the chat left behind never shows on
     # the way; Back returns to the same place in Chats. Appended likewise.
     "phone-open-chat",
