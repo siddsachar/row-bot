@@ -62,7 +62,7 @@ import {
 const LISTED_NOTE =
   'Your models come first. Star more in a provider or the Catalog below.';
 import DefaultModelPicker from './DefaultModelPicker';
-import VideoWatchRow from './VideoWatchRow';
+import VideoWatchRow, { videoWatchShown } from './VideoWatchRow';
 import { modelRefName, splitModelLabel } from '../shell/model-choices';
 
 type Surface = 'chat' | 'vision' | 'image' | 'video' | 'voice';
@@ -790,7 +790,12 @@ export default function ModelsPanel({
               icon={<Glyph size={16} aria-hidden />}
               tone={tone}
               off={!on}
-              anchor={`${surface}-model`}
+              anchor={
+                surface === 'vision' &&
+                !(on && videoWatchShown(state.video_watch))
+                  ? 'vision-model video-watch'
+                  : `${surface}-model`
+              }
               bind={false}
               className="settings-job-row"
               status={

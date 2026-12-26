@@ -2213,7 +2213,7 @@ function useSettingDraft(
 
 /**
  * The chosen cloud speech part's key: entered here (Deepgram, AssemblyAI,
- * ElevenLabs, Cartesia) or in Providers (OpenAI, Google), and what runs
+ * ElevenLabs, Cartesia) or in Models (OpenAI, Google), and what runs
  * until it is there.
  */
 function CloudSpeechKey({
@@ -2234,9 +2234,7 @@ function CloudSpeechKey({
           <StatusLine
             tone="warning"
             action={
-              <Link to="/settings/models#providers-api">
-                Add it in Providers
-              </Link>
+              <Link to="/settings/models#providers-api">Add it in Models</Link>
             }
           >
             Not set

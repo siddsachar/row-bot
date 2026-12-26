@@ -927,12 +927,17 @@ it('on Models, adds servers only from Add a provider and shows the list once one
   expect(
     screen.queryByRole('button', { name: 'Add custom endpoint' }),
   ).toBeNull();
+  // Nothing to land on: Add a provider takes a link to the servers.
+  const anchor = () =>
+    document.querySelector('[data-setting-anchor="custom-endpoints"]');
+  expect(anchor()).toBeNull();
   view.unmount();
   props.load.mockResolvedValue(page);
   render(<ProviderConfiguration {...props} compact addFromGallery />);
   expect(
     await screen.findByRole('heading', { name: 'Your servers' }),
   ).toBeVisible();
+  expect(anchor()).toContainElement(screen.getByText('Synthetic endpoint'));
   expect(screen.getByText('Synthetic endpoint')).toBeVisible();
   expect(
     screen.queryByRole('button', { name: 'Add custom endpoint' }),

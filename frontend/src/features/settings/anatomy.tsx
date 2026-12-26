@@ -658,7 +658,9 @@ export function useSettingsAnchor(root: HTMLElement | null) {
       if (target) return hold();
       const found = [
         ...root.querySelectorAll<HTMLElement>('[data-setting-anchor]'),
-      ].find((element) => element.dataset.settingAnchor === anchor);
+      ].find((element) =>
+        element.dataset.settingAnchor?.split(' ').includes(anchor),
+      );
       if (!found) return;
       for (
         let parent = found.parentElement;
@@ -696,9 +698,13 @@ export function useSettingsAnchor(root: HTMLElement | null) {
         if (
           !active ||
           active === document.body ||
-          active.closest('.settings-navigation-search, .settings-pane-title')
+          active.closest(
+            '.settings-navigation-search, .settings-pane-title, .settings-shell-header h1',
+          )
         ) {
-          if (!hit.hasAttribute('tabindex')) hit.tabIndex = -1;
+          // A button takes focus already, and Tab must still reach it.
+          if (hit.tabIndex < 0 && !hit.hasAttribute('tabindex'))
+            hit.tabIndex = -1;
           hit.focus({ preventScroll: true });
         }
         settleUntil = performance.now() + SETTLE_MS;

@@ -65,7 +65,7 @@ _PRIVATE_PATH = re.compile(
 # Each problem's one fix (Phase 18): where a kept check that warns or fails
 # is put right by hand, and what it is called there.
 _PLACES: dict[str, tuple[str, str]] = {
-    "cloud-api": ("/settings/models#providers-api", "Providers"),
+    "cloud-api": ("/settings/models#providers-api", "Models"),
     "tunnel": ("/settings/access#tunnel", "Public link"),
     "github": ("/settings/apps/github", "GitHub"),
     "workflows": ("/?tab=workflows", "Workflows"),

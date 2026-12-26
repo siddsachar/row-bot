@@ -162,7 +162,7 @@ it('a relayed front: microphone frames go up the socket, its speech plays and a 
   sockets[0].emit({ type: 'error', code: 'realtime_auth_unavailable' });
   expect(live.getSnapshot()).toMatchObject({
     orb: 'ended',
-    error: 'The provider refused its key. Check it in Providers.',
+    error: 'The provider refused its key. Check it in Models.',
   });
 });
 

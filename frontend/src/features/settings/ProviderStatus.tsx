@@ -38,7 +38,7 @@ import {
   type Tone,
 } from '../../ui/primitives';
 import { humanizeToken, savedKeyWords } from '../../ui/format';
-import { SettingsGroup, SettingsRefresh } from './anatomy';
+import { SettingsGroup, SettingsRefresh, useTabForAnchor } from './anatomy';
 import { Drawer, ModalTask } from '../../ui/overlays';
 import ProviderSettingsPanel from './ProviderSettingsPanel';
 import type { createProviderSettingsSessions } from './provider-settings-sessions';
@@ -292,6 +292,7 @@ export default function ProviderStatus({
   openProvider = '',
   onSheetClosed,
   onAddServer,
+  noServers = false,
   onDownload,
   chatgptAccounts,
 }: {
@@ -324,6 +325,8 @@ export default function ProviderStatus({
   models?: (card: ProviderLiveCard) => ReactNode;
   /** The provider whose sheet opens first (`?provider=` in a link). */
   openProvider?: string;
+  /** No server of the person's own is saved, so links to them lead to Add a provider. */
+  noServers?: boolean;
   /** The sheet closed, so the link that opened it can open it again. */
   onSheetClosed?: () => void;
   /**
@@ -350,7 +353,12 @@ export default function ProviderStatus({
     onSheetClosed?.();
   };
   const [adding, setAdding] = useState(false);
-  const [tab, setTab] = useState('');
+  // A link to where a key goes, or a sign-in, opens Add a provider on that kind.
+  const [tab, setTab] = useTabForAnchor<string>('', {
+    'providers-api': 'api',
+    'providers-subscription': 'subscription',
+    'custom-endpoints': 'server',
+  });
   const [find, setFind] = useState('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState('');
@@ -543,6 +551,17 @@ export default function ProviderStatus({
               offerDownload(item.id)),
         )
       : [];
+  // Links to a kind with nothing connected lead to Add a provider: its key goes there.
+  const addAnchors = [
+    ...(['subscription', 'api'] as const)
+      .filter(
+        (group) =>
+          waiting(group).length > 0 &&
+          !tiles.some((card) => card.group === group),
+      )
+      .map((group) => `providers-${group}`),
+    ...(onAddServer && noServers ? ['custom-endpoints'] : []),
+  ].join(' ');
   const galleryTab = tabs.some((item) => item.id === tab)
     ? tab
     : (tabs[0]?.id ?? '');
@@ -806,6 +825,7 @@ export default function ProviderStatus({
               <button
                 type="button"
                 className="settings-provider-add"
+                data-setting-anchor={addAnchors || undefined}
                 aria-haspopup="dialog"
                 onClick={() => setAdding(true)}
               >

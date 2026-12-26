@@ -3486,12 +3486,12 @@ const CATALOG: Record<string, Entry> = {
     RETRY,
   ],
   realtime_auth_unavailable: [
-    'Live voice: the provider refused the key. Check it in Providers.',
+    'Live voice: the provider refused the key. Check it in Models.',
     'review',
     PROVIDERS,
   ],
   realtime_key_missing: [
-    'Live voice needs this provider’s API key. Add it in Providers.',
+    'Live voice needs this provider’s API key. Add it in Models.',
     'review',
     PROVIDERS,
   ],

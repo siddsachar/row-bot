@@ -456,6 +456,7 @@ export default function Library({
             className={
               phone ? 'library-search phone-memory-search' : 'apps-search'
             }
+            data-setting-anchor={kind === 'skill' ? 'skill-library' : undefined}
           >
             <Search size={phone ? 18 : 16} aria-hidden />
             <span className="visually-hidden">Search {many}</span>

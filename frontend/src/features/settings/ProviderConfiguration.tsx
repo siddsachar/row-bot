@@ -232,6 +232,15 @@ export class ProviderConfigurationSession {
   }
 }
 
+/** The servers are read and none is saved. */
+export function useNoServers(session?: ProviderConfigurationSession) {
+  return useSyncExternalStore(
+    session?.subscribe ?? noSubscription,
+    () => session?.getSnapshot().page?.items.length === 0,
+  );
+}
+const noSubscription = () => () => {};
+
 export type ProviderConfigurationProps = {
   compact?: boolean;
   /**
@@ -857,7 +866,12 @@ export default function ProviderConfiguration(
         className="stack settings-provider-endpoints"
         aria-label="Custom / Self-Hosted Endpoints"
         aria-busy={!!state.busy}
-        data-setting-anchor="custom-endpoints"
+        // With none saved there is nothing here: Add a provider takes its links.
+        data-setting-anchor={
+          props.addFromGallery && !page?.items.length && !state.error
+            ? undefined
+            : 'custom-endpoints'
+        }
       >
         {(!props.addFromGallery || !!page?.items.length) && (
           <h3 className="settings-provider-group-heading">Your servers</h3>

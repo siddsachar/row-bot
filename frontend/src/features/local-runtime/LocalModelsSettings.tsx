@@ -385,7 +385,7 @@ export default function LocalModelsSettings({
   return (
     <SettingsGroup
       title="Local"
-      anchor="local-models"
+      anchor="local-models providers-local"
       note={`Models that run ${inDocker ? `on ${DOCKER_COMPUTER}` : place.on}: private and free.`}
       meta={
         <IconButton

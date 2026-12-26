@@ -390,7 +390,7 @@ test('Settings › Models › Local lists Row-Bot’s download among the local r
 }, testInfo) => {
   await fixture(page, '/__e1_fixture/local-runtime/installed');
   await page.goto('/app-v2/settings/models');
-  const group = page.locator('[data-setting-anchor="local-models"]');
+  const group = page.locator('[data-setting-anchor~="local-models"]');
   await expect(group).toContainText('Download with Row-Bot (llama.cpp)');
   await expect(group).toContainText('Ready · 1 model');
   await expect(

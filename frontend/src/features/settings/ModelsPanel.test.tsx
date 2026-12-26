@@ -347,28 +347,40 @@ it('renders actual defaults and limits while leaving catalog rows unloaded', asy
   ).not.toBeInTheDocument();
 });
 
-it('has a row for every Models result of Settings search', async () => {
-  // Watch videos with shows once a native route can be chosen (W4).
-  show(fixture({ ...baseState, video_watch: structuredClone(watchChoices) }));
-  await screen.findByRole('button', { name: 'Main model' });
-  await screen.findByRole('spinbutton', { name: /How deep helpers go/ });
-  const rendered = new Set(
-    [...document.querySelectorAll<HTMLElement>('[data-setting-anchor]')].map(
-      (element) => element.dataset.settingAnchor,
-    ),
-  );
-  // The connected providers' rows belong to their own list (ProviderStatus).
-  expect(
-    settingsRows
-      .filter(
-        (row) =>
-          row.leaf === 'models' &&
-          !/^(providers-|custom-endpoints|connections$)/.test(row.anchor) &&
-          !rendered.has(row.anchor),
-      )
-      .map((row) => row.label),
-  ).toEqual([]);
-});
+it.each([
+  ['with the ways to watch videos', true],
+  // Watch videos with shows once a native route can be chosen (W4): until then
+  // its links lead to Vision.
+  ['on a new profile', false],
+])(
+  'has a row for every Models result of Settings search, %s',
+  async (_, ways) => {
+    show(
+      fixture({
+        ...baseState,
+        video_watch: ways ? structuredClone(watchChoices) : undefined,
+      }),
+    );
+    await screen.findByRole('button', { name: 'Main model' });
+    await screen.findByRole('spinbutton', { name: /How deep helpers go/ });
+    const rendered = new Set(
+      [
+        ...document.querySelectorAll<HTMLElement>('[data-setting-anchor]'),
+      ].flatMap((element) => element.dataset.settingAnchor!.split(' ')),
+    );
+    // The connected providers' rows belong to their own list (ProviderStatus).
+    expect(
+      settingsRows
+        .filter(
+          (row) =>
+            row.leaf === 'models' &&
+            !/^(providers-|custom-endpoints|connections$)/.test(row.anchor) &&
+            !rendered.has(row.anchor),
+        )
+        .map((row) => row.label),
+    ).toEqual([]);
+  },
+);
 
 it('gives the four jobs one row each: name, purpose, switch, picker (B229)', async () => {
   show();

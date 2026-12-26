@@ -1,4 +1,11 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  within,
+  waitFor,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useEffect, useState } from 'react';
 import {
@@ -506,6 +513,21 @@ it('on a phone opens on This phone, Row-Bot and More settings, and a page is one
     expect(screen.getByRole('list', { name: 'Row-Bot' })).toBeVisible();
   } finally {
     status.mockRestore();
+    offPhone();
+  }
+});
+
+it('on a phone a link to a setting takes focus there from the page’s title', async () => {
+  onPhone();
+  try {
+    showPhone('/settings/appearance#layout');
+    await waitFor(() =>
+      expect(document.activeElement).toHaveAttribute(
+        'data-setting-anchor',
+        'layout',
+      ),
+    );
+  } finally {
     offPhone();
   }
 });

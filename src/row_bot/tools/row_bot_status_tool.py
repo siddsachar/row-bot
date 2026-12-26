@@ -1284,7 +1284,7 @@ def _query_voice() -> str:
             parts = [f"{names(ready)} ready"] if ready else []
             if missing:
                 parts.append(f"{names(missing)} {'needs' if len(missing) == 1 else 'need'} a key "
-                             f"(the person adds it in [Providers]({LIVE_VOICE_PROVIDERS_LINK}))")
+                             f"(the person adds it in [Models]({LIVE_VOICE_PROVIDERS_LINK}))")
             lines.append(f"- Live voice: {'; '.join(parts)}")
             lines.append(f"- Realtime brain strategy: {VOICE_BRAIN_STRATEGY}")
             lines.append(f"- Realtime direct normal-tool access: {REALTIME_DIRECT_TOOL_POLICY}")

@@ -2692,6 +2692,15 @@ it('starts the fix at once when opened from Needs you, and only once', async () 
   );
 });
 
+it('a link to Find or add skills lands on the search of the skills', async () => {
+  show('/settings/skills', { integrationItems: vi.fn(async () => page([])) });
+  expect(
+    (await screen.findByRole('searchbox', { name: 'Search skills' })).closest(
+      '[data-setting-anchor]',
+    ),
+  ).toHaveAttribute('data-setting-anchor', 'skill-library');
+});
+
 it('lists two skills for one app by their own names, never twice as the app', async () => {
   const github = {
     id: 'github',

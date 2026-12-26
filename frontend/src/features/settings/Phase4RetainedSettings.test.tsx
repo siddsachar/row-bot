@@ -4397,7 +4397,7 @@ it('says whose servers hear the voice, what it costs and that it needs a key unt
   ).toBeVisible();
 });
 
-it('a Google key lives in Providers, and Speak with names who reads the text, voice notes included', () => {
+it('a Google key lives in Models, and Speak with names who reads the text, voice notes included', () => {
   showCloudVoice('gemini_transcribe', 'gemini_tts');
   expect(screen.getByText('Talk listens with Google')).toBeVisible();
   expect(
@@ -4405,12 +4405,12 @@ it('a Google key lives in Providers, and Speak with names who reads the text, vo
       'Text goes to Google to be spoken. About $0.04 a minute of speech (Google’s prices, 23 Nov 2026).',
     ),
   ).toBeVisible();
-  // No key yet: Kokoro speaks, and the note says so; the key is added in Providers.
+  // No key yet: Kokoro speaks, and the note says so; the key is added in Models.
   expect(
     screen.getByText(/voice-note replies speak with Kokoro/),
   ).toBeVisible();
   expect(
-    screen.getByRole('link', { name: 'Add it in Providers' }),
+    screen.getByRole('link', { name: 'Add it in Models' }),
   ).toHaveAttribute('href', '/settings/models#providers-api');
   expect(screen.getByLabelText('Voice')).toHaveValue('Kore');
   expect(screen.getByLabelText('Describe the voice')).toBeVisible();
