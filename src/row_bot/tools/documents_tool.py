@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import logging
-from typing import Literal
+from typing import Any, Literal
 
 from langchain_core.tools import StructuredTool
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from row_bot.tools import registry
 from row_bot.tools.base import BaseTool, NullMeansUnset
@@ -18,6 +18,14 @@ class DocumentsInput(NullMeansUnset):
     query: str
     mode: Literal["search", "outline", "deep_read"] = "search"
     document: str = Field(default="", description="its name")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _an_outline_asks_nothing(cls, values: Any) -> Any:
+        # Required of the model, so that a search always has one; an outline without it is no mistake.
+        if isinstance(values, dict) and values.get("mode") == "outline" and values.get("query") is None:
+            return {**values, "query": ""}
+        return values
 
 
 class DocumentsTool(BaseTool):
@@ -53,7 +61,7 @@ class DocumentsTool(BaseTool):
         return {self.name}
 
     def as_langchain_tool(self) -> StructuredTool:
-        def _run(query: str, mode: str = "search", document: str = "") -> str:
+        def _run(query: str = "", mode: str = "search", document: str = "") -> str:
             from langgraph.errors import GraphBubbleUp
 
             try:

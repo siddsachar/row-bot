@@ -368,6 +368,20 @@ def test_it_stays_within_the_documents_the_chat_is_about_and_asks_which_when_uns
     assert "Garden notes.txt" in _call(thread, query=QUESTION, mode="deep_read")
 
 
+def test_an_outline_needs_no_query_and_a_search_still_does(chat, knowledge) -> None:
+    from pydantic import ValidationError
+
+    thread, _reader, _where = chat
+
+    # A model leaves the query out of an outline: there is nothing to ask.
+    assert "Lease.pdf" in _call(thread, mode="outline", document="Lease.pdf")
+    assert _call(thread, query=None, mode="outline", document="Lease.pdf") == _call(
+        thread, query="", mode="outline", document="Lease.pdf")
+    for arguments in ({"document": "Lease.pdf"}, {"mode": "deep_read", "document": "Lease.pdf"}):
+        with pytest.raises(ValidationError, match="query"):
+            _call(thread, **arguments)
+
+
 def test_outline_gives_the_summary_and_sections_without_a_model(chat, knowledge, monkeypatch) -> None:
     import dataclasses
 
