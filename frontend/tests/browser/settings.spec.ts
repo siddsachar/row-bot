@@ -650,8 +650,11 @@ test('Wiki uses an authorized vault and imports only the explicitly reviewed ext
     name: 'Markdown copy (Obsidian)',
     exact: true,
   });
-  // The folder row's status line says what to do.
-  await expect(wiki.getByText(/^Choose (this|a) folder/)).toBeVisible();
+  // Nothing is asked for yet: the folder row's status line says how the saved
+  // folder stands (off here, or on after another of these tests).
+  await expect(
+    wiki.getByText(/^(Off\. Row-Bot writes nothing here|\d+ saved articles)/),
+  ).toBeVisible();
   await wiki.getByRole('button', { name: /^(Choose|Change)…$/ }).click();
   await expect(wiki.getByText(/Folder chosen/)).toBeVisible();
   const enabled = wiki.getByRole('switch', { name: 'Keep a Markdown copy' });

@@ -5018,7 +5018,9 @@ def create_router(
             scope, validate = await wiki_scope(request, current, folder_grant)
         else:
             scope, validate = None, dispatch_validation(request, current)
-        result = await call(read_wiki_status, scope=scope, validate=validate)
+        # At this computer Row-Bot checks its own saved folder; another device is told to look there.
+        result = await call(read_wiki_status, scope=scope, validate=validate,
+                            saved=on_this_computer(await _context(request)))
         return await respond(request, dto.WikiStatus, result)
 
     @router.post("/settings/wiki/open-folder")
