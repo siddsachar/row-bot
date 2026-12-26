@@ -22,6 +22,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import re
 import sqlite3
 import subprocess
@@ -254,12 +255,19 @@ def _check_process(spec: dict[str, Any]) -> Outcome:
 
 def _check_command(conversation_id: str, spec: dict[str, Any]) -> Outcome:
     from row_bot.data_paths import workspace_folder
-    from row_bot.tools.shell_tool import shell_argv
+    from row_bot.developer.git_places import only_named_repositories
+    from row_bot.tools.shell_tool import classify_command, shell_argv
 
     command = str(spec.get("command") or "")
     folder = str(spec.get("folder") or "") or str(workspace_folder())
+    env = None
+    # Set without a card because it only reads: that is checked again, since the folder's files may have changed.
+    if spec.get("reads", classify_command(command) == "safe"):
+        if classify_command(command, cwd=folder) != "safe":
+            return Outcome(True, "The check stopped: its command no longer only reads here. Set it again.")
+        env = {**os.environ, **only_named_repositories()}
     try:
-        done = subprocess.run(shell_argv(command, report_cwd=False), cwd=folder, capture_output=True,  # noqa: S603
+        done = subprocess.run(shell_argv(command, report_cwd=False), cwd=folder, capture_output=True, env=env,  # noqa: S603
                               text=True, encoding="utf-8", errors="replace", timeout=CHECK_SECONDS)
         output, code = (done.stdout or "") + (done.stderr or ""), done.returncode
     except subprocess.TimeoutExpired:

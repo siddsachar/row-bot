@@ -609,6 +609,7 @@ describe('Developer inspector', () => {
     });
     expect(popover).toHaveTextContent('Runs in');
     expect(popover).toHaveTextContent('Approvals');
+    expect(popover).toHaveTextContent('File editsMade without asking');
     expect(popover).toHaveTextContent('This inspector reads files');
     expect(popover).not.toHaveTextContent('Container network');
     expect(popover).not.toHaveTextContent(/In a container|Prepare container/);

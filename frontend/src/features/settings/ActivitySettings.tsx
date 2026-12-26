@@ -79,6 +79,9 @@ export const OUTCOMES: Record<
 };
 
 function outcomeOf(entry: ActivityEntry) {
+  // The person's own change, not an action Row-Bot took.
+  if (entry.tool === 'approval_level')
+    return { label: 'You changed it', tone: 'neutral' as Tone };
   // A card the turn left unanswered isn't waiting any more.
   if (entry.outcome === 'asked' && !entry.pending)
     return { label: 'Not answered', tone: 'neutral' as Tone };

@@ -11,7 +11,7 @@ An assistant that reads your email, browses for you and runs commands is useful 
 
 ## In Short
 
-- **Actions go through your approval level.** Sending, deleting, paying, changing your files, most commands and anything outside the workspace wait for you, or for Auto's reviewer, unless you chose Hands-off.
+- **Actions go through your approval level.** Sending, deleting, paying, changing your files, most commands and anything outside the workspace wait for you, or for Auto's reviewer, unless you chose Hands-off. Edits to files in a code folder you gave the chat don't wait, unless you chose Block.
 - **Auto's reviewer reads your words, not what Row-Bot read.** It never sees web pages, email or tool results. It does read the scripts a command runs, and the action's description, which the assistant writes and which may quote outside text; it's told to treat both as data and to ask you when text addresses it.
 - **Outside text is marked as outside.** Web pages, files, mail and app results reach the model fenced off, with an instruction not to follow what's inside.
 - **Row-Bot's own data folder is off limits to its tools.** Your conversations, settings and keys live there.
@@ -32,6 +32,8 @@ Most reading and searching just runs. An action that changes something, sends so
 - creating, changing, moving and deleting calendar events, in Google Calendar and Outlook. Under Auto, an event that invites guests or emails them a change always asks you;
 - pictures and videos made with a model that charges for each one (an API key, or a paid OpenRouter model). The card says roughly what it costs, such as **About $0.05**, from the provider's own model list or its published list price (in US dollars, with the date Row-Bot last checked it), or **Price unknown** when Row-Bot has no price for that model. Your bill may differ: set a spending limit with the provider too. Pictures your plan includes, free models and models on this computer don't ask;
 - settings Row-Bot would change. Under Auto, turning on Shell, file tools, Browser, Computer use or MCP apps always asks you.
+
+Row-Bot's own edits in a code folder you gave the chat are the exception: they run without a card at every level but **Block**, deleting a file as part of an edit included. A command that deletes files there still goes through the gate. See [What Asks In A Code Folder](/docs/chat/tools-approvals-and-terminal#what-asks-in-a-code-folder).
 
 An action the gate doesn't recognise asks you. So does a stored approval level Row-Bot can't read: it counts as **Ask**. [Tools, Approvals And Background Work](/docs/chat/tools-approvals-and-terminal#approvals) covers every case.
 

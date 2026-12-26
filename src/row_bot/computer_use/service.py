@@ -112,8 +112,10 @@ _INVOKED_ROLES = frozenset({"button", "splitbutton", "menubutton", "hyperlink", 
 # a box's edges and whole pixels, and an app's own hit region can reach past the box it reports (T3, 23 Dec: 500,50
 # pressed Explorer's menu's Delete, two pixels past its box, with no card).
 _HIT_SLOP = 8
+# The longest text one type sends. More is refused, never cut.
+MOST_TYPED_CHARS = 4000
 # Controls that hold typed words, whose value Cua reads back after a type.
-_HOLDS_WORDS = frozenset({"edit", "textfield", "textbox", "textarea", "searchfield", "combobox", "document"})
+_HOLDS_WORDS = policy.HOLDS_WORDS
 # Plain words, nothing to press: what a tooltip holds.
 _WORD_ROLES = frozenset({"text", "statictext", "tooltip"})
 # A popup smaller than this each way that lists nothing is a tooltip (Paint's "Black" is 84×62); a menu an app draws
@@ -520,6 +522,8 @@ class ComputerUseService:
     # bar's helper gets to start and look at all (about 2.5 s on one Mac, more on a busy one).
     STOP_WAIT_SECONDS = 4.0
     STOP_START_SECONDS = 12.0
+    # How long Buddy's pill gets to be small again once the request it showed whole is answered.
+    PILL_WAIT_SECONDS = 3.0
     # How often the window under teach mode's marks is looked at, and how long they are kept after the run (the
     # stage closes 30 s after it).
     MARKS_LOOK_SECONDS = 0.4
@@ -1096,6 +1100,19 @@ class ComputerUseService:
             raise ComputerError("Row-Bot is waiting for the person's OK and sends no input meanwhile.",
                                 code="waiting", fix="Wait for the person's answer, then take a screenshot.")
 
+    def _wait_for_the_pill(self) -> None:
+        """Buddy's pill grows to show a whole request and takes clicks: once it is answered, from wherever, nothing is
+        sent and the screen isn't copied until its window is small again."""
+
+        deadline = self._clock() + self.PILL_WAIT_SECONDS
+        while self._real_input.pill_grown():
+            if self._clock() >= deadline:
+                logger.warning("Computer use: Buddy's pill stayed grown for %g s", self.PILL_WAIT_SECONDS)
+                raise ComputerError("Buddy's bar still shows a whole request over the screen, so nothing was done.",
+                                    code="foreground", fix="Take a screenshot and try once more. If it happens again, "
+                                                           "tell the person, and that restarting Row-Bot may help.")
+            self._pause(0.05, "pill")
+
     def _set_state(self, session: _Session, state: str, words: str = "") -> None:
         with self._lock:
             session.state = state
@@ -1223,7 +1240,7 @@ class ComputerUseService:
         others = self._other_instances()
         found: list[Window] = []
         for row, pid in candidates:
-            title = " ".join(str(row.get("title") or "").split())[:200]
+            title = " ".join(str(row.get("title") or "").split())[:1000]
             process = str(row.get("app_name") or row.get("name") or "")
             bounds = row.get("bounds") if isinstance(row.get("bounds"), dict) else {}
             try:
@@ -1466,7 +1483,8 @@ class ComputerUseService:
         """
 
         from row_bot.tools import registry
-        from row_bot.tools.shell_tool import PRIVATE_DATA_REFUSAL, classify_command
+        from row_bot.tools.shell_tool import (GIT_UNKNOWN_FOLDER_LINE, GIT_UNKNOWN_FOLDER_RISK, PRIVATE_DATA_REFUSAL,
+                                             classify_command, runs_git)
 
         shell = registry.get_tool("shell")
         command = text.strip()
@@ -1478,13 +1496,19 @@ class ComputerUseService:
                                 f"shell tool: {command[:200]}", code="not_allowed")
         if kind == "private_data":
             raise ComputerError(PRIVATE_DATA_REFUSAL, code="not_allowed")
+        unknown = ""
+        if kind == "safe" and runs_git(command):  # Which folder Git would read isn't known, nor can its settings be set.
+            kind, unknown = "needs_approval", GIT_UNKNOWN_FOLDER_LINE
         if kind == "needs_approval":
             self._approve(
                 session,
                 {"tool": "run_command", "label": "Run shell command",
-                 "description": f"Type into {window.asked_as} and run: {command[:2000]}",
-                 "args": {"command": command[:2000]}},
-                risks=("runs a command in a terminal on this computer",),
+                 # Whole: the card, Buddy and the chat apps each say when it doesn't fit there.
+                 "description": f"Type into {window.asked_as} and run: {command}{unknown}",
+                 "args": {"command": command},
+                 # What the person allowed for this chat's other read-only commands doesn't cover it.
+                 **({"grant_kind": "git_unknown_folder"} if unknown else {})},
+                risks=("runs a command in a terminal on this computer", *((GIT_UNKNOWN_FOLDER_RISK,) if unknown else ())),
                 blocked_message=(f"BLOCKED: This command requires approval and cannot run in Block approval "
                                  f"mode: {command[:200]}"),
                 cancelled_message="The person said no; Row-Bot didn't type that command.",
@@ -1602,7 +1626,7 @@ class ComputerUseService:
         names = ", ".join(file.name for file in files)
         count = f"{len(files)} files" if len(files) > 1 else "a file"
         self._ask_first(session, policy.Consequence("send", window.asked_as, _title_of(window),
-                                                    f"upload {count} ({names[:300]})"), None)
+                                                    f"upload {count} ({names})"), None)
 
     def _launch(self, session: _Session, name: str) -> Shot:
         """Start an app Cua's launch_app knows by *name*, and select its window once it shows.
@@ -2045,6 +2069,7 @@ class ComputerUseService:
         with timing.phase("picture"):
             shot = take(current, image, size, elements, scaling,
                         says=response.says if controls else "", revision=_revision_of(response.structured))
+            shot.loose = response.loose if controls else ()
         if controls:
             timing.controls(len(response.elements))
         keep = keep and controls and not (popup and _only_words(shot))
@@ -2148,8 +2173,9 @@ class ComputerUseService:
         """Windows: Row-Bot's own picture of *window*, with the controls Cua read in it, or None. Only the app's own
         windows are ever in it (``display.own_picture``)."""
 
+        self._wait_for_the_pill()
         with timing.phase("own picture"):
-            made = self._real_input.own_picture(window.window_id, window.pid)
+            made = self._real_input.own_picture(window.window_id, window.pid, self._bar(session).leave_copies)
         if made is None:
             return None
         left, top, right, bottom = made.frame
@@ -2452,6 +2478,11 @@ class ComputerUseService:
         if action == "type":
             if not text:
                 raise ComputerError("There's nothing to type.", code="input", fix="Put the words in text.")
+            if len(text) > MOST_TYPED_CHARS:  # Never a part of what was asked for, or of what the person approved.
+                raise ComputerError(
+                    f"That's {len(text):,} characters, and Row-Bot types at most {MOST_TYPED_CHARS:,} at a time, so "
+                    "nothing was typed.", code="input",
+                    fix=("Put the command in a script file and run that." if terminal else "Type it in parts."))
             secret = ("password" if field and field.password else
                       policy.secret_field(field.role, field.label, clicked=True) if field else "")
             if secret:
@@ -2472,7 +2503,8 @@ class ComputerUseService:
             consequence = replace(consequence, app=window.asked_as)
             if consequence.kind == "send":  # The card says who it goes to and what it says (S18).
                 consequence = replace(consequence, **policy.what_is_sent(
-                    window.app, shot.elements, typed=text if action == "type" else "", field=field))
+                    window.app, shot.elements, typed=text if action == "type" else "", field=field,
+                    title=_title_of(window), texts=shot.loose))
             elif consequence.kind == "folder":  # The card names the app that gets the folder, and the folder (T21).
                 consequence = replace(consequence, app=self._picker_app(session, window),
                                       **policy.folder_chosen(judged_in[1]))
@@ -2495,7 +2527,7 @@ class ComputerUseService:
         elif by_token and action == "type":
             assert aim is not None
             tool = "set_value"
-            arguments = {"pid": window.pid, "window_id": window.window_id, **aim.token, "value": text[:4000]}
+            arguments = {"pid": window.pid, "window_id": window.window_id, **aim.token, "value": text}
             done = f'Set "{aim.control.label[:60]}" to {len(text)} characters.'
             shown = f'Setting "{aim.control.label[:60]}"'
         elif items:
@@ -2520,7 +2552,7 @@ class ComputerUseService:
             shown = "Dragged in the window"
         elif action == "type":
             tool = "type_text"
-            arguments["text"] = text[:4000]
+            arguments["text"] = text
             done = f"Typed {len(text)} characters."
             shown = done[:-1]  # Never the words themselves.
         elif action == "key":
@@ -2570,6 +2602,7 @@ class ComputerUseService:
                 self._revision += 1
             self._think(session, False)
             self._announce(session, action, shot, point, end, text, ahead)
+            self._wait_for_the_pill()  # Before busy: Esc must still be heard meanwhile.
             bar.busy(True)
             try:
                 if before_input is not None:
@@ -2798,9 +2831,12 @@ class ComputerUseService:
         last: tuple[str, ...] | None = None
         while True:
             fields = [element for element in after.elements if policy.role_of(element.role) in _HOLDS_WORDS]
-            if any(typed in words(element.value) for element in fields):
+            # A long text that didn't change may hold the same words somewhere else: that shows nothing.
+            if any(typed in words(element.value) for element in fields
+                   if len(element.value or "") < MAX_FIELD_CHARS
+                   or (element.role, element.label, element.value) not in earlier):
                 return "", after
-            # A field whose value changed, and whole: Cua keeps a value's first MAX_FIELD_CHARS characters.
+            # A field whose value changed, and surely whole: a longer one may have been cut on its way.
             changed = tuple(element.value for element in fields if element.value
                             and (element.role, element.label, element.value) not in earlier
                             and len(element.value) < MAX_FIELD_CHARS)
@@ -3181,7 +3217,7 @@ class ComputerUseService:
                 return False
             return True
 
-        characters = display.typed_characters(text[:4000])
+        characters = display.typed_characters(text)
         with timing.phase("type_text"):
             typed = self._real_input.type_text(characters, same_field)
         # The keyboard can move inside a batch, the last one too: then its end went elsewhere.
@@ -3792,7 +3828,7 @@ class ComputerUseService:
                 "generation_id": session.generation_id if session else "",
                 "state": session.state if using else "ready",
                 "app": session.asking if session and session.asking else window.shown if window else "",
-                "window": _title_of(window) if window else "",
+                "window": _title_of(window)[:200] if window else "",
                 "doing": session.doing if session else "",
                 "has_thumbnail": bool(session and session.live and not session.asking),
                 "revision": self._revision,

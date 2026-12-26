@@ -19,7 +19,8 @@ import {
 
 // Knowledge's header over the real Documents view (C1 inside B2), with a
 // stand-in for a document's own page (C2, tested on its own).
-vi.mock('./DocumentPage', () => ({
+vi.mock('./DocumentPage', async (original) => ({
+  ...(await original<typeof import('./DocumentPage')>()),
   default: ({ id, onBack }: { id: string; onBack?: () => void }) => (
     <section aria-label="Document page">
       {id}

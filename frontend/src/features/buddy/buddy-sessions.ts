@@ -1,4 +1,5 @@
 import type { ClientController } from '../../api/controller';
+import { besideChatOr, readWantedChanged } from '../../api/read-place';
 import type { BuddyReceipt as WireReceipt } from '../../api/types';
 import {
   createBuddyPanelSession,
@@ -23,6 +24,14 @@ function receipt(value: WireReceipt): BuddyReceipt {
 /** Bounded private conversation sessions inside the existing authenticated owner. */
 export function createBuddySessions(controller: ClientController) {
   const entries = new Map<string, BuddyPanelSession>();
+  // Reads of a session that ended; a waiting one is forgotten with it.
+  const reads = new Map<string, AbortController>();
+  const end = (conversation: string) => {
+    entries.get(conversation)?.purge();
+    entries.delete(conversation);
+    reads.get(conversation)?.abort();
+    reads.delete(conversation);
+  };
   const identity = () => {
     const h = controller.getSnapshot().handshake;
     return h
@@ -79,14 +88,25 @@ export function createBuddySessions(controller: ClientController) {
           ([, session]) => !session.hasRetained(),
         );
         if (!settled) throw new Error('buddy_session_full');
-        settled[1].purge();
-        entries.delete(settled[0]);
+        end(settled[0]);
       }
-      const session = createBuddyPanelSession(
+      // Someone passing through a chat leaves before its Buddy is known: the
+      // rest is asked for only where that Buddy shows (its chat, Home, the
+      // sidebar or Settings), never behind Chats or another chat.
+      const abort = new AbortController();
+      reads.set(conversation, abort);
+      const signal = besideChatOr(
+        conversation,
+        () => session.isObserved(),
+        abort.signal,
+      );
+      const session: BuddyPanelSession = createBuddyPanelSession(
         {
-          snapshot: (signal) => controller.buddy(conversation, signal),
-          packs: (cursor) => controller.buddyPacks(conversation, cursor),
-          pack: (id) => controller.buddyPack(conversation, id),
+          snapshot: (own) => controller.buddy(conversation, own ?? signal),
+          packs: (cursor) =>
+            controller.buddyPacks(conversation, cursor, signal),
+          pack: (id) => controller.buddyPack(conversation, id, signal),
+          observed: readWantedChanged,
           review: (request) => controller.reviewBuddy(conversation, request),
           execute: async (command) =>
             receipt(await controller.executeBuddy(conversation, command)),
@@ -105,8 +125,7 @@ export function createBuddySessions(controller: ClientController) {
     dispose() {
       disposed = true;
       stopFollowing();
-      entries.forEach((session) => session.purge());
-      entries.clear();
+      [...entries.keys()].forEach(end);
     },
   };
 }

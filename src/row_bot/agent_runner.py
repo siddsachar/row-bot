@@ -587,6 +587,8 @@ def _build_child_config(
         "runtime_surface": "agent_child",
         "runtime_mode": "agent",
         "approval_mode": approval_mode,
+        # A choice of a level counts for the agent from when it counted for the turn that starts it.
+        "approval_turn": {"since": _delegating_since()},
         "agent_profile_id": str(profile_snapshot.get("id") or ""),
         "agent_profile_snapshot": dict(profile_snapshot),
         "parent_thread_id": parent_thread_id,
@@ -606,6 +608,14 @@ def _build_child_config(
     if turn_kind:  # What a workflow's run starts is the run's too: nobody is there.
         configurable["turn_kind"] = turn_kind
     return {"configurable": configurable}
+
+
+def _delegating_since() -> int:
+    from row_bot import turn_approval
+
+    reader = getattr(sys.modules.get("row_bot.agent"), "get_active_runtime_context", None)
+    turn = (reader().get("approval_turn") if callable(reader) else None) or {}
+    return turn["since"] if isinstance(turn.get("since"), int) else turn_approval.number()
 
 
 def _delegating_person_rules(given: Mapping[str, Any] | None) -> dict | None:

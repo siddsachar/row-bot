@@ -228,6 +228,7 @@ import { voiceReasons } from './voice-reasons';
 import { ProjectMark } from '../projects/ProjectMark';
 import { useProjectActions } from '../projects/project-actions';
 import { useProjects } from '../projects/projects-store';
+import { besideChat } from '../../api/read-place';
 
 const EMPTY_ROWS: readonly TranscriptRow[] = [];
 const NO_RESOURCES: ResourceView[] = [];
@@ -1940,23 +1941,20 @@ export default function Conversation({
     };
   }, [id, hasLiveTranscript]);
   useEffect(() => {
-    if (
-      focusConversationId &&
-      focusConversationId === state.conversation?.id &&
-      !state.loadingConversation
-    ) {
+    // At once, not when the chat has opened: what somebody types meanwhile has nowhere else to go.
+    if (focusConversationId && focusConversationId === id) {
       // Not again when the field already has it: typed before the chat finished opening, a second focus()
       // lands under the cursor, and WebKit restores the field's old selection late (the text went astray).
       if (document.activeElement !== composerRef.current)
         composerRef.current?.focus();
-      onComposerFocused?.();
+      // Not on screen yet, so it couldn't: once more when the chat has opened.
+      if (
+        document.activeElement === composerRef.current ||
+        !state.loadingConversation
+      )
+        onComposerFocused?.();
     }
-  }, [
-    state.conversation?.id,
-    state.loadingConversation,
-    focusConversationId,
-    onComposerFocused,
-  ]);
+  }, [id, state.loadingConversation, focusConversationId, onComposerFocused]);
   useEffect(() => {
     if (!state.historyFocus || !state.history) return;
     const row = Array.from(
@@ -3567,7 +3565,10 @@ export default function Conversation({
         ? (generation?.generation_id ?? '')
         : '',
     readWaiting: (conversation, signal) =>
-      controller.waitingMessages(conversation, signal),
+      controller.waitingMessages(
+        conversation,
+        besideChat(conversation, signal),
+      ),
     readSteering: (conversation, run, signal) =>
       controller.steering(conversation, run, undefined, signal),
   });
@@ -3690,7 +3691,10 @@ export default function Conversation({
   const processes = useMemo<ProcessIo>(
     () => ({
       load: (conversation, signal) =>
-        controller.backgroundProcesses(conversation, signal),
+        controller.backgroundProcesses(
+          conversation,
+          besideChat(conversation, signal),
+        ),
       output: (process, after, limit, signal) =>
         controller.backgroundProcessOutput(process, after, limit, signal),
       stop: (process) => controller.stopBackgroundProcess(process),
@@ -3700,7 +3704,7 @@ export default function Conversation({
   const recordings = useMemo<RecordingIo>(
     () => ({
       load: (conversation, signal) =>
-        controller.recordings(conversation, signal),
+        controller.recordings(conversation, besideChat(conversation, signal)),
       stop: (recording) => controller.stopRecording(recording),
       save: (recording) => controller.saveRecording(recording),
       reveal: (recording) => controller.revealRecording(recording),
@@ -3717,7 +3721,7 @@ export default function Conversation({
   const videoEdits = useMemo<VideoEditIo>(
     () => ({
       load: (conversation, signal) =>
-        controller.videoEdits(conversation, signal),
+        controller.videoEdits(conversation, besideChat(conversation, signal)),
       stop: (edit) => controller.stopVideoEdit(edit),
     }),
     [controller],
@@ -4304,6 +4308,14 @@ export default function Conversation({
   ) : (
     setupButton
   );
+  // Why the chat's settings can't change right now, said when one is tapped.
+  const controlsWait = isRunning
+    ? 'You can change this when Row-Bot is done.'
+    : talkBusy
+      ? 'You can change this when Talk has ended.'
+      : busy || composerBusy
+        ? 'You can change this in a moment.'
+        : '';
   const composerControls = (
     <ComposerControls
       key={id}
@@ -4311,8 +4323,10 @@ export default function Conversation({
       onSkillAction={skillAction}
       skillsOpen={skillsOpen}
       onSkillsOpenChange={setSkillsOpen}
-      disabled={isRunning || busy || talkBusy || composerBusy}
+      waits={controlsWait}
+      working={isRunning}
       onError={setError}
+      onNotice={(text) => overlay.notify(text)}
       onAttach={(picker) => void attach(picker)}
       attachDisabled={busy}
       onAddResource={(opener) => setup(opener)}
@@ -4390,9 +4404,14 @@ export default function Conversation({
                 : undefined
             }
             onModel={
-              id && controls ? () => setModelPickerOpen(true) : undefined
+              id && controls
+                ? () =>
+                    controlsWait
+                      ? overlay.notify(controlsWait)
+                      : setModelPickerOpen(true)
+                : undefined
             }
-            modelDisabled={isRunning || busy || talkBusy || composerBusy}
+            modelWaits={Boolean(controlsWait)}
             onNewChat={onNewChat}
             onFind={id ? findConversation : undefined}
             onShare={id ? manageConversation : undefined}
@@ -4709,9 +4728,12 @@ export default function Conversation({
                                   : undefined
                               }
                               // Offered under Ask only: Auto and Hands-off
-                              // already decide without the person.
+                              // already decide without the person, and an
+                              // agent on Ask never works on Auto.
                               onAllowInChat={
                                 controls?.approval_mode !== 'approve' ||
+                                state.workspace?.approval?.agent_level ===
+                                  'approve' ||
                                 childThread
                                   ? undefined
                                   : allowInChat
@@ -5016,7 +5038,12 @@ export default function Conversation({
               )}
               io={{
                 load: (conversation, signal) =>
-                  controller.goals(conversation, '', undefined, signal),
+                  controller.goals(
+                    conversation,
+                    '',
+                    undefined,
+                    besideChat(conversation, signal),
+                  ),
                 review: controller.reviewGoal,
                 execute: controller.executeGoal,
               }}

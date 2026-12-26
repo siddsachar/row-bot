@@ -61,6 +61,17 @@ A new conversation, workflow or Developer workspace starts at the level you last
 
 **Hands-off** skips every approval, including screen and camera captures, high-impact app actions and reading Row-Bot's own data when that setting is on, and workflows don't pause for approval. The first time you choose it, a dialog lists what it skips; after **Turn on** it doesn't ask again on this computer. While it's on, the Approvals control reads **Hands-off** in a warning colour, and Buddy says so while work runs. Each action that would have asked shows **Hands-off** in the tool steps. A conversation other people share (a Slack or Discord channel thread, or a group chat) runs on **Auto** at most, and Hands-off can only be turned on in the app, not with a channel command.
 
+**An agent can have its own approval level** (**Approval mode** in its profile, in the sidebar's **Agents** dialog), and the stricter of the two counts: in a conversation on Hands-off, an agent on Ask still asks. The Approvals control shows the level Row-Bot really works on, and marks the levels past the agent's as not available. Your own choice for the conversation is kept, and counts again when you choose another agent.
+
+**You can change the level while Row-Bot works.** It counts from its next action; one already running finishes.
+
+- **A stricter level** reaches everything at work in the chat, helper agents and workflows too. **Block** lets no further change through.
+- **A looser level** reaches only the reply to a message you sent in Row-Bot, never past what the chat's agent allows. `/approval` in a chat app never loosens work that is running: a looser level from there counts from the next message. A workflow, a goal's next step, a helper agent, or Row-Bot going on after its helpers keeps the level it started with, or a stricter one.
+- **A reply started on Block** gets the tools that change things with your next message.
+- **A card already waiting** stays, and your answer decides it.
+
+The chat's model, agent, mode and thinking wait until Row-Bot is done, and say so when you choose them. **Settings › Activity** shows each change and the level each action ran under.
+
 No level changes these limits: payments, which only you can approve (apart from an allowance you set yourself in the Payments preview), turning [memory](/docs/settings/knowledge#memory) back on, which only you can approve too, blocked commands, **Block**, capabilities switched off in Settings (such as the data-folder setting, or an app turned off in the chat), plugin isolation, a code folder's container checks and network setting, a read-only helper's refusals, and secrets never being shown. Conversations, profiles and workflows saved with the old **Auto** use the reviewed Auto; nothing moves to Hands-off unless you choose it.
 
 **A sandbox** (a separate Row-Bot for trying things) has its own approvals. The first time Row-Bot needs to approve or change something in one, it asks **Let Row-Bot use the “…” sandbox for you?** and lists what that sandbox is connected to. Say yes and, in that conversation, Row-Bot clicks and approves things there by itself; commands it approves there run on this computer. Say no and each request comes to you as its own card until you write again; then it may ask once more. Row-Bot asks again when the sandbox gains a new connection, and real payments always ask you. To take a yes back, choose **More actions** › **Stop Row-Bot using it** on the sandbox in Settings › Data.
@@ -126,12 +137,16 @@ Changing a file that is already there goes through your approval level, inside t
 
 Row-Bot's file tools work in the workspace folder. Give a full path elsewhere on this computer, such as `D:\Videos\trip.mp4`, and they ask first by the approval level, the card saying **Outside the workspace** and naming the paths. Row-Bot's own data folder is never read or changed this way. The video and picture tools take such a path too and read the file where it is, asking the same way; saving an edit and sending a file use the workspace, so Row-Bot copies a file in or out first (which asks).
 
+Charts follow the same rules: saving a chart's picture asks as a new or replaced file does, a full path elsewhere asks first, and so does a table read from there. If you say no, the chart still shows in the chat. Looking at a picture outside the workspace asks too; pictures you attached, pictures Row-Bot made in the chat and its own screenshots don't.
+
 ### What Asks In A Code Folder
 
-- A Developer command that isn't on the read-only list (such as `ls`, `git status`, `git diff` or `node --version`), or a read-only one that reads outside the workspace and the folder the shell is in (such as `ls ..`), counts as running a command: **Ask** asks ("Run a command?"), **Auto**'s reviewer decides or asks, **Hands-off** runs it, **Block** refuses it. Installs, deletes, network use, Git commits and pushes, and starting a server keep their own checks.
-- **Apply the container changes?** applies every container change waiting in this conversation, oldest first, with one approval.
-- **Open a pull request?** opens one with the GitHub command-line tool (`gh`) on this computer, as a draft unless you ask otherwise. It follows the conversation's approvals, and needs `gh` installed and signed in.
-- The Custom Tool Builder asks before it tests, installs dependencies for, creates, turns on or offers a custom tool in chats, and the card lists the commands it will run on this computer.
+- **Edits don't ask.** Under **Ask**, **Auto** and **Hands-off**, Row-Bot edits, creates and deletes files in the code folder with its edit tools without a card. Each edit is listed in the Developer panel's **Changes**, with **Undo**. **Block** refuses them.
+- A Developer command that isn't on the read-only list (such as `ls`, `git status`, `git diff` or `node --version`), or a read-only one that reads outside the workspace and the folder the shell is in (such as `ls ..`), or a Git one in a bare Git repository, counts as running a command: **Ask** asks ("Run a command?"), **Auto**'s reviewer decides or asks, **Hands-off** runs it, **Block** refuses it. Installs, deletes, network use, Git commits and pushes, and starting a server keep their own checks.
+- **Apply the container changes to …?** applies every container change waiting in this conversation, oldest first, with one approval. The card lists each file it creates, changes or deletes with the change itself, compared with the file as it is now, and names what it leaves out. Row-Bot works this out from the files, not from the model's description. If a file changes before you answer, Row-Bot asks again with the new change.
+- A commit's card lists its files, a push's the branch and its commits, and a merge's the commits and files it brings in.
+- **Open a pull request?** opens one with the GitHub command-line tool (`gh`) on this computer, as a draft unless you ask otherwise. The card shows its whole text. It follows the conversation's approvals, and needs `gh` installed and signed in.
+- The Custom Tool Builder asks before it clones a repository, naming the address and the folder, and before it reads a local folder outside the workspace that isn't the chat's code folder. It also asks before it tests, installs dependencies for, creates, turns on or offers a custom tool in chats, and the card lists the commands it will run on this computer.
 
 ### Row-Bot's Own Data Folder
 

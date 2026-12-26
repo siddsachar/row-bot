@@ -45,6 +45,8 @@ _THREAD_META_COLUMNS = {
     "developer_workspace_id": "TEXT DEFAULT ''",
     "project_workspace_id": "TEXT DEFAULT ''",
     "approval_mode": "TEXT DEFAULT ''",
+    # The person's latest pick in the chat's own level control, "<number>:<level>" (turn_approval).
+    "level_choice": "TEXT NOT NULL DEFAULT ''",
     "name_source": "TEXT DEFAULT ''",
     "agent_profile_id": "TEXT DEFAULT ''",
     "agent_profile_slug": "TEXT DEFAULT ''",
@@ -490,11 +492,42 @@ def _get_thread_approval_mode_raw(thread_id: str) -> str:
 
 
 def _get_thread_approval_mode(thread_id: str) -> str:
-    """Return the approval level a thread runs at (Hands-off is Auto where others share it)."""
+    """Return the approval level a thread runs at: Hands-off is Auto where others share it, and its agent's own
+    level counts when that is stricter."""
+    from row_bot.turn_approval import capped_by_agent
+
+    return capped_by_agent(_saved_approval_mode(thread_id), _thread_agent(thread_id))
+
+
+def _saved_approval_mode(thread_id: str) -> str:
+    """The thread's own approval level, whatever agent it has."""
     from row_bot.full_autonomy import cap_for_conversation
 
     raw = _get_thread_approval_mode_raw(thread_id)
     return cap_for_conversation(thread_id, normalize_approval_mode(raw, DEFAULT_APPROVAL_MODE))
+
+
+def _thread_agent(thread_id: str) -> dict | None:
+    """The thread's agent (its saved profile), or None when it has none."""
+    chosen = _get_thread_agent_profile(thread_id)
+    if not (chosen["id"] or chosen["slug"]):
+        return None
+    from row_bot.agent_profiles import get_agent_profile
+
+    return get_agent_profile(chosen["id"] or chosen["slug"], enabled_only=False)
+
+
+def _load_level_choice(thread_id: str) -> str:
+    _ensure_thread_db()
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        row = conn.execute("SELECT level_choice FROM thread_meta WHERE thread_id = ?", (thread_id,)).fetchone()
+    return str(row[0] or "") if row else ""
+
+
+def _save_level_choice(thread_id: str, choice: str) -> None:
+    _ensure_thread_db()
+    with closing(sqlite3.connect(DB_PATH)) as conn, conn:
+        conn.execute("UPDATE thread_meta SET level_choice = ? WHERE thread_id = ?", (choice, thread_id))
 
 
 def _set_thread_approval_mode(thread_id: str, mode: str) -> None:
@@ -1416,6 +1449,17 @@ def tighten_thread_approval_mode(thread_id: str, mode: str) -> str:
         conn.execute("UPDATE thread_meta SET approval_mode=?, client_revision=client_revision+1 WHERE thread_id=?",
                      (normalize_approval_mode(mode), thread_id))
         return str(int(row[1] or 0) + 1)
+
+
+def set_approval_mode_elsewhere(thread_id: str, mode: str) -> str:
+    """Save a conversation's approval level as someone set it outside the app (/approval in a chat app). Its controls
+    move on a revision, so an open window never saves the level it still shows over this one. Returns the new
+    revision, or "" when there is no such conversation."""
+    _set_thread_approval_mode(thread_id, mode)
+    with closing(sqlite3.connect(DB_PATH)) as conn, conn:
+        conn.execute("UPDATE thread_meta SET client_revision=client_revision+1 WHERE thread_id=?", (thread_id,))
+        row = conn.execute("SELECT client_revision FROM thread_meta WHERE thread_id=?", (thread_id,)).fetchone()
+        return str(row[0]) if row else ""
 
 
 def set_thread_reasoning_choice(thread_id: str, model_ref: str, selection: dict) -> str:
@@ -2599,6 +2643,23 @@ def get_latest_checkpoint_messages(thread_id: str) -> list:
     return []
 
 
+def waiting_interrupts(thread_id: str) -> list[dict]:
+    """The questions the thread's paused turn waits on, each with its ``__interrupt_id``, read from its latest
+    checkpoint without building the agent graph."""
+    from langgraph._internal._constants import INTERRUPT
+
+    if not thread_id:
+        return []
+    saved = checkpointer.get_tuple({"configurable": {"thread_id": str(thread_id), "checkpoint_ns": ""}})
+    waiting = []
+    for _task, channel, value in (saved.pending_writes or ()) if saved else ():
+        for asked in (value if isinstance(value, (list, tuple)) else [value]) if channel == INTERRUPT else ():
+            said = getattr(asked, "value", None)
+            waiting.append({**(said if isinstance(said, dict) else {"description": str(said)}),
+                            "__interrupt_id": str(getattr(asked, "id", "") or "")})
+    return waiting
+
+
 def paused_at_a_question(thread_id: str) -> bool:
     """Whether the thread's latest checkpoint is a turn paused at a question (an approval, or Row-Bot's own).
 
@@ -3160,7 +3221,7 @@ def _write_fork(source: str, new_id: str, meta: dict, messages: list, cut: int, 
         f"{meta.get('name') or 'Untitled'} (fork)", thread_id=new_id,
         thread_type=str(meta.get("thread_type") or ""),
         # As the source runs it: a shared conversation's Auto never becomes Hands-off here.
-        approval_mode=_get_thread_approval_mode(source),
+        approval_mode=_saved_approval_mode(source),
         model_override=str(meta.get("model_override") or ""),
         agent_profile_id=str(meta.get("agent_profile_id") or ""),
         agent_profile_slug=str(meta.get("agent_profile_slug") or ""),

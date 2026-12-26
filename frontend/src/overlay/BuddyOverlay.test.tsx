@@ -17,6 +17,7 @@ import type {
 import { createFakePlatform } from '../platform/fake';
 import type { ClientPlatform } from '../platform';
 import type { BuddySnapshot } from '../features/shell/BuddyControls';
+import { textRoom } from '../../tests/text-room';
 import BuddyOverlay from './BuddyOverlay';
 
 type Generation = NonNullable<
@@ -243,6 +244,7 @@ function renderOverlay(
 }
 
 beforeEach(() => {
+  textRoom();
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
     callback(0);
     return 1;
@@ -250,6 +252,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   delete document.documentElement.dataset.buddyOverlayReady;
 });
@@ -656,6 +659,33 @@ describe('BuddyOverlay', () => {
         '7',
       ),
     );
+  });
+
+  it('offers Review, not Approve, while some of the approval is cut', async () => {
+    textRoom({ box: 96, text: 160 });
+    const controller = fakeController({
+      projection: {
+        rows: [row('u1', 'user', 'Tidy up')],
+        generation: generation({
+          status: 'waiting_approval',
+          quiesced: true,
+          approval_id: 'approval-1',
+        }),
+      } as ClientState['projection'],
+    });
+    const platform = nativePlatform();
+    renderOverlay(controller, platform);
+
+    const review = await screen.findByRole('button', { name: 'Review' });
+    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Deny' })).toBeEnabled();
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Buddy message' }), {
+      key: 'Enter',
+      ctrlKey: true,
+    });
+    expect(controller.intent).not.toHaveBeenCalled();
+    fireEvent.click(review);
+    await waitFor(() => expect(platform.calls).toContain('showMainWindow'));
   });
 
   it('sends several actions, or a sandbox’s request, to the chat rather than approving them from one line', async () => {

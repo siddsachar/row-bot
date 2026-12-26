@@ -13,6 +13,7 @@ import type { MenuAction } from '../../ui/primitives';
 import { useOverlay } from '../../ui/overlays';
 import { learningIsOn, useLearning, type LearningIO } from './learning-state';
 import TeachSheet, { type TeachAnswer } from './TeachSheet';
+import { besideChat } from '../../api/read-place';
 
 /** What a Teach is about: a reply (its message id) or a failed step (its tool call id). */
 export type TeachTarget = { messageId?: string; toolCallId?: string };
@@ -51,7 +52,8 @@ export function useChatTeach(conversationId: string | null): {
     }
     // A chat that was left isn't read: its read would hold up the next chat's.
     const abort = new AbortController();
-    io.conversation(conversationId, abort.signal).then(
+    const signal = besideChat(conversationId, abort.signal);
+    io.conversation(conversationId, signal).then(
       (value) => !abort.signal.aborted && setState(value),
       () => !abort.signal.aborted && setState(null),
     );

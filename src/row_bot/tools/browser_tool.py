@@ -1762,11 +1762,29 @@ def _sandbox_approval(item: Any, view: dict[str, Any]) -> dict[str, Any]:
     action = str(view.get("action_label") or "An action")
     label = own or plain_tool_call(action, {})  # The app's card names it in the same words as the sandbox's own.
     detail = str(view.get("reason") or view.get("safe_argument_summary") or "")
+    detail = detail if detail and detail != label else label
+    more = [line for line in _sandbox_card_lines(view) if line not in detail]
     return {"tool": "sandbox", "label": label[:120], "question": _sandbox_asks(item, label, 240),
-            "description": detail if detail and detail != label else label, "args": {},
-            **({"actions": view["actions"]} if view.get("actions") else {}),
+            "description": "\n".join([detail, *more]), "args": {},
+            # What its own card shows beside its words, as this card shows it: a price is never lost on the way here.
+            **{key: view[key] for key in ("actions", "price", "risk_class", "folder", "file_changes") if view.get(key)},
             "sandbox": {"name": item.name, "action": "" if own else action,
                         "hint": "It goes ahead this once, in the sandbox, with whatever it's connected to."}}
+
+
+def _sandbox_card_lines(view: dict[str, Any]) -> list[str]:
+    """What the sandbox's own card shows in a part of its own (a setting's change, the text it would save or post),
+    in words, as this chat's card for it has no such part."""
+    lines = []
+    if change := view.get("setting_change"):
+        after = str(change.get("after") or "")
+        lines.append(f"{change.get('label')}: " + (f"{before} → {after}" if (before := change.get("before")) else after))
+    if text := view.get("memory_text"):
+        lines.append(str(text))
+    if post := view.get("x_post"):
+        lines += [f"As @{post.get('username')}", *(str(post[key]) for key in ("text", "target_url") if post.get(key)),
+                  *(str(media.get("name")) for media in post.get("media") or [])]
+    return lines
 
 
 # New on every read of an approval, or about its buttons: no part of what it asks.

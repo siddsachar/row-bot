@@ -60,6 +60,14 @@ def allow_set_foreground(pid: int) -> bool:
         return False
 
 
+def own_token(presented: object, token: object) -> bool:
+    """Whether a request to the window's control port carries the token its launcher gave this window."""
+
+    import hmac
+
+    return bool(token) and hmac.compare_digest(str(presented or "").encode(), str(token).encode())
+
+
 def grant_foreground(
     pid_text: str,
     presented: str,
@@ -72,9 +80,7 @@ def grant_foreground(
     this process's own, and only while this process has the window in front, Windows is asked once to let that
     process set the foreground window. Whether Windows did."""
 
-    import hmac
-
-    if not token or not hmac.compare_digest(str(presented or ""), token):
+    if not own_token(presented, token):
         return False
     text = str(pid_text or "")
     if not (text.isascii() and text.isdigit() and len(text) <= 10):

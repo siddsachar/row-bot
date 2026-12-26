@@ -11,6 +11,7 @@ import {
   useEffectEvent,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 import { BookOpen, FileText, FolderOpen } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
@@ -36,7 +37,7 @@ import DocumentsCatalog, {
   documentState,
   listOnlyDocument,
 } from '../knowledge/DocumentsCatalog';
-import DocumentPage from './DocumentPage';
+import DocumentPage, { citedPlace } from './DocumentPage';
 import {
   batchTitle,
   KNOWLEDGE_DOCUMENTS_HREF,
@@ -119,8 +120,10 @@ const showList = () =>
     .querySelector('[data-documents-list]')
     ?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
 
+const unchanging = () => () => {};
+
 /** The empty library: what documents are for, with three ways to use them. */
-function DocumentsIntro() {
+function DocumentsIntro({ memoryOff }: { memoryOff: boolean }) {
   return (
     <div className="knowledge-documents-intro">
       <p>
@@ -128,6 +131,9 @@ function DocumentsIntro() {
         writes a summary you can check, links what it learns to your memory, and
         cites the page when it answers.
       </p>
+      {memoryOff && (
+        <p>Memory is off, so for now it only makes them searchable.</p>
+      )}
       <ul aria-label="Ways to use documents">
         <li>
           <FileText size={16} aria-hidden />
@@ -209,12 +215,17 @@ export default function KnowledgeDocuments({
   const pageOf = (item: Summary) => {
     const next = new URLSearchParams(search);
     next.set('doc', item.id);
+    // Where a citation opened another document.
+    next.delete('page');
+    next.delete('part');
     return `?${next}`;
   };
   const closeDocument = () =>
     setSearch((current) => {
       const next = new URLSearchParams(current);
       next.delete('doc');
+      next.delete('page');
+      next.delete('part');
       return next;
     });
   const notify = useNotify();
@@ -226,6 +237,16 @@ export default function KnowledgeDocuments({
   const uploads = documentUploadOwner?.get();
   const processing = documentProcessingOwner?.get();
   const models = state.handshake?.models ?? [];
+  // The check before anything runs knows memory's state now; this page's
+  // words come from when it opened, so they follow the check.
+  const checkedOff = useSyncExternalStore(
+    processing?.subscribe ?? unchanging,
+    () => processing?.getSnapshot().review?.memory_off,
+  );
+  const heard = useEffectEvent(settings.memoryChecked);
+  useEffect(() => {
+    if (checkedOff !== undefined) heard(checkedOff);
+  }, [checkedOff]);
   const [processingSelectionError, setProcessingSelectionError] = useState('');
   // Counts up when the documents changed, so the list reads itself again.
   const [changes, setChanges] = useState(0);
@@ -387,6 +408,9 @@ export default function KnowledgeDocuments({
   // so wait for that read rather than starting a second one.
   const processWhenListed = (batchId: string) => {
     if (!queue) return;
+    // What the button said when it was pressed. "Add and make searchable" is no
+    // go-ahead to read, also when memory came on elsewhere since: it only asks.
+    const mayRead = !settings.memoryOff;
     const listed = () =>
       queue.session
         .getSnapshot()
@@ -414,7 +438,7 @@ export default function KnowledgeDocuments({
         return false;
       }
       finish();
-      startWhenLocal.current = batch.id;
+      if (mayRead) startWhenLocal.current = batch.id;
       processBatch(batch);
       return true;
     };
@@ -480,6 +504,7 @@ export default function KnowledgeDocuments({
         <DocumentPage
           key={openDocument}
           id={openDocument}
+          at={citedPlace(search)}
           changes={changes}
           onBack={phone ? undefined : closeDocument}
           onRemove={
@@ -498,7 +523,7 @@ export default function KnowledgeDocuments({
       aria-label="Documents"
       role="region"
     >
-      {empty && <DocumentsIntro />}
+      {empty && <DocumentsIntro memoryOff={settings.memoryOff} />}
       {uploads && (
         <DocumentUploadPanel
           owner={uploads}
@@ -508,6 +533,7 @@ export default function KnowledgeDocuments({
           onAddAndProcess={processing && queue ? processWhenListed : undefined}
           onView={showList}
           compact={phone && !empty}
+          memoryOff={settings.memoryOff}
         />
       )}
       <div className="knowledge-documents-list" data-documents-list>
@@ -515,6 +541,7 @@ export default function KnowledgeDocuments({
           <DocumentQueuePanel
             owner={queue}
             onProcess={processing ? processBatch : undefined}
+            memoryOff={settings.memoryOff}
           />
         )}
         {processingSelectionError && (

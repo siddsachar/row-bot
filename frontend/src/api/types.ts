@@ -1682,6 +1682,7 @@ export interface ClientTransport {
     signal?: AbortSignal,
   ): Promise<Wire.LocalModelRuntimeView>;
   settingsDownloads?(signal?: AbortSignal): Promise<Wire.SettingsDownloadsView>;
+  knowledgeAtAGlance?(signal?: AbortSignal): Promise<Wire.KnowledgeAtAGlance>;
   searchHealth?(signal?: AbortSignal): Promise<Wire.SearchHealthView>;
   speechModels?(signal?: AbortSignal): Promise<Wire.SpeechModelsView>;
   installSpeechModel?(
@@ -2202,6 +2203,11 @@ export interface ClientTransport {
     factsCursor?: string,
     signal?: AbortSignal,
   ): Promise<Wire.DocumentDetail>;
+  documentPassage?(
+    documentId: string,
+    at: { page?: number; part?: number },
+    signal?: AbortSignal,
+  ): Promise<Wire.DocumentPassage>;
   cachedTools?(
     source?: Wire.ToolCatalogPage['items'][number]['source'],
     query?: string,

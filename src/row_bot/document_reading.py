@@ -156,21 +156,33 @@ def outline(document: Choice) -> str:
     if not detail.summary and not shown:
         return (f"{document.name} is only searchable: Row-Bot hasn't read it in full, so it has no summary or "
                 "sections. Search finds passages in it; deep_read reads all of it for one question.")
-    lines += ["", f"SOURCE_URL: {document.name}"]
+    lines += ["", _source(document)]
     return "\n".join(lines)
+
+
+def _source(document: Choice, *, pages: bool = False) -> str:
+    """The document's address, and how a page of it is cited."""
+    from row_bot.document_citations import address, is_paged
+
+    link = address(document.id)
+    line = f"SOURCE_URL: {link or document.name}"
+    if pages and link and is_paged(document.name):
+        line += f"\nSOURCE_URL of page N: {link}&page=N"
+    return line
 
 
 def _sections(document: Choice, window: int, overlap: int) -> list[str] | None:
     """The document's text in windows of the model's size, a PDF's with its page numbers marked."""
     from langchain_core.documents import Document
 
+    from row_bot.document_citations import is_paged
     from row_bot.document_extraction import iter_extraction_windows
     from row_bot.document_index import document_passages
 
     passages = document_passages(document.id)
     if passages is None:
         return None
-    paged = document.name.casefold().endswith(".pdf")
+    paged = is_paged(document.name)
 
     def pages() -> Iterator[Document]:
         previous, taken = object(), 0
@@ -453,12 +465,12 @@ def _read_all(question: str, document: Choice, thread_id: str) -> str:
              else f"all {total} sections of {document.name}" if total > 1 else f"all of {document.name}")
     if not kept:
         _forget(thread_id, document.id, read_key)
-        return f"Read {whole}: nothing in it answers this question.\n\nSOURCE_URL: {document.name}"
+        return f"Read {whole}: nothing in it answers this question.\n\n{_source(document)}"
     if len(body) > 2 * NOTES_CHARS:
         body = body[: 2 * NOTES_CHARS].rsplit("\n", 1)[0] + "\n(More notes were left out: ask about one part.)"
     _forget(thread_id, document.id, read_key)
     return (f"Read {whole}. These are the notes for the question; answer from them, with their pages.\n\n{body}\n\n"
-            f"SOURCE_URL: {document.name}")
+            f"{_source(document, pages=True)}")
 
 
 def names_line(found: Found, *, asked: str = "") -> str:

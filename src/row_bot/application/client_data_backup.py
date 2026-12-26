@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import BinaryIO, Callable
 from uuid import uuid4
 
-from row_bot import disk_space, profile_restore
+from row_bot import disk_space, memory_switch, profile_restore
 from row_bot.application import profile_backup
 from row_bot.application.client_platform import ClientPlatformError
 
@@ -201,7 +201,8 @@ def inspect_restore(path: Path, *, name: str | None = None, upload_id: str | Non
         for key in [key for key, entry in _REVIEWS.items() if entry[1] < now]:
             _REVIEWS.pop(key, None)
         _REVIEWS[review] = (path, now + _REVIEW_SECONDS, shown, upload_id)
-    return {**info, "review_id": review, "source_name": shown}
+    turns_memory_on = memory_switch.comes_on_with(profile_backup.saved_tool_settings(path))
+    return {**info, "review_id": review, "source_name": shown, "turns_memory_on": turns_memory_on}
 
 
 def restore(review_id: str) -> None:

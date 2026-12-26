@@ -32,12 +32,25 @@ export const APPROVAL_LABELS: Record<ApprovalLevel, string> = {
 };
 
 /** One line under each level in the menus that choose it. */
-export const APPROVAL_DESCRIPTIONS: Record<ApprovalLevel, string> = {
+const APPROVAL_DESCRIPTIONS: Record<ApprovalLevel, string> = {
   approve: 'Asks before anything that makes changes',
   auto: 'A reviewer approves what you asked for; the rest asks',
   full: 'Almost nothing asks; every action is recorded',
   block: 'Nothing that makes changes runs',
 };
+
+/**
+ * The same line where a code folder is open: Row-Bot's own edits there run
+ * without a card at every level but Block (`ordinary_edit_decision`).
+ */
+const CODE_FOLDER_DESCRIPTIONS: Record<ApprovalLevel, string> = {
+  ...APPROVAL_DESCRIPTIONS,
+  approve: 'Edits this code folder without asking; asks before other changes',
+  auto: 'Edits this code folder; a reviewer approves the rest or asks you',
+};
+
+export const approvalDescriptions = (codeFolder: boolean) =>
+  codeFolder ? CODE_FOLDER_DESCRIPTIONS : APPROVAL_DESCRIPTIONS;
 
 /** What happens when an app needs approval: the chat's level decides, never the app's access alone. */
 export const APP_APPROVALS =
@@ -68,6 +81,21 @@ export function approvalTag(value: string | null | undefined): string {
     block: 'Blocks actions',
   }[level];
 }
+
+const STRICTEST_FIRST: ApprovalLevel[] = ['block', 'approve', 'auto', 'full'];
+
+/** Whether the chat's agent works on a stricter level than *level*, whatever the chat's own (`agent_level`). */
+export function pastAgentsLevel(
+  level: ApprovalLevel,
+  agents: ApprovalLevel | null | undefined,
+): agents is ApprovalLevel {
+  return (
+    !!agents && STRICTEST_FIRST.indexOf(level) > STRICTEST_FIRST.indexOf(agents)
+  );
+}
+
+export const agentLevelNote = (agents: ApprovalLevel) =>
+  `This chat’s agent works on ${APPROVAL_LABELS[agents]} at most.`;
 
 export const SHARED_CONVERSATION_NOTE =
   'Other people share this conversation, so it runs on Auto at most.';

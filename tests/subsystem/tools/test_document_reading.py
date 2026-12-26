@@ -85,7 +85,7 @@ def test_deep_read_reads_every_section_and_returns_its_notes_with_pages(chat) ->
     assert total >= 5 and f"all {total} sections of Lease.pdf" in answer
     assert [month for month in ("March", "April", "June") if month in answer] == ["March", "April", "June"]
     assert all(f"[page {page}]" in "".join(reader.prompts) for page in range(1, 6))
-    assert "SOURCE_URL: Lease.pdf" in answer
+    assert "SOURCE_URL of page N: /?tab=knowledge&view=documents&doc=doc-lease&page=N" in answer
     assert _kept() == []  # Finished: nothing of it is kept.
 
 
@@ -366,6 +366,20 @@ def test_it_stays_within_the_documents_the_chat_is_about_and_asks_which_when_uns
     assert "No single document matches" in outside and reader.prompts == []
     # The only one it is about needs no name.
     assert "Garden notes.txt" in _call(thread, query=QUESTION, mode="deep_read")
+
+
+def test_an_outline_needs_no_query_and_a_search_still_does(chat, knowledge) -> None:
+    from pydantic import ValidationError
+
+    thread, _reader, _where = chat
+
+    # A model leaves the query out of an outline: there is nothing to ask.
+    assert "Lease.pdf" in _call(thread, mode="outline", document="Lease.pdf")
+    assert _call(thread, query=None, mode="outline", document="Lease.pdf") == _call(
+        thread, query="", mode="outline", document="Lease.pdf")
+    for arguments in ({"document": "Lease.pdf"}, {"mode": "deep_read", "document": "Lease.pdf"}):
+        with pytest.raises(ValidationError, match="query"):
+            _call(thread, **arguments)
 
 
 def test_outline_gives_the_summary_and_sections_without_a_model(chat, knowledge, monkeypatch) -> None:

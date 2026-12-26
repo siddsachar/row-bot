@@ -121,7 +121,7 @@ def test_a_failed_vision_step_sends_nothing_not_even_this_chats_earlier_capture(
     a Vision step, and used to send whatever capture was waiting."""
     import base64
 
-    from row_bot.tools import image_gen_tool
+    from row_bot.tools import image_gen_tool, vision_tool
 
     thread_id = f"{name}-shopping"
     _left_by_another_chat(vision)
@@ -130,9 +130,9 @@ def test_a_failed_vision_step_sends_nothing_not_even_this_chats_earlier_capture(
     looked: list[str] = []
 
     images, videos = _turn(monkeypatch, name, thread_id, made=lambda: looked.append(
-        vision._analyze_from_file("screenshot-2026-12-11-152930.png", "What size is shown?")))
+        vision_tool._analyze_image("What size is shown?", file_path="screenshot-2026-12-11-152930.png")))
 
-    assert looked == ["Image file not found: screenshot-2026-12-11-152930.png"]
+    assert "screenshot-2026-12-11-152930.png" in looked[0] and "Couldn't find" in looked[0]
     assert images == [] and videos == []
 
 

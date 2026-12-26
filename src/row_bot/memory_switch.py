@@ -55,6 +55,16 @@ def memory_on() -> bool:
         return False
 
 
+def comes_on_with(saved: bytes | None) -> bool:
+    """Whether memory, off now, is on once *saved* replaces the tool settings (None: a backup without them)."""
+    if memory_on():
+        return False
+    try:
+        return _is_on(tool_configuration.parse(saved) if saved is not None else {})
+    except (ValueError, RecursionError):
+        return False  # Settings that can't be read are off there too.
+
+
 def off_this_turn() -> str:
     """Why the running turn may not recall or save, or "": memory is off, or was when the turn began. Turning it on
     never reaches back into the turn that did it, whose words were said while it was off."""

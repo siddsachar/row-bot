@@ -418,7 +418,11 @@ test('a project’s starting settings are set in its card, and a chat starts in 
     .click();
   await page.getByRole('menuitem', { name: /^New chat in a project…/ }).click();
   const choose = page.getByRole('dialog', { name: 'New chat in a project' });
-  await expect(choose.getByRole('button', { name: 'Garden' })).toBeFocused();
+  const garden = choose.getByRole('button', { name: 'Garden', exact: true });
+  await expect(garden).toBeVisible();
+  // With more than six projects (other specs may leave some) a search comes first and takes the focus.
+  const find = choose.getByRole('textbox', { name: 'Find a project' });
+  await expect((await find.count()) ? find : garden).toBeFocused();
   await views(page, info, 'project-new-chat-choose');
   // A new project from the chooser, and the chat starts in it (an unused chat in
   // Garden would open again instead of a second one).

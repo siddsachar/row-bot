@@ -97,6 +97,7 @@ export function ProjectDocuments({ project }: { project: ProjectView }) {
       content: (
         <ProjectUpload
           owner={owner}
+          memoryOff={list?.memory_off}
           onUploaded={async (ids) => {
             try {
               const next = await controller.addProjectDocuments(
@@ -178,7 +179,9 @@ export function ProjectDocuments({ project }: { project: ProjectView }) {
                 {item.state === 'waiting' ? (
                   <span className="project-document-state">
                     Not read yet ·{' '}
-                    <Link to={KNOWLEDGE_DOCUMENTS_HREF}>Start reading</Link>
+                    <Link to={KNOWLEDGE_DOCUMENTS_HREF}>
+                      {list?.memory_off ? 'Make searchable' : 'Start reading'}
+                    </Link>
                   </span>
                 ) : item.state !== 'ready' ? (
                   <span className="project-document-state">
@@ -270,8 +273,10 @@ function ProjectUpload({
   owner,
   onUploaded,
   onView,
+  memoryOff,
 }: {
   owner: DocumentUploadOwner;
+  memoryOff?: boolean;
   /** Adds the uploaded documents to the project; what went wrong, or ''. */
   onUploaded: (ids: string[]) => Promise<string>;
   onView: () => void;
@@ -311,7 +316,11 @@ function ProjectUpload({
   }, [session]);
   return (
     <>
-      <DocumentUploadPanel owner={owner} onView={onView} />
+      <DocumentUploadPanel
+        owner={owner}
+        onView={onView}
+        memoryOff={memoryOff}
+      />
       {problem && (
         <p className="project-error" role="alert">
           {problem}

@@ -35,7 +35,7 @@ export default function ConversationHeader({
   onRename,
   model,
   onModel,
-  modelDisabled = false,
+  modelWaits = false,
   onNewChat,
   onFind,
   onShare,
@@ -59,8 +59,8 @@ export default function ConversationHeader({
   model?: string;
   /** Phone layout: the title and the model under it open the model sheet. */
   onModel?: () => void;
-  /** The model can't change now (a reply is running). */
-  modelDisabled?: boolean;
+  /** The model can't change right now: *onModel* says why. */
+  modelWaits?: boolean;
   /** Phone layout: New chat beside ⋯. */
   onNewChat?: () => void;
   onFind?: () => void;
@@ -264,7 +264,7 @@ export default function ConversationHeader({
             className="conversation-model-switch"
             aria-label={model ? `Model: ${model}` : 'Choose a model'}
             aria-haspopup="dialog"
-            disabled={modelDisabled}
+            aria-disabled={modelWaits || undefined}
             onClick={onModel}
           >
             <span className="conversation-model-name">

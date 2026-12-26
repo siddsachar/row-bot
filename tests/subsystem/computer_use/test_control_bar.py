@@ -234,6 +234,34 @@ def test_on_a_mac_row_bots_own_input_goes_out_only_once_the_bar_has_heard_it_is_
     bar.close()
 
 
+def test_the_bar_leaves_copies_of_the_screen_as_the_line_comes_in_and_never_starts_for_it():
+    class Layers:
+        def __init__(self) -> None:
+            self.told: list[str] = []
+
+        def leave(self) -> None:
+            self.told.append("leave")
+
+        def back(self) -> None:
+            self.told.append("back")
+
+    layers, process = Layers(), _Process([])
+    bar = ControlBar(on_stop=lambda _by: None, on_input=lambda _kind: None, launch=lambda: process)
+    bar.leave_copies(True)
+    assert bar.pid == 0  # No helper, no bar to leave.
+
+    bar.show("Row-Bot is using Notepad")
+    sent: list[str] = []
+    process.stdin.write = sent.append
+    bar.leave_copies(True)
+    bar.leave_copies(False)
+    handled = [control_bar.take_copies(json.loads(line), layers) for line in sent]
+    bar.close()
+
+    assert handled[:2] == [True, True] and layers.told == ["leave", "back"]
+    assert control_bar.take_copies({"words": "Row-Bot is using Notepad"}, layers) is False
+
+
 def test_a_bar_that_cant_start_never_stops_computer_use():
     def launch():
         raise OSError("no display")
@@ -324,15 +352,43 @@ def test_on_a_mac_going_to_the_pills_stop_isnt_taking_over_but_typing_there_is(w
     assert events[-1] == {"event": "stop", "by": "esc"}
 
 
-def test_the_macs_pill_is_this_row_bots_own_window_not_any_of_its_size():
-    def window(pid: int, left: int, *, layer: int = 3, width: int = 480) -> dict:
-        return {"kCGWindowOwnerPID": pid, "kCGWindowLayer": layer,
-                "kCGWindowBounds": {"X": left, "Y": 10, "Width": width, "Height": 64}}
+@pytest.mark.parametrize("height, grown", [(64, False), (66, False), (100, True), (300, True)])
+def test_a_mac_says_whether_this_row_bots_pill_is_grown(monkeypatch, height, grown):
+    import types
 
-    others = [window(900, 5), window(0, 6), window(700, 7, layer=0), window(700, 8, width=300)]
+    from row_bot.computer_use import display
+
+    rows = [{"kCGWindowOwnerPID": 900, "kCGWindowLayer": 3, "kCGWindowBounds": {"X": 0, "Y": 0, "Width": 480, "Height": 300}},
+            {"kCGWindowOwnerPID": 700, "kCGWindowLayer": 3,
+             "kCGWindowBounds": {"X": 480, "Y": 12, "Width": 480, "Height": height}}]
+    quartz = types.SimpleNamespace(kCGWindowListOptionOnScreenOnly=1, CGWindowListCopyWindowInfo=lambda *_a: rows)
+    monkeypatch.setitem(sys.modules, "Quartz", quartz)
+    monkeypatch.setattr(display.sys, "platform", "darwin")
+    monkeypatch.setattr(display, "row_bot_process", lambda pid: pid == 700)
+    assert display.pill_grown() is grown  # Another program's window of that size is never the pill.
+
+
+def test_the_pill_is_told_from_its_small_shape_at_every_display_scale():
+    from row_bot.computer_use import display
+
+    for scale in (1, 1.25, 1.5, 1.75, 2, 2.25, 3):
+        width, small, grown = round(480 * scale), round(64 * scale), round(82 * scale)
+        assert not display._taller(width, small, 480, 64) and display._taller(width, grown, 480, 64)
+
+
+def test_the_macs_pill_is_this_row_bots_own_window_not_any_of_its_size():
+    def window(pid: int, left: int, *, layer: int = 3, width: int = 480, height: int = 64) -> dict:
+        return {"kCGWindowOwnerPID": pid, "kCGWindowLayer": layer,
+                "kCGWindowBounds": {"X": left, "Y": 10, "Width": width, "Height": height}}
+
+    others = [window(900, 5), window(0, 6), window(700, 7, layer=0), window(700, 8, width=300),
+              window(700, 9, height=40)]
     assert control_bar.mac_pill_rect([*others, window(700, 100)], (480, 64), lambda pid: pid == 700) == (
         100, 10, 580, 74)
     assert control_bar.mac_pill_rect(others, (480, 64), lambda pid: pid == 700) is None
+    # Grown to show a whole request, it is still the pill: going to its buttons isn't taking over.
+    assert control_bar.mac_pill_rect([*others, window(700, 100, height=250)], (480, 64), lambda pid: pid == 700) == (
+        100, 10, 580, 260)
 
 
 def test_the_bar_shows_on_a_mac_desktop_where_the_pill_doesnt_though_its_page_is_up():

@@ -241,7 +241,7 @@ def computer(tmp_path, monkeypatch, desktop: FakeDesktop, stopped_turns: list[st
     monkeypatch.setattr(CuaClient, "process_id", lambda client: desktop.driver_pid if client.started else 0)
     service = ComputerUseService(
         client_factory=lambda: CuaClient("cua-driver", transport_factory=lambda *_args: desktop),
-        bar_factory=FakeBar,
+        bar_factory=lambda **hears: FakeBar(**hears, leave_copies=desktop.leave_copies),
         stop_turn=stopped_turns.append,
         window_display=desktop.window_display,
         cursor_position=desktop.cursor_position, real_input=desktop,

@@ -8220,6 +8220,13 @@ def create_router(
 
         return await respond(request, dto.SearchHealthView, await call(read_search_health))
 
+    @router.get("/knowledge/at-a-glance")
+    async def knowledge_at_a_glance(request: Request) -> JSONResponse:
+        await session(request, lane="view")
+        from row_bot.application.knowledge_glance import read_at_a_glance
+
+        return await respond(request, dto.KnowledgeAtAGlance, await call(read_at_a_glance))
+
     @router.get("/knowledge/entities/editor")
     async def knowledge_editor(
         request: Request, entity_id: str | None = None
@@ -8674,6 +8681,25 @@ def create_router(
         for item in page["items"]:
             item["projects"] = using.get(item["id"], [])
         return await respond(request, dto.DocumentSummaryPage, page)
+
+    @router.get("/knowledge/documents/{document_id}/passage")
+    async def saved_document_passage(
+        document_id: str,
+        request: Request,
+        page: int | None = None,
+        part: int | None = None,
+    ) -> JSONResponse:
+        """The words an answer's citation points at (H5)."""
+        await session(request, lane="view")
+        from row_bot.document_citations import read_passage
+        from row_bot.document_index import DocumentSearchUnavailable
+
+        try:
+            passage = await call(read_passage, document_id[:128], page=page if page and page > 0 else None,
+                                 part=part if part is not None and part >= 0 else None)
+        except DocumentSearchUnavailable:
+            raise ProtocolError("dependency_unavailable", 503) from None
+        return await respond(request, dto.DocumentPassage, asdict(passage))
 
     @router.get("/knowledge/documents/{document_id}")
     async def saved_document_detail(
@@ -13516,6 +13542,7 @@ def create_router(
                 "reason",
                 "actions",
                 "changed",
+                "file_changes",
                 "risk_class",
                 "scope",
                 "safe_argument_summary",

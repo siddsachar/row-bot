@@ -1381,11 +1381,16 @@ def _prepare_chat_level(setting: Setting, value: str) -> Change:
 
     def apply() -> str:
         from row_bot.application.client_platform import client_platform_service
+        from row_bot.approval_policy import EXCEPT_CODE_FOLDER_EDITS
+        from row_bot.developer.tool_context import infer_workspace_id_from_thread
         from row_bot.threads import tighten_thread_approval_mode
 
         revision = tighten_thread_approval_mode(thread_id, key)
         client_platform_service.projection.publish(thread_id, "resource.changed", {"revision": revision})
-        return (f"This chat's approval level is now {_STRICTER[key]} ({_LEVEL_DOES[key]}), from the person's next "
+        does = _LEVEL_DOES[key]
+        if key != "block" and infer_workspace_id_from_thread(thread_id):
+            does += EXCEPT_CODE_FOLDER_EDITS
+        return (f"This chat's approval level is now {_STRICTER[key]} ({does}), from the person's next "
                 "message. Only the person loosens it again, in the chat's level menu.")
 
     # No Undo: putting the looser level back is the person's own, in the chat's level menu.

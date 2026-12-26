@@ -110,7 +110,7 @@ What a fork does not do:
   - **Hands-off**: only payments, downloads of software or models and turning memory back on ask; every other action runs and is recorded. The first time you choose it on this computer, a dialog lists what it skips; after that, choosing it in a chat turns it on with no further warning. New chats start at the level you last chose (Hands-off counts as **Auto**), and at **Auto** until you choose one;
   - **Block**: nothing that makes changes runs.
 
-  See [Approvals](/docs/chat/tools-approvals-and-terminal).
+  In a conversation with a code folder, Row-Bot edits that folder's files without asking at every level but **Block**, and the menu says so. See [What Asks In A Code Folder](/docs/chat/tools-approvals-and-terminal#what-asks-in-a-code-folder) and [Approvals](/docs/chat/tools-approvals-and-terminal).
 - The **+** menu (**Add files and more**) holds **Attach file**, **Add resource…** (a design, a code folder, or a document from Knowledge), **Skills…**, **Apps**, **Agent** (each agent with a line on what it does), and **Mode**: **Agent** uses tools and agents, **Chat only** answers without tools.
 - **Skills…** (or `/skills`) lists the skills. Row-Bot finds the right one by itself, so you rarely need it. Turn a skill on to use it in every reply of this conversation, or off again: the ones that are on come first. **Find more skills** opens Settings › Skills.
 - **Voice** buttons: the microphone dictates into the draft, and **Talk** opens the voice bar for a spoken conversation (its menu also offers Live voice). One stretch of speech can run up to five minutes. See [Voice And Buddy](/docs/voice-and-buddy/).
@@ -278,11 +278,13 @@ Row-Bot keeps its own copy, so nothing is uploaded again and deleting the chat d
 
 Row-Bot answers in one of three ways, and picks by your question:
 
-- **A passage**: "What does the lease say about pets?" searches the documents and answers from the closest passages.
+- **A passage**: "What does the lease say about pets?" searches the documents by meaning and by exact words, so a name, a clause or an invoice number is found too, and answers from the closest passages.
 - **What it's about**: "What does this book cover?" uses the summary and sections Row-Bot wrote when it read the document.
 - **All of it**: "List every deadline in the contract" reads the whole document for your question, one section after another, and says which one it's on (**Reading section 12 of 41**). **Stop** keeps what it has found: ask the same question again to carry on. This takes a while with a model on this computer. If the model isn't on this computer, Row-Bot asks before it reads, with the number of reads, because the whole text goes there. With a cloud model that may cost money. It asks once for each chat, document and model. **Hands-off** doesn't ask.
 
 Reading all of a document saves nothing to memory, so it also works while **Remember and recall** is off. What a document is about then comes from its sections only, because its summary is one of Row-Bot's memories. If you stop a read, what it has found so far is kept with the chat until the read is finished, or you delete the chat or remove the document.
+
+Row-Bot is told to link each answer to where it comes from, such as **Lease.pdf, p. 3**. Click the link to open the document's page at the words themselves, so you can check them. A small model sometimes leaves the link out. Page numbers are shown for PDFs.
 
 ## Context And Usage
 

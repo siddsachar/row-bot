@@ -22,6 +22,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
+from row_bot.computer_use import captures
 from row_bot.computer_use.screen import Scaling
 
 logger = logging.getLogger(__name__)
@@ -162,7 +163,7 @@ class InView:
 
 
 # Buddy and its stage lie over every app, let clicks through and move out of the way: they cover nothing.
-_OWN_LAYERS = frozenset({"row-bot stage", "row-bot pill", "row-bot buddy", "row-bot computer use"})
+_OWN_LAYERS = captures.OWN_LAYERS
 
 
 def window_in_view(window_id: int, pid: int, places: Iterable[tuple[float, float]]) -> InView | None:
@@ -1254,6 +1255,7 @@ def cursor_position() -> tuple[int, int] | None:
 # person's, ever. Off Windows, and whenever a check fails, there is no picture.
 
 OWN_PICTURE_SECONDS = 0.3  # Longer than this (a busy desktop), and there's no picture.
+LAYERS_SECONDS = 0.5  # What Row-Bot's own layers over the window have to leave the copy (``captures``).
 _GW_HWNDPREV = 3
 _GWL_EXSTYLE = -20
 _WS_EX_LAYERED = 0x00080000
@@ -1316,27 +1318,36 @@ def _its_own(window_id: int, pid: int, found: tuple[int, int] | None, owner_of: 
     return False
 
 
-def _only_its_own(window_id: int, pid: int, box: tuple[int, int, int, int], desk: Any) -> bool:
-    """Whether only the app's own windows can show in *box*: nine points there land in the window, a window of its
-    process or one it owns, and every window in front of it that reaches into *box* is one of those, or one of
-    Row-Bot's own layers (Buddy's stage and pill, the Stop bar): by its title *and* its process, Row-Bot's own
-    (``row_bot_process``). Another program's window with that title is another app's."""
+def _only_its_own(window_id: int, pid: int, box: tuple[int, int, int, int], desk: Any,
+                  ours: dict[int, bool]) -> list[int] | None:
+    """Row-Bot's own layers that reach into *box* when nothing but the app's own windows shows there beside them;
+    None when something else may.
+
+    Nine points in *box* land in the window, a window of its process or one it owns, and every window in front of it
+    that reaches into *box* is one of those, or one of Row-Bot's own layers (Buddy's stage and pill, the Stop bar): by
+    its title *and* its process, Row-Bot's own (``row_bot_process``). Another program's window with that title is
+    another app's. *ours* keeps that answer by process for one picture: asking takes Windows about 50 ms."""
 
     if not all(_its_own(window_id, pid, desk.window_at(*point), desk.owner_of) for point in sample_points(box)):
         logger.info("Row-Bot's own picture: another app's window is where the window is; no picture taken")
-        return False
+        return None
     above = desk.windows_above(window_id)
     if above is None:
-        return False
+        return None
+    layers = []
     for item in above:
         if _overlap(item.frame, box) is None:
             continue
-        if item.title.casefold() in _OWN_LAYERS and desk.row_bot_process(item.pid):
-            continue
+        if item.title.casefold() in _OWN_LAYERS:
+            if item.pid not in ours:
+                ours[item.pid] = desk.row_bot_process(item.pid)
+            if ours[item.pid]:
+                layers.append(item.window_id)
+                continue
         if not _its_own(window_id, pid, (item.window_id, item.pid), desk.owner_of):
             logger.info("Row-Bot's own picture: another app's window lies over the window; no picture taken")
-            return False
-    return True
+            return None
+    return layers
 
 
 def _under(window_id: int, pid: int, desk: Any) -> tuple[int, int, int, int] | None:
@@ -1357,14 +1368,66 @@ def _under(window_id: int, pid: int, desk: Any) -> tuple[int, int, int, int] | N
     return None
 
 
-def picture_of_its_own(window_id: int, pid: int, desk: Any) -> OwnPicture | None:
+def out_of_captures(window_id: int) -> bool:
+    """Windows: whether a window is out of every copy of the screen now."""
+
+    return captures.is_out(window_id)
+
+
+def wait_out_of_captures(window_ids: list[int]) -> bool:
+    """Windows: wait until all of these windows are out of copies of the screen and it has been drawn since; False
+    when they aren't within ``LAYERS_SECONDS``."""
+
+    import ctypes
+
+    until = time.monotonic() + LAYERS_SECONDS
+    while not all(out_of_captures(window_id) for window_id in window_ids):
+        if time.monotonic() >= until:
+            return False
+        time.sleep(0.01)
+    for _frame in range(2):
+        ctypes.windll.dwmapi.DwmFlush()
+    return True
+
+
+def _copy(window_id: int, pid: int, box: tuple[int, int, int, int], desk: Any,
+          leave: Callable[[bool], None] | None) -> Any:
+    """The screen in *box* when nothing but the app's own windows shows there, before and after the copy; else None.
+    Row-Bot's own layers over it leave copies of the screen for that moment (*leave*); if Windows doesn't say that
+    every one of them did, nothing is copied."""
+
+    ours: dict[int, bool] = {}
+    layers = _only_its_own(window_id, pid, box, desk, ours)
+    if layers is None:
+        return None
+    if layers and leave is None:
+        return None
+    try:
+        if layers:
+            leave(True)
+            if not desk.wait_out_of_captures(layers):
+                logger.info("Row-Bot's own picture: its own layers didn't leave the screen's copy; no picture taken")
+                return None
+        pixels = desk.grab(box)
+        after = _only_its_own(window_id, pid, box, desk, ours)
+        if after is None or not all(desk.out_of_captures(layer) for layer in after):
+            return None  # It changed while it was copied: another window, or a layer that is in copies again.
+        return pixels
+    finally:
+        if layers:
+            leave(False)
+
+
+def picture_of_its_own(window_id: int, pid: int, desk: Any,
+                       leave: Callable[[bool], None] | None = None) -> OwnPicture | None:
     """Row-Bot's own picture of a window of process *pid*, or None. *desk* says where windows are and copies the
     screen: this module on Windows (``own_picture``), a fake desktop in tests.
 
     The part copied is the window's frame less Cua's one-pixel inset, on its monitor; for a see-through window (a
     menu's popup, whose shadow lets what's under it show), only where it lies over the app's own window. It is
     copied only when nine points across it and every window in front of it reaching into it are the app's own,
-    checked again after the copy; the rest of the picture is black."""
+    checked again after the copy; the rest of the picture is black. *leave* asks Row-Bot's own layers to leave copies
+    of the screen (True) and to come back (False): they are never in the picture."""
 
     facts = desk.window_display(window_id)
     monitor = desk.monitor_box(window_id)
@@ -1380,10 +1443,8 @@ def picture_of_its_own(window_id: int, pid: int, desk: Any) -> OwnPicture | None
         box = _overlap(box, under) if under is not None else None
     if box is None or box[2] - box[0] < 4 or box[3] - box[1] < 4:
         return None
-    if not _only_its_own(window_id, pid, box, desk):
-        return None
-    pixels = desk.grab(box)
-    if pixels is None or not _only_its_own(window_id, pid, box, desk):  # It changed while it was copied.
+    pixels = _copy(window_id, pid, box, desk, leave)
+    if pixels is None:
         return None
     from PIL import Image
 
@@ -1395,9 +1456,9 @@ def picture_of_its_own(window_id: int, pid: int, desk: Any) -> OwnPicture | None
     return OwnPicture(out.getvalue(), facts.frame, size)
 
 
-def own_picture(window_id: int, pid: int) -> OwnPicture | None:
+def own_picture(window_id: int, pid: int, leave: Callable[[bool], None] | None = None) -> OwnPicture | None:
     """Windows: Row-Bot's own picture of a window that is on screen and not minimized (``picture_of_its_own``),
-    within ``OWN_PICTURE_SECONDS``; None otherwise, and off Windows."""
+    within ``OWN_PICTURE_SECONDS`` and what its own layers take to leave; None otherwise, and off Windows."""
 
     if sys.platform != "win32" or not window_id:
         return None
@@ -1406,14 +1467,15 @@ def own_picture(window_id: int, pid: int) -> OwnPicture | None:
     def work() -> None:
         try:
             with _physical():
-                done.append(picture_of_its_own(window_id, pid, sys.modules[__name__]) if _shown(window_id) else None)
+                done.append(picture_of_its_own(window_id, pid, sys.modules[__name__], leave)
+                            if _shown(window_id) else None)
         except Exception:
             logger.debug("Row-Bot's own picture of a window failed", exc_info=True)
             done.append(None)
 
     worker = threading.Thread(target=work, name="row-bot-own-picture", daemon=True)
     worker.start()
-    worker.join(OWN_PICTURE_SECONDS)
+    worker.join(OWN_PICTURE_SECONDS + LAYERS_SECONDS)
     if worker.is_alive() or not done:
         logger.info("Row-Bot's own picture of a window took too long; none taken")
         return None
@@ -1480,6 +1542,53 @@ def row_bot_process(pid: int) -> bool:
         return pid in roots or any(parent.pid in roots for parent in psutil.Process(pid).parents())
     except psutil.Error:
         return False
+
+
+def pill_grown() -> bool:
+    """Whether Buddy's pill is grown now, showing a whole request (``stage_host``): it takes clicks, so nothing is sent
+    until it is small again. Its window as the system says it is, not as its page asked for it."""
+
+    from row_bot.buddy.stage_host import PILL_HEIGHT, PILL_TITLE, PILL_WIDTH
+
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+
+        try:
+            with _physical():
+                user32 = ctypes.WinDLL("user32")
+                user32.FindWindowExW.restype = wintypes.HWND
+                user32.FindWindowExW.argtypes = [wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR]
+                user32.IsWindowVisible.argtypes = [wintypes.HWND]
+                user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+                pill, box = None, wintypes.RECT()
+                while pill := user32.FindWindowExW(None, pill, None, PILL_TITLE):
+                    if (user32.IsWindowVisible(pill) and user32.GetWindowRect(pill, ctypes.byref(box))
+                            and _taller(box.right - box.left, box.bottom - box.top, PILL_WIDTH, PILL_HEIGHT)
+                            and row_bot_process(pid_of(pill))):
+                        return True
+        except (AttributeError, OSError):
+            logger.debug("Windows didn't say how tall Buddy's pill is", exc_info=True)
+        return False
+    if sys.platform == "darwin":
+        try:
+            import Quartz
+
+            from row_bot.computer_use.control_bar import mac_pill_rect
+
+            rows = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, 0) or ()
+        except Exception:
+            logger.debug("macOS didn't list its windows", exc_info=True)
+            return False
+        box = mac_pill_rect(rows, (PILL_WIDTH, PILL_HEIGHT), row_bot_process)
+        return box is not None and _taller(box[2] - box[0], box[3] - box[1], PILL_WIDTH, PILL_HEIGHT)
+    return False
+
+
+def _taller(width: float, height: float, small_width: float, small_height: float) -> bool:
+    """Whether a window is clearly taller than its small shape, at any display scale."""
+
+    return height * small_width > width * (small_height + 4)
 
 
 def pid_of(window_id: int) -> int:

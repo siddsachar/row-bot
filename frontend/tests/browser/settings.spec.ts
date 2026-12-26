@@ -212,7 +212,13 @@ async function openAppsAdvancedFromHome(page: Page) {
     path: '/app-v2/settings/apps',
     headingName: 'Apps',
   });
-  await page.getByRole('link', { name: 'Advanced', exact: true }).click();
+  if (onPhoneWidth(page))
+    await chooseFromMenu(
+      page.locator('.settings-shell-header'),
+      'More for Apps',
+      'Advanced',
+    );
+  else await page.getByRole('link', { name: 'Advanced', exact: true }).click();
   await expect(page).toHaveURL(/\/app-v2\/settings\/apps\?view=advanced$/);
 }
 
@@ -226,10 +232,16 @@ async function openInstalled(page: Page, name: string) {
   await expect(page.getByRole('article', { name, exact: true })).toBeVisible();
 }
 
+/** Where an app's page keeps its ⋯: beside its name, which a phone shows in the header. */
+const pageMenu = (page: Page, name: string) =>
+  onPhoneWidth(page)
+    ? page.locator('.settings-shell-header')
+    : page.getByRole('article', { name, exact: true });
+
 /** An installed item's own editor: its page's ⋯ › Advanced settings. */
 async function openAdvancedSettings(page: Page, name: string) {
   await chooseFromMenu(
-    page.getByRole('article', { name, exact: true }),
+    pageMenu(page, name),
     `More for ${name}`,
     'Advanced settings',
   );
@@ -980,6 +992,64 @@ test('Document processing reviews the selected conversation and runs the admitte
     original_receipt_no_repeat: true,
     retained_conversation_review: true,
   });
+});
+
+test('A citation opens the document at the words it names', async ({
+  page,
+}, info) => {
+  const seeded = await page.request.post('/__p4_fixture/document-cited', {
+    headers: {
+      'X-Fixture-Token': process.env.ROW_BOT_BROWSER_CONTROL_TOKEN!,
+      Origin: new URL(process.env.ROW_BOT_BROWSER_BASE_URL!).origin,
+    },
+  });
+  expect(seeded.ok()).toBe(true);
+  const { document_id, name } = await seeded.json();
+  await page.goto(
+    `/app-v2/?tab=knowledge&view=documents&doc=${document_id}&page=2`,
+  );
+  await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
+  const cited = page.getByRole('region', { name: 'Page 2', exact: true });
+  await expect(cited).toContainText('The rent is 1,200 a month');
+  await expect(cited).not.toContainText('Repairs');
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await assertNoOverflow(page);
+    await screenshot(page, info, `document-cited-page-${appearance}`);
+    await accessibility(page, info, `document-cited-page-${appearance}`);
+  }
+  // A page that can't be read just now is never said to be missing, and page 2's words don't stand under it.
+  info.annotations.push({
+    type: 'expected-console-error',
+    description: JSON.stringify({
+      signature:
+        'Failed to load resource: the server responded with a status of 503 (Service Unavailable)',
+      count: 1,
+      owner: 'documents',
+      fixture: 'passage read answered with a 503',
+    }),
+  });
+  const reads = `**/api/v1/knowledge/documents/${document_id}/passage?*`;
+  await page.route(reads, (route) =>
+    route.fulfill({ status: 503, json: { code: 'dependency_unavailable' } }),
+  );
+  await page.goto(
+    `/app-v2/?tab=knowledge&view=documents&doc=${document_id}&page=1`,
+  );
+  const unread = page.getByRole('region', { name: 'Page 1', exact: true });
+  await expect(unread.getByRole('alert')).toHaveText(
+    "Row-Bot couldn't read page 1 right now.",
+  );
+  await expect(unread).not.toContainText('The rent is');
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await assertNoOverflow(page);
+    await screenshot(page, info, `document-cited-unread-${appearance}`);
+    await accessibility(page, info, `document-cited-unread-${appearance}`);
+  }
+  await page.unroute(reads);
+  await unread.getByRole('button', { name: 'Try again' }).click();
+  await expect(unread.locator('.document-page-passage')).toBeVisible();
 });
 
 test('A chat is pointed at a document from + and @, and its chip lets go', async ({
@@ -2008,7 +2078,7 @@ async function continueSetup(page: Page) {
 /** Turn off: a reviewed plan that stops the connection, keeping settings. */
 async function turnOff(page: Page) {
   await chooseFromMenu(
-    page.getByRole('article', { name: SYNTHETIC_MCP, exact: true }),
+    pageMenu(page, SYNTHETIC_MCP),
     `More for ${SYNTHETIC_MCP}`,
     'Turn off',
   );
@@ -2040,7 +2110,12 @@ async function expectSession(page: Page, present: boolean) {
   await expect(own).toHaveCount(1);
   if (present) await expect(own).toContainText('connection present');
   else await expect(own).not.toContainText('connection present');
-  await page.getByRole('link', { name: 'Back', exact: true }).click();
+  await page
+    .getByRole(onPhoneWidth(page) ? 'button' : 'link', {
+      name: 'Back',
+      exact: true,
+    })
+    .click();
   await expect(
     page.getByRole('article', { name: SYNTHETIC_MCP, exact: true }),
   ).toBeVisible();
