@@ -675,13 +675,13 @@ def _command_environment() -> dict[str, str]:
     return command_environment()
 
 
-def _workspace_environment(command: str, *, reads: bool, lookalike: bool) -> dict[str, str]:
+def _workspace_environment(*, reads: bool, lookalike: bool) -> dict[str, str]:
     """The same for a command that only *reads* and that the person didn't approve themself: Git uses no folder that
     only looks like its own. A ValueError says why it can't run: a Git too old to be told that."""
     from row_bot.tools.shell_tool import unasked_git
 
     env = _command_environment()
-    return {**env, **(unasked_git(command, reads or lookalike, lookalike, env) or {})}
+    return {**env, **unasked_git(lookalike, env)} if reads else env
 
 
 def command_environment() -> dict[str, str]:
@@ -1107,7 +1107,7 @@ def run_workspace_command(
             )
     if refused := _outside_refusal(command, workspace, root):
         return refused
-    lookalike = False
+    reads, lookalike = action == "run_safe_command", False
     if action == "run_safe_command" and not reviewed_tool and getattr(workspace, "execution_mode", "") != "docker":
         from row_bot.tools.shell_tool import git_reads_a_lookalike
 
@@ -1150,8 +1150,8 @@ def run_workspace_command(
         )
     args = split_command(command)
     try:
-        env = _workspace_environment(command, reads=action == "run_safe_command" and not reviewed_tool,
-                                     lookalike=lookalike and not confirmed)
+        env = _workspace_environment(reads=reads and not reviewed_tool and not (lookalike and confirmed),
+                                     lookalike=lookalike)
     except ValueError as exc:
         return CommandResult(command=command, cwd=str(root), returncode=None, stderr=str(exc),
                              decision=ApprovalDecision("block", str(exc)))
@@ -1242,7 +1242,7 @@ def run_workspace_shell_command(
         )
     if refused := _outside_refusal(command, workspace, root):
         return refused
-    lookalike = False
+    reads, lookalike = action == "run_safe_command", False
     if getattr(workspace, "execution_mode", "") != "docker":
         reach = Reach.NO if is_private_data_path(root) else private_data_reach(command, root)
         if reach is Reach.YES and (refused := private_data_refusal()):
@@ -1290,8 +1290,9 @@ def run_workspace_shell_command(
         )
 
     try:
-        env = _workspace_environment(command, reads=action == "run_safe_command",
-                                     lookalike=lookalike and not (confirmed if by_person is None else by_person))
+        by_person = confirmed if by_person is None else by_person
+        env = _workspace_environment(reads=reads and not (action != "run_safe_command" and by_person),
+                                     lookalike=lookalike)
     except ValueError as exc:
         return CommandResult(command=command, cwd=str(root), returncode=None, stderr=str(exc),
                              decision=ApprovalDecision("block", str(exc)))
@@ -1414,30 +1415,28 @@ def _snapshot_changed_files(root: pathlib.Path) -> dict[str, str | None]:
 
 def _git_status_paths(root: pathlib.Path) -> set[str]:
     try:
+        # Unquoted names, each ended by a NUL: a space or a letter outside ASCII reads as it is.
         proc = subprocess.run(
-            ["git", "status", "--porcelain", "-uall"],
+            ["git", "status", "--porcelain", "-z", "-uall"],
             cwd=str(root),
             env=own_git_environment(root),
             capture_output=True,
-            text=True,
             timeout=10,
             check=False,
         )
     except Exception:
         return set()
     paths: set[str] = set()
-    for line in proc.stdout.splitlines():
-        if not line.strip():
+    entries = iter(proc.stdout.decode("utf-8", errors="surrogateescape").split("\0"))
+    for entry in entries:
+        if len(entry) < 4:
             continue
-        rel = line[3:].strip()
-        if " -> " in rel:
-            old_path, new_path = rel.split(" -> ", 1)
-            paths.add(old_path.strip())
-            rel = new_path.strip()
-        paths.add(rel)
+        paths.add(entry[3:])
+        if set(entry[:2]) & {"R", "C"} and (old := next(entries, "")):  # The name it had comes after it.
+            paths.add(old)
     # Git counts these from the top of the repository; the code folder may be a folder inside it.
     prefix = folder_prefix(root) if paths else ""
-    return {path.removeprefix(prefix) for path in paths if path.startswith(prefix)}
+    return set() if prefix is None else {path.removeprefix(prefix) for path in paths if path.startswith(prefix)}
 
 
 def _head_text(root: pathlib.Path, rel_path: str) -> str | None:
@@ -1448,6 +1447,8 @@ def _head_text(root: pathlib.Path, rel_path: str) -> str | None:
             env=own_git_environment(root),
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=10,
             check=False,
         )

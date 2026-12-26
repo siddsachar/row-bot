@@ -1481,7 +1481,8 @@ class ComputerUseService:
         """
 
         from row_bot.tools import registry
-        from row_bot.tools.shell_tool import PRIVATE_DATA_REFUSAL, classify_command
+        from row_bot.tools.shell_tool import (GIT_UNKNOWN_FOLDER_LINE, GIT_UNKNOWN_FOLDER_RISK, PRIVATE_DATA_REFUSAL,
+                                             classify_command, runs_git)
 
         shell = registry.get_tool("shell")
         command = text.strip()
@@ -1493,13 +1494,18 @@ class ComputerUseService:
                                 f"shell tool: {command[:200]}", code="not_allowed")
         if kind == "private_data":
             raise ComputerError(PRIVATE_DATA_REFUSAL, code="not_allowed")
+        unknown = ""
+        if kind == "safe" and runs_git(command):  # Which folder Git would read isn't known, nor can its settings be set.
+            kind, unknown = "needs_approval", GIT_UNKNOWN_FOLDER_LINE
         if kind == "needs_approval":
             self._approve(
                 session,
                 {"tool": "run_command", "label": "Run shell command",
-                 "description": f"Type into {window.asked_as} and run: {command[:2000]}",
-                 "args": {"command": command[:2000]}},
-                risks=("runs a command in a terminal on this computer",),
+                 "description": f"Type into {window.asked_as} and run: {command[:2000]}{unknown}",
+                 "args": {"command": command[:2000]},
+                 # What the person allowed for this chat's other read-only commands doesn't cover it.
+                 **({"grant_kind": "git_unknown_folder"} if unknown else {})},
+                risks=("runs a command in a terminal on this computer", *((GIT_UNKNOWN_FOLDER_RISK,) if unknown else ())),
                 blocked_message=(f"BLOCKED: This command requires approval and cannot run in Block approval "
                                  f"mode: {command[:200]}"),
                 cancelled_message="The person said no; Row-Bot didn't type that command.",

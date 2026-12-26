@@ -103,9 +103,9 @@ def own_git_environment(folder: str | os.PathLike[str], *, reads: bool = True) -
     return env
 
 
-def folder_prefix(folder: pathlib.Path) -> str:
+def folder_prefix(folder: pathlib.Path) -> str | None:
     """Where *folder* is inside its repository ("app/"), as Git sees it; "" for the repository's own folder or
-    without one."""
+    without one, None when Git gives no answer."""
     try:
         if _is_repository(folder / ".git"):
             return ""
@@ -113,5 +113,7 @@ def folder_prefix(folder: pathlib.Path) -> str:
                               text=True, encoding="utf-8", errors="surrogateescape", timeout=10, check=False,
                               env=own_git_environment(folder))
     except (OSError, subprocess.SubprocessError):
-        return ""
-    return done.stdout.rstrip("\r\n") if done.returncode == 0 else ""
+        return None
+    if done.returncode == 0:
+        return done.stdout.rstrip("\r\n")
+    return "" if done.returncode == 128 else None  # 128: there is no repository to use here.

@@ -421,8 +421,39 @@ def _is_read_only(words: list[str]) -> bool:
     return False
 
 
-_USES_GIT = re.compile(r"(?<![\w.-])git(?:\.exe)?(?![\w.-])", re.IGNORECASE)
+def _parts_words(line: str) -> list[list[str] | None]:
+    """The words of each program on *line*, as the shell reads them; None for a part they can't be read from."""
+    words = _shell_words(line)
+    if words is not None:
+        return [words]
+    return [_shell_words(part) for part in _pipe_parts(line) or () if not _where_filter(part)] or [None]
+
+
+def runs_git(command: str) -> bool:
+    """Whether *command* may run Git, by the words the shell reads and not by how they are typed: a line they can't be
+    read from counts."""
+    def is_git(word: str) -> bool:  # A backslash separates folders, or sh leaves it out.
+        return "git" in {name.lower().removesuffix(".exe") for name in (re.split(r"[\\/]", word)[-1], word.replace("\\", ""))}
+    return any(words is None or (words and is_git(words[0]))
+               for line in command.splitlines() if not line.strip().startswith("#")
+               for words in _parts_words(line.strip()))
+
+
 _MOVES_FOLDER = frozenset({"cd", "chdir", "sl", "set-location", "pushd", "push-location", "popd", "pop-location"})
+
+
+def _moved(here: Path, words: list[str]) -> Path | None:
+    """The folder that a "cd" of these *words* leads to from *here*, or None when that isn't certain: a "cd" that
+    fails leaves the shell where it was."""
+    follows, options = (({"cd", "chdir", "sl", "set-location", "pushd", "push-location"}, {"--", "-path", "-literalpath"})
+                        if _IS_WINDOWS else ({"cd"}, {"--"}))
+    name = words[0].lower() if _IS_WINDOWS else words[0]
+    places = [word for word in words[1:] if word.lower() not in options]
+    if name not in follows or len(places) != 1 or re.search(r"[*?\[\]$%~`]|^-|^[a-z]:(?![\\/])", places[0], re.IGNORECASE):
+        return None
+    there = here / places[0]
+    whole = Path(os.path.abspath(there))  # As the shell reads "..", also after a link.
+    return whole if there.is_dir() and whole.is_dir() and os.access(whole, os.X_OK) else None
 
 
 def git_reads_a_lookalike(command: str, cwd: str | os.PathLike[str]) -> bool:
@@ -431,20 +462,14 @@ def git_reads_a_lookalike(command: str, cwd: str | os.PathLike[str]) -> bool:
     followed counts."""
     from row_bot.developer.git_places import finds_a_lookalike
 
-    if not _USES_GIT.search(command):
-        return False
     here: Path | None = Path(cwd)
     for line in command.splitlines():
-        words = _shell_words(line.strip()) or []
-        moves = bool(words) and words[0].lower() in _MOVES_FOLDER
-        if _USES_GIT.search(line) and not moves:
-            if here is None or finds_a_lookalike(here) or not _MOVES_FOLDER.isdisjoint(
-                    word.lower() for word in line.split()):
-                return True
-        elif moves:
-            places = [word for word in words[1:] if word.lower() not in {"/d", "--", "-path", "-literalpath"}]
-            here = (here / places[0] if here is not None and len(places) == 1
-                    and not re.search(r"[*?\[\]$%~`]|^-", places[0]) else None)
+        parts = _parts_words(line.strip())
+        moves = any(words and words[0].lower() in _MOVES_FOLDER for words in parts)
+        if runs_git(line) and (here is None or moves or finds_a_lookalike(here)):
+            return True
+        if moves:
+            here = _moved(here, parts[0]) if here is not None and len(parts) == 1 and parts[0] else None
     return False
 
 
@@ -452,27 +477,25 @@ OLD_GIT_REFUSAL = ("This folder's own files look like a Git repository, and the 
                    "them alone, so Row-Bot didn't run the command. Git 2.38 or later can.")
 
 
-def unasked_git(command: str, reads: bool, lookalike: bool, env: Mapping[str, str]) -> dict[str, str] | None:
-    """What *env* gets for a Git command that only *reads*, or that would use *lookalike* files without the person's
-    own yes (the reviewer's or Hands-off's isn't one): Git leaves such files alone. None for any other command. A
-    ValueError says why it can't run: a Git too old to be told that."""
+def unasked_git(lookalike: bool, env: Mapping[str, str]) -> dict[str, str]:
+    """What *env* gets for a command that only reads and that the person didn't approve themself (the reviewer's or
+    Hands-off's yes isn't theirs): the Git it runs, or that a program it runs starts, leaves lookalikes alone. A
+    ValueError says why a command that would use *lookalike* files can't run: a Git too old to be told that."""
     from row_bot.developer.git_places import git_too_old, only_named_repositories
 
-    if not reads or not _USES_GIT.search(command):
-        return None
     if lookalike and git_too_old(env):
         raise ValueError(OLD_GIT_REFUSAL)
     return only_named_repositories(env)
 
 
-def _added_to_git(command: str, classification: str, lookalike: bool) -> dict[str, str] | None:
-    """``unasked_git`` for a command as just decided."""
+def _added_to_git(classification: str, reads: bool, lookalike: bool) -> dict[str, str] | None:
+    """``unasked_git`` for a command as just decided; None for one that does more than read, or that the person
+    approved."""
     from row_bot.developer.runtime import command_environment
 
-    alone = lookalike and approval_gate.decided_by() != "person"
-    if not _USES_GIT.search(command) or not (classification == "safe" or alone):
+    if not reads or (classification != "safe" and approval_gate.decided_by() == "person"):
         return None
-    return unasked_git(command, True, alone, command_environment())
+    return unasked_git(lookalike, command_environment())
 
 
 # Ways a command can name the home folder, so "~/.row-bot" and "$env:USERPROFILE\.row-bot" both match.
@@ -1545,7 +1568,8 @@ class ShellTool(BaseTool):
         unread_refusal = _unread_delete_refusal(unread_delete)
         if unread_refusal:
             return unread_refusal
-        lookalike = classification == "safe" and git_reads_a_lookalike(command, session.cwd)
+        reads = classification == "safe"
+        lookalike = reads and git_reads_a_lookalike(command, session.cwd)
         if classification != "private_data":
             reach = private_data_reach(command, session.cwd)
             if reach is Reach.YES:
@@ -1617,7 +1641,7 @@ class ShellTool(BaseTool):
 
         # ── Execute ──────────────────────────────────────────────────────
         try:
-            added = _added_to_git(command, classification, lookalike)
+            added = _added_to_git(classification, reads, lookalike)
         except ValueError as exc:
             return with_approval(approval, f"{BLOCKED_PREFIX}{exc}")
         try:
@@ -1704,9 +1728,11 @@ class ShellTool(BaseTool):
         # The folder it starts in is the model's choice: only the workspace and the shell's own folder are inside.
         outside = classification == "safe" and outside_workspace_reach(
             whole, where, session.cwd, self._workspace_root_for(runtime_config))
-        lookalike = classify_command(whole) == "safe" and git_reads_a_lookalike(whole, where)
+        reads = classify_command(whole) == "safe"
+        lookalike = reads and git_reads_a_lookalike(command, where)
         # Git also takes its folder, its settings and programs from variables.
-        if outside or (classification == "safe" and variables and _USES_GIT.search(command)):
+        if outside or (classification == "safe" and variables and (
+                runs_git(command) or any(name.upper().startswith("GIT_") for name in variables))):
             classification = "needs_approval"
         label = " ".join(str(name or "").split())[: processes.MAX_NAME_CHARS]
         unread_delete = delete_check(whole, where)[1]
@@ -1745,7 +1771,7 @@ class ShellTool(BaseTool):
         if missing:
             return with_approval(approval, missing)
         try:
-            added = _added_to_git(command, classification, lookalike)
+            added = _added_to_git(classification, reads, lookalike)
         except ValueError as exc:
             return with_approval(approval, f"{BLOCKED_PREFIX}{exc}")
         try:
@@ -1956,6 +1982,8 @@ class ShellTool(BaseTool):
 
 OUTSIDE_WORKSPACE_RISK = "reaches files outside the workspace"
 GIT_LOOKALIKE_RISK = "runs Git in a folder whose own files can pass for a repository, with settings of its own"
+GIT_UNKNOWN_FOLDER_RISK = "runs Git in a folder that Row-Bot doesn't know, with the settings kept there"
+GIT_UNKNOWN_FOLDER_LINE = "\nRow-Bot can't tell which folder that terminal is in, so it can't check what Git would use there."
 GIT_LOOKALIKE_LINE = "\nThis folder's own files look like a Git repository, and Git would use the settings in them."
 _BACKGROUND_RISK = "keeps running in the background after this reply, until it ends, is stopped or Row-Bot quits"
 # start_process watches a new process this long for an early failure or its local address.
