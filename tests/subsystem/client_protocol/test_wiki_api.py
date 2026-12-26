@@ -1,6 +1,7 @@
 """Authenticated, path-free Wiki API over explicit local folder grants."""
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from uuid import uuid4
 
@@ -39,6 +40,15 @@ def api(wiki_stack, monkeypatch):  # noqa: F811
         yield wiki_stack, client, headers, clock, picked
 
 
+def link_folder(link: Path, target: Path) -> None:
+    if sys.platform == "win32":  # a symlink needs a privilege; a junction doesn't
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+
 def grant(api) -> str:
     _stack, client, headers, _clock, _picked = api
     response = client.post("/api/v1/resources/folder-selection", headers=headers)
@@ -69,11 +79,113 @@ def command(api, folder_grant: str, action: str, payload: dict, reviewed: dict,
         })
 
 
-def test_status_is_passive_and_requires_explicit_folder_scope(api):
+def saved_status(api) -> dict:
+    """What Settings reads as it opens: no folder is chosen in this window."""
     stack, client, headers, _clock, _picked = api
-    unscoped = client.get("/api/v1/settings/wiki", headers=headers)
-    assert unscoped.status_code == 200
-    assert unscoped.json()["availability"] == "scope_required"
+    response = client.get("/api/v1/settings/wiki", headers=headers)
+    assert response.status_code == 200, response.text
+    assert str(stack["vault"]) not in response.text
+    return response.json()
+
+
+def test_on_this_computer_the_saved_vault_is_checked_without_choosing_it_again(api):
+    stack, client, headers, _clock, _picked = api
+    kept, edited = (stack["kg"].save_entity("person", name, "A saved description long enough for an article.")
+                    for name in ("Kept as written", "Edited in the vault"))
+    stack["wiki_vault"].export_entities_projection([kept, edited])
+    before = saved_status(api)
+    assert (before["availability"], before["enabled"], before["articles"], before["edited"]) == ("available", True, 2, 0)
+    article = next(path for path in (stack["vault"] / "wiki").rglob("*.md") if "Edited" in path.name)
+    text = article.read_text(encoding="utf-8")
+    article.write_text(text.replace("long enough", "changed by the person, and long enough"), encoding="utf-8")
+    after = saved_status(api)
+    assert (after["articles"], after["edited"]) == (2, 1)
+    # Only the counts: nothing here can be opened, written or synced with.
+    assert after["scope_id"] is None
+    assert article.read_text(encoding="utf-8") != text
+
+
+def test_reading_or_writing_the_vault_from_settings_still_needs_the_folder_chosen(api):
+    stack, client, headers, _clock, _picked = api
+    stack["kg"].save_entity("person", "Never written", "A saved description long enough for an article.")
+    status = saved_status(api)
+    assert client.get("/api/v1/settings/wiki/articles", headers=headers).status_code == 422
+    for made_up in ("configured-vault", "saved-vault", str(stack["vault"])):
+        assert client.get("/api/v1/settings/wiki/articles", headers=headers,
+                          params={"folder_grant": made_up}).status_code in {403, 409}
+        for action, payload in (("wiki.rebuild", {}), ("wiki.configure", {"enabled": False})):
+            refused = client.post("/api/v1/settings/wiki/review", headers=headers, json={
+                "action": action, "folder_grant": made_up, "payload": {"revision": status["revision"], **payload}})
+            assert refused.status_code in {403, 409}, refused.text
+    assert saved_status(api)["enabled"] is True
+
+
+@pytest.mark.parametrize("what", ["gone", "a file", "a link", "a linked parent", "on the network", "swapped while read"])
+def test_a_saved_vault_that_isnt_the_plain_folder_it_was_is_not_read(api, tmp_path, monkeypatch, what):
+    stack, _client, _headers, _clock, _picked = api
+    from row_bot.application import wiki_commands
+
+    wiki, vault = stack["wiki_vault"], stack["vault"]
+    wiki.export_entities_projection([stack["kg"].save_entity("person", "Private article", "Long enough to be written.")])
+    assert saved_status(api)["articles"] == 1
+    moved = tmp_path / "moved"
+    saved_as = lambda path: wiki._save_config({**wiki._load_config(), "vault_path": path})  # noqa: E731
+    if what == "on the network":
+        saved_as("//somewhere/else/vault")
+        monkeypatch.setattr(wiki_commands, "directory_identity", lambda *_a, **_k: pytest.fail("Asked a network folder"))
+    elif what == "swapped while read":
+        read = wiki_commands._inventory
+
+        def swap(scope):
+            rows = read(scope)
+            vault.rename(moved)
+            vault.mkdir()
+            return rows
+
+        monkeypatch.setattr(wiki_commands, "_inventory", swap)
+    elif what == "a linked parent":
+        real = tmp_path / "real"
+        real.mkdir()
+        vault.rename(real / "vault")
+        link_folder(tmp_path / "linked", real)
+        saved_as(str(tmp_path / "linked" / "vault"))
+    else:
+        vault.rename(moved)
+        if what == "a file":
+            vault.write_text("not a folder", encoding="utf-8")
+        elif what == "a link":
+            link_folder(vault, moved)
+    status = saved_status(api)
+    assert (status["availability"], status["articles"], status["edited"]) == ("unavailable", None, None)
+    assert status["enabled"] is True  # the switch still says what is saved
+
+
+def test_a_vault_that_is_off_is_not_read(api, monkeypatch):
+    stack, _client, _headers, _clock, _picked = api
+    from row_bot.application import wiki_commands
+
+    stack["wiki_vault"].set_enabled(False)
+    monkeypatch.setattr(wiki_commands, "_inventory", lambda _scope: pytest.fail("Read a vault that is off"))
+    status = saved_status(api)
+    assert (status["enabled"], status["articles"]) == (False, None)
+
+
+def test_another_device_is_told_nothing_about_the_vault_folder(wiki_stack, monkeypatch):  # noqa: F811
+    from row_bot.application import wiki_commands
+
+    wiki_stack["wiki_vault"].set_enabled(True)
+    monkeypatch.setattr(wiki_commands, "_inventory", lambda _scope: pytest.fail("Read the vault for another device"))
+    client, _service, _active = client_app(remote=True)
+    with client:
+        _handshake, headers = bootstrap(client)
+        response = client.get("/api/v1/settings/wiki", headers=headers)
+    assert response.status_code == 200, response.text
+    assert response.json()["availability"] == "scope_required"
+    assert response.json()["articles"] is None and response.json()["scope_id"] is None
+
+
+def test_a_folder_chosen_in_the_window_can_be_acted_on(api):
+    stack, client, headers, _clock, _picked = api
     selected = grant(api)
     scoped = client.get("/api/v1/settings/wiki", headers=headers,
         params={"folder_grant": selected})

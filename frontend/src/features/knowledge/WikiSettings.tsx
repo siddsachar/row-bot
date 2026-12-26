@@ -37,6 +37,7 @@ export interface WikiStatus {
   revision: string;
   enabled: boolean;
   availability: 'available' | 'scope_required' | 'unavailable';
+  /** The folder chosen in this window; null when only the saved one was checked. */
   scope_id: string | null;
   articles: number | null;
   edited: number | null;
@@ -88,6 +89,12 @@ export interface WikiReview {
   entity_revision?: string | null;
 }
 
+/** Settings acts only in a folder the person chose in this window, a few minutes ago at most. */
+const needsFolder = (error: unknown) =>
+  ['folder_selection_required', 'capability_revoked'].includes(
+    (error as { code?: string } | null)?.code ?? '',
+  );
+
 /** Keep the authorized folder grant inside the authenticated owner, never presentation state. */
 export function createWikiSettingsSession(
   controller: ClientController,
@@ -99,7 +106,17 @@ export function createWikiSettingsSession(
     return folderGrant;
   };
   return new WikiSettingsSession({
-    status: (signal) => controller.wikiStatus(folderGrant, signal),
+    status: async (signal) => {
+      if (folderGrant)
+        try {
+          return await controller.wikiStatus(folderGrant, signal);
+        } catch (error) {
+          if (!needsFolder(error)) throw error;
+          // A choice lasts minutes; the saved folder can still be checked.
+          folderGrant = undefined;
+        }
+      return controller.wikiStatus(undefined, signal);
+    },
     copies: (signal) => controller.wikiCopies(signal),
     articles: (cursor, signal) =>
       controller.wikiArticles(requireGrant(), cursor, signal),
@@ -204,6 +221,8 @@ interface State {
   result: WikiResult | null;
   busy: boolean;
   error: string | null;
+  /** The person pressed something that needs the folder chosen first. */
+  folderAsked: boolean;
   authorizedFolder: string;
   openStatus: string;
   /** When Check vault sync last read the vault, so a check always shows. */
@@ -223,6 +242,7 @@ const initial = (): State => ({
   result: null,
   busy: false,
   error: null,
+  folderAsked: false,
   authorizedFolder: '',
   openStatus: '',
   checkedAt: '',
@@ -295,11 +315,17 @@ export class WikiSettingsSession {
     if (this.disposed || this.state.busy) return;
     const controller = new AbortController();
     this.reader = controller;
-    this.set({ busy: true, error: null });
+    this.set({ busy: true, error: null, folderAsked: false });
     try {
       await work(controller.signal);
-    } catch {
-      if (!controller.signal.aborted)
+    } catch (cause) {
+      if (controller.signal.aborted) return;
+      if (needsFolder(cause))
+        this.set({
+          folderAsked: true,
+          enabled: this.state.status?.enabled ?? this.state.enabled,
+        });
+      else
         this.set({
           error:
             'Wiki state could not be loaded. Reload and review the current versions.',
@@ -316,13 +342,14 @@ export class WikiSettingsSession {
     await this.read(async (signal) => {
       const status = await this.io.status(signal);
       const page =
-        status.availability === 'available' && status.articles !== null
+        status.scope_id !== null && status.articles !== null
           ? await this.io.articles(undefined, signal)
           : null;
       if (signal.aborted) return;
       this.set({
         status,
         page,
+        ...(status.scope_id === null ? { authorizedFolder: '' } : {}),
         enabled: status.enabled,
         selected: [],
         review: null,
@@ -380,7 +407,7 @@ export class WikiSettingsSession {
   };
   chooseVault = async () => {
     if (!this.io.chooseVault || this.state.pending || this.state.busy) return;
-    this.set({ busy: true, error: null });
+    this.set({ busy: true, error: null, folderAsked: false });
     let authorizedFolder: string | undefined;
     try {
       authorizedFolder = await this.io.chooseVault();
@@ -554,6 +581,46 @@ const labels: Record<WikiAction, string> = {
   'wiki.import': 'Accept vault version',
   'wiki.sync': 'Sync vault edits',
 };
+/**
+ * How the saved vault folder stands when none was chosen in this window. Row-Bot writes there itself, so it asks
+ * for nothing until the person changes something here.
+ */
+function savedFolderLine(
+  status: WikiStatus,
+  snapshot: WikiSettingsSnapshot,
+): { words: string; tone: 'success' | 'warning' | 'neutral' } {
+  if (snapshot.availability === 'unavailable')
+    return { words: 'Wiki status is unavailable.', tone: 'neutral' };
+  if (!status.enabled)
+    return { words: 'Off. Row-Bot writes nothing here.', tone: 'neutral' };
+  if (status.availability === 'available')
+    return {
+      words:
+        savedCounts(status) +
+        (status.edited || status.conflicts
+          ? ' To go through them, choose this folder again with Change….'
+          : ''),
+      tone: status.conflicts ? 'warning' : 'success',
+    };
+  if (snapshot.path_state === 'missing')
+    return {
+      words:
+        'Row-Bot can’t find this folder. If it’s on a drive, connect it. If it moved, choose it with Change….',
+      tone: 'warning',
+    };
+  if (status.availability === 'scope_required')
+    return {
+      words: 'Row-Bot checks this folder on the computer it runs on.',
+      tone: 'neutral',
+    };
+  return {
+    words: 'Row-Bot couldn’t check this folder for edits.',
+    tone: 'neutral',
+  };
+}
+const savedCounts = (status: WikiStatus) =>
+  `${status.articles} saved articles; ${status.edited} edits; ${status.conflicts} need review.`;
+
 function Versions({ article }: { article: WikiArticleReview }) {
   return (
     <div className="stack">
@@ -610,28 +677,36 @@ export default function WikiSettings({
       onDelete={session.deleteNotes}
     />
   );
+  // No folder chosen in this window: the saved one's own line.
+  const saved =
+    compact &&
+    state.status &&
+    state.status.scope_id === null &&
+    snapshot?.vault_path
+      ? savedFolderLine(state.status, snapshot)
+      : null;
   const syncWords = state.busy
     ? 'Working…'
     : state.pending
       ? 'Original command awaiting confirmation'
       : state.result
         ? `${state.result.status === 'completed' ? 'Finished' : 'Partial outcome'}: ${state.result.count} completed, ${state.result.conflicts} need review.`
-        : state.status?.availability === 'available' &&
-            state.status.articles === null
-          ? 'Folder chosen. Use it as the wiki vault when ready.'
-          : state.status?.availability === 'available'
-            ? `${state.status.articles} saved articles; ${state.status.edited} edits; ${state.status.conflicts} need review.`
-            : state.status?.availability === 'scope_required'
-              ? session.canChooseVault()
-                ? compact && phone
-                  ? 'Choose the folder in Row-Bot on your computer.'
-                  : compact && snapshot?.vault_path
-                    ? 'Choose this folder again with Change… so Row-Bot may read it.'
+        : saved
+          ? saved.words
+          : state.status?.availability === 'available' &&
+              state.status.articles === null
+            ? 'Folder chosen. Use it as the wiki vault when ready.'
+            : state.status?.availability === 'available'
+              ? savedCounts(state.status)
+              : state.status?.availability === 'scope_required'
+                ? session.canChooseVault()
+                  ? compact && phone
+                    ? 'Choose the folder in Row-Bot on your computer.'
                     : compact
                       ? 'Choose a folder with Choose….'
                       : 'Choose the vault folder with Browse first.'
-                : 'Checking the vault needs the Row-Bot desktop app, where you choose its folder.'
-              : 'Wiki status is unavailable.';
+                  : 'Checking the vault needs the Row-Bot desktop app, where you choose its folder.'
+                : 'Wiki status is unavailable.';
   // Memory's card shows it as the folder row's status line, with its dot.
   const syncTone =
     state.busy || state.pending
@@ -640,13 +715,15 @@ export default function WikiSettings({
         ? state.result.status === 'completed' && !state.result.conflicts
           ? 'success'
           : 'warning'
-        : state.status?.availability === 'available'
-          ? state.status.conflicts
-            ? 'warning'
-            : 'success'
-          : state.status?.availability === 'scope_required'
-            ? 'warning'
-            : 'neutral';
+        : saved
+          ? saved.tone
+          : state.status?.availability === 'available'
+            ? state.status.conflicts
+              ? 'warning'
+              : 'success'
+            : state.status?.availability === 'scope_required'
+              ? 'warning'
+              : 'neutral';
   const syncLine = (
     <StatusLine tone={syncTone} pulse={state.busy}>
       <span role="status">{syncWords}</span>
@@ -655,6 +732,13 @@ export default function WikiSettings({
   const statusLines = (
     <>
       {state.openStatus && <p role="status">{state.openStatus}</p>}
+      {state.folderAsked && (
+        <p role="status">
+          {phone
+            ? 'To change this, use Row-Bot on your computer: it asks you to choose the folder first.'
+            : 'To change this, choose the folder with Change… first. That way Row-Bot writes only where you say.'}
+        </p>
+      )}
       {state.error && <p role="alert">{state.error}</p>}
       {!compact && <p role="status">Sync status: {syncWords}</p>}
       {!state.busy && Boolean(state.result?.left?.length) && (
@@ -690,7 +774,7 @@ export default function WikiSettings({
   );
   const vaultWork = (
     <>
-      {state.status?.availability === 'available' && state.status.enabled && (
+      {state.status?.scope_id && state.status.enabled && (
         <>
           <Field label="Saved entity ID">
             <Input

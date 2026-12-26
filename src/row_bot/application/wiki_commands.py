@@ -191,7 +191,35 @@ def _article_id(scope: WikiScope, relative: str) -> str:
     return admissions.keyed_digest({"wiki_scope": scope.id, "relative": relative}, read_only=True)
 
 
-def read_wiki_status(*, scope: WikiScope | None, validate: Callable[[], None]) -> dict:
+def _saved_vault_status(cfg: dict) -> dict:
+    """How the vault folder in Row-Bot's own settings stands: counts only, and no scope to act with.
+
+    Row-Bot writes in that folder itself, so checking it needs no fresh pick; the path is the server's own and never a
+    client's. Reading or changing an article from Settings still needs the folder chosen in the desktop window.
+    """
+    try:
+        path = Path(cfg["vault_path"])
+        if not path.is_absolute() or cfg["vault_path"].replace("\\", "/").startswith("//"):
+            raise ValueError  # A network folder that doesn't answer would hold the page up.
+        scope = WikiScope("saved-vault", path, directory_identity(path, parent=True))
+        _guard(scope)
+        if not cfg["enabled"]:
+            return {"availability": "available"}
+        rows, _ = _inventory(scope)
+        _guard(scope)  # Still the folder that was read.
+    except (OSError, ValueError, common.ClientPlatformError):
+        return {"availability": "unavailable"}
+    return {"availability": "available", **_counts(rows)}
+
+
+def _counts(rows: list[dict]) -> dict:
+    return {"articles": len(rows), "edited": sum(row["status"] == "edited" for row in rows),
+            "conflicts": sum(row["status"] in {"conflict", "legacy_review", "missing"} for row in rows)}
+
+
+def read_wiki_status(*, scope: WikiScope | None, validate: Callable[[], None], saved: bool = False) -> dict:
+    """The vault's status in the folder chosen just now (*scope*), or, for a person at this computer (*saved*), in the
+    folder Row-Bot already keeps the vault in."""
     validate()
     try:
         cfg, revision = wiki.read_control_config()
@@ -205,9 +233,9 @@ def read_wiki_status(*, scope: WikiScope | None, validate: Callable[[], None]) -
             # is not the currently configured vault. Only inspect managed wiki
             # content after the canonical configuration points at this scope.
             if Path(cfg["vault_path"]).absolute() == scope.vault:
-                rows, _ = _inventory(scope)
-                result.update(articles=len(rows), edited=sum(row["status"] == "edited" for row in rows),
-                              conflicts=sum(row["status"] in {"conflict", "legacy_review", "missing"} for row in rows))
+                result.update(_counts(_inventory(scope)[0]))
+        elif saved:
+            result.update(_saved_vault_status(cfg))
     except (OSError, ValueError, common.ClientPlatformError):
         result = {"schema_version": 1, "revision": common._digest("unavailable"), "enabled": False,
                   "availability": "unavailable", "scope_id": None, "articles": None, "edited": None, "conflicts": None}

@@ -8,12 +8,16 @@ import {
 } from '@testing-library/react';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { clientError } from '../../api/errors';
+import type { ClientController } from '../../api';
 import type { WikiCopies, WikiSettingsSnapshot } from '../../api/types';
+import type { ClientPlatform } from '../../platform';
 import { OverlayProvider } from '../../ui/overlays';
 import WikiSettings, {
+  createWikiSettingsSession,
   WikiSettingsSession,
   type WikiReview,
   type WikiSettingsIO,
+  type WikiStatus,
 } from './WikiSettings';
 
 const revision = 'a'.repeat(64);
@@ -170,28 +174,157 @@ it('in Settings shows the vault folder’s name only, and offers Use selected va
   expect(io.review).not.toHaveBeenCalled();
 });
 
-it('in Settings says a saved folder must be chosen again, instead of contradicting it', async () => {
-  const { session } = setup(false);
+const savedVault: WikiSettingsSnapshot = {
+  availability: 'available',
+  enabled: true,
+  vault_path: 'C:/Synthetic/Vault',
+  path_state: 'available',
+  articles: 12,
+  conversations: 2,
+};
+
+/** Settings opened afresh: a saved vault, and no folder chosen in this window. */
+function openedAfresh(
+  status: Partial<WikiStatus>,
+  snapshot: Partial<WikiSettingsSnapshot> = {},
+) {
+  const made = setup(false);
+  vi.mocked(made.io.status).mockResolvedValue({
+    schema_version: 1,
+    revision: 'a'.repeat(64),
+    enabled: true,
+    availability: 'available',
+    scope_id: null,
+    articles: 12,
+    edited: 0,
+    conflicts: 0,
+    ...status,
+  });
   render(
     <WikiSettings
       compact
-      session={session}
-      snapshot={{
-        availability: 'available',
-        enabled: false,
-        vault_path: 'C:/Synthetic/Vault',
-        path_state: 'available',
-        articles: 0,
-        conversations: 0,
-      }}
+      session={made.session}
+      snapshot={{ ...savedVault, ...snapshot }}
     />,
   );
-  expect(
-    await screen.findByText(
-      'Choose this folder again with Change… so Row-Bot may read it.',
-    ),
-  ).toBeVisible();
-  // Open folder, Check sync and Rebuild sit in the folder's menu.
+  return made;
+}
+const statusLine = () =>
+  screen.getByRole('status').closest<HTMLElement>('[data-tone]')!;
+
+it.each([
+  [
+    'nothing is wrong',
+    {},
+    {},
+    '12 saved articles; 0 edits; 0 need review.',
+    'success',
+  ],
+  [
+    'there is something to go through',
+    { edited: 2, conflicts: 1 },
+    {},
+    '12 saved articles; 2 edits; 1 need review. To go through them, choose this folder again with Change….',
+    'warning',
+  ],
+  [
+    'the copy is off',
+    { enabled: false, articles: null, edited: null, conflicts: null },
+    { enabled: false },
+    'Off. Row-Bot writes nothing here.',
+    'neutral',
+  ],
+  [
+    'the folder is gone',
+    {
+      availability: 'unavailable' as const,
+      articles: null,
+      edited: null,
+      conflicts: null,
+    },
+    { path_state: 'missing' as const },
+    'Row-Bot can’t find this folder. If it’s on a drive, connect it. If it moved, choose it with Change….',
+    'warning',
+  ],
+  [
+    'the page is open on another device',
+    {
+      availability: 'scope_required' as const,
+      articles: null,
+      edited: null,
+      conflicts: null,
+    },
+    {},
+    'Row-Bot checks this folder on the computer it runs on.',
+    'neutral',
+  ],
+])(
+  'when Settings opens afresh and %s, the folder’s line says so',
+  async (_case, status, snapshot, words, tone) => {
+    const { io } = openedAfresh(status, snapshot);
+    expect(await screen.findByText(words)).toBeVisible();
+    expect(statusLine()).toHaveAttribute('data-tone', tone);
+    // Checked only: no article is read, and nothing to act on one is shown.
+    expect(io.articles).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText('Saved entity ID')).toBeNull();
+  },
+);
+
+it('asks for the folder only once the person changes something, and calmly', async () => {
+  const { io } = openedAfresh({});
+  const ask =
+    'To change this, choose the folder with Change… first. That way Row-Bot writes only where you say.';
+  vi.mocked(io.review).mockRejectedValue({ code: 'folder_selection_required' });
+  const keep = await screen.findByRole('switch', {
+    name: 'Keep a Markdown copy',
+  });
+  await waitFor(() => expect(keep).toBeEnabled());
+  expect(screen.queryByText(ask)).toBeNull();
+  fireEvent.click(keep);
+  expect(await screen.findByText(ask)).toBeVisible();
+  expect(screen.queryByRole('alert')).toBeNull();
+  // The switch still says what is saved, and nothing waits to be confirmed.
+  expect(keep).toBeChecked();
+  expect(io.execute).not.toHaveBeenCalled();
+  // Choosing the folder answers it.
+  fireEvent.click(screen.getByRole('button', { name: 'Change…' }));
+  await waitFor(() => expect(screen.queryByText(ask)).toBeNull());
+});
+
+it('checks the saved folder again when the one chosen has been let go', async () => {
+  const wikiStatus = vi.fn(async (grant?: string) => {
+    if (grant) throw clientError({ code: 'capability_revoked' });
+    return { scope_id: null, availability: 'available' } as WikiStatus;
+  });
+  const session = createWikiSettingsSession(
+    {
+      wikiStatus,
+      claimFolder: async () => ({
+        status: 'selected',
+        grant_id: 'grant',
+        name: 'Vault',
+      }),
+    } as unknown as ClientController,
+    () =>
+      ({
+        selectFolder: async () => ({
+          status: 'ok',
+          value: { kind: 'folder', reference: 'reference' },
+        }),
+      }) as unknown as ClientPlatform,
+  );
+  await session.chooseVault();
+  expect(wikiStatus.mock.calls.map(([grant]) => grant)).toEqual([
+    'grant',
+    undefined,
+  ]);
+  expect(session.getSnapshot().error).toBeNull();
+  // The folder shown is the saved one again.
+  expect(session.getSnapshot().authorizedFolder).toBe('');
+});
+
+it('in Settings keeps Open, Check sync and Rebuild in the folder’s menu', async () => {
+  openedAfresh({ enabled: false }, { enabled: false });
   await openVaultMenu();
   expect(
     screen.getByRole('menuitem', { name: /Open vault folder/ }),
