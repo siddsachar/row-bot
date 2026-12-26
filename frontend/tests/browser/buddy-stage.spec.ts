@@ -336,11 +336,13 @@ for (const mode of ['light', 'dark'] as const) {
   }, testInfo) => {
     await appearance(page, mode);
     const open = async (name: string, display = DISPLAY) => {
-      await page.setViewportSize({ width: 480, height: 64 });
+      // On a display at 150%, Windows opens the window narrower than it is a moment later.
+      await page.setViewportSize({ width: 320, height: 64 });
       await page.goto(
         `/app-v2/buddy-overlay?surface=pill&display=${display}&storyboard=${name}&upTo=3`,
       );
       await expect(page.locator('.pill-buddy > *').first()).toBeVisible();
+      await page.setViewportSize({ width: 480, height: 64 });
       return page.locator('.pill-copy').evaluate((copy) => {
         const { height } = copy.getBoundingClientRect();
         return Math.ceil(height);
@@ -394,6 +396,12 @@ for (const mode of ['light', 'dark'] as const) {
           expect(Math.abs(at[axis] - before[index][axis])).toBeLessThanOrEqual(
             1,
           );
+      // Narrower, the request needs more than its window has: no Approve until it fits again.
+      await page.setViewportSize({ width: 320, height: needs });
+      await expect(approve).toHaveCount(0);
+      await expect(read).toBeVisible();
+      await page.setViewportSize({ width: 480, height: needs });
+      await expect(approve).toBeVisible();
       await screenshot(page, testInfo, `pill-grown-${side}-${mode}`);
       await accessibility(page, testInfo, `pill-grown-axe-${side}-${mode}`);
     }
