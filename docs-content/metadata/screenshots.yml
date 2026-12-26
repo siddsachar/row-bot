@@ -289,7 +289,7 @@ screenshots:
     # The vault path is the capture profile's local folder.
     masks: ['input[aria-label="Vault path"]']
     mask_color: "#ECEFF2"
-    expected_text: ["Memory", "Remember and recall", "Markdown copy (Obsidian)"]
+    expected_text: ["Memory", "Remember and recall", "Markdown copy (Obsidian)", "No edits waiting."]
   settings-buddy:
     <<: *desktop
     title: Buddy settings
