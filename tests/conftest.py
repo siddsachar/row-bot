@@ -353,6 +353,19 @@ def _put_back_row_bot_modules(before: dict[str, tuple[types.ModuleType, Any]]) -
     )
 
 
+def _put_back_the_pause(before: dict[str, tuple[types.ModuleType, Any]]) -> None:
+    """Give a module that this test was the first to import LangGraph's own ``interrupt``.
+
+    ``row_bot.agent`` imports it by name. A test that answers the cards itself patches ``langgraph.types.interrupt``,
+    and when the agent was first imported meanwhile, it kept that test's answer for the rest of the process: no
+    later turn ever paused for the person (12 workflow tests failed after the browser tool's).
+    """
+    langgraph_types = sys.modules.get("langgraph.types")
+    for name, (module, _spec) in _row_bot_modules().items():
+        if langgraph_types is not None and name not in before and "interrupt" in vars(module):
+            module.interrupt = langgraph_types.interrupt
+
+
 # Credentials in the environment are put back too. Saving a key writes os.environ outside
 # monkeypatch, so a test that saved one left it to every later test on the worker: a later
 # compaction built a real OpenAI client with it and called the provider (PR #438).
@@ -404,6 +417,7 @@ def pytest_runtest_teardown(item: pytest.Item, nextitem: pytest.Item | None):
         raise
     finally:
         _put_back_credential_env(item.stash.get(_CREDENTIAL_ENV, _credential_env()))
+        _put_back_the_pause(before)
     if message := _put_back_row_bot_modules(before):
         pytest.fail(message, pytrace=False)
     if nextitem is None or nextitem.path != item.path:
