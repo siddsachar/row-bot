@@ -217,3 +217,48 @@ def test_a_dry_run_still_needs_the_source_version(repository, monkeypatch) -> No
     code, _ = _run(repository, monkeypatch, FakeGitHub(ci_ok=[], nightly_green=0), "4.10.1", "--dry-run")
 
     assert code == 1
+
+
+def test_a_release_whose_docs_reference_pages_trail_its_code_is_refused(monkeypatch, capsys) -> None:
+    import scripts.docs.check_published_reference as reference
+
+    monkeypatch.setattr(reference, "stale_pages", lambda: ["Stale generated page: docs-site/docs/reference/generated/cli.mdx"])
+
+    assert reference.main([]) == 1
+    out = capsys.readouterr().out
+    assert "::error::" in out and "scripts/docs/publish.py" in out and "cli.mdx" in out
+
+
+def test_a_dry_run_only_warns_about_stale_docs_reference_pages(monkeypatch, capsys) -> None:
+    import scripts.docs.check_published_reference as reference
+
+    monkeypatch.setattr(reference, "stale_pages", lambda: ["Stale generated page: docs-site/docs/reference/generated/cli.mdx"])
+
+    assert reference.main(["--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert "::warning::" in out and "::error::" not in out
+
+
+def test_current_docs_reference_pages_pass_the_gate(monkeypatch, capsys) -> None:
+    import scripts.docs.check_published_reference as reference
+
+    monkeypatch.setattr(reference, "stale_pages", lambda: [])
+
+    assert reference.main([]) == 0
+    assert "::" not in capsys.readouterr().out
+
+
+def test_the_docs_reference_check_compares_with_the_pages_the_code_makes(monkeypatch, tmp_path: Path) -> None:
+    # The committed pages are what the generator makes from the inventory, page by page.
+    import scripts.docs.check_published_reference as reference
+    import scripts.docs.generate_mdx as generate
+
+    page = tmp_path / "cli.mdx"
+    page.write_text("old\n", encoding="utf-8")
+    monkeypatch.setattr(generate, "load_inventory", lambda path: {"made": "now"})
+    monkeypatch.setattr(generate, "render_pages", lambda inventory: {page: f"{inventory['made']}\n"})
+    monkeypatch.setattr(generate, "ROOT", tmp_path)
+
+    assert reference.stale_pages() == ["Stale generated page: cli.mdx"]
+    page.write_text("now\n", encoding="utf-8")
+    assert reference.stale_pages() == []

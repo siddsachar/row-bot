@@ -144,6 +144,17 @@ jobs:
           if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
           python scripts/release_gate.py "${args[@]}"
 
+      # The docs reference pages are generated from the code when the docs are published, the last step
+      # before the tag (docs/RELEASING.md); a change merged after the publish leaves them describing other
+      # code. A real release is refused; a dry run only warns.
+      - name: The published docs reference pages match the code
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          args=()
+          if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
+          uv run --locked python scripts/docs/check_published_reference.py "${args[@]}"
+
       # The draft's notes, made now: a section that still says TODO: (cut_release.py's For Hosts
       # placeholder) is refused before anything builds. Hosts act on these notes.
       - name: The version's release notes are written
