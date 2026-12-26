@@ -87,6 +87,46 @@ async function watchKeys(page: Page, to: string) {
     page.evaluate(() => (window as unknown as { __early: boolean[] }).__early);
 }
 
+/**
+ * A page that can be as slow as a phone, in every engine: from `hold` to `release` React gets no turn for the work
+ * it does piece by piece, such as the page a press leads to. What it does at once, for a press or a key or a change
+ * of the app's state, still happens. Call it before the page opens. (Chromium's processor throttling needs a CDP
+ * session, which no other engine has, and leaves what comes first to chance.)
+ */
+async function slowDrawing(page: Page) {
+  await page.addInitScript(() => {
+    const waiting: (() => void)[] = [];
+    let held = false;
+    const post = MessagePort.prototype.postMessage;
+    // React gives itself its next turn with a message to itself.
+    MessagePort.prototype.postMessage = function (
+      this: MessagePort,
+      message: unknown,
+      options?: StructuredSerializeOptions | Transferable[],
+    ) {
+      const send = () =>
+        post.call(this, message, options as StructuredSerializeOptions);
+      if (held) waiting.push(send);
+      else send();
+    };
+    Object.assign(window, {
+      __holdDrawing: (hold: boolean) => {
+        held = hold;
+        if (!hold) for (const send of waiting.splice(0)) send();
+      },
+    });
+  });
+  const set = (hold: boolean) =>
+    page.evaluate(
+      (hold) =>
+        (
+          window as unknown as { __holdDrawing: (hold: boolean) => void }
+        ).__holdDrawing(hold),
+      hold,
+    );
+  return { hold: () => set(true), release: () => set(false) };
+}
+
 const library = (page: Page) =>
   page.getByRole('region', { name: 'Conversation library', exact: true });
 const row = (page: Page, title: string) =>
@@ -97,7 +137,7 @@ const chats = (page: Page) =>
     .getByRole('link', { name: 'Chats' });
 const heading = (page: Page) => page.getByRole('heading', { level: 1 });
 const own = (info: TestInfo) =>
-  `${info.project.name.replace(/[^a-z]/g, '')} ${info.workerIndex}-${info.retry}`;
+  `${info.project.name.replace(/[^a-z]/g, '')} ${info.repeatEachIndex}-${info.workerIndex}-${info.retry}`;
 
 for (const phone of PHONES)
   test.describe(phone.name, () => {
@@ -174,25 +214,27 @@ for (const phone of PHONES)
     test('letters and Enter right after a tap stay out of the chat left behind, and Back returns to Chats', async ({
       page,
     }, info) => {
-      const old = await chat(page, `Has a draft ${width} ${own(info)}`, 6);
+      const draft = `Has a draft ${width} ${own(info)}`;
+      const old = await chat(page, draft, 6);
       const next = `Typed too soon ${width} ${own(info)}`;
       const nextId = await chat(page, next, 60);
+      const drawing = await slowDrawing(page);
       await page.goto('/app-v2/library');
-      await row(page, `Has a draft ${width}`).tap();
+      await row(page, draft).tap();
       await composer(page).fill('Half a thought');
       await page.goBack();
       await expect(row(page, next)).toBeVisible();
       const requests = asked(page);
       const early = await watchKeys(page, next);
-      const cdp = await page.context().newCDPSession(page);
-      await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 });
+      // As slow as a phone: both keys come before the page they are meant for.
+      await drawing.hold();
       await row(page, next).tap();
       await page.keyboard.press('z');
       await page.keyboard.press('Enter');
+      expect(await early()).toEqual([true, true]);
+      await drawing.release();
       const log = page.getByRole('log', { name: 'Conversation' });
       await expect(log).toContainText('Message 59.');
-      await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
-      expect((await early())[0]).toBe(true);
       expect(requests).toEqual([nextId]);
       await expect(composer(page)).toHaveValue('');
       await expect(log).not.toContainText('Half a thought');
@@ -240,11 +282,9 @@ for (const phone of PHONES)
     }, info) => {
       const title = `Sixty messages ${width} ${own(info)}`;
       await chat(page, title, 60);
+      const drawing = await slowDrawing(page);
       await page.goto('/app-v2/library');
       await expect(row(page, title)).toBeVisible();
-      // As slow as a phone: the answer is here before Chats has made way.
-      const cdp = await page.context().newCDPSession(page);
-      await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 });
       await page.evaluate(() => {
         const drawn: boolean[] = [];
         Object.assign(window, { __drawnHidden: drawn });
@@ -254,11 +294,22 @@ for (const phone of PHONES)
             drawn.push(Boolean(chat.hidden));
         }).observe(document.body, { childList: true, subtree: true });
       });
+      // As slow as a phone: the answer is here before Chats has made way.
+      await drawing.hold();
+      const answer = page.waitForResponse(OPEN);
       await row(page, title).tap();
+      await (await answer).finished();
+      await page.evaluate(
+        () =>
+          new Promise((done) =>
+            requestAnimationFrame(() => requestAnimationFrame(done)),
+          ),
+      );
+      await expect(library(page)).toBeVisible();
+      await drawing.release();
       await expect(
         page.getByRole('log', { name: 'Conversation' }),
       ).toContainText('Message 59.');
-      await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
       const drawn = await page.evaluate(
         () => (window as unknown as { __drawnHidden: boolean[] }).__drawnHidden,
       );
