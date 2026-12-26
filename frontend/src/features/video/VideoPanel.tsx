@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Blend,
   Clapperboard,
@@ -228,6 +228,17 @@ export default function VideoPanel({
   const scenes = view?.scenes ?? [];
   const edited = draft ?? (view ? draftOf(view) : null);
   const dirty = view && draft ? isDirty(view, draft) : false;
+  // Save comes over the panel's foot: only a field typed in right there moves, to just above it.
+  const saveBar = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const bar = saveBar.current;
+    const panel = bar?.parentElement;
+    const field = document.activeElement;
+    if (!dirty || !panel || !field || !panel.contains(field)) return;
+    const under =
+      field.getBoundingClientRect().bottom - bar.getBoundingClientRect().top;
+    if (under > 0) panel.scrollTop += under + 8;
+  }, [dirty]);
   // Its video's shape; before it's made, the shape it will have, else the one the version before had.
   const known = view ? shapeOf(view) : null;
   const [seen, setSeen] = useState({ projectId, shape: known });
@@ -457,6 +468,7 @@ export default function VideoPanel({
 
   const words = statusWords(view);
   const storyboard = view.status === 'draft' && latest;
+  const preview = dirty || storyboard;
   const planned = scenes.filter(isPlanned).length;
   const approved = scenes.filter((scene) => scene.approved).length;
   const lengths = edited.scenes.map((scene) =>
@@ -537,7 +549,7 @@ export default function VideoPanel({
       </header>
 
       {view.logline && <p className="video-panel-logline">{view.logline}</p>}
-      {storyboard && !dirty ? (
+      {storyboard && (
         <section className="video-storyboard-bar" aria-label="Storyboard">
           <div className="video-storyboard-sum">
             <strong>Storyboard</strong>
@@ -564,148 +576,148 @@ export default function VideoPanel({
               </small>
             )}
           </div>
-          <Button variant="primary" disabled={busy} onClick={make}>
+          {/* What isn't saved yet wouldn't be in it. */}
+          <Button variant="primary" disabled={busy || dirty} onClick={make}>
             <Clapperboard size={16} aria-hidden />
             Make video
           </Button>
         </section>
-      ) : (
-        <div className="video-player" data-status={view.status}>
-          {/* It stays, with a height of its own: what's below never moves while one takes the other's place. */}
-          <div className="video-player-stage" style={{ aspectRatio: shape }}>
-            {dirty ? null : url ? (
-              <video
-                ref={player}
-                src={url}
-                onError={(event) => {
-                  if (
-                    !resumed(event.currentTarget, () =>
-                      controller.mediaAddress(reference, undefined, webm),
-                    )
+      )}
+      <div className="video-player" data-status={view.status}>
+        {/* It stays, with a height of its own: what's below never moves while one takes the other's place. */}
+        <div className="video-player-stage" style={{ aspectRatio: shape }}>
+          {preview ? null : url ? (
+            <video
+              ref={player}
+              src={url}
+              onError={(event) => {
+                if (
+                  !resumed(event.currentTarget, () =>
+                    controller.mediaAddress(reference, undefined, webm),
                   )
-                    setWebmFor(reference);
-                }}
-                onTimeUpdate={(event) =>
-                  setTime(event.currentTarget.currentTime)
-                }
-                onSeeking={readAhead}
-                onSeeked={(event) => setTime(event.currentTarget.currentTime)}
-                controls
-                playsInline
-                loop={loop}
-                aria-label={`${view.title}, version ${view.number}`}
-              />
-            ) : (
-              <div className="video-player-empty">
-                {working ? (
-                  <>
-                    <span>{words.detail}</span>
-                    {view.edit?.progress !== null &&
-                      view.edit?.progress !== undefined && (
-                        <progress
-                          aria-label="Making the video"
-                          max={1}
-                          value={view.edit.progress}
-                        />
-                      )}
-                    <Button
-                      disabled={busy}
-                      onClick={() =>
-                        void act(() =>
-                          controller.stopVideoProject(projectId, view.number),
-                        )
-                      }
-                    >
-                      <Square size={12} aria-hidden />
-                      {busy ? 'Stopping…' : 'Stop'}
-                    </Button>
-                  </>
-                ) : (
-                  <>
-                    <span>{words.detail}</span>
-                    {status === 'failed' && latest && !planned && (
-                      <div className="video-player-retry">
-                        {view.own_voice_instead && (
-                          <Button
-                            disabled={busy}
-                            onClick={() => void makeWith({ voice: 'own' })}
-                          >
-                            Use Row-Bot’s voice
-                          </Button>
-                        )}
-                        <Button disabled={busy} onClick={make}>
-                          <RotateCcw size={16} aria-hidden />
-                          Try again
-                        </Button>
-                      </div>
-                    )}
-                    {status === 'stopped' && latest && !planned && (
-                      <Button disabled={busy} onClick={make}>
-                        <Clapperboard size={16} aria-hidden />
-                        Make video
-                      </Button>
-                    )}
-                  </>
-                )}
-              </div>
-            )}
-          </div>
-          {/* Its row is kept in every state: the cards below never move. */}
-          <div
-            className="video-player-tools"
-            role="toolbar"
-            aria-label="Player"
-            style={
-              !dirty && (url || working || reference)
-                ? undefined
-                : { visibility: 'hidden' }
-            }
-          >
-            <IconButton
-              size="sm"
-              label="Back one frame"
-              disabled={!url}
-              onClick={() => step(-FRAME)}
-            >
-              <StepBack size={16} aria-hidden />
-            </IconButton>
-            <IconButton
-              size="sm"
-              label="Forward one frame"
-              disabled={!url}
-              onClick={() => step(FRAME)}
-            >
-              <StepForward size={16} aria-hidden />
-            </IconButton>
-            <IconButton
-              size="sm"
-              label="Loop"
-              pressed={loop}
-              disabled={!url}
-              onClick={() => setLoop((value) => !value)}
-            >
-              <Repeat size={16} aria-hidden />
-            </IconButton>
-            <IconButton
-              size="sm"
-              label="Download"
-              disabled={!url}
-              onClick={() => void download(view.edit)}
-            >
-              <Download size={16} aria-hidden />
-            </IconButton>
-          </div>
-          {/* Laid over the player and its tools, in their very places. */}
-          {dirty && (
-            <LivePreview
-              scenes={edited.scenes}
-              shown={scenes}
-              captions={edited.captions}
-              shape={shape}
+                )
+                  setWebmFor(reference);
+              }}
+              onTimeUpdate={(event) => setTime(event.currentTarget.currentTime)}
+              onSeeking={readAhead}
+              onSeeked={(event) => setTime(event.currentTarget.currentTime)}
+              controls
+              playsInline
+              loop={loop}
+              aria-label={`${view.title}, version ${view.number}`}
             />
+          ) : (
+            <div className="video-player-empty">
+              {working ? (
+                <>
+                  <span>{words.detail}</span>
+                  {view.edit?.progress !== null &&
+                    view.edit?.progress !== undefined && (
+                      <progress
+                        aria-label="Making the video"
+                        max={1}
+                        value={view.edit.progress}
+                      />
+                    )}
+                  <Button
+                    disabled={busy}
+                    onClick={() =>
+                      void act(() =>
+                        controller.stopVideoProject(projectId, view.number),
+                      )
+                    }
+                  >
+                    <Square size={12} aria-hidden />
+                    {busy ? 'Stopping…' : 'Stop'}
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <span>{words.detail}</span>
+                  {status === 'failed' && latest && !planned && (
+                    <div className="video-player-retry">
+                      {view.own_voice_instead && (
+                        <Button
+                          disabled={busy}
+                          onClick={() => void makeWith({ voice: 'own' })}
+                        >
+                          Use Row-Bot’s voice
+                        </Button>
+                      )}
+                      <Button disabled={busy} onClick={make}>
+                        <RotateCcw size={16} aria-hidden />
+                        Try again
+                      </Button>
+                    </div>
+                  )}
+                  {status === 'stopped' && latest && !planned && (
+                    <Button disabled={busy} onClick={make}>
+                      <Clapperboard size={16} aria-hidden />
+                      Make video
+                    </Button>
+                  )}
+                </>
+              )}
+            </div>
           )}
         </div>
-      )}
+        {/* Its row is kept in every state: the cards below never move. */}
+        <div
+          className="video-player-tools"
+          role="toolbar"
+          aria-label="Player"
+          style={
+            !preview && (url || working || reference)
+              ? undefined
+              : { visibility: 'hidden' }
+          }
+        >
+          <IconButton
+            size="sm"
+            label="Back one frame"
+            disabled={!url}
+            onClick={() => step(-FRAME)}
+          >
+            <StepBack size={16} aria-hidden />
+          </IconButton>
+          <IconButton
+            size="sm"
+            label="Forward one frame"
+            disabled={!url}
+            onClick={() => step(FRAME)}
+          >
+            <StepForward size={16} aria-hidden />
+          </IconButton>
+          <IconButton
+            size="sm"
+            label="Loop"
+            pressed={loop}
+            disabled={!url}
+            onClick={() => setLoop((value) => !value)}
+          >
+            <Repeat size={16} aria-hidden />
+          </IconButton>
+          <IconButton
+            size="sm"
+            label="Download"
+            disabled={!url}
+            onClick={() => void download(view.edit)}
+          >
+            <Download size={16} aria-hidden />
+          </IconButton>
+        </div>
+        {/* Laid over the player and its tools, in their very places. A storyboard has it from the start: opened
+              by the first letter, it pushed the field being typed in off the screen. */}
+        {preview && (
+          <LivePreview
+            scenes={edited.scenes}
+            shown={scenes}
+            captions={edited.captions}
+            shape={shape}
+            storyboard={storyboard}
+          />
+        )}
+      </div>
       {partial && (
         <p className="video-panel-made">
           {`Made again: ${makes.filter((made) => made === 'new').length} changed scene${makes.filter((made) => made === 'new').length === 1 ? '' : 's'} drawn, ${makes.filter((made) => made === 'reused').length} reused.`}
@@ -917,7 +929,8 @@ export default function VideoPanel({
             number={index + 1}
             total={edited.scenes.length}
             editable={latest}
-            approvable={storyboard && !dirty}
+            approvable={storyboard}
+            unsaved={dirty}
             planning={view.status === 'draft'}
             changed={
               !dirty && Boolean(scene.scene_id) && changed.has(scene.scene_id!)
@@ -946,6 +959,7 @@ export default function VideoPanel({
 
       {dirty && (
         <div
+          ref={saveBar}
           className="video-panel-save"
           role="group"
           aria-label="Unsaved changes"

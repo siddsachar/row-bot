@@ -309,6 +309,69 @@ test('a title card scene needs no video: it says how long it shows, with no spee
   await views(page, info, 'video-panel-title-card-phone', scenes);
 });
 
+test('a storyboard’s field stays where it is while it is typed in, and when its changes are discarded', async ({
+  page,
+}) => {
+  await page.setViewportSize(DESKTOP);
+  await newConversation(page);
+  await composer(page).fill('c1 storyboard fixture');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await page
+    .getByRole('log', { name: 'Conversation' })
+    .getByRole('group', { name: 'First snow · video' })
+    .last()
+    .getByRole('button', { name: 'Open' })
+    .click();
+  const panel = page.getByRole('region', { name: 'First snow video' });
+  await panel.getByRole('button', { name: 'Approve scene 1' }).click();
+  await expect(
+    panel.getByRole('button', { name: 'Scene 1 approved' }),
+  ).toBeEnabled();
+  for (const size of [DESKTOP, PHONE]) {
+    await page.setViewportSize(size);
+    // Between the side and a phone's full screen the panel is drawn anew.
+    await expect
+      .poll(async () => {
+        const at = await panel.boundingBox({ timeout: 1000 }).catch(() => null);
+        if (!at || at.width < 300) return 'on its way';
+        return at.x < 100 ? 'full screen' : 'side';
+      })
+      .toBe(size === PHONE ? 'full screen' : 'side');
+    for (const name of ['Scene 1 line', 'Scene 4 line']) {
+      const field = panel.getByLabel(name, { exact: true });
+      // Well clear of the panel's foot, also when the panel was drawn anew just now: Save comes there.
+      await expect(async () => {
+        await field.evaluate((it) => it.scrollIntoView({ block: 'center' }));
+        await field.click();
+        const at = (await field.boundingBox())!;
+        expect(at.y + at.height).toBeLessThan(size.height - 160);
+      }).toPass();
+      const top = async () => (await field.boundingBox())!.y;
+      const before = await top();
+      await field.pressSequentially('S');
+      const discard = panel.getByRole('button', { name: 'Discard' });
+      await expect(discard).toBeVisible();
+      expect(Math.abs((await top()) - before)).toBeLessThan(1);
+      await discard.click();
+      await expect(discard).toHaveCount(0);
+      expect(Math.abs((await top()) - before)).toBeLessThan(1);
+    }
+    // At the panel's very foot, where Save comes: just above it, not under it.
+    const field = panel.getByLabel('Scene 2 line', { exact: true });
+    await field.evaluate((it) => it.scrollIntoView({ block: 'end' }));
+    await field.click();
+    await field.pressSequentially('S');
+    const save = panel.getByRole('group', { name: 'Unsaved changes' });
+    await expect
+      .poll(async () => {
+        const at = (await field.boundingBox())!;
+        return (await save.boundingBox())!.y - at.y - at.height;
+      })
+      .toBeGreaterThanOrEqual(0);
+    await panel.getByRole('button', { name: 'Discard' }).click();
+  }
+});
+
 test('a new video is a storyboard first: cards to approve and comment on, made on approval, then made again only where it changed', async ({
   page,
 }, info) => {

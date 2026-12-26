@@ -7,6 +7,7 @@ real words (as ffmpeg 7.1 prints them) unless ffmpeg is on this computer; the vi
 from __future__ import annotations
 
 import shutil
+from dataclasses import replace
 
 import pytest
 
@@ -186,6 +187,24 @@ def test_words_at_the_edge_of_a_tall_export_reach_its_safe_area_and_captions_sta
     assert video_check.findings(_render(tall, short, aspect="9:16", style="caption"), FINE) == []
     wide = [InputVideo("scenes.mp4", VideoInfo(6.0, 1920, 1080, 30.0, False))]
     assert video_check.findings(_render(wide, scenes, style="caption"), FINE) == [], "a wide video has no safe area"
+
+
+def test_a_title_and_a_caption_over_each_other_need_fixing_only_while_both_show():
+    tall = InputVideo("tall.mp4", VideoInfo(duration=10.0, width=360, height=640, fps=30.0, has_audio=False))
+    render = _render([tall], [SceneCut(input=0, end=8, card="Sign up", line="Open the page. Then press the button.")],
+                     style="caption")
+    assert video_check.findings(render, FINE) == [], "made clear of each other"
+    title = next(text for text in render.plan.texts if text.kind == "title")
+    captions = [text for text in render.plan.texts if text.kind == "caption"]
+    others = [text for text in render.plan.texts if text.kind != "title"]
+    over = replace(title, y=captions[0].y - title.height // 2)
+    render.plan.texts = [over, *others]
+    found = video_check.findings(render, FINE)
+    assert [finding.fix for finding in found] == [True]
+    assert found[0].line == ("Scene 1, 0:00.3: the scene's title and the caption cover each other. Shorten or move the "
+                             "title, or choose another caption style.")
+    render.plan.texts = [replace(over, start=captions[-1].end), *others]
+    assert video_check.findings(render, FINE) == [], "one after the other is fine"
 
 
 def test_a_jump_inside_a_scene_is_worth_a_look_but_a_cut_between_scenes_or_a_recordings_page_isnt():

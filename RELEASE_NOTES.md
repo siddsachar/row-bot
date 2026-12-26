@@ -155,6 +155,11 @@ one chat can run a whole project.
 - **The live preview has your video's shape** - as you edit a tall or square video, you see it in that shape, with its
   title and caption where the video will have them, and what's below stays in place. Beside a chat, a video edit that is
   40% done now says 40%, not 0.4%.
+- **Titles and captions no longer cover each other** - in a tall, square or 4:5 video, a scene's title could sit under
+  its caption, so neither could be read. The title now moves up to make room, and the check of a finished video says so
+  if the two ever meet.
+- **A storyboard stays put as you type** - the first letter you typed in a storyboard opened the preview and pushed the
+  field you were in down the page. The preview is now there from the start.
 - **Old app sign-ins leave your keychain** - signing in to an app again replaces its earlier sign-in. The earlier one
   could stay in your system keychain if Row-Bot closed at that moment. Row-Bot now deletes it the next time it starts,
   and **Remove…** with **Also delete saved keys and data** deletes every earlier sign-in and key of that app. A

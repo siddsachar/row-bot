@@ -1049,9 +1049,22 @@ it('a storyboard says what music it has, where it changes and that it cuts on th
   );
 });
 
-it('an edit to a storyboard is saved without making it', async () => {
+it('an edit to a storyboard is saved without making it, and nothing above it opens or goes', async () => {
   const { controller } = setup(storyboard({ number: 7, latest: 7 }));
-  await userEvent.type(await screen.findByLabelText('Scene 1 card'), '!');
+  const card = await screen.findByLabelText('Scene 1 card');
+  const preview = screen.getByLabelText('Preview of the storyboard');
+  expect(preview).toHaveTextContent('Winter');
+  expect(preview).toHaveTextContent('Scene 1 of 3 · lines aren’t said yet');
+  const make = screen.getByRole('button', { name: 'Make video' });
+  const approve = screen.getByRole('button', { name: 'Scene 1 approved' });
+  expect(approve).toBeEnabled();
+  await userEvent.type(card, '!');
+  // The preview was there all along, and shows the letter; what waits for Save is off, not gone.
+  expect(screen.getByLabelText('Preview of the storyboard')).toBe(preview);
+  expect(preview).toHaveTextContent('Winter!');
+  expect(make).toBeDisabled();
+  expect(approve).toBeDisabled();
+  expect(screen.getByText('Approved')).toBeInTheDocument();
   await userEvent.click(screen.getByRole('button', { name: 'Save' }));
   expect(controller.changeVideoProject).toHaveBeenCalledWith(
     'vid-1a2b3c4d',

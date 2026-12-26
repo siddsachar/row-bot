@@ -301,6 +301,7 @@ export function StoryboardCard({
   total,
   editable,
   approvable,
+  unsaved,
   planning,
   changed,
   partial,
@@ -326,6 +327,8 @@ export function StoryboardCard({
   editable: boolean;
   /** A storyboard's saved scene: it can be approved as it is. */
   approvable: boolean;
+  /** There are changes not saved yet: a scene is approved as it's saved. */
+  unsaved: boolean;
   /** Its version isn't made yet: nothing is voiced until it is. */
   planning: boolean;
   changed: boolean;
@@ -596,7 +599,7 @@ export function StoryboardCard({
                   : `Approve scene ${number}`
               }
               pressed={approved}
-              disabled={busy}
+              disabled={busy || unsaved}
               onClick={() => onApprove(!approved)}
             >
               <Check size={16} aria-hidden />
