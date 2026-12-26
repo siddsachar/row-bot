@@ -122,6 +122,8 @@ one chat can run a whole project.
 - **File edits leave Git's own files alone** - Row-Bot's file edits don't change `.git`, in a code folder or anywhere
   else. Branches and commits go through Git, as before, and files like `.gitignore` and `.github` are edited as usual.
   In a code folder inside a bigger repository, a patch now lands in that folder.
+- **More tools ask as the file tools do** - charts, pictures Row-Bot looks at, and folders read or repositories cloned
+  for a custom tool now follow the chat's approval level when they use files outside the workspace or save new ones.
 - **A new chat leaves you where you are** - over a slow connection, a new chat could move you to its message box after
   you had already pressed something else, which on a phone brought up the keyboard. It now goes there only if you haven't,
   and what you type while the chat still opens is all in the box.

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Literal
 
 from langchain_core.tools import StructuredTool
@@ -62,8 +63,73 @@ def _run_builder(
         enable=enable,
         overwrite=overwrite,
         delete_files=delete_files,
+        may_clone=_approve_cloning,
+        may_read=_approve_reading,
     )
     return json.dumps(result, indent=2, default=str)
+
+
+# The folders the person allowed for a Custom Tool, by chat: its next step reads the same folder again.
+_allowed: set[tuple[str, str]] = set()
+
+
+def _allow(folder: Path) -> None:
+    from row_bot.developer.tool_context import get_thread_id
+
+    if thread_id := get_thread_id():
+        _allowed.add((thread_id, str(folder.resolve())))
+
+
+def _approve_reading(folder: Path) -> str:
+    """Why a local *folder*, its links followed, may not be read for a Custom Tool, or "": the workspace and the
+    chat's own code folder may, one elsewhere follows the approval level."""
+    from row_bot.data_paths import sandbox_files
+    from row_bot.developer.tool_capsules import open_folders
+    from row_bot.developer.tool_context import get_thread_id
+    from row_bot.refusals import BLOCKED_PREFIX
+    from row_bot.tools.approval_gate import approval_check, current_approval_mode
+
+    if any(folder.is_relative_to(open_folder) for open_folder in open_folders()) or sandbox_files(folder):
+        return ""
+    if (get_thread_id(), str(folder)) in _allowed and current_approval_mode() != "block":
+        return ""
+    refusal, _line = approval_check(
+        {"tool": "custom_tool_builder", "label": "Read a folder outside the workspace",
+         "description": f"Row-Bot will read {folder} to make a Custom Tool from it. The names of its files and parts of "
+                        "them go to the model.",
+         "args": {"folder": str(folder)}, "grant_kind": "custom_tool_builder:read"},
+        risks=("reaches files outside the workspace",),
+        blocked_message=f"{BLOCKED_PREFIX}{folder} is outside the workspace, and this chat is on Block. Nothing in it was read.",
+        cancelled_message=f"The person didn't allow reading {folder}. Nothing in it was read.",
+    )
+    if not refusal:
+        _allow(folder)
+    return refusal or ""
+
+
+def _approve_cloning(source: str, target: Path) -> str:
+    """Why a repository may not be cloned to *target*, or "": the rules the file tools save by, and the card names
+    both. It is a download too, so it asks in the workspace as well."""
+    from row_bot.data_paths import is_private_data_path
+    from row_bot.developer.edits import GIT_FOLDER_REFUSAL, in_git_folder
+    from row_bot.tools.approval_gate import approval_check
+    from row_bot.tools.filesystem_tool import PRIVATE_DATA_PATH_REFUSAL
+
+    if is_private_data_path(target):
+        return PRIVATE_DATA_PATH_REFUSAL
+    if in_git_folder("", target):
+        return GIT_FOLDER_REFUSAL
+    refusal, _line = approval_check(
+        {"tool": "custom_tool_builder", "label": "Clone a repository",
+         "description": f"Row-Bot will download {source} into {target}. Nothing in it runs yet.",
+         "args": {"source": source, "folder": str(target)}, "grant_kind": "custom_tool_builder:clone"},
+        risks=("downloads a repository into a folder on this computer",),
+        blocked_message=f"Cloning {source} needs approval, and this chat is on Block. Nothing was downloaded.",
+        cancelled_message=f"The person didn't allow cloning {source}. Nothing was downloaded.",
+    )
+    if not refusal:
+        _allow(target)
+    return refusal or ""
 
 
 _RUNS_CODE = {

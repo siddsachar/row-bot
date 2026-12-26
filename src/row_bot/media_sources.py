@@ -185,6 +185,33 @@ def _outside_file(value: str, place: Workspace | None, *, allowed: frozenset[Pat
     return path
 
 
+def reached(value: str) -> Media | None:
+    """The file a path leads to, links followed, whatever its name ends in: in the workspace as it is, elsewhere on
+    this computer once the person allows it by the approval level (the card names where it really is), never in
+    Row-Bot's own data. None when nothing is there."""
+    from row_bot.data_paths import is_private_data_path
+    from row_bot.tools.filesystem_tool import outside_workspace_refusal
+
+    place, given = workspace(), Path(str(value or "").strip().strip('"')).expanduser()
+    if place is None and not given.is_absolute():
+        return None
+    try:
+        real = (given if place is None else place.root / given).resolve(strict=True)
+        root = place.root.resolve() if place is not None else None
+    except (OSError, ValueError):
+        return None
+    if is_private_data_path(real):
+        raise SourceError("That path is inside Row-Bot's private data folder, which tools can't read.")
+    if not real.is_file():
+        raise SourceError(f"{value} isn't a file.")
+    if root is not None and real.is_relative_to(root):
+        return Media(label=real.relative_to(root).as_posix(), kind=_file_kind(real.name), path=real)
+    refusal, _line = outside_workspace_refusal("read_file", [real])
+    if refusal:
+        raise SourceError(refusal)
+    return Media(label=str(real), kind=_file_kind(real.name), path=real, outside=True)
+
+
 def _is_link(info: os.stat_result) -> bool:
     return stat.S_ISLNK(info.st_mode) or getattr(info, "st_reparse_tag", 0) in _LINK_TAGS
 
