@@ -17,6 +17,7 @@ import Surface from './Surface';
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
@@ -407,6 +408,8 @@ describe("Buddy's stage and pill pages", () => {
     expect(screen.getByRole('status').textContent).toContain(
       'Send from Outlook?',
     );
+    // Not in the first moment: it may have come up under a click meant for the app.
+    vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 600);
     fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
     await act(async () => {});
     expect(intent).toHaveBeenCalledWith(
@@ -436,30 +439,140 @@ describe("Buddy's stage and pill pages", () => {
     );
     await act(async () => {});
     expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
-    cleanup();
+  });
 
-    // More is said than the pill can show: denied here, approved on its card.
-    const more = harness(
+  /** The pill asking for an approval that says `reason`; its unseen copy measures `needs` px. */
+  async function asking(reason: string, needs: number, window = 300) {
+    textRoom();
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(
+      needs,
+    );
+    vi.stubGlobal('innerHeight', window);
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(1000);
+    const intent = vi.fn(
+      (..._args: unknown[]) => new Promise<never>(() => undefined),
+    );
+    const approval = vi.fn(async () => ({
+      nonce: 'n-1',
+      revision: 'r-1',
+      question: 'Send from Outlook?',
+      reason,
+    }));
+    const { controller, platform, requests } = harness(
       storyboard('approval', display).map((beat) => beat.event),
       {
-        pendingApprovals: async () => ({ items: [pending] }),
-        approval: async () => ({ ...view, reason: 'To ana@example.com' }),
+        pendingApprovals: async () => ({
+          items: [
+            {
+              id: 'approval-1',
+              kind: 'approval',
+              requested_at: '2026-12-15T00:00:00Z',
+              conversation_id: 'demo-conversation',
+            },
+          ],
+        }),
+        approval,
         intent,
       },
     );
     render(
       <Surface
-        controller={more.controller}
-        platform={more.platform}
+        controller={controller}
+        platform={platform}
         surface="pill"
         params={params('pill')}
       />,
     );
     await act(async () => {});
+    const heights = () =>
+      requests
+        .filter((request) => request.action === 'stage_pill')
+        .map((request) => ('height' in request ? request.height : 64));
+    return { intent, clock, approval, requests, heights };
+  }
+
+  it('grows to show the whole request with Approve and Deny, and goes back once answered', async () => {
+    const { intent, clock, heights } = await asking('To ana@example.com', 200);
+    expect(heights().at(-1)).toBe(200);
+    expect(screen.getByRole('status')).toHaveTextContent('To ana@example.com');
+    const approve = screen.getByRole('button', { name: 'Approve' });
+    // It came up a moment ago, maybe under the pointer: this press isn't an answer.
+    clock.mockReturnValue(1300);
+    fireEvent.click(approve);
+    expect(intent).not.toHaveBeenCalled();
+    clock.mockReturnValue(1600);
+    fireEvent.click(approve);
+    await act(async () => {});
+    expect(intent).toHaveBeenCalledWith(
+      'approval-1',
+      'approval.resolve',
+      { decision: 'approve', nonce: 'n-1' },
+      'r-1',
+    );
+    expect(heights().at(-1)).toBe(64);
     expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Deny' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeEnabled();
+  });
+
+  it('reads what waits again when its answer was refused, and a changed request settles anew', async () => {
+    const { intent, clock, approval } = await asking('To ana@example.com', 200);
+    intent.mockRejectedValueOnce(new Error('changed'));
+    approval.mockResolvedValue({
+      nonce: 'n-2',
+      revision: 'r-2',
+      question: 'Send from Outlook?',
+      reason: 'To everyone@example.com',
+    });
+    clock.mockReturnValue(1600);
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    await act(async () => {});
     expect(screen.getByRole('status')).toHaveTextContent(
-      'Read it in Row-Bot to approve',
+      'To everyone@example.com',
+    );
+    // The same press again, meant for what was there before.
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    await act(async () => {});
+    expect(intent).toHaveBeenCalledTimes(1);
+    clock.mockReturnValue(2200);
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    expect(intent).toHaveBeenLastCalledWith(
+      'approval-1',
+      'approval.resolve',
+      { decision: 'approve', nonce: 'n-2' },
+      'r-2',
     );
   });
+
+  it('takes a No at once', async () => {
+    const { intent } = await asking('To ana@example.com', 200);
+    fireEvent.click(screen.getByRole('button', { name: 'Deny' }));
+    expect(intent).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [
+      'it needs more than a third of the screen',
+      'To ana@example.com',
+      400,
+      300,
+    ],
+    ['its window has not grown', 'To ana@example.com', 200, 64],
+    [
+      'the server had to cut it',
+      'It says: aaa… (cut here: 20,000 characters in all)',
+      200,
+      300,
+    ],
+  ])(
+    'leaves Approve to Row-Bot while %s; Deny stays',
+    async (_why, reason, needs, window) => {
+      const { intent } = await asking(reason, needs, window);
+      expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+      expect(screen.getByRole('status')).toHaveTextContent(
+        'Read it in Row-Bot to approve',
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Deny' }));
+      expect(intent).toHaveBeenCalledTimes(1);
+    },
+  );
 });

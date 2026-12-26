@@ -212,6 +212,18 @@ def test_typing_says_what_the_field_shows_not_only_that_keys_were_sent(turn, des
                                       "picture to see that the words are there.")
 
 
+def test_words_a_long_document_already_held_are_no_proof_that_they_were_typed(turn, desktop):
+    turn.mode = "full"
+    desktop.window(701).control("Text editor").value = "Dear all, " * 300
+    turn.call("screenshot", app="Notepad")
+    x, y = _notepad_text(turn, desktop)
+    turn.call("click", x=x, y=y)
+    assert turn.call("type", text="Best wishes").splitlines()[0] == "Typed 11 characters."
+
+    desktop.garble = lambda _keys: ""  # The app drops every key.
+    assert "couldn't read the field back" in turn.call("type", text="Dear all")
+
+
 def test_a_busy_app_still_taking_the_keys_isnt_read_back_as_something_else(turn, desktop):
     turn.mode = "full"
     turn.call("screenshot", app="Notepad")

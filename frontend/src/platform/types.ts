@@ -116,6 +116,8 @@ export type BuddyPetRequest =
       action: 'stage_pill';
       side: 'top' | 'bottom';
       display: [number, number, number, number];
+      /** Taller than the pill (CSS pixels), while it shows a whole request. */
+      height?: number;
     }
   | { action: 'stage_done' }
   // Where Row-Bot is about to act, in screen units: the desktop pet hops clear of it.

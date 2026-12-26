@@ -12,9 +12,10 @@ import { resolveApproval } from '../shell/resolve-approval';
 import {
   actionWords,
   answeredWords,
-  answersInline,
   answerWords,
+  approvalCut,
   approvalSays,
+  yesOrNo,
 } from '../shell/approval-inline';
 
 /**
@@ -57,13 +58,15 @@ export default function PhoneApprovalCard({
     : view
       ? actionWords(view)
       : 'Approval needed';
-  const inline = Boolean(view && answersInline(view));
+  const inline = Boolean(view && yesOrNo(view));
   const answers = answerWords(view);
   // A payment's question is the heading and says it all: its card's lines stay on the card.
   const said = view?.payment ? '' : view ? approvalSays(view) : item.what;
   const reason = said === action ? '' : said;
   const text = useWholeText(reason);
-  const readable = !reason || text.whole;
+  const readable = Boolean(
+    view && !approvalCut(view) && (!reason || text.whole),
+  );
 
   const review = (from: HTMLElement) =>
     openApprovalSheet(overlay, {

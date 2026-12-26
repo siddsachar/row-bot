@@ -350,11 +350,12 @@ class _PillArea:  # pragma: no cover - needs a real Windows desktop
 def mac_pill_rect(windows: Iterable[Any], size: tuple[float, float], ours: Callable[[int], bool],
                   ) -> tuple[float, float, float, float] | None:
     """Where Buddy's pill is among macOS's windows: one of this Row-Bot's own (*ours*, by its process), of the
-    pill's size, floating above the apps'. Window titles would need a permission."""
+    pill's width and at least its height (it grows while it asks for an OK), floating above the apps'. Window
+    titles would need a permission."""
 
     for window in windows:
         box = window.get("kCGWindowBounds") or {}
-        if (window.get("kCGWindowLayer") and (box.get("Width"), box.get("Height")) == size
+        if (window.get("kCGWindowLayer") and box.get("Width") == size[0] and (box.get("Height") or 0) >= size[1]
                 and ours(int(window.get("kCGWindowOwnerPID") or 0))):
             return box["X"], box["Y"], box["X"] + box["Width"], box["Y"] + box["Height"]
     return None
