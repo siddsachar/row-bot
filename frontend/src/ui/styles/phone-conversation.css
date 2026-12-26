@@ -1,8 +1,9 @@
 /*
  * The phone's conversation header below 768px (B1, D8 A): ‹, the title with
  * the model under it (a tap switches the model), New chat and ⋯, with the
- * work the chat is on in a row underneath. Desktop and tablets are unchanged:
- * every rule here is keyed on the phone layout.
+ * work the chat is on in a row underneath. Then the chat itself: a new chat's
+ * start, the messages and the cards. Desktop and tablets are unchanged: every
+ * rule here is keyed on the phone layout or its width.
  */
 .conversation-heading[data-layout='phone'] {
   flex-wrap: wrap;
@@ -83,8 +84,9 @@
   display: flex;
   flex: 1 0 100%;
   min-width: 0;
-  padding: 2px 8px 6px;
+  padding: 0 8px 2px;
 }
+/* Drawn 36px high, and a finger has all 44: the border is see-through. */
 .conversation-heading[data-layout='phone']
   .conversation-working-on
   .working-on.button {
@@ -92,11 +94,227 @@
   justify-content: flex-start;
   min-width: 0;
   max-width: 100%;
-  min-height: 36px;
+  min-height: var(--phone-tap);
+  border: 4px solid transparent;
+  border-inline-width: 0;
+  border-radius: 18px / 22px;
+  background-clip: padding-box;
 }
 .working-on-label {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Under .chat-workspace: the general styles load after this file. */
+@media (max-width: 767px) {
+  /* ------------------------------------------------------- a new chat */
+  .chat-workspace .chat-empty {
+    gap: 0;
+    margin-top: 24px;
+  }
+  .chat-workspace .chat-empty-eyebrow {
+    font-size: var(--phone-meta);
+    line-height: var(--phone-meta-line);
+  }
+  .chat-workspace .chat-empty-title {
+    font-size: var(--phone-heading);
+    line-height: var(--phone-heading-line);
+    letter-spacing: 0;
+  }
+  /* Suggestions by name; a tap puts the whole message in the field to read. */
+  .chat-workspace .chat-empty-prompts {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .chat-workspace .chat-empty-prompt {
+    grid-template-columns: var(--phone-icon-column) minmax(0, 1fr);
+    align-items: center;
+    column-gap: 12px;
+    min-height: var(--phone-tap);
+    padding: 4px 0;
+    border: 0;
+    border-radius: 8px;
+    background: none;
+  }
+  .chat-workspace .chat-empty-prompt-icon {
+    grid-row: auto;
+    margin: 0;
+  }
+  .chat-workspace .chat-empty-prompt-label {
+    font-size: var(--phone-body);
+    line-height: var(--phone-row-line);
+  }
+  .chat-workspace .chat-empty-prompt-text {
+    display: none;
+  }
+  .chat-workspace .chat-empty-more {
+    min-height: var(--phone-tap);
+    padding: 0 8px 0 calc(var(--phone-icon-column) + 12px);
+    font-size: var(--phone-meta);
+    font-weight: var(--weight-semibold);
+  }
+  .chat-workspace .chat-empty-recent h3 {
+    margin: 16px 0 4px;
+    font: var(--weight-semibold) var(--phone-label) / var(--phone-label-line)
+      var(--font-sans);
+    letter-spacing: 0;
+    text-transform: none;
+  }
+  .chat-workspace .chat-empty-recent ul {
+    gap: 0;
+  }
+  .chat-workspace .chat-empty-recent a {
+    gap: 12px;
+    min-height: var(--phone-tap);
+    padding: 0;
+    color: var(--text-primary);
+    font-size: var(--phone-body);
+    line-height: var(--phone-row-line);
+  }
+  .chat-workspace .chat-empty-recent a svg {
+    width: var(--phone-icon);
+    height: var(--phone-icon);
+    margin-inline: 1px;
+  }
+  .chat-workspace .chat-empty-recent time {
+    font-size: var(--phone-label);
+  }
+
+  /* --------------------------------------------------------- messages */
+  .chat-workspace .message-text {
+    font-size: var(--phone-body);
+    line-height: var(--phone-body-line);
+  }
+  /* Its own text: a table or an interface drawn in it keeps its styles. */
+  .chat-workspace .message-text > :is(p, ul, ol, blockquote),
+  .chat-workspace .message-text > :is(ul, ol, blockquote) :is(p, ul, ol) {
+    margin-bottom: 8px;
+  }
+  .chat-workspace .message-text > :is(h1, h2) {
+    margin: 16px 0 4px;
+    font-size: var(--phone-heading);
+    line-height: var(--phone-heading-line);
+  }
+  .chat-workspace .message-text > :is(h3, h4, h5, h6) {
+    margin: 12px 0 4px;
+    font-size: var(--phone-body);
+    line-height: var(--phone-body-line);
+  }
+  .chat-workspace .message-text > :first-child {
+    margin-top: 0;
+  }
+  .chat-workspace .message-text > :last-child {
+    margin-bottom: 0;
+  }
+  .chat-workspace .message-text > :is(ul, ol) li {
+    margin: 2px 0;
+  }
+  /* Your own words need no picture of you; a screen reader still says You. */
+  .chat-workspace .message-user .turn-marker {
+    display: none;
+  }
+  .chat-workspace .message-user > .turn-lead {
+    position: absolute;
+    right: 0;
+    margin: 0;
+  }
+  .chat-workspace .message-user > .transcript-content {
+    max-width: 84%;
+  }
+  .chat-workspace .message-user .message-text {
+    padding: 8px 12px;
+    border-radius: var(--phone-radius-sheet) var(--phone-radius-sheet) 6px
+      var(--phone-radius-sheet);
+  }
+  .chat-workspace .message-user .message-toolbar {
+    margin-block: 0 -8px;
+  }
+  .chat-workspace .message-assistant .message-toolbar {
+    margin-top: 0;
+  }
+  /* Its button's icon sits 8px closer to the table; the button keeps 44. */
+  .chat-workspace .markdown-table-tools {
+    margin-block: -8px 0;
+  }
+  .chat-workspace .markdown-table-tools .icon-button {
+    padding-block: 16px 0;
+  }
+  .chat-workspace .table-sort {
+    min-height: var(--phone-tap);
+  }
+
+  /* ------------------------------------------------------ quiet steps */
+  .chat-workspace .message-assistant > .turn-lead {
+    margin-bottom: 0;
+  }
+  .chat-workspace .activity-summary,
+  .chat-workspace .activity-summary:hover {
+    min-height: var(--phone-tap);
+    margin-block: -6px;
+    padding: 0 4px 0 0;
+    border: 0;
+    background: none;
+    font-size: var(--phone-meta);
+  }
+
+  /* ------------------------------------------------ approvals and notices */
+  .chat-workspace .approval-card,
+  .chat-workspace .turn-notice {
+    gap: 0 12px;
+    padding: 12px 12px 4px;
+    border-radius: var(--phone-radius-card);
+  }
+  .chat-workspace .approval-card-context,
+  .chat-workspace .turn-notice-text {
+    gap: 0;
+    font-size: var(--phone-meta);
+    line-height: var(--phone-meta-line);
+  }
+  .chat-workspace .approval-card-context strong,
+  .chat-workspace .turn-notice-text strong {
+    font-size: var(--phone-body);
+    line-height: var(--phone-row-line);
+  }
+  .chat-workspace .turn-notice-actions {
+    grid-column: 2 / -1;
+    margin-top: 6px;
+  }
+  .chat-workspace
+    .approval-card
+    .approval-card-actions
+    .button:not(.icon-button),
+  .chat-workspace .turn-notice .turn-notice-actions .button:not(.icon-button) {
+    min-height: var(--phone-tap);
+    font-size: var(--phone-meta);
+    line-height: var(--phone-meta-line);
+    font-weight: var(--weight-semibold);
+  }
+  /* A pill drawn 34px high, and a finger has all 44: the border is see-through. */
+  .chat-workspace
+    .approval-card
+    .approval-card-actions
+    .button:not(.icon-button, .ghost, [aria-haspopup]),
+  .chat-workspace
+    .turn-notice
+    .turn-notice-actions
+    .button:not(.icon-button, .ghost, [aria-haspopup]) {
+    padding: 0 16px;
+    border: 5px solid transparent;
+    border-inline-width: 0;
+    border-radius: 17px / 22px;
+    background-clip: padding-box;
+    box-shadow: none;
+  }
+  .chat-workspace
+    .approval-card
+    .approval-card-actions
+    .button:not(.icon-button, .ghost, [aria-haspopup], .primary),
+  .chat-workspace
+    .turn-notice
+    .turn-notice-actions
+    .button:not(.icon-button, .ghost, [aria-haspopup], .primary) {
+    box-shadow: inset 0 0 0 1px var(--border-subtle);
+  }
 }

@@ -137,7 +137,11 @@ one chat can run a whole project.
   background, with a box only around what needs you. The filters in Chats, Files, Workflows, Knowledge, Apps and Skills
   are icons, and the chosen one says its name. Sheets and menus follow the same sizes. Everything is as easy to hit as
   before. In **Apps**, the other filters are inside the search box and **Advanced** is in the header's **⋯**. Who made
-  an app, whether it is out of date and what it may do still show without a tap.
+  an app, whether it is out of date and what it may do still show without a tap. In a chat, the message field is one
+  row until you type, and a new chat's suggestions are names: a tap puts the whole message in the field to read first.
+- **A tap does what you saw** - when an answer ends just as you press **Stop**, your unfinished message is no longer
+  sent, on the computer too. On a phone, a tap on **Keep going** as you type the first letter doesn't send it, and a
+  second tap on **Send** doesn't turn **Keep going** on.
 - **A message from Home always starts its own chat** - over a slow connection, a message sent from Home could open a
   chat you were already using, and the message was lost. It now always gets a new chat, or stays on Home with a line
   that says why. If you go elsewhere while the chat is made, the message still goes, and a notice opens it.

@@ -417,8 +417,21 @@ export const test = base.extend<{
           );
         });
       };
+      // Send and its neighbours ignore a press in the first moment after they
+      // change places (fresh-press.ts). A test is quicker than a person: its
+      // clicks and taps wait that moment out. Raw mouse and touch don't.
+      const patient = (observed: Page) =>
+        observed.addLocatorHandler(
+          observed.locator('.composer-actions[data-fresh]'),
+          async () => undefined,
+        );
       observe(page);
-      context.on('page', observe);
+      await patient(page);
+      context.on('page', (opened) => {
+        observe(opened);
+        // One that closes at once needs no patience.
+        patient(opened).catch(() => undefined);
+      });
       await use(evidence);
       timelines.delete(testInfo.testId);
       // Playwright passes such a message on before its navigation's request.

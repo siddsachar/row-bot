@@ -223,6 +223,12 @@ BROWSER_SMOKE_SPECS = (
     # Opening a chat on a phone: asked for once, on the tap, whichever way; the chat left behind never shows on
     # the way; Back returns to the same place in Chats. Appended likewise.
     "phone-open-chat",
+    # A chat's look on a phone: one row until there is a draft, a first letter that moves no message, suggestions
+    # by name, 44px targets under small pills. Appended likewise.
+    "phone-chat-look",
+    # Stop, Send and Keep going change places: a press counts for what the person saw, by mouse, touch and key,
+    # on the computer and a phone. Appended likewise.
+    "composer-press",
 )
 # Nightly at desktop width, in four fixture runs (each run starts a fresh backend).
 BROWSER_NIGHTLY_SPECS = (
