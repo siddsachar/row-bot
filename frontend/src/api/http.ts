@@ -3009,6 +3009,19 @@ export class HttpTransport implements ClientTransport {
       project,
     );
   }
+  documentPassage(
+    documentId: string,
+    at: { page?: number; part?: number },
+    signal?: AbortSignal,
+  ) {
+    return wire.getDocumentPassage(
+      this.base,
+      this.session(),
+      documentId,
+      at,
+      signal,
+    );
+  }
   documentDetail(
     documentId: string,
     sectionsCursor?: string,

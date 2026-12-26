@@ -55,6 +55,10 @@ one chat can run a whole project.
   sheet with its links, where it came from and its actions. Documents, Review, Activity and Scope work there too.
 - **One settings page for memory and documents** - Settings › Memory & documents holds what the Memory and Documents
   pages did, and old links still work. Adding documents and seeing how your memories link are now in Knowledge.
+- **Memory off means off** - with memory switched off in Settings › Memory & documents, Row-Bot saves no
+  memories by itself and recalls none, and documents you add are only made searchable. What is saved stays, and what
+  you say meanwhile isn't read for memories later. Asked in a chat to turn memory on again, Row-Bot always asks you
+  first, also on Hands-off; restoring a backup and **Start from defaults** say so when they turn it on.
 - **The search model is in Settings › Models** - it finds your memories and your documents, so it moved there from
   Settings › Documents. When search isn't working, Row-Bot says the cause and links to the setting that fixes it.
 
@@ -64,6 +68,9 @@ one chat can run a whole project.
   question, one section after another, and shows which one it's on. **Stop** keeps what it has found, so the same
   question carries on from there. If the model isn't on this computer, Row-Bot asks first, once for each chat, document
   and model. Ask what a document covers, and it answers from the summary and sections it already has.
+- **Find the exact words, and check them** - document search also finds exact words, such as a name, a clause or an
+  invoice number. Answers link to where they come from, such as **Lease.pdf, p. 3**, and the link opens the document's
+  page at those words. A small model sometimes leaves the link out.
 - **Removed documents are really gone after 30 days** - when you remove a document, Row-Bot deletes its copy of the file
   30 days later, and the copy in your wiki vault unless you edited it. **This also covers documents you removed before
   this update**: earlier versions kept those copies for good, and now their 30 days start when you update. A damaged
@@ -150,6 +157,8 @@ one chat can run a whole project.
 - **A tap does what you saw** - when an answer ends just as you press **Stop**, your unfinished message is no longer
   sent, on the computer too. On a phone, a tap on **Keep going** as you type the first letter doesn't send it, and a
   second tap on **Send** doesn't turn **Keep going** on.
+- **Empty details stay closed** - after you opened Conversation details in a chat with nothing in them, the chat's next
+  visit opened them and closed them again a moment later. They now start closed, and a press still opens them.
 - **A tap elsewhere wins over a new chat** - on a slow phone, a chat started from Home could still open just after you
   had tapped Chats or another page. You now stay where you went, and Row-Bot answers in the new chat.
 - **A message from Home always starts its own chat** - over a slow connection, a message sent from Home could open a

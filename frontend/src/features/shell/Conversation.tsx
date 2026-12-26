@@ -4270,12 +4270,13 @@ export default function Conversation({
   const detailsNone = detailsSettled && !detailsExpected && detailsEmpty;
   useEffect(() => {
     if (!id || !pinnedContext) return;
-    if (chosenOpen !== null) rememberDetailsShown(id, chosenOpen);
-    else if (detailsFull) rememberDetailsShown(id, true);
-    else if (detailsNone) {
+    // Nothing in them is never remembered as open, also when the person opened
+    // them: the next visit would open them only to close them again.
+    if (detailsNone) {
       rememberDetailsShown(id, false);
-      if (visitOpen) setEmptied(id);
-    }
+      if (chosenOpen === null && visitOpen) setEmptied(id);
+    } else if (chosenOpen !== null) rememberDetailsShown(id, chosenOpen);
+    else if (detailsFull) rememberDetailsShown(id, true);
   }, [id, pinnedContext, chosenOpen, detailsFull, detailsNone, visitOpen]);
   // Something to see that came after the chat painted: a dot on the toggle.
   const detailsNew =

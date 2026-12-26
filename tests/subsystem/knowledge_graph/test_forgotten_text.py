@@ -6,6 +6,7 @@ log. Destructive on purpose and never past what is gone, so these run in the pul
 # ruff: noqa: F811 -- the Dream Cycle's fixtures.
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from functools import partial
 import json
@@ -14,7 +15,6 @@ from pathlib import Path
 import re
 import sqlite3
 import threading
-import time
 from types import SimpleNamespace
 
 from langchain_core.messages import AIMessage, HumanMessage
@@ -444,27 +444,35 @@ def exporting():
     assert made
 
 
-def saved_meanwhile(kg, work) -> float:
-    """Save memories, one after the other, for as long as *work* takes, which it returns in seconds."""
-    working = threading.Thread(target=work)
-    began = time.monotonic()
-    working.start()
-    longest = 0.0
-    while working.is_alive():
-        saving = time.monotonic()
-        assert kg.save_entity("fact", f"Thing {saving}", f"Seen at {saving}.")
-        longest = max(longest, time.monotonic() - saving)
-    working.join()
-    assert 0 < longest < 4  # A save waits at most 5 s before it fails.
-    return time.monotonic() - began
+def saved_meanwhile(kg, work, monkeypatch) -> None:
+    """Do *work* and save a memory in every pause its clean-up makes, which is when anyone can write.
+
+    The clean-up's clock moves only in those pauses, so how long a machine takes for a save changes nothing. (Saves
+    one after the other for as long as the work took left a slow one's delete no moment to write in: nightly
+    51907168629.)"""
+    clock, saved = [0.0], []
+
+    def save() -> None:
+        subject = f"Thing {len(saved)}"
+        assert kg.save_entity("fact", subject, f"{subject} was seen.")
+        saved.append(subject)
+
+    def pause(seconds: float) -> None:
+        someone.submit(save).result(60)
+        clock[0] += seconds
+
+    with ThreadPoolExecutor(1) as someone, monkeypatch.context() as patch:
+        patch.setattr(sqlite_cleanup, "time", SimpleNamespace(monotonic=lambda: clock[0], sleep=pause))
+        work()
+    assert saved, "the clean-up never let anyone write"
+    subjects = {entity["subject"] for entity in kg.list_entities(limit=1000)}
+    assert subjects >= set(saved)
 
 
 def at_once(*work) -> None:
-    threads = [threading.Thread(target=one) for one in work]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
+    with ThreadPoolExecutor(len(work)) as threads:
+        for done in [threads.submit(one) for one in work]:
+            done.result()
 
 
 def test_no_clean_up_waits_for_a_reader_with_the_lock_a_save_needs(store, monkeypatch):
@@ -507,7 +515,7 @@ def test_no_clean_up_waits_for_a_reader_with_the_lock_a_save_needs(store, monkey
 
 @pytest.mark.slow
 @pytest.mark.parametrize("which", ["the delete itself", "the sweep", "both at once"])
-def test_a_memory_is_saved_while_a_clean_up_waits_for_a_long_export(store, which):
+def test_a_memory_is_saved_while_a_clean_up_waits_for_a_long_export(store, monkeypatch, which):
     kg, *_ = store
     boat = learned(kg, "fact", "Boat", "The boat is called zanzibarquux.", 1)
     clean_up = partial(kg.delete_entity, boat["id"])
@@ -517,7 +525,7 @@ def test_a_memory_is_saved_while_a_clean_up_waits_for_a_long_export(store, which
             clean_up = kept_copies.sweep
         elif which == "both at once":
             clean_up = partial(at_once, clean_up, kept_copies.sweep)
-        assert saved_meanwhile(kg, clean_up) < 5
+        saved_meanwhile(kg, clean_up, monkeypatch)  # The export still reads.
         assert kg.get_entity(boat["id"]) is None
         assert files_with_the_word()  # In the write-ahead log, for as long as the export reads.
 
@@ -526,7 +534,8 @@ def test_a_memory_is_saved_while_a_clean_up_waits_for_a_long_export(store, which
 
 
 @pytest.mark.slow
-def test_a_reader_there_at_every_sweep_only_keeps_the_words_in_the_files_until_it_is_done(store, caplog):
+def test_a_reader_there_at_every_sweep_only_keeps_the_words_in_the_files_until_it_is_done(
+        store, monkeypatch, caplog):
     kg, *_ = store
     boat = learned(kg, "fact", "Boat", "The boat is called zanzibarquux.", 1)
     kg.delete_entity(boat["id"])
@@ -536,7 +545,7 @@ def test_a_reader_there_at_every_sweep_only_keeps_the_words_in_the_files_until_i
         kg.delete_entity(car["id"])
         for _sweep in range(3):
             caplog.clear()
-            assert saved_meanwhile(kg, kept_copies.sweep) < 5
+            saved_meanwhile(kg, kept_copies.sweep, monkeypatch)
             assert files_with_the_word()
             assert "until the next sweep" in caplog.text  # It says so each time, and names no memory.
             assert "zanzibarquux" not in caplog.text

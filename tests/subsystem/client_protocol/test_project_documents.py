@@ -248,7 +248,24 @@ def test_a_project_search_never_widens_while_its_documents_are_read_or_unreadabl
     waiting = _search(_chat_in(seeds), "contract")
     assert waiting.startswith("Nothing was searched")
     assert '"Uploaded brief.txt": already in Knowledge but not read yet; the person presses Start reading' in waiting
+    assert "turning memory on" not in waiting
     assert "not as files in the workspace" in waiting
+
+    # With memory off nothing reads it: neither the page nor the tool says to start reading.
+    from row_bot.tools import registry
+
+    view = lambda: client.get(f"/api/v1/projects/{seeds}/documents", headers=headers).json()
+    assert view()["memory_off"] is False
+    registry.set_enabled("memory", False)
+    assert view()["memory_off"] is True
+    off = _search(_chat_in(seeds), "contract")
+    assert "Start reading" not in off
+    assert "not searchable yet; memory is off, so the person presses Make searchable beside it" in off
+    # Nor does it leave turning memory on as the way: a model offered that for a summary, and it reads nothing.
+    whole = _search(_chat_in(seeds), "a summary", mode="deep_read", document="Uploaded brief.txt")
+    for told in (off, whole):
+        assert "Make searchable is enough: turning memory on doesn't read it." in told
+    registry.set_enabled("memory", True)
 
     # One was read: it is searched, and the result names the others, so what they say isn't taken for missing.
     assert _add(client, headers, seeds, ["doc-garden"]).status_code == 200
@@ -521,6 +538,14 @@ def test_a_documents_page_reads_over_the_api_with_its_projects_and_a_missing_one
     assert [project["name"] for project in page["document"]["projects"]] == ["Garden"]
     assert {"sections", "facts", "summary", "read_with"} <= set(page)
 
+    # A citation's words (H5); a place it doesn't have reads as empty.
+    words = client.get("/api/v1/knowledge/documents/doc-garden/passage?part=0", headers=headers)
+    assert words.status_code == 200 and words.json()["text"] and words.json()["page"] is None
+    nowhere = client.get("/api/v1/knowledge/documents/doc-garden/passage?page=40", headers=headers)
+    assert nowhere.status_code == 200 and nowhere.json()["text"] == ""
+    unread = client.get("/api/v1/knowledge/documents/not-indexed/passage?page=1", headers=headers)
+    assert unread.status_code == 503 and "text" not in unread.json()
+    assert client.get("/api/v1/knowledge/documents/doc-garden/passage?part=0").status_code in {401, 403}
     missing = client.get("/api/v1/knowledge/documents/not-here", headers=headers)
     assert missing.status_code == 200 and missing.json()["document"] is None
     refused = client.get("/api/v1/knowledge/documents/doc-garden", headers=headers,

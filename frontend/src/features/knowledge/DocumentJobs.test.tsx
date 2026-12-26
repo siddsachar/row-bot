@@ -463,6 +463,35 @@ it('says a failed document paused the rest of its batch, and what Process does (
   ).toBeVisible();
 });
 
+it('offers to make a waiting document searchable, not to read it, while memory is off', async () => {
+  const { session, transport } = fixture();
+  const waiting = { ...batch, status: 'paused', pause_requested: true };
+  vi.mocked(transport.batches).mockResolvedValue(
+    page([
+      { ...waiting, id: 'client_1', name: 'Boiler manual.pdf' },
+      {
+        ...waiting,
+        id: 'client_2',
+        name: 'Annual report.pdf',
+        failed_count: 1,
+      },
+    ]),
+  );
+  await session.load();
+  const process = vi.fn();
+  render(<DocumentJobs session={session} onProcess={process} memoryOff />);
+  expect(screen.queryByText(/Start reading/)).toBeNull();
+  expect(
+    screen.getByText('Paused · 1 failed · Make searchable takes the rest'),
+  ).toBeVisible();
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Make Boiler manual.pdf searchable' }),
+  );
+  expect(process).toHaveBeenCalledWith(
+    expect.objectContaining({ id: 'client_1' }),
+  );
+});
+
 it('reads the queue again by itself while documents are being added, and stops when they finish', async () => {
   vi.useFakeTimers();
   try {

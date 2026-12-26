@@ -5907,6 +5907,12 @@ export class ClientController {
     this.query(() =>
       this.transport.savedDocuments?.(query, status, cursor, signal, project),
     );
+  documentPassage = (
+    documentId: string,
+    at: { page?: number; part?: number },
+    signal?: AbortSignal,
+  ) =>
+    this.query(() => this.transport.documentPassage?.(documentId, at, signal));
   documentDetail = (
     documentId: string,
     sectionsCursor?: string,

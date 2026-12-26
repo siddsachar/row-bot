@@ -141,12 +141,14 @@ def view(project_id: str) -> dict[str, Any]:
     """The client's view of a project's documents, with a revision that changes with any of them."""
     if chat_projects.get_project(project_id) is None:
         raise chat_projects.ChatProjectError("not_found")
+    from row_bot import memory_switch
+
     items = [{"id": item.id, "name": item.name, "state": item.state, "always_include": item.always_include,
               "added_at": item.added_at} for item in listed(project_id)]
     digest = hashlib.sha256(repr(sorted((item["id"], item["state"], item["always_include"]) for item in items))
                             .encode("utf-8")).hexdigest()
     return {"schema_version": 1, "project_id": project_id, "revision": digest, "items": items,
-            "limit": chat_projects.DOCUMENTS_MAX}
+            "limit": chat_projects.DOCUMENTS_MAX, "memory_off": not memory_switch.memory_on()}
 
 
 @dataclass(frozen=True)

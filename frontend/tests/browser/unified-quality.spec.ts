@@ -6,6 +6,7 @@ import {
   test,
   writeEvidence,
 } from './evidence';
+import { onPhoneWidth } from './phone-helpers';
 import {
   assertWorkspaceIdentity,
   composer,
@@ -127,8 +128,12 @@ test('real tools and media keep one composer through every colour theme and syst
         fontSize: getComputedStyle(element).fontSize,
         lineHeight: getComputedStyle(element).lineHeight,
       }));
-    // Chat reads at the 15/24 reading size; dense chrome uses 14/21.
-    expect(responseReading).toEqual({ fontSize: '15px', lineHeight: '24px' });
+    // Chat reads at the 15/24 reading size, 15/22 on a phone; dense chrome
+    // uses 14/21.
+    expect(responseReading).toEqual({
+      fontSize: '15px',
+      lineHeight: onPhoneWidth(page) ? '22px' : '24px',
+    });
     await writeEvidence(
       testInfo,
       'actual-response-reading-type',

@@ -379,6 +379,18 @@ def inspect_backup(archive: Path, *, app_version: str | None = None) -> dict:
     }
 
 
+def saved_tool_settings(archive: Path) -> bytes | None:
+    """The tool settings a validated archive restores, as saved; None when it holds none."""
+    from row_bot.tool_configuration import BYTE_LIMIT
+
+    with zipfile.ZipFile(archive) as bundle:
+        try:
+            with bundle.open("tools_config.json") as member:
+                return member.read(BYTE_LIMIT + 1)  # Cut short past the limit: unreadable, as it is once restored.
+        except KeyError:
+            return None
+
+
 def stage_restore(archive: Path, data_dir: Path, *, source_name: str,
                   app_version: str | None = None, outside: Iterable[Path] = ()) -> dict:
     """Unpack a validated archive for the next start; the profile is untouched.
