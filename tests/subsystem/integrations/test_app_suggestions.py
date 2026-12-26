@@ -5,9 +5,10 @@ import json
 
 import pytest
 
+from row_bot import github_account
 from row_bot.application import client_integrations as api
 from row_bot.application.conversation_traces import specialize_tool_result
-from row_bot.integrations import facts, plans, scope
+from row_bot.integrations import builtin, facts, plans, scope
 from row_bot.integrations.safe import TtlCache
 from row_bot.mcp_client import config, marketplace
 from row_bot.tools import chart_tool, gmail_tool, registry  # noqa: F401 - the tools are there to be off.
@@ -29,6 +30,7 @@ def local(tmp_path, monkeypatch):
     facts.invalidate()
     yield tmp_path
     facts.invalidate()
+    builtin.changed()
 
 
 def test_suggestions_come_from_the_local_catalogs_the_vendor_alone_and_install_nothing(local):
@@ -112,6 +114,43 @@ def test_an_app_added_and_ready_is_never_offered_as_a_lookalike_and_the_answer_s
     off.append(added["id"])
     answer = json.loads(suggest_apps("Notion zzqx pages"))
     assert answer["kind"] == "apps_added" and "switched off in this chat" in answer["next"] and "+ › Apps" in answer["next"]
+
+
+@pytest.mark.parametrize("state", ["connected", "offline"])
+def test_a_github_sign_in_alone_is_never_called_an_added_app(local, monkeypatch, state):
+    """Found live: told GitHub "is already added and on", qwen said GitHub's own MCP server was already added. Only
+    Row-Bot's sign-in was there, for skills and Developer."""
+    signed_in = github_account.GitHubAccountStatus(connected=state == "connected", state=state, source="github_cli")
+    monkeypatch.setattr(github_account, "shared_github_status", lambda: signed_in)
+    builtin.changed()
+    answer = json.loads(suggest_apps("GitHub"))
+    assert answer["kind"] == "apps_added" and "apps" not in answer
+    assert "Row-Bot has a GitHub sign-in" in answer["next"] and "no GitHub app or MCP server is added" in answer["next"]
+    assert "Settings › Apps › GitHub" in answer["next"]
+    assert "already added" not in answer["next"] and "use its tools" not in answer["next"]
+    assert "Already added" not in answer["display_summary"]
+
+
+@pytest.mark.parametrize(("server", "ready"), [
+    ({"transport": "streamable_http", "url": "https://api.githubcopilot.com/mcp/", "enabled": True}, True),
+    ({"transport": "streamable_http", "url": "https://api.githubcopilot.com/mcp/", "enabled": False}, False),
+    ({"transport": "stdio", "command": "npx", "args": ["-y", "@modelcontextprotocol/server-github@2025.4.8"], "enabled": False}, False)])
+def test_an_added_github_server_answers_before_the_sign_in(local, monkeypatch, server, ready):
+    config.CONFIG_PATH.write_text(json.dumps({"version": 1, "enabled": True, "servers": {"Work code": server}}))
+    config._config_cache = None
+    monkeypatch.setattr(facts, "mcp_blockers", lambda *a, **k: [])  # Signed in, tools accepted, connected.
+    monkeypatch.setattr(github_account, "shared_github_status", lambda: github_account.GitHubAccountStatus(
+        connected=True, state="connected", source="github_cli"))
+    monkeypatch.setattr("row_bot.threads.get_thread_apps_off", lambda conversation_id: [])
+    builtin.changed()
+    facts.invalidate()
+    answer = json.loads(suggest_apps("GitHub"))
+    assert "no GitHub app" not in answer["next"]
+    if ready:
+        assert answer["kind"] == "apps_added" and "GitHub is already added and on in this turn: use its tools." in answer["next"]
+    else:  # Its card turns it on or replaces it.
+        assert answer["kind"] == "connect_apps" and "GitHub is already added" in answer["next"]
+        assert not any(item.startswith("builtin:account:") for item in answer["apps"])
 
 
 def test_an_app_that_only_looks_things_up_is_offered_to_allow_changes_never_as_a_lookalike(local, monkeypatch):

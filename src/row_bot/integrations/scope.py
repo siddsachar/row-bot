@@ -423,7 +423,7 @@ def suggestions(need: str, message: str = "") -> list[dict]:
     words don't cover what the need or the person's ``message`` asks for, what is missing (``unsaid``); it is left
     out when another one covers it. Only ids come back; nothing is installed."""
     from row_bot.application.client_integrations import app_ways, read_items
-    from row_bot.integrations import apps, upkeep
+    from row_bot.integrations import apps, builtin, upkeep
     need = " ".join(str(need or "").split())[:200]
     if not need:
         return []
@@ -455,8 +455,10 @@ def suggestions(need: str, message: str = "") -> list[dict]:
     sure = [] if called else apps.doing(need, sure=True)
     found, satisfied, seen = [], set(), set()
     for query in dict.fromkeys([need, *(app.name for app in called or sure), *added]):
-        # An old server its vendor ended comes after what replaced it, unless it is the one that works.
-        for row in sorted(search(query, "installed"), key=lambda row: upkeep.ended(row) and row["readiness"] != "ready"):
+        # An old server its vendor ended comes after what replaced it, unless it is the one that works; Row-Bot's own
+        # sign-in without chat tools after any server the person added.
+        for row in sorted(search(query, "installed"), key=lambda row: (
+                builtin.only_a_sign_in(row["id"]), upkeep.ended(row) and row["readiness"] != "ready")):
             app = (row.get("app") or {}).get("id") or ""
             if query not in {need, *added} and not called and app not in {a.id for a in sure}:
                 continue

@@ -38,6 +38,12 @@ _ACCOUNT_STATES = {"connected": None, "saved_unchecked": None, "configured_unche
                    "unavailable": "connection_failed"}
 
 
+def only_a_sign_in(item_id: str) -> bool:
+    """Whether a way is one of Row-Bot's accounts that brings no chat tools: GitHub's, which skills and Developer use."""
+    account = str(item_id).removeprefix("builtin:account:")
+    return account != item_id and account in ACCOUNTS and not ACCOUNTS[account][1]
+
+
 def _row(ref: str, name: str, *, app_ref: str, lifecycle: str, blockers: list[dict] = (), description: str = "",
          tools: tuple[str, ...] = ()) -> dict:
     app = apps.match([app_ref])
