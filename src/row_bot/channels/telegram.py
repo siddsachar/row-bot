@@ -981,40 +981,40 @@ def _escape_html(text: str) -> str:
 # Interrupt formatting
 # ──────────────────────────────────────────────────────────────────────
 def _format_interrupt(data) -> str:
-    """Format interrupt data (single dict or list of dicts) as HTML."""
-    from row_bot.channels.approval import asked_now
+    """All a waiting request says (single dict or list of dicts), as HTML."""
+    from row_bot.channels.approval import asked_words
 
-    items = asked_now(data)  # A memory write of an incognito chat is asked by itself (B412).
-    parts: list[str] = []
+    return _approval_html(asked_words(data).text)
 
-    for item in items:
-        if not isinstance(item, dict):
-            parts.append(_escape_html(str(item)))
-            continue
-        memory = item.get("memory_save")
-        if isinstance(memory, dict) and memory.get("text"):
-            # A memory write in an incognito chat (N11): the exact text, the person's alone to save.
-            parts.append(f"<b>{_escape_html(item.get('question') or 'Save to memory?')}</b>")
-            parts.append(f"<i>{_escape_html(str(memory['text']))}</i>")
-            continue
-        tool_name = item.get("tool", item.get("name", "Unknown tool"))
-        desc = item.get("description", "")
-        args = item.get("args", {})
 
-        parts.append(f"⚠️ <b>{_escape_html(tool_name)}</b> needs your approval:")
-        if desc:
-            parts.append(f"<i>{_escape_html(desc)}</i>")
-        elif args:
-            for k, v in args.items():
-                parts.append(f"• <b>{_escape_html(str(k))}</b>: {_escape_html(str(v))}")
-        # Under Auto: why the reviewer asked rather than approving it.
-        from row_bot.approval_messages import reviewer_note
+def _approval_html(text: str) -> str:
+    """An approval's words as Telegram HTML: unchanged, with the line that says what asks in bold."""
+    return re.sub(r"^(⚠️|⏸️) (.+ needs your approval:|Approval Required)$", r"\1 <b>\2</b>", _escape_html(text),
+                  flags=re.MULTILINE)
 
-        note = reviewer_note(item)
-        if note:
-            parts.append(_escape_html(note))
 
-    return "\n".join(parts)
+async def _send_approval(send, words, keyboard: InlineKeyboardMarkup, deny: InlineKeyboardMarkup, *,
+                         in_app: bool = False) -> tuple[Any, bool, Any]:
+    """Send one approval, all of it, with its buttons under its last message only: that message, whether it may be
+    approved there, and what was sent (``approval_messages``). ``send`` is the chat's own ``send_message``."""
+    from row_bot.channels import approval as approval_helpers
+
+    messages = approval_helpers.approval_messages(words.text, words.whole, limit=MAX_TG_MESSAGE_LEN - 16,
+                                                  size=_telegram_text_units, in_app=in_app)
+
+    async def one(text: str, **kwargs: Any) -> Any:
+        try:
+            return await send(text=_approval_html(text), parse_mode="HTML", **kwargs)
+        except Exception as exc:
+            if not _is_parse_rejection(exc):
+                raise
+            return await send(text=text, **kwargs)
+
+    async def last(text: str, approve: bool) -> Any:
+        return await one(text, reply_markup=keyboard if approve else deny)
+
+    sent, approve = await approval_helpers.deliver_approval_async(messages, one, last)
+    return sent, approve, messages
 
 
 def _extract_interrupt_ids(data) -> list[str] | None:
@@ -1732,12 +1732,11 @@ def _start_question(pending: dict) -> tuple[str, InlineKeyboardMarkup]:
     return _question_html(item, progress["step"]), _question_keyboard(item, progress)
 
 
-def _interrupt_approval_keyboard() -> InlineKeyboardMarkup:
+def _interrupt_approval_keyboard(approve: bool = True) -> InlineKeyboardMarkup:
+    """Approve and Deny, or Deny alone under a request that isn't shown whole."""
+    deny = InlineKeyboardButton("❌ Deny", callback_data="interrupt_deny")
     return InlineKeyboardMarkup([
-        [
-            InlineKeyboardButton("✅ Approve", callback_data="interrupt_approve"),
-            InlineKeyboardButton("❌ Deny", callback_data="interrupt_deny"),
-        ]
+        [InlineKeyboardButton("✅ Approve", callback_data="interrupt_approve"), deny] if approve else [deny]
     ])
 
 
@@ -1755,12 +1754,32 @@ async def _send_interrupt_approval_card(
     if approval_helpers.question_of(interrupt_data) is not None:
         # Row-Bot's question (N4): a button per option, answered by tap or by reply.
         text, keyboard = _start_question(pending)
-    else:
-        text, keyboard = _format_interrupt(interrupt_data), _interrupt_approval_keyboard()
+        with _pending_lock:
+            _pending_interrupts[chat_id] = pending
+        kwargs = {"message_thread_id": message_thread_id} if message_thread_id else {}
+        await _send_html_msg(chat, text, reply_markup=keyboard, **kwargs)
+        return
+    # An approval waits from the start, so nothing else is asked meanwhile, but only its last message answers it.
+    pending["sending"] = True
     with _pending_lock:
         _pending_interrupts[chat_id] = pending
-    kwargs = {"message_thread_id": message_thread_id} if message_thread_id else {}
-    await _send_html_msg(chat, text, reply_markup=keyboard, **kwargs)
+
+    async def send(**kwargs: Any) -> Any:
+        return await chat.send_message(kwargs.pop("text"), **kwargs,
+                                       **({"message_thread_id": message_thread_id} if message_thread_id else {}))
+
+    try:
+        sent, approve, messages = await _send_approval(
+            send, approval_helpers.asked_words(interrupt_data), _interrupt_approval_keyboard(),
+            _interrupt_approval_keyboard(approve=False))
+        pending.update(message_id=getattr(sent, "message_id", None), approve=approve, refusal=messages.refusal)
+    except Exception:
+        # Nothing got through. The turn still waits: the person's next message is answered with a card to deny it.
+        pending.update(approve=False, unsent=True,
+                       refusal=f"{approval_helpers.NOT_ALL_SENT} {approval_helpers.ASK_IN_APP}")
+        log.error("An approval request couldn't be sent to Telegram", exc_info=True)
+    finally:
+        pending.pop("sending", None)
 
 
 def _telegram_goal_callbacks(
@@ -1830,11 +1849,11 @@ async def _run_agent_for_message(
 
     if await _answer_question_by_reply(update, context, user_text):
         return
+    if await _deny_by_reply(update, context, user_text):
+        return
     # Block while interrupt is pending
     if chat_id in _pending_interrupts:  # race-free: dict 'in' is atomic under GIL
-        await msg.reply_text(
-            "⏸️ There's a pending approval — please tap ✅ Approve or ❌ Deny first."
-        )
+        await _say_what_waits(msg, chat_id)
         return
 
     # Get or create thread config (validate cache against DB)
@@ -2033,7 +2052,14 @@ async def _handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         msg_id = query.message.message_id
         with _pending_lock:
             info = _pending_task_approvals.get(msg_id)
-            info = _pending_task_approvals.pop(msg_id, None) if info is not None and info.get("data") is None else None
+            unread = info is not None and approved and info.get("approve") is False
+            info = (_pending_task_approvals.pop(msg_id, None)
+                    if info is not None and info.get("data") is None and not unread else None)
+        if unread:
+            from row_bot.channels.approval import READ_IN_APP
+
+            await update.effective_chat.send_message(READ_IN_APP)
+            return
         if info is None:
             await query.edit_message_text(NO_LONGER_PENDING)
             return
@@ -2087,19 +2113,98 @@ async def _handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 
     with _pending_lock:
         pending = _pending_interrupts.get(chat_id)
-        # A question is answered on its own buttons; Approve / Deny never answer it (N4).
-        if pending is not None and approval_helpers.question_of(pending.get("data")) is None:
+        # A question is answered on its own buttons; Approve / Deny never answer it (N4). A request is answered on
+        # its own card only: another one's button, or one tapped while it is still being sent, does nothing to it.
+        early = pending is not None and bool(pending.get("sending"))
+        own = pending is not None and pending.get("message_id") in (None, query.message.message_id)
+        unread = own and query.data == "interrupt_approve" and not approval_helpers.may_approve(pending)
+        if (pending is not None and own and not early and not unread
+                and approval_helpers.question_of(pending.get("data")) is None):
             _pending_interrupts.pop(chat_id, None)
-        else:
+        elif not unread:
             pending = None
+    if early:
+        await update.effective_chat.send_message(approval_helpers.STILL_SENDING)
+        return
+    if unread:
+        await update.effective_chat.send_message(pending["refusal"])
+        return
     if pending is None:
-        await query.edit_message_text("ℹ️ No pending approval to respond to.")
+        await query.edit_message_text(NO_LONGER_PENDING)
         return
 
     approved = query.data == "interrupt_approve"
     action = "Approved ✅" if approved else "Denied ❌"
     await query.edit_message_text(f"{action} — processing…")
     await _continue_after_interrupt(update, context, chat_id, pending, approved, query.message)
+
+
+async def _deny_by_reply(update: Update, context: ContextTypes.DEFAULT_TYPE, text: str) -> bool:
+    """A plain "no" denies every approval that waits in this chat, each by its name; True when it was one. A yes is
+    given only on the request's own button."""
+    from row_bot.channels import approval as approval_helpers
+
+    if approval_helpers.is_approval_text(text.strip().rstrip(".!")) is not False:
+        return False
+    chat_id, msg = update.effective_chat.id, update.message
+    with _pending_lock:
+        pending = _pending_interrupts.get(chat_id)
+        if pending is not None and (pending.get("sending")
+                                    or approval_helpers.question_of(pending.get("data")) is not None):
+            return False
+        _pending_interrupts.pop(chat_id, None)
+        waiting = [(message_id, entry) for message_id, entry in _pending_task_approvals.items()
+                   if entry.get("chat_id") == chat_id and entry.get("data") is None]
+        for message_id, _entry in waiting:
+            _pending_task_approvals.pop(message_id)
+    if pending is None and not waiting:
+        return False
+
+    async def close(message_id: int | None, words: str) -> None:
+        """The words where the person looks: on the request's own card, without its buttons, and as a reply."""
+        if message_id is not None:
+            try:
+                await context.bot.edit_message_text(chat_id=chat_id, message_id=message_id, text=words)
+            except Exception:
+                log.debug("Could not edit a Telegram approval card", exc_info=True)
+        await msg.reply_text(words)
+
+    for message_id, entry in waiting:
+        try:
+            from row_bot.tasks import respond_to_approval
+
+            token = entry["resume_token"]
+            result = await asyncio.get_event_loop().run_in_executor(
+                None, lambda token=token: respond_to_approval(token, False, note="Denied via Telegram",
+                                                              source="telegram"))
+            await close(message_id, f"❌ Denied — {entry['task_name']}" if result
+                        else approval_helpers.not_taken_text(token))
+        except Exception as exc:
+            log.error("Task approval error: %s", exc)
+            await msg.reply_text(f"⚠️ Error: {exc}")
+    if pending is not None:
+        await close(pending.get("message_id"), f"❌ Denied — {approval_helpers.request_name(pending)}" if waiting
+                    else "❌ Denied")
+        await _continue_after_interrupt(update, context, chat_id, pending, False, msg)
+    return True
+
+
+async def _say_what_waits(msg, chat_id: int) -> None:
+    """Tell the person which button the turn waits on; one whose card never got through comes with Deny here."""
+    pending = _pending_interrupts.get(chat_id) or {}
+    if pending.get("sending"):
+        from row_bot.channels.approval import STILL_SENDING
+
+        await msg.reply_text(STILL_SENDING)
+        return
+    if pending.get("approve") is not False:
+        await msg.reply_text("⏸️ There's a pending approval — please tap ✅ Approve or ❌ Deny first.")
+        return
+    if not pending.get("unsent"):
+        await msg.reply_text("⏸️ There's a pending approval — please tap ❌ Deny first.")
+        return
+    sent = await msg.reply_text(f"⏸️ {pending['refusal']}", reply_markup=_interrupt_approval_keyboard(approve=False))
+    pending.update(message_id=getattr(sent, "message_id", None), unsent=False)
 
 
 async def _answer_question_by_reply(update: Update, context: ContextTypes.DEFAULT_TYPE, text: str) -> bool:
@@ -2782,8 +2887,10 @@ def send_outbound(chat_id: int, text: str) -> None:
 
 
 def send_task_approval(chat_id: int, resume_token: str,
-                       task_name: str, message: str, question: dict | None = None) -> str | None:
-    """Send a task approval request with inline ✅/❌ buttons.
+                       task_name: str, message: str, question: dict | None = None, *,
+                       whole: bool = True) -> str | None:
+    """Send a task approval request with inline ✅/❌ buttons: all of *message*, in as many messages as it needs,
+    or with ❌ alone when it can't be (or isn't, ``whole``) all there.
 
     Called synchronously from ``tasks.py`` after pausing a pipeline.
     Returns the message_id as a string (for cross-channel resolution),
@@ -2807,51 +2914,30 @@ def send_task_approval(chat_id: int, resume_token: str,
                 _pending_task_approvals[sent.message_id] = pending
             _sent_msg_id[0] = sent.message_id
             return
-        keyboard = InlineKeyboardMarkup([
-            [
-                InlineKeyboardButton(
-                    "✅ Approve",
-                    callback_data=f"task_approve:{resume_token[:48]}",
-                ),
-                InlineKeyboardButton(
-                    "❌ Deny",
-                    callback_data=f"task_deny:{resume_token[:48]}",
-                ),
-            ]
-        ])
-        _MAX_TG = 4096
-        _overhead = len("⏸️ <b>Approval Required</b>\n\n<b></b>\n") + len(_escape_html(task_name)) + 50
-        _max_msg = _MAX_TG - _overhead
-        _esc_msg = _escape_html(message)
-        if len(_esc_msg) > _max_msg:
-            _esc_msg = _esc_msg[:_max_msg] + "…"
-        text = (
-            f"⏸️ <b>Approval Required</b>\n\n"
-            f"<b>{_escape_html(task_name)}</b>\n"
-            f"{_esc_msg}"
-        )
-        try:
-            sent = await _app.bot.send_message(
-                chat_id=chat_id, text=text,
-                parse_mode="HTML", reply_markup=keyboard,
-            )
-        except Exception:
-            plain = re.sub(r"<[^>]+>", "", text).replace(
-                "&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
-            sent = await _app.bot.send_message(
-                chat_id=chat_id, text=plain, reply_markup=keyboard,
-            )
+        from row_bot.channels.approval import pushed_words
+
+        approve = InlineKeyboardButton("✅ Approve", callback_data=f"task_approve:{resume_token[:48]}")
+        deny = InlineKeyboardButton("❌ Deny", callback_data=f"task_deny:{resume_token[:48]}")
+
+        async def to_owner(**kwargs: Any) -> Any:
+            return await _app.bot.send_message(chat_id=chat_id, **kwargs)
+
+        sent, may_approve, _messages = await _send_approval(
+            to_owner, pushed_words(f"⏸️ Approval Required\n\n{task_name}", {"message": message, "whole": whole}),
+            InlineKeyboardMarkup([[approve, deny]]), InlineKeyboardMarkup([[deny]]), in_app=True)
         import time as _time
         with _pending_lock:
             _pending_task_approvals[sent.message_id] = {
                 "resume_token": resume_token,
                 "task_name": task_name,
+                "approve": may_approve,
+                "chat_id": int(chat_id),
                 "_ts": _time.time(),
             }
         _sent_msg_id[0] = sent.message_id
 
     future = asyncio.run_coroutine_threadsafe(_send(), _bot_loop)
-    future.result(timeout=30)
+    future.result(timeout=120)  # A long request is several messages.
     return str(_sent_msg_id[0]) if _sent_msg_id[0] is not None else None
 
 
@@ -3075,7 +3161,7 @@ class TelegramChannel(Channel):
         from row_bot.channels.approval import question_of
 
         msg_ref = send_task_approval(int(target), resume_token, task_name, message,
-                                     question=question_of(interrupt_data))
+                                     question=question_of(interrupt_data), whole=config.get("whole") is not False)
         return msg_ref
 
     def update_approval_message(self, message_ref: str,
