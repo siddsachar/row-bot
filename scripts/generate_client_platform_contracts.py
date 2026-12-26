@@ -816,6 +816,7 @@ VIEW_READS = (
     "/knowledge/review/overview",
     "/knowledge/import/sources",
     "/knowledge/documents/{document_id}",
+    "/knowledge/documents/{document_id}/passage",
     "/knowledge/forget-copies",
     "/knowledge/maintenance/commands/{command_id}/copy",
     "/integrations/detail",
