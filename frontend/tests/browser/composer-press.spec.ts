@@ -116,8 +116,32 @@ function stopTurnsIntoSend() {
   });
 }
 
+/** Paste, dictation and a keyboard's suggestions put a whole text in at once. */
+function textStays() {
+  test('text put in at once stays when the chat redraws at that moment', async ({
+    page,
+  }) => {
+    await newConversation(page);
+    // The chat keeps where the cursor is, and redraws as it moves: here before the page hears of the text.
+    await page.evaluate(() =>
+      window.addEventListener(
+        'input',
+        () => document.dispatchEvent(new Event('selectionchange')),
+        { capture: true, once: true },
+      ),
+    );
+    await composer(page).click();
+    await page.keyboard.insertText(DRAFT);
+    await expect(composer(page)).toHaveValue(DRAFT);
+    await expect(button(page, 'Send')).toBeEnabled();
+    await page.reload();
+    await expect(composer(page)).toHaveValue(DRAFT);
+  });
+}
+
 test.describe('on the computer', () => {
   stopTurnsIntoSend();
+  textStays();
 
   test('Enter in the field sends at once', async ({ page }) => {
     await newConversation(page);
@@ -131,6 +155,7 @@ test.describe('on the computer', () => {
 test.describe('on the phone', () => {
   onPhone(PHONES[0]);
   stopTurnsIntoSend();
+  textStays();
 
   test('a tap meant for ∞ as the first letter comes never sends it', async ({
     page,

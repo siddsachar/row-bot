@@ -32,6 +32,7 @@ import { ThemeProvider } from './ui/theme';
 import { OverlayProvider } from './ui/overlays';
 import { installInputModality } from './ui/input-modality';
 import { installTextSize } from './ui/text-size';
+import { keepTypedText } from './ui/keep-typed';
 import { setServerTimezone, setServerUtcOffset } from './ui/format';
 import { setPlace } from './api/place';
 import { setMemoryLimit } from './api/server-memory';
@@ -171,6 +172,7 @@ class RenderBoundary extends Component<
 async function start() {
   installInputModality();
   installTextSize();
+  keepTypedText();
   // A setup page's sign-in link opened in a browser already signed in: its code leaves the address (A1).
   forgetSetupCode();
   const opened = explainSlowStart(

@@ -134,6 +134,8 @@ one chat can run a whole project.
 - **A new chat leaves you where you are** - over a slow connection, a new chat could move you to its message box after
   you had already pressed something else, which on a phone brought up the keyboard. It now goes there only if you haven't,
   and what you type while the chat still opens is all in the box.
+- **What you put in a field stays there** - on rare occasions, text pasted, dictated or typed at the very moment the page
+  redrew itself, such as just after a chat opened, disappeared. It now stays, in every text field.
 - **Row-Bot knows when its typing went nowhere** - on Windows, when a list of files has the keyboard instead of a text
   box, Row-Bot now notices, and checks or opens the box before it goes on. Before, it could think it had typed a new
   file name and press Enter, which opened the file.
