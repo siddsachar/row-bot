@@ -1,8 +1,10 @@
 /*
- * The phone's + sheet below 768px (B2, D9 A): Camera, Photos and Files
- * tiles, then Use an app, Skills and Chat settings ›, with Chat settings one
- * level down in the same sheet. Desktop and tablets keep the + menu: every
- * rule here is keyed on .composer-plus-sheet, which only the phone sets.
+ * The phone's composer below 768px. First its + sheet (B2, D9 A): Camera,
+ * Photos and Files tiles, then Use an app, Skills and Chat settings ›, with
+ * Chat settings one level down in the same sheet. Then the message field: one
+ * row while it is empty, two with a draft. Desktop and tablets are unchanged:
+ * the sheet's rules are keyed on .composer-plus-sheet, which only the phone
+ * sets, and the field's on the width.
  */
 .composer-plus-sheet.menu {
   min-width: min(320px, calc(100vw - 24px));
@@ -199,4 +201,72 @@ button.context-line-row:focus-visible {
 .context-line-row > svg:last-child {
   flex: none;
   color: var(--text-muted);
+}
+
+/* --------------------------------------------------- the message field */
+
+@media (max-width: 767px) {
+  .chat-workspace .composer[data-single-line] .composer-field {
+    row-gap: 0;
+    padding: 2px;
+    border-radius: 26px;
+  }
+  .chat-workspace
+    .composer[data-single-line]
+    .composer-field:not(:focus-within) {
+    border-color: var(--border-subtle);
+  }
+  .chat-workspace .composer[data-single-line] .message-composer {
+    max-height: min(calc(152 * var(--text-px)), 40dvh);
+    font-size: var(--phone-input);
+    line-height: max(24px, 24 * var(--text-px));
+  }
+  /* One row until there is a draft, or something above it to send with it. */
+  .chat-workspace .composer[data-rows='one'] .composer-field {
+    grid-template-areas: 'plus text actions';
+    column-gap: 0;
+  }
+  .chat-workspace .composer[data-rows='one'] .message-composer {
+    min-height: var(--phone-tap);
+    padding: 10px 4px;
+  }
+  .chat-workspace .composer[data-single-line] .composer-plus.button {
+    background: none;
+  }
+  /* A circle drawn 36px, and a finger has all 44: the border is see-through. */
+  .chat-workspace .composer[data-single-line] .composer-primary.button,
+  .chat-workspace .composer[data-single-line] .composer-primary.button:hover {
+    border: 4px solid transparent;
+    background-clip: padding-box;
+    box-shadow: none;
+  }
+
+  /*
+   * The first letter makes the second row, 32px higher. It lies over the
+   * empty end of the transcript (40px), so no message moves and none is
+   * covered; the transcript ends, for the eye and the finger, where the field
+   * begins. Further lines push the messages up, as before.
+   */
+  .chat-workspace[data-live] .transcript {
+    padding-bottom: 40px;
+  }
+  .chat-workspace[data-live][data-composer-rows='two'] > .composer {
+    position: relative;
+    margin-top: -32px;
+  }
+  .chat-workspace[data-live][data-composer-rows='two'] > .chat-content {
+    padding-bottom: 32px;
+  }
+  .chat-workspace[data-live][data-composer-rows='two']
+    > .chat-content
+    > .transcript {
+    margin-bottom: -32px;
+    clip-path: inset(0 0 32px);
+    scroll-padding-bottom: 32px;
+  }
+  .chat-workspace[data-live][data-composer-rows='two']
+    > .chat-content
+    > .latest-pill {
+    bottom: 44px;
+  }
 }

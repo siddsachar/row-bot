@@ -158,6 +158,7 @@ import {
   usePendingApprovals,
 } from './pending-approvals';
 import ChatEmpty from './ChatEmpty';
+import { useFreshPress } from './fresh-press';
 import PhoneCard from './PhoneCard';
 import { clearFirstChat, firstChatPending } from './first-chat';
 import { FIRST_MESSAGE } from './welcome-prompts';
@@ -1061,6 +1062,19 @@ export default function Conversation({
   const [settledTurn, setSettledTurn] = useState('');
   if (!running && generation && generation.generation_id !== settledTurn)
     setSettledTurn(generation.generation_id);
+  // Stop and Send share a place, and in a narrow composer Send, Keep going
+  // and Talk move when the draft starts or empties. Stop itself never waits.
+  const composerActionsRef = useRef<HTMLDivElement>(null);
+  const draftEmpty = !draft.text.trim();
+  const freshPress = useFreshPress(
+    composerActionsRef,
+    `${running ? 'stop' : 'send'}${singleLine ? (draftEmpty ? ':empty' : ':text') : ''}`,
+    (button) =>
+      singleLine
+        ? !button.classList.contains('composer-stop')
+        : button.matches('.composer-send, .composer-keep-going'),
+    `${id} ${singleLine}`,
+  );
   const controls = state.workspace?.controls;
   const resources = state.workspace?.resources ?? NO_RESOURCES;
   const defaultTargetIds = resources
@@ -1904,6 +1918,22 @@ export default function Conversation({
       observer.disconnect();
     };
   }, [id, state.history, state.loadingConversation, hasLiveTranscript]);
+  // A field that empties is one row lower again on a phone. While the browser
+  // lays that out it can cut the scroll position short: the newest message
+  // stays where it was, before anything is painted.
+  useLayoutEffect(() => {
+    if (
+      draftEmpty &&
+      singleLine &&
+      hasLiveTranscript &&
+      !state.history &&
+      !state.loadingConversation &&
+      followingLatest.current
+    )
+      scrollToLatest();
+    // Only the draft's own change: the chat's are followed above.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftEmpty]);
   // An empty chat taller than its space (a phone, with the Waiting strip under
   // it) fades at the edge that hides more of it, so a suggestion cut at the
   // edge reads as more to scroll to, never as covered. Its live transcript
@@ -4349,6 +4379,20 @@ export default function Conversation({
       anchor={composerFieldRef}
     />
   );
+  // What goes with the draft, or a note about it, above the message field.
+  const chipsShown =
+    (!!resources.length && !phone) ||
+    aboutDocuments ||
+    !!draft.attachments.length ||
+    !!pendingUploads.length ||
+    (singleLine && needsModel) ||
+    !!answeringBackup;
+  // A phone's composer is one row until there is something to send.
+  const composerRows = singleLine
+    ? draftEmpty && !chipsShown
+      ? 'one'
+      : 'two'
+    : undefined;
   const sendBlocked =
     busy ||
     pendingUploads.some((item) => !item.error) ||
@@ -4382,6 +4426,8 @@ export default function Conversation({
       deliveries={deliveries}
     >
       <div
+        data-live={hasLiveTranscript || undefined}
+        data-composer-rows={composerRows}
         className={`chat-workspace${compactContext ? ' compact-context' : ''}${pinnedContext ? ` details-wide ${roomyChat ? 'details-float' : 'details-rail'}` : ''}${pinnedContext && cardActive ? ' details-open' : ''}`}
         ref={chatWorkspaceRef}
       >
@@ -5019,6 +5065,7 @@ export default function Conversation({
           <form
             className="composer"
             data-single-line={singleLine ? 'true' : undefined}
+            data-rows={composerRows}
             data-draft={draft.text.trim() ? 'text' : 'empty'}
             aria-label="Message composer"
             aria-busy={busy || talkBusy}
@@ -5104,12 +5151,7 @@ export default function Conversation({
                   </span>
                 </div>
               )}
-              {((!!resources.length && !phone) ||
-                aboutDocuments ||
-                !!draft.attachments.length ||
-                !!pendingUploads.length ||
-                (singleLine && needsModel) ||
-                !!answeringBackup) && (
+              {chipsShown && (
                 <div
                   className="composer-chips"
                   // One line on a phone: the row scrolls sideways, so it
@@ -5386,7 +5428,11 @@ export default function Conversation({
               />
               <div className="composer-toolbar" ref={toolbarRef}>
                 {!singleLine && composerControls}
-                <div className="composer-actions">
+                <div
+                  className="composer-actions"
+                  ref={composerActionsRef}
+                  {...freshPress}
+                >
                   {!singleLine && (
                     <ContextUsage usage={state.workspace?.context_usage} />
                   )}
