@@ -1,6 +1,5 @@
 import {
   type ReactNode,
-  type RefObject,
   useEffect,
   useRef,
   useState,
@@ -204,7 +203,7 @@ function SceneFrame({
   onSeek: (at: number) => void;
 }) {
   const { controller } = useRuntime();
-  const holder = useRef<HTMLElement>(null);
+  const holder = useRef<HTMLDivElement>(null);
   const [near, setNear] = useState(false);
   const [src, setSrc] = useState('');
   const wanted = Boolean(shown?.has_frame && scene.scene_id);
@@ -223,8 +222,7 @@ function SceneFrame({
     );
     observer.observe(element);
     return () => observer.disconnect();
-    // A made video's scene becomes a button to play from: the new element is the one to watch.
-  }, [wanted, near, playable]);
+  }, [wanted, near]);
   const key = `frame:${projectId}:${version}:${scene.scene_id}`;
   useEffect(() => {
     if (!wanted || !near || !scene.scene_id) return;
@@ -265,27 +263,28 @@ function SceneFrame({
     </>
   );
   const at = shown?.at;
-  if (playable && at !== null && at !== undefined)
-    return (
-      <button
-        ref={holder as RefObject<HTMLButtonElement>}
-        type="button"
-        className="video-scene-frame"
-        aria-label={`Play from scene ${number}`}
-        onClick={() => onSeek(at)}
-      >
-        {inside}
-      </button>
-    );
+  // Its place stays while a made video's scene becomes a button: what's below never moves.
   return (
-    <span
-      ref={holder as RefObject<HTMLSpanElement>}
-      className="video-scene-frame"
-      role="img"
-      aria-label={`Scene ${number}: ${FOOTAGE[footage]}`}
-    >
-      {inside}
-    </span>
+    <div ref={holder} className="video-scene-frame-place">
+      {playable && at !== null && at !== undefined ? (
+        <button
+          type="button"
+          className="video-scene-frame"
+          aria-label={`Play from scene ${number}`}
+          onClick={() => onSeek(at)}
+        >
+          {inside}
+        </button>
+      ) : (
+        <span
+          className="video-scene-frame"
+          role="img"
+          aria-label={`Scene ${number}: ${FOOTAGE[footage]}`}
+        >
+          {inside}
+        </span>
+      )}
+    </div>
   );
 }
 

@@ -202,13 +202,17 @@
   border-color: var(--status-success-border);
 }
 /* A card's frame: a still of its footage, loaded as it comes near; its type and length over it. */
-.video-scene-frame {
-  position: relative;
-  display: block;
+.video-scene-frame-place {
   flex: none;
   align-self: flex-start;
   width: 144px;
   aspect-ratio: 16 / 9;
+}
+.video-scene-frame {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
   overflow: hidden;
   padding: 0;
   border: 0;
@@ -931,7 +935,7 @@ button.video-scene-frame {
   .video-scene {
     gap: var(--space-2);
   }
-  .video-scene-frame {
+  .video-scene-frame-place {
     width: 104px;
   }
   /* A small frame names its footage by its icon; the card's own words name it in full. */

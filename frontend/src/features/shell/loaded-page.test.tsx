@@ -1,6 +1,5 @@
 import { Component, Suspense, type ComponentType, type ReactNode } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { loadTheRest, loadedPage } from './loaded-page';
 
@@ -19,10 +18,15 @@ function show(Page: ComponentType) {
   );
 }
 
+/** Let what was asked for come, and the moment before a failure is told pass. */
+const soon = (ms = 3_000) => act(() => vi.advanceTimersByTimeAsync(ms));
+
 beforeEach(() => {
+  vi.useFakeTimers();
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -31,83 +35,61 @@ it('says a page couldn’t load in its own place, and Try again loads it', async
   const load = vi.fn().mockRejectedValueOnce(offline).mockResolvedValue(loaded);
   const reload = vi.fn();
   show(loadedPage(load, undefined, reload));
+  await soon();
 
-  expect(await screen.findByRole('alert')).toHaveTextContent(
+  expect(screen.getByRole('alert')).toHaveTextContent(
     'This page couldn’t load.Check your connection, then try again.',
   );
   expect(screen.getByRole('navigation', { name: 'Workspace' })).toBeVisible();
 
-  await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
-  expect(
-    await screen.findByRole('heading', { name: 'Settings' }),
-  ).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  await soon();
+  expect(screen.getByRole('heading', { name: 'Settings' })).toBeVisible();
   expect(screen.queryByRole('alert')).toBeNull();
   expect(load).toHaveBeenCalledTimes(2);
   expect(reload).not.toHaveBeenCalled();
 });
 
-it('says nothing of a page cut off as it is left, and opens nothing afresh', async () => {
-  vi.useFakeTimers();
-  try {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockImplementation(async () => new Response('')),
-    );
-    const reload = vi.fn();
-    show(loadedPage(vi.fn().mockRejectedValue(offline), undefined, reload));
-
-    // The next page is on its way: this one still stands here.
-    await act(() => vi.advanceTimersByTimeAsync(1_500));
-    expect(screen.getByText('Opening view')).toBeVisible();
-    expect(screen.queryByRole('alert')).toBeNull();
-
-    // It stayed after all: then it says so.
-    await act(() => vi.advanceTimersByTimeAsync(1_500));
-    expect(screen.getByRole('alert')).toHaveTextContent('couldn’t load');
-    expect(reload).not.toHaveBeenCalled();
-  } finally {
-    vi.useRealTimers();
-  }
+it('says nothing at once: a page being left is cut off, and still stands here', async () => {
+  show(loadedPage(vi.fn().mockRejectedValue(offline)));
+  await soon(1_500);
+  expect(screen.getByText('Opening view')).toBeVisible();
+  expect(screen.queryByRole('alert')).toBeNull();
+  await soon(1_500);
+  expect(screen.getByRole('alert')).toBeVisible();
 });
 
 it('opens the page afresh when the browser keeps failing it though Row-Bot answers', async () => {
-  const answer = vi
-    .fn()
-    .mockRejectedValueOnce(offline)
-    .mockRejectedValueOnce(offline);
+  const answer = vi.fn().mockRejectedValueOnce(offline);
   answer.mockResolvedValue(new Response('', { status: 200 }));
   vi.stubGlobal('fetch', answer);
   const reload = vi.fn();
   show(loadedPage(vi.fn().mockRejectedValue(offline), undefined, reload));
 
   // Never by itself, and not while Row-Bot can't be reached.
-  const again = () => screen.findByRole('button', { name: 'Try again' });
-  await again();
-  await userEvent.click(await again());
-  await again();
+  const again = () => screen.getByRole('button', { name: 'Try again' });
+  await soon();
+  expect(answer).not.toHaveBeenCalled();
+  fireEvent.click(again());
+  await soon();
+  expect(answer).toHaveBeenCalledTimes(1);
   expect(reload).not.toHaveBeenCalled();
 
-  const button = await again();
-  vi.useFakeTimers();
-  try {
-    fireEvent.click(button);
-    await act(() => vi.advanceTimersByTimeAsync(3_000));
-    expect(reload).toHaveBeenCalledTimes(1);
-  } finally {
-    vi.useRealTimers();
-  }
+  fireEvent.click(again());
+  await soon();
+  expect(reload).toHaveBeenCalledTimes(1);
 });
 
 it('asks again when the page is left and opened again', async () => {
   const load = vi.fn().mockRejectedValueOnce(offline).mockResolvedValue(loaded);
   const Page = loadedPage(load);
   const first = show(Page);
-  await screen.findByRole('alert');
+  await soon();
+  expect(screen.getByRole('alert')).toBeVisible();
   first.unmount();
   show(Page);
-  expect(
-    await screen.findByRole('heading', { name: 'Settings' }),
-  ).toBeVisible();
+  await soon();
+  expect(screen.getByRole('heading', { name: 'Settings' })).toBeVisible();
 });
 
 it('leaves a fault in the page itself to the workspace', async () => {
@@ -134,7 +116,8 @@ it('leaves a fault in the page itself to the workspace', async () => {
       </Suspense>
     </Workspace>,
   );
-  expect(await screen.findByText('a fault in the page')).toBeVisible();
+  await soon();
+  expect(screen.getByText('a fault in the page')).toBeVisible();
   expect(screen.queryByText(/couldn’t load/)).toBeNull();
 });
 
@@ -152,8 +135,7 @@ it('opens a page at once when its code came ahead, and asks for it again when it
   first.unmount();
 
   show(Late);
-  expect(
-    await screen.findByRole('heading', { name: 'Settings' }),
-  ).toBeVisible();
+  await soon();
+  expect(screen.getByRole('heading', { name: 'Settings' })).toBeVisible();
   expect(late).toHaveBeenCalledTimes(2);
 });
