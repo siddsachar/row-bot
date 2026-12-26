@@ -2181,7 +2181,8 @@ from row_bot.buddy.native_host import (
 )
 from row_bot.buddy.pet_native import pet_native
 from row_bot.buddy.stage_host import StageHost, stage_callback
-from row_bot.window_foreground import TOKEN_HEADER as _WINDOW_TOKEN_HEADER, grant_foreground
+from row_bot.window_foreground import TOKEN_HEADER as _WINDOW_TOKEN_HEADER, grant_foreground, own_token
+from row_bot.computer_use.captures import OutOfCaptures
 from row_bot.buddy.overlay import (
     apply_placement_state,
     enable_windows_per_monitor_dpi,
@@ -2402,6 +2403,10 @@ def _start_control_server(control_port):
                 self._send(_STAGE.show())
             elif parsed.path.startswith("/stage/hide"):
                 self._send(_STAGE.hide())
+            elif parsed.path in {"/layers/leave", "/layers/back"}:
+                # Computer use (Windows) is about to copy the screen itself, or has: only with this window's token.
+                self._send(own_token(self.headers.get(_WINDOW_TOKEN_HEADER), globals().get("WINDOW_TOKEN"))
+                           and (_LAYERS.leave() if parsed.path == "/layers/leave" else _LAYERS.back()))
             else:
                 self.send_response(404)
                 self.end_headers()
@@ -2449,6 +2454,7 @@ _STAGE = StageHost(
     log=_buddy_window_log,
     pet=_BUDDY.pet,
 )
+_LAYERS = OutOfCaptures()
 enable_windows_per_monitor_dpi(sys.platform)
 _install_windows_app_icon()
 _reset_buddy_placement_for_startup()
@@ -3062,6 +3068,7 @@ class RowBotTray:
             quit_launcher=_quit_from_control,
             stage=lambda show: self._is_window_alive()
             and self._send_window_command("stage-show" if show else "stage-hide"),
+            layers=lambda leave: self._is_window_alive() and _ask_layers(leave, self._window_control_port),
             allow_foreground=lambda pid: self._is_window_alive()
             and _let_window_allow_foreground(pid, self._server._proc, self._window_control_port),
         )
@@ -3679,6 +3686,12 @@ def _ask_window(control_port: int | None, path: str, *, timeout: float = 1.5,
         return False
 
 
+def _ask_layers(leave: bool, control_port: int | None) -> bool:
+    """The app window's layers (Buddy, its stage and pill) leave copies of the screen for a moment, or come back."""
+    return _ask_window(control_port, "/layers/leave" if leave else "/layers/back", timeout=0.5,
+                       headers={_WINDOW_TOKEN_HEADER: _WINDOW_TOKEN})
+
+
 def _started_by(pid: int, ancestor: int) -> bool:
     """Whether process *pid* was started by process *ancestor*, itself or through the processes it started."""
     try:
@@ -4274,6 +4287,8 @@ def _run_direct(args: argparse.Namespace, menu_bar: _HostMenuBar | None = None) 
         quit_launcher=_quit_from_control,
         stage=lambda show: native_window and window_proc is not None and window_proc.poll() is None
         and _ask_window(window_control_port, "/stage/show" if show else "/stage/hide"),
+        layers=lambda leave: native_window and window_proc is not None and window_proc.poll() is None
+        and _ask_layers(leave, window_control_port),
         allow_foreground=lambda pid: native_window and window_proc is not None and window_proc.poll() is None
         and _let_window_allow_foreground(pid, server._proc, window_control_port),
     )

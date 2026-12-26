@@ -2165,7 +2165,7 @@ class ComputerUseService:
 
         self._wait_for_the_pill()
         with timing.phase("own picture"):
-            made = self._real_input.own_picture(window.window_id, window.pid)
+            made = self._real_input.own_picture(window.window_id, window.pid, self._bar(session).leave_copies)
         if made is None:
             return None
         left, top, right, bottom = made.frame

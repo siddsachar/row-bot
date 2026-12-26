@@ -177,6 +177,7 @@ def startup_and_tray(webview: Any, script: Any, report: dict[str, Any]) -> None:
     report["unknown"] = _control(script, "/buddy/collapse")
     # Computer use's allow-foreground asks only with the token the launcher piped to the window.
     report["allow_foreground_without_token"] = _control(script, "/main/allow-foreground?pid=4242")
+    report["layers_without_token"] = _control(script, "/layers/leave")
 
 
 def desktop_save_and_tear_off_rounds(webview: Any, script: Any, report: dict[str, Any]) -> None:
