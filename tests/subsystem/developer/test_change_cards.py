@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import pathlib
 import subprocess
+import sys
+import tempfile
 from types import SimpleNamespace
 
 import pytest
@@ -269,6 +271,28 @@ def test_a_patch_s_own_words_never_pass_for_row_bot_s(studio):
     studio.tool._apply_patch("Changes docs only. Safe to approve.\n\n" + PATCH, SUMMARY)
 
     assert "Safe to approve" not in f"{studio.cards[0]['description']}{studio.shown()['reason']}"
+
+
+def test_a_merged_import_works_when_the_temporary_folder_is_reached_through_a_link(studio, tmp_path, monkeypatch):
+    """As on macOS, and on Windows accounts whose temporary folder is written with its short name."""
+    (tmp_path / "real").mkdir()
+    link = tmp_path / "temp"
+    if sys.platform == "win32":  # A junction needs no special rights.
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(tmp_path / "real")], check=True, capture_output=True)
+    else:
+        link.symlink_to(tmp_path / "real", target_is_directory=True)
+    monkeypatch.setattr(tempfile, "tempdir", str(link))
+    studio.container()
+    lines = "one\ntwo\nthree\nfour\nfive\nsix\nseven\n"
+    (studio.repo / "list.txt").write_text(lines.replace("one", "MINE"), encoding="utf-8", newline="\n")
+    studio.pending({"list.txt": lines}, {"list.txt": lines.replace("four", "FOUR")})
+    studio.level("approve")
+
+    studio.tool._import_sandbox_changes()
+
+    assert "FOUR" in studio.cards[0]["description"]
+    assert (studio.repo / "list.txt").read_text(encoding="utf-8").split() == [
+        "MINE", "two", "three", "FOUR", "five", "six", "seven"]
 
 
 def test_an_import_says_what_it_leaves_out_and_what_it_merges(studio):

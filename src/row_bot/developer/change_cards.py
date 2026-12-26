@@ -210,7 +210,7 @@ def _runs(path: pathlib.Path) -> bool:
 @contextmanager
 def _copy_of(root: pathlib.Path):
     with tempfile.TemporaryDirectory(prefix="row-bot-change-") as folder:
-        yield _Copy(pathlib.Path(folder), root)
+        yield _Copy(pathlib.Path(folder).resolve(), root)  # A Mac's temporary folder is reached through a link.
 
 
 # ── What each action changes ────────────────────────────────────────────────
