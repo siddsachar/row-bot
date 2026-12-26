@@ -78,8 +78,9 @@ Node 24.15.0, `npm ci --ignore-scripts`), and the build scripts stage it into
 
    This rewrites `src/row_bot/version.py`, `installer/row_bot_setup.iss`, the
    `Start Row-Bot.command` fallback, the `release.yml` default, the macOS
-   template `Info.plist`, the bug report version placeholder and the docs
-   screenshot revision (`docs-site/src/components/Screenshot.tsx`). The Linux
+   template `Info.plist`, the bug report version placeholder, the docs
+   screenshot revision (`docs-site/src/components/Screenshot.tsx`) and the docs
+   home's version sentence (`docs-site/docs/index.mdx`). The Linux
    and macOS build scripts, the generated docs reference pages and the release
    gate read `src/row_bot/version.py`, so they need no edit.
 
@@ -141,9 +142,10 @@ Node 24.15.0, `npm ci --ignore-scripts`), and the build scripts stage it into
    Only a change to a catalog file needs it signed again. To refresh it anyway,
    run `uv run python scripts/catalog_pack.py develop` before the cut.
 
-   Then sweep the human-facing text: `RELEASE_NOTES.md`, `README.md` and the
-   version sentence on `docs-site/docs/index.mdx` (publish again if you change
-   docs pages). Leave historical release notes alone. The landing page's
+   Then sweep the human-facing text: `RELEASE_NOTES.md` and `README.md`
+   (`cut_release.py` has already set the version sentence on
+   `docs-site/docs/index.mdx`; publish again if you change docs pages). Leave
+   historical release notes alone. The landing page's
    download links move only after the release is published (step 7 of Build
    and publish).
 4. Run the checks locally:

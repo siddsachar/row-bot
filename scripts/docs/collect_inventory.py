@@ -493,14 +493,14 @@ def collect_settings_controls() -> list[dict[str, Any]]:
     for row in model["rows"]:
         page = pages[row["leaf"]]
         anchor = str(row["anchor"])
-        app_route = page["app_route"]
-        context = row.get("context")
-        if context in {"skills", "plugins", "mcp"}:
-            kind = {"skills": "skill", "plugins": "plugin", "mcp": "mcp"}[context]
-            discover = anchor in {"public-skills", "plugin-marketplace", "mcp-marketplace"}
-            app_route += "?tab=" + ("discover" if discover else "my") + "&type=" + kind
-            if discover:
-                app_route += "&source=" + {"skills": "clawhub", "plugins": "native", "mcp": "official"}[context]
+        # Where the app's own settings search opens a row (settingsRowHref in model.ts): a row that is
+        # its own page (an app) opens that page; an Apps row opens the Advanced view, where it is.
+        if row.get("href"):
+            app_route = f"{REACT_BASE}{row['href']}"
+        elif row["leaf"] == "apps":
+            app_route = f"{page['app_route']}?view=advanced#{anchor}"
+        else:
+            app_route = f"{page['app_route']}#{anchor}"
         rows.append(
             {
                 "id": f"{page['id']}-{slugify(anchor)}",
@@ -510,8 +510,7 @@ def collect_settings_controls() -> list[dict[str, Any]]:
                 "label": str(row["label"]),
                 "anchor": anchor,
                 "keywords": str(row.get("keywords") or ""),
-                # A row that is its own page (an app) opens that page.
-                "app_route": f"{REACT_BASE}{row['href']}" if row.get("href") else f"{app_route}#{anchor}",
+                "app_route": app_route,
                 "docs_route": page["docs_route"],
                 "source": f"{model['source']}#{anchor}",
             }

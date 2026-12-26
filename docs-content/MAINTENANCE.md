@@ -83,9 +83,11 @@ builds the site strictly with its search index, syncs it into `docs/` and runs t
 release-prep pull request carries the result. To publish a docs fix between releases, run
 `uv run python scripts/docs/publish.py` and open a pull request with what it changed.
 
-The Docs workflow checks the committed site against its own build in the pinned Linux container, and
-search-index and asset file names differ between platforms. So publish on Linux, or rebuild and sync in
-that container afterwards (`docs-site/README.md` has the command).
+On a publish, the Docs workflow compares the committed site with its own build in the pinned Linux
+container (`sync_github_pages.py --check`): the files the build owns byte for byte, except one
+hand-curated screenshot, and the search index by shape (`docs-site/README.md` has the details). A publish
+on Windows passes it; `.gitattributes` keeps the build's inputs at LF line endings on every platform. If
+it ever reports a stale file, rebuild and sync in that container (`docs-site/README.md` has the command).
 
 The landing page (the rest of `docs/`'s root) is never part of a docs publish. It changes by hand after a
 release, in a pull request labelled `landing`; the Docs workflow refuses any other change to it.
