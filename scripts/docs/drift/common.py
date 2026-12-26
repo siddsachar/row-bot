@@ -15,8 +15,8 @@ if str(ROOT) not in sys.path:
 DOCS_ROOT = ROOT / "docs-site" / "docs"
 CLIENT_ROOT = ROOT / "frontend" / "src"
 SERVER_ROOT = ROOT / "src" / "row_bot"
-# Row-Bot's own pages outside the app: the Railway sign-up relay.
-RELAY_ROOT = ROOT / "services" / "railway-relay" / "src"
+# Row-Bot's own pages outside the app: the Railway sign-up relay and row-bot.ai/railway.
+RELAY_ROOTS = (ROOT / "services" / "railway-relay" / "src", ROOT / "docs" / "railway")
 # Generated from the code at publish; their drift is generate_mdx.py --check's.
 GENERATED = DOCS_ROOT / "reference" / "generated"
 
@@ -97,10 +97,12 @@ def client_text() -> str:
 
 @lru_cache(maxsize=1)
 def app_text() -> str:
-    """Everything Row-Bot can show: the client, the server's strings (catalogs, messages) and its relay."""
+    """Everything Row-Bot can show: the client, the server's strings (catalogs, messages) and its Railway
+    pages."""
 
-    server = _read_tree(SERVER_ROOT, (".py", ".json", ".yaml", ".yml", ".md"))
-    return client_text() + "\n" + normalise(server + "\n" + _read_tree(RELAY_ROOT, (".js", ".ts", ".html")))
+    texts = [_read_tree(SERVER_ROOT, (".py", ".json", ".yaml", ".yml", ".md"))]
+    texts += [_read_tree(root, (".js", ".ts", ".html")) for root in RELAY_ROOTS]
+    return client_text() + "\n" + normalise("\n".join(texts))
 
 
 # Quoted strings and JSX text, found apart so that one can't swallow the other.
@@ -124,7 +126,6 @@ def strings(text: str) -> frozenset[str]:
             found.add(value)
             found.add(re.sub(r"\s*\([^()]*\)$", "", value))
             found.add(value.split(". ", 1)[0].rstrip("."))
-            found.update(piece.strip() for piece in re.split(r"\$?\{[^{}]*\}", value) if piece.strip())
     return frozenset(found)
 
 
@@ -156,6 +157,21 @@ def templates() -> tuple[tuple[re.Pattern[str], int], ...]:
     return tuple(patterns)
 
 
+@lru_cache(maxsize=1)
+def template_starts() -> frozenset[str]:
+    """The fixed words a template starts with before its first value, when they are two words or more:
+    a page may name a label by them ("Switch to" for `Switch to ${version}`)."""
+
+    starts = set()
+    for pattern, _fixed in templates():
+        first = re.split(r"\\s\*\(\.\+\?\)\\s\*", pattern.pattern, maxsplit=1)
+        if len(first) == 2 and first[0]:
+            words = re.sub(r"\\(.)", r"\1", first[0]).lower()
+            if len(words.split()) >= 2:
+                starts.add(words)
+    return frozenset(starts)
+
+
 PLACEHOLDER = re.compile(r"(?<!\w)_[^_]+_(?!\w)|…|\.\.\.")
 
 
@@ -164,8 +180,8 @@ def app_shows(label: str) -> bool:
 
     A `_placeholder_` or "…" in the label stands for what the app fills in. A label with a value the app
     filled in matches a template when the template's fixed words are at least half of it, or when the
-    value is a name the app has ("Connect Discord" from `Connect ${name}`, but not "Edit brief" from
-    `Edit ${x}`).
+    value is a name or phrase the app has ("Connect Discord" from `Connect ${name}`, "Addresses on this
+    computer…" from `Addresses on ${place.name}…`, but not "Edit brief" from `Edit ${x}`).
     """
 
     label = re.sub(r"^\+\s+|\s*▾$", "", normalise(label).replace("`", "").strip())  # "+ Add", "New chat ▾"
@@ -179,7 +195,7 @@ def app_shows(label: str) -> bool:
             match = pattern.fullmatch(label)
             if match and (fixed >= 0.5 * len(label) or all(_a_name(value) for value in match.groups())):
                 return True
-        return False
+        return " ".join(label.split()).lower() in template_starts()
     filled = PLACEHOLDER.sub("X", label)
     if any(pattern.fullmatch(filled) for pattern, _fixed in templates()):
         return True
@@ -192,5 +208,7 @@ def app_shows(label: str) -> bool:
 
 
 def _a_name(value: str) -> bool:
+    """A value the app fills in: a capitalised name, or a phrase of two words or more, it has as a string."""
+
     value = value.strip()
-    return bool(value) and value[0].isupper() and literal_in(app_text(), value)
+    return bool(value) and (value[0].isupper() or " " in value) and literal_in(app_text(), value)

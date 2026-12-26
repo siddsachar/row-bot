@@ -35,7 +35,14 @@ def test_a_settings_path_to_a_page_the_app_has_passes_and_one_it_does_not_have_i
     assert settings_paths.check_line(f"Open Settings › {INVENTED}.") == [
         (f"Settings › {INVENTED}", "no Settings page has this name")
     ]
-    assert settings_paths.check_line(f"Open Settings -> {_display(leaf)}.")[0][1] == "write the path with ›"
+    assert settings_paths.check_line(f"Open Settings -> {_display(leaf)}.") == [
+        (f"Settings -> {_display(leaf)}", "write the path with ›")
+    ]
+    # A path written with an arrow is still checked.
+    assert settings_paths.check_line(f"Open Settings -> {INVENTED}.") == [
+        (f"Settings -> {INVENTED}", "write the path with ›"),
+        (f"Settings › {INVENTED}", "no Settings page has this name"),
+    ]
 
 
 def test_a_section_written_under_the_wrong_page_is_flagged_with_the_page_that_shows_it() -> None:

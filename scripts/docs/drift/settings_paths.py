@@ -173,7 +173,7 @@ def check_line(line: str) -> list[tuple[str, str]]:
         rest = clean[match.end():]
         if match.group(1) != "›":
             problems.append((f"Settings {match.group(1)} {_shown(rest, 3)}", "write the path with ›"))
-            continue
+            rest = re.sub(r"\s*(?:->|→|&gt;)\s*", " › ", rest)  # and check the path itself
         page = _leaf_at(rest)
         if page is None:
             problems.append((f"Settings › {_shown(rest, 4)}", "no Settings page has this name"))
