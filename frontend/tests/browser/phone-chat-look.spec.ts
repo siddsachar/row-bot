@@ -232,6 +232,19 @@ test.describe('at 360', () => {
     // The steps' lines above it are a finger high too.
     for (const line of await page.locator('.activity-summary').all())
       expect((await box(line)).height).toBeGreaterThanOrEqual(TAP);
+    // With text twice the size each word stays whole.
+    await largeText(page);
+    for (const choice of [deny, approve])
+      expect(
+        await choice.evaluate((node) => {
+          const words = document.createRange();
+          words.selectNodeContents(node);
+          return new Set(
+            [...words.getClientRects()].map((line) => Math.round(line.top)),
+          ).size;
+        }),
+      ).toBe(1);
+    await assertNoOverflow(page);
     await deny.tap();
     await expect(card).toHaveCount(0);
 

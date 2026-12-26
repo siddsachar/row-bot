@@ -291,6 +291,17 @@
     line-height: var(--phone-meta-line);
     font-weight: var(--weight-semibold);
   }
+  /* Half each, and never narrower than a word: with large text one under the other. */
+  .chat-workspace .approval-card [data-layout='phone'] .approval-card-decide {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 8px;
+  }
+  .chat-workspace .approval-card .approval-card-decide .button {
+    flex: 1 1 calc(50% - 4px);
+    min-width: min-content;
+    overflow-wrap: normal;
+  }
   /* A pill drawn 34px high, and a finger has all 44: the border is see-through. */
   .chat-workspace
     .approval-card
