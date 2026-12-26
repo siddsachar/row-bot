@@ -258,7 +258,7 @@ function PhoneRow({
   checked: boolean;
   busy: boolean;
   onToggle: () => void;
-  onOpen: (event: ReactMouseEvent) => void;
+  onOpen: (event: ReactMouseEvent<HTMLAnchorElement>) => void;
   actions: MenuAction[];
   /** The project it is in, when the list shows more than that project. */
   project?: ProjectView;
@@ -552,12 +552,19 @@ export default function ConversationLibrary({
 
   // Asks for the chat on the press itself, not once its page has been drawn.
   // A press that opens a tab or a window of its own leaves this one alone.
-  function openNow(event: ReactMouseEvent, id: string) {
+  function openNow(event: ReactMouseEvent<HTMLAnchorElement>, id: string) {
     if (
-      event.button === 0 &&
-      !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
     )
-      void controller.askForConversation(id);
+      return;
+    // Pressed twice before its page came: one step, so one Back returns here.
+    if (event.currentTarget.pathname === window.location.pathname)
+      event.preventDefault();
+    else void controller.askForConversation(id);
   }
 
   // A tick toggles one row; Shift extends from the last ticked row to this
