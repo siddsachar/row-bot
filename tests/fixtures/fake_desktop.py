@@ -52,6 +52,7 @@ class FakeControl:
     # How far past the box it reports a click still lands on it (Cua's hit test counts the box's edges and rounds
     # to whole pixels, and an app's own hit region can be larger): Explorer's menu in T3 (23 Dec).
     reach: float = 0.0
+    class_name: str = ""  # the window class Windows reports while it has the keyboard
 
     def centre(self) -> tuple[int, int]:
         x, y, width, height = self.box
@@ -586,10 +587,10 @@ class FakeDesktop:
         window = next((window for window in self.windows if window.window_id == self.front), None)
         return (window.window_id, window.pid, id(self.focused) if self.focused else 0) if window else None
 
-    def is_list(self, window_id: int) -> bool:
-        """Whether the control with the keyboard is a list, which takes no text."""
+    def list_kind(self, window_id: int) -> str:
+        """Whether the control with the keyboard is a list, which takes no text, by its window's class."""
 
-        return bool(self.focused) and window_id == id(self.focused) and self.focused.role in {"List", "ListItem"}
+        return display.list_class(self.focused.class_name) if self.focused and window_id == id(self.focused) else ""
 
     def drag(self, start: tuple[float, float], end: tuple[float, float], before_press: Callable[[], bool]) -> str:
         """A real drag: it goes to the window at its start, and leaves the pointer at its end."""

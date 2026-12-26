@@ -117,9 +117,12 @@ MOST_TYPED_CHARS = 4000
 # Controls that hold typed words, whose value Cua reads back after a type.
 _HOLDS_WORDS = policy.HOLDS_WORDS
 _FIELD_UNREAD = " Row-Bot couldn't read the field back, so check the picture to see that the words are there."
-# File Explorer without its rename box open: the letters only picked a file, and Enter then opened it (25 Dec).
+# Without a rename box open, letters only pick a file, and Enter then opens it (File Explorer, 25 Dec).
 _TYPED_IN_A_LIST = (" But a list had the keyboard, not a text box, so nothing was written: letters there only pick an "
                     "item, and Enter would open it. Open the text box first, then type.")
+_PERHAPS_IN_A_LIST = (" But a list seems to have the keyboard, not a text box, so probably nothing was written: check the "
+                      "picture. If the words aren't there, don't press Enter, which could open an item: open the text "
+                      "box first, then type.")
 # Plain words, nothing to press: what a tooltip holds.
 _WORD_ROLES = frozenset({"text", "statictext", "tooltip"})
 # A popup smaller than this each way that lists nothing is a tooltip (Paint's "Black" is 84×62); a menu an app draws
@@ -322,8 +325,8 @@ class _Session:
     # Where the last click landed on the screen, and its control's box: typing goes there.
     last_point: tuple[float, float] | None = None
     last_box: tuple[float, float, float, float] | None = None
-    # The last typing went to a list (File Explorer's files), which takes no text.
-    typed_in_list: bool = False
+    # Whether the last typing went to a list, which takes no text: display.list_class's "list", "maybe" or "".
+    typed_in_list: str = ""
     # A browser titled as a Row-Bot page whose address couldn't be read: it may be this Row-Bot, so its
     # approval cards are never decided from here (R15).
     maybe_own: bool = False
@@ -2618,7 +2621,7 @@ class ComputerUseService:
                     self._check_window_at(session, window, shot.to_screen(*pressed), bar)
                 if parsed_keys is not None and _closes_a_window(*parsed_keys):
                     self._check_closes_only(session, window, parsed_keys)
-                session.typed_in_list = False
+                session.typed_in_list = ""
                 if not by_token and not behind and self._sends_itself(action, shot, window, terminal, point):
                     self._send_itself(session, window, shot, action, point, end, text, bar, parsed_keys,
                                       (arguments["direction"], arguments["amount"]) if action == "scroll" else None)
@@ -2693,7 +2696,7 @@ class ComputerUseService:
         if action == "type" and after is not None and after.window.window_id == window.window_id:
             read, after = self._read_back(session, shot, after, text, field)
             if read == _FIELD_UNREAD and session.typed_in_list:
-                read = _TYPED_IN_A_LIST
+                read = _TYPED_IN_A_LIST if session.typed_in_list == "list" else _PERHAPS_IN_A_LIST
             done += read
         if (action == "click" and control is not None and policy.role_of(control.role) == "combobox"
                 and shot.scaling is not None and after is not None and after.window.window_id == window.window_id
@@ -3215,7 +3218,7 @@ class ComputerUseService:
             return
         # Real keys go to whatever has the keyboard: before each batch, the same window and control still must.
         first = self._real_input.foreground()
-        session.typed_in_list = first is not None and self._real_input.is_list(first[2])
+        session.typed_in_list = self._real_input.list_kind(first[2]) if first is not None else ""
         moved: list[tuple[int, int, int] | None] = []
 
         def same_field() -> bool:

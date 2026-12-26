@@ -364,23 +364,24 @@ def dropdown_list_kind(window_id: int) -> str:
     return dropdown_kind(name.value, style, ex_style)
 
 
-# Controls that take no text: Windows' own lists and trees, and File Explorer's file list (the box that opens for a new
-# name is an "Edit" of its own). Letters typed there only pick an item.
-_LISTS = frozenset({"syslistview32", "systreeview32", "listbox", "directuihwnd"})
+# Windows' own lists and trees, which take no text: letters typed there only pick an item, and a new name gets an "Edit"
+# of its own. File Explorer's file list is a DirectUIHWND, but Windows can also draw a text box inside one with no window
+# of its own (a search box), so that class only makes a list likely.
+_LISTS = frozenset({"syslistview32", "systreeview32", "listbox"})
 
 
-def list_class(class_name: str) -> bool:
-    """Whether a control's window class is a list's or a tree's, which takes no text."""
+def list_class(class_name: str) -> str:
+    """What a control's window class says: "list" (or a tree) takes no text, "maybe" is likely one, "" isn't one."""
 
-    return class_name.casefold() in _LISTS
+    name = class_name.casefold()
+    return "list" if name in _LISTS else "maybe" if name == "directuihwnd" else ""
 
 
-def is_list(window_id: int) -> bool:
-    """Windows: whether a control is a list or a tree, which takes no text; False off Windows and when Windows can't
-    say."""
+def list_kind(window_id: int) -> str:
+    """Windows: whether a control is a list, as list_class says it; "" off Windows and when Windows can't say."""
 
     if sys.platform != "win32" or not window_id:
-        return False
+        return ""
     try:
         import ctypes
         from ctypes import wintypes
@@ -388,10 +389,10 @@ def is_list(window_id: int) -> bool:
         user32 = ctypes.WinDLL("user32")
         user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
         name = ctypes.create_unicode_buffer(256)
-        return bool(user32.GetClassNameW(window_id, name, 256)) and list_class(name.value)
+        return list_class(name.value) if user32.GetClassNameW(window_id, name, 256) else ""
     except Exception:
         logger.debug("Could not read a control's class", exc_info=True)
-        return False
+        return ""
 
 
 # List box messages (below WM_USER, so Windows itself carries them and their text and rectangles between processes).

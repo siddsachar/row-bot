@@ -132,8 +132,8 @@ one chat can run a whole project.
   you had already pressed something else, which on a phone brought up the keyboard. It now goes there only if you haven't,
   and what you type while the chat still opens is all in the box.
 - **Row-Bot knows when its typing went nowhere** - on Windows, when a list of files has the keyboard instead of a text
-  box, Row-Bot now sees that nothing was written and opens the box first. Before, it could think it had typed a new file
-  name and press Enter, which opened the file.
+  box, Row-Bot now notices, and checks or opens the box before it goes on. Before, it could think it had typed a new
+  file name and press Enter, which opened the file.
 
 ### Apps
 
