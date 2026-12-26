@@ -12,6 +12,7 @@ import { networkFailure, reportNetworkFailures } from './network-failure';
 import { Acknowledgements } from './acknowledgements';
 import type { DeviceDrafts, KeptDraft } from './device-drafts';
 import { projectionBytes } from './projection-size';
+import { noChatShown } from './read-place';
 import {
   applyVisibility,
   markModels,
@@ -1608,9 +1609,10 @@ export class ClientController {
   }
   /** Asks for a chat on the press that goes to it; its page picks it, with
    * this answer, once it is there. The screens aren't told: a change to them
-   * makes React start over the page it is about to show. */
+   * makes React start over the page it is about to show. With a chat on show
+   * the new one is picked at once: what is typed next must not land in the old. */
   askForConversation(id: string): Promise<void> {
-    if (this.state.selectedConversationId === id)
+    if (this.state.selectedConversationId === id || !noChatShown())
       return this.showConversation(id);
     if (this.ahead?.id !== id || !this.askedFor(id)) this.ask(id);
     return Promise.resolve();

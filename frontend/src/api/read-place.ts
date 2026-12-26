@@ -22,6 +22,8 @@ export function showChat(conversation: string | null | undefined): void {
 export function chatShown(conversation: string | null | undefined): boolean {
   return shown === undefined || shown === conversation;
 }
+/** Whether another page is on show in place of any chat. */
+export const noChatShown = (): boolean => shown === null;
 /** Hear that another chat, or none, is on show; returns the unsubscribe. */
 export function watchChatShown(notify: () => void): () => void {
   watchers.add(notify);

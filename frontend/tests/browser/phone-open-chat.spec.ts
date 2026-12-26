@@ -66,6 +66,27 @@ async function watchFrames(page: Page) {
     );
 }
 
+/** For each key pressed from now on: whether the page it was meant for was still to come. */
+async function watchKeys(page: Page, to: string) {
+  await page.evaluate((to) => {
+    const early: boolean[] = [];
+    Object.assign(window, { __early: early });
+    document.addEventListener(
+      'keydown',
+      () => {
+        const chat = document.getElementById('conversation');
+        early.push(
+          Boolean(chat?.hidden) ||
+            !document.querySelector('h1')?.textContent.includes(to),
+        );
+      },
+      true,
+    );
+  }, to);
+  return () =>
+    page.evaluate(() => (window as unknown as { __early: boolean[] }).__early);
+}
+
 const library = (page: Page) =>
   page.getByRole('region', { name: 'Conversation library', exact: true });
 const row = (page: Page, title: string) =>
@@ -148,6 +169,39 @@ for (const phone of PHONES)
       await expect(approval).toBeVisible();
       await approval.getByRole('button', { name: /^Deny/ }).first().tap();
       await expect(approval).toHaveCount(0);
+    });
+
+    test('letters and Enter right after a tap stay out of the chat left behind, and Back returns to Chats', async ({
+      page,
+    }, info) => {
+      const old = await chat(page, `Has a draft ${width} ${own(info)}`, 6);
+      const next = `Typed too soon ${width} ${own(info)}`;
+      const nextId = await chat(page, next, 60);
+      await page.goto('/app-v2/library');
+      await row(page, `Has a draft ${width}`).tap();
+      await composer(page).fill('Half a thought');
+      await page.goBack();
+      await expect(row(page, next)).toBeVisible();
+      const requests = asked(page);
+      const early = await watchKeys(page, next);
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 });
+      await row(page, next).tap();
+      await page.keyboard.press('z');
+      await page.keyboard.press('Enter');
+      const log = page.getByRole('log', { name: 'Conversation' });
+      await expect(log).toContainText('Message 59.');
+      await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+      expect((await early())[0]).toBe(true);
+      expect(requests).toEqual([nextId]);
+      await expect(composer(page)).toHaveValue('');
+      await expect(log).not.toContainText('Half a thought');
+      await page.goBack();
+      await expect(library(page)).toBeVisible();
+      await library(page).locator(`a[href$="/conversations/${old}"]`).tap();
+      await expect(log).toContainText('Message 5.');
+      await expect(composer(page)).toHaveValue('Half a thought');
+      await expect(log).not.toContainText('Half a thought');
     });
 
     test('a second tap before the first chat answered shows only the second', async ({
@@ -352,3 +406,47 @@ test('on a computer a chat picked in the sidebar takes the open one’s place wi
   expect(shown.filter((text) => !text)).toEqual([]);
   expect(requests).toEqual([next]);
 });
+
+for (const way of ['the sidebar', 'Ctrl+K'] as const)
+  test(`on a computer, letters and Enter right after picking a chat in ${way} stay out of the chat left behind`, async ({
+    page,
+  }, info) => {
+    test.skip(
+      info.project.name !== 'chromium-desktop',
+      'One focused Chromium pass',
+    );
+    const mark = `${way.replace(/\W/g, '')} ${own(info)}`;
+    const old = await chat(page, `Keeps its draft ${mark}`, 60);
+    const next = `Picked in a hurry ${mark}`;
+    const nextId = await chat(page, next, 6);
+    await page.goto(`/app-v2/conversations/${old}`);
+    const log = page.getByRole('log', { name: 'Conversation' });
+    await expect(log).toContainText('Message 59.');
+    await composer(page).fill('Half a thought');
+    const requests = asked(page);
+    const cdp = await page.context().newCDPSession(page);
+    const pick =
+      way === 'Ctrl+K'
+        ? page.getByRole('option', { name: new RegExp(`^${next}`) }).first()
+        : page
+            .getByRole('list', { name: 'Recent conversations' })
+            .getByRole('button', { name: next, exact: true });
+    if (way === 'Ctrl+K') {
+      await page.keyboard.press('Control+k');
+      await page.keyboard.type(next);
+    }
+    await expect(pick).toBeVisible();
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 });
+    await pick.click();
+    await page.keyboard.press('z');
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(new RegExp(`/conversations/${nextId}`));
+    await expect(log).toContainText('Message 5.');
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+    await expect(log).not.toContainText('Half a thought');
+    expect(requests).toEqual([nextId]);
+    await page.goto(`/app-v2/conversations/${old}`);
+    await expect(log).toContainText('Message 59.');
+    await expect(composer(page)).toHaveValue('Half a thought');
+    await expect(log).not.toContainText('Half a thought');
+  });

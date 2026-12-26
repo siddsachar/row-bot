@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { ClientController } from './controller';
 import { FixtureTransport } from './fixtures';
+import { showChat } from './read-place';
 import type { ConversationOpenView, DraftSave, DraftView } from './types';
 
 class DraftTransport extends FixtureTransport {
@@ -53,7 +54,10 @@ async function start() {
 async function flush() {
   for (let i = 0; i < 25; i++) await Promise.resolve();
 }
-afterEach(() => clients.splice(0).forEach((client) => client.dispose()));
+afterEach(() => {
+  clients.splice(0).forEach((client) => client.dispose());
+  showChat(undefined);
+});
 
 it.each([false, true])(
   'opens one bounded bundle, refreshes advanced cuts (%s) and visibility return',
@@ -128,7 +132,8 @@ class OpenTransport extends DraftTransport {
     },
   );
 }
-async function openStart() {
+async function openStart(shown: string | null = null) {
+  showChat(shown);
   const transport = new OpenTransport();
   const controller = new ClientController(transport, () => 1);
   clients.push(controller);
@@ -159,6 +164,18 @@ it('asks for a chat on the press without telling the screens; its page picks it 
   // Used once: the next visit reads the chat anew.
   await controller.selectConversation('conversation-a');
   expect(transport.openConversation).toHaveBeenCalledTimes(2);
+});
+
+it('picks a chat at once while another is on show, so nothing typed next lands in that one', async () => {
+  const { transport, controller } = await openStart('conversation-2');
+  await controller.selectConversation('conversation-2');
+  transport.openConversation.mockClear();
+  const opening = controller.askForConversation('conversation-a');
+  expect(controller.getSnapshot().selectedConversationId).toBe(
+    'conversation-a',
+  );
+  await opening;
+  expect(transport.openConversation).toHaveBeenCalledTimes(1);
 });
 
 it('gives up the chat asked for when another one is pressed or picked', async () => {
