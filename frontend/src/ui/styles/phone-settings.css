@@ -230,8 +230,7 @@ html[data-pwa-status] .settings-shell[data-mode='page'] .settings-page-content {
 .settings-shell[data-mode='page'] .settings-group-head {
   padding-inline: 0;
 }
-.settings-shell[data-mode='page'] .settings-group-head h3,
-.settings-shell[data-mode='page'] .apps-library h3 {
+.settings-shell[data-mode='page'] .settings-group-head h3 {
   color: var(--text-muted);
   font-size: var(--phone-label);
   line-height: var(--phone-label-line);
@@ -265,100 +264,6 @@ html[data-pwa-status] .settings-shell[data-mode='page'] .settings-page-content {
 }
 .settings-shell[data-mode='page'] .settings-row-help {
   line-height: var(--phone-meta-line);
-}
-
-/* Apps and Skills: the same small heading over smaller cards. */
-.settings-shell[data-mode='page'] .apps-library {
-  gap: 12px;
-}
-.settings-shell[data-mode='page'] .apps-library .settings-help {
-  font-size: var(--phone-meta);
-  line-height: var(--phone-meta-line);
-}
-.settings-shell[data-mode='page'] .apps-library h3 {
-  margin: 0 0 8px;
-  padding: 0;
-}
-.settings-shell[data-mode='page'] .app-grid {
-  gap: 8px;
-}
-/* Its mark, its name and its state; then what it does and who makes it. */
-.settings-shell[data-mode='page'] .app-card {
-  display: grid;
-  grid-template-columns: 32px minmax(0, 1fr) auto;
-  gap: 0 12px;
-  padding: 10px 12px;
-}
-.settings-shell[data-mode='page'] .app-card > .app-icon {
-  grid-row: 1 / span 3;
-  /* Its size is on the element. */
-  width: 32px !important;
-  height: 32px !important;
-  border-radius: 8px;
-}
-.settings-shell[data-mode='page'] .app-card-text {
-  display: contents;
-}
-.settings-shell[data-mode='page'] .app-card-text > strong {
-  grid-area: 1 / 2;
-  overflow-wrap: anywhere;
-  font-size: var(--phone-body);
-  line-height: var(--phone-row-line);
-  font-weight: var(--weight-medium);
-}
-.settings-shell[data-mode='page'] .app-card > :last-child:not(.app-card-text) {
-  grid-area: 1 / 3;
-}
-.settings-shell[data-mode='page'] .app-card-job {
-  grid-area: 2 / 2 / auto / -1;
-  line-height: var(--phone-meta-line);
-}
-.settings-shell[data-mode='page'] .app-card-meta {
-  grid-area: 3 / 2 / auto / -1;
-  gap: 2px 8px;
-  margin-top: 4px;
-}
-/* The categories scroll in one row of pills, a finger high. */
-.settings-shell[data-mode='page'] .apps-categories {
-  flex-wrap: nowrap;
-  gap: 0;
-  margin-inline: -16px;
-  padding: 0 13px;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.settings-shell[data-mode='page'] .apps-categories::-webkit-scrollbar {
-  display: none;
-}
-.settings-shell[data-mode='page'] .app-chip-button {
-  position: relative;
-  isolation: isolate;
-  flex: none;
-  min-height: var(--phone-tap);
-  padding: 0 15px;
-  border: 0;
-  background: none;
-  box-shadow: none;
-  color: var(--text-secondary);
-  font-size: var(--phone-meta);
-  line-height: var(--phone-meta-line);
-  white-space: nowrap;
-}
-.settings-shell[data-mode='page'] .app-chip-button::before {
-  position: absolute;
-  inset: 6px 3px;
-  z-index: -1;
-  border: 1px solid var(--border-subtle);
-  border-radius: 999px;
-  content: '';
-}
-.settings-shell[data-mode='page'] .app-chip-button[aria-pressed='true'] {
-  color: var(--text-primary);
-}
-.settings-shell[data-mode='page']
-  .app-chip-button[aria-pressed='true']::before {
-  border-color: transparent;
-  background: color-mix(in srgb, var(--accent-solid) 15%, transparent);
 }
 
 /* Appearance: the theme first. */

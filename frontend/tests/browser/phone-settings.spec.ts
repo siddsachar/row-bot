@@ -232,24 +232,12 @@ for (const phone of PHONES)
     test('Settings starts where the other tabs do, and every control keeps a finger’s size, also with larger text', async ({
       page,
     }) => {
-      for (const path of [
-        '',
-        '?view=more',
-        '/appearance',
-        '/models',
-        '/apps',
-        '/skills',
-        '/voice',
-      ]) {
+      for (const path of ['', '?view=more', '/appearance', '/models', '/voice']) {
         await page.goto(`/app-v2/settings${path}`);
         await expect(title(page)).toBeVisible();
         // Past ‹, a page's name starts where Knowledge's does.
         const { x } = (await title(page).boundingBox())!;
         expect(x).toBeLessThanOrEqual(path ? 52 : 17);
-        if (path === '/apps')
-          await expect(
-            page.getByRole('group', { name: 'Categories' }).getByRole('button'),
-          ).not.toHaveCount(0);
         await expect
           .poll(() => smallControls(page), { message: path })
           .toEqual([]);
@@ -260,6 +248,25 @@ for (const phone of PHONES)
           .poll(() => smallControls(page), { message: `${path}, larger` })
           .toEqual([]);
         await assertNoOverflow(page);
+        // At twice the size no line runs into the next: line heights grow too.
+        await page.addStyleTag({
+          content: ':root { font-size: 200% !important }',
+        });
+        await expect
+          .poll(
+            () =>
+              page.locator('.settings-shell').evaluate((shell) =>
+                [...shell.querySelectorAll('p, span, h2, h3, label, strong')]
+                  .filter((node) => node.checkVisibility())
+                  .filter((node) => {
+                    const { fontSize, lineHeight } = getComputedStyle(node);
+                    return parseFloat(lineHeight) < parseFloat(fontSize);
+                  })
+                  .map((node) => node.textContent?.slice(0, 40)),
+              ),
+            { message: `${path}, twice the size` },
+          )
+          .toEqual([]);
       }
     });
 
