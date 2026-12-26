@@ -292,6 +292,7 @@ export default function ProviderStatus({
   openProvider = '',
   onSheetClosed,
   onAddServer,
+  noServers = false,
   onDownload,
   chatgptAccounts,
 }: {
@@ -324,6 +325,8 @@ export default function ProviderStatus({
   models?: (card: ProviderLiveCard) => ReactNode;
   /** The provider whose sheet opens first (`?provider=` in a link). */
   openProvider?: string;
+  /** No server of the person's own is saved, so links to them lead to Add a provider. */
+  noServers?: boolean;
   /** The sheet closed, so the link that opened it can open it again. */
   onSheetClosed?: () => void;
   /**
@@ -354,6 +357,7 @@ export default function ProviderStatus({
   const [tab, setTab] = useTabForAnchor<string>('', {
     'providers-api': 'api',
     'providers-subscription': 'subscription',
+    'custom-endpoints': 'server',
   });
   const [find, setFind] = useState('');
   const [loading, setLoading] = useState(true);
@@ -548,14 +552,16 @@ export default function ProviderStatus({
         )
       : [];
   // Links to a kind with nothing connected lead to Add a provider: its key goes there.
-  const addAnchors = (['subscription', 'api'] as const)
-    .filter(
-      (group) =>
-        waiting(group).length > 0 &&
-        !tiles.some((card) => card.group === group),
-    )
-    .map((group) => `providers-${group}`)
-    .join(' ');
+  const addAnchors = [
+    ...(['subscription', 'api'] as const)
+      .filter(
+        (group) =>
+          waiting(group).length > 0 &&
+          !tiles.some((card) => card.group === group),
+      )
+      .map((group) => `providers-${group}`),
+    ...(onAddServer && noServers ? ['custom-endpoints'] : []),
+  ].join(' ');
   const galleryTab = tabs.some((item) => item.id === tab)
     ? tab
     : (tabs[0]?.id ?? '');

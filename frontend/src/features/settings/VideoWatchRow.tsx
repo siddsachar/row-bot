@@ -7,6 +7,21 @@ import { SettingsItem, StatusLine } from './anatomy';
 type VideoWatch = NonNullable<ModelsSettingsState['video_watch']>;
 
 /**
+ * No clutter: the row shows once a native route can be chosen (its key is
+ * connected), or while one is still chosen. Until then its links lead to Vision.
+ */
+export function videoWatchShown(watch: VideoWatch | undefined) {
+  const options = watch?.options ?? [];
+  const current =
+    options.find((option) => option.value === watch?.route) ?? options[0];
+  return (
+    !!current &&
+    (current.value !== 'frames' ||
+      options.some((option) => option.value !== 'frames' && option.available))
+  );
+}
+
+/**
  * "Watch videos with" (5.6 W4), under Vision: Row-Bot's own frames, or a
  * model that watches the video itself on the person's key or plan. Each
  * choice says what it sends and roughly what it costs; one without its key
@@ -26,12 +41,7 @@ export default function VideoWatchRow({
   const options = watch?.options ?? [];
   const current =
     options.find((option) => option.value === watch?.route) ?? options[0];
-  // No clutter: the row shows once a native route can be chosen (its key is
-  // connected), or while one is still chosen.
-  const usable = options.some(
-    (option) => option.value !== 'frames' && option.available,
-  );
-  if (!current || (!usable && current.value === 'frames')) return null;
+  if (!current || !videoWatchShown(watch)) return null;
   const native = current.value !== 'frames' && !!current.hint;
   const more = native && !!current.summary && current.summary !== current.hint;
   const line = more && !details ? current.summary : current.hint;

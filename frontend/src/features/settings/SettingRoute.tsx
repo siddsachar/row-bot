@@ -53,7 +53,7 @@ import MemorySettings from './MemorySettings';
 import { memoryImportIO } from '../knowledge/memory-import-io';
 import MemoryImportDialog from '../knowledge/MemoryImportDialog';
 import { KNOWLEDGE_DOCUMENTS_HREF } from '../knowledge/document-words';
-import ProviderConfiguration from './ProviderConfiguration';
+import ProviderConfiguration, { useNoServers } from './ProviderConfiguration';
 import ProviderSettingsPanel from './ProviderSettingsPanel';
 import ModelsPanel from './ModelsPanel';
 import SearchModelSetting from './SearchModelSetting';
@@ -158,6 +158,7 @@ export default function SettingRoute() {
     'selectedConversationId',
     'status',
   );
+  const noServers = useNoServers(providerConfigurationOwner?.get());
   const learningIo = useLearning();
   const importIO = useMemo(() => memoryImportIO(controller), [controller]);
   // Data's Import memories (audit #9): the same dialog as Knowledge's.
@@ -625,6 +626,7 @@ export default function SettingRoute() {
                       next.delete('provider');
                       setSearch(next, { replace: true });
                     }}
+                    noServers={noServers}
                     onAddServer={
                       providerConfigurationOwner?.get()
                         ? (profile) => {

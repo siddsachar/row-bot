@@ -354,6 +354,8 @@ once.
   Docker, and Use connects them. (#1430)
 - **Local models in Settings** - + in Settings › Models › Local offers only ways that aren't set up yet, and Row-Bot's
   download has Add a model on its card. (#1483)
+- **Links to a setting always arrive** - with no API key saved yet, the links to where one goes now lead to **Add a
+  provider** in Settings › Models, instead of the top of the page. A few other links to Settings had the same fault.
 
 ### Chats, Tools And Answers
 

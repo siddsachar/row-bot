@@ -487,6 +487,8 @@ function followLink(anchor: string, providers: ProviderLiveCard[]) {
           load={async () => ({ schema_version: 1, providers })}
           refresh={vi.fn()}
           refreshState={vi.fn()}
+          onAddServer={vi.fn()}
+          noServers
           localAbove
         />
       </div>
@@ -502,6 +504,7 @@ function followLink(anchor: string, providers: ProviderLiveCard[]) {
 it.each([
   ['providers-api', 'API key', 'OpenAI API'],
   ['providers-subscription', 'Subscription', 'Grok'],
+  ['custom-endpoints', 'Your server', 'OpenAI-compatible server'],
 ])(
   'a link to %s ends at Add a provider while none is connected, which opens on that kind',
   async (anchor, tab, name) => {

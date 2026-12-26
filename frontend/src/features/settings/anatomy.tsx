@@ -698,7 +698,9 @@ export function useSettingsAnchor(root: HTMLElement | null) {
         if (
           !active ||
           active === document.body ||
-          active.closest('.settings-navigation-search, .settings-pane-title')
+          active.closest(
+            '.settings-navigation-search, .settings-pane-title, .settings-shell-header h1',
+          )
         ) {
           // A button takes focus already, and Tab must still reach it.
           if (hit.tabIndex < 0 && !hit.hasAttribute('tabindex'))

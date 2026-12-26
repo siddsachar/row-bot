@@ -608,7 +608,8 @@
   scroll-margin-block: 96px;
   border-radius: var(--radius-control);
 }
-.settings-page-content [data-setting-anchor]:focus:not(:focus-visible) {
+.settings-page-content
+  [data-setting-anchor]:focus:not(:focus-visible, [data-search-hit]) {
   outline: none;
 }
 .settings-page-content [data-search-hit='true'] {
