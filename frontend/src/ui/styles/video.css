@@ -51,7 +51,13 @@
   aspect-ratio: 16 / 9;
   max-height: 52vh;
 }
-.video-player-stage video {
+/* The live preview has a height of its own, its bar included. */
+.video-player-stage[data-preview] {
+  display: block;
+  aspect-ratio: auto;
+  max-height: none;
+}
+.video-player-stage > video {
   position: absolute;
   inset: 0;
   width: 100%;

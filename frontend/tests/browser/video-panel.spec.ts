@@ -502,6 +502,14 @@ test('what the person is about to press stays where it is when the video arrives
     /attachment-frames/,
   );
   expect(Math.abs((await top()) - before)).toBeLessThan(1);
+
+  // The first letter typed puts the live preview in the player's place: a little taller, no more.
+  await panel
+    .getByLabel('Scene 2 line')
+    .evaluate((line: HTMLElement) => line.focus({ preventScroll: true }));
+  await page.keyboard.insertText('x');
+  await expect(panel.locator('.video-preview')).toBeAttached();
+  expect(Math.abs((await top()) - before)).toBeLessThan(100);
 });
 
 test('another shape says why it couldn’t be made, shows Making at once, also after a reload, and its file comes by itself', async ({
