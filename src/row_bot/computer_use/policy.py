@@ -466,7 +466,7 @@ class Control:
 class Consequence:
     kind: Kind
     app: str
-    window: str
+    window: str  # its title, which the card shows cut to a line (``shown_window``)
     doing: str  # 'click "Confirm and pay £60"', 'press Enter'
     # A send: who it goes to, its subject and its words, as the window shows them (S18); and what couldn't be read.
     to: str = ""
@@ -484,8 +484,12 @@ class Consequence:
     def question(self) -> str:
         return _QUESTIONS[self.kind].format(app=self.app, folder=self.folder or "this picker shows")
 
+    @property
+    def shown_window(self) -> str:
+        return _cut(self.window, 200)
+
     def description(self) -> str:
-        where = f'{self.app} ("{_cut(self.window, 200)}")' if self.window else self.app
+        where = f'{self.app} ("{self.shown_window}")' if self.window else self.app
         sent = "".join([f" Folder: {self.folder}." if self.folder else "",
                         f" To: {self.to}." if self.to else "",
                         f" Cc: {self.cc}." if self.cc else "",
@@ -726,9 +730,9 @@ def _classify(
         role = _CLICK_ROLES.get(role_of(control.role), "")
         if not role:
             return None
-        name = _words(control.label)[:160]
+        name, shown = _words(control.label)[:160], _cut(control.label, 160)
         if app_key in _SETTINGS_APPS and role in _SETTING_ROLES and not _SEARCH_FIELD.search(name):
-            return Consequence("settings", app, title, f'click "{name}"' if name else "click there")
+            return Consequence("settings", app, title, f'click "{shown}"' if name else "click there")
         # A browser's window title ends with the person's profile ("… - Profile 1 - Microsoft Edge"): only the
         # page's own title says whether it is an account page.
         found = classify_control(
@@ -737,7 +741,7 @@ def _classify(
                            shows_price=window.shows_price),
         )
         if found is not None and found.kind in {"pay", "book", "send", "delete", "account"}:
-            return Consequence(found.kind, app, title, f'click "{found.control}"')
+            return Consequence(found.kind, app, title, f'click "{shown or found.control}"')
         return None
     if action == "key" and keys is not None:
         modifiers, key = keys
@@ -787,7 +791,7 @@ def _confirms_folder(
     if action in {"click", "double_click"} and control is not None:
         name = _plain_label(control.label)
         if _CLICK_ROLES.get(role_of(control.role)) == "button" and name.casefold() in confirms:
-            return f'click "{name[:160]}"'
+            return f'click "{_cut(name, 160)}"'
         return ""
     if action == "key" and keys is not None:
         modifiers, key = keys
@@ -860,7 +864,7 @@ def approval_request(consequence: Consequence) -> dict[str, Any]:
         "question": consequence.question(),
         "description": consequence.description(),
         "risk_class": "high" if consequence.kind in {"pay", "delete", "settings", "unknown"} else "medium",
-        "args": {"app": consequence.app, "window": consequence.window[:160], "action": consequence.doing[:200],
+        "args": {"app": consequence.app, "window": consequence.shown_window, "action": consequence.doing,
                  **{name: value for name, value in (("folder", consequence.folder), ("to", consequence.to),
                                                     ("cc", consequence.cc), ("bcc", consequence.bcc),
                                                     ("subject", consequence.subject),

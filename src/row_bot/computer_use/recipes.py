@@ -426,13 +426,14 @@ def _close(steps: _Steps) -> tuple[str, Any]:
     if before is None:
         raise ComputerError("There's no window to close yet.", code="input",
                             fix="Take a screenshot of the app's window first.")
+    title = before.title[:200]
     steps.do("key", keys="cmd+w" if _mac() else "alt+f4")
     now = getattr(steps.shot, "window", None)
     if not _closed(steps.service, before):
-        asks = f' ("{now.title}")' if now is not None and now.window_id != before.window_id else ""
-        steps.stop(f"\"{before.title}\" didn't close: it may ask what to do with unsaved changes{asks}. The recipe "
+        asks = f' ("{now.title[:200]}")' if now is not None and now.window_id != before.window_id else ""
+        steps.stop(f"\"{title}\" didn't close: it may ask what to do with unsaved changes{asks}. The recipe "
                    "never answers that: ask the person, then click their answer.")
-    return steps.end(f'Closed "{before.title}".')
+    return steps.end(f'Closed "{title}".')
 
 
 def _closed(service: Any, window: Any) -> bool:

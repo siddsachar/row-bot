@@ -171,7 +171,7 @@ def _gmail(desktop: FakeDesktop, controls: list[FakeControl]) -> None:
     """A message open over Gmail's list of mails: each person is an item before the box you type in, not in it."""
 
     desktop.windows = [FakeWindow(
-        8401, 8501, "msedge.exe", "Inbox (2) - me@example.test - Gmail - Profile 1 - Microsoft Edge",
+        8401_0001, 8501, "msedge.exe", "Inbox (2) - me@example.test - Gmail - Profile 1 - Microsoft Edge",
         (0, 0, 1200, 800), controls=[
             FakeControl("ListItem", "Newsletter, 3 more offers", (10, 205, 500, 30)),
             FakeControl("Button", "Minimise", (1100, 150, 20, 20)),
@@ -180,7 +180,7 @@ def _gmail(desktop: FakeDesktop, controls: list[FakeControl]) -> None:
             FakeControl("Edit", "Message Body", (600, 340, 500, 300), value="See you at 1."),
             FakeControl("Button", "Send", (600, 700, 60, 30)),
         ])]
-    desktop.apps = {8401: "Microsoft Edge"}
+    desktop.apps = {8401_0001: "Microsoft Edge"}
 
 
 def test_gmail_in_a_browser_names_everyone_in_to_cc_and_bcc(turn, desktop):
@@ -217,14 +217,14 @@ def _outlook_page(desktop: FakeDesktop, app: str, controls: list[FakeControl]) -
 
     process, title = {"Outlook": ("olk.exe", "Mail - Pat Example - Outlook"),
                       "Microsoft Edge": ("msedge.exe", "Mail - Pat Example - Outlook - Microsoft Edge")}[app]
-    desktop.windows = [FakeWindow(8601, 8701, process, title, (0, 0, 1200, 800), controls=[
+    desktop.windows = [FakeWindow(8601_0001, 8701, process, title, (0, 0, 1200, 800), controls=[
         FakeControl("ListItem", "Alex Example, Invoice, 10:15", (10, 180, 400, 60)),
         FakeControl("Button", "Send", (600, 120, 60, 30)),
         *controls,
         FakeControl("Edit", "Add a subject", (600, 300, 500, 30), value="Lunch on Friday"),
         FakeControl("Edit", "Message body", (600, 340, 500, 300), value="See you at 1."),
     ])]
-    desktop.apps = {8601: app}
+    desktop.apps = {8601_0001: app}
 
 
 @pytest.mark.parametrize("app", ["Outlook", "Microsoft Edge"])
@@ -264,23 +264,23 @@ def test_a_folded_cc_line_that_is_only_words_is_read_beside_an_open_to_field(tur
 
 
 def test_a_new_chat_in_teams_names_its_people_and_a_page_that_isnt_mail_asks_as_before(turn, desktop):
-    desktop.windows = [FakeWindow(8201, 8301, "ms-teams.exe", "New chat | Microsoft Teams", (0, 0, 800, 600), controls=[
+    desktop.windows = [FakeWindow(8201_0001, 8301, "ms-teams.exe", "New chat | Microsoft Teams", (0, 0, 800, 600), controls=[
         FakeControl("Edit", "To:", (20, 60, 700, 30)),
         FakeControl("ListItem", "Pat Example", (30, 64, 100, 22)),
         FakeControl("ListItem", "+2", (140, 64, 40, 22)),
         FakeControl("Edit", "Type a message", (20, 520, 700, 40), value="On my way"),
         FakeControl("Button", "Send", (730, 520, 40, 40)),
     ])]
-    desktop.apps = {8201: "Microsoft Teams"}
+    desktop.apps = {8201_0001: "Microsoft Teams"}
     said = _asked(turn, "Microsoft Teams")
     assert f"To: Pat Example. {MORE}" in said
 
-    desktop.windows = [FakeWindow(8801, 8901, "msedge.exe", "To-do list - Microsoft Edge", (0, 0, 800, 600), controls=[
+    desktop.windows = [FakeWindow(8801_0001, 8901, "msedge.exe", "To-do list - Microsoft Edge", (0, 0, 800, 600), controls=[
         FakeControl("Edit", "To do", (20, 60, 700, 30), value="Buy milk"),
         FakeControl("Edit", "Your message", (20, 120, 700, 30), value="Hello"),
         FakeControl("Button", "Send", (730, 520, 40, 40)),
     ])]
-    desktop.apps = {8801: "Microsoft Edge"}
+    desktop.apps = {8801_0001: "Microsoft Edge"}
     said = _asked(turn, "Microsoft Edge")
     assert "To:" not in said and "couldn't read" not in said and 'It says: "Hello".' in said
 

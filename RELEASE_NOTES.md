@@ -98,7 +98,8 @@ one chat can run a whole project.
 - **See all of what gets sent** - when Row-Bot is about to send from an app on your computer, its approval shows
   everyone it goes to, in To, Cc and Bcc, and the whole message. When there are more people than it can read, it says
   so. Before, it named only who was in To and stopped after 160 characters. A very long message says that it was cut,
-  and how long it is.
+  and how long it is. A command for a terminal and the names of files to upload show whole too, and Row-Bot types exactly
+  what you approved: a text too long to type at once is refused, never cut.
 
 ### Chats, Tools And Answers
 

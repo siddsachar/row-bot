@@ -112,6 +112,8 @@ _INVOKED_ROLES = frozenset({"button", "splitbutton", "menubutton", "hyperlink", 
 # a box's edges and whole pixels, and an app's own hit region can reach past the box it reports (T3, 23 Dec: 500,50
 # pressed Explorer's menu's Delete, two pixels past its box, with no card).
 _HIT_SLOP = 8
+# The longest text one type sends. More is refused, never cut.
+MOST_TYPED_CHARS = 4000
 # Controls that hold typed words, whose value Cua reads back after a type.
 _HOLDS_WORDS = policy.HOLDS_WORDS
 # Plain words, nothing to press: what a tooltip holds.
@@ -1238,7 +1240,7 @@ class ComputerUseService:
         others = self._other_instances()
         found: list[Window] = []
         for row, pid in candidates:
-            title = " ".join(str(row.get("title") or "").split())[:200]
+            title = " ".join(str(row.get("title") or "").split())[:1000]
             process = str(row.get("app_name") or row.get("name") or "")
             bounds = row.get("bounds") if isinstance(row.get("bounds"), dict) else {}
             try:
@@ -1497,8 +1499,9 @@ class ComputerUseService:
             self._approve(
                 session,
                 {"tool": "run_command", "label": "Run shell command",
-                 "description": f"Type into {window.asked_as} and run: {command[:2000]}",
-                 "args": {"command": command[:2000]}},
+                 # Whole: the card, Buddy and the chat apps each say when it doesn't fit there.
+                 "description": f"Type into {window.asked_as} and run: {command}",
+                 "args": {"command": command}},
                 risks=("runs a command in a terminal on this computer",),
                 blocked_message=(f"BLOCKED: This command requires approval and cannot run in Block approval "
                                  f"mode: {command[:200]}"),
@@ -1617,7 +1620,7 @@ class ComputerUseService:
         names = ", ".join(file.name for file in files)
         count = f"{len(files)} files" if len(files) > 1 else "a file"
         self._ask_first(session, policy.Consequence("send", window.asked_as, _title_of(window),
-                                                    f"upload {count} ({names[:300]})"), None)
+                                                    f"upload {count} ({names})"), None)
 
     def _launch(self, session: _Session, name: str) -> Shot:
         """Start an app Cua's launch_app knows by *name*, and select its window once it shows.
@@ -2469,6 +2472,11 @@ class ComputerUseService:
         if action == "type":
             if not text:
                 raise ComputerError("There's nothing to type.", code="input", fix="Put the words in text.")
+            if len(text) > MOST_TYPED_CHARS:  # Never a part of what was asked for, or of what the person approved.
+                raise ComputerError(
+                    f"That's {len(text):,} characters, and Row-Bot types at most {MOST_TYPED_CHARS:,} at a time, so "
+                    "nothing was typed.", code="input",
+                    fix=("Put the command in a script file and run that." if terminal else "Type it in parts."))
             secret = ("password" if field and field.password else
                       policy.secret_field(field.role, field.label, clicked=True) if field else "")
             if secret:
@@ -2513,7 +2521,7 @@ class ComputerUseService:
         elif by_token and action == "type":
             assert aim is not None
             tool = "set_value"
-            arguments = {"pid": window.pid, "window_id": window.window_id, **aim.token, "value": text[:4000]}
+            arguments = {"pid": window.pid, "window_id": window.window_id, **aim.token, "value": text}
             done = f'Set "{aim.control.label[:60]}" to {len(text)} characters.'
             shown = f'Setting "{aim.control.label[:60]}"'
         elif items:
@@ -2538,7 +2546,7 @@ class ComputerUseService:
             shown = "Dragged in the window"
         elif action == "type":
             tool = "type_text"
-            arguments["text"] = text[:4000]
+            arguments["text"] = text
             done = f"Typed {len(text)} characters."
             shown = done[:-1]  # Never the words themselves.
         elif action == "key":
@@ -3203,7 +3211,7 @@ class ComputerUseService:
                 return False
             return True
 
-        characters = display.typed_characters(text[:4000])
+        characters = display.typed_characters(text)
         with timing.phase("type_text"):
             typed = self._real_input.type_text(characters, same_field)
         # The keyboard can move inside a batch, the last one too: then its end went elsewhere.
@@ -3814,7 +3822,7 @@ class ComputerUseService:
                 "generation_id": session.generation_id if session else "",
                 "state": session.state if using else "ready",
                 "app": session.asking if session and session.asking else window.shown if window else "",
-                "window": _title_of(window) if window else "",
+                "window": _title_of(window)[:200] if window else "",
                 "doing": session.doing if session else "",
                 "has_thumbnail": bool(session and session.live and not session.asking),
                 "revision": self._revision,
