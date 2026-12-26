@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import re
 from typing import Any
 
 from row_bot.designer.render_assets import resolve_project_media_sources
@@ -190,9 +191,28 @@ def render_page_html(
     from row_bot.designer.html_ops import sanitize_agent_html
 
     resolved_html = resolve_project_media_sources(sanitize_agent_html(page_html), project)
-    return sanitize_agent_html(inject_brand_variables(
+    return with_base_margin(sanitize_agent_html(inject_brand_variables(
         resolved_html, project.brand, project=project, page_index=page_index,
-    ))
+    )))
+
+
+# Browsers give <body> an 8px margin. A page with no reset of its own (an agent's bare fragment, say)
+# then outgrows its frame by 16px each way and shows scroll bars, and exports shift by 8px. This
+# rule comes first, so a page's own margin still wins; it sets no size or overflow, so a page taller
+# than its frame still scrolls.
+_BASE_MARGIN_STYLE = "<style>html,body{margin:0}</style>"
+_HEAD_OPEN = re.compile(r"<head\b[^>]*>", re.IGNORECASE)
+_HTML_OPEN = re.compile(r"<html\b[^>]*>", re.IGNORECASE)
+_DOCTYPE = re.compile(r"^\s*<!doctype[^>]*>", re.IGNORECASE)
+
+
+def with_base_margin(html: str) -> str:
+    """The page with ``html,body{margin:0}`` before its own styles, never ahead of its doctype."""
+    for pattern in (_HEAD_OPEN, _HTML_OPEN, _DOCTYPE):
+        match = pattern.search(html)
+        if match:
+            return html[: match.end()] + _BASE_MARGIN_STYLE + html[match.end():]
+    return _BASE_MARGIN_STYLE + html
 
 
 def isolate_preview_html(html: str, *, scripts: bool = False,
