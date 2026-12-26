@@ -502,14 +502,6 @@ test('what the person is about to press stays where it is when the video arrives
     /attachment-frames/,
   );
   expect(Math.abs((await top()) - before)).toBeLessThan(1);
-
-  // The first letter typed puts the live preview in the player's place: a little taller, no more.
-  await panel
-    .getByLabel('Scene 2 line')
-    .evaluate((line: HTMLElement) => line.focus({ preventScroll: true }));
-  await page.keyboard.insertText('x');
-  await expect(panel.locator('.video-preview')).toBeAttached();
-  expect(Math.abs((await top()) - before)).toBeLessThan(100);
 });
 
 test('a tall video has the panel’s whole width, as a wide one', async ({
@@ -539,6 +531,115 @@ test('a tall video has the panel’s whole width, as a wide one', async ({
     0,
   );
 });
+
+for (const [name, width, height] of [
+  ['wide', 1920, 1080],
+  ['tall', 1080, 1920],
+  ['square', 1080, 1080],
+] as const)
+  test(`a ${name} video keeps its shape while it is edited and made again, and nothing below moves`, async ({
+    page,
+  }) => {
+    // Its next version, once saved: being made, with no size of its own yet, then made.
+    let next = '';
+    await page.route(
+      /\/api\/v1\/video-projects\/vid-[^/?]+(\?.*)?$/,
+      async (route) => {
+        const saves = route.request().method() !== 'GET';
+        const response = await (saves
+          ? page.request.get(route.request().url(), {
+              headers: await route.request().allHeaders(),
+            })
+          : route.fetch());
+        const view = await response.json();
+        if (saves) next = 'rendering';
+        view.edit = { ...view.edit, width, height };
+        if (next) {
+          view.versions = [
+            { ...view.versions[0], number: 3 },
+            ...view.versions,
+          ];
+          view.number = view.latest = 3;
+          view.status = next;
+        }
+        if (next === 'rendering')
+          view.edit = {
+            ...view.edit,
+            width: null,
+            height: null,
+            media_ref: null,
+            status: 'editing',
+            progress: 0.4,
+          };
+        await route.fulfill({ status: 200, json: view });
+      },
+    );
+    await page.setViewportSize(DESKTOP);
+    await newConversation(page);
+    await composer(page).fill('b3 video fixture');
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    await page
+      .getByRole('log', { name: 'Conversation' })
+      .getByRole('group', { name: 'Launch demo · video' })
+      .getByRole('button', { name: 'Open' })
+      .click();
+    const panel = page.getByRole('region', { name: 'Launch demo video' });
+    const player = panel.getByLabel('Launch demo, version 2');
+    await expect(player).toHaveAttribute('src', /attachment-frames/);
+    for (const size of [PHONE, DESKTOP]) {
+      await page.setViewportSize(size);
+      const place = panel.locator('.video-player-stage');
+      const below = async () => {
+        const [cards, top] = await Promise.all(
+          [panel.locator('.video-scenes-head'), place].map((it) =>
+            it.evaluate((element) => element.getBoundingClientRect().top),
+          ),
+        );
+        return cards - top;
+      };
+      const before = await below();
+      await panel.getByLabel('Captions', { exact: true }).check();
+      const line = panel.getByLabel('Scene 1 line');
+      await line.fill('First, sign up in a minute.');
+      const frame = panel.locator('.video-preview-stage');
+      const caption = frame.getByText('First, sign up in a minute.');
+      await expect(caption).toBeVisible();
+      expect(Math.abs((await below()) - before)).toBeLessThan(1);
+      // The preview's picture has the video's shape, and its words sit on it.
+      const picture = (await frame.boundingBox())!;
+      expect(picture.width / picture.height).toBeCloseTo(width / height, 1);
+      const card = frame.locator('.video-preview-card');
+      expect(
+        (await caption.boundingBox())!.y - (await card.boundingBox())!.y,
+      ).toBeGreaterThanOrEqual((await card.boundingBox())!.height);
+      for (const words of [caption, card]) {
+        const box = (await words.boundingBox())!;
+        expect(box.x).toBeGreaterThanOrEqual(picture.x);
+        expect(box.x + box.width).toBeLessThanOrEqual(
+          picture.x + picture.width,
+        );
+        expect(box.y + box.height).toBeLessThanOrEqual(
+          picture.y + picture.height,
+        );
+      }
+      if (size === PHONE) {
+        await panel.getByRole('button', { name: 'Discard' }).click();
+        await expect(frame).toHaveCount(0);
+        expect(Math.abs((await below()) - before)).toBeLessThan(1);
+        continue;
+      }
+      await panel.getByRole('button', { name: 'Save and make' }).click();
+      await expect(panel.getByLabel('Making the video')).toBeVisible();
+      expect(Math.abs((await below()) - before)).toBeLessThan(1);
+      next = 'made';
+      await expect(panel.getByLabel('Launch demo, version 3')).toHaveAttribute(
+        'src',
+        /attachment-frames/,
+        { timeout: 15_000 },
+      );
+      expect(Math.abs((await below()) - before)).toBeLessThan(1);
+    }
+  });
 
 test('another shape says why it couldn’t be made, shows Making at once, also after a reload, and its file comes by itself', async ({
   page,

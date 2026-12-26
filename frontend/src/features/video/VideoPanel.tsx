@@ -63,6 +63,7 @@ import {
   type VideoLook,
   clockWords,
   draftOf,
+  shapeOf,
   lookChanges,
   isPlanned,
   musicSections,
@@ -227,7 +228,12 @@ export default function VideoPanel({
   const scenes = view?.scenes ?? [];
   const edited = draft ?? (view ? draftOf(view) : null);
   const dirty = view && draft ? isDirty(view, draft) : false;
-  const shape = `${view?.edit?.width ?? 16} / ${view?.edit?.height ?? 9}`;
+  // Its video's shape; before it's made, the shape it will have, else the one the version before had.
+  const known = view ? shapeOf(view) : null;
+  const [seen, setSeen] = useState({ projectId, shape: known });
+  if (projectId !== seen.projectId || (known && known !== seen.shape))
+    setSeen({ projectId, shape: known });
+  const shape = known ?? seen.shape ?? 16 / 9;
   editing.current = dirty;
   const changed = useMemo(() => new Set(view?.changed ?? []), [view]);
   const latest = view ? view.number === view.latest : true;
@@ -566,18 +572,8 @@ export default function VideoPanel({
       ) : (
         <div className="video-player" data-status={view.status}>
           {/* It stays, with a height of its own: what's below never moves while one takes the other's place. */}
-          <div
-            className="video-player-stage"
-            data-preview={dirty || undefined}
-            style={{ aspectRatio: dirty ? undefined : shape }}
-          >
-            {dirty ? (
-              <LivePreview
-                scenes={edited.scenes}
-                shown={scenes}
-                captions={edited.captions}
-              />
-            ) : url ? (
+          <div className="video-player-stage" style={{ aspectRatio: shape }}>
+            {dirty ? null : url ? (
               <video
                 ref={player}
                 src={url}
@@ -654,47 +650,59 @@ export default function VideoPanel({
               </div>
             )}
           </div>
-          {/* Its row is kept while the video is made or comes: the cards below never move. */}
-          {!dirty && (url || working || reference) && (
-            <div
-              className="video-player-tools"
-              role="toolbar"
-              aria-label="Player"
+          {/* Its row is kept in every state: the cards below never move. */}
+          <div
+            className="video-player-tools"
+            role="toolbar"
+            aria-label="Player"
+            style={
+              !dirty && (url || working || reference)
+                ? undefined
+                : { visibility: 'hidden' }
+            }
+          >
+            <IconButton
+              size="sm"
+              label="Back one frame"
+              disabled={!url}
+              onClick={() => step(-FRAME)}
             >
-              <IconButton
-                size="sm"
-                label="Back one frame"
-                disabled={!url}
-                onClick={() => step(-FRAME)}
-              >
-                <StepBack size={16} aria-hidden />
-              </IconButton>
-              <IconButton
-                size="sm"
-                label="Forward one frame"
-                disabled={!url}
-                onClick={() => step(FRAME)}
-              >
-                <StepForward size={16} aria-hidden />
-              </IconButton>
-              <IconButton
-                size="sm"
-                label="Loop"
-                pressed={loop}
-                disabled={!url}
-                onClick={() => setLoop((value) => !value)}
-              >
-                <Repeat size={16} aria-hidden />
-              </IconButton>
-              <IconButton
-                size="sm"
-                label="Download"
-                disabled={!url}
-                onClick={() => void download(view.edit)}
-              >
-                <Download size={16} aria-hidden />
-              </IconButton>
-            </div>
+              <StepBack size={16} aria-hidden />
+            </IconButton>
+            <IconButton
+              size="sm"
+              label="Forward one frame"
+              disabled={!url}
+              onClick={() => step(FRAME)}
+            >
+              <StepForward size={16} aria-hidden />
+            </IconButton>
+            <IconButton
+              size="sm"
+              label="Loop"
+              pressed={loop}
+              disabled={!url}
+              onClick={() => setLoop((value) => !value)}
+            >
+              <Repeat size={16} aria-hidden />
+            </IconButton>
+            <IconButton
+              size="sm"
+              label="Download"
+              disabled={!url}
+              onClick={() => void download(view.edit)}
+            >
+              <Download size={16} aria-hidden />
+            </IconButton>
+          </div>
+          {/* Laid over the player and its tools, in their very places. */}
+          {dirty && (
+            <LivePreview
+              scenes={edited.scenes}
+              shown={scenes}
+              captions={edited.captions}
+              shape={shape}
+            />
           )}
         </div>
       )}

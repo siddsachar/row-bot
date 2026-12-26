@@ -497,6 +497,30 @@ it('a made version offers its other shapes, says where each fits, and downloads 
   );
 });
 
+it('a tall video keeps its shape as it is edited, saved and made again', async () => {
+  const shown = view();
+  const { controller } = setup({
+    ...shown,
+    edit: { ...shown.edit!, width: 1080, height: 1920 },
+  });
+  const player = await screen.findByLabelText('Launch demo, version 2');
+  const place = player.parentElement!;
+  const tall = { aspectRatio: `${1080 / 1920}` };
+  expect(place).toHaveStyle(tall);
+  await userEvent.type(screen.getByLabelText('Scene 1 card'), '!');
+  const preview = await screen.findByLabelText('Preview of your edits');
+  expect(
+    within(preview).getByText('Sign up!').closest('.video-preview-stage'),
+  ).toHaveStyle(tall);
+  expect(place).toHaveStyle(tall);
+  await userEvent.click(screen.getByRole('button', { name: 'Save and make' }));
+  await waitFor(() => expect(controller.changeVideoProject).toHaveBeenCalled());
+  await waitFor(() => expect(preview).not.toBeInTheDocument());
+  // Its new version doesn't say its shape yet.
+  expect(place).toBeInTheDocument();
+  expect(place).toHaveStyle(tall);
+});
+
 it('while edited, the player previews the edits live from each scene’s own video, without making anything', async () => {
   const shown = view();
   shown.scenes = shown.scenes.map((scene, index) => ({
