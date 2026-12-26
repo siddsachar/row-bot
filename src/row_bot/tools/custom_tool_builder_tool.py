@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Literal
 
 from langchain_core.tools import StructuredTool
@@ -62,8 +63,32 @@ def _run_builder(
         enable=enable,
         overwrite=overwrite,
         delete_files=delete_files,
+        may_clone=_approve_cloning,
     )
     return json.dumps(result, indent=2, default=str)
+
+
+def _approve_cloning(source: str, target: Path) -> str:
+    """Why a repository may not be cloned to *target*, or "": the rules the file tools save by, and the card names
+    both. It is a download too, so it asks in the workspace as well."""
+    from row_bot.data_paths import is_private_data_path
+    from row_bot.developer.edits import GIT_FOLDER_REFUSAL, in_git_folder
+    from row_bot.tools.approval_gate import approval_check
+    from row_bot.tools.filesystem_tool import PRIVATE_DATA_PATH_REFUSAL
+
+    if is_private_data_path(target):
+        return PRIVATE_DATA_PATH_REFUSAL
+    if in_git_folder("", target):
+        return GIT_FOLDER_REFUSAL
+    refusal, _line = approval_check(
+        {"tool": "custom_tool_builder", "label": "Clone a repository",
+         "description": f"Row-Bot will download {source} into {target}. Nothing in it runs yet.",
+         "args": {"source": source, "folder": str(target)}, "grant_kind": "custom_tool_builder:clone"},
+        risks=("downloads a repository into a folder on this computer",),
+        blocked_message=f"Cloning {source} needs approval, and this chat is on Block. Nothing was downloaded.",
+        cancelled_message=f"The person didn't allow cloning {source}. Nothing was downloaded.",
+    )
+    return refusal or ""
 
 
 _RUNS_CODE = {

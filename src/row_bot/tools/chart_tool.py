@@ -24,6 +24,7 @@ import plotly.graph_objects as go
 import plotly.io as pio
 import pandas as pd
 from langchain_core.tools import StructuredTool
+from langgraph.errors import GraphBubbleUp
 from pydantic import BaseModel, Field
 
 from row_bot.tools.base import BaseTool
@@ -105,6 +106,14 @@ def _looks_like_inline_data(s: str) -> bool:
     return "\n" in normed.strip() and ("," in normed or "\t" in normed)
 
 
+def _tracker_export(path: Path) -> bool:
+    """A table the tracker made for a chart: it lies in Row-Bot's data folder, and the tracker names it for this."""
+    from row_bot.data_paths import get_row_bot_data_dir
+
+    exports = get_row_bot_data_dir(create=False) / "tracker" / "exports"
+    return path.is_absolute() and path.resolve().parent == exports.resolve()
+
+
 def _load_data(data_source: str, sheet: str | None) -> pd.DataFrame:
     """Load a DataFrame from inline data, a cached attachment, or a file."""
 
@@ -125,26 +134,15 @@ def _load_data(data_source: str, sheet: str | None) -> pd.DataFrame:
             buf = io.BytesIO(cached_bytes)
             return _read_df(buf, suffix, sheet)
 
-    # 2) Try as a workspace file path
-    path = Path(data_source)
-    if not path.is_absolute():
-        # Resolve relative to the filesystem tool's configured workspace root
-        bases: list[Path] = []
-        try:
-            from row_bot.tools import registry as _reg
-            fs_tool = _reg.get_tool("filesystem")
-            if fs_tool:
-                ws_root = fs_tool.get_config("workspace_root", "")
-                if ws_root:
-                    bases.append(Path(ws_root))
-        except Exception:
-            pass
-        bases.append(Path.cwd())
-        for base in bases:
-            candidate = base / path
-            if candidate.exists():
-                path = candidate
-                break
+    # 2) A file, found as the file tools find one: elsewhere on this computer asks first, private data never.
+    from row_bot.data_paths import workspace_folder
+    from row_bot.tools import filesystem_tool
+
+    path = Path(data_source.strip())
+    if not _tracker_export(path):
+        path, refusal = filesystem_tool.ask_to_read(data_source, str(workspace_folder()), tool="create_chart")
+        if refusal:
+            raise PermissionError(refusal)
     if path.exists():
         suffix = path.suffix.lower()
         return _read_df(str(path), suffix, sheet)
@@ -415,6 +413,8 @@ def _create_chart(
 
     try:
         df = _load_data(data_source, sheet)
+    except GraphBubbleUp:
+        raise  # The person is being asked.
     except Exception as e:
         return f"Error loading data: {e}"
 
@@ -476,28 +476,17 @@ def _create_chart(
 
     # Optionally save as PNG image
     if save_to_file:
-        try:
-            save_name = save_to_file.strip()
-            if not save_name.lower().endswith(".png"):
-                save_name += ".png"
-            # Resolve to workspace root
-            save_path = Path(save_name)
-            if not save_path.is_absolute():
-                try:
-                    from row_bot.tools import registry as _reg
-                    fs_tool = _reg.get_tool("filesystem")
-                    if fs_tool:
-                        ws_root = fs_tool.get_config("workspace_root", "")
-                        if ws_root:
-                            save_path = Path(ws_root) / save_name
-                except Exception:
-                    pass
-                if not save_path.is_absolute():
-                    save_path = Path.cwd() / save_name
-            from row_bot.developer.edits import GIT_FOLDER_REFUSAL, in_git_folder
+        from row_bot.data_paths import workspace_folder
+        from row_bot.tools import filesystem_tool
 
-            if in_git_folder(save_name, save_path.resolve()):
-                raise ValueError(GIT_FOLDER_REFUSAL)
+        save_name = save_to_file.strip()
+        if not save_name.lower().endswith(".png"):
+            save_name += ".png"
+        save_path, refusal = filesystem_tool.ask_to_save(save_name, str(workspace_folder()), tool="create_chart",
+                                                         what="a new picture")
+        if refusal:
+            return f"{result}\n\n⚠️ Could not save chart image: {refusal}"
+        try:
             save_path.parent.mkdir(parents=True, exist_ok=True)
             fig.write_image(str(save_path), width=1200, height=700, scale=2)
             result += f"\n\n📁 Chart saved to: {save_path}"

@@ -122,10 +122,10 @@ def refuse_git_folder(root: pathlib.Path, rel_path: str, target: pathlib.Path) -
         raise ValueError(GIT_FOLDER_REFUSAL)
 
 
-def refuse_git_folder_patch(root: pathlib.Path, patch: str) -> set[str]:
+def refuse_git_folder_patch(root: pathlib.Path, patch: str) -> dict[str, bool]:
     """The same for every path Git itself reads from *patch*, whatever its headers look like (quoted names,
-    renames, no ``a/`` and ``b/``), and for the old name of what it moves. Returns those whose lines it changes."""
-    changed: set[str] = set()
+    renames, no ``a/`` and ``b/``), and for the old name of what it moves. Returns them all, and whether it changes the lines of each."""
+    named: dict[str, bool] = {}
     with git_without_folder_settings(root) as env:
         for direction in ([], ["-R"]):
             listed = subprocess.run(["git", "apply", "--numstat", "-z", *direction, "-"], cwd=str(root),
@@ -137,9 +137,8 @@ def refuse_git_folder_patch(root: pathlib.Path, patch: str) -> set[str]:
                 path = name.decode("utf-8", errors="surrogateescape")
                 if path:
                     refuse_git_folder(root, path, _inside_root(root, path))
-                if path and not direction and counts != [b"0", b"0"]:
-                    changed.add(path)
-    return changed
+                    named[path] = named.get(path, False) or (not direction and counts != [b"0", b"0"])
+    return named
 
 
 # What decides how a patch reads and writes a file's lines; nothing here can name a program.
@@ -275,7 +274,7 @@ def apply_patch_to_workspace(
 
     root = _workspace_root(workspace_id)
     paths = paths_from_patch(root, patch)
-    changing = refuse_git_folder_patch(root, patch)
+    changing = {path for path, lines in refuse_git_folder_patch(root, patch).items() if lines}
 
     def stored() -> dict[str, bytes | None]:
         found = {path: _validate_relative_path(root, path, strip_git_prefix=False) for path in {*paths, *changing}}

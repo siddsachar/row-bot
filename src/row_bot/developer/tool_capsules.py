@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from datetime import datetime, timezone
 from dataclasses import asdict, dataclass, field
 from hashlib import sha1
@@ -17,6 +18,7 @@ from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
 from row_bot.approval_policy import DEFAULT_APPROVAL_MODE
+from row_bot.data_paths import is_private_data_path
 from row_bot.developer.runtime import CommandResult, reviewed_command_action, run_workspace_command, split_command
 from row_bot.developer.sandbox import ApprovalDecision, decide_action
 from row_bot.developer.sandbox_runtime import detect_container_runtime, run_docker_sandbox_command
@@ -1426,11 +1428,13 @@ def custom_tool_builder(
     enable: bool = True,
     overwrite: bool = False,
     delete_files: bool = False,
+    may_clone: Callable[[str, Path], str] | None = None,
 ) -> dict:
     """Single agent-facing Custom Tool builder.
 
     This keeps Custom Tool creation conversational without exposing several
-    near-duplicate lifecycle tools to the model.
+    near-duplicate lifecycle tools to the model. *may_clone* is asked before a source is cloned into a folder: why
+    not, or "".
     """
     normalized = action.strip().lower()
     fields = fields or {}
@@ -1466,7 +1470,6 @@ def custom_tool_builder(
                         "source_url": source,
                         "clone_parent": str(parent),
                     }
-                parent.mkdir(parents=True, exist_ok=True)
             elif not parent.is_dir():
                 return {
                     "blocked": True,
@@ -1474,9 +1477,15 @@ def custom_tool_builder(
                     "source_url": source,
                     "clone_parent": str(parent),
                 }
+            target = parent / suggested_clone_name(source)
+            if may_clone is not None and not target.exists() and (refusal := may_clone(source, target)):
+                return {"blocked": True, "message": refusal, "source_url": source, "clone_parent": str(parent)}
+            parent.mkdir(parents=True, exist_ok=True)
             path = clone_capsule_repository(source, clone_parent)
         if not path:
             raise ValueError("source_path is required for action=start, or provide source_url with fields.clone_parent.")
+        if is_private_data_path(path):
+            return {"blocked": True, "message": "That folder is inside Row-Bot's private data folder, which tools can't read."}
         draft = create_custom_tool_draft(path, source_url=source_url, use_ai=True)
         return {"draft": _draft_summary(draft)}
     if normalized == "show":

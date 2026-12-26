@@ -134,9 +134,9 @@ def test_a_folder_that_holds_a_repository_moves_as_ever(files):
 
 
 def test_a_chart_is_not_saved_there(files, monkeypatch):
-    from row_bot.tools import chart_tool, registry
+    from row_bot.tools import chart_tool
 
-    monkeypatch.setattr(registry.get_tool("filesystem"), "get_config", lambda *_args: str(files.root))
+    monkeypatch.setattr("row_bot.tools.registry.get_tool_config", lambda *_args: str(files.root))
     monkeypatch.setattr("plotly.graph_objects.Figure.write_image",
                         lambda _figure, path, **_said: pathlib.Path(path).write_bytes(b"PNG"))
     before = files.now()

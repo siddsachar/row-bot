@@ -137,6 +137,8 @@ Changing a file that is already there goes through your approval level, inside t
 
 Row-Bot's file tools work in the workspace folder. Give a full path elsewhere on this computer, such as `D:\Videos\trip.mp4`, and they ask first by the approval level, the card saying **Outside the workspace** and naming the paths. Row-Bot's own data folder is never read or changed this way. The video and picture tools take such a path too and read the file where it is, asking the same way; saving an edit and sending a file use the workspace, so Row-Bot copies a file in or out first (which asks).
 
+Charts follow the same rules: saving a chart's picture asks as a new or replaced file does, a full path elsewhere asks first, and so does a table read from there. If you say no, the chart still shows in the chat. Looking at a picture outside the workspace asks too; pictures you attached, pictures Row-Bot made in the chat and its own screenshots don't.
+
 ### What Asks In A Code Folder
 
 - **Edits don't ask.** Under **Ask**, **Auto** and **Hands-off**, Row-Bot edits, creates and deletes files in the code folder with its edit tools without a card. Each edit is listed in the Developer panel's **Changes**, with **Undo**. **Block** refuses them.
@@ -144,7 +146,7 @@ Row-Bot's file tools work in the workspace folder. Give a full path elsewhere on
 - **Apply the container changes to …?** applies every container change waiting in this conversation, oldest first, with one approval. The card lists each file it creates, changes or deletes with the change itself, compared with the file as it is now, and names what it leaves out. Row-Bot works this out from the files, not from the model's description. If a file changes before you answer, Row-Bot asks again with the new change.
 - A commit's card lists its files, a push's the branch and its commits, and a merge's the commits and files it brings in.
 - **Open a pull request?** opens one with the GitHub command-line tool (`gh`) on this computer, as a draft unless you ask otherwise. The card shows its whole text. It follows the conversation's approvals, and needs `gh` installed and signed in.
-- The Custom Tool Builder asks before it tests, installs dependencies for, creates, turns on or offers a custom tool in chats, and the card lists the commands it will run on this computer.
+- The Custom Tool Builder asks before it clones a repository, naming the address and the folder. It also asks before it tests, installs dependencies for, creates, turns on or offers a custom tool in chats, and the card lists the commands it will run on this computer.
 
 ### Row-Bot's Own Data Folder
 

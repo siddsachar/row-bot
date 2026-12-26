@@ -331,7 +331,7 @@ class _Change(BaseModel):
     path: str  # relative to the workspace, with forward slashes
     kind: str  # "new", "replace", "edit" or "append"
     copy_of: str = ""  # a copy's source, as given
-    pdf: bool = False
+    what: str = "new text"  # what a file there now is replaced with
     parts: int = 0  # an edit's number of changes
 
 
@@ -347,7 +347,7 @@ def _change_card(change: _Change) -> dict:
                 "description": f"Row-Bot will save {path}{detail} in the workspace. Nothing there now is changed.",
                 "risk_class": "low", "args": {"path": path}, "grant_kind": _NEW_KIND}
     if change.kind == "replace":
-        what = (f"a copy of {change.copy_of}" if change.copy_of else "a new PDF" if change.pdf else "new text")
+        what = f"a copy of {change.copy_of}" if change.copy_of else change.what
         return {"tool": change.tool, "label": "Replace a file", "question": f"Replace {path} in the workspace?",
                 "description": f"Row-Bot will overwrite {path} in the workspace with {what}. What is there now "
                                "is replaced.",
@@ -393,6 +393,52 @@ def change_refusal(change: _Change) -> str | None:
                            f"{_NO_WAY_ROUND_UNLESS_ASKED}"),
     )
     return refusal
+
+
+def _climbs(name: str, root_dir: str) -> bool:
+    """Whether a relative *name* leaves the workspace by its own words ("../"), not through a link."""
+    if Path(name.strip()).expanduser().is_absolute():
+        return False
+    return os.path.normpath(_normalise_path(name, root_dir)).split(os.sep)[0] == os.pardir
+
+
+def _climbs_refusal(name: str, root_dir: str) -> str:
+    return f"Error: path '{name}' climbs out of the workspace folder ({root_dir}); give the file's full path instead."
+
+
+def ask_to_save(name: str, root_dir: str, *, tool: str, what: str) -> tuple[Path, str]:
+    """Where a tool that makes a file (*what*, "a new PDF") saves it under *name*, and why it may not, or "".
+
+    Found as every other file tool finds a path (#1822): one elsewhere, by its full path or through a link in the
+    workspace, asks first, Row-Bot's data folder and Git's own never, and one that climbs out is refused.
+    """
+    path = _absolute(name, root_dir)
+    if is_private_data_path(path):
+        return path, PRIVATE_DATA_PATH_REFUSAL
+    inside = _within(path, root_dir)
+    if refusal := _git_folder_refusal(path, name, root_dir if inside else ""):
+        return path, refusal
+    there = path.is_file()
+    if not inside and _climbs(name, root_dir):
+        refusal = _climbs_refusal(name, root_dir)
+    elif not inside:
+        refusal, _line = outside_workspace_refusal(tool, [path], tool=tool, replacing=[path] if there else [])
+    else:
+        refusal = change_refusal(_Change(tool=tool, path=_shown(path, root_dir), kind="replace" if there else "new",
+                                         what=what))
+    return path, refusal or ""
+
+
+def ask_to_read(name: str, root_dir: str, *, tool: str) -> tuple[Path, str]:
+    """The file *name* leads to, found the same way, and why *tool* may not read it, or ""."""
+    path = _absolute(name, root_dir)
+    if is_private_data_path(path):
+        return path, PRIVATE_DATA_PATH_REFUSAL
+    if _within(path, root_dir):
+        return path, ""
+    if _climbs(name, root_dir):
+        return path, _climbs_refusal(name, root_dir)
+    return path, outside_workspace_refusal("read_file", [path], tool=tool)[0] or ""
 
 
 def _change_for(operation: str, kwargs: dict, target: Path, root_dir: str, *, tool: str) -> _Change | None:
@@ -1127,27 +1173,9 @@ def _make_export_to_pdf_tool(root_dir: str):
         fname = filename.strip()
         if not fname.lower().endswith(".pdf"):
             fname += ".pdf"
-        # Found as every other file tool finds a path (#1822): an absolute one elsewhere asks first, Row-Bot's
-        # data folder never, and one that climbs out of the workspace is refused.
-        out_path = _absolute(fname, root_dir)
-        if is_private_data_path(out_path):
-            return PRIVATE_DATA_PATH_REFUSAL
-        inside = _within(out_path, root_dir)
-        if refusal := _git_folder_refusal(out_path, fname, root_dir if inside else ""):
+        out_path, refusal = ask_to_save(fname, root_dir, tool="export_to_pdf", what="a new PDF")
+        if refusal:
             return refusal
-        there = out_path.is_file()
-        if _is_outside_workspace(fname, root_dir):
-            refusal, _line = outside_workspace_refusal("export_to_pdf", [out_path], tool="export_to_pdf",
-                                                       replacing=[out_path] if there else [])
-            if refusal:
-                return refusal
-        elif not _within(out_path, root_dir):
-            return INVALID_PATH_TEMPLATE.format(arg_name="filename", value=filename)
-        else:
-            refusal = change_refusal(_Change(tool="export_to_pdf", path=_shown(out_path, root_dir),
-                                             kind="replace" if there else "new", pdf=True))
-            if refusal:
-                return refusal
         out_path.parent.mkdir(parents=True, exist_ok=True)
         return _render_pdf(content, out_path)
 
