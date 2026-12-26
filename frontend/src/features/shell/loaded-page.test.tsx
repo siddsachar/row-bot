@@ -1,5 +1,5 @@
 import { Component, Suspense, type ComponentType, type ReactNode } from 'react';
-import { render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { loadTheRest, loadedPage } from './loaded-page';
@@ -46,8 +46,35 @@ it('says a page couldn’t load in its own place, and Try again loads it', async
   expect(reload).not.toHaveBeenCalled();
 });
 
+it('says nothing of a page cut off as it is left, and opens nothing afresh', async () => {
+  vi.useFakeTimers();
+  try {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(async () => new Response('')),
+    );
+    const reload = vi.fn();
+    show(loadedPage(vi.fn().mockRejectedValue(offline), undefined, reload));
+
+    // The next page is on its way: this one still stands here.
+    await act(() => vi.advanceTimersByTimeAsync(1_500));
+    expect(screen.getByText('Opening view')).toBeVisible();
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    // It stayed after all: then it says so.
+    await act(() => vi.advanceTimersByTimeAsync(1_500));
+    expect(screen.getByRole('alert')).toHaveTextContent('couldn’t load');
+    expect(reload).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('opens the page afresh when the browser keeps failing it though Row-Bot answers', async () => {
-  const answer = vi.fn().mockRejectedValueOnce(offline);
+  const answer = vi
+    .fn()
+    .mockRejectedValueOnce(offline)
+    .mockRejectedValueOnce(offline);
   answer.mockResolvedValue(new Response('', { status: 200 }));
   vi.stubGlobal('fetch', answer);
   const reload = vi.fn();
@@ -56,13 +83,19 @@ it('opens the page afresh when the browser keeps failing it though Row-Bot answe
   // Never by itself, and not while Row-Bot can't be reached.
   const again = () => screen.findByRole('button', { name: 'Try again' });
   await again();
-  expect(answer).not.toHaveBeenCalled();
   await userEvent.click(await again());
   await again();
   expect(reload).not.toHaveBeenCalled();
 
-  await userEvent.click(await again());
-  await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+  const button = await again();
+  vi.useFakeTimers();
+  try {
+    fireEvent.click(button);
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    expect(reload).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('asks again when the page is left and opened again', async () => {
