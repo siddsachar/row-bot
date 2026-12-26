@@ -504,6 +504,12 @@ class FakeDesktop:
                 return InView(box, self.apps.get(found[1], ""))
         return InView(box)
 
+    # Buddy's pill: whether it is still grown at this look (it shows a whole request while one waits).
+    pill: Callable[[], bool] = lambda: False
+
+    def pill_grown(self) -> bool:
+        return self.pill()
+
     # ── Row-Bot's own real input (Windows) ───────────────────────────────────
 
     def answers(self, window_id: int) -> bool:

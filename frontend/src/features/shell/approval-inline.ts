@@ -79,6 +79,7 @@ const flat = (words: string) => words.replace(/\s+/g, ' ').trim().toLowerCase();
  */
 function names(text: string, words: string): boolean {
   const [within, wanted] = [flat(text), flat(words)];
+  if (!wanted) return true; // No words: there is nothing left out.
   for (
     let at = within.indexOf(wanted);
     at >= 0;
@@ -94,8 +95,24 @@ function names(text: string, words: string): boolean {
   return false;
 }
 
-/** The server's own sign that a text goes on past what it sent (approval_projection.py). */
-const CUT_HERE = /\(cut here: [\d,]+ characters in all\)/;
+/**
+ * The server's signs that there is more than it sent: how long a text is in
+ * all, a line that ends in dots, an app's arguments given by name only
+ * (approval_projection.py, approval_messages.py). Dots of the person's own
+ * only mean one tap more.
+ */
+const CUT_HERE =
+  /[\d,]+ characters in all\)|(?:…|\.{3})["”')]?\.?\s*$|^Also sent: /m;
+
+/** Whether the server had to cut what this approval says: it is never approved outside its card. */
+export function approvalCut(view: ApprovalView): boolean {
+  return [
+    view.question,
+    view.reason,
+    view.setting_change?.before,
+    view.setting_change?.after,
+  ].some((words) => CUT_HERE.test(words ?? ''));
+}
 
 /**
  * All an approval says beside its question (`actionWords`), line by line, for
@@ -138,6 +155,11 @@ export function approvalSays(view: ApprovalView): string {
  * instead.
  */
 export function answersInline(view: ApprovalView): boolean {
+  return yesOrNo(view) && !approvalCut(view);
+}
+
+/** Whether an approval is a plain yes or no: Deny may sit outside its card, also when its text is cut. */
+export function yesOrNo(view: ApprovalView): boolean {
   return (
     !view.questions?.length &&
     !view.actions?.length &&
@@ -146,12 +168,6 @@ export function answersInline(view: ApprovalView): boolean {
     !view.memory_text &&
     !view.changed &&
     !view.app_only &&
-    ![
-      view.question,
-      view.reason,
-      view.setting_change?.before,
-      view.setting_change?.after,
-    ].some((words) => CUT_HERE.test(words ?? '')) &&
     view.setup?.kind !== 'folder' &&
     view.setup?.kind !== 'clone' &&
     !view.x_post &&

@@ -1482,6 +1482,53 @@ def row_bot_process(pid: int) -> bool:
         return False
 
 
+def pill_grown() -> bool:
+    """Whether Buddy's pill is grown now, showing a whole request (``stage_host``): it takes clicks, so nothing is sent
+    until it is small again. Its window as the system says it is, not as its page asked for it."""
+
+    from row_bot.buddy.stage_host import PILL_HEIGHT, PILL_TITLE, PILL_WIDTH
+
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+
+        try:
+            with _physical():
+                user32 = ctypes.WinDLL("user32")
+                user32.FindWindowExW.restype = wintypes.HWND
+                user32.FindWindowExW.argtypes = [wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR]
+                user32.IsWindowVisible.argtypes = [wintypes.HWND]
+                user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+                pill, box = None, wintypes.RECT()
+                while pill := user32.FindWindowExW(None, pill, None, PILL_TITLE):
+                    if (user32.IsWindowVisible(pill) and user32.GetWindowRect(pill, ctypes.byref(box))
+                            and _taller(box.right - box.left, box.bottom - box.top, PILL_WIDTH, PILL_HEIGHT)
+                            and row_bot_process(pid_of(pill))):
+                        return True
+        except (AttributeError, OSError):
+            logger.debug("Windows didn't say how tall Buddy's pill is", exc_info=True)
+        return False
+    if sys.platform == "darwin":
+        try:
+            import Quartz
+
+            from row_bot.computer_use.control_bar import mac_pill_rect
+
+            rows = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, 0) or ()
+        except Exception:
+            logger.debug("macOS didn't list its windows", exc_info=True)
+            return False
+        box = mac_pill_rect(rows, (PILL_WIDTH, PILL_HEIGHT), row_bot_process)
+        return box is not None and _taller(box[2] - box[0], box[3] - box[1], PILL_WIDTH, PILL_HEIGHT)
+    return False
+
+
+def _taller(width: float, height: float, small_width: float, small_height: float) -> bool:
+    """Whether a window is clearly taller than its small shape, at any display scale."""
+
+    return height * small_width > width * (small_height + 4)
+
+
 def pid_of(window_id: int) -> int:
     """Windows: the process a window belongs to; 0 when Windows can't say."""
 
