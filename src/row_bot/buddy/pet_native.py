@@ -32,7 +32,8 @@ class PetNative(Protocol):
         """Above the other apps' windows again, without moving it or taking the keyboard."""
 
     def float_over_apps(self, titles: tuple[str, ...]) -> None:
-        """Before they are made: windows with these titles can show over a Mac app in full screen."""
+        """Before they are made: windows with these titles never take the focus from the app in use, and can show
+        over a Mac app in full screen."""
         ...
     def on_every_space(self, window: Any) -> None:
         """Show the window on every desktop of a Mac, an app in full screen's own included."""
@@ -59,6 +60,7 @@ class _Windows:
 
     GWL_EXSTYLE = -20
     WS_EX_LAYERED, WS_EX_TRANSPARENT, WS_EX_TOOLWINDOW, WS_EX_APPWINDOW = 0x80000, 0x20, 0x80, 0x40000
+    WS_EX_NOACTIVATE = 0x8000000
     LWA_ALPHA = 2
     SW_HIDE, SW_SHOWNOACTIVATE = 0, 4
     #: RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW | RDW_FRAME
@@ -143,10 +145,14 @@ class _Windows:
             logger.debug("Buddy pet: it couldn't be kept on top", exc_info=True)
 
     def float_over_apps(self, titles: tuple[str, ...]) -> None:
-        """As below: nothing to do on Windows."""
+        try:
+            _made_not_to_activate(titles)
+        except Exception:
+            logger.warning("Buddy's stage may take the focus as it opens", exc_info=True)
 
     def reveal(self, window: Any) -> None:
-        window.show()  # It was made never to take the focus.
+        window.show()  # It was made never to take the focus (float_over_apps).
+        self.keep_on_top(window)  # WinForms' own way activates the window as it is shown, so it wasn't made on top.
 
     def on_every_space(self, window: Any) -> None:
         """Windows keeps an always-on-top window over an app in full screen by itself."""
@@ -266,6 +272,50 @@ class _Windows:
         except Exception:
             return False
         return state.value in self._FULL_SCREEN_STATES
+
+
+@functools.cache
+def _made_not_to_activate(titles: tuple[str, ...]) -> None:
+    """pywebview makes its windows with these *titles* so that opening or showing them leaves the focus where it is.
+
+    pywebview's own ``focus=False`` only marks the window for clicks. Its show() activates the window all the same, it
+    activates a transparent one again as its page starts to load, and WinForms loses the mark when a window made hidden
+    turns opaque. Windows lets an app in the background do that once nobody has used the PC for a while, which is when
+    Row-Bot works.
+    """
+    import ctypes
+
+    from webview.platforms.winforms import BrowserView
+
+    user32 = ctypes.WinDLL("user32")
+    user32.ShowWindow.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    user32.GetWindowLongPtrW.restype = ctypes.c_longlong
+    user32.GetWindowLongPtrW.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    user32.SetWindowLongPtrW.restype = ctypes.c_longlong
+    user32.SetWindowLongPtrW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_longlong]
+    ordinary = BrowserView.BrowserForm
+
+    def make(window: Any, *args: Any) -> Any:
+        form = ordinary(window, *args)
+        if window.title not in titles:
+            return form
+        show = form.Show
+
+        def show_beside() -> None:
+            hwnd = form.Handle.ToInt64()
+            style = user32.GetWindowLongPtrW(hwnd, _Windows.GWL_EXSTYLE)
+            user32.SetWindowLongPtrW(hwnd, _Windows.GWL_EXSTYLE, style | _Windows.WS_EX_NOACTIVATE)
+            user32.ShowWindow(hwnd, _Windows.SW_SHOWNOACTIVATE)
+            show()  # Visible already, so WinForms only does the rest of its own work.
+
+        form.Show = show_beside
+        form.Activate = lambda: None
+        # pywebview gives the page the keyboard once the window is up.
+        form.Shown -= form.on_shown
+        form.Shown += lambda *_args: window.events.shown.set()
+        return form
+
+    BrowserView.BrowserForm = make
 
 
 class _Mac:

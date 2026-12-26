@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+import sys
 from typing import Any
-
 import pytest
 
 from row_bot.buddy.overlay import ScreenArea
@@ -75,8 +75,9 @@ def test_the_stage_opens_hidden_on_every_display_with_one_pill_and_never_takes_t
     assert attached == made  # Each through the attested bridge.
     for window in made:
         options = window.options
+        # On Windows it is put on top as it is shown (reveal): pywebview's own way would take the focus.
         assert (options["hidden"], options["focus"], options["on_top"], options["transparent"]) == (
-            True, False, True, True)
+            True, False, sys.platform != "win32", True)
         assert options["url"].startswith("http://127.0.0.1:8476/app-v2/buddy-overlay?surface=")
     assert made[1].options["url"].endswith("surface=stage&display=-2560,0,2560,1400")
     assert made[2].options["url"].endswith(
