@@ -6,8 +6,11 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+# A secret after its name: the name, the scheme of an "Authorization: Bearer …", and the value. "hidden (14
+# characters)" is what ``_field_value`` writes for one: nothing is left to hide there.
 _SECRET_VALUE_RE = re.compile(
-    r"(?i)(api[_-]?key|token|secret|password|passwd|authorization)\s*[:=]\s*([^\s,;]+)"
+    r"(?i)(api[_-]?key|token|secret|password|passwd|authorization)\s*[:=]\s*(?!hidden \(\d)"
+    r"([\"']?(?:bearer|basic|token)\s+)?([^\s,;]+)"
 )
 
 
@@ -23,17 +26,26 @@ def _truncate(text: str, max_chars: int) -> str:
 
 
 def _redact(text: str) -> str:
-    return _SECRET_VALUE_RE.sub(lambda m: f"{m.group(1)}=<redacted>", str(text or ""))
+    return _SECRET_VALUE_RE.sub(lambda m: f"{m.group(1)}={m.group(2) or ''}<redacted>{_closing_quote(m.group(3))}",
+                                str(text or ""))
 
 
-_PLAIN_VALUE = re.compile(r"[\w.~+/=:@%-]+")
+def _closing_quote(value: str) -> str:
+    """The quote that ends an argument (``-H "Authorization: Bearer …"``) is no part of its secret."""
+    return value[-1] if value[-1:] in ("'", '"') and value.count(value[-1]) == 1 and len(value) > 1 else ""
+
+
+def _is_a_key(value: str) -> bool:
+    """Whether a hidden value looks like a key: one run of 16 or more letters, digits, "-" and "_", a digit among
+    them. A path, an address, a word or a command doesn't, and neither does a short or odd password."""
+    return re.fullmatch(r"(?=\D*\d)[A-Za-z0-9][A-Za-z0-9_-]{15,}", value, re.ASCII) is not None
 
 
 def _hides_more(text: str) -> bool:
-    """Whether what ``_redact`` hides in *text* may be more than a secret's value: a command inside it, a quote, or
-    the next word after "NAME= " or on the next line, which a shell runs. A plain key stays hidden."""
-    return any(not _PLAIN_VALUE.fullmatch(found.group(2)) or re.search(r"=\s|[\r\n]", found.group(0))
-               for found in _SECRET_VALUE_RE.finditer(text))
+    """Whether what ``_redact`` hides in *text* may be something the person must see: anything but a key right after
+    its name. After "NAME= " or on the next line a shell runs even that."""
+    return any(not _is_a_key(found.group(3).removesuffix(_closing_quote(found.group(3)) or "\0"))
+               or re.search(r"=\s|[\r\n]", found.group(0)) for found in _SECRET_VALUE_RE.finditer(text))
 
 
 def sanitize_approval_reason(value: object, *, max_chars: int = 180) -> str:
@@ -408,6 +420,7 @@ def _post_says(post: Mapping[str, Any]) -> tuple[list[str], bool]:
     if target_text:
         lines.append(f"The post it {'deletes' if action == 'delete' else 'answers'}:\n{target_text}")
     files, read = _files_say(post.get("media"))
+    whole = whole and (action == "post" or bool(url or target_text))  # Which post it deletes, answers or quotes.
     return [*lines, url, f"Goes out at {when.replace('T', ' ')}" if when else "", *files], whole and read
 
 
@@ -493,6 +506,8 @@ def _item_words(item: Mapping[str, Any]) -> tuple[list[str], bool]:
     risk = str(item.get("risk_class") or item.get("risk") or "").casefold()
     if risk in {"high", "critical"}:
         lines.append(f"{risk.capitalize()} risk")
+    # An argument said as "hidden (14 characters)" is held to the same rule as a secret in a text.
+    whole = whole and all(_is_a_key(str(value)) for key, value in args.items() if _is_hidden(key, value))
     return lines, whole and not _cut_text("\n".join([question, said, *more]), args)
 
 
@@ -526,12 +541,14 @@ def helper_words(payload: Mapping[str, Any] | None) -> ApprovalText:
     the short notice ``compact_message`` writes."""
     data = dict(payload or {})
     items = _interrupt_items(data.get("interrupts")) if data.get("interrupts") else []
-    lines = [("lead", _redact(str(data.get("title") or "Approval required.")))]
-    whole = True
+    title = str(data.get("title") or "Approval required.")
+    lines = [("lead", _redact(title))]
+    whole = not _hides_more(title)
     if not items:  # A request that kept only its short notice.
         kept = [str(data.get(key) or "") for key in ("reason", "raw_action")]
         lines += [("said", _redact(f"{label}: {words}")) for label, words in zip(("Reason", "Action"), kept) if words]
-        return ApprovalText(tuple(lines), not any(words.endswith(("...", "…")) or _hides_more(words) for words in kept))
+        whole = whole and not any(words.endswith(("...", "…")) or _hides_more(words) for words in kept)
+        return ApprovalText(tuple(lines), whole)
     for item in items:
         if len(items) > 1:
             lines.append(("lead", f"⚠️ {item.get('tool') or item.get('name') or 'An action'}:"))
@@ -582,9 +599,13 @@ def _field_label(key: object) -> str:
     return text[:1].upper() + text[1:] or "Value"
 
 
-def _field_value(key: object, value: object) -> str:
+def _is_hidden(key: object, value: object) -> bool:
     words = _key_words(key)
-    if (_SECRET_WORDS & set(words) or "api key" in " ".join(words)) and value not in (None, ""):
+    return bool(_SECRET_WORDS & set(words) or "api key" in " ".join(words)) and value not in (None, "")
+
+
+def _field_value(key: object, value: object) -> str:
+    if _is_hidden(key, value):
         return f"hidden ({len(str(value)):,} characters)"
     if not isinstance(value, str):
         return readable_value(value)
