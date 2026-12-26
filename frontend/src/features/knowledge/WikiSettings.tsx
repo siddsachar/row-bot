@@ -25,6 +25,7 @@ import {
 import { useOptionalOverlay } from '../../ui/overlays';
 import { AppLink } from '../../ui/app-link';
 import { SettingsGroup, SettingsItem, StatusLine } from '../settings/anatomy';
+import { plural } from './memory-import-io';
 
 export type WikiAction =
   | 'wiki.configure'
@@ -595,11 +596,7 @@ function savedFolderLine(
     return { words: 'Off. Row-Bot writes nothing here.', tone: 'neutral' };
   if (status.availability === 'available')
     return {
-      words:
-        savedCounts(status) +
-        (status.edited || status.conflicts
-          ? ' To go through them, choose this folder again with Change….'
-          : ''),
+      words: waitingEdits(status),
       tone: status.conflicts ? 'warning' : 'success',
     };
   if (snapshot.path_state === 'missing')
@@ -617,6 +614,17 @@ function savedFolderLine(
     words: 'Row-Bot couldn’t check this folder for edits.',
     tone: 'neutral',
   };
+}
+/** What waits for the person; how many articles there are is in the row above. */
+function waitingEdits({ edited, conflicts }: WikiStatus) {
+  const edits = edited ?? 0;
+  const reviews = conflicts ?? 0;
+  if (!edits && !reviews) return 'No edits waiting.';
+  const waiting = [
+    edits && plural(edits, 'edit'),
+    reviews && plural(reviews, 'needs review', 'need review'),
+  ].filter(Boolean);
+  return `${waiting.join(', ')}. To go through ${edits + reviews === 1 ? 'it' : 'them'}, choose this folder again with Change….`;
 }
 const savedCounts = (status: WikiStatus) =>
   `${status.articles} saved articles; ${status.edited} edits; ${status.conflicts} need review.`;

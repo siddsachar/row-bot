@@ -2579,6 +2579,37 @@ def read_article(subject: str) -> str | None:
     return None
 
 
+def written_record(wiki_dir: pathlib.Path) -> dict:
+    """What Row-Bot records of the files it wrote in *wiki_dir*, for counting them; {} when there is none to read."""
+    path = wiki_dir / ".row-bot-ownership.json"
+    try:
+        if path.stat().st_size > 64 * 1024 * 1024:
+            return {}
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return {}
+    return record if isinstance(record, dict) else {}
+
+
+def count_articles(names: Iterable[str], record: dict) -> int:
+    """How many of the files in the vault's wiki folder are articles, wherever a person reads the number.
+
+    An article is a file Row-Bot wrote for a memory. Its own lists aren't, and neither are a person's own notes, which
+    Row-Bot never changes or syncs: in a folder with many of them the number would say Row-Bot keeps those too. A vault
+    from before Row-Bot kept a record counts every file but the lists, until the next save records them.
+    """
+    files = record.get("files")
+    if not isinstance(files, dict) or not files:
+        return sum(1 for name in names if not _list_kind(name))
+    return sum(1 for name in names if isinstance(files.get(name), dict) and files[name].get("entity_id"))
+
+
+def articles_in(wiki_dir: pathlib.Path, record: dict | None = None) -> int:
+    """How many articles the folder holds now (``count_articles``)."""
+    return count_articles((path.relative_to(wiki_dir).as_posix() for path in wiki_dir.rglob("*.md")),
+                          written_record(wiki_dir) if record is None else record)
+
+
 def get_vault_stats() -> dict:
     """Return stats about the current vault state."""
     vault = get_vault_path()
@@ -2587,7 +2618,7 @@ def get_vault_stats() -> dict:
     if not wiki_dir.exists():
         return {"articles": 0, "conversations": 0, "vault_path": str(vault)}
 
-    articles = sum(1 for _ in wiki_dir.rglob("*.md") if _.name != "_index.md" and _.name != "index.md")
+    articles = articles_in(wiki_dir)
     conv_dir = vault / "conversations"
     conversations = sum(1 for _ in conv_dir.rglob("*.md")) if conv_dir.exists() else 0
 

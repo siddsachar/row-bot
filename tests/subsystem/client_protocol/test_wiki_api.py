@@ -105,6 +105,54 @@ def test_on_this_computer_the_saved_vault_is_checked_without_choosing_it_again(a
     assert article.read_text(encoding="utf-8") != text
 
 
+def article_counts(api) -> tuple[int, int, int]:
+    """The three places that say how many: Settings' row, its status line, and Row-Bot's checks and answers."""
+    from row_bot.application.settings_snapshot import _wiki
+
+    stack = api[0]
+    return (_wiki(stack["data_dir"])["articles"], saved_status(api)["articles"],
+            stack["wiki_vault"].get_vault_stats()["articles"])
+
+
+def test_every_place_counts_the_articles_row_bot_wrote_and_nothing_else(api):
+    stack, client, headers, _clock, _picked = api
+    folder = stack["vault"] / "wiki"
+    long = "A saved description long enough for an article of its own in the vault."
+    stack["wiki_vault"].export_entities_projection([
+        *(stack["kg"].save_entity("person", name, long) for name in ("Kept as written", "Edited here", "Taken away")),
+        stack["kg"].save_entity("place", "Short", "Too short.")])
+    assert {path.name for path in folder.rglob("*.md")} >= {"_index.md", "Edited here.md"}  # Row-Bot's own lists.
+    assert article_counts(api) == (3, 3, 3)
+    # A person's own notes stay theirs: Row-Bot never wrote, changes or syncs them.
+    (folder / "person" / "My own note.md").write_text("# Mine", encoding="utf-8")
+    (folder / "Recipes").mkdir()
+    (folder / "Recipes" / "Soup.md").write_text("# Soup", encoding="utf-8")
+    assert article_counts(api) == (3, 3, 3)
+    edited = folder / "person" / "Edited here.md"
+    edited.write_text(edited.read_text(encoding="utf-8").replace("long enough", "changed, and long enough"), encoding="utf-8")
+    (folder / "person" / "Taken away.md").unlink()
+    assert article_counts(api) == (2, 2, 2)
+    status = saved_status(api)
+    assert (status["edited"], status["conflicts"]) == (1, 1)  # The one taken away waits for a review.
+    # Going through them still lists every file, whoever wrote it.
+    listed = client.get("/api/v1/settings/wiki/articles", headers=headers, params={"folder_grant": grant(api)}).json()
+    assert listed["total"] == len(list(folder.rglob("*.md"))) + 1
+    assert {"My own note", "Soup", "_index", "Taken away"} <= {item["title"] for item in listed["items"]}
+
+
+def test_a_vault_from_before_row_bot_kept_a_record_counts_its_files_without_the_lists(api):
+    stack = api[0]
+    folder = stack["vault"] / "wiki"
+    stack["wiki_vault"].export_entity(stack["kg"].save_entity("person", "Older", "Long enough for an article of its own."))
+    (folder / ".row-bot-ownership.json").unlink()
+    (folder / "person" / "_index.md").write_text("# People", encoding="utf-8")
+    assert article_counts(api) == (1, 1, 1)
+    # A record that can't be read never stops the page.
+    (folder / ".row-bot-ownership.json").write_text("{", encoding="utf-8")
+    snapshot, status, stats = article_counts(api)
+    assert (snapshot, status, stats) == (1, None, 1)
+
+
 def test_reading_or_writing_the_vault_from_settings_still_needs_the_folder_chosen(api):
     stack, client, headers, _clock, _picked = api
     stack["kg"].save_entity("person", "Never written", "A saved description long enough for an article.")
