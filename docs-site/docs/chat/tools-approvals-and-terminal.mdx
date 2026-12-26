@@ -146,7 +146,7 @@ Charts follow the same rules: saving a chart's picture asks as a new or replaced
 - **Apply the container changes to …?** applies every container change waiting in this conversation, oldest first, with one approval. The card lists each file it creates, changes or deletes with the change itself, compared with the file as it is now, and names what it leaves out. Row-Bot works this out from the files, not from the model's description. If a file changes before you answer, Row-Bot asks again with the new change.
 - A commit's card lists its files, a push's the branch and its commits, and a merge's the commits and files it brings in.
 - **Open a pull request?** opens one with the GitHub command-line tool (`gh`) on this computer, as a draft unless you ask otherwise. The card shows its whole text. It follows the conversation's approvals, and needs `gh` installed and signed in.
-- The Custom Tool Builder asks before it clones a repository, naming the address and the folder. It also asks before it tests, installs dependencies for, creates, turns on or offers a custom tool in chats, and the card lists the commands it will run on this computer.
+- The Custom Tool Builder asks before it clones a repository, naming the address and the folder, and before it reads a local folder outside the workspace that isn't the chat's code folder. It also asks before it tests, installs dependencies for, creates, turns on or offers a custom tool in chats, and the card lists the commands it will run on this computer.
 
 ### Row-Bot's Own Data Folder
 

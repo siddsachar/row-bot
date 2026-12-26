@@ -222,6 +222,146 @@ def test_a_repository_is_never_cloned_into_private_data_or_git_s_folder(here, cl
     assert not clone.cloned and not here.asked
 
 
+# ── A Custom Tool from a local folder ────────────────────────────────────────
+
+@pytest.fixture
+def folder(here, monkeypatch):
+    """Runs the builder on real folders; ``sent`` is what the model was given."""
+    from types import SimpleNamespace
+
+    from row_bot.developer import storage, tool_capsules, tool_context
+    from row_bot.tools import custom_tool_builder_tool
+
+    sent: list[str] = []
+    answer = json.dumps({"name": "Useful", "commands": [{"name": "List", "command": "python -c \"print(1)\""}]})
+    monkeypatch.setattr("row_bot.models.get_llm_for", lambda _model: SimpleNamespace(
+        invoke=lambda messages: sent.append(messages[0].content) or SimpleNamespace(content=answer)))
+    monkeypatch.setattr(tool_capsules, "CUSTOM_TOOL_DRAFTS_PATH", here.data / "drafts.json")
+    monkeypatch.setattr(custom_tool_builder_tool, "_allowed", set(), raising=False)
+    monkeypatch.setattr(storage, "get_workspace", lambda _id: SimpleNamespace(path=str(here.bound)))
+    here.bound = here.elsewhere.parent / "bound"
+    tokens = tool_context.set_context(thread_id="chat-one")
+    for place in (here.workspace, here.elsewhere, here.data, here.bound):
+        (place / "tool").mkdir(parents=True)
+        (place / "tool" / "README.md").write_text(f"words of {place.name}", encoding="utf-8")
+
+    def build(action: str, **said) -> dict:
+        return json.loads(custom_tool_builder_tool._run_builder(action, **said))
+
+    def link(at: pathlib.Path, to: pathlib.Path) -> pathlib.Path:
+        if sys.platform == "win32":  # A junction needs no special rights.
+            subprocess.run(["cmd", "/c", "mklink", "/J", str(at), str(to)], check=True, capture_output=True)
+        else:
+            at.symlink_to(to, target_is_directory=True)
+        return at
+
+    yield SimpleNamespace(build=build, sent=sent, link=link, context=tool_context)
+    tool_context.reset_context(tokens)
+
+
+@pytest.mark.parametrize(("level", "asked", "reviewed", "reads"), [
+    ("approve", 1, 0, True), ("auto", 0, 1, True), ("allow_all", 0, 1, True), ("full", 0, 0, True),
+    ("block", 0, 0, False)])
+def test_a_custom_tool_from_a_folder_elsewhere_follows_the_level(here, folder, level, asked, reviewed, reads):
+    here.level(level)
+
+    said = folder.build("start", source_path=str(here.elsewhere / "tool"))
+
+    assert (len(here.asked), len(here.reviewed)) == (asked, reviewed) and ("draft" in said) is reads
+    assert ["words of elsewhere" in text for text in folder.sent] == [True] * reads
+    for card in (*here.asked, *here.reviewed):
+        assert str((here.elsewhere / "tool").resolve()) in card["description"]
+
+
+def test_a_no_reads_nothing_of_the_folder(here, folder):
+    here.answer = False
+
+    said = folder.build("start", source_path=str(here.elsewhere / "tool"))
+
+    assert "didn't allow" in said["message"] and not folder.sent and folder.build("list")["drafts"] == []
+
+
+@pytest.mark.parametrize("level", ["approve", "block"])
+def test_the_workspace_and_the_chat_s_code_folder_need_no_card(here, folder, level):
+    here.level(level)
+    tokens = folder.context.set_context(workspace_id="bound", thread_id="chat-one")
+    try:
+        assert "draft" in folder.build("start", source_path=str(here.workspace / "tool"))
+        assert "draft" in folder.build("start", source_path=str(here.bound / "tool"))
+    finally:
+        folder.context.reset_context(tokens)
+    assert not here.asked and len(folder.sent) == 2
+
+
+def test_a_folder_is_judged_by_where_its_link_leads(here, folder):
+    out = folder.link(here.workspace / "out", here.elsewhere / "tool")
+    back = folder.link(here.elsewhere / "back", here.workspace / "tool")
+    own = folder.link(here.workspace / "own", here.data / "tool")
+
+    assert "draft" in folder.build("start", source_path=str(back)) and not here.asked
+    assert "draft" in folder.build("start", source_path=str(out)) and len(here.asked) == 1
+    assert str((here.elsewhere / "tool").resolve()) in here.asked[0]["description"]
+    assert PRIVATE in folder.build("start", source_path=str(own))["message"]
+    assert len(here.asked) == 1 and len(folder.sent) == 2
+
+
+def test_the_same_folder_asks_once_in_a_chat_and_another_one_asks_again(here, folder):
+    draft = folder.build("start", source_path=str(here.elsewhere / "tool"))["draft"]["id"]
+    folder.build("refine", draft_id=draft, instruction="Fewer commands")
+    assert len(here.asked) == 1 and len(folder.sent) == 2
+    here.level("block")
+    assert folder.build("refine", draft_id=draft, instruction="Fewer commands")["blocked"]
+    here.level("approve")
+
+    (here.elsewhere / "other").mkdir()
+    here.answer = False
+    said = folder.build("update", draft_id=draft, fields={"installed_path": str(here.elsewhere / "other")})
+    assert said["blocked"] and len(here.asked) == 2
+    assert PRIVATE in folder.build("update", draft_id=draft, fields={"installed_path": str(here.data)})["message"]
+    tokens = folder.context.set_context(thread_id="chat-two")
+    try:
+        assert folder.build("refine", draft_id=draft, instruction="Fewer commands")["blocked"]
+    finally:
+        folder.context.reset_context(tokens)
+    assert len(here.asked) == 3 and len(folder.sent) == 2
+
+
+def test_a_repository_that_is_there_already_asks_before_it_is_read(here, folder):
+    (here.elsewhere / "useful").mkdir()
+    (here.elsewhere / "useful" / "README.md").write_text("useful words", encoding="utf-8")
+    here.answer = False
+
+    said = folder.build("start", source_url=SOURCE, fields={"clone_parent": str(here.elsewhere)})
+
+    assert said["blocked"] and str(here.elsewhere / "useful") in here.asked[0]["description"] and not folder.sent
+
+
+def test_a_link_in_the_folder_gives_nothing_from_elsewhere(here, folder):
+    tool = here.elsewhere / "tool"
+    for name, place in (("private", here.data), ("other", here.elsewhere.parent / "not-named"), ("work", here.workspace)):
+        (place / "docs").mkdir(parents=True)
+        (place / "docs" / f"{name}.md").write_text("words", encoding="utf-8")
+    folder.link(tool / "docs", here.data / "docs")
+    folder.link(tool / "examples", here.elsewhere.parent / "not-named" / "docs")
+    folder.link(tool / "data", here.workspace / "docs")
+
+    folder.build("start", source_path=str(tool))
+
+    assert "private.md" not in folder.sent[0] and "other.md" not in folder.sent[0] and "work.md" in folder.sent[0]
+
+
+def test_allowing_a_reading_in_a_chat_allows_no_saving_and_no_running(here, folder):
+    from row_bot.application.approval_grants import approval_kinds
+
+    here.chart(data=here.elsewhere / "own.csv")
+    here.chart(here.elsewhere / "sales.png")
+    folder.build("start", source_path=str(here.elsewhere / "tool"))
+    read_table, save, read_folder = (approval_kinds(card) for card in here.asked)
+
+    assert read_table and save and read_folder
+    assert not read_table & save and "custom_tool_builder" not in read_folder
+
+
 def test_a_custom_tool_is_never_made_from_private_data(here, clone):
     from row_bot.tools import custom_tool_builder_tool
 

@@ -295,6 +295,8 @@ def outside_workspace_refusal(operation: str, paths: list[Path], *, tool: str = 
         "description": "Outside the workspace: " + ", ".join(names) + (
             f". What is there now at {', '.join(replaced)} is replaced." if replaced else ""),
         "args": {"paths": names},
+        # Allowing one tool's reading in a chat never allows its saving.
+        **({"grant_kind": f"{tool}:read"} if reading and tool and not tool.startswith("workspace_") else {}),
     }
     return approval_check(
         payload,

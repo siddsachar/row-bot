@@ -64,8 +64,47 @@ def _run_builder(
         overwrite=overwrite,
         delete_files=delete_files,
         may_clone=_approve_cloning,
+        may_read=_approve_reading,
     )
     return json.dumps(result, indent=2, default=str)
+
+
+# The folders the person allowed for a Custom Tool, by chat: its next step reads the same folder again.
+_allowed: set[tuple[str, str]] = set()
+
+
+def _allow(folder: Path) -> None:
+    from row_bot.developer.tool_context import get_thread_id
+
+    if thread_id := get_thread_id():
+        _allowed.add((thread_id, str(folder.resolve())))
+
+
+def _approve_reading(folder: Path) -> str:
+    """Why a local *folder*, its links followed, may not be read for a Custom Tool, or "": the workspace and the
+    chat's own code folder may, one elsewhere follows the approval level."""
+    from row_bot.data_paths import sandbox_files
+    from row_bot.developer.tool_capsules import open_folders
+    from row_bot.developer.tool_context import get_thread_id
+    from row_bot.refusals import BLOCKED_PREFIX
+    from row_bot.tools.approval_gate import approval_check, current_approval_mode
+
+    if any(folder.is_relative_to(open_folder) for open_folder in open_folders()) or sandbox_files(folder):
+        return ""
+    if (get_thread_id(), str(folder)) in _allowed and current_approval_mode() != "block":
+        return ""
+    refusal, _line = approval_check(
+        {"tool": "custom_tool_builder", "label": "Read a folder outside the workspace",
+         "description": f"Row-Bot will read {folder} to make a Custom Tool from it. The names of its files and parts of "
+                        "them go to the model.",
+         "args": {"folder": str(folder)}, "grant_kind": "custom_tool_builder:read"},
+        risks=("reaches files outside the workspace",),
+        blocked_message=f"{BLOCKED_PREFIX}{folder} is outside the workspace, and this chat is on Block. Nothing in it was read.",
+        cancelled_message=f"The person didn't allow reading {folder}. Nothing in it was read.",
+    )
+    if not refusal:
+        _allow(folder)
+    return refusal or ""
 
 
 def _approve_cloning(source: str, target: Path) -> str:
@@ -88,6 +127,8 @@ def _approve_cloning(source: str, target: Path) -> str:
         blocked_message=f"Cloning {source} needs approval, and this chat is on Block. Nothing was downloaded.",
         cancelled_message=f"The person didn't allow cloning {source}. Nothing was downloaded.",
     )
+    if not refusal:
+        _allow(target)
     return refusal or ""
 
 
