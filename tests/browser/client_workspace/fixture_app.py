@@ -1456,6 +1456,24 @@ def reset_full_autonomy(x_fixture_token: str = Header(default="")) -> dict:
     return {"reset": True}
 
 
+@app.post("/__a0_fixture/agent-on-ask/{name}")
+def agent_on_ask(name: str, x_fixture_token: str = Header(default="")) -> dict:
+    """An agent whose own approval level is Ask."""
+    predecessor._authorize(x_fixture_token)
+    from row_bot.agent_profiles import save_agent_profile
+
+    return {"id": save_agent_profile(display_name=name, description="Asks before each change.",
+                                     instructions="Ask first.", approval_policy_json={"mode": "approve"})["id"]}
+
+
+@app.delete("/__a0_fixture/agent-on-ask/{profile_id}")
+def no_agent_on_ask(profile_id: str, x_fixture_token: str = Header(default="")) -> dict:
+    predecessor._authorize(x_fixture_token)
+    from row_bot.agent_profiles import delete_agent_profile
+
+    return {"deleted": delete_agent_profile(profile_id)}
+
+
 @app.get("/__p3_fixture/calls")
 def phase3_calls(x_fixture_token: str = Header(default="")) -> dict:
     predecessor._authorize(x_fixture_token)
@@ -2359,6 +2377,53 @@ def _turn_steps_stream(text: str, config: dict):
             yield "output_binding", {"native_message_id": message_id, "segment_id": step,
                                      "checkpoint_revision": get_latest_checkpoint_revision(thread)}
         yield "done", _TURN_STEPS_FINAL
+    finally:
+        call["quiesced"] = True
+
+
+def _document_reading_stream(text: str, config: dict):
+    """5.6 H4: a turn that reads a document in full, held on section 12 of 41."""
+    from row_bot.runtime import admissions
+    from row_bot.threads import append_checkpoint_messages, get_latest_checkpoint_messages, get_latest_checkpoint_revision
+
+    call = predecessor._record("submit", config, "document-reading")
+    thread = call["conversation_id"]
+    identity = f"document-reading:{call['generation_id']}"
+    input_id = call["submission_id"] or fixture_id(identity + ":user")
+    if not any(str(message.id) in {input_id, "user:submission:" + input_id}
+               for message in get_latest_checkpoint_messages(thread)):
+        append_checkpoint_messages(thread, [HumanMessage(content=text, id=input_id)])
+    pass_id = str(config["configurable"].get("platform_pass_id") or "")
+    try:
+        yield "thinking", None
+        segment = admissions.start_segment(pass_id)
+        yield "platform_segment", {"segment_id": segment}
+        args = {"query": "Every deadline in the lease", "mode": "deep_read"}
+        tool_id, result_id, message_id = (fixture_id(f"{identity}:{part}") for part in ("tool", "result", "call"))
+        append_checkpoint_messages(thread, [AIMessage(id=message_id, content="",
+            tool_calls=[{"id": tool_id, "name": "documents", "args": args}])])
+        yield "tool_call", {"tool_call_id": tool_id, "message_id": result_id, "name": "documents", "args": args}
+        # Said again and again: the page opens its stream anew just after sending, and may miss the first.
+        for _ in range(360):
+            yield "tool_progress", {"name": "documents", "done": 12, "total": 41}
+            if predecessor._barriers[call["barrier_id"]].wait(0.5):
+                break
+        else:
+            raise TimeoutError("The document-reading fixture was not released")
+        content = "Notes from all 41 sections of Harbour lease.pdf."
+        append_checkpoint_messages(thread, [ToolMessage(id=result_id, tool_call_id=tool_id, name="documents",
+                                                        content=content)])
+        yield "tool_done", {"tool_call_id": tool_id, "message_id": result_id, "name": "documents", "args": args,
+                            "content": content}
+        final, final_id = "The lease has six deadlines.", fixture_id(identity + ":final")
+        last = admissions.start_segment(pass_id)
+        yield "platform_segment", {"segment_id": last}
+        append_checkpoint_messages(thread, [AIMessage(id=final_id, content=final)])
+        yield "token", final
+        for native, step in ((message_id, segment), (final_id, last)):
+            yield "output_binding", {"native_message_id": native, "segment_id": step,
+                                     "checkpoint_revision": get_latest_checkpoint_revision(thread)}
+        yield "done", final
     finally:
         call["quiesced"] = True
 
@@ -4536,6 +4601,9 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         # the fake Telegram adapter.
         yield from _s5_stream(text, config)
         return
+    if text.strip() == "document reading fixture":
+        yield from _document_reading_stream(text, config)
+        return
     if text.strip() == "turn steps fixture":
         # A turn of several steps that make videos and a picture (5.3.3): each in the order it happened.
         yield from _turn_steps_stream(text, config)
@@ -5838,7 +5906,7 @@ def phone_e2_graph(state: str, x_fixture_token: str = Header(default="")) -> dic
     return {"state": state, "memories": 300 if state == "seeded" else 0}
 
 
-_C1_PROMPTS = frozenset({"c1 commit fixture", "c1 working fixture"})
+_C1_PROMPTS = frozenset({"c1 commit fixture", "c1 long approval fixture", "c1 working fixture"})
 # A "c1 working fixture" turn keeps working until its conversation is released here (or stopped).
 _C1_WORKING: dict[str, threading.Event] = {}
 
@@ -5862,6 +5930,19 @@ def _c1_stream(text: str, config: dict, stop_event=None):
             yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"),
                                  "tool": "developer_commit_changes", "label": "Commit changes",
                                  "description": "Commit 3 changed files: Tidy the release notes", "args": args}]
+            return
+        if text == "c1 long approval fixture":
+            # Under 700 characters, and still more than a phone's card on Home holds: the last name is what matters.
+            tool_id = fixture_id(identity + ":tool")
+            command = ("send-notes --to " + " ".join(f"volunteer{number}@example.com" for number in range(1, 16))
+                       + " --bcc press@example.com")
+            args = {"command": command}
+            append_checkpoint_messages(thread, [AIMessage(id=fixture_id(identity + ":tool-call"), content="",
+                tool_calls=[{"id": tool_id, "name": "run_command", "args": args}])])
+            yield "tool_call", {"tool_call_id": tool_id, "name": "run_command", "args": args}
+            yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"),
+                                 "tool": "run_command", "label": "Run a command",
+                                 "description": "Run shell command: " + command, "args": args}]
             return
         release = _C1_WORKING.setdefault(thread, threading.Event())
         yield "token", "Working through the launch checklist."

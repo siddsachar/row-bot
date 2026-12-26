@@ -265,7 +265,7 @@ A chat can wait for something and carry on by itself when it happens: a backgrou
 
 Attach files with **+ › Attach file**, by dropping them on the conversation, or by pasting. Each file shows as a small tile above the text: pictures show a preview, other files their type, name and size. Tiles show upload progress and offer **Retry** if an upload fails. You can keep adding files while others upload; **Send** waits for them. Click a tile to preview it, or × to remove it.
 
-Row-Bot reads pictures, PDFs, Word documents (.docx), EPUB books, web pages, text and code files, and tables (.csv, .tsv, .xlsx, .xls, .json, .jsonl), up to 200 MB each. Older Word files (.doc) can't be read: save them as .docx first. A file's text goes into the message, up to about a third of what the model can take in. A longer file is cut at a whole page, line, paragraph or section, and its tile says how much the model sees, such as **Sees 1–15 of 310 pages**. Row-Bot is told what's missing and reads the rest of the file when a question needs it.
+Row-Bot reads pictures, PDFs, Word documents (.docx), EPUB books, web pages, text and code files, and tables (.csv, .tsv, .xlsx, .xls, .json, .jsonl), up to 200 MB each. Older Word files (.doc) can't be read: save them as .docx first. A file's text goes into the message, up to about a third of what the model can take in. A longer file is cut at a whole page, line, paragraph or section, and its tile says how much the model sees, such as **Sees 1–15 of 310 pages**. Row-Bot is told what's missing and reads the rest of the file when a question needs it. It reads a very long file part by part, in a chat or in a folder you're working in, so finding one detail far into it can take several steps.
 
 To use a document in every chat, choose **Keep in Knowledge** (the books icon) on its tile, on the message you sent it with, or on its row in **Library › Media › Uploads**. It works for PDFs, Word documents (.docx), EPUB books, web pages, and text and Markdown files. Row-Bot first shows which model would read it, where that model runs, and about how many reads it takes. Nothing starts until you choose:
 
@@ -275,6 +275,14 @@ To use a document in every chat, choose **Keep in Knowledge** (the books icon) o
 With a cloud search model, the file's text goes to that model's provider either way, and Row-Bot names it first. In an incognito chat, the file you choose is kept; the chat still isn't.
 
 Row-Bot keeps its own copy, so nothing is uploaded again and deleting the chat doesn't remove it. A file that is already there says **Already in Knowledge** and links to its page. See [Knowledge](/docs/knowledge).
+
+Row-Bot answers in one of three ways, and picks by your question:
+
+- **A passage**: "What does the lease say about pets?" searches the documents and answers from the closest passages.
+- **What it's about**: "What does this book cover?" uses the summary and sections Row-Bot wrote when it read the document.
+- **All of it**: "List every deadline in the contract" reads the whole document for your question, one section after another, and says which one it's on (**Reading section 12 of 41**). **Stop** keeps what it has found: ask the same question again to carry on. This takes a while with a model on this computer. If the model isn't on this computer, Row-Bot asks before it reads, with the number of reads, because the whole text goes there. With a cloud model that may cost money. It asks once for each chat, document and model. **Hands-off** doesn't ask.
+
+Reading all of a document saves nothing to memory, so it also works while **Remember and recall** is off. What a document is about then comes from its sections only, because its summary is one of Row-Bot's memories. If you stop a read, what it has found so far is kept with the chat until the read is finished, or you delete the chat or remove the document.
 
 ## Context And Usage
 

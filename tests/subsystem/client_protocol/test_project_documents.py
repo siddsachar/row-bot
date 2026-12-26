@@ -56,14 +56,14 @@ class Knowledge:
             index_root=self.index_root, legacy_root=data_dir / "vector_store", embedding_factory=KeywordEmbeddings)
         monkeypatch.setattr(documents, "get_vector_store", lambda: facade)
 
-    def read(self, document_id: str, name: str, chunks: list[str]) -> None:
+    def read(self, document_id: str, name: str, chunks: list[str], *, pages: bool = False) -> None:
         """A document Knowledge has read: its record, its job and its published index."""
         from row_bot import document_index
 
         digest = (document_id * 64)[:64]
         manifest = document_index.build_unpublished_document(
             document_id=document_id, original_name=name, stored_name=name, content_sha256=digest,
-            chunks=(Document(page_content=text, metadata={"chunk_index": index, "page": 0})
+            chunks=(Document(page_content=text, metadata={"chunk_index": index, "page": index if pages else 0})
                     for index, text in enumerate(chunks)),
             work_document_dir=self.data_dir / "work" / document_id, embedding=KeywordEmbeddings(),
             embedding_metadata=dict(META))
@@ -149,13 +149,13 @@ def _chat_in(project: str) -> str:
     return chat
 
 
-def _search(chat: str, query: str) -> str:
+def _search(chat: str, query: str, **how: str) -> str:
     from row_bot.agent import _current_thread_id_var
     from row_bot.tools.documents_tool import DocumentsTool
 
     token = _current_thread_id_var.set(chat)
     try:
-        return DocumentsTool().execute(query)
+        return DocumentsTool().execute(query, **how)
     finally:
         _current_thread_id_var.reset(token)
 
@@ -256,6 +256,9 @@ def test_a_project_search_never_widens_while_its_documents_are_read_or_unreadabl
         found = _search(_chat_in(seeds), query)
         assert "this project's 1 document" in found and "renews in March" not in found
         assert found.index("Not searched:") < found.index('"Uploaded brief.txt"') < found.index('"Seed list.txt"')
+    # Reading all of one that isn't read yet says that too, not only that it has no such document.
+    whole = _search(_chat_in(seeds), "every date", mode="deep_read", document="Uploaded brief.txt")
+    assert "Garden notes.txt" in whole and '"Uploaded brief.txt": already in Knowledge but not read yet' in whole
 
     acme = _project(client, headers, "Acme")
     assert _add(client, headers, acme, ["doc-acme"]).status_code == 200

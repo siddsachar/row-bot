@@ -50,13 +50,16 @@ pytestmark = pytest.mark.subsystem
 # query replaced six tools (on demand, so tool_search's catalog names four fewer).
 # Raised to 34,626 (24 Dec 2026, 5.6), +5: tool_search's catalog names media_delete (deleting a chat's file, on
 # demand).
-BUDGET = 34_626
+# Raised to 34,867 (25 Dec 2026, 5.6 H4), +241, the smallest raise: documents takes a mode and a document, so a
+# question about a whole document (every deadline, what it is about) no longer gets five passages of it.
+BUDGET = 34_867
 SNAPSHOT = Path(__file__).resolve().parents[2] / "snapshots" / "tools" / "plain_chat_tool_set.txt"
 # The same chat with a code folder (23 Dec 2026, 5.6, tools audit WP7): its Git and sandbox steps are on demand,
 # and developer_preview_patch and developer_git_status became developer_apply_patch's dry run and
 # developer_workspace_info: 45,584 -> 41,056. Then 41,211 (+155) on top of WP3d: read_url's YouTube transcript
 # (+139), and search_conversations listing with no query and tool_search's shorter catalog (+16).
-CODE_FOLDER_BUDGET = 41_211
+# Then 41,450 (+239) for the documents tool's modes (H4), as above.
+CODE_FOLDER_BUDGET = 41_450
 CODE_FOLDER_SNAPSHOT = SNAPSHOT.with_name("code_folder_tool_set.txt")
 OPTIONAL_DEFAULT_MODULES = ("row_bot.tools.developer_tool", "row_bot.tools.chart_tool", "row_bot.tools.browser_tool")
 MODEL = "anthropic:claude-test"

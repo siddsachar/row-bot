@@ -203,6 +203,11 @@ const EXACT: Record<string, Verb> = {
   page_update: verb('Changed a page', 'Changing a page', LayoutTemplate),
   page_read: verb('Read a page', 'Reading a page', LayoutTemplate),
   save_memory: verb('Saved a memory', 'Saving a memory', Brain),
+  documents: verb(
+    'Looked in your documents',
+    'Looking in your documents',
+    FileText,
+  ),
   search_memory: verb('Searched memory', 'Searching memory', Brain),
   update_memory: verb('Updated a memory', 'Updating a memory', Brain),
   media_delete: verb('Deleted a file', 'Deleting a file', Trash2),
@@ -630,6 +635,13 @@ export function writingLabel(name: string, bytes: number): string {
   return `${describe(name)?.running ?? 'Preparing the next step'} · ${size}`;
 }
 
+/** A document read in full, section by section (H4): "Reading section 12 of 41". */
+export function readingLabel(done = 0, total = 0): string {
+  return total > 1
+    ? `Reading section ${done} of ${total}`
+    : 'Reading the document';
+}
+
 export function stepIcon(name: string): LucideIcon {
   return describe(name)?.icon ?? Wrench;
 }
@@ -709,16 +721,19 @@ const SETTING_NAMES: Record<string, string> = {
   keep_awake: 'Keep the computer awake',
 };
 
-export function keyArgument(safeInput: string | undefined): string {
+export function keyArgument(
+  safeInput: string | undefined,
+  limit?: number,
+): string {
   const source = (safeInput ?? '').trim();
   if (!source) return '';
   let parsed: unknown;
   try {
     parsed = JSON.parse(source);
   } catch {
-    return clip(source);
+    return clip(source, limit);
   }
-  if (typeof parsed === 'string') return clip(compactUrl(parsed));
+  if (typeof parsed === 'string') return clip(compactUrl(parsed), limit);
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return '';
   const record = parsed as Record<string, unknown>;
   if (typeof record.setting === 'string' && record.setting)
@@ -727,7 +742,7 @@ export function keyArgument(safeInput: string | undefined): string {
   if (typeof record.conversation === 'string' && 'message' in record)
     return /^[\da-f-]{8,}$/i.test(record.conversation.trim())
       ? ''
-      : clip(record.conversation);
+      : clip(record.conversation, limit);
   for (const key of KEY_ARGUMENTS) {
     const value = record[key];
     if (typeof value === 'string' && value.trim())
@@ -737,6 +752,7 @@ export function keyArgument(safeInput: string | undefined): string {
           : key === 'query' || key === 'q'
             ? `“${value.trim()}”`
             : value,
+        limit,
       );
     if (typeof value === 'number') return String(value);
   }
@@ -744,7 +760,7 @@ export function keyArgument(safeInput: string | undefined): string {
     (value): value is string =>
       typeof value === 'string' && Boolean(value.trim()),
   );
-  return strings.length === 1 ? clip(compactUrl(strings[0])) : '';
+  return strings.length === 1 ? clip(compactUrl(strings[0]), limit) : '';
 }
 
 export type ActivitySummary = {

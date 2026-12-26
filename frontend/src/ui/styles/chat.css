@@ -1379,10 +1379,9 @@ button.conversation-waiting-chip:hover {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* What will run, whole: it is what Approve says yes to. */
 .approval-card-argument {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   color: var(--text-secondary);
   font: var(--text-12) / 18px var(--font-mono);
 }
@@ -5827,6 +5826,12 @@ a.chat-document-name:hover {
 }
 .menu-item-label small {
   display: block;
+  color: var(--text-muted);
+  font-size: var(--text-12);
+}
+.menu-note {
+  max-width: 300px;
+  padding: 6px 10px;
   color: var(--text-muted);
   font-size: var(--text-12);
 }

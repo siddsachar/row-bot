@@ -60,6 +60,10 @@ one chat can run a whole project.
 
 ### Documents
 
+- **Answers from a whole document** - ask Row-Bot to list every deadline in a contract, and it reads all of it for your
+  question, one section after another, and shows which one it's on. **Stop** keeps what it has found, so the same
+  question carries on from there. If the model isn't on this computer, Row-Bot asks first, once for each chat, document
+  and model. Ask what a document covers, and it answers from the summary and sections it already has.
 - **Removed documents are really gone after 30 days** - when you remove a document, Row-Bot deletes its copy of the file
   30 days later, and the copy in your wiki vault unless you edited it. **This also covers documents you removed before
   this update**: earlier versions kept those copies for good, and now their 30 days start when you update. A damaged
@@ -76,9 +80,24 @@ one chat can run a whole project.
 
 - **Your answer decides the card** - an approval card is decided by what you answer, also when you change the chat's
   approval level while it waits. The new level counts for what comes after, and Block lets nothing through.
+- **Change the approval level while Row-Bot works** - it counts from Row-Bot's next action. Work Row-Bot does by itself,
+  like a workflow or a helper agent, only gets stricter. A stricter level from `/approval` in a chat app counts from the
+  next action too. Activity shows each change. Settings that must wait until Row-Bot is done now say so when you tap
+  them, on the phone and on the computer.
+- **An agent's own approval level now counts in chats too** - an agent set to Ask asks, also in a chat on Auto or
+  Hands-off. The chat shows the level Row-Bot really works on. Your own choice for the chat counts again once you choose
+  another agent.
 - **Downloads ask in plain words** - when Row-Bot needs to download something once, its card says what for and how big,
   such as "To transcribe this, Row-Bot needs a one-time 486 MB speech download.", with **Download** and **Not now**.
   Where it comes from and its licence are still on the card. Cards in chat apps keep Approve and Deny.
+- **You approve only what you can read** - on your phone's Home and in Buddy's window, **Approve** is there while the
+  whole request is on screen: what will run, in which folder, and why the reviewer asked you. When some of it doesn't
+  fit, **Review** opens all of it. While Row-Bot uses your computer, Buddy's bar grows to show the whole request with
+  **Approve** and **Deny**, clear of what it asks about, and goes back once you answer; one that needs more than a third
+  of the screen is approved in Row-Bot. An approval card no longer cuts a long command to one line.
+- **See all of what gets sent** - when Row-Bot is about to send from an app on your computer, its approval shows
+  everyone in the To box and the whole message. Before, it stopped after 160 characters. A very long message says that
+  it was cut, and how long it is.
 
 ### Chats, Tools And Answers
 

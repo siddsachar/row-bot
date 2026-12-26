@@ -143,6 +143,30 @@ def test_the_pill_moves_to_a_known_display_and_edge_only_and_the_stage_cant_move
     assert stage_callback(host, pill)({"action": "layout", "expanded": True}) is None
 
 
+def test_the_pill_grows_for_a_request_up_to_a_third_of_its_display_and_goes_back():
+    native = Native(scale=1.5)
+    host, made, _ = make(native)
+    host.show()
+    pill = stage_callback(host, made[2])
+    ask = {"action": "stage_pill", "side": "bottom", "display": [0, 0, 3840, 2100]}
+    assert pill({**ask, "height": 210}) == {"accepted": True}
+    grown = native.calls[-1][2]
+    assert (grown.width, grown.height) == (round(PILL_WIDTH * 1.5), 315)
+    assert grown.bottom == 2100 - round(PILL_MARGIN * 1.5)  # It grows away from its edge.
+    assert pill({**ask, "height": 5000}) == {"accepted": True}
+    assert native.calls[-1][2].height == 700
+    assert pill({**ask, "height": 3}) == {"accepted": True}
+    assert native.calls[-1][2] == pill_frame(MAIN, 1.5, "bottom")
+    assert pill(ask) == {"accepted": True}
+    assert native.calls[-1][2] == pill_frame(MAIN, 1.5, "bottom")
+    placed = len(native.calls)
+    for height in (True, "300", None, float("nan"), float("inf")):
+        assert pill({**ask, "height": height}) is None
+    assert pill({**ask, "width": 900}) is None
+    assert stage_callback(host, made[0])({**ask, "height": 210}) is None
+    assert len(native.calls) == placed
+
+
 def test_done_closes_every_stage_window_and_a_closed_window_answers_nothing():
     host, made, _ = make(Native())
     host.show()

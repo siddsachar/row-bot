@@ -1127,6 +1127,7 @@ export type ConversationAppPayload = {
   "on": boolean;
 };
 export type ConversationApprovalView = {
+  "agent_level"?: "block" | "approve" | "auto" | "full" | null;
   "full_autonomy_available": boolean;
   "full_autonomy_confirmed": boolean;
 };
@@ -2243,8 +2244,10 @@ export type FromEditor = {
 };
 export type GenerationActivity = {
   "bytes"?: number;
-  "state": "thinking" | "writing";
+  "done"?: number;
+  "state": "thinking" | "writing" | "reading";
   "tool"?: string;
+  "total"?: number;
 };
 export type GenerationActivityEvent = {
   "conversation_id": string;
@@ -13245,6 +13248,7 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "description": "What the chat's approval control needs to offer Hands-off.",
 "properties": {
+"agent_level": {"anyOf":[{"enum":["approve","auto","block","full"],"type":"string"},{"type":"null"}],"default":null,"title":"Agent Level"},
 "full_autonomy_available": {"title":"Full Autonomy Available","type":"boolean"},
 "full_autonomy_confirmed": {"title":"Full Autonomy Confirmed","type":"boolean"},
 },
@@ -15312,8 +15316,10 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "bytes": {"default":0,"minimum":0,"title":"Bytes","type":"integer"},
-"state": {"enum":["thinking","writing"],"title":"State","type":"string"},
+"done": {"default":0,"minimum":0,"title":"Done","type":"integer"},
+"state": {"enum":["reading","thinking","writing"],"title":"State","type":"string"},
 "tool": {"default":"","maxLength":120,"title":"Tool","type":"string"},
+"total": {"default":0,"minimum":0,"title":"Total","type":"integer"},
 },
 "required": ["state"],
 "title": "GenerationActivity",

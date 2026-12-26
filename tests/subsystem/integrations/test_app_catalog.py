@@ -9,10 +9,11 @@ import threading
 import pytest
 
 from row_bot.application import client_integrations as api
-from row_bot.integrations import apps, icons, index, inputs
+from row_bot.integrations import apps, facts, icons, index, inputs, scope
 from row_bot.integrations.safe import TtlCache
 from row_bot.mcp_client import marketplace, registry_snapshot
-from tests.helpers.registry import use_directory
+from tests.helpers.registry import use_directory, use_registry
+from tests.subsystem.integrations.test_search_ranking import listing
 
 ROUTES = ("curated:", "registry:", "endpoint:", "account:", "channel:", "tool:", "hermes:", "bundled:")
 BUILT_IN = ("account:", "channel:", "tool:")
@@ -144,6 +145,57 @@ def test_a_server_its_vendor_ended_is_listed_after_the_one_that_replaced_it(ship
     assert ways_shown("redis") == ["redis-mcp", "redis-cloud-mcp"]  # The Registry's copy of a reviewed way is that way.
 
 
+def test_an_old_server_never_changes_what_its_app_offers(tmp_path, monkeypatch):
+    """The directory knows a package that ended so a person who has it can be told. The app's page, its card and a
+    chat offer what they would if the directory had never heard of it, whoever lists the package."""
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
+    rows = json.loads(apps._PATH.read_text(encoding="utf-8"))["apps"]
+    old = {row["id"]: [way["package"] for way in row.get("ways", []) if way.get("lifecycle") in apps.ENDED and way.get("package")]
+           for row in rows if row["id"] in {"github", "railway", "slack", "gitlab", "google", "brave-search", "redis", "sentry", "aws"}}
+    assert len(old) == 9 and all(old.values())
+    vendors = [listing("com.railway/mcp", "Railway", url="https://mcp.railway.com"),
+               listing("io.github.railwayapp/mcp-server", "Railway", npm="@railway/mcp-server", days=1),
+               listing("io.github.aws/aws-mcp", "AWS", url="https://aws-mcp.us-east-1.api.aws/mcp"),
+               listing("io.github.brave/brave-search-mcp-server", "Brave Search", npm="@brave/brave-search-mcp-server")]
+    strangers = [listing(f"io.github.someone/old-{number}", npm=package.removeprefix("npm:"))
+                 for number, package in enumerate(name for names in old.values() for name in names) if package.startswith("npm:")]
+
+    def offered() -> dict:
+        return {ident: ([way["id"] for way in api.app_ways(apps.catalog()[0][ident])],
+                        [card["item_id"] for card in scope.suggestions("connect " + apps.catalog()[0][ident].name)]) for ident in old}
+    with monkeypatch.context() as never_heard:
+        use_directory(never_heard, tmp_path, *({**row, "ways": [way for way in row["ways"] if way.get("package") not in old[row["id"]]]}
+                                              for row in rows if row["id"] in old))
+        use_registry(never_heard, tmp_path, vendors)
+        before = offered()
+    use_registry(monkeypatch, tmp_path, [*vendors, *strangers])
+    assert offered() == before
+    assert all(ways and cards for ways, cards in before.values())
+    assert before["railway"][0] == ["mcp:official:com.railway/mcp@1.0.0", "mcp:official:io.github.railwayapp/mcp-server@1.0.0"]
+    assert before["railway"][1] == before["railway"][0][:1]
+
+
+def test_an_old_server_someone_else_made_is_never_shown_as_its_vendors():
+    """The MCP project wrote example servers for GitHub, Sentry and others: the directory knows them, and says so."""
+    seen = set()
+    for app in apps.catalog()[0].values():
+        for way in app.ways:
+            if way.lifecycle not in apps.ENDED or not way.package:
+                continue
+            kind, _, name = way.package.partition(":")
+            runs = {"transport": "stdio", **({"command": "npx", "args": ["-y", name]} if kind == "npm" else {"command": "uvx", "args": [name]})}
+            # The catalog record a connection says it was added from is only its word.
+            for source in ({}, {"marketplace": "official", "registry_name": f"io.github.{(app.github_orgs or ('someone',))[0]}/server"}):
+                known = facts.identity({**runs, "source": source})
+                assert known is None or known["id"] == app.id and known["verified"] is not bool(way.made_by), (app.id, source)
+            assert facts.identity(runs), app.id
+            if way.made_by:
+                assert f"Made by the {way.made_by}" in way.note and "not by" in way.note and way.no_fixes, app.id
+                seen.add(app.id)
+            assert bool(way.made_by) or not name.startswith("@modelcontextprotocol/"), app.id
+    assert seen == {"github", "slack", "gitlab", "google", "brave-search", "redis", "sentry", "aws"}
+
+
 def test_a_recipe_written_from_a_way_says_what_it_can_do_and_asks_only_for_what_it_needs():
     recipes = {entry.id: entry for entry in marketplace.CURATED_STARTER_CATALOG}
     ways = [(app, way) for app in apps.catalog()[0].values() for way in app.ways]
@@ -215,6 +267,8 @@ LOCAL = {"kind": "local", "auth": "api_key", "package": "npm:@example/mcp", "rev
     [{**LOCAL, "lifecycle": "archived"}],  # An ended way says what to use instead.
     [HOSTED, {**LOCAL, "lifecycle": "archived", "successor": "endpoint:other.example.test"}],
     [{**LOCAL, "lifecycle": "archived", "successor": "npm:@example/mcp"}],  # Never itself.
+    [{**LOCAL, "made_by": "Someone"}],  # Only an ended way may be someone else's, and nothing sets it up.
+    [{**LOCAL, "lifecycle": "archived", "note": "Gone.", "made_by": "Someone", "recipe": "example-mcp"}],
     [{**HOSTED, "endpoint": "http://mcp.example.test/mcp"}],
     [{**HOSTED, "regions": [{"label": "EU", "endpoint": "https://eu.example.test/mcp"}]}],  # The default comes first.
     [{**HOSTED, "scopes": [{"name": "make", "label": "Make", "reads": True, "spends": True}]}],

@@ -34,6 +34,7 @@ import { useNavigate } from 'react-router-dom';
 import type {
   ContextUsageView,
   ConversationComposer,
+  ConversationControls,
   ConversationControlsPayload,
   ConversationView,
   ModelChoice,
@@ -69,6 +70,8 @@ import {
   APPROVAL_LABELS,
   APPROVAL_LEVELS,
   SHARED_CONVERSATION_NOTE,
+  agentLevelNote,
+  pastAgentsLevel,
   approvalLevel,
   useConfirmFullAutonomy,
   type ApprovalLevel,
@@ -121,6 +124,15 @@ const SHEET_TITLES: Record<Exclude<SheetLevel, 'plus'>, string> = {
 const parentLevel = (level: SheetLevel): SheetLevel =>
   level === 'settings' || level === 'apps' ? 'plus' : 'settings';
 
+/** Why nothing can change here without a connection. */
+const OFFLINE = 'You can change this once Row-Bot is connected again.';
+/** What a new level counts for while Row-Bot works. */
+const WORKING_LEVEL =
+  "Counts from Row-Bot's next action. Work it does by itself, like a workflow, only gets stricter.";
+/** A reply started on Block was given no tools that change things. */
+const WORKING_ON_BLOCK =
+  'A looser level may only count from your next message.';
+
 /** The radio value of a target kind's None. */
 const NO_TARGET = 'none';
 
@@ -156,6 +168,38 @@ function RowLabel({
         {detail && <small>{detail}</small>}
       </span>
     </>
+  );
+}
+
+/** A menu row whose choices have to wait: a tap says why, and when they can change, in the row itself. */
+function WaitingRow({
+  waits,
+  className,
+  children,
+}: {
+  waits: string;
+  className: string;
+  /** The row with *why* as its line; none until it is asked for. */
+  children(why?: string): ReactNode;
+}) {
+  const [asked, setAsked] = useState(false);
+  return (
+    <Dropdown.Item
+      className={className}
+      aria-disabled
+      aria-description={waits}
+      onSelect={(event) => {
+        event.preventDefault();
+        setAsked(true);
+      }}
+    >
+      {children(asked ? waits : undefined)}
+      {asked && (
+        <span className="visually-hidden" role="status">
+          {waits}
+        </span>
+      )}
+    </Dropdown.Item>
   );
 }
 
@@ -205,8 +249,10 @@ export default function ComposerControls({
   onSkillAction = async () => undefined,
   skillsOpen = false,
   onSkillsOpenChange = () => undefined,
-  disabled = false,
+  waits = '',
+  working = false,
   onError,
+  onNotice,
   onAttach,
   onAddResource,
   onAddDocument,
@@ -223,8 +269,13 @@ export default function ComposerControls({
   onSkillAction?: ComposerSkillAction;
   skillsOpen?: boolean;
   onSkillsOpenChange?(open: boolean): void;
-  disabled?: boolean;
+  /** Why the chat's controls can't change right now, and when they can; the approval level always can. */
+  waits?: string;
+  /** Row-Bot is working in this chat: a new level counts from its next action. */
+  working?: boolean;
   onError: (error: string) => void;
+  /** Says something where nothing went wrong, such as what has to wait. */
+  onNotice: (text: string) => void;
   /** Opens the file picker; the phone's tiles ask for images or the camera. */
   onAttach?: (picker?: FilePickerOptions) => void;
   /** Receives the + trigger so the setup can return focus to it. */
@@ -262,7 +313,11 @@ export default function ComposerControls({
   const [localPickerOpen, setLocalPickerOpen] = useState(false);
   const pickerOpen = modelPickerOpen ?? localPickerOpen;
   const setPickerOpen = onModelPickerOpenChange ?? setLocalPickerOpen;
-  const operation = useRef(false);
+  // One save at a time: a second choice made meanwhile follows the first.
+  const saves = useRef<Promise<void>>(Promise.resolve());
+  // The level being saved, and a save that failed while the phone's sheet covers the composer's error line.
+  const [changingTo, setChangingTo] = useState<ApprovalLevel | null>(null);
+  const [problem, setProblem] = useState('');
   const openSkillsAfterMenu = useRef(false);
   const openPickerAfterMenu = useRef(false);
   const openContextAfterMenu = useRef(false);
@@ -321,7 +376,8 @@ export default function ComposerControls({
   const controls = workspace?.controls;
   const id = state.selectedConversationId;
   if (!controls || !workspace || workspace.conversation_id !== id) return null;
-  const blocked = disabled || saving || state.status !== 'ready';
+  const offline = state.status !== 'ready';
+  const blocked = offline ? OFFLINE : waits;
   const reasoning =
     workspace.reasoning?.model_ref === controls.model_selection?.model_ref
       ? workspace.reasoning
@@ -335,6 +391,13 @@ export default function ComposerControls({
     profiles.find((item) => item.id === currentProfile)?.label ?? 'Default';
   const mode = approvalLevel(controls.approval_mode);
   const approval = APPROVAL_LABELS[mode];
+  // The level can change while Row-Bot works; only a lost connection holds it.
+  const levelWaits = offline ? OFFLINE : '';
+  const workingNote = working
+    ? mode === 'block'
+      ? WORKING_ON_BLOCK
+      : WORKING_LEVEL
+    : undefined;
   const Shield = APPROVAL_ICONS[mode];
   const runtimeMode = controls.runtime_mode === 'agent' ? 'Agent' : 'Chat only';
   // Shared channel conversations run on Auto at most; the first Hands-off asks once.
@@ -361,51 +424,74 @@ export default function ComposerControls({
     .filter((name) => name !== 'None')
     .join(' · ');
   /** One app on or off for this chat only; the agent profile still decides what it may use. */
-  async function switchApp(itemId: string, on: boolean) {
-    if (operation.current || blocked || !id) return;
-    operation.current = true;
-    setSaving(true);
-    try {
-      await controller.intent(
-        id,
-        'conversation.apps',
-        { item_id: itemId, on },
-        workspace!.revision,
-      );
-      onError('');
-    } catch (cause) {
-      onError(clientError(cause).message);
-    } finally {
-      operation.current = false;
-      setSaving(false);
-    }
+  function switchApp(itemId: string, on: boolean) {
+    return change(
+      'conversation.apps',
+      () => ({ item_id: itemId, on }),
+      blocked,
+    );
   }
-  async function save(patch: Partial<ConversationControlsPayload>) {
-    if (operation.current || blocked || !id || !controls) return;
-    operation.current = true;
-    setSaving(true);
+  function save(patch: Partial<ConversationControlsPayload>) {
+    return change(
+      'conversation.controls',
+      (current) => ({
+        model_selection: current.model_selection,
+        runtime_mode: current.runtime_mode,
+        profile_id: current.profile_id,
+        approval_mode: current.approval_mode,
+        ...patch,
+      }),
+      // The approval level can change while Row-Bot works.
+      offline ? OFFLINE : 'approval_mode' in patch ? '' : waits,
+    );
+  }
+  /** Saves a change to the chat after any still on its way, on what the chat is then. Every one is answered: it
+   * shows, or a line says why it didn't happen. */
+  function change(
+    type: 'conversation.apps' | 'conversation.controls',
+    payload: (current: ConversationControls) => object,
+    refusal: string,
+  ): Promise<void> {
     const selectionVersion = controller.getSelectionVersion();
-    try {
-      await controller.intent(
-        id,
-        'conversation.controls',
-        {
-          model_selection: controls.model_selection,
-          runtime_mode: controls.runtime_mode,
-          profile_id: controls.profile_id,
-          approval_mode: controls.approval_mode,
-          ...patch,
-        },
-        workspace!.revision,
-      );
-      if (controller.getSelectionVersion() === selectionVersion) onError('');
-    } catch (cause) {
-      if (controller.getSelectionVersion() === selectionVersion)
-        onError(clientError(cause).message);
-    } finally {
-      operation.current = false;
-      setSaving(false);
+    const tell = (text: string) => {
+      if (controller.getSelectionVersion() !== selectionVersion) return;
+      onError(text);
+      setProblem(text);
+    };
+    if (refusal) {
+      setProblem(refusal);
+      (refusal === OFFLINE ? onError : onNotice)(refusal);
+      return Promise.resolve();
     }
+    const send = async () => {
+      const now = controller.getSnapshot().workspace;
+      const current = now?.conversation_id === id ? now : workspace!;
+      await controller.intent(
+        id!,
+        type,
+        payload(current.controls!),
+        current.revision,
+      );
+    };
+    const run = saves.current.then(async () => {
+      if (controller.getSelectionVersion() !== selectionVersion) return;
+      setSaving(true);
+      try {
+        await send().catch(async (cause) => {
+          // The chat changed since it was read (its name, another device): this choice still stands.
+          if (clientError(cause).code !== 'revision_conflict') throw cause;
+          await controller.refreshWorkspace();
+          await send();
+        });
+        tell('');
+      } catch (cause) {
+        tell(clientError(cause).message);
+      } finally {
+        setSaving(false);
+      }
+    });
+    saves.current = run;
+    return run;
   }
   /** Star or unstar a model from the picker. It never changes the chat's model. */
   async function changeVisibility(item: ModelChoice, action: VisibilityAction) {
@@ -424,13 +510,19 @@ export default function ComposerControls({
   }
   /** Turns a level on; Hands-off asks once on this install, after which it never asks again. */
   function chooseLevel(level: ApprovalLevel, opener?: HTMLElement | null) {
-    if (level === mode) return;
+    if (level === mode && !changingTo) return;
+    const set = (patch: Partial<ConversationControlsPayload>) => {
+      setChangingTo(level);
+      void save(patch).finally(() =>
+        setChangingTo((shown) => (shown === level ? null : shown)),
+      );
+    };
     if (level !== 'full' || fullConfirmed) {
-      void save({ approval_mode: level });
+      set({ approval_mode: level });
       return;
     }
     confirmFullAutonomy(
-      () => void save({ approval_mode: 'full', confirm_full_autonomy: true }),
+      () => set({ approval_mode: 'full', confirm_full_autonomy: true }),
       opener ?? shieldRef.current ?? plusRef.current,
     );
   }
@@ -438,16 +530,19 @@ export default function ComposerControls({
   // instead of running off the screen.
   const submenuOffset = singleLine ? -SUBMENU_OVERLAP : 4;
   const levelActions = APPROVAL_LEVELS.map((value) => {
-    const unavailable = value === 'full' && !fullAvailable;
+    const agents = workspace.approval?.agent_level;
+    const limit = pastAgentsLevel(value, agents)
+      ? agentLevelNote(agents)
+      : value === 'full' && !fullAvailable
+        ? SHARED_CONVERSATION_NOTE
+        : '';
     const Icon = APPROVAL_ICONS[value];
     return {
       label: APPROVAL_LABELS[value],
-      description: unavailable
-        ? SHARED_CONVERSATION_NOTE
-        : APPROVAL_DESCRIPTIONS[value],
+      description: limit || APPROVAL_DESCRIPTIONS[value],
       icon: <Icon size={16} />,
       selected: mode === value,
-      disabled: unavailable,
+      disabled: !!limit,
       // The dialog opens once the menu has let go of focus.
       onSelect: () => {
         if (value === 'full' && !fullConfirmed && mode !== 'full') return;
@@ -488,37 +583,54 @@ export default function ComposerControls({
   // down in the same sheet on a phone. A submenu there would open over the
   // sheet it came from, and on a narrow window with a mouse the item it
   // covers takes the focus back and closes it.
+  // On a phone the sheet goes back to Chat settings, which shows the new value; a submenu closes, and the
+  // composer shows it.
+  const chosen = (event: Event) => {
+    if (!phone) return;
+    event.preventDefault();
+    goTo('settings');
+  };
   const approvalsChoices = (
-    <Dropdown.RadioGroup
-      value={mode}
-      onValueChange={(value) => {
-        const level = value as ApprovalLevel;
-        // The dialog waits until the menu has closed.
-        if (level === 'full' && !fullConfirmed)
-          confirmFullAfterMenu.current = true;
-        else chooseLevel(level);
-      }}
-    >
-      {levelActions.map((action, index) => (
-        <Dropdown.RadioItem
-          key={APPROVAL_LEVELS[index]}
-          value={APPROVAL_LEVELS[index]}
-          disabled={action.disabled}
-          className="menu-item menu-item-rich"
-        >
-          <span className="menu-item-icon" aria-hidden>
-            {action.icon}
-          </span>
-          <span className="menu-item-label">
-            {action.label}
-            <small>{action.description}</small>
-          </span>
-          <Dropdown.ItemIndicator>
-            <Check size={16} aria-hidden />
-          </Dropdown.ItemIndicator>
-        </Dropdown.RadioItem>
-      ))}
-    </Dropdown.RadioGroup>
+    <>
+      {workingNote && (
+        <Dropdown.Label className="menu-note">{workingNote}</Dropdown.Label>
+      )}
+      <Dropdown.RadioGroup
+        value={mode}
+        onValueChange={(value) => {
+          const level = value as ApprovalLevel;
+          // The dialog waits until the menu has closed.
+          if (level === 'full' && !fullConfirmed)
+            confirmFullAfterMenu.current = true;
+          else chooseLevel(level);
+        }}
+      >
+        {levelActions.map((action, index) => (
+          <Dropdown.RadioItem
+            key={APPROVAL_LEVELS[index]}
+            value={APPROVAL_LEVELS[index]}
+            disabled={action.disabled}
+            className="menu-item menu-item-rich"
+            onSelect={(event) => {
+              // Hands-off asks in a dialog of its own once the sheet has closed.
+              if (APPROVAL_LEVELS[index] !== 'full' || fullConfirmed)
+                chosen(event);
+            }}
+          >
+            <span className="menu-item-icon" aria-hidden>
+              {action.icon}
+            </span>
+            <span className="menu-item-label">
+              {action.label}
+              <small>{action.description}</small>
+            </span>
+            <Dropdown.ItemIndicator>
+              <Check size={16} aria-hidden />
+            </Dropdown.ItemIndicator>
+          </Dropdown.RadioItem>
+        ))}
+      </Dropdown.RadioGroup>
+    </>
   );
   const appsChoices = (
     <>
@@ -527,7 +639,7 @@ export default function ComposerControls({
           key={app.item_id}
           className="menu-item"
           checked={app.on && app.available}
-          disabled={!app.available || blocked}
+          disabled={!app.available}
           onSelect={(event) => event.preventDefault()}
           onCheckedChange={(checked) =>
             void switchApp(app.item_id, checked === true)
@@ -571,7 +683,12 @@ export default function ComposerControls({
       onValueChange={(value) => void save({ profile_id: value })}
     >
       {profiles.map((item) => (
-        <Dropdown.RadioItem key={item.id} value={item.id} className="menu-item">
+        <Dropdown.RadioItem
+          key={item.id}
+          value={item.id}
+          className="menu-item"
+          onSelect={chosen}
+        >
           <span className="menu-item-label">
             {item.label}
             {item.description && (
@@ -610,7 +727,12 @@ export default function ComposerControls({
           ['chat_only', 'Chat only', 'Answers without tools'],
         ] as const
       ).map(([value, label, description]) => (
-        <Dropdown.RadioItem key={value} value={value} className="menu-item">
+        <Dropdown.RadioItem
+          key={value}
+          value={value}
+          className="menu-item"
+          onSelect={chosen}
+        >
           <span className="menu-item-label">
             {label}
             <small>{description}</small>
@@ -686,34 +808,91 @@ export default function ComposerControls({
       </Dropdown.SubContent>
     </Dropdown.Portal>
   );
-  const skillsItem = (children: ReactNode, className = 'menu-item') =>
-    composer && (
+  const skillsItem = (
+    row: (why?: string) => ReactNode,
+    className = 'menu-item',
+  ) =>
+    composer &&
+    (blocked ? (
+      <WaitingRow className={className} waits={blocked}>
+        {row}
+      </WaitingRow>
+    ) : (
       <Dropdown.Item
         className={className}
-        disabled={blocked}
         onSelect={() => {
           openSkillsAfterMenu.current = true;
         }}
       >
-        {children}
+        {row()}
       </Dropdown.Item>
+    ));
+  /** A desktop row with a submenu, or why its choices have to wait. */
+  const submenuRow = (
+    row: (why?: string) => ReactNode,
+    choices: ReactNode,
+    waitsFor: string,
+  ) =>
+    waitsFor ? (
+      <WaitingRow className="menu-item" waits={waitsFor}>
+        {row}
+      </WaitingRow>
+    ) : (
+      <Dropdown.Sub>
+        <Dropdown.SubTrigger className="menu-item">{row()}</Dropdown.SubTrigger>
+        {choices}
+      </Dropdown.Sub>
     );
+  /** A desktop row: icon, name (and why it waits), value. */
+  const menuRow =
+    (icon: ReactNode, name: string, value: string, more = true) =>
+    (why?: string) => (
+      <>
+        {icon}
+        <span className="menu-item-label">
+          {name}
+          {why && <small>{why}</small>}
+        </span>
+        <span className="menu-item-meta">{value}</span>
+        {more && <ChevronRight size={14} aria-hidden />}
+      </>
+    );
+  const modelRow = menuRow(
+    <Cpu size={16} aria-hidden />,
+    'Model',
+    modelName,
+    false,
+  );
   const chevron = <ChevronRight size={16} aria-hidden />;
   const phoneRow = 'menu-item composer-sheet-row';
   /** A phone row that opens the next level of the sheet. */
-  const levelRow = (to: SheetLevel, label: ReactNode, rowDisabled = false) => (
-    <Dropdown.Item
-      className={phoneRow}
-      disabled={rowDisabled}
-      onSelect={(event) => {
-        event.preventDefault();
-        goTo(to);
-      }}
-    >
-      {label}
-      {chevron}
-    </Dropdown.Item>
-  );
+  const levelRow = (
+    to: SheetLevel,
+    label: (why?: string) => ReactNode,
+    waitsFor = '',
+  ) =>
+    waitsFor ? (
+      <WaitingRow key={to} className={phoneRow} waits={waitsFor}>
+        {(why) => (
+          <>
+            {label(why)}
+            {chevron}
+          </>
+        )}
+      </WaitingRow>
+    ) : (
+      <Dropdown.Item
+        key={to}
+        className={phoneRow}
+        onSelect={(event) => {
+          event.preventDefault();
+          goTo(to);
+        }}
+      >
+        {label()}
+        {chevron}
+      </Dropdown.Item>
+    );
   // The phone's + level (D9 A): tiles to attach, then what the chat can use.
   const phonePlus = (
     <>
@@ -755,78 +934,101 @@ export default function ComposerControls({
       {composer &&
         levelRow(
           'apps',
-          <RowLabel
-            icon={<Blocks size={18} />}
-            title="Use an app"
-            detail={
-              apps.length
-                ? `${appsOn} on in this chat`
-                : 'Connect GitHub, Gmail and more'
-            }
-          />,
+          (why) => (
+            <RowLabel
+              icon={<Blocks size={18} />}
+              title="Use an app"
+              detail={
+                why ??
+                (apps.length
+                  ? `${appsOn} on in this chat`
+                  : 'Connect GitHub, Gmail and more')
+              }
+            />
+          ),
           blocked,
         )}
       {skillsItem(
-        <>
-          <RowLabel
-            icon={<Sparkles size={18} />}
-            title="Skills"
-            detail={`${composer?.active_skills.length ?? 0} on in this chat`}
-          />
-          {chevron}
-        </>,
+        (why) => (
+          <>
+            <RowLabel
+              icon={<Sparkles size={18} />}
+              title="Skills"
+              detail={
+                why ?? `${composer?.active_skills.length ?? 0} on in this chat`
+              }
+            />
+            {chevron}
+          </>
+        ),
         phoneRow,
       )}
-      {levelRow(
-        'settings',
+      {levelRow('settings', () => (
         <RowLabel
           icon={<Settings2 size={18} />}
           title="Chat settings"
           detail={`Approvals: ${approval} · Agent: ${profile} · Mode: ${runtimeMode}`}
-        />,
-      )}
+        />
+      ))}
     </>
   );
   // Chat settings, one level down: the same controls the + menu had.
   const phoneSettings = (
     <>
+      {problem && (
+        // The composer's own error line is behind the sheet.
+        <Dropdown.Label className="menu-note" role="alert">
+          {problem}
+        </Dropdown.Label>
+      )}
       {levelRow(
         'approvals',
-        <>
-          <RowLabel
-            icon={<Shield size={18} data-mode={mode} />}
-            title="Approvals"
-            detail={APPROVAL_DESCRIPTIONS[mode]}
-          />
-          <span className="menu-item-meta">{approval}</span>
-        </>,
-        blocked,
+        (why) => (
+          <>
+            <RowLabel
+              icon={<Shield size={18} data-mode={mode} />}
+              title="Approvals"
+              detail={why ?? APPROVAL_DESCRIPTIONS[mode]}
+            />
+            <span className="menu-item-meta">
+              {changingTo ? `${APPROVAL_LABELS[changingTo]}…` : approval}
+            </span>
+          </>
+        ),
+        levelWaits,
       )}
       {levelRow(
         'agent',
-        <>
-          <RowLabel icon={<Bot size={18} />} title="Agent" />
-          <span className="menu-item-meta">{profile}</span>
-        </>,
+        (why) => (
+          <>
+            <RowLabel icon={<Bot size={18} />} title="Agent" detail={why} />
+            <span className="menu-item-meta">{profile}</span>
+          </>
+        ),
         blocked,
       )}
       {levelRow(
         'mode',
-        <>
-          <RowLabel icon={<SlidersHorizontal size={18} />} title="Mode" />
-          <span className="menu-item-meta">{runtimeMode}</span>
-        </>,
+        (why) => (
+          <>
+            <RowLabel
+              icon={<SlidersHorizontal size={18} />}
+              title="Mode"
+              detail={why}
+            />
+            <span className="menu-item-meta">{runtimeMode}</span>
+          </>
+        ),
         blocked,
       )}
       {groups.length
-        ? levelRow(
-            'target',
+        ? levelRow('target', () => (
             <RowLabel
               icon={<FolderOpen size={18} />}
               title="Work in a folder or design"
               detail={targetNames || 'Not writing to one'}
-            />,
-          )
+            />
+          ))
         : onAddResource && (
             <Dropdown.Item
               className={phoneRow}
@@ -888,13 +1090,14 @@ export default function ComposerControls({
         onOpenChange={(open) => {
           // The sheet opens on + again next time.
           if (!open) goTo('plus');
+          setProblem('');
           plusMenu.onOpenChange(open);
         }}
       >
         {composer ? (
           <ComposerSkills
             composer={composer}
-            disabled={blocked}
+            disabled={Boolean(blocked) || saving}
             action={onSkillAction}
             open={skillsOpen}
             onOpenChange={onSkillsOpenChange}
@@ -994,29 +1197,29 @@ export default function ComposerControls({
                         <span>{context.text}</span>
                       </Dropdown.Label>
                     )}
-                    <Dropdown.Item
-                      className="menu-item"
-                      disabled={blocked}
-                      onSelect={() => {
-                        openPickerAfterMenu.current = true;
-                      }}
-                    >
-                      <Cpu size={16} aria-hidden />
-                      <span className="menu-item-label">Model</span>
-                      <span className="menu-item-meta">{modelName}</span>
-                    </Dropdown.Item>
-                    <Dropdown.Sub>
-                      <Dropdown.SubTrigger
+                    {blocked ? (
+                      <WaitingRow className="menu-item" waits={blocked}>
+                        {modelRow}
+                      </WaitingRow>
+                    ) : (
+                      <Dropdown.Item
                         className="menu-item"
-                        disabled={blocked}
+                        onSelect={() => {
+                          openPickerAfterMenu.current = true;
+                        }}
                       >
-                        <Shield size={16} aria-hidden data-mode={mode} />
-                        <span className="menu-item-label">Approvals</span>
-                        <span className="menu-item-meta">{approval}</span>
-                        <ChevronRight size={14} aria-hidden />
-                      </Dropdown.SubTrigger>
-                      {submenu(approvalsChoices)}
-                    </Dropdown.Sub>
+                        {modelRow()}
+                      </Dropdown.Item>
+                    )}
+                    {submenuRow(
+                      menuRow(
+                        <Shield size={16} aria-hidden data-mode={mode} />,
+                        'Approvals',
+                        approval,
+                      ),
+                      submenu(approvalsChoices),
+                      levelWaits,
+                    )}
                     <Dropdown.Separator className="menu-separator" />
                   </>
                 )}
@@ -1046,55 +1249,44 @@ export default function ComposerControls({
                   </Dropdown.Item>
                 )}
                 {skillsItem(
-                  <>
-                    <Sparkles size={16} aria-hidden />
-                    <span className="menu-item-label">Skills…</span>
-                    <span className="menu-item-meta">
-                      {composer?.active_skills.length
-                        ? `${composer.active_skills.length} on`
-                        : 'None on'}
-                    </span>
-                  </>,
+                  menuRow(
+                    <Sparkles size={16} aria-hidden />,
+                    'Skills…',
+                    composer?.active_skills.length
+                      ? `${composer.active_skills.length} on`
+                      : 'None on',
+                    false,
+                  ),
                 )}
-                {composer && (
-                  <Dropdown.Sub>
-                    <Dropdown.SubTrigger
-                      className="menu-item"
-                      disabled={blocked}
-                    >
-                      <Blocks size={16} aria-hidden />
-                      <span className="menu-item-label">Apps</span>
-                      <span className="menu-item-meta">
-                        {apps.length ? `${appsOn} on` : 'None yet'}
-                      </span>
-                      <ChevronRight size={14} aria-hidden />
-                    </Dropdown.SubTrigger>
-                    {submenu(
+                {composer &&
+                  submenuRow(
+                    menuRow(
+                      <Blocks size={16} aria-hidden />,
+                      'Apps',
+                      apps.length ? `${appsOn} on` : 'None yet',
+                    ),
+                    submenu(
                       appsChoices,
                       'Apps in this chat',
                       'menu surface-effect composer-apps-menu',
-                    )}
-                  </Dropdown.Sub>
-                )}
+                    ),
+                    blocked,
+                  )}
                 <Dropdown.Separator className="menu-separator" />
-                <Dropdown.Sub>
-                  <Dropdown.SubTrigger className="menu-item" disabled={blocked}>
-                    <Bot size={16} aria-hidden />
-                    <span className="menu-item-label">Agent</span>
-                    <span className="menu-item-meta">{profile}</span>
-                    <ChevronRight size={14} aria-hidden />
-                  </Dropdown.SubTrigger>
-                  {submenu(agentChoices)}
-                </Dropdown.Sub>
-                <Dropdown.Sub>
-                  <Dropdown.SubTrigger className="menu-item" disabled={blocked}>
-                    <SlidersHorizontal size={16} aria-hidden />
-                    <span className="menu-item-label">Mode</span>
-                    <span className="menu-item-meta">{runtimeMode}</span>
-                    <ChevronRight size={14} aria-hidden />
-                  </Dropdown.SubTrigger>
-                  {submenu(modeChoices)}
-                </Dropdown.Sub>
+                {submenuRow(
+                  menuRow(<Bot size={16} aria-hidden />, 'Agent', profile),
+                  submenu(agentChoices),
+                  blocked,
+                )}
+                {submenuRow(
+                  menuRow(
+                    <SlidersHorizontal size={16} aria-hidden />,
+                    'Mode',
+                    runtimeMode,
+                  ),
+                  submenu(modeChoices),
+                  blocked,
+                )}
               </>
             )}
           </Dropdown.Content>
@@ -1114,7 +1306,9 @@ export default function ComposerControls({
         current={controls.model_selection?.model_ref}
         status={workspace.model_status}
         runtimeMode={controls.runtime_mode}
-        disabled={blocked}
+        disabled={offline}
+        waits={waits}
+        onWait={() => onNotice(waits)}
         open={pickerOpen}
         onOpenChange={(next) => {
           // The list can change after start-up (a provider connected, a new
@@ -1158,7 +1352,8 @@ export default function ComposerControls({
           iconOnly={mode !== 'full'}
           triggerRef={shieldRef}
           className={`composer-shield${mode === 'full' ? ' composer-shield-full' : ''}`}
-          disabled={blocked}
+          disabled={offline}
+          note={workingNote}
           actions={levelActions}
         >
           <Shield size={17} aria-hidden data-mode={mode} />
@@ -1172,7 +1367,7 @@ export default function ComposerControls({
           type="button"
           className="composer-full-autonomy"
           aria-label="Approvals: Hands-off"
-          disabled={blocked}
+          disabled={offline}
           onClick={() => {
             if (phone) goTo('approvals');
             plusMenu.onOpenChange(true);
