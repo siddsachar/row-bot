@@ -368,6 +368,7 @@ def _launch_app(
         # make UI select hydration look like a user model change.
         "ROW_BOT_DOCS_FAKE_PROVIDERS": "0" if real_data else "1",
         "ROW_BOT_DOCS_REAL_DATA": "1" if real_data else "0",
+        "ROW_BOT_INSTALL_COUNT": "0",  # never counted as an installation
         LAUNCH_SECRET_ENV: launcher_secret,
     }
     if not real_data:

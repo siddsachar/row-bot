@@ -151,7 +151,8 @@ class Launcher:
     """The native launcher under test, stopped with everything it started."""
 
     def __init__(self, command: list[str], data_dir: Path, log: Path) -> None:
-        env = {**os.environ, "ROW_BOT_DATA_DIR": str(data_dir), "PYTHONIOENCODING": "utf-8"}
+        env = {**os.environ, "ROW_BOT_DATA_DIR": str(data_dir), "PYTHONIOENCODING": "utf-8",
+               "ROW_BOT_INSTALL_COUNT": "0"}  # never counted as an installation
         self.log = log
         self._out = log.open("w", encoding="utf-8")
         self.proc = subprocess.Popen(  # noqa: S603 - the installed launcher

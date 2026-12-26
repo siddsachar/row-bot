@@ -164,6 +164,7 @@ def _owned_app(
         "ROW_BOT_DOCS_REDUCE_MOTION": "1",
         "ROW_BOT_MARKETING_CAPTURE": "1",
         "ROW_BOT_MARKETING_KNOWLEDGE_IDS": ",".join(knowledge_entry_ids),
+        "ROW_BOT_INSTALL_COUNT": "0",  # never counted as an installation
         LAUNCH_SECRET_ENV: secret,
     }
     process = subprocess.Popen(

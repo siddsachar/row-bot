@@ -108,6 +108,7 @@ def private_environment(short: Path, port: int, token: str) -> dict[str, str]:
         "ROW_BOT_TEST_MODE": "1", "ROW_BOT_DOCS_CAPTURE": "1", "ROW_BOT_DOCS_REAL_DATA": "0",
         "ROW_BOT_DOCS_DISABLE_NETWORK": "1", "ROW_BOT_DOCS_DISABLE_AUTOSTART": "1",
         "ROW_BOT_DOCS_FAKE_PROVIDERS": "1", "ROW_BOT_DOCS_REDUCE_MOTION": "1",
+        "ROW_BOT_INSTALL_COUNT": "0",  # never counted as an installation
         "P1_BROWSER_CONTROL_TOKEN": token, "P2_ALLOWED_PORT": str(port),
         "ROW_BOT_LAUNCH_SECRET": secrets.token_urlsafe(32),
         "HF_HOME": str(short / "hf-cache"), "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1",

@@ -44,6 +44,14 @@ def test_fixture_build_is_isolated_and_explicit(
 
 
 
+def test_the_browser_tests_app_is_never_counted_as_an_installation(tmp_path: Path, monkeypatch) -> None:
+    from tests.browser.client_foundation.run_browser import private_environment
+
+    monkeypatch.setenv("ROW_BOT_INSTALL_COUNT", "1")
+
+    assert private_environment(tmp_path / "run", 8126, "token")["ROW_BOT_INSTALL_COUNT"] == "0"
+
+
 def test_a_failed_runs_summary_names_the_tests_that_did_not_pass_and_why() -> None:
     from tests.browser.client_foundation.run_browser import failure_summary
 
