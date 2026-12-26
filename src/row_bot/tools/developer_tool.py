@@ -584,7 +584,7 @@ def _create_pull_request(title: str = "", body: str = "", draft: bool = True) ->
             "tool": "developer_create_pull_request",
             "label": "Open pull request",
             "description": f"Open a {'draft ' if draft else ''}pull request from {workspace.name}: {title}",
-            "args": {"workspace": workspace.name, "title": title, "draft": draft},
+            "args": {"workspace": workspace.name, "title": title, "draft": draft, **({"body": body} if body else {})},
         })
         if not approval:
             return "Pull request cancelled by user."

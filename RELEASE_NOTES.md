@@ -98,6 +98,12 @@ one chat can run a whole project.
 - **See all of what gets sent** - when Row-Bot is about to send from an app on your computer, its approval shows
   everyone in the To box and the whole message. Before, it stopped after 160 characters. A very long message says that
   it was cut, and how long it is.
+- **Chat apps show the whole request too** - in Telegram, Slack, Discord, WhatsApp and SMS, a long request comes in
+  several messages, with **Approve** only under the last one. One that is too long (more than 3 SMS, or 8 messages
+  elsewhere) or didn't all get through has only **Deny**, and says what to do.
+- **Each answer goes to its own request** - in Telegram, Slack and Discord, the buttons on an earlier request no longer
+  answer a newer one. Where a plain "yes" could mean another request, Row-Bot asks for a short code, like YES 47. A
+  plain "no" denies whatever waits in that chat.
 
 ### Chats, Tools And Answers
 
@@ -106,6 +112,9 @@ one chat can run a whole project.
 - **File edits leave Git's own files alone** - Row-Bot's file edits don't change `.git`, in a code folder or anywhere
   else. Branches and commits go through Git, as before, and files like `.gitignore` and `.github` are edited as usual.
   In a code folder inside a bigger repository, a patch now lands in that folder.
+- **A new chat leaves you where you are** - over a slow connection, a new chat could move you to its message box after
+  you had already pressed something else, which on a phone brought up the keyboard. It now goes there only if you haven't,
+  and what you type while the chat still opens is all in the box.
 
 ### Apps
 

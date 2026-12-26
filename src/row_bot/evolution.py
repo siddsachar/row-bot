@@ -1599,10 +1599,10 @@ def _updated_instructions_for_patch(skill: Any, payload: dict[str, Any]) -> str:
 def _preview_for_gate(proposal: dict[str, Any]) -> str:
     preview = proposal.get("preview") if isinstance(proposal.get("preview"), dict) else {}
     if proposal.get("proposal_type") == "patch_skill":
-        return str(preview.get("diff") or "")[:3000]
+        return str(preview.get("diff") or "")
     if proposal.get("proposal_type") == "send_feedback":
         draft = preview.get("feedback_draft") if isinstance(preview.get("feedback_draft"), dict) else {}
-        return str(draft.get("body") or "")[:3000]
+        return str(draft.get("body") or "")
     if proposal.get("proposal_type") == "create_skill":  # Read as words on the person's card, never as data (F10).
         name = str(preview.get("display_name") or preview.get("skill_name") or "")
         lines = [f"Adds the skill “{name}”: {str(preview.get('description') or '').strip()}"]
@@ -1617,8 +1617,8 @@ def _preview_for_gate(proposal: dict[str, Any]) -> str:
             shown += (f"… (the first 1,200 characters; about {int(preview.get('estimated_tokens') or 0):,} tokens "
                       "in all)")
         lines += ["", "Its instructions:", shown]
-        return "\n".join(lines)[:3000]
-    return json.dumps(preview, indent=2, ensure_ascii=False)[:3000]
+        return "\n".join(lines)
+    return json.dumps(preview, indent=2, ensure_ascii=False)
 
 
 def apply_proposal(
