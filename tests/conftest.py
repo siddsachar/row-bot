@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import ast
 import builtins
 import errno
 import gc
 import importlib
+import importlib.util
 import io
 import ipaddress
 import itertools
@@ -353,17 +355,46 @@ def _put_back_row_bot_modules(before: dict[str, tuple[types.ModuleType, Any]]) -
     )
 
 
-def _put_back_the_pause(before: dict[str, tuple[types.ModuleType, Any]]) -> None:
-    """Give a module that this test was the first to import LangGraph's own ``interrupt``.
+def _names_taken(module: types.ModuleType) -> dict[str, list[tuple[str, str]]]:
+    """The names *module* takes from others as it loads (``from x import y as z``): z, and each (x, y) it may be."""
+    try:
+        tree = ast.parse(Path(module.__file__ or "").read_bytes())
+    except (OSError, SyntaxError):
+        return {}
+    taken: dict[str, list[tuple[str, str]]] = {}
+    own: set[str] = set()  # Also bound by the module itself: its own value, never put back.
+    waiting = list(tree.body)
+    while waiting:
+        node = waiting.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            own.add(node.name)
+            continue
+        if isinstance(node, ast.ImportFrom):
+            source = importlib.util.resolve_name("." * node.level + (node.module or ""), module.__package__)
+            for name in node.names:
+                taken.setdefault(name.asname or name.name, []).append((source, name.name))
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            own.add(node.id)
+        waiting.extend(ast.iter_child_nodes(node))
+    return {name: sources for name, sources in taken.items() if name not in own}
 
-    ``row_bot.agent`` imports it by name. A test that answers the cards itself patches ``langgraph.types.interrupt``,
-    and when the agent was first imported meanwhile, it kept that test's answer for the rest of the process: no
-    later turn ever paused for the person (12 workflow tests failed after the browser tool's).
+
+def _put_back_names_taken(before: dict[str, tuple[types.ModuleType, Any]]) -> None:
+    """Give the modules that this test was the first to import the real things they take by name.
+
+    A module loaded while a test has a function patched keeps the test's stand-in for the rest of the process, since
+    undoing the patch only reaches the module it was made on. ``row_bot.agent`` never paused for the person again
+    after a test that answers the cards itself (12 workflow tests failed after the browser tool's), and
+    ``providers.readiness`` could check no model after a headless run's (the backup model's tests failed).
     """
-    langgraph_types = sys.modules.get("langgraph.types")
     for name, (module, _spec) in _row_bot_modules().items():
-        if langgraph_types is not None and name not in before and "interrupt" in vars(module):
-            module.interrupt = langgraph_types.interrupt
+        if name in before:
+            continue
+        for taken, sources in _names_taken(module).items():
+            real = [vars(sys.modules[source])[original] for source, original in sources
+                    if source in sys.modules and original in vars(sys.modules[source])]
+            if taken in vars(module) and real and not any(vars(module)[taken] is value for value in real):
+                setattr(module, taken, real[0])
 
 
 # Credentials in the environment are put back too. Saving a key writes os.environ outside
@@ -412,13 +443,11 @@ def pytest_runtest_teardown(item: pytest.Item, nextitem: pytest.Item | None):
     before = item.stash.get(_ROW_BOT_MODULES, {})
     try:
         result = yield
-    except BaseException:
-        _put_back_row_bot_modules(before)
-        raise
     finally:
         _put_back_credential_env(item.stash.get(_CREDENTIAL_ENV, _credential_env()))
-        _put_back_the_pause(before)
-    if message := _put_back_row_bot_modules(before):
+        message = _put_back_row_bot_modules(before)
+        _put_back_names_taken(before)
+    if message:
         pytest.fail(message, pytrace=False)
     if nextitem is None or nextitem.path != item.path:
         _keep_out_of_later_collections()  # What a file's tests imported stays too.
