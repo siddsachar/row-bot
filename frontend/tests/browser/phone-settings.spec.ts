@@ -232,7 +232,13 @@ for (const phone of PHONES)
     test('Settings starts where the other tabs do, and every control keeps a finger’s size, also with larger text', async ({
       page,
     }) => {
-      for (const path of ['', '?view=more', '/appearance', '/models', '/voice']) {
+      for (const path of [
+        '',
+        '?view=more',
+        '/appearance',
+        '/models',
+        '/voice',
+      ]) {
         await page.goto(`/app-v2/settings${path}`);
         await expect(title(page)).toBeVisible();
         // Past ‹, a page's name starts where Knowledge's does.
