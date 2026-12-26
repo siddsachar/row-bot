@@ -1340,6 +1340,38 @@ it('shows a file’s change as code, whatever the file says', async () => {
   ]);
 });
 
+it('shows a one-line change whole, and says when a longer one goes on', async () => {
+  const lines = (count: number) =>
+    ['Changes a.py (+1 −1)', '@@ -1,7 +1,7 @@']
+      .concat(Array.from({ length: count - 2 }, (_, line) => ` line ${line}`))
+      .join('\n');
+  approval.mockResolvedValue({
+    ...view,
+    file_changes: true,
+    actions: [lines(10), lines(10)],
+    safe_argument_summary: '',
+  });
+  const { unmount } = render(
+    <ApprovalCard id="approval-a" conversationId="conversation-a" />,
+  );
+  expect(await screen.findAllByText('Changes a.py (+1 −1)')).toHaveLength(2);
+  expect(screen.queryByText(/There’s more than fits here/)).toBeNull();
+  unmount();
+
+  approval.mockResolvedValue({
+    ...view,
+    file_changes: true,
+    reason: lines(11),
+    safe_argument_summary: '',
+  });
+  render(<ApprovalCard id="approval-a" conversationId="conversation-a" />);
+  expect(
+    await screen.findByText(
+      'There’s more than fits here. Read it all in Details.',
+    ),
+  ).toBeVisible();
+});
+
 it('lists every action that one yes covers', async () => {
   approval.mockResolvedValue({
     ...view,

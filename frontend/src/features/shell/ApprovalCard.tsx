@@ -291,6 +291,8 @@ function isLong(text: string, characters = LONG_REASON, lines = 8): boolean {
   return text.length > characters || text.split('\n').length > lines;
 }
 const longAction = (words: string) => isLong(words, 400, 6);
+/** A one-line change with the lines around it always shows whole. */
+const longChange = (words: string) => isLong(words, 900, 10);
 
 /** Said under a text the card doesn't show to its end: nothing is approved unread without knowing it. */
 function MoreInDetails({ texts }: { texts: string[] }) {
@@ -320,7 +322,12 @@ function ActionList({
   return (
     <ol className="approval-card-actions-list">
       {actions.map((words, index) => (
-        <li key={index} data-long={longAction(words) || undefined}>
+        <li
+          key={index}
+          data-long={
+            (fileChanges ? longChange : longAction)(words) || undefined
+          }
+        >
           {fileChanges ? (
             <ChangeText text={words} />
           ) : (
@@ -713,6 +720,8 @@ export default function ApprovalCard({
   const risk = view?.risk_class || hint?.risk_class || 'unknown';
   // A post on X (N7) shows exactly what goes out, and as whom, in place of the reason.
   const post = view?.x_post ?? null;
+  const longReason =
+    !!view && (view.file_changes ? longChange : isLong)(reasonWords(view));
   // The reason names every field already when an app's tool asks; the key argument would repeat one.
   const argument =
     post || (view && fieldsWritten(view))
@@ -1100,7 +1109,11 @@ export default function ApprovalCard({
                   actions={view.actions}
                   fileChanges={view.file_changes}
                 />
-                <MoreInDetails texts={view.actions.filter(longAction)} />
+                <MoreInDetails
+                  texts={view.actions.filter(
+                    view.file_changes ? longChange : longAction,
+                  )}
+                />
               </>
             ) : (
               <>
@@ -1111,7 +1124,7 @@ export default function ApprovalCard({
                     reasonWords(view).includes('\n') ||
                     undefined
                   }
-                  data-long={isLong(reasonWords(view)) || undefined}
+                  data-long={longReason || undefined}
                 >
                   {view.file_changes ? (
                     <ChangeText text={reasonWords(view)} />
@@ -1121,7 +1134,7 @@ export default function ApprovalCard({
                 </span>
                 <MoreInDetails
                   texts={
-                    isLong(reasonWords(view))
+                    longReason
                       ? [reasonWords(view)]
                       : argument.length >= 400
                         ? [argument]

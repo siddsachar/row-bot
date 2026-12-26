@@ -1380,8 +1380,12 @@ button.conversation-waiting-chip:hover {
 .file-change code[data-line='place'] {
   color: var(--text-muted);
 }
+.approval-card-actions-list [data-long] .file-change,
+.approval-card-reason[data-long]:has(.file-change) {
+  -webkit-line-clamp: 10;
+}
 .approval-detail .approval-card-actions-list [data-long] span {
-  -webkit-line-clamp: none;
+  display: block;
 }
 .approval-card-changed {
   display: flex;
