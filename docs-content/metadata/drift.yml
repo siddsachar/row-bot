@@ -1,0 +1,74 @@
+# The docs drift checks' ledger (scripts/docs/drift/run.py, the Docs drift workflow).
+#
+# allowed: findings that are right on purpose, each with why: another product's screens, a page telling
+#   the history of a move, a note for contributors. An entry without a page applies to every page.
+# known: what was already wrong when the checks were added (PLAN T1), to fix in the docs. A run fails
+#   when an entry no longer matches, so fixing a page means deleting its line here: the list only shrinks.
+#   Add nothing to it: fix the page, or allow the finding with why.
+#   `python scripts/docs/drift/run.py --list-known` prints what the checks find beyond the allowed list.
+
+allowed:
+  # Railway's own screens (operations/hosting, getting-started/on-railway, troubleshooting/hosted).
+  - {check: settings-paths, page: getting-started/on-railway.mdx, text: Settings › Networking, why: "Railway's service settings"}
+  - {check: settings-paths, page: operations/hosting.mdx, text: Settings › Deploy, why: "Railway's service settings"}
+  - {check: settings-paths, page: operations/hosting.mdx, text: Settings › Source, why: "Railway's service settings"}
+  - {check: settings-paths, page: troubleshooting/hosted.mdx, text: Settings › Deploy, why: "Railway's service settings"}
+  - {check: ui-labels, page: getting-started/on-railway.mdx, text: Create my Row-Bot, why: "the button on Row-Bot's Railway template"}
+  - {check: ui-labels, page: getting-started/on-railway.mdx, text: Deploy Now, why: "Railway's button"}
+  # Other products' screens a setup walks through.
+  - {check: settings-paths, page: learning/hugging-face.mdx, text: Settings › Connected apps, why: "Hugging Face's settings"}
+  - {check: ui-labels, page: learning/personal-model.mdx, text: I agree, why: "Hugging Face's licence page"}
+  - {check: ui-labels, page: guides/own-model-server.mdx, text: Serve on Local Network, why: "LM Studio's server settings"}
+  - {check: ui-labels, page: guides/own-model-server.mdx, text: Require Authentication, why: "LM Studio's server settings"}
+  - {check: ui-labels, page: integrations/accounts.mdx, text: App registrations, why: "the Microsoft Entra admin center"}
+  - {check: ui-labels, page: integrations/accounts.mdx, text: New registration, why: "the Microsoft Entra admin center"}
+  - {check: ui-labels, page: integrations/accounts.mdx, text: Public client/native (mobile & desktop), why: "the Microsoft Entra admin center"}
+  - {check: ui-labels, page: integrations/accounts.mdx, text: Allow public client flows, why: "the Microsoft Entra admin center"}
+  - {check: ui-labels, page: integrations/channels.mdx, text: Install to Workspace, why: "Slack's app settings"}
+  - {check: ui-labels, page: integrations/channels.mdx, text: Basic Information › App-Level Tokens, why: "Slack's app settings"}
+  - {check: ui-labels, page: integrations/channels.mdx, text: Generate Token and Scopes, why: "Slack's app settings"}
+  - {check: ui-labels, page: integrations/channels.mdx, text: Message Content Intent, why: "Discord's developer portal"}
+  - {check: ui-labels, page: chat/tools-approvals-and-terminal.mdx, text: Create a page, why: "an example app tool's name (Notion › Create a page)"}
+  # Where a page used to be: what's new, and the pages its old links open.
+  - {check: settings-paths, page: getting-started/whats-new.mdx, text: Settings › Documents to Knowledge, why: "5.6 moved it"}
+  - {check: settings-paths, page: getting-started/whats-new.mdx, text: Settings › Documents to Settings, why: "5.6 moved it"}
+  - {check: settings-paths, page: faq/index.mdx, text: Settings › Documents, why: "where it was before 5.6"}
+  - {check: settings-paths, page: settings/documents.mdx, text: Settings › Documents is part of, why: "the old page's stub"}
+  - {check: settings-paths, page: settings/models.mdx, text: Settings › Documents open it here, why: "old links"}
+  - {check: settings-paths, page: settings/knowledge.mdx, text: Settings › Memory, why: "old links"}
+  # For contributors: running the live GitHub test.
+  - {check: env-vars, page: extending/index.mdx, text: ROW_BOT_GITHUB_LIVE_DATA, why: "the live test's own setting"}
+  - {check: env-vars, page: extending/index.mdx, text: ROW_BOT_GITHUB_LIVE, why: "the live test's own setting"}
+
+known:
+  - {check: settings-paths, page: chat/reasoning-controls.mdx, text: Settings -> Providers}
+  - {check: settings-paths, page: chat/tools-approvals-and-terminal.mdx, text: Settings › Devices}
+  - {check: settings-paths, page: configuration/models-and-providers.mdx, text: Settings -> Providers}
+  - {check: settings-paths, page: configuration/models-and-providers.mdx, text: Settings -> Models}
+  - {check: settings-paths, page: guides/progressive-tools-and-skills.mdx, text: Settings → Tools}
+  - {check: settings-paths, page: integrations/mcp.mdx, text: Settings › System › AI components}
+  - {check: settings-paths, page: operations/docker.mdx, text: Settings → Devices & remote}
+  - {check: settings-paths, page: operations/docker.mdx, text: Settings → Models}
+  - {check: settings-paths, page: operations/docker.mdx, text: Settings → Models under Search}
+  - {check: settings-paths, page: operations/docker.mdx, text: Settings → Models lists the}
+  - {check: settings-paths, page: operations/docker.mdx, text: Settings → Models with its}
+  - {check: settings-paths, page: privacy-safety/index.mdx, text: Settings › Devices}
+  - {check: settings-paths, page: voice-and-buddy/index.mdx, text: Settings -> Voice}
+  - {check: ui-labels, page: chat/reasoning-controls.mdx, text: Advanced -> Reasoning}
+  - {check: ui-labels, page: chat/tools-approvals-and-terminal.mdx, text: Addresses on this computer}
+  - {check: ui-labels, page: getting-started/coming-from-hermes.mdx, text: Past chats from state.db}
+  - {check: ui-labels, page: guides/morning-brief.mdx, text: Edit brief}
+  - {check: ui-labels, page: guides/morning-brief.mdx, text: Turn off the morning brief}
+  - {check: metadata-routes, page: docs-content/metadata/settings.yml, text: 'pages.learning.docs_route: /docs/settings/'}
+  - {check: metadata-routes, page: docs-content/metadata/settings.yml, text: 'pages.storage.docs_route: /docs/operations/'}
+  - {check: metadata-routes, page: docs-content/metadata/home_tabs.yml, text: 'tabs.workflows.docs_route: /docs/home/workflows'}
+  - {check: metadata-routes, page: docs-content/metadata/home_tabs.yml, text: 'tabs.knowledge.docs_route: /docs/home/knowledge'}
+  - {check: metadata-routes, page: docs-content/metadata/home_tabs.yml, text: 'tabs.monitor.docs_route: /docs/home/monitor'}
+  - {check: metadata-routes, page: docs-content/metadata/home_tabs.yml, text: 'tabs.learning.docs_route: /docs/home/'}
+  - {check: metadata-routes, page: docs-content/metadata/ui_surfaces.yml, text: 'surfaces.home_workflows.docs_page: /docs/home/workflows'}
+  - {check: metadata-routes, page: docs-content/metadata/screenshots.yml, text: 'screenshots.home-workflows.docs_pages: /docs/home/workflows'}
+  - {check: metadata-routes, page: docs-content/metadata/screenshots.yml, text: 'screenshots.knowledge-graph.docs_pages: /docs/home/knowledge'}
+  - {check: metadata-routes, page: docs-content/metadata/screenshots.yml, text: 'screenshots.home-knowledge.docs_pages: /docs/home/knowledge'}
+  - {check: metadata-routes, page: docs-content/metadata/screenshots.yml, text: 'screenshots.home-monitor.docs_pages: /docs/home/monitor'}
+  - {check: version-words, page: getting-started/index.mdx, text: What's New In 5.3}
+  - {check: version-words, page: index.mdx, text: What's New In 5.3}
