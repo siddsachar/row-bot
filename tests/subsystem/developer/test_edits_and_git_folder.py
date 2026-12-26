@@ -272,8 +272,8 @@ def test_line_endings_in_the_copy_are_what_plain_git_gives(folder, data, setting
                  (" ", data.decode().split("\n")[0]), ("-", data.decode().split("\n")[1]),
                  ("+", "changed" + ("\r" if data.split(b"\n")[1].endswith(b"\r") else "")),
                  (" ", data.decode().split("\n")[2]))))
-    plain = subprocess.run(["git", "apply", "--whitespace=nowarn", "-"], cwd=folder.root.parent / "plain", input=patch,
-                           text=True, capture_output=True, check=False)
+    plain = subprocess.run(["git", "apply", "--whitespace=nowarn", "-"], cwd=folder.root.parent / "plain",
+                           input=patch.encode("utf-8"), capture_output=True, check=False)
 
     folder.said(folder.tool._apply_patch, patch)
 
