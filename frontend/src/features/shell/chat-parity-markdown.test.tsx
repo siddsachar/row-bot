@@ -93,10 +93,15 @@ it('starts a pipe table immediately after prose and handles GFM forms safely', (
   expect(tables[0].parentElement).toHaveClass('markdown-table-scroll');
 });
 
-it('opens a cited document page in place (H5)', () => {
+it.each([
+  '/?tab=knowledge&view=documents&doc=0f8c-4b1e_a&page=3',
+  // As a model writes it at times, without its first slash.
+  '?tab=knowledge&view=documents&doc=0f8c-4b1e_a&page=3',
+  '/app-v2/?tab=knowledge&view=documents&doc=0f8c-4b1e_a&page=3',
+])('opens a cited document page in place, from %s (H5)', (address) => {
   render(
     <MemoryRouter>
-      <SafeMarkdown text="Rent is monthly [Lease.pdf, p. 3](/?tab=knowledge&view=documents&doc=0f8c-4b1e_a&page=3)." />
+      <SafeMarkdown text={`Rent is monthly [Lease.pdf, p. 3](${address}).`} />
     </MemoryRouter>,
   );
   const cited = screen.getByRole('link', { name: 'Lease.pdf, p. 3' });

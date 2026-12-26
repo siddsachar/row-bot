@@ -134,3 +134,36 @@ def test_an_email_and_its_approval_card_both_name_the_chat(monkeypatch) -> None:
 
     ((arguments, card),) = calls
     assert arguments["body"] == card["message"] == "It was Kitchen plans."
+
+
+CITED = "The rent is monthly ([Lease.pdf, p. 3]({}))."
+
+
+@pytest.mark.parametrize("address", [
+    "/?tab=knowledge&view=documents&doc=0f8c-4b1e&page=3",
+    "/app-v2/?tab=knowledge&view=documents&doc=0f8c-4b1e&page=3",
+    "?tab=knowledge&view=documents&doc=0f8c-4b1e&page=3",
+])
+def test_a_cited_document_reads_as_its_name_and_page_where_nothing_opens_it(threads, address) -> None:
+    here = _chat(threads, "Today")
+
+    assert chat_links.as_words(CITED.format(address)) == "The rent is monthly (Lease.pdf, p. 3)."
+    assert chat_links.with_names(CITED.format(address), viewer=here) == "The rent is monthly (Lease.pdf, p. 3)."
+    # Somebody else's page with a tab of its own stays a link.
+    outside = CITED.format("https://example.test/?tab=knowledge")
+    assert chat_links.as_words(outside) == outside
+
+
+def test_an_email_and_a_pdf_name_the_document_they_cite(tmp_path, monkeypatch) -> None:
+    from row_bot.tools import filesystem_tool, gmail_tool
+
+    cited = CITED.format("/?tab=knowledge&view=documents&doc=0f8c-4b1e&page=3")
+    assert gmail_tool._readable({"message": cited})["message"] == "The rent is monthly (Lease.pdf, p. 3)."
+
+    printed: list[str] = []
+    monkeypatch.setattr(filesystem_tool, "ask_to_save", lambda name, *_args, **_kwargs: (tmp_path / name, ""))
+    monkeypatch.setattr(filesystem_tool, "_render_pdf", lambda content, _path: printed.append(content) or "Saved.")
+
+    filesystem_tool._make_export_to_pdf_tool(str(tmp_path)).invoke({"content": cited, "filename": "rent"})
+
+    assert printed == ["The rent is monthly (Lease.pdf, p. 3)."]
