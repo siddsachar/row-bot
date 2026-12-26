@@ -489,8 +489,10 @@ class Consequence:
 
     @property
     def incomplete(self) -> bool:
-        """The card can't say all of it: only someone at the window can check the rest."""
-        return self.more or bool(self.unread) or self.cut or self.shown_window != _words(self.window)
+        """The card can't say all of it: only someone at the window can check the rest. Where no controls could be
+        read it may even be a payment, and those are approved only in the app."""
+        return (self.kind == "unknown" or self.more or bool(self.unread) or self.cut
+                or self.shown_window != _words(self.window))
 
     @property
     def shown_window(self) -> str:

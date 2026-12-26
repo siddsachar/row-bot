@@ -162,6 +162,24 @@ def test_a_whole_command_reaches_a_chat_app_and_a_cut_name_isnt_approved_there(t
     assert not _in_a_chat(turn.asked[0]).whole
 
 
+def test_an_action_where_row_bot_reads_no_controls_isnt_approved_in_a_chat_app(turn, desktop):
+    """It may be a payment, and only someone at the window can see whether it is."""
+
+    desktop.windows = [FakeWindow(8401_0001, 8501, "RemoteView.exe", "Office PC - Remote", (0, 0, 800, 600))]
+    desktop.apps = {8401_0001: "RemoteView"}
+    turn.mode = "full"
+    turn.call("screenshot", app="RemoteView")
+    turn.mode, turn.answers = "approve", [False, False]
+
+    turn.call("click", x=60, y=55)
+    turn.call("key", keys="Enter")
+
+    assert len(turn.asked) == 2
+    for card in turn.asked:
+        said = _in_a_chat(card)
+        assert "can't tell whether this sends, pays or deletes" in said.text and not said.whole
+
+
 def test_a_chat_message_says_what_the_box_already_held(turn, desktop):
     """Enter sends the box's own words with the typed ones: both are on the card."""
 
