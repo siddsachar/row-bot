@@ -214,8 +214,12 @@ def _go_to_box(shot: Any) -> Any:
 
 
 def _asks_to_replace(shot: Any) -> bool:
+    """Whether the window asks to replace a file: by its title and what its controls say, never by what a document or
+    a field in it holds, which may well say "already exists" itself."""
+
     words = " ".join([getattr(getattr(shot, "window", None), "title", "") or "",
-                      *(f"{element.label} {element.value}" for element in getattr(shot, "elements", ()) or ())])
+                      *(element.label if policy.role_of(element.role) in policy.HOLDS_WORDS
+                        else f"{element.label} {element.value}" for element in getattr(shot, "elements", ()) or ())])
     return any(word in words.casefold() for word in _REPLACE_WORDS)
 
 

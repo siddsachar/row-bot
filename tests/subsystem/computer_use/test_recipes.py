@@ -28,7 +28,7 @@ def _value(window: FakeWindow, label: str) -> str:
 def _file_dialog(title: str, on_enter, secret: bool = False) -> FakeWindow:
     """Windows' own Save As or Open window: a folder list above the File name box."""
 
-    return FakeWindow(6001, DIALOG, "notepad.exe", title, (150, 150, 800, 520), owner=NOTEPAD, controls=[
+    return FakeWindow(6001_0001, DIALOG, "notepad.exe", title, (150, 150, 800, 520), owner=NOTEPAD, controls=[
         *(FakeControl("ListItem", f"Draft {n}.txt", (200, 80 + 30 * n, 300, 24)) for n in range(6)),
         FakeControl("Edit", "File name:", (120, 420, 500, 28), password=secret),
         FakeControl("Button", "Save" if "Save" in title else "Open", (520, 470, 100, 30)),
@@ -41,7 +41,7 @@ def _notepad(desktop: FakeDesktop, *, unsaved: bool = False, replace: bool = Fal
     def save(desk: FakeDesktop, dialog: FakeWindow) -> None:
         target = Path(_value(dialog, "File name:"))
         if replace and target.exists():
-            desk.open_window(FakeWindow(6001, PROMPT, "notepad.exe", "Confirm Save As", (300, 300, 420, 160),
+            desk.open_window(FakeWindow(6001_0001, PROMPT, "notepad.exe", "Confirm Save As", (300, 300, 420, 160),
                                         owner=DIALOG, controls=[
                                             FakeControl("Text", f"{target.name} already exists.\nDo you want to "
                                                         "replace it?", (20, 20, 380, 40)),
@@ -59,7 +59,7 @@ def _notepad(desktop: FakeDesktop, *, unsaved: bool = False, replace: bool = Fal
 
     def close(desk: FakeDesktop, _window: FakeWindow) -> None:
         if unsaved:
-            desk.open_window(FakeWindow(6001, PROMPT, "notepad.exe", "Notepad", (300, 300, 420, 160),
+            desk.open_window(FakeWindow(6001_0001, PROMPT, "notepad.exe", "Notepad", (300, 300, 420, 160),
                                         owner=NOTEPAD, controls=[
                                             FakeControl("Text", "Do you want to save changes to Untitled?",
                                                         (20, 20, 380, 40)),
@@ -68,13 +68,13 @@ def _notepad(desktop: FakeDesktop, *, unsaved: bool = False, replace: bool = Fal
         else:
             desk.close_window(NOTEPAD)
 
-    window = FakeWindow(6001, NOTEPAD, "notepad.exe", "Untitled - Notepad", (100, 100, 900, 600), controls=[
+    window = FakeWindow(6001_0001, NOTEPAD, "notepad.exe", "Untitled - Notepad", (100, 100, 900, 600), controls=[
         FakeControl("Edit", "Text editor", (10, 60, 860, 480), value="hello")], on_keys={
         "ctrl+shift+s": lambda desk, _w: desk.open_window(_file_dialog("Save as", save, secret)),
         "ctrl+o": lambda desk, _w: desk.open_window(_file_dialog("Open", open_file)),
         "alt+f4": close})
     desktop.windows = [window]
-    desktop.apps = {6001: "Notepad"}
+    desktop.apps = {6001_0001: "Notepad"}
     return window
 
 
@@ -110,6 +110,18 @@ def test_save_as_never_answers_a_replace_prompt_and_says_how_far_it_got(turn, de
     assert "A prompt asks whether to replace notes.txt, which is there already. The recipe never answers it" in said
     assert target.read_text(encoding="utf-8") == "keep me"
     assert not [entry for entry in desktop.inputs if entry["kind"] == "click"]
+
+
+@pytest.mark.parametrize("before", [0, 3_000])
+def test_a_document_that_speaks_of_replacing_a_file_still_saves(turn, desktop, tmp_path, before):
+    window = _notepad(desktop)
+    window.controls[0].value = "x" * before + " If the file already exists, do you want to replace it?"
+    _ready(turn)
+    target = tmp_path / "notes.txt"
+
+    said = turn.call("save_as", path=str(target))
+
+    assert f"Saved as {target}." in said and "A prompt asks" not in said
 
 
 def test_a_path_in_row_bots_private_data_is_refused_before_any_input(turn, desktop, monkeypatch, tmp_path):
@@ -211,7 +223,7 @@ def test_close_leaves_a_save_changes_prompt_to_the_model(turn, desktop):
     assert not [entry for entry in desktop.inputs if entry["kind"] == "click"]
 
 
-@pytest.mark.parametrize("front", [(7101, 7001, "Inbox - Mailer"), (8101, 8001, "Row-Bot")],
+@pytest.mark.parametrize("front", [(7101, 7001_0001, "Inbox - Mailer"), (8101, 8001_0001, "Row-Bot")],
                          ids=["the person's other app", "Row-Bot itself"])
 def test_close_never_sends_alt_f4_while_another_window_is_in_front(turn, desktop, front):
     """Alt+F4 goes to whatever window is in front: checked just before the key, after Notepad was raised."""
@@ -232,7 +244,7 @@ def test_close_never_sends_alt_f4_while_another_window_is_in_front(turn, desktop
     assert {window.window_id for window in desktop.windows} >= {NOTEPAD, front[0]}
 
 
-WORD_PID, WORD, PANE = 6201, 6301, 6302
+WORD_PID, WORD, PANE = 6201_0001, 6301, 6302
 
 
 def test_close_closes_a_pane_of_the_apps_own_though_its_main_window_is_the_one_in_front(turn, desktop):
@@ -267,10 +279,10 @@ def test_close_closes_a_pane_of_the_apps_own_though_its_main_window_is_the_one_i
 def test_close_never_closes_another_window_of_the_same_app_that_is_in_front(turn, desktop):
     """The person's other Notepad window in front: the same program, but not the window Row-Bot works in."""
     _notepad(desktop)
-    desktop.windows.append(FakeWindow(6001, 6199, "notepad.exe", "Diary - Notepad", (0, 0, 800, 600)))
+    desktop.windows.append(FakeWindow(6001_0001, 6199, "notepad.exe", "Diary - Notepad", (0, 0, 800, 600)))
     _ready(turn)
     real = desktop.foreground
-    desktop.foreground = lambda: (6199, 6001, 0)  # It took the front as the key was about to go.
+    desktop.foreground = lambda: (6199, 6001_0001, 0)  # It took the front as the key was about to go.
     try:
         said = turn.call("close")
     finally:
@@ -304,8 +316,8 @@ def mail_takes_the_front(desktop: FakeDesktop, monkeypatch):
 def test_close_brings_the_app_back_to_the_front_before_alt_f4_when_another_window_took_it(
         turn, desktop, mail_takes_the_front):
     _notepad(desktop)
-    desktop.windows.append(FakeWindow(7001, 7101, "mailer.exe", "Inbox - Mailer", (0, 0, 800, 600)))
-    desktop.apps[7001] = "Mailer"
+    desktop.windows.append(FakeWindow(7001_0001, 7101, "mailer.exe", "Inbox - Mailer", (0, 0, 800, 600)))
+    desktop.apps[7001_0001] = "Mailer"
     _ready(turn)
     mail_takes_the_front()
 
@@ -318,8 +330,8 @@ def test_close_brings_the_app_back_to_the_front_before_alt_f4_when_another_windo
 def test_close_with_the_app_kept_behind_sends_nothing_and_names_the_window_in_front(
         turn, desktop, mail_takes_the_front):
     _notepad(desktop)
-    desktop.windows.append(FakeWindow(7001, 7101, "mailer.exe", "Inbox - Mailer", (0, 0, 800, 600)))
-    desktop.apps[7001] = "Mailer"
+    desktop.windows.append(FakeWindow(7001_0001, 7101, "mailer.exe", "Inbox - Mailer", (0, 0, 800, 600)))
+    desktop.apps[7001_0001] = "Mailer"
     _ready(turn)
     mail_takes_the_front()
     desktop.foreground_lock = math.inf  # Windows keeps the person's window in front.

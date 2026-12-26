@@ -55,8 +55,12 @@ import { ProjectDefaults } from './ProjectDefaults';
 import { ProjectDocuments } from './ProjectDocuments';
 import { ProjectMark } from './ProjectMark';
 import { useProjectActions } from './project-actions';
+import { PhonePlace, PhonePlaceActions } from '../shell/PhonePlace';
 import { PhoneBack } from './PhoneProjects';
 import { useProjects } from './projects-store';
+
+const RUN_FROM_ONE_CHAT =
+  'Run from one chat: it plans the work and runs the others';
 
 /**
  * A project's page (5.6): its chats, newest first with its coordinator at the
@@ -96,69 +100,105 @@ function Project({ project }: { project: ProjectView }) {
     event.preventDefault();
     workspace?.newProjectChat?.(project.id, first.trim());
   };
+  // One chat that plans the work and runs the others (P9).
+  const runs =
+    project.archived || project.coordinator_id
+      ? undefined
+      : () =>
+          workspace?.newProjectChat?.(project.id, '', { coordinator: true });
+  // A phone's header has room for the name: its other buttons are in the menu.
+  const menu = (
+    <Menu
+      label="Project actions"
+      iconOnly
+      variant="ghost"
+      className={phone ? 'icon-action icon-action-sm' : undefined}
+      actions={[
+        ...(phone
+          ? [
+              {
+                label: 'Edit…',
+                icon: <Pencil size={15} aria-hidden />,
+                onSelect: (opener: HTMLButtonElement | null) =>
+                  actions.editProject(project, opener),
+              },
+              ...(runs
+                ? [
+                    {
+                      label: 'Run from one chat',
+                      description: 'It plans the work and runs the others.',
+                      icon: <Network size={15} aria-hidden />,
+                      onSelect: runs,
+                    },
+                  ]
+                : []),
+            ]
+          : []),
+        project.archived
+          ? {
+              label: 'Restore',
+              icon: <ArchiveRestore size={15} aria-hidden />,
+              onSelect: () => void actions.unarchiveProject(project),
+            }
+          : {
+              label: 'Archive',
+              description: 'Hide it from the sidebar; keep everything.',
+              icon: <Archive size={15} aria-hidden />,
+              onSelect: () => void actions.archiveProject(project),
+            },
+        {
+          label: 'Delete…',
+          danger: true,
+          separatorBefore: true,
+          icon: <Trash2 size={15} aria-hidden />,
+          onSelect: (opener) =>
+            actions.deleteProject(project, opener, () =>
+              navigate('/projects', { replace: true }),
+            ),
+        },
+      ]}
+    >
+      <MoreHorizontal size={phone ? 20 : 16} aria-hidden />
+    </Menu>
+  );
   return (
     <div className="project-page">
-      <header className="project-header">
-        {phone && <PhoneBack to="/projects" />}
-        <ProjectMark project={project} size={22} />
-        <div className="project-title">
-          <h1>{project.name}</h1>
-          {project.description && <p>{project.description}</p>}
-        </div>
-        <div className="project-header-actions">
-          {!project.archived && !project.coordinator_id && (
+      {phone ? (
+        <>
+          <PhonePlace back={<PhoneBack to="/projects" />}>
+            <ProjectMark project={project} size={18} />
+            <h1>{project.name}</h1>
+          </PhonePlace>
+          <PhonePlaceActions>{menu}</PhonePlaceActions>
+          {project.description && (
+            <p className="project-about">{project.description}</p>
+          )}
+        </>
+      ) : (
+        <header className="project-header">
+          <ProjectMark project={project} size={22} />
+          <div className="project-title">
+            <h1>{project.name}</h1>
+            {project.description && <p>{project.description}</p>}
+          </div>
+          <div className="project-header-actions">
+            {runs && (
+              <IconButton label={RUN_FROM_ONE_CHAT} onClick={runs}>
+                <Network size={16} aria-hidden />
+              </IconButton>
+            )}
             <IconButton
-              label="Run from one chat: it plans the work and runs the others"
-              onClick={() =>
-                workspace?.newProjectChat?.(project.id, '', {
-                  coordinator: true,
-                })
+              label="Edit project"
+              onClick={(event) =>
+                actions.editProject(project, event.currentTarget)
               }
             >
-              <Network size={16} aria-hidden />
+              <Pencil size={16} aria-hidden />
             </IconButton>
-          )}
-          <IconButton
-            label="Edit project"
-            onClick={(event) =>
-              actions.editProject(project, event.currentTarget)
-            }
-          >
-            <Pencil size={16} aria-hidden />
-          </IconButton>
-          <Menu
-            label="Project actions"
-            iconOnly
-            variant="ghost"
-            actions={[
-              project.archived
-                ? {
-                    label: 'Restore',
-                    icon: <ArchiveRestore size={15} aria-hidden />,
-                    onSelect: () => void actions.unarchiveProject(project),
-                  }
-                : {
-                    label: 'Archive',
-                    description: 'Hide it from the sidebar; keep everything.',
-                    icon: <Archive size={15} aria-hidden />,
-                    onSelect: () => void actions.archiveProject(project),
-                  },
-              {
-                label: 'Delete…',
-                danger: true,
-                separatorBefore: true,
-                icon: <Trash2 size={15} aria-hidden />,
-                onSelect: (opener) =>
-                  actions.deleteProject(project, opener, () =>
-                    navigate('/projects', { replace: true }),
-                  ),
-              },
-            ]}
-          >
-            <MoreHorizontal size={16} aria-hidden />
-          </Menu>
-        </div>
-      </header>
+            {menu}
+          </div>
+        </header>
+      )}
       {project.archived ? (
         <p className="project-archived">
           Archived: it isn't in the sidebar and takes no new chats.
@@ -293,6 +333,7 @@ function ProjectChats({
   const { notify } = useOverlay();
   const navigate = useNavigate();
   const headingId = useId();
+  const glyph = usePhone() ? 18 : 14;
   const [filter, setFilter] = useState('');
   const coordinator = project.coordinator_id ?? '';
   // Titles filter here; messages are searched in the Library, kept to this project (5.6 P6).
@@ -436,9 +477,9 @@ function ProjectChats({
                   to={`/conversations/${encodeURIComponent(row.id)}`}
                 >
                   {leads ? (
-                    <Network size={14} aria-hidden />
+                    <Network size={glyph} aria-hidden />
                   ) : (
-                    <ConversationGlyph row={row} size={14} />
+                    <ConversationGlyph row={row} size={glyph} />
                   )}
                   <span className="project-chat-title">
                     {row.title}

@@ -190,7 +190,7 @@ def test_on_a_mac_nothing_goes_behind_and_nothing_waits(turn, desktop, clock, no
 # Cua's raise. Microsoft's rule: the process in front may let another one set the foreground window
 # (AllowSetForegroundWindow). Row-Bot's launcher has its window do that for Cua Driver's process, then Cua raises.
 
-ROW_BOT, ROW_BOT_PID = 901, 4001
+ROW_BOT, ROW_BOT_PID = 901, 4001_0001
 
 
 @pytest.fixture

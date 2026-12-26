@@ -1210,7 +1210,7 @@ export default function ConversationLibrary({
         ) : (
           search
         )}
-        {/* A phone's filters are labelled chips; Refresh is in its ⋯. */}
+        {/* A phone's chosen filter says its name; Refresh is in its ⋯. */}
         <Segmented
           size="sm"
           className={phone ? 'phone-chips' : 'library-types'}
@@ -1225,7 +1225,7 @@ export default function ConversationLibrary({
             return {
               value: option.value,
               label: option.label,
-              icon: phone ? undefined : <Icon size={15} aria-hidden />,
+              icon: <Icon size={phone ? 18 : 15} aria-hidden />,
             };
           })}
         />

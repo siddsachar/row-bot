@@ -40,14 +40,14 @@ def clicked(desktop: FakeDesktop) -> list[str]:
 def form(turn: Turn, desktop: FakeDesktop) -> str:
     """A settings form: two boxes to tick, a name field, a password field, Save and Send."""
 
-    window = FakeWindow(pid=6201, window_id=6301, process="Forms.exe", title="Forms", bounds=(100, 100, 900, 700),
+    window = FakeWindow(pid=6201_0001, window_id=6301, process="Forms.exe", title="Forms", bounds=(100, 100, 900, 700),
                         controls=[FakeControl("CheckBox", "Captions", (20, 40, 200, 30)),
                                   FakeControl("CheckBox", "Chapters", (20, 80, 200, 30)),
                                   FakeControl("Edit", "Name", (20, 130, 300, 30)),
                                   FakeControl("Edit", "Password", (20, 180, 300, 30)),
                                   FakeControl("Button", "Send", (20, 240, 100, 30)),
                                   FakeControl("Button", "Help", (140, 240, 100, 30))])
-    desktop.apps[6201] = "Forms"
+    desktop.apps[6201_0001] = "Forms"
     desktop.open_window(window)
     turn.mode = "full"
     return turn.call("screenshot", app="Forms")
@@ -152,7 +152,7 @@ def test_the_persons_input_between_steps_stops_the_batch_with_the_window_as_it_i
 
 
 def test_a_step_that_opens_a_window_ends_the_batch_there(turn, desktop, form):
-    help_window = FakeWindow(pid=6201, window_id=6302, process="Forms.exe", title="Forms Help",
+    help_window = FakeWindow(pid=6201_0001, window_id=6302, process="Forms.exe", title="Forms Help",
                              bounds=(300, 200, 400, 300), controls=[FakeControl("Button", "Close", (10, 10, 80, 30))])
     desktop.window(6301).control("Help").on_click = lambda desk, _win: desk.open_window(help_window)
 

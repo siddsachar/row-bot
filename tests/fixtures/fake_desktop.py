@@ -95,6 +95,16 @@ class FakeScrollArea:
         return x <= local[0] < x + width and y <= local[1] < y + height
 
 
+def of_no_process(pid: int) -> int:
+    """*pid*, which no process here can have: Row-Bot tells its own windows by its process id, and a test worker with
+    the fake Notepad's id (3001, in CI) took Notepad for itself. Linux gives no id over 2**22, macOS none over 99999,
+    Windows only multiples of 4."""
+
+    if pid <= 2**22 or pid % 4 == 0:
+        raise ValueError(f"A process here could have the id {pid}: write {pid}_0001")
+    return pid
+
+
 @dataclass
 class FakeWindow:
     pid: int
@@ -145,6 +155,9 @@ class FakeWindow:
     window_dpi: int = 96
     monitor_dpi: int = 96
     border: tuple[int, int] = (0, 0)  # the invisible border: the frame's origin less the window rectangle's
+
+    def __post_init__(self) -> None:
+        of_no_process(self.pid)
 
     @property
     def scale(self) -> float:
@@ -207,7 +220,7 @@ class FakeDesktop:
     # Cua's background delivery: this window drops input sent behind (Chromium, a canvas), so nothing is sent.
     background_refused: bool = False
     # Cua Driver's own process: the one the window in front may let set the foreground window, past the lock.
-    driver_pid: int = 5100
+    driver_pid: int = 5100_0001
     # The click goes through, then Cua says another window is in front than it wanted (a Close button that closed its
     # window, a menu item that opened a submenu).
     refused_after_input: bool = False
@@ -364,9 +377,9 @@ class FakeDesktop:
         order = sorted((window for window in self.windows if not window.minimized),
                        key=lambda window: (not window.popup, window.window_id != self.front,
                                            window.window_id != owner))
-        return ([(window_id, pid, rect, None) for window_id, pid, rect in self.overlays]
+        return ([(window_id, of_no_process(pid), rect, None) for window_id, pid, rect in self.overlays]
                 + [(window.window_id, window.pid, window.bounds, window) for window in order]
-                + [(window_id, pid, rect, None) for window_id, pid, rect in self.beneath])
+                + [(window_id, of_no_process(pid), rect, None) for window_id, pid, rect in self.beneath])
 
     def own_picture(self, window_id: int, pid: int) -> OwnPicture | None:
         if not self.screen_copies or not any(window.window_id == window_id and not window.minimized
@@ -490,6 +503,12 @@ class FakeDesktop:
             if found is not None and found[0] != window_id and found[1] != pid:
                 return InView(box, self.apps.get(found[1], ""))
         return InView(box)
+
+    # Buddy's pill: whether it is still grown at this look (it shows a whole request while one waits).
+    pill: Callable[[], bool] = lambda: False
+
+    def pill_grown(self) -> bool:
+        return self.pill()
 
     # ── Row-Bot's own real input (Windows) ───────────────────────────────────
 

@@ -16,7 +16,7 @@ from tests.subsystem.computer_use.test_new_windows import click, controls
 
 pytestmark = [pytest.mark.subsystem]
 
-PHOTOS_PID, PHOTOS, PICKER = 9001, 9101, 9102
+PHOTOS_PID, PHOTOS, PICKER = 9001_0001, 9101, 9102
 
 
 def photos() -> FakeWindow:

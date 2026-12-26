@@ -14,6 +14,8 @@ from row_bot.application.conversation_traces import (
 
 
 _RISK_CLASSES = {"low", "medium", "high", "critical"}
+# The approve button of a one-time download's card, named by the tool; its other button reads "Not now".
+APPROVE_VERBS = frozenset({"Download", "Install"})
 _CONTROLS = re.compile(r"[\x00-\x08\x0b-\x1f]")  # Every control character but a new line and a tab.
 
 
@@ -135,9 +137,12 @@ def project_approval_context(value: Any, *, fallback_reason: str = "") -> dict[s
     asked = reviewer_reason(item)
     if asked:  # Under Auto: why the reviewer asked the person rather than approving.
         projected["reviewer_reason"] = _text(asked, 240)
-    question = _text(item.get("question"), 240) if len(items) == 1 else f"Allow these {len(items)} actions?"
+    question = _words(item.get("question"), 240) if len(items) == 1 else f"Allow these {len(items)} actions?"
     if question:  # Written by the tool (never the model), e.g. naming the local address it opens.
         projected["question"] = question
+    verb = item.get("approve_verb") if len(items) == 1 else None
+    if verb in APPROVE_VERBS:  # A one-time download's card, by the tool: "Download" or "Install", and "Not now".
+        projected["approve_verb"] = verb
     # The folder a command runs in, by its name only, never its path (U7).
     folder = re.split(r"[\\/]", _text(item.get("folder"), 1024).rstrip("\\/"))[-1][:120] if len(items) == 1 else ""
     if folder:
@@ -256,13 +261,13 @@ _SETTINGS_HREF = re.compile(r"^/settings/[A-Za-z0-9/?=&#._:-]{0,189}$")
 
 def _setting_change_card(change: Mapping[str, Any]) -> dict[str, Any] | None:
     """A setting change as its card shows it, checked field by field; None without a name or new value."""
-    label, after = _text(change.get("label"), 120), _text(change.get("after"), 240)
+    label, after = _text(change.get("label"), 120), _words(change.get("after"), 240)
     if not label or not after:
         return None
     href = _text(change.get("href"), 200)
     card = {"label": label, "where": _text(change.get("where"), 200),
             "href": href if _SETTINGS_HREF.fullmatch(href) else "",
-            "before": _text(change.get("before"), 240), "after": after}
+            "before": _words(change.get("before"), 240), "after": after}
     action = change.get("action")
     if isinstance(action, Mapping) and not card["before"]:
         # An action (nothing it was): its card asks "{after}?" with its own verb, never one guessed from words.

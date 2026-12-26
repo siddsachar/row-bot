@@ -31,8 +31,8 @@ def _outlook(desktop: FakeDesktop, *, title: str = "Lunch on Friday - Message (H
         FakeControl("Button", "Send", (10, 60, 60, 60)),
         *(extra or []),
     ]
-    desktop.windows = [FakeWindow(8001, 8101, "olk.exe", title, (0, 0, 800, 600), controls=controls)]
-    desktop.apps = {8001: "Outlook"}
+    desktop.windows = [FakeWindow(8001_0001, 8101, "olk.exe", title, (0, 0, 800, 600), controls=controls)]
+    desktop.apps = {8001_0001: "Outlook"}
 
 
 def _ready(turn: Turn, app: str) -> str:
@@ -43,9 +43,9 @@ def _ready(turn: Turn, app: str) -> str:
 
 
 def test_enter_in_outlooks_main_window_just_runs_and_is_never_asked_as_a_send(turn, desktop):
-    desktop.windows = [FakeWindow(8001, 8101, "olk.exe", "Inbox - pat@example.test - Outlook", (0, 0, 800, 600),
+    desktop.windows = [FakeWindow(8001_0001, 8101, "olk.exe", "Inbox - pat@example.test - Outlook", (0, 0, 800, 600),
                                   controls=[FakeControl("ListItem", "Lunch on Friday", (20, 100, 600, 40))])]
-    desktop.apps = {8001: "Outlook"}
+    desktop.apps = {8001_0001: "Outlook"}
     _ready(turn, "Outlook")
 
     result = turn.call("key", keys="enter")
@@ -70,7 +70,7 @@ def test_ctrl_enter_and_alt_s_in_a_message_ask_first_with_who_it_goes_to_and_wha
     assert refused.startswith("Approval: asked; denied by you") and len(desktop.inputs) == before
 
 
-def test_the_send_button_card_reads_a_to_box_with_text_and_cuts_a_long_message(turn, desktop):
+def test_the_send_button_card_reads_a_to_box_with_text_and_shows_a_long_message_whole(turn, desktop):
     _outlook(desktop, to_value="pat@example.test; sam@example.test", message=LONG)
     shot = _ready(turn, "Outlook")
 
@@ -78,8 +78,19 @@ def test_the_send_button_card_reads_a_to_box_with_text_and_cuts_a_long_message(t
 
     [card] = turn.asked
     assert "To: pat@example.test; sam@example.test." in card["description"]
+    assert f'It says: "{LONG.strip()}".' in card["description"]
+
+
+def test_a_message_too_long_for_a_card_says_how_much_of_it_is_missing(turn, desktop):
+    huge = "Thanks for lunch today. " * 400
+    _outlook(desktop, to_value="pat@example.test", message=huge)
+    shot = _ready(turn, "Outlook")
+
+    click(turn, shot, "Send")
+
+    [card] = turn.asked
     said = card["args"]["message"]
-    assert said.startswith("Thanks for lunch today. Thanks") and said.endswith("…") and len(said) <= 160
+    assert len(said) <= 6_000 and said.endswith(f"(cut here: {len(huge.strip()):,} characters in all)")
 
 
 def test_a_password_fields_value_never_reaches_the_card_and_what_cant_be_read_is_said(turn, desktop):
@@ -96,10 +107,10 @@ def test_a_password_fields_value_never_reaches_the_card_and_what_cant_be_read_is
 
 def test_a_chat_message_ending_in_enter_asks_with_its_words_and_in_mail_a_new_line_is_just_typed(turn, desktop):
     desktop.windows = [
-        FakeWindow(8201, 8301, "ms-teams.exe", "Chat | Pat Example | Microsoft Teams", (0, 0, 800, 600),
+        FakeWindow(8201_0001, 8301, "ms-teams.exe", "Chat | Pat Example | Microsoft Teams", (0, 0, 800, 600),
                    controls=[FakeControl("Edit", "Type a message", (20, 520, 700, 40))]),
     ]
-    desktop.apps = {8201: "Microsoft Teams"}
+    desktop.apps = {8201_0001: "Microsoft Teams"}
     shot = _ready(turn, "Microsoft Teams")
     turn.answers = [True]
     click(turn, shot, "Type a message")
@@ -119,3 +130,12 @@ def test_a_chat_message_ending_in_enter_asks_with_its_words_and_in_mail_a_new_li
 
     assert turn.call("type", text="Thanks,\nSam").startswith("Typed 11 characters.")
     assert turn.asked == []
+
+
+def test_a_card_says_the_true_length_of_a_very_long_message(turn, desktop):
+    huge = "Thanks for lunch today. " * 1_500  # 36,000 characters: more than the driver's fields used to be read to.
+    _outlook(desktop, to_value="pat@example.test", message=huge)
+
+    click(turn, _ready(turn, "Outlook"), "Send")
+
+    assert turn.asked[0]["args"]["message"].endswith("(cut here: 35,999 characters in all)")

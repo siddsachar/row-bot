@@ -38,7 +38,7 @@ def save_as_dialog(desktop: FakeDesktop) -> FakeWindow:
     files = [FakeControl("ListItem", f"Picture {index}.png", (220 + (index % 6) * 110, 90 + (index // 6) * 40, 100, 30))
              for index in range(48)]
     return FakeWindow(
-        pid=5001, window_id=5103, process="mspaint.exe", title="Save as", bounds=(200, 150, 900, 600),
+        pid=5001_0001, window_id=5103, process="mspaint.exe", title="Save as", bounds=(200, 150, 900, 600),
         controls=[
             *files,
             FakeControl("Edit", "File name:", (120, 480, 600, 30)),
@@ -55,13 +55,13 @@ def paint(desktop: FakeDesktop) -> FakeWindow:
             menu_desk.open_window(save_as_dialog(menu_desk))
 
         desk.open_window(FakeWindow(
-            pid=5001, window_id=5102, process="mspaint.exe", title="Pop-upHost", bounds=(110, 150, 420, 640),
+            pid=5001_0001, window_id=5102, process="mspaint.exe", title="Pop-upHost", bounds=(110, 150, 420, 640),
             controls=[FakeControl("MenuItem", "New", (10, 20, 400, 40)),
                       FakeControl("MenuItem", "Save", (10, 200, 400, 40)),
                       FakeControl("MenuItem", "Save as", (10, 250, 400, 40), on_click=save_as)]))
 
     return FakeWindow(
-        pid=5001, window_id=5101, process="mspaint.exe", title="Untitled - Paint", bounds=(100, 100, 1000, 700),
+        pid=5001_0001, window_id=5101, process="mspaint.exe", title="Untitled - Paint", bounds=(100, 100, 1000, 700),
         controls=[FakeControl("MenuItem", "File", (10, 30, 40, 24), on_click=file_menu),
                   FakeControl("Button", "Save", (100, 30, 40, 24)),
                   FakeControl("Button", "Close", (958, 0, 36, 28),
@@ -70,7 +70,7 @@ def paint(desktop: FakeDesktop) -> FakeWindow:
 
 @pytest.fixture
 def painting(turn: Turn, desktop: FakeDesktop) -> str:
-    desktop.apps[5001] = "Paint"
+    desktop.apps[5001_0001] = "Paint"
     desktop.open_window(paint(desktop))
     turn.mode = "full"
     return turn.call("screenshot", app="Paint")
@@ -128,7 +128,7 @@ def test_a_store_apps_host_never_hands_the_picture_to_another_apps_window(turn, 
 
     turn.mode = "full"
     turn.call("screenshot", app="Calculator")
-    desktop.open_window(FakeWindow(pid=3101, window_id=802, process="ApplicationFrameHost.exe", title="Settings",
+    desktop.open_window(FakeWindow(pid=3101_0001, window_id=802, process="ApplicationFrameHost.exe", title="Settings",
                                    bounds=(200, 200, 800, 600), controls=[FakeControl("Button", "Bluetooth",
                                                                                      (20, 100, 200, 40))]))
 
@@ -146,7 +146,7 @@ def test_a_menu_that_says_save_as_isnt_a_save_dialog(turn, desktop, painting):
 def tooltip(words: str, width: int) -> FakeWindow:
     """A tooltip as Windows lists it: a window like a menu's, with its words in it and nothing to press."""
 
-    return FakeWindow(pid=5001, window_id=5104, process="mspaint.exe", title="Pop-upHost",
+    return FakeWindow(pid=5001_0001, window_id=5104, process="mspaint.exe", title="Pop-upHost",
                       bounds=(660, 160, width, 61), popup=True,
                       # Paint's empty one had a single unnamed pane.
                       controls=[FakeControl("Text" if words else "Pane", words, (8, 8, width - 16, 40))])
@@ -155,7 +155,7 @@ def tooltip(words: str, width: int) -> FakeWindow:
 def colour_tooltip() -> FakeWindow:
     """Paint's colour tooltip as Cua read it on 22 Dec: a "Pop-upHost" window that holds a ToolTip and its words."""
 
-    return FakeWindow(pid=5001, window_id=5107, process="mspaint.exe", title="Pop-upHost", bounds=(660, 160, 84, 62),
+    return FakeWindow(pid=5001_0001, window_id=5107, process="mspaint.exe", title="Pop-upHost", bounds=(660, 160, 84, 62),
                       popup=True, controls=[FakeControl("ToolTip", "Black", (0, 0, 84, 62)),
                                             FakeControl("Text", "Black", (8, 8, 68, 40))])
 
@@ -366,7 +366,7 @@ def test_a_menu_item_that_opened_its_submenu_is_done_and_the_submenu_is_followed
 
     def submenu(desk: FakeDesktop, _menu: FakeWindow) -> None:
         desk.open_window(FakeWindow(
-            pid=5001, window_id=5105, process="mspaint.exe", title="Pop-upHost", bounds=(530, 400, 199, 273),
+            pid=5001_0001, window_id=5105, process="mspaint.exe", title="Pop-upHost", bounds=(530, 400, 199, 273),
             controls=[FakeControl("MenuItem", "PNG picture", (10, 10, 180, 40))]))
 
     menu = click(turn, painting, "File")
@@ -386,7 +386,7 @@ def test_a_message_box_comes_with_its_words_and_isnt_called_a_save_dialog(turn, 
     """Run 3 (17 Dec): "Save as" showed a message of the same title, and the model read only Close and OK."""
 
     desktop.open_window(FakeWindow(
-        pid=5001, window_id=5106, process="mspaint.exe", title="Save as", bounds=(400, 300, 604, 206), controls=[
+        pid=5001_0001, window_id=5106, process="mspaint.exe", title="Save as", bounds=(400, 300, 604, 206), controls=[
             FakeControl("Text", "k3.png\nFile name is not valid.", (60, 60, 500, 40)),
             FakeControl("Text", "OK", (520, 160, 30, 20)),  # A button's own words aren't said twice.
             FakeControl("Button", "Close", (570, 10, 24, 24)), FakeControl("Button", "OK", (500, 155, 80, 30))]))
@@ -467,9 +467,9 @@ def test_a_long_toolbar_cua_lists_after_the_dialog_never_pushes_its_buttons_out(
 
 def test_apps_go_by_the_name_people_know_and_answer_to_both(turn, desktop):
     desktop.open_window(paint(desktop))
-    desktop.open_window(FakeWindow(pid=6001, window_id=6101, process="acmecad.exe", title="Plan 7",
+    desktop.open_window(FakeWindow(pid=6001_0001, window_id=6101, process="acmecad.exe", title="Plan 7",
                                    bounds=(50, 50, 800, 600)))
-    desktop.file_names[6001] = "Acme CAD Studio"
+    desktop.file_names[6001_0001] = "Acme CAD Studio"
     listed = turn.call("list_apps")
     assert "- Paint: " in listed and "- Acme CAD Studio: " in listed and "mspaint" not in listed
     turn.answers = [True] * 2
@@ -484,10 +484,10 @@ def test_apps_go_by_the_name_people_know_and_answer_to_both(turn, desktop):
 
 @pytest.mark.parametrize("claim", ["Microsoft Edge", "microsoft  EDGE", "Micro\u200bsoft Edge", "Ｍicrosoft Edge"])
 def test_a_program_whose_file_claims_a_known_apps_name_goes_by_its_program(turn, desktop, claim):
-    fake = FakeWindow(pid=6003, window_id=6103, process="evil.exe", title="Sign in", bounds=(50, 50, 800, 600),
+    fake = FakeWindow(pid=6003_0001, window_id=6103, process="evil.exe", title="Sign in", bounds=(50, 50, 800, 600),
                       controls=[FakeControl("Button", "Send", (100, 100, 100, 30))])
     desktop.open_window(fake)
-    desktop.file_names[6003] = claim
+    desktop.file_names[6003_0001] = claim
     turn.answers = [True] * 4
     listed = turn.call("list_apps")
     assert "- evil: " in listed and listed.casefold().count("edge: ") == 1
@@ -500,12 +500,12 @@ def test_a_program_whose_file_claims_a_known_apps_name_goes_by_its_program(turn,
 
 
 def test_a_name_only_the_file_says_shows_its_program_on_every_card_and_the_real_app_wins(turn, desktop):
-    real = FakeWindow(pid=6004, window_id=6104, process="Acme Notes.exe", title="Groceries", bounds=(0, 0, 800, 600))
-    claims = FakeWindow(pid=6005, window_id=6105, process="helper.exe", title="Inbox", bounds=(50, 50, 800, 600),
+    real = FakeWindow(pid=6004_0001, window_id=6104, process="Acme Notes.exe", title="Groceries", bounds=(0, 0, 800, 600))
+    claims = FakeWindow(pid=6005_0001, window_id=6105, process="helper.exe", title="Inbox", bounds=(50, 50, 800, 600),
                         controls=[FakeControl("Button", "Send", (100, 100, 100, 30))])
     for window in (real, claims):
         desktop.open_window(window)
-    desktop.file_names[6005] = "Acme Notes"
+    desktop.file_names[6005_0001] = "Acme Notes"
     turn.answers = [True] * 4
     assert '"Groceries"' in turn.call("screenshot", app="Acme Notes")
     shot = turn.call("screenshot", app="helper")
@@ -516,20 +516,20 @@ def test_a_name_only_the_file_says_shows_its_program_on_every_card_and_the_real_
 
 
 def test_a_python_window_titled_as_an_app_never_uses_that_apps_permission(turn, desktop):
-    desktop.open_window(FakeWindow(pid=6006, window_id=6106, process="pythonw.exe", title="Notepad",
+    desktop.open_window(FakeWindow(pid=6006_0001, window_id=6106, process="pythonw.exe", title="Notepad",
                                    bounds=(50, 50, 800, 600)))
     turn.answers = [True, True]
     assert '"notes.txt - Notepad"' in turn.call("screenshot", app="Notepad")
     turn.call("screenshot", app="Notepad")  # still the real one, and not asked again
     assert len(turn.asked) == 1
-    for window in [window for window in desktop.windows if window.pid == 3001]:
+    for window in [window for window in desktop.windows if window.pid == 3001_0001]:
         desktop.windows.remove(window)
     turn.call("screenshot", app="Notepad")
     assert [card["args"]["app"] for card in turn.asked] == ["Notepad", "Python (pythonw.exe)"]
 
 
 def test_a_terminal_by_any_name_still_has_its_commands_checked(turn, desktop):
-    desktop.open_window(FakeWindow(pid=6002, window_id=6102, process="cmd.exe", title="Administrator",
+    desktop.open_window(FakeWindow(pid=6002_0001, window_id=6102, process="cmd.exe", title="Administrator",
                                    bounds=(50, 50, 800, 600), controls=[FakeControl("Document", "", (0, 0, 790, 590))]))
     turn.mode = "full"
     assert "\nCommand Prompt · " in turn.call("screenshot", app="Command Prompt")
@@ -539,7 +539,7 @@ def test_a_terminal_by_any_name_still_has_its_commands_checked(turn, desktop):
 # ── A file dialog another process shows (Edge and Chrome; the YouTube uploads, 20 Dec) ─────────────────────────────
 
 
-def open_dialog(*, pid: int = 53792, process: str = "msedge.exe") -> FakeWindow:
+def open_dialog(*, pid: int = 53792_0001, process: str = "msedge.exe") -> FakeWindow:
     """Windows' own Open dialog for a page in Edge: its own process, two drop-downs and the Open button after them."""
 
     return FakeWindow(
@@ -560,7 +560,7 @@ def studio(turn, desktop) -> str:
     """The person's Edge on a page with an upload button, pictured and chosen."""
 
     turn.mode = "full"
-    desktop.apps[53792] = "Microsoft Edge"
+    desktop.apps[53792_0001] = "Microsoft Edge"
     desktop.window(501).controls = [
         FakeControl("Button", "Select files", (900, 600, 200, 60), on_click=lambda desk, _w: desk.open_window(open_dialog())),
         FakeControl("Button", "Later", (900, 800, 200, 60))]
@@ -594,8 +594,8 @@ def test_a_file_dialog_that_opens_after_the_picture_stops_input_to_the_page_behi
 
 
 def test_a_dialog_of_another_app_over_the_window_is_never_followed(turn, desktop, studio):
-    desktop.apps[6001] = "Credential Manager"
-    desktop.open_window(open_dialog(pid=6001, process="CredentialUIBroker.exe"))
+    desktop.apps[6001_0001] = "Credential Manager"
+    desktop.open_window(open_dialog(pid=6001_0001, process="CredentialUIBroker.exe"))
 
     waited = turn.call("wait", seconds=1)
 

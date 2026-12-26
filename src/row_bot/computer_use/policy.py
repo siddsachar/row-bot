@@ -317,6 +317,8 @@ def refused_keys(modifiers: Iterable[str], key: str) -> str:
 
 _EDIT_ROLES = frozenset({"edit", "textfield", "textbox", "textarea", "entry", "input", "combobox", "searchfield",
                          "securetextfield", ""})
+# Controls whose value is what the person, or their document, wrote.
+HOLDS_WORDS = frozenset({"edit", "textfield", "textbox", "textarea", "searchfield", "combobox", "document"})
 # A field's own label, clicked: it puts the caret in the field.
 _LABEL_ROLES = frozenset({"text", "statictext", "label"})
 _PASSWORD = re.compile(r"(?<!\w)(?:password|passcode|passphrase|pin(?: code)?)(?!\w)", re.IGNORECASE)
@@ -400,7 +402,8 @@ _SUBJECT_FIELD = re.compile(r"^(?:subject|add a subject)(?:\W|$)", re.IGNORECASE
 _OTHER_ADDRESS_FIELD = re.compile(r"^(?:cc|bcc)(?:\W|$)", re.IGNORECASE)
 _MESSAGE_FIELD = re.compile(r"message|body|reply|compose|write|type a|chat", re.IGNORECASE)
 _FIELD_ROLES = frozenset({"edit", "textfield", "textarea", "combobox", "document", "text"})
-_SENT_TO_CHARS, _SENT_SUBJECT_CHARS, _SENT_MESSAGE_CHARS = 100, 80, 160  # The card keeps 600 characters.
+# Who it goes to and what it says are what the person says yes to: whole, up to what a card can hold.
+_SENT_TO_CHARS, _SENT_SUBJECT_CHARS, _SENT_MESSAGE_CHARS = 2_000, 400, 6_000
 _PRICE = re.compile(r"[£$€¥₹]\s?\d|\d\s?(?:£|€|usd|gbp|eur)(?!\w)", re.IGNORECASE)
 _SEARCH_FIELD = re.compile(r"search|find", re.IGNORECASE)
 
@@ -477,7 +480,7 @@ class Consequence:
         return _QUESTIONS[self.kind].format(app=self.app, folder=self.folder or "this picker shows")
 
     def description(self) -> str:
-        where = f'{self.app} ("{self.window[:80]}")' if self.window else self.app
+        where = f'{self.app} ("{_cut(self.window, 200)}")' if self.window else self.app
         sent = "".join([f" Folder: {self.folder}." if self.folder else "",
                         f" To: {self.to}." if self.to else "",
                         f' Subject: "{self.subject}".' if self.subject else "",
@@ -789,8 +792,14 @@ def _confirms_folder(
 
 
 def _cut(text: str, most: int) -> str:
+    """*text* on one line; one that is longer says so (in the words the approval card's own cut uses), so no place
+    offers Approve as if all of it showed."""
+
     text = _words(text)
-    return text if len(text) <= most else text[:most - 1].rstrip() + "…"
+    if len(text) <= most:
+        return text
+    note = f"… (cut here: {len(text):,} characters in all)"
+    return text[:most - len(note)].rstrip() + note
 
 
 def what_is_sent(app: str, elements: Iterable[Any], *, typed: str = "", field: Control | None = None) -> dict[str, str]:

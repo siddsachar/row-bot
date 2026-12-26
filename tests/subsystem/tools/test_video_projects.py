@@ -625,7 +625,7 @@ def test_making_a_narrated_video_without_rowbots_voice_asks_for_it_first(studio,
     said = video_project_tool._video(action="make", project=project.project_id)
 
     assert said.startswith("The person didn't allow downloading Row-Bot's voice")
-    assert asked == ["Narrating this video needs Row-Bot's voice (Kokoro, about 206 MB) from GitHub. Download it now?"]
+    assert asked == ["To narrate this video, Row-Bot needs a one-time 206 MB voice download."]
     assert video_projects.get(project.project_id, "conversation-a").latest.status != "rendering", "nothing made"
 
 
@@ -670,8 +670,8 @@ def test_a_narrated_video_needing_ffmpeg_and_the_voice_asks_once_for_both(studio
     said = video_project_tool._video(action="make", project=project.project_id)
 
     assert said.startswith("The person didn't allow the downloads")
-    assert asked == [f"Making this video needs ffmpeg (about {ffmpeg_runtime.size_words(wheel.size)}) and Row-Bot's "
-                     "voice (Kokoro, about 206 MB). Download both now?"]
+    assert asked == [f"To make this video, Row-Bot needs two one-time downloads: a video tool "
+                     f"({ffmpeg_runtime.size_words(wheel.size)}) and a voice (206 MB)."]
     assert video_projects.get(project.project_id, "conversation-a").latest.status != "rendering", "nothing made"
 
 

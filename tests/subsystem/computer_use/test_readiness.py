@@ -42,7 +42,7 @@ def test_the_settings_test_opens_calculator_as_the_persons_own_action(tmp_path, 
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
     desktop = FakeDesktop()
     desktop.launchable["Calculator"] = lambda _desktop: FakeWindow(
-        3101, 801, "ApplicationFrameHost.exe", "Calculator", (100, 100, 400, 600),
+        3101_0001, 801, "ApplicationFrameHost.exe", "Calculator", (100, 100, 400, 600),
         controls=[FakeControl("Button", "Seven", (20, 300, 80, 60))])
     service = ComputerUseService(client_factory=lambda: CuaClient("cua", transport_factory=lambda *_a: desktop),
                                  bar_factory=FakeBar, stop_turn=lambda _thread: None,

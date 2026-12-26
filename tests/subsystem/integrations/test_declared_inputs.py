@@ -12,6 +12,7 @@ from row_bot.application import client_integrations as api
 from row_bot.integrations import facts, index, inputs, plans
 from row_bot.mcp_client import auth, config, marketplace
 from row_bot.runtime import admissions
+from tests.helpers import install_plans
 from tests.subsystem.mcp.test_capability_catalog_controls import owner  # noqa: F401
 from tests.subsystem.plugins.conftest import MemoryKeyring
 
@@ -125,7 +126,7 @@ def test_a_key_goes_only_to_the_keychain_and_a_setting_to_the_configuration(decl
     assert paused["pause"] == "inputs"
     refused = plans.resume(context(inputs={"notes_token": SECRET, "space": "garden"}), plan_id)
     assert refused["pause"] == "inputs" and "isn't a value" in next(s for s in refused["steps"] if s["type"] == "inputs")["message"]
-    done = plans.resume(context(inputs={"notes_token": SECRET, "space": "work"}), plan_id)
+    done = install_plans.go_on(context(inputs={"notes_token": SECRET, "space": "work"}), plan_id)
     assert done["pause"] == "access", done
     # Saved: its step no longer says what was missing (it read "Add … to continue." under a done step).
     assert next(s for s in done["steps"] if s["type"] == "inputs")["message"] == ""
@@ -218,16 +219,16 @@ def _connected(item_id):
     _, plan = api.read_item(owner_id="owner", item_id=item_id)
     plan_id = str(uuid4())
     api.start_plan(context(), plan_id=plan_id, item_id=item_id, digest=plan["digest"])
-    paused = plans.resume(context(inputs={"notes_token": SECRET, "space": "work"}), plan_id)
+    paused = install_plans.go_on(context(inputs={"notes_token": SECRET, "space": "work"}), plan_id)
     access = next(s for s in paused["steps"] if s["type"] == "access")["access"]
-    done = plans.resume(context(tools_digest=access["tools_digest"]), plan_id)
+    done = install_plans.go_on(context(tools_digest=access["tools_digest"]), plan_id)
     assert done["state"] == "completed", (done["message"], done["steps"])
 
 
 def _change(item_id, values):
     detail, plan = api.read_item(owner_id="owner", item_id=item_id, intent="settings")
-    return detail, api.start_plan(context(inputs=values), plan_id=str(uuid4()), item_id=item_id, intent="settings",
-                                  digest=plan["digest"])
+    return detail, install_plans.start(context(inputs=values), plan_id=str(uuid4()), item_id=item_id, intent="settings",
+                                       digest=plan["digest"])
 
 
 def test_settings_stay_editable_after_setup_and_a_saved_key_is_never_shown_and_kept_unless_replaced(owner, declared_server):
@@ -270,7 +271,8 @@ def test_settings_on_a_connection_that_is_off_keep_it_off(owner, declared_server
     item = next(row for row in facts.inventory()[0] if row["name"] == "Synthetic")["id"]
     _connected(item)
     _, plan = api.read_item(owner_id="owner", item_id=item, intent="turn_off")
-    assert api.start_plan(context(), plan_id=str(uuid4()), item_id=item, intent="turn_off", digest=plan["digest"])["state"] == "completed"
+    done = install_plans.start(context(), plan_id=str(uuid4()), item_id=item, intent="turn_off", digest=plan["digest"])
+    assert done["state"] == "completed", done
     facts.invalidate()
     _, done = _change(item, {"space": "home"})
     assert done["state"] == "completed" and "stays off" in done["message"], done
@@ -296,8 +298,8 @@ def test_saving_settings_never_turns_mcp_back_on(owner, declared_server):
     document["enabled"] = False  # MCP switched off everywhere after the plan was reviewed.
     config.CONFIG_PATH.write_text(json.dumps(document))
     facts.invalidate()
-    done = api.start_plan(context(inputs={"space": "home"}), plan_id=str(uuid4()), item_id=item, intent="settings",
-                          digest=plan["digest"])
+    done = install_plans.start(context(inputs={"space": "home"}), plan_id=str(uuid4()), item_id=item, intent="settings",
+                               digest=plan["digest"])
     assert done["state"] == "completed" and "stays off" in done["message"], done
     assert json.loads(config.CONFIG_PATH.read_text())["enabled"] is False
 
@@ -379,7 +381,7 @@ def test_an_address_variable_is_asked_for_by_name_checked_and_fills_the_address(
     assert refused["pause"] == "inputs"
     assert next(s for s in refused["steps"] if s["type"] == "inputs")["message"].startswith(
         "Check Microsoft Entra tenant ID: a tenant ID looks like ")
-    done = plans.resume(context(inputs={"tenant_id": TENANT}), plan_id)
+    done = install_plans.go_on(context(inputs={"tenant_id": TENANT}), plan_id)
     assert done["pause"] == "access", done
     saved = next(cfg for cfg in config.read_saved_configuration().document["servers"].values()
                  if (cfg.get("source") or {}).get("registry_name") == "com.microsoft/workiq-admintools")

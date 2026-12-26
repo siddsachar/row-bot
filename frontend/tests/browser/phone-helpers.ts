@@ -137,3 +137,27 @@ export async function revealConnect(page: Page): Promise<void> {
       .locator('.settings-advanced summary', { hasText: 'Advanced' })
       .click();
 }
+
+/** Every control on the page a finger has less than 44 px of, up and down or across. */
+export const smallControls = (page: Page) =>
+  page.evaluate(() =>
+    [
+      ...document.querySelectorAll<HTMLElement>(
+        'a, button, input, textarea, [role="radio"], [role="menuitem"]',
+      ),
+    ]
+      .map((control) => ({
+        name: control.getAttribute('aria-label') ?? control.textContent ?? '',
+        box: control.getBoundingClientRect(),
+        hidden:
+          control.tabIndex < 0 &&
+          !['radio', 'menuitem'].includes(control.role ?? ''),
+      }))
+      .filter(
+        ({ box, hidden }) =>
+          !hidden &&
+          box.width > 1 &&
+          (Math.round(box.height) < 44 || Math.round(box.width) < 44),
+      )
+      .map(({ name, box }) => `${name}: ${box.width}x${box.height}`),
+  );

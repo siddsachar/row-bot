@@ -61,6 +61,17 @@ A new conversation, workflow or Developer workspace starts at the level you last
 
 **Hands-off** skips every approval, including screen and camera captures, high-impact app actions and reading Row-Bot's own data when that setting is on, and workflows don't pause for approval. The first time you choose it, a dialog lists what it skips; after **Turn on** it doesn't ask again on this computer. While it's on, the Approvals control reads **Hands-off** in a warning colour, and Buddy says so while work runs. Each action that would have asked shows **Hands-off** in the tool steps. A conversation other people share (a Slack or Discord channel thread, or a group chat) runs on **Auto** at most, and Hands-off can only be turned on in the app, not with a channel command.
 
+**An agent can have its own approval level** (**Approval mode** in its profile, in the sidebar's **Agents** dialog), and the stricter of the two counts: in a conversation on Hands-off, an agent on Ask still asks. The Approvals control shows the level Row-Bot really works on, and marks the levels past the agent's as not available. Your own choice for the conversation is kept, and counts again when you choose another agent.
+
+**You can change the level while Row-Bot works.** It counts from its next action; one already running finishes.
+
+- **A stricter level** reaches everything at work in the chat, helper agents and workflows too. **Block** lets no further change through.
+- **A looser level** reaches only the reply to a message you sent in Row-Bot, never past what the chat's agent allows. `/approval` in a chat app never loosens work that is running: a looser level from there counts from the next message. A workflow, a goal's next step, a helper agent, or Row-Bot going on after its helpers keeps the level it started with, or a stricter one.
+- **A reply started on Block** gets the tools that change things with your next message.
+- **A card already waiting** stays, and your answer decides it.
+
+The chat's model, agent, mode and thinking wait until Row-Bot is done, and say so when you choose them. **Settings › Activity** shows each change and the level each action ran under.
+
 No level changes these limits: payments, which only you can approve (apart from an allowance you set yourself in the Payments preview), turning [memory](/docs/settings/knowledge#memory) back on, which only you can approve too, blocked commands, **Block**, capabilities switched off in Settings (such as the data-folder setting, or an app turned off in the chat), plugin isolation, a code folder's container checks and network setting, a read-only helper's refusals, and secrets never being shown. Conversations, profiles and workflows saved with the old **Auto** use the reviewed Auto; nothing moves to Hands-off unless you choose it.
 
 **A sandbox** (a separate Row-Bot for trying things) has its own approvals. The first time Row-Bot needs to approve or change something in one, it asks **Let Row-Bot use the “…” sandbox for you?** and lists what that sandbox is connected to. Say yes and, in that conversation, Row-Bot clicks and approves things there by itself; commands it approves there run on this computer. Say no and each request comes to you as its own card until you write again; then it may ask once more. Row-Bot asks again when the sandbox gains a new connection, and real payments always ask you. To take a yes back, choose **More actions** › **Stop Row-Bot using it** on the sandbox in Settings › Data.
@@ -262,7 +273,7 @@ With **ElevenLabs Flash** chosen under **Speak with** in **Settings › Voice** 
 
 ### ffmpeg
 
-Video editing uses [ffmpeg](https://ffmpeg.org). Row-Bot doesn't include it: it uses the ffmpeg already on this computer (on `PATH`) when there is one. Otherwise, the first time it's needed, Row-Bot asks "Video editing needs ffmpeg (about 30 MB) from PyPI. Download it now?" (about 20 MB on a Mac) as a network download: **Ask** asks, **Auto**'s reviewer may approve it when you asked for an edit, **Hands-off** allows it, and **Block** refuses.
+Video editing uses [ffmpeg](https://ffmpeg.org). Row-Bot doesn't include it: it uses the ffmpeg already on this computer (on `PATH`) when there is one. Otherwise, the first time it's needed, Row-Bot asks "To edit videos, Row-Bot needs a one-time 30 MB video tool download." (about 20 MB on a Mac), with **Download** and **Not now**; the card also says where it comes from and its licence. It counts as a network download: **Ask** asks, **Auto**'s reviewer may approve it when you asked for an edit, **Hands-off** allows it, and **Block** refuses.
 
 - It downloads the `imageio-ffmpeg` 0.6.0 package for this computer from PyPI (`files.pythonhosted.org`) by its exact address, checks it against fingerprints saved in Row-Bot, and keeps only its ffmpeg program in Row-Bot's data folder. Nothing is installed with pip, and Row-Bot's own files aren't changed.
 - **Licence**: these ffmpeg programs are free software under the GNU GPL (version 3 or later on Windows and Linux, version 2 or later on Macs with Apple silicon). Row-Bot runs ffmpeg as a separate program; the source is at [ffmpeg.org](https://ffmpeg.org/download.html).

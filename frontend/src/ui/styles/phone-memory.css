@@ -1,6 +1,6 @@
 /*
  * Knowledge on a phone (B4, 5.6 E1): Memories, Documents and Review; memories
- * are a searchable list with labelled type chips, a tap opens one in a sheet,
+ * are a searchable list with icon type chips, a tap opens one in a sheet,
  * the bin forgets it. The chips
  * and rows reuse A2's phone classes (phone-chats.css). These classes only
  * render below 768px; desktop and tablets keep the graph as it was.
@@ -8,11 +8,18 @@
 .knowledge-home.phone-memory {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 4px;
   height: 100%;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 12px 16px 24px;
+  padding: 4px 16px 24px;
+  background: var(--surface);
+}
+@media (max-width: 767px) {
+  .home-view[data-home-tab='knowledge'],
+  .home-view[data-home-tab='knowledge'] .home-tabs > .tab-content {
+    background: var(--surface);
+  }
 }
 /* The chip row scrolls inside the page instead of widening it. */
 .knowledge-home.phone-memory > * {
@@ -20,6 +27,10 @@
   min-width: 0;
 }
 
+/* A search model to fetch: apart from what it stands between. */
+.phone-memory > .search-health {
+  margin-block: 4px;
+}
 /* The page is the scroller here, so Documents lines up with what is above it. */
 .phone-memory > .knowledge-documents.settings-page-content {
   width: 100%;
@@ -56,23 +67,22 @@
 .phone-memory-toolbar {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
 }
 .phone-memory-search > svg {
   left: 13px;
 }
 .phone-memory-search > .input {
-  min-height: 44px;
   padding-left: 40px;
-  border-radius: 12px;
-  /* 16px keeps iOS from zooming in on focus. */
-  font-size: 16px;
 }
-.phone-memory-add.icon-action {
+.phone-memory-add.button.icon-action {
   flex: none;
-  width: 44px;
-  height: 44px;
-  border-radius: 12px;
+  width: var(--phone-tap);
+  height: var(--phone-tap);
+  margin-inline-end: -12px;
+  border: 0;
+  background: none;
+  box-shadow: none;
 }
 
 /* A memory to review: its name has the line, its type and time go under it. */
@@ -96,18 +106,19 @@
   display: flex;
   align-items: center;
   content-visibility: auto;
-  contain-intrinsic-size: auto 60px;
+  contain-intrinsic-size: auto 56px;
 }
 .phone-memory-row > .phone-row-main {
   flex: 1;
   min-width: 0;
-  padding-inline: 16px 4px;
+  padding-inline-end: 0;
 }
 .phone-memory-delete.icon-action {
   flex: none;
+  /* Under the header's ⋯ and the + above. */
+  margin-inline-end: -4px;
   width: 44px;
   height: 44px;
-  margin-right: 6px;
   color: var(--text-muted);
 }
 .phone-memory-delete.icon-action:hover,
@@ -168,48 +179,15 @@
   gap: 8px;
 }
 
-/* Its name, what it shows (a project's memories), and ⋯. */
-.phone-knowledge-head {
+/* Memories, Documents and Review, and whose they are at the end. */
+.phone-knowledge-bar {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-height: 44px;
+  justify-content: space-between;
 }
-.phone-knowledge-head > h2 {
-  flex: 1;
-  margin: 0;
-  font-size: var(--text-20);
-  line-height: var(--leading-20);
-}
-.phone-knowledge-head .button {
+.phone-knowledge-bar > .phone-knowledge-scope {
   flex: none;
-  min-width: 44px;
-  min-height: 44px;
-}
-/* A long project name gives way before the title and the menu do. */
-.phone-knowledge-head .phone-knowledge-scope {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 55%;
-}
-/* One project, or general memory, is chosen: filled like a chosen chip, so a
-   shorter list never passes for everything. */
-.phone-knowledge-head .phone-knowledge-scope.scoped {
-  border-color: transparent;
-  background: var(--text-primary);
-  color: var(--surface);
-}
-.phone-knowledge-scope > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.phone-knowledge-views {
-  display: flex;
-}
-.phone-knowledge-views > * {
-  flex: 1;
-  min-height: 40px;
+  margin-inline-end: -12px;
 }
 
 /* One memory: the desktop's panel as a sheet. */
@@ -222,8 +200,8 @@
   margin: 0;
 }
 .phone-memory-sheet-words {
-  font-size: var(--text-15);
-  line-height: var(--leading-15);
+  font-size: var(--phone-body);
+  line-height: var(--phone-body-line);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
@@ -239,10 +217,16 @@
   border: 1px solid var(--border-hairline);
   border-radius: 12px;
 }
-.phone-memory-sheet-links h3 {
+.phone-memory-sheet h3 {
   margin: 0 0 4px;
-  color: var(--text-secondary);
-  font-size: var(--text-13);
+  color: var(--text-muted);
+  font-size: var(--phone-label);
+  line-height: var(--phone-label-line);
+  font-weight: var(--weight-semibold);
+}
+.phone-memory-sheet .home-caption {
+  font-size: var(--phone-meta);
+  line-height: var(--phone-meta-line);
 }
 .phone-memory-sheet-links ul {
   margin: 0;
@@ -261,6 +245,8 @@
   background: none;
   color: var(--text-primary);
   font: inherit;
+  font-size: var(--phone-body);
+  line-height: var(--phone-row-line);
   text-align: start;
 }
 .phone-memory-sheet-links button > span {
@@ -268,15 +254,36 @@
 }
 .phone-memory-sheet-links small {
   flex: none;
+  font-size: var(--phone-label);
   color: var(--text-muted);
 }
+/* What can be done with it: a menu's rows, Delete in red. */
 .phone-memory-sheet-actions {
   display: grid;
-  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-hairline);
 }
 .phone-memory-sheet-actions .button {
   justify-content: flex-start;
-  min-height: 48px;
+  gap: 12px;
+  min-height: var(--phone-tap);
+  margin-inline: -8px;
+  padding: 5px 8px;
+  border-radius: var(--phone-radius-card);
+  font-size: var(--phone-body);
+  line-height: var(--phone-row-line);
+  font-weight: var(--weight-regular);
+}
+.phone-memory-sheet-actions .button:not(.danger-text) {
+  color: var(--text-primary);
+}
+.phone-memory-sheet-actions .button > svg {
+  width: var(--phone-icon-column);
+  height: var(--phone-icon);
+  stroke-width: 1.75;
+}
+.phone-memory-sheet-actions .button:not(.danger-text) > svg {
+  color: var(--text-muted);
 }
 /* The clean-up's button is as wide as its card here: clear of the words above. */
 .phone-knowledge-review .memory-review-inline .memory-import-footer {

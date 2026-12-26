@@ -50,7 +50,11 @@ import { requestBrowserPane } from '../browser/open-pane';
 import QuestionCard, { ChangedNote } from './QuestionCard';
 import {
   actionWords,
+  answeredWords,
+  answerWords,
+  fieldsWritten,
   LONG_REASON,
+  reasonWords,
   settingChangeTitle,
 } from './approval-inline';
 import XPostDetails, { XPostEditor } from './XPostDetails';
@@ -216,17 +220,6 @@ function plainArguments(summary: string): string[] {
   return [summary];
 }
 
-/** An app tool's reason is written in words already, as labelled fields (B332); others read their call in words. */
-function reasonWords(view: ApprovalView): string {
-  const reason = view.reason || view.summary || '';
-  return fieldsWritten(view) ? reason : plainApprovalReason(reason);
-}
-
-/** Whether the server wrote an app tool's arguments as labelled fields (one from before names its tool first). */
-function fieldsWritten(view: ApprovalView): boolean {
-  return Boolean(view.app?.tool && !/^mcp_/.test(view.reason || ''));
-}
-
 const ALLOW_IN_CHAT =
   'Approves this, and actions like it later in this chat, without asking. Sending, posting, deleting and paying still ask.';
 const AUTO_IN_CHAT =
@@ -301,10 +294,12 @@ function ActionList({ actions }: { actions: string[] }) {
 function ApprovalDetails({
   view,
   approveLabel = 'Approve',
+  rejectLabel = 'Deny',
   decide,
 }: {
   view: ApprovalView;
   approveLabel?: string;
+  rejectLabel?: string;
   /** On a phone the details answer too, so reading them never means going back. */
   decide?: (decision: 'approve' | 'reject') => void;
 }) {
@@ -399,7 +394,7 @@ function ApprovalDetails({
       </dl>
       {decide && (
         <div className="approval-card-decide">
-          <Button onClick={() => decide('reject')}>Deny</Button>
+          <Button onClick={() => decide('reject')}>{rejectLabel}</Button>
           <Button variant="primary" onClick={() => decide('approve')}>
             {approveLabel}
           </Button>
@@ -511,7 +506,12 @@ export default function ApprovalCard({
         scope === 'chat' ? { decision, scope } : { decision },
       );
       setResolution(
-        decision === 'approve' ? 'Approval submitted.' : 'Denial submitted.',
+        answeredWords(
+          view,
+          decision,
+          'Approval submitted.',
+          'Denial submitted.',
+        ),
       );
       readPendingApprovalsNow(controller.pendingApprovals);
       onResolved?.();
@@ -672,22 +672,23 @@ export default function ApprovalCard({
   const argument =
     post || (view && fieldsWritten(view))
       ? ''
-      : keyArgument(view?.safe_argument_summary);
+      : keyArgument(view?.safe_argument_summary, 400);
   const settled = busy || Boolean(resolution);
   // A payment's button says what it does: "Pay £60.00". When an earlier
   // payment may have gone through, the person says they checked.
   const payment = view?.payment ?? null;
+  const answers = answerWords(view);
   const approveLabel = payment
     ? payment.warning
       ? 'I’ve checked, pay again'
       : `Pay ${payment.total}`
     : post?.post_at
       ? 'Approve for then'
-      : 'Approve';
+      : answers.approve;
   const canEditPost = Boolean(post && post.action !== 'delete' && !notice);
   const deny = (
     <Button disabled={settled} onClick={() => void resolve('reject')}>
-      Deny
+      {answers.reject}
     </Button>
   );
   const approve = (
@@ -720,6 +721,7 @@ export default function ApprovalCard({
             <ApprovalDetails
               view={view}
               approveLabel={approveLabel}
+              rejectLabel={answers.reject}
               decide={
                 phone
                   ? (decision) => {
@@ -743,7 +745,8 @@ export default function ApprovalCard({
     ...(onLater
       ? [
           {
-            label: 'Not now',
+            // A download's own No reads "Not now"; setting it aside is then "Later".
+            label: answers.reject === 'Not now' ? 'Later' : 'Not now',
             icon: <Clock size={16} />,
             description: 'It keeps waiting under Needs you',
             onSelect: onLater,
@@ -1065,7 +1068,13 @@ export default function ApprovalCard({
                   <ReasonText text={reasonWords(view)} />
                 </span>
                 <MoreInDetails
-                  texts={isLong(reasonWords(view)) ? [reasonWords(view)] : []}
+                  texts={
+                    isLong(reasonWords(view))
+                      ? [reasonWords(view)]
+                      : argument.length >= 400
+                        ? [argument]
+                        : []
+                  }
                 />
               </>
             )}

@@ -113,7 +113,7 @@ _INVOKED_ROLES = frozenset({"button", "splitbutton", "menubutton", "hyperlink", 
 # pressed Explorer's menu's Delete, two pixels past its box, with no card).
 _HIT_SLOP = 8
 # Controls that hold typed words, whose value Cua reads back after a type.
-_HOLDS_WORDS = frozenset({"edit", "textfield", "textbox", "textarea", "searchfield", "combobox", "document"})
+_HOLDS_WORDS = policy.HOLDS_WORDS
 _FIELD_UNREAD = " Row-Bot couldn't read the field back, so check the picture to see that the words are there."
 # File Explorer without its rename box open: the letters only picked a file, and Enter then opened it (25 Dec).
 _TYPED_IN_A_LIST = (" But a list had the keyboard, not a text box, so nothing was written: letters there only pick an "
@@ -526,6 +526,8 @@ class ComputerUseService:
     # bar's helper gets to start and look at all (about 2.5 s on one Mac, more on a busy one).
     STOP_WAIT_SECONDS = 4.0
     STOP_START_SECONDS = 12.0
+    # How long Buddy's pill gets to be small again once the request it showed whole is answered.
+    PILL_WAIT_SECONDS = 3.0
     # How often the window under teach mode's marks is looked at, and how long they are kept after the run (the
     # stage closes 30 s after it).
     MARKS_LOOK_SECONDS = 0.4
@@ -1101,6 +1103,19 @@ class ComputerUseService:
         if asking:
             raise ComputerError("Row-Bot is waiting for the person's OK and sends no input meanwhile.",
                                 code="waiting", fix="Wait for the person's answer, then take a screenshot.")
+
+    def _wait_for_the_pill(self) -> None:
+        """Buddy's pill grows to show a whole request and takes clicks: once it is answered, from wherever, nothing is
+        sent and the screen isn't copied until its window is small again."""
+
+        deadline = self._clock() + self.PILL_WAIT_SECONDS
+        while self._real_input.pill_grown():
+            if self._clock() >= deadline:
+                logger.warning("Computer use: Buddy's pill stayed grown for %g s", self.PILL_WAIT_SECONDS)
+                raise ComputerError("Buddy's bar still shows a whole request over the screen, so nothing was done.",
+                                    code="foreground", fix="Take a screenshot and try once more. If it happens again, "
+                                                           "tell the person, and that restarting Row-Bot may help.")
+            self._pause(0.05, "pill")
 
     def _set_state(self, session: _Session, state: str, words: str = "") -> None:
         with self._lock:
@@ -2154,6 +2169,7 @@ class ComputerUseService:
         """Windows: Row-Bot's own picture of *window*, with the controls Cua read in it, or None. Only the app's own
         windows are ever in it (``display.own_picture``)."""
 
+        self._wait_for_the_pill()
         with timing.phase("own picture"):
             made = self._real_input.own_picture(window.window_id, window.pid)
         if made is None:
@@ -2576,6 +2592,7 @@ class ComputerUseService:
                 self._revision += 1
             self._think(session, False)
             self._announce(session, action, shot, point, end, text, ahead)
+            self._wait_for_the_pill()  # Before busy: Esc must still be heard meanwhile.
             bar.busy(True)
             try:
                 if before_input is not None:
@@ -2807,9 +2824,12 @@ class ComputerUseService:
         last: tuple[str, ...] | None = None
         while True:
             fields = [element for element in after.elements if policy.role_of(element.role) in _HOLDS_WORDS]
-            if any(typed in words(element.value) for element in fields):
+            # A long text that didn't change may hold the same words somewhere else: that shows nothing.
+            if any(typed in words(element.value) for element in fields
+                   if len(element.value or "") < MAX_FIELD_CHARS
+                   or (element.role, element.label, element.value) not in earlier):
                 return "", after
-            # A field whose value changed, and whole: Cua keeps a value's first MAX_FIELD_CHARS characters.
+            # A field whose value changed, and surely whole: a longer one may have been cut on its way.
             changed = tuple(element.value for element in fields if element.value
                             and (element.role, element.label, element.value) not in earlier
                             and len(element.value) < MAX_FIELD_CHARS)

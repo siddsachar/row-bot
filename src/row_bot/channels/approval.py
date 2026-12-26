@@ -38,7 +38,7 @@ def resume_agent_sync(
     Returns ``(answer_text, new_interrupt_data_or_None, captured_images)``.
     """
     import row_bot.agent as agent_mod
-    from row_bot.channels.runtime import approval_mode_for_config
+    from row_bot.channels.runtime import level_for_config
     from row_bot.tools import registry as tool_registry
 
     enabled = [t.name for t in tool_registry.get_enabled_tools()]
@@ -48,7 +48,7 @@ def resume_agent_sync(
             **(config.get("configurable") or {}),
             "runtime_surface": "approval",
             "runtime_mode": "agent",
-            "approval_mode": approval_mode_for_config(config),
+            **level_for_config(config, "approval"),
         },
     }
     answer_tokens: list[str] = []

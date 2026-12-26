@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import {
   accessibility,
   assertNoOverflow,
@@ -7,7 +7,13 @@ import {
   screenshot,
   test,
 } from './evidence';
-import { asPairedPhone, onPhone, PHONES, tapPath } from './phone-helpers';
+import {
+  asPairedPhone,
+  onPhone,
+  PHONES,
+  smallControls,
+  tapPath,
+} from './phone-helpers';
 import { fixtureHeaders } from './surface-helpers';
 import { composer, openConversation } from './unified-helpers';
 
@@ -162,6 +168,153 @@ for (const phone of PHONES)
       await sheet.getByRole('button', { name: 'Deny', exact: true }).tap();
       await expect(sheet).toBeHidden();
       await expect(card(page, title)).toHaveCount(0);
+    });
+
+    test('Home keeps a finger’s 44 px everywhere, the Ask box is one line until there are words, and the text follows the person’s font size', async ({
+      page,
+    }, info) => {
+      const title = `Seed order ${width}`;
+      await waitingCommit(page, title);
+      await openHome(page);
+      await expect(
+        card(page, title).getByRole('button', {
+          name: 'Approve: Commit changes?',
+        }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole('list', { name: 'Recent' }).getByRole('button').first(),
+      ).toBeVisible();
+      expect(await smallControls(page)).toEqual([]);
+
+      // Empty, + · words · mic · Talk share a line.
+      const ask = page.getByRole('textbox', { name: 'Ask Row-Bot' });
+      const add = page.getByRole('button', {
+        name: 'Add photos or files in a new chat',
+      });
+      const top = async (part: Locator) => (await part.boundingBox())!.y;
+      const wide = async () => (await ask.boundingBox())!.width;
+      expect(await top(add)).toBeCloseTo(await top(ask), 0);
+      expect(
+        await top(page.getByRole('button', { name: 'Talk', exact: true })),
+      ).toBeCloseTo(await top(ask), 0);
+      const narrow = await wide();
+      // Words get the whole width, over + and Start chat.
+      await ask.fill('Order more tomato seeds');
+      expect(await wide()).toBeGreaterThan(narrow + 100);
+      expect(await top(add)).toBeGreaterThanOrEqual((await top(ask)) + 44);
+      await expect(
+        page.getByRole('button', { name: 'Start chat' }),
+      ).toBeInViewport();
+      expect(await smallControls(page)).toEqual([]);
+      await screenshot(page, info, `phone-look-home-asking-${width}`);
+      await ask.fill('');
+      expect(await wide()).toBeCloseTo(narrow, 0);
+
+      // A larger font size, as a browser's own setting gives: rem follows it.
+      const size = () =>
+        page
+          .getByRole('heading', { level: 2, name: /^Good / })
+          .evaluate((node) => parseFloat(getComputedStyle(node).fontSize));
+      expect(await size()).toBe(22);
+      await page.addStyleTag({
+        content: ':root { font-size: 140% !important }',
+      });
+      expect(await size()).toBeCloseTo(35, 0);
+      await assertNoOverflow(page);
+      expect(await smallControls(page)).toEqual([]);
+      await screenshot(page, info, `phone-look-home-large-text-${width}`);
+      await card(page, title)
+        .getByRole('button', { name: 'Deny: Commit changes?' })
+        .tap();
+    });
+
+    test('Approve is on Home only while every word of the approval shows; otherwise Review opens it', async ({
+      page,
+    }, info) => {
+      const shown = (title: string) =>
+        card(page, title)
+          .locator('.phone-approval-reason')
+          .evaluate(
+            (text) =>
+              text.scrollHeight <= text.clientHeight + 1 &&
+              text.scrollWidth <= text.clientWidth + 1,
+          );
+      const long = `Volunteer notes ${width}`;
+      const ordinary = `Interview ${width}`;
+      await chatWith(page, long, 'c1 long approval fixture');
+      await expect(page.getByText(/--bcc/).first()).toBeVisible();
+      await chatWith(
+        page,
+        ordinary,
+        'Transcribe interview.mp4 speech download fixture',
+      );
+      await expect(page.getByText(/^To transcribe this/).first()).toBeVisible();
+      await openHome(page);
+
+      // An ordinary text shows whole, with its two buttons.
+      const download = card(page, ordinary).getByRole('button', {
+        name: /^Download: /,
+      });
+      await expect(download).toBeVisible();
+      expect(await shown(ordinary)).toBe(true);
+      // On the narrowest phones too.
+      const size = page.viewportSize()!;
+      await page.setViewportSize({ width: 360, height: size.height });
+      await expect(download).toBeVisible();
+      expect(await shown(ordinary)).toBe(true);
+      await screenshot(page, info, `phone-review-narrow-${width}`);
+      await page.setViewportSize(size);
+
+      // A long one is cut, at any size: nobody approves what they can't read.
+      const review = card(page, long).getByRole('button', {
+        name: /^Review: /,
+      });
+      await expect(review).toBeVisible();
+      expect(await shown(long)).toBe(false);
+      await expect(
+        card(page, long).getByRole('button', { name: /^Approve: / }),
+      ).toHaveCount(0);
+      await expect(
+        card(page, long).getByRole('button', { name: /^Deny: / }),
+      ).toBeVisible();
+      expect(await smallControls(page)).toEqual([]);
+      await review.scrollIntoViewIfNeeded();
+      for (const colorScheme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme });
+        await screenshot(page, info, `phone-review-${colorScheme}-${width}`);
+      }
+      await review.tap();
+      const sheet = page.getByRole('dialog', { name: 'Review and approve' });
+      await expect(sheet).toContainText('--bcc press@example.com');
+      await expect(
+        sheet.getByRole('button', { name: 'Approve' }),
+      ).toBeVisible();
+      await page.goBack();
+      await expect(sheet).toHaveCount(0);
+
+      // Larger text cuts the ordinary one too, and it is measured again at once.
+      await page.addStyleTag({
+        content: ':root { font-size: 175% !important }',
+      });
+      await expect(
+        card(page, ordinary).getByRole('button', { name: /^Review: / }),
+      ).toBeVisible();
+      await expect(download).toHaveCount(0);
+      expect(await shown(ordinary)).toBe(false);
+      await assertNoOverflow(page);
+      await card(page, ordinary)
+        .getByRole('button', { name: /^Review: / })
+        .evaluate((button) => button.scrollIntoView({ block: 'center' }));
+      await screenshot(page, info, `phone-review-large-text-${width}`);
+      await card(page, ordinary)
+        .getByRole('button', { name: /^Not now: / })
+        .tap();
+      await card(page, long)
+        .getByRole('button', { name: /^Deny: / })
+        .tap();
+      await expect(
+        card(page, long).getByRole('button', { name: /^Review: / }),
+      ).toHaveCount(0);
     });
 
     test('Now lists a chat at work and opens it in one tap; Recent opens a chat in one tap', async ({

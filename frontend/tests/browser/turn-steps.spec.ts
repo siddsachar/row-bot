@@ -238,3 +238,28 @@ test('a local model says it waits for the model while nothing has come back yet 
   await expect(live).toHaveCount(0);
   await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
+
+test('a document read in full says which section it is on (5.6 H4)', async ({
+  page,
+}, info) => {
+  await page.setViewportSize(DESKTOP);
+  await newConversation(page);
+  await composer(page).fill('document reading fixture');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+
+  const live = transcript(page).locator('.message-live');
+  await expect(live).toContainText('Reading section 12 of 41…');
+  held = (await fixtureState(page)).calls
+    .filter((call) => call.case === 'document-reading')
+    .at(-1);
+  expect(held).toBeDefined();
+  await everywhere(page, info, 'document-reading');
+
+  await releaseProducer(page, held!);
+  held = undefined;
+  await expect(
+    transcript(page).getByText('The lease has six deadlines.'),
+  ).toBeVisible();
+  await expect(live).toHaveCount(0);
+  await expect(transcript(page)).toContainText('Looked in your documents');
+});

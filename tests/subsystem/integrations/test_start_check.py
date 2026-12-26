@@ -16,6 +16,7 @@ from row_bot.application import client_monitor
 from row_bot.integrations import facts, plans
 from row_bot.mcp_client import packages, runtime
 from row_bot.runtime import admissions
+from tests.helpers import install_plans
 from tests.subsystem.integrations.test_runner_and_access import connect, ctx, item  # noqa: F401
 from tests.subsystem.integrations.test_plans import needs_you
 from tests.subsystem.mcp.test_capability_catalog_controls import owner  # noqa: F401
@@ -72,15 +73,16 @@ def page(item_id):
 
 def test_setup_says_how_far_the_check_is_and_goes_on_when_it_is_done(item, owner, held):
     plan_id, running = setting_up(item)
-    assert running["state"] == "running"
+    assert running["state"] == "running" and held.under_way.wait(10)
     seen = plans.read_plan(ctx(), plan_id)
     dto.InstallPlan.model_validate_json(json.dumps(seen))
     assert (current(seen)["type"], current(seen)["message"], current(seen)["can_stop"]) == ("test", SAID, True)
     held.go.set()
-    assert runtime._servers.get("Synthetic") is None or runtime._servers["Synthetic"]._finished.wait(10)
+    checked = runtime._servers.get("Synthetic")
+    assert checked is None or checked._finished.wait(10)
     after = plans.read_plan(ctx(), plan_id)
     assert current(after)["message"] == "" and not current(after).get("can_stop")
-    assert plans.resume(ctx(), plan_id)["pause"] == "access"
+    assert install_plans.go_on(ctx(), plan_id)["pause"] == "access"
 
 
 def test_stop_during_setup_ends_the_check_and_nothing_connects(item, owner, held):
@@ -94,6 +96,7 @@ def test_stop_during_setup_ends_the_check_and_nothing_connects(item, owner, held
     assert not admissions.read_unfinished_commands(prefixes=("settings:",), limit=8)["items"]
     held.go.set()  # The person changes their mind: setting it up again works.
     _, again = setting_up(item)
+    again = install_plans.settled(ctx(), again)
     assert again["pause"] == "access", again
 
 
@@ -127,10 +130,11 @@ def test_an_apps_page_shows_the_check_when_row_bot_starts_it_and_stops_it(item, 
         assert needs_you() == client_monitor._mcp_problems() == []  # The person did that: Home doesn't call them to it.
     finally:
         held.go.set()
-    _, again = setting_up(item)
+    plan_id, again = setting_up(item)
+    again = install_plans.settled(ctx(), again)
     if again["pause"] == "access":
         digest = current(again)["access"]["tools_digest"]
-        again = plans.resume(ctx(tools_digest=digest), again["plan_id"])
+        again = install_plans.go_on(ctx(tools_digest=digest), plan_id)
     assert again["state"] == "completed" and page(item)["entry"]["readiness"] == "ready"
 
 
@@ -144,7 +148,7 @@ def test_turning_the_app_off_or_removing_it_ends_the_check(item, owner, monkeypa
         assert held.under_way.wait(10)
         _, plan = api.read_item(owner_id="owner", item_id=item, intent=intent)
         began = time.monotonic()
-        done = api.start_plan(ctx(), plan_id=str(uuid4()), item_id=item, intent=intent, digest=plan["digest"])
+        done = install_plans.start(ctx(), plan_id=str(uuid4()), item_id=item, intent=intent, digest=plan["digest"])
         assert done["state"] == "completed", done
         assert time.monotonic() - began < 5 and "Synthetic" not in runtime._servers
     finally:
@@ -156,6 +160,7 @@ def test_a_check_that_took_too_long_says_so_with_try_again(item, owner, held, mo
     monkeypatch.setattr(package_check, "LIMIT", 0.2)
     held.observe = 5
     _, failed = setting_up(item)
+    failed = install_plans.settled(ctx(), failed)
     assert failed["state"] == "failed" and "took more than 10 minutes" in failed["message"]
     assert failed["next_action"]["kind"] == "retry"
 

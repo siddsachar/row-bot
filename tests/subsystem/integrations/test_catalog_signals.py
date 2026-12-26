@@ -191,3 +191,114 @@ def test_searching_with_signals_never_opens_a_socket(local, monkeypatch):
     monkeypatch.setattr(socket, "create_connection", refused)
     page = search_catalog(kind="app", query="digest")
     assert page["items"][0]["signals"]["stars"] == 120
+
+
+def _kept_up(local, monkeypatch):
+    """Three copies of one kind of server: kept up, archived (with far more stars) and deprecated."""
+    now = NOW - 86400
+    live = listing("io.github.fan/larkfeed-live", "Larkfeed live", repo="https://github.com/fan/larkfeed-live")
+    archived = listing("io.github.old/larkfeed-old", "Larkfeed old", repo="https://github.com/old/larkfeed-old",
+                       description="An old way to read any larkfeed from an assistant, which many people starred before.")
+    gone = listing("io.github.gone/larkfeed-gone", "Larkfeed gone", repo="https://github.com/gone/larkfeed-gone",
+                   description="A withdrawn way to read larkfeeds that its own publisher tells you not to use any more.")
+    gone.metadata["status"] = "deprecated"
+    use_registry(monkeypatch, local, [live, archived, gone], repositories={
+        "github.com/fan/larkfeed-live": Repository(4, now, False, "", "MIT"),
+        "github.com/old/larkfeed-old": Repository(90000, now, True, "", "MIT"),
+        "github.com/gone/larkfeed-gone": Repository(9000, now, False, "", "MIT")})
+
+
+def test_archived_and_deprecated_servers_are_labelled_and_never_lead(local, monkeypatch):
+    _kept_up(local, monkeypatch)
+    page = search_catalog(kind="app", query="larkfeed")
+    found = {row["name"]: (row["upkeep"] or {}).get("state") for row in page["items"]}
+    assert found == {"Larkfeed live": None, "Larkfeed old": "archived", "Larkfeed gone": "deprecated"}
+    assert page["items"][0]["name"] == "Larkfeed live"  # 90,000 stars don't put an archived server first.
+    old = search_catalog(kind="app", query="larkfeed old")
+    assert [row["name"] for row in old["items"]] == ["Larkfeed old"] and not old["best_match_id"]
+
+
+def test_an_archived_server_is_added_only_as_install_anyway(local, monkeypatch):
+    _kept_up(local, monkeypatch)
+    detail, plan = api.read_item(owner_id="owner", item_id="mcp:official:io.github.old/larkfeed-old@1.0.0")
+    assert detail["entry"]["next_action"] == {"kind": "connect", "label": "Install anyway"}
+    assert plan["consent"]["warning"] == "Its source repository is archived, so it gets no more updates."
+    live, fine = api.read_item(owner_id="owner", item_id="mcp:official:io.github.fan/larkfeed-live@1.0.0")
+    assert live["entry"]["next_action"]["label"] == "Connect" and not fine["consent"].get("warning")
+
+
+def test_archived_and_deprecated_servers_are_never_suggested(local, monkeypatch):
+    from row_bot.integrations import scope
+    _kept_up(local, monkeypatch)
+    assert scope.suggestions("Larkfeed old") == [] and scope.suggestions("Larkfeed gone") == []
+
+
+def test_a_reviewed_way_decides_for_itself_and_an_ended_one_never_leads_its_app(local, monkeypatch):
+    """Webflow's hosted server is alive although its repository is archived; PagerDuty's old local one is not."""
+    from tests.helpers.registry import use_directory
+    from tests.subsystem.mcp.test_switch_to_successor import HOSTED, OLD, acme
+    from row_bot.integrations import apps, scope
+    hosted = marketplace.MarketplaceEntry("example.acme/mcp@1.0.0", "Acme", "Acme's hosted server.", "official",
+        install={"transport": "streamable_http", "url": HOSTED["endpoint"]}, url="https://github.com/acme/mcp",
+        metadata={"canonical_name": "example.acme/mcp", "version": "1.0.0", "status": "active", "setup_digest": "a" * 64})
+    package = marketplace.MarketplaceEntry("example.acme/local@1.0.0", "Acme local", "Acme's old local server.", "official",
+        install={"transport": "stdio", "command": "npx", "args": ["-y", "acme-mcp@1.0.0"]}, url="https://github.com/acme/mcp",
+        metadata={"canonical_name": "example.acme/local", "version": "1.0.0", "status": "active", "setup_digest": "b" * 64})
+    record = {**acme({**HOSTED, "recipe": ""}, OLD), "refs": ["registry:example.acme"]}
+    use_directory(monkeypatch, local, record)
+    use_registry(monkeypatch, local, [hosted, package], repositories={"github.com/acme/mcp": Repository(50, NOW, True, "", "MIT")})
+    ways = api.app_ways(apps.catalog()[0]["acme"])
+    assert [(way["name"], (way["upkeep"] or {}).get("state")) for way in ways] == [("Acme", None), ("Acme local", "deprecated")]
+    assert [card["item_id"] for card in scope.suggestions("Acme")] == ["mcp:official:example.acme/mcp@1.0.0"]
+    # With only its ended way listed, nothing is suggested, recommended or best.
+    use_registry(monkeypatch, local, [package])
+    assert scope.suggestions("Acme") == [] and not api.app_ways(apps.catalog()[0]["acme"])[0]["recommended"]
+
+
+def test_a_closed_hosted_server_comes_after_the_live_local_one(local, monkeypatch):
+    """Hosted ways come first, unless the hosted one shut down."""
+    from tests.helpers.registry import use_directory
+    from tests.subsystem.mcp.test_switch_to_successor import HOSTED, OLD, acme
+    from row_bot.integrations import apps
+    closed = {**HOSTED, "recipe": "", "lead": False, "lifecycle": "archived", "note": "Shut down.", "successor": "npm:acme-mcp"}
+    use_directory(monkeypatch, local, {**acme(closed, {**OLD, "lifecycle": "active", "successor": ""}), "refs": ["registry:example.acme"]})
+    installs = {"mcp": {"transport": "streamable_http", "url": HOSTED["endpoint"]},
+                "local": {"transport": "stdio", "command": "npx", "args": ["-y", "acme-mcp@1.0.0"]}}
+    use_registry(monkeypatch, local, [marketplace.MarketplaceEntry(f"example.acme/{name}@1.0.0", f"Acme {name}", "Acme's server.",
+        "official", install=install, metadata={"canonical_name": f"example.acme/{name}", "version": "1.0.0", "status": "active",
+                                               "setup_digest": "a" * 64}) for name, install in installs.items()])
+    ways = api.app_ways(apps.catalog()[0]["acme"])
+    assert [(way["name"], way["recommended"]) for way in ways] == [("Acme local", True), ("Acme mcp", False)]
+
+
+def test_moved_is_a_new_name_for_the_same_kind_of_server_and_early_access_is_not_an_ending(local, monkeypatch):
+    from tests.helpers.registry import use_directory
+    from tests.subsystem.mcp.test_switch_to_successor import HOSTED, OLD, acme
+    from row_bot.integrations import apps, upkeep
+    renamed = {**OLD, "successor": "npm:@acme/mcp"}
+    use_directory(monkeypatch, local, acme(HOSTED, renamed, {**OLD, "package": "npm:@acme/mcp", "lifecycle": "early_access",
+                                                             "successor": "", "note": "Ask Acme for access."}))
+    app = apps.catalog()[0]["acme"]
+    states = [upkeep.of_way(app, way) for way in app.ways]
+    assert [state and state["state"] for state in states] == [None, "moved", "early_access"]
+    assert [upkeep.ended({"upkeep": state}) for state in states] == [False, True, False]
+
+
+def test_someone_elses_old_server_ended_and_did_not_move_to_the_vendors(local, monkeypatch):
+    from tests.helpers.registry import use_directory
+    from tests.subsystem.mcp.test_switch_to_successor import HOSTED, OLD, acme
+    from row_bot.integrations import apps, upkeep
+    theirs = {**OLD, "lifecycle": "archived", "successor": "npm:@acme/mcp", "made_by": "Someone else"}
+    use_directory(monkeypatch, local, acme(HOSTED, theirs, {**OLD, "package": "npm:@acme/mcp", "lifecycle": "active", "successor": ""}))
+    app = apps.catalog()[0]["acme"]
+    assert upkeep.of_way(app, app.ways[1])["state"] == "archived"
+    assert upkeep.successor(app, app.ways[1]) is app.ways[2]  # Switch still leads to the vendor's own.
+
+
+def test_a_no_fixes_mark_belongs_to_an_ended_way_only(local, monkeypatch):
+    from tests.helpers.registry import use_directory
+    from tests.subsystem.mcp.test_switch_to_successor import HOSTED, acme
+    from row_bot.integrations import apps
+    use_directory(monkeypatch, local, acme({**HOSTED, "no_fixes": True}))
+    with pytest.raises(ValueError, match="invalid_app_catalog"):
+        apps.catalog()

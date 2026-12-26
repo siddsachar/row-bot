@@ -7,7 +7,7 @@ import type {
   TranscriptTraceItem,
 } from '../../api/types';
 import TranscriptTrace, { type LiveActivity } from './TranscriptTrace';
-import { writingLabel } from './tool-activity';
+import { readingLabel, writingLabel } from './tool-activity';
 import { answerStreaming } from './transcript-model';
 import { TeachContext } from '../learning/chat-learning';
 
@@ -1493,4 +1493,22 @@ it('says a watch on the ChatGPT plan used the plan, and a link with no usage cos
     within(plan).getByText('Astra · uses your ChatGPT plan'),
   ).toBeVisible();
   expect(within(link).getByText('Gemini · at least $0.001')).toBeVisible();
+});
+
+it('says which section of a document it is reading (H4)', () => {
+  const pending: TranscriptTraceGroup[] = [
+    {
+      ...groups[0],
+      status: 'pending',
+      items: [{ ...groups[0].items[0], status: 'pending' }],
+    },
+  ];
+  render(
+    <TranscriptTrace
+      conversation="conversation-a"
+      groups={pending}
+      live={{ running: true, reading: readingLabel(12, 41) }}
+    />,
+  );
+  expect(within(row()).getByText('Reading section 12 of 41…')).toBeVisible();
 });

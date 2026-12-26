@@ -22,24 +22,29 @@ export function phoneTabFor(pathname: string, search: string): PhoneTab | null {
 }
 
 const TABS: { id: PhoneTab; label: string; to: string; icon: ReactNode }[] = [
-  { id: 'home', label: 'Home', to: '/', icon: <Home size={20} /> },
+  {
+    id: 'home',
+    label: 'Home',
+    to: '/',
+    icon: <Home size={22} strokeWidth={1.75} />,
+  },
   {
     id: 'chats',
     label: 'Chats',
     to: '/library',
-    icon: <MessagesSquare size={20} />,
+    icon: <MessagesSquare size={22} strokeWidth={1.75} />,
   },
   {
     id: 'workflows',
     label: 'Workflows',
     to: '/?tab=workflows',
-    icon: <Workflow size={20} />,
+    icon: <Workflow size={22} strokeWidth={1.75} />,
   },
   {
     id: 'settings',
     label: 'Settings',
     to: '/settings',
-    icon: <Settings size={20} />,
+    icon: <Settings size={22} strokeWidth={1.75} />,
   },
 ];
 

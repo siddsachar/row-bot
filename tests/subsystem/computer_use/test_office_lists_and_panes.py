@@ -32,7 +32,7 @@ from tests.subsystem.computer_use.test_new_windows import click, controls
 
 pytestmark = [pytest.mark.subsystem]
 
-EXCEL_PID, BOOK, SORT, LIST = 9401, 9501, 9502, 9503
+EXCEL_PID, BOOK, SORT, LIST = 9401_0001, 9501, 9502, 9503
 ITEMS = ("Item", "Region", "Units")
 # The Sort dialog's "Sort by" dropdown, where the dialog drew it, and the list's frame on screen, just under it.
 DROPDOWN = (120, 135, 140, 24)
@@ -247,8 +247,8 @@ def test_typing_into_a_dropdown_no_one_types_in_says_what_it_shows_now(turn, des
 
 
 def test_another_apps_list_over_the_dialog_is_still_refused(turn, desktop, sort_dialog):
-    desktop.apps[7700] = "Other"
-    desktop.open_window(_list(desktop, list_box=True, pid=7700, window_id=7701))
+    desktop.apps[7700_0001] = "Other"
+    desktop.open_window(_list(desktop, list_box=True, pid=7700_0001, window_id=7701))
     sent = len(desktop.inputs)
 
     refused = turn.call("click", x=ITEM_X, y=item_y(1))
@@ -259,7 +259,7 @@ def test_another_apps_list_over_the_dialog_is_still_refused(turn, desktop, sort_
 
 # ── Word's floating Apply Styles pane ────────────────────────────────────────
 
-WORD_PID, DOCUMENT, PANE = 9600, 9601, 9602
+WORD_PID, DOCUMENT, PANE = 9600_0001, 9601, 9602
 
 
 def _word(desktop: FakeDesktop) -> None:
@@ -316,8 +316,8 @@ def test_another_apps_pane_over_the_document_is_still_refused(turn, desktop, mon
     _word(desktop)
     turn.mode = "full"
     turn.call("screenshot", app="Microsoft Word")
-    desktop.apps[7800] = "Other"
-    desktop.open_window(FakeWindow(pid=7800, window_id=7801, process="Other.exe", title="Styles", popup=True,
+    desktop.apps[7800_0001] = "Other"
+    desktop.open_window(FakeWindow(pid=7800_0001, window_id=7801, process="Other.exe", title="Styles", popup=True,
                                    bounds=(400, 300, 343, 246),
                                    controls=[FakeControl("Edit", "Style Name:", (40, 95, 250, 24))]))
     sent = len(desktop.inputs)

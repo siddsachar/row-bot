@@ -22,7 +22,7 @@ PLAYER, PICKER, NOTEPAD = 6101, 6202, 701
 
 def picker(owner: int) -> FakeWindow:
     return FakeWindow(
-        pid=6201, window_id=PICKER, process="PickerHost.exe", title="Open", bounds=(200, 150, 800, 500), owner=owner,
+        pid=6201_0001, window_id=PICKER, process="PickerHost.exe", title="Open", bounds=(200, 150, 800, 500), owner=owner,
         controls=[FakeControl("Edit", "File name:", (100, 400, 400, 30)),
                   FakeControl("Button", "Open", (520, 440, 100, 34),
                               on_click=lambda desk, _window: desk.close_window(PICKER))])
@@ -32,14 +32,14 @@ def player(owner: int | None) -> FakeWindow:
     def open_files(desk: FakeDesktop, _window: FakeWindow) -> None:
         desk.open_window(picker(PLAYER if owner is None else owner))
 
-    return FakeWindow(pid=6001, window_id=PLAYER, process="Microsoft.Media.Player.exe", title="Media Player",
+    return FakeWindow(pid=6001_0001, window_id=PLAYER, process="Microsoft.Media.Player.exe", title="Media Player",
                       bounds=(100, 100, 1000, 700),
                       controls=[FakeControl("Button", "Open file(s)", (20, 60, 160, 40), on_click=open_files),
                                 FakeControl("Button", "Play", (20, 600, 100, 40))])
 
 
 def in_player(turn: Turn, desktop: FakeDesktop, owner: int | None) -> str:
-    desktop.apps.update({6001: "Media Player", 6201: "File Picker UI Host"})
+    desktop.apps.update({6001_0001: "Media Player", 6201_0001: "File Picker UI Host"})
     desktop.open_window(player(owner))
     turn.mode, turn.answers = "approve", [True]
     shot = turn.call("screenshot", app="Media Player")

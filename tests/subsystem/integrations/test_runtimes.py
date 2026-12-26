@@ -11,6 +11,7 @@ import pytest
 from row_bot.application import client_integrations as api
 from row_bot.integrations import facts, plans
 from row_bot.mcp_client import config, packages
+from tests.helpers import install_plans
 from tests.subsystem.mcp.test_capability_catalog_controls import owner  # noqa: F401
 from tests.subsystem.mcp.test_bundles import signers  # noqa: F401
 from tests.subsystem.mcp.test_integration_packages import NPM, Tools, self_contained
@@ -55,7 +56,7 @@ def test_the_exact_lock_is_reviewed_before_anything_is_installed(npm_server):
     assert len(fetched) == 1 and not list((packages._folder("x").parent).glob("[0-9a-f]" * 32))  # Metadata only; nothing laid out.
     again = plans.resume(context(), plan_id)  # Continuing without what was shown changes nothing.
     assert again["pause"] == "digest_changed" and len(fetched) == 1
-    done = plans.resume(context(review_digest=step["review"]["digest"]), plan_id)
+    done = install_plans.go_on(context(review_digest=step["review"]["digest"]), plan_id)
     assert done["pause"] == "access", done
     launch = config.read_saved_configuration().document["servers"]["Synthetic"]["managed_launch"]
     assert launch["lock_digest"] == step["review"]["digest"] and launch["integrity"] == step["review"]["items"][0]["integrity"]
@@ -93,25 +94,25 @@ def test_stop_while_a_package_downloads_leaves_nothing_and_it_can_be_added_again
     _, plan = api.read_item(owner_id="owner", item_id=asked)
     plan_id = str(uuid4())
     api.start_plan(context(), plan_id=plan_id, item_id=asked, digest=plan["digest"])
-    assert plans.resume(context(review_digest=review), plan_id)["pause"] == "access"
+    assert install_plans.go_on(context(review_digest=review), plan_id)["pause"] == "access"
 
 
 def test_removing_an_app_deletes_the_package_downloaded_for_it(npm_server, tmp_path):
     """Remove says it removes the app from this computer; its package stayed (Redis's is 100 MB)."""
     _, plan = api.read_item(owner_id="owner", item_id=item())
     plan_id = str(uuid4())
-    paused = api.start_plan(context(), plan_id=plan_id, item_id=item(), digest=plan["digest"])
+    paused = install_plans.start(context(), plan_id=plan_id, item_id=item(), digest=plan["digest"])
     digest = next(s for s in paused["steps"] if s["type"] == "runtime")["review"]["digest"]
-    asked = plans.resume(context(review_digest=digest), plan_id)
+    asked = install_plans.go_on(context(review_digest=digest), plan_id)
     access = next(s for s in asked["steps"] if s["type"] == "access")["access"]
-    assert plans.resume(context(tools_digest=access["tools_digest"]), plan_id)["state"] == "completed"
+    assert install_plans.go_on(context(tools_digest=access["tools_digest"]), plan_id)["state"] == "completed"
     folder = tmp_path / "mcp_packages" / config.read_saved_configuration().document["servers"]["Synthetic"]["managed_launch"]["id"]
     assert folder.is_dir()
     _, off = api.read_item(owner_id="owner", item_id=item(), intent="turn_off")
-    assert api.start_plan(context(), plan_id=str(uuid4()), item_id=item(), intent="turn_off", digest=off["digest"])["state"] == "completed"
+    assert install_plans.start(context(), plan_id=str(uuid4()), item_id=item(), intent="turn_off", digest=off["digest"])["state"] == "completed"
     assert folder.is_dir()  # Off only: turning it on needs no download.
     _, remove = api.read_item(owner_id="owner", item_id=item(), intent="remove")
-    removed = api.start_plan(context(), plan_id=str(uuid4()), item_id=item(), intent="remove", digest=remove["digest"])
+    removed = install_plans.start(context(), plan_id=str(uuid4()), item_id=item(), intent="remove", digest=remove["digest"])
     assert removed["state"] == "completed" and not folder.exists() and "_package_folder" not in removed
 
 
@@ -124,9 +125,9 @@ def test_the_clean_up_of_cut_short_installs_leaves_a_removal_its_own_folder(npm_
     plan_id = str(uuid4())
     paused = api.start_plan(context(), plan_id=plan_id, item_id=item(), digest=plan["digest"])
     digest = next(s for s in paused["steps"] if s["type"] == "runtime")["review"]["digest"]
-    asked = plans.resume(context(review_digest=digest), plan_id)
+    asked = install_plans.go_on(context(review_digest=digest), plan_id)
     access = next(s for s in asked["steps"] if s["type"] == "access")["access"]
-    assert plans.resume(context(tools_digest=access["tools_digest"]), plan_id)["state"] == "completed"
+    assert install_plans.go_on(context(tools_digest=access["tools_digest"]), plan_id)["state"] == "completed"
     folder = tmp_path / "mcp_packages" / config.read_saved_configuration().document["servers"]["Synthetic"]["managed_launch"]["id"]
     leftover = tmp_path / "mcp_packages" / "0123456789ab"
     leftover.mkdir()
@@ -240,9 +241,9 @@ def test_a_picked_bundle_is_reviewed_then_unpacked_privately_and_asks_for_its_se
     assert "Not signed" in review["lines"][0]
     assert review["items"][0]["integrity"].startswith("sha256:")
     assert not [p for p in (tmp_path / "mcp_packages").iterdir() if len(p.name) == 32]  # Nothing unpacked yet.
-    asking = plans.resume(context(review_digest=review["digest"]), plan_id)
+    asking = install_plans.go_on(context(review_digest=review["digest"]), plan_id)
     assert asking["pause"] == "inputs", asking
-    done = plans.resume(context(inputs={"api_key": "synthetic-bundle-key", "folder": str(tmp_path)}), plan_id)
+    done = install_plans.go_on(context(inputs={"api_key": "synthetic-bundle-key", "folder": str(tmp_path)}), plan_id)
     assert done["pause"] == "access", done
     saved = next(cfg for name, cfg in config.read_saved_configuration().document["servers"].items() if cfg.get("bundle"))
     launch = saved["managed_launch"]
@@ -315,7 +316,7 @@ def test_a_hermes_recipe_is_read_after_consent_and_shown_before_it_is_saved(owne
     review = next(s for s in paused["steps"] if s["type"] == "consent")["review"]
     assert paused["pause"] == "digest_changed" and review["lines"] == ["Connects to https://mcp.notes.example.test/mcp."]
     assert not config.read_saved_configuration().document["servers"].get("notes")  # Shown before anything is saved.
-    done = plans.resume(context(review_digest=review["digest"]), plan_id)
+    done = install_plans.go_on(context(review_digest=review["digest"]), plan_id)
     assert done["pause"] == "access", done
     assert config.read_saved_configuration().document["servers"]["notes"]["source"]["pin"] == "e" * 40
     assert reads == [("notes", "e" * 40)]
@@ -369,6 +370,21 @@ def test_a_registry_bundle_is_downloaded_after_consent_and_used_only_if_it_match
     assert asking["pause"] == "inputs", asking  # Its manifest's settings.
     saved = next(cfg for cfg in config.read_saved_configuration().document["servers"].values() if cfg.get("bundle"))
     assert saved["bundle"]["url"].endswith("notes.mcpb") and saved["source"]["marketplace"] == "official"
+
+
+def test_switching_to_a_bundle_still_ends_by_removing_the_old_connection(bundled, monkeypatch):
+    """A bundle's own steps are known only once it is downloaded: they join the plan before Switch's last step."""
+    from row_bot.integrations import safe
+    from row_bot.mcp_client import registry_snapshot
+    data = bundled()
+    row, reference = _registry_bundle(data)
+    old = facts.finish(facts.entry("mcp", "b" * 64, "Notes", id="mcp:" + "b" * 64, revision="1", lifecycle="off"))
+    plan = plans.compute(row, reference, intent="switch", replaces=old)
+    monkeypatch.setattr(safe, "fetch", lambda url, **kwargs: data)
+    monkeypatch.setattr(registry_snapshot, "revalidate_entry", lambda entry: entry)
+    paused = plans.start(context(), row, reference, intent="switch", replaces=old, digest=plan["digest"], plan_id=str(uuid4()))
+    assert "inputs" in [s["type"] for s in paused["steps"]]
+    assert [(s["id"], s["title"]) for s in paused["steps"]][-1] == ("replace", "Remove the old Notes")
 
 
 def test_a_registry_bundle_that_does_not_match_its_checksum_is_never_used(bundled, tmp_path, monkeypatch):

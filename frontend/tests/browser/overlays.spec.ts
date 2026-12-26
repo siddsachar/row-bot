@@ -1,3 +1,4 @@
+import type { Locator, Page } from '@playwright/test';
 import {
   test,
   expect,
@@ -300,4 +301,96 @@ test('the desktop reconnecting pill never covers a floating notice (B231)', asyn
     pillBottom: above.y + above.height,
     noticeTop: below.y,
   });
+});
+
+/** The windows a button opens, and what takes the focus inside. */
+const WINDOWS = [
+  {
+    opener: 'Open dialog',
+    role: 'dialog',
+    name: 'Sample dialog',
+    first: 'Close dialog',
+  },
+  {
+    opener: 'Open sheet',
+    role: 'dialog',
+    name: 'Sample sheet',
+    first: 'Close dialog',
+  },
+  {
+    opener: 'Open alert dialog',
+    role: 'alertdialog',
+    name: 'Confirm sample action?',
+    first: 'Cancel',
+  },
+] as const;
+
+async function openGallery(page: Page): Promise<Locator> {
+  await page.goto('/app-v2/primitives?fixture=normal');
+  const textBox = page.getByRole('textbox', { name: 'Find a command' });
+  await expect(textBox).toBeVisible();
+  return textBox;
+}
+
+/** Whether a keyboard's focus ring is drawn on it. */
+const ring = (locator: Locator) =>
+  locator.evaluate((element) => {
+    const { outlineStyle, outlineWidth } = getComputedStyle(element);
+    return (
+      element.matches(':focus-visible') &&
+      outlineStyle !== 'none' &&
+      parseFloat(outlineWidth) > 0
+    );
+  });
+
+test('a window opened with a press draws no focus ring, and closing it goes back to its button', async ({
+  page,
+}, testInfo) => {
+  const textBox = await openGallery(page);
+  const press = (locator: Locator) =>
+    testInfo.project.use.hasTouch ? locator.tap() : locator.click();
+  for (const { opener, role, name, first } of WINDOWS)
+    for (const from of ['nothing', 'a text box']) {
+      await test.step(`${opener}, from ${from}`, async () => {
+        await textBox.focus();
+        if (from === 'nothing') await textBox.blur();
+        const button = page.getByRole('button', { name: opener, exact: true });
+        await press(button);
+        const shown = page.getByRole(role, { name, exact: true });
+        const inside = shown.getByRole('button', { name: first, exact: true });
+        await expect(inside).toBeFocused();
+        expect(await ring(inside)).toBe(false);
+        await press(inside);
+        await expect(shown).toHaveCount(0);
+        await expect(button).toBeFocused();
+        expect(await ring(button)).toBe(false);
+      });
+    }
+});
+
+test('by keyboard the focus ring shows on the button, in its window and back again, also after a press', async ({
+  page,
+}) => {
+  await openGallery(page);
+  for (const { opener, role, name, first } of WINDOWS)
+    await test.step(opener, async () => {
+      const button = page.getByRole('button', { name: opener, exact: true });
+      const shown = page.getByRole(role, { name, exact: true });
+      const inside = shown.getByRole('button', { name: first, exact: true });
+      // A press first: the keyboard's ring comes back after it.
+      await button.click();
+      await inside.click();
+      await expect(button).toBeFocused();
+      await page.keyboard.press('Shift+Tab');
+      await page.keyboard.press('Tab');
+      await expect(button).toBeFocused();
+      expect(await ring(button)).toBe(true);
+      await page.keyboard.press('Enter');
+      await expect(inside).toBeFocused();
+      expect(await ring(inside)).toBe(true);
+      await page.keyboard.press('Escape');
+      await expect(shown).toHaveCount(0);
+      await expect(button).toBeFocused();
+      expect(await ring(button)).toBe(true);
+    });
 });
