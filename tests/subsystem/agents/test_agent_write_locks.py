@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import threading
-import time
+
+from tests.helpers.turn_workers import wait_until
 
 
 def _fresh_lock_modules(tmp_path, reload_for_data_dir):
@@ -18,6 +19,11 @@ def _fresh_lock_modules(tmp_path, reload_for_data_dir):
         "row_bot.developer.storage",
     )
     return threads, agent_runs, agent_runner
+
+
+def _waits_for_the_lock(agent_runs, run) -> bool:
+    """The dispatcher says so from its own thread: wait for that, not for a fixed time."""
+    return wait_until(lambda: agent_runs.get_agent_run(run["id"])["status_message"] == "Queued for writer lock")
 
 
 def test_agent_write_lock_helpers_are_single_owner(tmp_path, reload_for_data_dir):
@@ -45,7 +51,7 @@ def test_write_capable_agents_queue_until_lock_released(tmp_path, monkeypatch, r
     def fake_invoke(prompt, enabled_tool_names, config, *, stop_event):
         if "First writer" in prompt:
             first_started.set()
-            assert release_first.wait(timeout=2.0)
+            assert release_first.wait(timeout=30)
             return "first done"
         second_started.set()
         return "second done"
@@ -59,7 +65,7 @@ def test_write_capable_agents_queue_until_lock_released(tmp_path, monkeypatch, r
         enabled_tool_names=[],
         wait=False,
     )
-    assert first_started.wait(timeout=1.0)
+    assert first_started.wait(timeout=30)
 
     second = agent_runner.spawn_agent_run(
         "Second writer",
@@ -68,7 +74,7 @@ def test_write_capable_agents_queue_until_lock_released(tmp_path, monkeypatch, r
         enabled_tool_names=[],
         wait=False,
     )
-    time.sleep(0.15)
+    assert _waits_for_the_lock(agent_runs, second)
 
     queued = agent_runs.get_agent_run(second["id"])
     assert queued["status"] == "queued"
@@ -76,8 +82,8 @@ def test_write_capable_agents_queue_until_lock_released(tmp_path, monkeypatch, r
     assert second_started.is_set() is False
 
     release_first.set()
-    first_final = agent_runner.wait_for_agent_run(first["id"], timeout=2.0)
-    second_final = agent_runner.wait_for_agent_run(second["id"], timeout=2.0)
+    first_final = agent_runner.wait_for_agent_run(first["id"], timeout=30)
+    second_final = agent_runner.wait_for_agent_run(second["id"], timeout=30)
 
     assert first_final["status"] == "completed"
     assert second_final["status"] == "completed"
@@ -106,8 +112,8 @@ def test_distinct_developer_workspaces_allow_concurrent_writers(tmp_path, monkey
         started.set()
         if first_started.is_set() and second_started.is_set():
             both_started.set()
-        assert both_started.wait(timeout=2.0)
-        assert release_children.wait(timeout=2.0)
+        assert both_started.wait(timeout=30)
+        assert release_children.wait(timeout=30)
         return "done"
 
     monkeypatch.setattr(agent_runner, "_invoke_agent", fake_invoke)
@@ -129,7 +135,7 @@ def test_distinct_developer_workspaces_allow_concurrent_writers(tmp_path, monkey
         wait=False,
     )
 
-    assert both_started.wait(timeout=1.0)
+    assert both_started.wait(timeout=30)
     first_running = agent_runs.get_agent_run(first["id"])
     second_running = agent_runs.get_agent_run(second["id"])
     assert first_running["status"] == "running"
@@ -143,8 +149,8 @@ def test_distinct_developer_workspaces_allow_concurrent_writers(tmp_path, monkey
     }
 
     release_children.set()
-    first_final = agent_runner.wait_for_agent_run(first["id"], timeout=2.0)
-    second_final = agent_runner.wait_for_agent_run(second["id"], timeout=2.0)
+    first_final = agent_runner.wait_for_agent_run(first["id"], timeout=30)
+    second_final = agent_runner.wait_for_agent_run(second["id"], timeout=30)
 
     assert first_final["status"] == "completed"
     assert second_final["status"] == "completed"
@@ -154,13 +160,15 @@ def test_distinct_developer_workspaces_allow_concurrent_writers(tmp_path, monkey
 def test_queued_parent_message_is_applied_before_agent_starts(tmp_path, monkeypatch, reload_for_data_dir):
     threads, agent_runs, agent_runner = _fresh_lock_modules(tmp_path, reload_for_data_dir)
     parent_thread_id = threads.create_thread("Parent")
+    first_started = threading.Event()
     release_first = threading.Event()
     captured_prompts: list[str] = []
 
     def fake_invoke(prompt, enabled_tool_names, config, *, stop_event):
         captured_prompts.append(prompt)
         if "First writer" in prompt:
-            assert release_first.wait(timeout=2.0)
+            first_started.set()
+            assert release_first.wait(timeout=30)
             return "first done"
         return "second done"
 
@@ -173,7 +181,7 @@ def test_queued_parent_message_is_applied_before_agent_starts(tmp_path, monkeypa
         enabled_tool_names=[],
         wait=False,
     )
-    time.sleep(0.1)
+    assert first_started.wait(timeout=30)  # It has the lock before the second asks.
     second = agent_runner.spawn_agent_run(
         "Second writer",
         parent_thread_id=parent_thread_id,
@@ -181,14 +189,14 @@ def test_queued_parent_message_is_applied_before_agent_starts(tmp_path, monkeypa
         enabled_tool_names=[],
         wait=False,
     )
-    time.sleep(0.15)
+    assert _waits_for_the_lock(agent_runs, second)
     assert agent_runs.get_agent_run(second["id"])["status"] == "queued"
 
     agent_runs.append_agent_parent_message(second["id"], "Use the narrow patch.")
     release_first.set()
 
-    assert agent_runner.wait_for_agent_run(first["id"], timeout=2.0)["status"] == "completed"
-    assert agent_runner.wait_for_agent_run(second["id"], timeout=2.0)["status"] == "completed"
+    assert agent_runner.wait_for_agent_run(first["id"], timeout=30)["status"] == "completed"
+    assert agent_runner.wait_for_agent_run(second["id"], timeout=30)["status"] == "completed"
     second_prompt = next(prompt for prompt in captured_prompts if "Second writer" in prompt)
     assert "[Parent follow-up before start]" in second_prompt
     assert "Use the narrow patch." in second_prompt
