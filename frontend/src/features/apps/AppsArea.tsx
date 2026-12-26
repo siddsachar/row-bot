@@ -4,6 +4,9 @@ import { ArrowLeft } from 'lucide-react';
 import Advanced from './Advanced';
 import ItemPage from './ItemPage';
 import Library from './Library';
+import { usePhone } from '../../ui/on-your-computer';
+import { PhoneBack } from '../projects/PhoneProjects';
+import { PhonePlace } from '../shell/PhonePlace';
 import { idPath } from './parts';
 
 /**
@@ -23,6 +26,7 @@ export default function AppsArea({
   setting?: ReactNode;
 }) {
   const [search] = useSearchParams();
+  const phone = usePhone();
   // An item that opened straight into its setup says where Back goes.
   const backTo = (useLocation().state as { back?: string } | null)?.back;
   // Item ids travel as `item?id=`; app ids, skill names, `new` and `custom` as the path.
@@ -48,9 +52,21 @@ export default function AppsArea({
           ));
     return (
       <section className="stack" aria-label="Advanced settings">
-        <Link className="settings-link app-back" to={back}>
-          <ArrowLeft size={14} aria-hidden /> Back
-        </Link>
+        {phone ? (
+          <PhonePlace back={<PhoneBack to={back} />}>
+            <h1>
+              {id === 'new'
+                ? 'Create a skill'
+                : id === 'custom'
+                  ? 'Custom connection'
+                  : 'Advanced settings'}
+            </h1>
+          </PhonePlace>
+        ) : (
+          <Link className="settings-link app-back" to={back}>
+            <ArrowLeft size={14} aria-hidden /> Back
+          </Link>
+        )}
         {editor(kind, id)}
       </section>
     );

@@ -170,6 +170,7 @@ class StageHost:
             # pywebview shows a transparent window as its page starts to load, hidden or not, and until
             # ``prepare`` it is a white box: it opens below the screens, and goes to its place once drawn.
             options.update(x=int(display.x), y=int(max(area.bottom for area in self._displays)))
+            options["on_top"] = False  # ``reveal`` puts it on top; WinForms would activate the window to do it.
         try:
             window = self._create_window(**options)
         except Exception as exc:

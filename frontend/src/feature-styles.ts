@@ -21,4 +21,5 @@ import './ui/styles/phone-composer.css';
 import './ui/styles/phone-conversation.css';
 import './ui/styles/phone-panels.css';
 import './ui/styles/phone-shell.css';
+import './features/apps/phone-apps.css';
 import './features/shell/DesktopReconnecting.css';

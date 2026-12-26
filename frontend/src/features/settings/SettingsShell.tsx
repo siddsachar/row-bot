@@ -1,4 +1,11 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { usePlace } from '../../api/place';
 import { ChevronLeft, Search, X } from 'lucide-react';
@@ -20,7 +27,10 @@ import {
   SettingsStatusSlot,
   useSettingsAnchor,
 } from './anatomy';
-import { useWorkspaceActions } from '../shell/workspace-actions';
+import {
+  useWorkspaceActions,
+  WorkspaceActionsContext,
+} from '../shell/workspace-actions';
 import { SettingIcon } from './settings-icons';
 import PhoneSettingsList, {
   phoneParent,
@@ -82,7 +92,8 @@ export default function SettingsShell({
   const place = usePlace();
   const navigate = useNavigate();
   const location = useLocation();
-  const compactControls = useWorkspaceActions()?.compactControls;
+  const workspace = useWorkspaceActions();
+  const compactControls = workspace?.compactControls;
   // A phone lists the pages first and opens one at a time, with its way
   // back to the list; the tab bar replaces Close (D6). Its header is one
   // row, "‹ Models", and the app's Search finds settings (D7).
@@ -94,6 +105,20 @@ export default function SettingsShell({
   const [content, setContent] = useState<HTMLDivElement | null>(null);
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
   const [statusSlot, setStatusSlot] = useState<HTMLDivElement | null>(null);
+  // An app's page names itself in a phone's header, as a project's does.
+  const [phoneTitleSlot, setPhoneTitleSlot] = useState<HTMLElement | null>(
+    null,
+  );
+  const [phoneHeaderSlot, setPhoneHeaderSlot] = useState<HTMLElement | null>(
+    null,
+  );
+  const pageActions = useMemo(
+    () =>
+      phone && workspace
+        ? { ...workspace, phoneTitleSlot, phoneHeaderSlot }
+        : workspace,
+    [phone, workspace, phoneTitleSlot, phoneHeaderSlot],
+  );
   const [query, setQuery] = useState('');
   // The result Enter opens; arrow keys move it.
   const [active, setActive] = useState(0);
@@ -214,7 +239,13 @@ export default function SettingsShell({
           ) : (
             <h1>Settings</h1>
           )}
+          {mode === 'page' && (
+            <span className="phone-title-slot" ref={setPhoneTitleSlot} />
+          )}
           {compactControls?.commands}
+          {mode === 'page' && (
+            <span className="phone-header-slot" ref={setPhoneHeaderSlot} />
+          )}
           {!phone && (
             <Link
               className="icon-button"
@@ -441,7 +472,10 @@ export default function SettingsShell({
             </header>
             <SettingsHeaderSlot.Provider value={slot}>
               <SettingsStatusSlot.Provider value={statusSlot}>
-                {children}
+                {/* Always here, so turning a phone sideways keeps the page and what is typed in it. */}
+                <WorkspaceActionsContext.Provider value={pageActions}>
+                  {children}
+                </WorkspaceActionsContext.Provider>
               </SettingsStatusSlot.Provider>
             </SettingsHeaderSlot.Provider>
           </div>
