@@ -8,7 +8,7 @@ import pytest
 from row_bot import github_account
 from row_bot.application import client_integrations as api
 from row_bot.application.conversation_traces import specialize_tool_result
-from row_bot.integrations import builtin, facts, plans, scope
+from row_bot.integrations import apps, builtin, facts, plans, scope
 from row_bot.integrations.safe import TtlCache
 from row_bot.mcp_client import config, marketplace
 from row_bot.tools import chart_tool, gmail_tool, registry  # noqa: F401 - the tools are there to be off.
@@ -129,6 +129,33 @@ def test_a_github_sign_in_alone_is_never_called_an_added_app(local, monkeypatch,
     assert "Settings › Apps › GitHub" in answer["next"]
     assert "already added" not in answer["next"] and "use its tools" not in answer["next"]
     assert "Already added" not in answer["display_summary"]
+
+
+@pytest.mark.parametrize("state", ["", "configured_unchecked", "invalid_token", "connected"])
+def test_who_asks_for_githubs_old_server_is_offered_its_current_one_not_row_bots_sign_in(local, monkeypatch, state):
+    """Found live: the turn promised "its card offers the current one", and the card was Sign in with GitHub."""
+    status = github_account.GitHubAccountStatus(connected=state == "connected", state=state or "not_configured",
+                                                source="github_cli" if state else "")
+    monkeypatch.setattr(github_account, "shared_github_status", lambda: status)
+    monkeypatch.setattr("row_bot.tools.conversation_setup_tool._persons_message",
+                        lambda: "Install @modelcontextprotocol/server-github from npm for me.")
+    builtin.changed()
+    answer = json.loads(suggest_apps("GitHub"))
+    assert answer["kind"] == "connect_apps" and answer["apps"] == ["mcp:curated:github-hosted"]
+    assert "The person sees a card to connect GitHub." in answer["next"] and "already" not in answer["next"]
+
+
+def test_no_app_a_chat_offers_is_an_account_that_brings_it_no_tools(local, monkeypatch):
+    monkeypatch.setattr(github_account, "shared_github_status", lambda: github_account.GitHubAccountStatus(
+        connected=False, state="not_configured"))
+    builtin.changed()
+    with_account = [app for app in apps.catalog()[0].values() if any(ref.startswith("account:") for ref in app.refs)]
+    assert {"github", "google", "outlook", "x"} <= {app.id for app in with_account}
+    for app in with_account:
+        for need in (app.name, *app.jobs):
+            offered = [card["item_id"] for card in scope.suggestions(need)]
+            assert not [item for item in offered if builtin.only_a_sign_in(item)], (need, offered)
+        assert scope.suggestions(app.name), app.id
 
 
 @pytest.mark.parametrize(("server", "ready"), [

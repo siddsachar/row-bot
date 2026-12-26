@@ -434,8 +434,10 @@ def suggestions(need: str, message: str = "") -> list[dict]:
 
     def own(app: apps.App) -> list[dict]:
         """The app's own way (its card opens it; the others are on its page) and its channel: talking to
-        Row-Bot from the app is its own card beside it ("connect Slack" can mean either)."""
+        Row-Bot from the app is its own card beside it ("connect Slack" can mean either). Row-Bot's own GitHub sign-in
+        brings a chat no tools, so GitHub's server is offered instead."""
         ways = [way for way in app_ways(app) if not upkeep.ended(way)]
+        ways = [way for way in ways if not builtin.only_a_sign_in(way["id"])] or ways
         ids = [way["id"] for way in ways]
         chosen = ids[:1] + [id_ for id_ in ids[1:] if id_.startswith("builtin:channel:")][:1]
         supported = {way["id"]: way["supported"] for way in ways}
@@ -454,6 +456,7 @@ def suggestions(need: str, message: str = "") -> list[dict]:
         return []  # A presentation is a design here: an app only when one is named.
     sure = [] if called else apps.doing(need, sure=True)
     found, satisfied, seen = [], set(), set()
+    old = {app.id for text in (need, message) for app, *_ in upkeep.packages_named(text)}
     for query in dict.fromkeys([need, *(app.name for app in called or sure), *added]):
         # An old server its vendor ended comes after what replaced it, unless it is the one that works; Row-Bot's own
         # sign-in without chat tools after any server the person added.
@@ -465,6 +468,9 @@ def suggestions(need: str, message: str = "") -> list[dict]:
             meant = {app} & {a.id for a in called} or {a.id for a in apps.named(row["name"])} & {a.id for a in called}
             if called and not meant or row["id"] in seen:
                 continue  # "Canva" never means an added "Canvas".
+            ready = row["lifecycle"] == "installed" and row["readiness"] == "ready"
+            if builtin.only_a_sign_in(row["id"]) and (not ready or app in old):
+                continue  # No use to a chat unfinished, nor to one who asks for the app's old server: its current one is.
             if not row["id"].startswith("builtin:channel:"):  # Talking to Row-Bot from Slack isn't Slack's own app.
                 satisfied |= meant
             if app and app in seen:
@@ -472,7 +478,6 @@ def suggestions(need: str, message: str = "") -> list[dict]:
             seen |= {row["id"], app}
             if row["compatibility"] != "unsupported" and (card := app_card(row["id"])):
                 card = {**card, "no_fixes": bool((row.get("upkeep") or {}).get("no_fixes"))}
-                ready = row["lifecycle"] == "installed" and row["readiness"] == "ready"
                 # Added but off or unfinished: its card offers what it needs ("Turn on"), never to connect again.
                 found.append({**card, "ready": True} if ready else {**card, "starting": True} if row["readiness"] == "working"
                              else {**card, "action": row["next_action"]["label"], **_replaced(row)})
@@ -498,7 +503,9 @@ def suggestions(need: str, message: str = "") -> list[dict]:
     backed = said or ([] if apps.asks_for_one_thing(need) else backed)
     if backed:  # An app perhaps named ("tickets in plain") comes first, never instead of what the words ask for.
         found = [card for app in guessed if apps.on_topic(app, need) for card in own(app)]
-        return _fitting(_once([*found, *filter(None, (app_card(row["id"]) for row in backed))], *asked))
+        found += [card for row in backed for card in (
+            own(apps.catalog()[0][row["app"]["id"]])[:1] if builtin.only_a_sign_in(row["id"]) else [app_card(row["id"])]) if card]
+        return _fitting(_once(found, *asked))
     for app in guessed:
         found += own(app)
     return _once(found or working(apps.doing(need)), *asked) or _once(
