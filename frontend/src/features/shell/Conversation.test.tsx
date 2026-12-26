@@ -5764,6 +5764,31 @@ it('opens the chat with its details when they showed last time, in its first pai
   expect(toggle()).toHaveAttribute('aria-pressed', 'true');
 });
 
+it('never opens empty details at the next visit only to close them, also when the person had opened them', async () => {
+  idleConversation();
+  localStorage.removeItem('row-bot.context-hidden.v1');
+  const toggle = () =>
+    screen.getByRole('button', { name: 'Conversation details' });
+  const first = await act(async () => render(<HostedConversation />));
+  // The press holds for this visit.
+  fireEvent.click(toggle());
+  await act(async () => undefined);
+  expect(toggle()).toHaveAttribute('aria-pressed', 'true');
+  first.unmount();
+
+  // The next one is closed from its first paint, before anything has loaded.
+  mock.delegatedPage.mockImplementation(
+    () => new Promise<DelegatedActivityView>(() => undefined),
+  );
+  await act(async () => {
+    render(<HostedConversation />);
+  });
+  expect(toggle()).toHaveAttribute('aria-pressed', 'false');
+  expect(document.querySelector('.chat-workspace')).not.toHaveClass(
+    'details-open',
+  );
+});
+
 it('closes remembered details that hold nothing any more once they load (5.6 K1)', async () => {
   idleConversation();
   localStorage.removeItem('row-bot.context-hidden.v1');
