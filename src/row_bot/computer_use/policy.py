@@ -474,15 +474,23 @@ class Consequence:
     bcc: str = ""
     subject: str = ""
     message: str = ""
+    already_there: str = ""  # what the box holds before Row-Bot types the message in it: Enter sends both
     unread: str = ""
     # More people get it than the card can name; and the fields that show nobody (Cc, Bcc).
     more: bool = False
     nobody: tuple[str, ...] = ()
     # A folder an app is given: the path the picker shows (or its name in quotes), empty when it can't be read.
     folder: str = ""
+    # Something above was cut to fit the card (which says so there).
+    cut: bool = False
 
     def question(self) -> str:
-        return _QUESTIONS[self.kind].format(app=self.app, folder=self.folder or "this picker shows")
+        return _QUESTIONS[self.kind].format(app=self.app, folder=_shown_path(self.folder) or "this picker shows")
+
+    @property
+    def incomplete(self) -> bool:
+        """The card can't say all of it: only someone at the window can check the rest."""
+        return self.more or bool(self.unread) or self.cut or self.shown_window != _words(self.window)
 
     @property
     def shown_window(self) -> str:
@@ -497,6 +505,7 @@ class Consequence:
                         " There are more recipients that Row-Bot can't read: check the window." if self.more else "",
                         f" No one shows in {' or '.join(self.nobody)}." if self.nobody else "",
                         f' Subject: "{self.subject}".' if self.subject else "",
+                        f' The box already says: "{self.already_there}".' if self.already_there else "",
                         f' It says: "{self.message}".' if self.message else "",
                         f" Row-Bot couldn't read {self.unread}: check the window." if self.unread else ""])
         return f"Row-Bot will {self.doing} in {where}.{sent} {_WHAT[self.kind]}"
@@ -658,14 +667,14 @@ def folder_chosen(elements: Iterable[Any]) -> dict[str, str]:
     if not address:
         address = _breadcrumb(elements)
     if name and _FILE_PATH.match(name):
-        return {"folder": _shown_path(name), "unread": ""}
+        return {"folder": name, "unread": ""}
     if address and _FILE_PATH.match(address):
         base = address.rstrip("\\/")
         last = re.split(r"[\\/]", base)[-1]
         if not name or last.casefold() == name.casefold():
-            return {"folder": _shown_path(address), "unread": ""}
+            return {"folder": address, "unread": ""}
         separator = "/" if address.startswith(("/", "~")) else "\\"
-        return {"folder": _shown_path(f"{base}{separator}{name}"), "unread": ""}
+        return {"folder": f"{base}{separator}{name}", "unread": ""}
     if name:
         return {"folder": f'"{_cut(name, 80)}"', "unread": "where it is"}
     return {"folder": "", "unread": "which folder"}
@@ -732,7 +741,8 @@ def _classify(
             return None
         name, shown = _words(control.label)[:160], _cut(control.label, 160)
         if app_key in _SETTINGS_APPS and role in _SETTING_ROLES and not _SEARCH_FIELD.search(name):
-            return Consequence("settings", app, title, f'click "{shown}"' if name else "click there")
+            return Consequence("settings", app, title, f'click "{shown}"' if name else "click there",
+                               cut=shown != _words(control.label))
         # A browser's window title ends with the person's profile ("… - Profile 1 - Microsoft Edge"): only the
         # page's own title says whether it is an account page.
         found = classify_control(
@@ -741,7 +751,8 @@ def _classify(
                            shows_price=window.shows_price),
         )
         if found is not None and found.kind in {"pay", "book", "send", "delete", "account"}:
-            return Consequence(found.kind, app, title, f'click "{shown or found.control}"')
+            return Consequence(found.kind, app, title, f'click "{shown or found.control}"',
+                               cut=shown != _words(control.label))
         return None
     if action == "key" and keys is not None:
         modifiers, key = keys
@@ -791,7 +802,7 @@ def _confirms_folder(
     if action in {"click", "double_click"} and control is not None:
         name = _plain_label(control.label)
         if _CLICK_ROLES.get(role_of(control.role)) == "button" and name.casefold() in confirms:
-            return f'click "{_cut(name, 160)}"'
+            return f'click "{name}"'
         return ""
     if action == "key" and keys is not None:
         modifiers, key = keys
@@ -818,7 +829,8 @@ def _cut(text: str, most: int) -> str:
 def what_is_sent(app: str, elements: Iterable[Any], *, typed: str = "", field: Control | None = None,
                  title: str = "", texts: Iterable[tuple[int, str]] = ()) -> dict[str, Any]:
     """Who a send goes to, its subject and its words, from the window's own fields (S18): ``to``, ``cc``, ``bcc``,
-    ``more``, ``nobody``, ``subject``, ``message`` and ``unread``, for a :class:`Consequence`. *elements* and *texts*:
+    ``more``, ``nobody``, ``subject``, ``message``, ``already_there``, ``unread`` and, when one of them is too long
+    for a card, ``cut``, for a :class:`Consequence`. *elements* and *texts*:
     as ``recipients.read`` takes them; *typed* is what Row-Bot is about to type, *field* the field it clicked last,
     *title* the window's. A password, code or card field is never read.
     """
@@ -833,8 +845,8 @@ def what_is_sent(app: str, elements: Iterable[Any], *, typed: str = "", field: C
     who = recipients.read(elements, texts)
     subject = next((_words(element.value) for element, label in labelled
                     if _SUBJECT_FIELD.match(label) and _words(element.value)), "")
-    message = typed.rstrip("\r\n")
-    if not message and field is not None:
+    message = ""
+    if field is not None:
         message = next((element.value for element, label in labelled
                         if label and label == _words(field.label) and _words(element.value)), "")
     if not message:
@@ -843,15 +855,20 @@ def what_is_sent(app: str, elements: Iterable[Any], *, typed: str = "", field: C
                   and not _SUBJECT_FIELD.match(label) and not recipients.kind(label)]
         if bodies:
             message = max(bodies, key=lambda element: element.bounds[2] * element.bounds[3]).value
+    already_there = ""
+    if typed.rstrip("\r\n"):
+        message, already_there = typed.rstrip("\r\n"), message
     # A mail, in an app or on a mail site's page: its fields may be folded away.
     mail = (_key(app) in _MAIL_APPS or who.found
             or is_browser(app) and bool(_MAIL_PAGE.search(_page_title(app, title))))
     unread = [part for part, missing in (("who it goes to", mail and not who.to and "To" not in who.nobody),
                                          ("what it says", not _words(message))) if missing]
-    return {"to": _cut(who.to, _SENT_TO_CHARS), "cc": _cut(who.cc, _SENT_TO_CHARS),
-            "bcc": _cut(who.bcc, _SENT_TO_CHARS), "more": who.more, "nobody": who.nobody,
-            "subject": _cut(subject, _SENT_SUBJECT_CHARS),
-            "message": _cut(message, _SENT_MESSAGE_CHARS), "unread": " or ".join(unread)}
+    whole = {"to": (who.to, _SENT_TO_CHARS), "cc": (who.cc, _SENT_TO_CHARS), "bcc": (who.bcc, _SENT_TO_CHARS),
+             "subject": (subject, _SENT_SUBJECT_CHARS), "message": (message, _SENT_MESSAGE_CHARS),
+             "already_there": (already_there, _SENT_MESSAGE_CHARS)}
+    return {**{part: _cut(text, most) for part, (text, most) in whole.items()},
+            "more": who.more, "nobody": who.nobody, "unread": " or ".join(unread),
+            **({"cut": True} if any(len(_words(text)) > most for text, most in whole.values()) else {})}
 
 
 def approval_request(consequence: Consequence) -> dict[str, Any]:
@@ -868,5 +885,8 @@ def approval_request(consequence: Consequence) -> dict[str, Any]:
                  **{name: value for name, value in (("folder", consequence.folder), ("to", consequence.to),
                                                     ("cc", consequence.cc), ("bcc", consequence.bcc),
                                                     ("subject", consequence.subject),
+                                                    ("already_there", consequence.already_there),
                                                     ("message", consequence.message)) if value}},
+        # A chat app can't approve it then: nobody there can check the window (``approval_messages``).
+        **({"incomplete": True} if consequence.incomplete else {}),
     }
