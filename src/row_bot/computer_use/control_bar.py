@@ -12,7 +12,8 @@ server talks to it over stdin and stdout, one JSON object per line:
 
 - to the helper: ``{"words": "...", "near": [x, y, w, h]}``, ``{"avoid": [x, y]}``,
   ``{"busy": true}`` (Row-Bot's own input is under way), ``{"bar": false}`` (Buddy's pill shows
-  instead: the bar hides while Esc and the person's input are still watched), ``{"quit": true}``;
+  instead: the bar hides while Esc and the person's input are still watched), ``{"copies": false}`` (the bar leaves
+  copies of the screen for a moment: ``captures``), ``{"quit": true}``;
 - from the helper: ``{"event": "ready"}``, ``{"event": "stop", "by": "esc" | "button"}``,
   ``{"event": "input", "kind": "mouse" | "key"}``, ``{"event": "reach", "stop": true}`` (macOS: whether the
   pill or the bar shows on the desktop in view; the bar comes by itself where the pill doesn't show).
@@ -35,6 +36,8 @@ import sys
 import threading
 import time
 from typing import Any, Callable, Iterable
+
+from row_bot.computer_use.captures import OutOfCaptures
 
 logger = logging.getLogger(__name__)
 
@@ -228,6 +231,12 @@ class ControlBar:
 
         self._send({"bar": bool(shown)})
 
+    def leave_copies(self, leave: bool) -> None:
+        """The bar leaves copies of the screen for a moment (True), or comes back (False)."""
+
+        if self._process is not None:  # No helper, no bar.
+            self._send({"copies": not leave})
+
     def close(self) -> None:
         with self._lock:
             process, self._process = self._process, None
@@ -297,6 +306,18 @@ def take_busy(command: dict[str, Any], watch: InputWatch, output: Callable[[dict
     if "busy" in command:
         watch.busy = bool(command["busy"])
         output({"event": "busy", "busy": watch.busy})
+
+
+def take_copies(command: dict[str, Any], layers: OutOfCaptures) -> bool:
+    """Whether a line was about copies of the screen: done as it comes in, not on Tk's next turn."""
+
+    if "copies" not in command:
+        return False
+    if command["copies"] is False:
+        layers.leave()
+    else:
+        layers.back()
+    return True
 
 
 class _Output:
@@ -587,6 +608,7 @@ def main() -> None:  # pragma: no cover - the helper process; exercised by the p
     commands: queue.Queue[dict[str, Any]] = queue.Queue()
     watch = InputWatch(output, on_pill=_PillArea() if sys.platform == "win32" else None)
     stopping = threading.Event()
+    layers = OutOfCaptures()
 
     def read() -> None:
         for line in sys.stdin:
@@ -594,7 +616,7 @@ def main() -> None:  # pragma: no cover - the helper process; exercised by the p
                 command = json.loads(line)
             except ValueError:
                 continue
-            if isinstance(command, dict):
+            if isinstance(command, dict) and not take_copies(command, layers):
                 take_busy(command, watch, output)
                 commands.put(command)
         commands.put({"quit": True})
