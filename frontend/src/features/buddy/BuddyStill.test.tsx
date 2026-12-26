@@ -46,8 +46,8 @@ const pack = (id: string) => ({
   assets: [{ id: 'preview', content_type: 'image/png' }],
 });
 
-function Still() {
-  return <p>{useBuddyStill('conversation-a') || 'glyph'}</p>;
+function Still({ chat = 'conversation-a' }: { chat?: string }) {
+  return <p>{useBuddyStill(chat) || 'glyph'}</p>;
 }
 
 beforeEach(() => {
@@ -143,4 +143,34 @@ it('gives the turn markers no blob: still while the page unloads', async () => {
     window.dispatchEvent(new Event('pageshow'));
   });
   expect(screen.getByText('blob:still-1')).toBeVisible();
+});
+
+it('never shows a still it let go: back in a chat, after one whose Buddy did not come', async () => {
+  vi.useFakeTimers();
+  try {
+    mock.set({ snapshot: {}, selectedPack: pack('tide'), busy: false });
+    showChat('conversation-a');
+    const view = render(<Still />);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(screen.getByText('blob:still-1')).toBeVisible();
+
+    // Another chat, left for Chats before its Buddy was known.
+    mock.set({ selectedPack: null });
+    showChat('conversation-b');
+    view.rerender(<Still chat="conversation-b" />);
+    act(() => showChat(null));
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:still-1');
+
+    // Its address is gone: the glyph, until the still has a new one.
+    mock.buddyMedia.mockReturnValue(new Promise(() => {}));
+    mock.set({ selectedPack: pack('tide') });
+    view.rerender(<Still />);
+    expect(screen.getByText('glyph')).toBeVisible();
+    act(() => showChat('conversation-a'));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(screen.getByText('blob:still-2')).toBeVisible();
+  } finally {
+    vi.useRealTimers();
+  }
 });
