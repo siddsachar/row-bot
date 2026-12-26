@@ -1361,6 +1361,25 @@ button.conversation-waiting-chip:hover {
 .approval-card-actions-list li::marker {
   color: var(--text-muted);
 }
+/* A file's change: what happens to the file, then its difference as code. */
+.file-change strong {
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+}
+.file-change code {
+  font: var(--text-12) / 18px var(--font-mono);
+}
+.file-change code[data-line='added'] {
+  background: var(--diff-add-background);
+  color: var(--diff-add-text);
+}
+.file-change code[data-line='removed'] {
+  background: var(--diff-remove-background);
+  color: var(--diff-remove-text);
+}
+.file-change code[data-line='place'] {
+  color: var(--text-muted);
+}
 .approval-detail .approval-card-actions-list [data-long] span {
   -webkit-line-clamp: none;
 }

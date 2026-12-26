@@ -246,6 +246,7 @@ export type ApprovalRequired = {
   "approval_id"?: string | null;
   "approve_verb"?: "" | "Download" | "Install";
   "changed"?: boolean;
+  "file_changes"?: boolean;
   "folder"?: string;
   "memory_text"?: string;
   "payment"?: ApprovalPayment | null;
@@ -7632,6 +7633,7 @@ export type ApprovalView = {
   "approve_verb"?: "" | "Download" | "Install";
   "changed"?: boolean;
   "expires_at"?: string | null;
+  "file_changes"?: boolean;
   "folder"?: string;
   "id": string;
   "memory_text"?: string;
@@ -11707,6 +11709,7 @@ const wireDefs: Record<string, any> = {
 "approval_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},{"type":"null"}],"default":null,"title":"Approval Id"},
 "approve_verb": {"default":"","enum":["","Download","Install"],"title":"Approve Verb","type":"string"},
 "changed": {"default":false,"title":"Changed","type":"boolean"},
+"file_changes": {"default":false,"title":"File Changes","type":"boolean"},
 "folder": {"default":"","maxLength":120,"title":"Folder","type":"string"},
 "memory_text": {"default":"","maxLength":4096,"title":"Memory Text","type":"string"},
 "payment": {"anyOf":[{"$ref":"#/$defs/ApprovalPayment"},{"type":"null"}],"default":null},
@@ -24930,6 +24933,7 @@ const wireSchemas: Record<string, any> = {
 "approve_verb": {"default":"","enum":["","Download","Install"],"title":"Approve Verb","type":"string"},
 "changed": {"default":false,"title":"Changed","type":"boolean"},
 "expires_at": {"anyOf":[{"maxLength":80,"type":"string"},{"type":"null"}],"default":null,"title":"Expires At"},
+"file_changes": {"default":false,"title":"File Changes","type":"boolean"},
 "folder": {"default":"","maxLength":120,"title":"Folder","type":"string"},
 "id": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Id","type":"string"},
 "memory_text": {"default":"","maxLength":4096,"title":"Memory Text","type":"string"},

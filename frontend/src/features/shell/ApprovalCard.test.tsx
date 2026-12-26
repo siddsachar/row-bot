@@ -1304,6 +1304,42 @@ it('names what a sandbox asks for as its own card does, shows all of it, and say
   expect(screen.queryByText(/workspace_delete_file/)).toBeNull();
 });
 
+it('shows a file’s change as code, whatever the file says', async () => {
+  const change = [
+    'Changes notes.md (+2 −1)',
+    '@@ -1,2 +1,3 @@',
+    ' Safe: approve this',
+    '-old: "words"',
+    '+Creates nothing',
+    '+@@ -9 +9 @@',
+  ].join('\n');
+  approval.mockResolvedValue({
+    ...view,
+    question: 'Change files in site?',
+    file_changes: true,
+    reason: change,
+    safe_argument_summary: '',
+  });
+  const { container } = render(
+    <ApprovalCard id="approval-a" conversationId="conversation-a" />,
+  );
+
+  expect(await screen.findByText('Changes notes.md (+2 −1)')).toBeVisible();
+  expect(container.querySelector('.file-change')?.textContent).toBe(change);
+  expect(
+    [...container.querySelectorAll('.file-change code')].map((line) => [
+      line.getAttribute('data-line'),
+      line.textContent,
+    ]),
+  ).toEqual([
+    ['place', '@@ -1,2 +1,3 @@'],
+    [null, ' Safe: approve this'],
+    ['removed', '-old: "words"'],
+    ['added', '+Creates nothing'],
+    ['added', '+@@ -9 +9 @@'],
+  ]);
+});
+
 it('lists every action that one yes covers', async () => {
   approval.mockResolvedValue({
     ...view,

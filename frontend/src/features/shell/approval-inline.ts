@@ -68,7 +68,9 @@ export function fieldsWritten(view: ApprovalView): boolean {
 /** Why the card asks, in plain words. */
 export function reasonWords(view: ApprovalView): string {
   const reason = view.reason || view.summary || '';
-  return fieldsWritten(view) ? reason : plainApprovalReason(reason);
+  return fieldsWritten(view) || view.file_changes
+    ? reason
+    : plainApprovalReason(reason);
 }
 
 const flat = (words: string) => words.replace(/\s+/g, ' ').trim().toLowerCase();

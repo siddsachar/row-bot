@@ -261,6 +261,17 @@ def undo_workspace_change(review: WorkspaceUndoReview, *, command_id: str, confi
         return result("partial" if progress.get("files") or reverted else "conflict" if "conflict" in code else "denied", code)
 
 
+def undo_files(resource_id: str, conversation_id: str, change_set_id: str) -> list[tuple[str, bytes | None, bytes | None]]:
+    """What an undo does to each file: (path, as it is now, as it goes back to)."""
+    workspace, _binding, change, _revision = _source(resource_id, conversation_id, change_set_id)
+    root, files = Path(workspace.path), []
+    for path, proof in change.guarded_import["files"].items():
+        target = edits._edit_path(root, path)
+        files.append((path, target.read_bytes() if target.is_file() else None,
+                      edits.read_retained_edit_before(root, path, edits.FileEditRecovery(**proof))))
+    return files
+
+
 def prepare_retained_undo(resource_id: str, conversation_id: str, change_set_id: str, *,
                            validate: Callable[[], None]) -> tuple[WorkspaceUndoReview, str]:
     """Tool adapter: recover an original review from the existing receipt."""

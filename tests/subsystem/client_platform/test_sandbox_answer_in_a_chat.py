@@ -117,3 +117,25 @@ def test_one_already_answered_in_its_own_window_is_never_said_to_be_answered_her
     told = str(last[-1].content)
     assert '"Demo" sandbox waits on no appr-1 now' in told and "Approval:" not in told
     assert "You said no" not in _said(platform)
+
+
+@pytest.mark.parametrize(("inner", "expected"), [
+    ({"price": {"status": "known", "low_usd": 0.4, "high_usd": 0.4, "basis": "list price"}},
+     lambda card: card["price"] == {"status": "known", "low_usd": 0.4, "high_usd": 0.4, "basis": "list price"}),
+    ({"risk_class": "high"}, lambda card: card["risk_class"] == "high"),
+    ({"folder": "my-project"}, lambda card: card["folder"] == "my-project"),
+    ({"setting_change": {"label": "Backups", "before": "On", "after": "Off", "where": "", "href": ""}},
+     lambda card: "Backups: On → Off" in card["reason"]),
+    ({"memory_text": "Ann's birthday is 3 May."}, lambda card: "Ann's birthday is 3 May." in card["reason"]),
+    ({"x_post": {"username": "acme", "text": "We are live!", "target_url": "", "media": [{"name": "a.png"}]}},
+     lambda card: "@acme" in card["reason"] and "We are live!" in card["reason"] and "a.png" in card["reason"]),
+    ({"file_changes": True}, lambda card: card["file_changes"] is True),
+], ids=["price", "risk", "folder", "setting", "memory", "post", "file changes"])
+def test_a_sandboxs_card_here_says_all_its_own_card_says(inner, expected):
+    """What the sandbox's card adds to its reason is on the card the person answers here too."""
+    from row_bot.application.approval_projection import project_approval_context
+    from row_bot.tools.browser_tool import _sandbox_approval
+
+    view = {"action_label": "generate_image", "reason": "Make a picture.", "question": "Make a picture?", **inner}
+
+    assert expected(project_approval_context(_sandbox_approval(SimpleNamespace(name="Demo"), view)))

@@ -10853,6 +10853,8 @@ class ApprovalRequired(WireModel):
     reason: str = Field(default="", max_length=1024)
     # Asked again because what it asks changed after the person answered.
     changed: bool = False
+    # Its reason (or each action) is a file and its difference, line by line: shown as code.
+    file_changes: bool = False
     risk_class: Literal["low", "medium", "high", "critical", "unknown"] = "unknown"
     scope: str = Field(default="", max_length=1024)
     safe_argument_summary: str = Field(default="", max_length=1024)
@@ -12526,6 +12528,8 @@ class ApprovalView(WireModel):
                                                                                              max_length=200)
     # Asked again because what it asks changed after the person answered.
     changed: bool = False
+    # Its reason (or each action) is a file and its difference, line by line: shown as code.
+    file_changes: bool = False
     risk_class: Literal["low", "medium", "high", "critical", "unknown"] = "unknown"
     scope: str = Field(default="", max_length=1024)
     safe_argument_summary: str = Field(default="", max_length=1024)

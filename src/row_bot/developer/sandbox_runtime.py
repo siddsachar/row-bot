@@ -728,28 +728,28 @@ def apply_patch_in_docker_sandbox(
         paths = _paths_from_patch(shadow, patch)
         if not paths:
             raise ValueError("Patch did not include any workspace file paths.")
+        # As bytes: sent as text, Windows ends every line of the patch with a CR, and Git finds no such lines.
         check = subprocess.run(
             ["git", "apply", "--check", "--whitespace=nowarn", "-"],
             cwd=str(shadow),
-            input=patch,
+            input=patch.encode("utf-8"),
             capture_output=True,
-            text=True,
             timeout=30,
             check=False,
         )
         if check.returncode != 0:
-            raise ValueError((check.stderr or check.stdout or "Patch did not apply.").strip())
+            raise ValueError((check.stderr or check.stdout or b"Patch did not apply.").decode("utf-8", "replace").strip())
         applied = subprocess.run(
             ["git", "apply", "--whitespace=nowarn", "-"],
             cwd=str(shadow),
-            input=patch,
+            input=patch.encode("utf-8"),
             capture_output=True,
-            text=True,
             timeout=30,
             check=False,
         )
         if applied.returncode != 0:
-            raise ValueError((applied.stderr or applied.stdout or "Patch failed while applying.").strip())
+            raise ValueError(
+                (applied.stderr or applied.stdout or b"Patch failed while applying.").decode("utf-8", "replace").strip())
     except Exception as exc:
         return SandboxCommandOutcome(
             command=summary or "apply patch",

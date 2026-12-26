@@ -13516,6 +13516,7 @@ def create_router(
                 "reason",
                 "actions",
                 "changed",
+                "file_changes",
                 "risk_class",
                 "scope",
                 "safe_argument_summary",
