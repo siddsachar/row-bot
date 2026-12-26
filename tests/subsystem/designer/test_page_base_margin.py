@@ -58,6 +58,15 @@ def test_the_frame_receives_it_through_the_preview_isolation():
     assert _base_count(markup) == 1
 
 
+def test_every_export_keeps_it_whole():
+    from row_bot.designer import export
+
+    project = _project(SLIDE)
+    exported = export._offline_export_html(render_page_html(project, project.pages[0].html, page_index=0), project)
+
+    assert _base_count(exported) == 1
+
+
 def test_it_is_layered_so_every_margin_the_page_sets_wins():
     # A rule in a layer loses to every unlayered rule, inline styles included, and to layers declared
     # after it; ours is declared first, so the page's own margin wins in all its forms.

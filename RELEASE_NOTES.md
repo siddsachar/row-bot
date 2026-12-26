@@ -137,8 +137,8 @@ one chat can run a whole project.
 - **Row-Bot knows when its typing went nowhere** - on Windows, when a list of files has the keyboard instead of a text
   box, Row-Bot now notices, and checks or opens the box before it goes on. Before, it could think it had typed a new
   file name and press Enter, which opened the file.
-- **Design pages fill their frame** - a page with no margin of its own no longer shows scroll bars in the Design panel
-  or sits 8 px off in exports; a page that sets its own margin looks as before.
+- **Design pages fill their frame** - slides and pages Row-Bot wrote no longer show scroll bars at their edges
+  or sit 8 px off in exports; a page that sets its own margin looks as before.
 
 ### Apps
 
