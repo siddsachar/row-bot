@@ -735,45 +735,45 @@ OPERATIONS = (
     ("get", "/conversations/{conversation_id}/workspaces/{binding_id}/change-sets", None, "WorkspaceChangeSetPage"),
     ("get", "/conversations/{conversation_id}/workspaces/{binding_id}/change-sets/{change_set_id}", None, "WorkspaceChangeSetFiles"),
 )
-# GET reads a person's click opens in place (a sheet, dialog, panel, or the rest of a reply): pace() reads
-# them in the view lane, so they never wait behind background reads, and each route counts them as views.
-# Not a read that then repeats on its own with the same request (a process's output while it runs): a poll.
-OPENED_BY_CLICK = (
-    "/guides/page",
+# The reads the server counts as views: what the person is looking at (a card, a panel, a screen, or what their
+# click opened), read as it shows, so it never waits behind background reads. pace() paces them as views and
+# every other read as a query. The two sides must count alike: a view paced as a query is sent on top of the
+# page's whole view budget, and the server then refuses (429) a read the page thought it had room for.
+# tests/subsystem/client_protocol/test_paced_lanes.py asks the server for the lane of each route.
+VIEW_READS = (
+    # A chat, its cards and its panels.
+    "/conversations/{conversation_id}",
+    "/conversations/{conversation_id}/open",
+    "/conversations/{conversation_id}/workspace",
+    "/conversations/{conversation_id}/delegated",
+    "/conversations/{conversation_id}/answer-state",
+    "/conversations/{conversation_id}/links",
+    "/conversations/{conversation_id}/documents",
+    "/conversations/{conversation_id}/used-memories",
     "/conversations/{conversation_id}/text/{message_id}",
-    "/knowledge/entities/{entity_id}",
-    "/knowledge/entities/{entity_id}/provenance",
-    "/knowledge/entities/editor",
-    "/knowledge/relations",
-    "/knowledge/review/overview",
-    "/knowledge/import/sources",
-    "/conversations/{conversation_id}/artifacts/{binding_id}/preview",
-    "/conversations/{conversation_id}/workspaces/{binding_id}/directory",
-    "/conversations/{conversation_id}/workspaces/{binding_id}/file",
-    "/conversations/{conversation_id}/workspaces/{binding_id}/diff",
-    "/conversations/{conversation_id}/workspaces/{binding_id}/change-sets/{change_set_id}",
-    "/tasks/{task_id}/run-review",
-    "/tasks/{task_id}/runs",
-    "/tasks/{task_id}/editing",
-    "/tasks/{task_id}/settings",
-    "/proactive/moments/{moment_id}",
-    "/workspace-folders",
-    "/settings/models/local-model",
-    "/storage/areas/{area_id}/free-up",
-    "/row-bot-sandboxes/{sandbox_id}/items",
-    # A chat's Outputs and Library's Media.
-    "/outputs",
-    # Settings' own page and the screens that open on it: opening one is the person's click.
-    "/settings/snapshot",
-    # What chats wait for: a phone reads it again as "Make this a workflow" opens its sheet.
+    "/conversations/{conversation_id}/products/{product_id}",
+    "/conversations/{conversation_id}/goals",
+    "/conversations/{conversation_id}/goals/items/{goal_id}",
+    "/conversations/{conversation_id}/goals/commands/{command_id}",
+    "/conversations/{conversation_id}/actions",
+    "/conversations/{conversation_id}/actions/commands/{command_id}",
+    "/conversations/{conversation_id}/browser",
+    "/conversations/{conversation_id}/browser/demo",
+    "/conversations/{conversation_id}/browser/local-addresses",
+    "/browser/sites",
+    "/approvals/{approval_id}",
+    "/deliveries/{delivery_id}",
+    "/deleted-files/{hold_id}",
+    "/guides/page",
+    "/pages/{page_id}",
     "/waits",
-)
-
-
-# What a design's panel reads as it shows, beside its preview (OPENED_BY_CLICK): its editing state, palette,
-# lifecycle, controls, review, presentation and publication. The server counts each as a view; paced as
-# queries, a design opened again and again sends more than the server's view lane takes (429s).
-ARTIFACT_PANEL_READS = (
+    "/outputs",
+    # A video card reads its project or edit again and again while it is made.
+    "/video-edits",
+    "/video-edits/{edit_id}",
+    "/video-projects/{project_id}",
+    # A design's panel.
+    "/conversations/{conversation_id}/artifacts/{binding_id}/preview",
     "/conversations/{conversation_id}/artifacts/{binding_id}/editing",
     "/conversations/{conversation_id}/artifacts/{binding_id}/palette",
     "/conversations/{conversation_id}/artifacts/{binding_id}/lifecycle",
@@ -781,38 +781,85 @@ ARTIFACT_PANEL_READS = (
     "/conversations/{conversation_id}/artifacts/{binding_id}/design-review",
     "/conversations/{conversation_id}/artifacts/{binding_id}/presentation",
     "/conversations/{conversation_id}/artifacts/{binding_id}/publication",
-)
-
-
-# What a screen reads of its own as it shows: a chat's documents and what was forgotten from it and can still come
-# back, and how much Knowledge holds on a phone's Home. The server counts each as a view; paced as queries they
-# used up, chat after chat, the allowance the chat list and Home wait on.
-SCREEN_SIDE_READS = (
+    "/conversations/{conversation_id}/artifacts/{binding_id}/exports/{export_id}",
+    "/sharing/channels",
+    # A folder's panel.
+    "/conversations/{conversation_id}/workspaces/{binding_id}/directory",
+    "/conversations/{conversation_id}/workspaces/{binding_id}/file",
+    "/conversations/{conversation_id}/workspaces/{binding_id}/diff",
+    "/conversations/{conversation_id}/workspaces/{binding_id}/change-sets/{change_set_id}",
+    "/conversations/{conversation_id}/workspaces/{binding_id}/processes",
+    "/conversations/{conversation_id}/workspaces/{binding_id}/processes/recovery",
+    "/conversations/{conversation_id}/workspaces/{binding_id}/processes/{process_id}/output",
+    "/workspace-folders",
+    # Home, Buddy, Workflows, Knowledge and Apps & Skills.
+    "/boards",
+    "/monitor/scheduled-posts",
+    "/proactive/moments/{moment_id}",
+    "/buddy",
+    "/buddy/packs",
+    "/buddy/packs/{pack_id}",
+    "/conversations/{conversation_id}/buddy",
+    "/conversations/{conversation_id}/buddy/packs",
+    "/conversations/{conversation_id}/buddy/packs/{pack_id}",
+    "/tasks/{task_id}/run-review",
+    "/tasks/{task_id}/runs",
+    "/tasks/{task_id}/editing",
+    "/tasks/{task_id}/settings",
+    "/tasks/{task_id}/webhook-configuration",
+    "/knowledge/entities/{entity_id}",
+    "/knowledge/entities/{entity_id}/provenance",
+    "/knowledge/entities/editor",
     "/knowledge/at-a-glance",
-    "/conversations/{conversation_id}/documents",
+    "/knowledge/relations",
+    "/knowledge/review/overview",
+    "/knowledge/import/sources",
+    "/knowledge/documents/{document_id}",
     "/knowledge/forget-copies",
+    "/knowledge/maintenance/commands/{command_id}/copy",
+    "/integrations/detail",
+    "/integrations/icons",
+    # Settings and the screens that open on it.
+    "/settings/snapshot",
+    "/settings/models/local-model",
+    "/settings/profiles",
+    "/settings/profiles/items/{profile_id}",
+    "/settings/profiles/items/{profile_id}/instructions",
+    "/settings/profiles/{profile_ref}/receipts/{command_id}",
+    "/storage/areas/{area_id}/free-up",
+    "/row-bot-sandboxes",
+    "/row-bot-sandboxes/{sandbox_id}/items",
+    "/sandbox-standing",
+)
+# Reads sent as a POST, because what they ask about is too long or too private for an address. They change
+# nothing, so the server counts them as reads and pace() never spends the budget for changes on them.
+VIEW_POSTS = (
+    "/conversations/{conversation_id}/surface-data",
+    "/conversations/{conversation_id}/composer/query",
+    "/conversations/{conversation_id}/composer/command",
+    "/conversations/{conversation_id}/attachments/fit",
+    "/conversations/{conversation_id}/files/delete-plan",
+    "/conversations/{conversation_id}/artifacts/{binding_id}/document-import-preview",
+    "/conversations/{conversation_id}/artifacts/{binding_id}/review-draft",
+    "/conversations/{conversation_id}/artifacts/{binding_id}/preset-review",
+    "/conversations/{conversation_id}/artifacts/{binding_id}/sharing-review",
+    "/conversations/{conversation_id}/workspaces/{binding_id}/processes/review",
+    "/conversations/{conversation_id}/workspaces/{binding_id}/imports/review",
+    "/conversations/{conversation_id}/workspaces/{binding_id}/imports/commands/{command_id}/review",
+    "/conversations/{conversation_id}/workspaces/{binding_id}/undo/review",
+    "/conversations/{conversation_id}/workspaces/{binding_id}/undo/commands/{command_id}/review",
+)
+QUERY_POSTS = (
+    "/approval-rules/dry-run",
+    "/storage/downloads/plan",
+    "/tasks/{task_id}/settings-review",
 )
 
 
-def _paths_pattern(listed: tuple[str, ...]) -> str:
+def paths_pattern(listed: tuple[str, ...]) -> str:
     """One regular expression for these routes, matching a path with or without its query."""
     paths = [re.sub(r"\\\{[a-z_]+\\\}", "[^/?]+", re.escape(path)).replace("/", "\\/") for path in listed]
     return "/^(?:" + "|".join(paths) + ")(?:\\?|$)/"
-
-
-def opened_by_click_pattern() -> str:
-    """One regular expression for OPENED_BY_CLICK, matching a path with or without its query."""
-    return _paths_pattern(OPENED_BY_CLICK)
-
-
-def artifact_panel_pattern() -> str:
-    """One regular expression for ARTIFACT_PANEL_READS, matching a path with or without its query."""
-    return _paths_pattern(ARTIFACT_PANEL_READS)
-
-
-def screen_side_pattern() -> str:
-    """One regular expression for SCREEN_SIDE_READS, matching a path with or without its query."""
-    return _paths_pattern(SCREEN_SIDE_READS)
 
 
 # Byte responses that carry synthesized speech for the browser to play.
@@ -1026,36 +1073,11 @@ function refilled(session: string, lane: string): {rate:number; bucket:Bucket} {
 }
 async function pace(proof: SessionProof | undefined, path: string, method: string, signal?: AbortSignal, body?: unknown): Promise<void> {
   if (!proof) return;
-  // An approval card reads what it asks about, a sent-files card what was
-  // sent and a video edit card its edit (every second while it runs), and a
-  // reply's ticks and sent choices are read as it is shown (and again before
-  // the person's tick is saved), a page card its page's title, the details
-  // card its chat's goal, Home's Review the posts scheduled to go out and
-  // the sidebar's Buddy card its status and look (R9), a proposed or
-  // started conversation's card its state (5.3.1 C) and a video card its
-  // project (every two seconds while it's made): the person is looking
-  // at them, so they never wait behind background reads. (The server counts
-  // each of these as a view read too.)
-  const view = /^\/conversations\/[^/?]+(?:\/(?:open|workspace|delegated|answer-state|goals|links))?(?:\?|$)/.test(path)
-    || /^\/approvals\/[^/?]+(?:\?|$)/.test(path)
-    // A product card's facts and photos (J3), read as the card shows.
-    || method === 'GET' && /^\/conversations\/[^/]+\/products\/prod-[0-9a-f]{10}$/.test(path)
-    // The Home Board, read as it is shown.
-    || method === 'GET' && path === '/boards'
-    // A guide Row-Bot cited, the rest of a reply, a memory, a file or a workflow's runs: what the
-    // person's click opened in place (OPENED_BY_CLICK in the generator).
-    || method === 'GET' && __OPENED_BY_CLICK__.test(path)
-    // What a design's panel reads as it shows: the server counts these as views too (ARTIFACT_PANEL_READS).
-    || method === 'GET' && __ARTIFACT_PANEL_READS__.test(path)
-    // A screen's own side reads, counted as views on the server (SCREEN_SIDE_READS).
-    || method === 'GET' && __SCREEN_SIDE_READS__.test(path)
-    // A sandbox's card in a chat reads its sandbox, and again while it starts (§5). So do an app's card and page.
-    || method === 'GET' && /^\/(?:deliveries\/[^/?]+|video-edits(?:\/[^/?]+)?|video-projects\/[^/?]+|pages\/page-[0-9a-f]{8}|monitor\/scheduled-posts|row-bot-sandboxes|integrations\/detail)(?:\?|$)/.test(path)
-    || method === 'GET' && /^(?:\/conversations\/[^/?]+)?\/buddy(?:\/packs(?:\/[^/?]+)?)?(?:\?|$)/.test(path);
-  // Reads sent as a POST, read as they show: a surface's values filled in on this computer, and the
-  // composer's state (its slash commands, what the draft can do). The server counts them as views, so they
-  // are paced as views, not as commands in the mutation lane.
-  const viewPost = method === 'POST' && /^\/conversations\/[^/]+\/(?:surface-data|composer\/query)$/.test(path);
+  // What the person is looking at never waits behind background reads. The server counts exactly these as
+  // views too (VIEW_READS and VIEW_POSTS in the generator).
+  const view = method === 'GET' && __VIEW_READS__.test(path)
+    || method === 'POST' && __VIEW_POSTS__.test(path);
+  const read = method === 'GET' || method === 'POST' && __QUERY_POSTS__.test(path);
   // Following a computer-use session (about once a second) is observation.
   const observation = path.startsWith('/events') || path.startsWith('/live') || /^\/conversations\/[^/]+\/subscriptions$/.test(path) || /^\/subscriptions\/[^/]+$/.test(path)
     || method === 'GET' && /^\/conversations\/[^/]+\/computer(?:\/preview)?(?:\?|$)/.test(path);
@@ -1069,15 +1091,16 @@ async function pace(proof: SessionProof | undefined, path: string, method: strin
   // Draft autosaves, uploads and ordinary commands consume one server bucket.
   // Stop/approval/cancel and ACK retain their independent admission paths.
   if (control || mcpCleanup || type === 'provider.subscription.cancel' || type === 'buddy.cancel' || /\/settings\/providers\/subscriptions\/(?:starts|probes)\/[^/]+\/cancel$/.test(path) || method === 'DELETE' && path === '/settings/providers/subscriptions/flows' || /^\/subscriptions\/[^/]+\/ack$/.test(path) || /\/voice\/(?:talk|realtime)\/[^/]+\/stop$/.test(path)) return;
-  // The desktop terminal sends each typed key and reads its echo (B248); the Browser pane sends the person's keys.
-  const terminal = method !== 'DELETE' && /^\/native\/terminals\/[^/?]+(?:\/(?:input|resize))?(?:\?|$)/.test(path)
+  // The desktop terminal sends each typed key and reads its echo (B248), and so does Claude's sign-in; the
+  // Browser pane sends the person's keys.
+  const terminal = method !== 'DELETE' && /^\/(?:native\/terminals|settings\/providers\/claude-plan\/sign-in)\/[^/?]+(?:\/(?:input|resize))?(?:\?|$)/.test(path)
     || method === 'POST' && /^\/conversations\/[^/]+\/browser\/input$/.test(path);
   // Pictures and media a screen shows (a storyboard's frames, a chat's thumbnails, a product's photos): many at
   // once as a page opens, so they have their own lane and never hold up a card's read. The server counts
   // them in the same lane, so what the client lets through it also answers.
   const media = method === 'GET' && /^(?:\/attachments\/[^/?]+(?:\/(?:thumbnail|display))?|\/video-projects\/[^/?]+\/scenes\/[^/?]+\/frame|\/conversations\/[^/?]+\/(?:products\/[^/?]+\/images\/\d+|artifacts\/[^/?]+\/assets\/[^/?]+\/thumbnail)|(?:\/conversations\/[^/?]+)?\/buddy\/packs\/[^/?]+\/media\/[^/?]+)(?:\?|$)/.test(path)
     || method === 'POST' && /^\/attachments\/[^/?]+\/frame(?:\?|$)/.test(path);
-  const lane = terminal ? 'terminal' : observation ? 'observation' : media ? 'media' : viewPost ? 'view' : method === 'GET' ? (view ? 'view' : 'query') : 'mutation';
+  const lane = terminal ? 'terminal' : observation ? 'observation' : media ? 'media' : view ? 'view' : read ? 'query' : 'mutation';
   const {rate, bucket} = refilled(proof.client_session_id, lane);
   if (bucket.waiting >= 128) throw {code:'rate_limited'};
   // The chat the person is opening is what they wait for: it goes before the reads its panels and cards
@@ -2814,9 +2837,9 @@ export async function sendApprovalCommand(base: string, approval: string, comman
   if (!isCommand(command) || command.type !== 'approval.resolve') throw new Error('invalid_command');
   return jsonRequest(base, `/approvals/${id(approval)}/commands`, 'CommandReceipt', proof, 'POST', command, key, signal);
 }
-'''.strip().replace("__OPENED_BY_CLICK__", opened_by_click_pattern())
-          .replace("__ARTIFACT_PANEL_READS__", artifact_panel_pattern())
-          .replace("__SCREEN_SIDE_READS__", screen_side_pattern()))
+'''.strip().replace("__VIEW_READS__", paths_pattern(VIEW_READS))
+          .replace("__VIEW_POSTS__", paths_pattern(VIEW_POSTS))
+          .replace("__QUERY_POSTS__", paths_pattern(QUERY_POSTS)))
     return "\n".join(lines) + "\n"
 
 
