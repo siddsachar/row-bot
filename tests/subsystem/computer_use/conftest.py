@@ -51,7 +51,7 @@ def homeserve() -> FakeWindow:
                     on_click=_go_to("HomeServe – Make a claim - Microsoft Edge", claim)),
     ]
     return FakeWindow(
-        pid=2501, window_id=501, process="msedge.exe", title="HomeServe – Your cover - Microsoft Edge",
+        pid=2501_0001, window_id=501, process="msedge.exe", title="HomeServe – Your cover - Microsoft Edge",
         bounds=(-2560, 40, 2400, 1300),
         controls=[
             FakeControl("TabItem", "HomeServe – Your cover", (10, 4, 300, 36)),
@@ -64,7 +64,7 @@ def homeserve() -> FakeWindow:
 
 def sign_in() -> FakeWindow:
     return FakeWindow(
-        pid=2601, window_id=601, process="Mail.exe", title="Mail – Sign in", bounds=(100, 100, 900, 700),
+        pid=2601_0001, window_id=601, process="Mail.exe", title="Mail – Sign in", bounds=(100, 100, 900, 700),
         controls=[
             FakeControl("Edit", "Email address", (100, 150, 400, 40)),
             FakeControl("Edit", "Password", (100, 220, 400, 40)),
@@ -78,25 +78,25 @@ def sign_in() -> FakeWindow:
 def desktop_windows() -> list[FakeWindow]:
     return [
         homeserve(),
-        FakeWindow(pid=3001, window_id=701, process="Notepad.exe", title="notes.txt - Notepad",
+        FakeWindow(pid=3001_0001, window_id=701, process="Notepad.exe", title="notes.txt - Notepad",
                    bounds=(200, 200, 1000, 700), controls=[FakeControl("Document", "Text editor", (0, 60, 996, 600))]),
-        FakeWindow(pid=3101, window_id=801, process="ApplicationFrameHost.exe", title="Calculator",
+        FakeWindow(pid=3101_0001, window_id=801, process="ApplicationFrameHost.exe", title="Calculator",
                    bounds=(1300, 200, 400, 600), controls=[FakeControl("Button", "Seven", (20, 300, 80, 60))]),
-        FakeWindow(pid=4001, window_id=901, process="Row-Bot.exe", title="Row-Bot", bounds=(0, 0, 1400, 900)),
-        FakeWindow(pid=4002, window_id=902, process="python.exe", title="Row-Bot computer use",
+        FakeWindow(pid=4001_0001, window_id=901, process="Row-Bot.exe", title="Row-Bot", bounds=(0, 0, 1400, 900)),
+        FakeWindow(pid=4002_0001, window_id=902, process="python.exe", title="Row-Bot computer use",
                    bounds=(800, 1000, 420, 44)),
-        FakeWindow(pid=4100, window_id=903, process="explorer.exe", title="Program Manager", bounds=(0, 0, 2560, 1440)),
-        FakeWindow(pid=4200, window_id=904, process="TextInputHost.exe", title="Windows Input Experience",
+        FakeWindow(pid=4100_0001, window_id=903, process="explorer.exe", title="Program Manager", bounds=(0, 0, 2560, 1440)),
+        FakeWindow(pid=4200_0001, window_id=904, process="TextInputHost.exe", title="Windows Input Experience",
                    bounds=(0, 0, 0, 0)),
-        FakeWindow(pid=4300, window_id=905, process="WindowsTerminal.exe", title="Windows PowerShell",
+        FakeWindow(pid=4300_0001, window_id=905, process="WindowsTerminal.exe", title="Windows PowerShell",
                    bounds=(300, 300, 900, 600)),
         sign_in(),
     ]
 
 
 def desktop_apps() -> dict[int, str]:
-    return {2501: "Microsoft Edge", 3001: "Notepad", 3101: "ApplicationFrameHost", 4001: "Row-Bot",
-            4300: "Terminal", 2601: "Mail"}
+    return {2501_0001: "Microsoft Edge", 3001_0001: "Notepad", 3101_0001: "ApplicationFrameHost", 4001_0001: "Row-Bot",
+            4300_0001: "Terminal", 2601_0001: "Mail"}
 
 
 @dataclass

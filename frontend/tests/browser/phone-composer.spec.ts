@@ -254,12 +254,7 @@ for (const phone of PHONES)
           page.getByRole('menuitemradio', { name: /^Auto/ }),
         ]),
       ).toBe(4);
-      await expect(page.getByRole('menu')).toHaveCount(0);
-      await plusButton(page).tap();
-      await expect(
-        page.getByRole('menuitem', { name: /^Chat settings/ }),
-      ).toContainText('Approvals: Auto');
-      await page.getByRole('menuitem', { name: /^Chat settings/ }).tap();
+      // The sheet goes back to Chat settings, which shows the new level.
       await expect(
         page.getByRole('menuitem', { name: /^Approvals/ }),
       ).toContainText('Auto');

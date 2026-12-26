@@ -119,7 +119,7 @@ import {
 import SafeMarkdown from './chat-parity-markdown';
 import { SkillOfferContext, useChatSkillOffers } from '../skills/skill-offers';
 import TranscriptTrace, { type HeldTurn } from './TranscriptTrace';
-import { writingLabel } from './tool-activity';
+import { readingLabel, writingLabel } from './tool-activity';
 import SlashPalette, { type SlashPaletteHandle } from './SlashPalette';
 import MentionPalette, { type MentionItem } from './MentionPalette';
 import { AppIcon } from '../apps/parts';
@@ -1328,7 +1328,15 @@ export default function Conversation({
           : '';
   const lastActivity = state.activity.at(-1)?.event;
   const thinkingActive =
-    Boolean(running) && lastActivity?.type === 'generation.activity';
+    Boolean(running) &&
+    lastActivity?.type === 'generation.activity' &&
+    lastActivity.payload.state !== 'reading';
+  const readingDocument =
+    running &&
+    lastActivity?.type === 'generation.activity' &&
+    lastActivity.payload.state === 'reading'
+      ? readingLabel(lastActivity.payload.done, lastActivity.payload.total)
+      : undefined;
   const writingTool =
     thinkingActive &&
     lastActivity?.type === 'generation.activity' &&
@@ -4296,6 +4304,14 @@ export default function Conversation({
   ) : (
     setupButton
   );
+  // Why the chat's settings can't change right now, said when one is tapped.
+  const controlsWait = isRunning
+    ? 'You can change this when Row-Bot is done.'
+    : talkBusy
+      ? 'You can change this when Talk has ended.'
+      : busy || composerBusy
+        ? 'You can change this in a moment.'
+        : '';
   const composerControls = (
     <ComposerControls
       key={id}
@@ -4303,8 +4319,10 @@ export default function Conversation({
       onSkillAction={skillAction}
       skillsOpen={skillsOpen}
       onSkillsOpenChange={setSkillsOpen}
-      disabled={isRunning || busy || talkBusy || composerBusy}
+      waits={controlsWait}
+      working={isRunning}
       onError={setError}
+      onNotice={(text) => overlay.notify(text)}
       onAttach={(picker) => void attach(picker)}
       attachDisabled={busy}
       onAddResource={(opener) => setup(opener)}
@@ -4382,9 +4400,14 @@ export default function Conversation({
                 : undefined
             }
             onModel={
-              id && controls ? () => setModelPickerOpen(true) : undefined
+              id && controls
+                ? () =>
+                    controlsWait
+                      ? overlay.notify(controlsWait)
+                      : setModelPickerOpen(true)
+                : undefined
             }
-            modelDisabled={isRunning || busy || talkBusy || composerBusy}
+            modelWaits={Boolean(controlsWait)}
             onNewChat={onNewChat}
             onFind={id ? findConversation : undefined}
             onShare={id ? manageConversation : undefined}
@@ -4656,6 +4679,7 @@ export default function Conversation({
                           running: isRunning,
                           thinking: thinkingActive,
                           writing: writingTool,
+                          reading: readingDocument,
                           waiting:
                             generation?.status === 'waiting_approval' &&
                             !computerPause,
@@ -4700,9 +4724,12 @@ export default function Conversation({
                                   : undefined
                               }
                               // Offered under Ask only: Auto and Hands-off
-                              // already decide without the person.
+                              // already decide without the person, and an
+                              // agent on Ask never works on Auto.
                               onAllowInChat={
                                 controls?.approval_mode !== 'approve' ||
+                                state.workspace?.approval?.agent_level ===
+                                  'approve' ||
                                 childThread
                                   ? undefined
                                   : allowInChat

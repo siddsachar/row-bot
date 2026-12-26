@@ -19,7 +19,7 @@ ADDRESS = "https://studio.example.com/channel/videos?filter=private"
 
 
 def _browsers(desktop: FakeDesktop) -> None:
-    for pid, name, exe in ((8801, "Microsoft Edge", "msedge.exe"), (8802, "Firefox", "firefox.exe")):
+    for pid, name, exe in ((8801_0001, "Microsoft Edge", "msedge.exe"), (8802_0001, "Firefox", "firefox.exe")):
         desktop.launchable[name] = lambda _desk, pid=pid, name=name, exe=exe: FakeWindow(
             pid, pid + 100, exe, f"New tab - {name}", (0, 0, 1000, 700),
             controls=[FakeControl("Edit", "Address and search bar", (100, 10, 700, 30))])
@@ -44,9 +44,9 @@ def test_with_the_browser_open_the_window_showing_the_page_is_the_one_used(turn,
     """21 Dec suite run: Edge open already put the page in a tab of the window in front and Row-Bot picked a
     blank window of Edge's; the model typed the address into a search box and made up the page's number."""
     _browsers(desktop)
-    desktop.apps[8801] = "Microsoft Edge"
-    desktop.open_window(FakeWindow(8801, 7001, "msedge.exe", "New tab - Microsoft Edge", (0, 0, 900, 600)))
-    desktop.open_window(FakeWindow(8801, 7002, "msedge.exe", "Inbox - Microsoft Edge", (50, 50, 900, 600)))
+    desktop.apps[8801_0001] = "Microsoft Edge"
+    desktop.open_window(FakeWindow(8801_0001, 7001, "msedge.exe", "New tab - Microsoft Edge", (0, 0, 900, 600)))
+    desktop.open_window(FakeWindow(8801_0001, 7002, "msedge.exe", "Inbox - Microsoft Edge", (50, 50, 900, 600)))
     turn.mode, turn.answers = "approve", [True]
     edge_windows = [window.window_id for window in desktop.windows if window.process == "msedge.exe"]
 

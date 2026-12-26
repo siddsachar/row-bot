@@ -150,6 +150,8 @@ def export_csv(**filters: Any) -> bytes:
             outcome = OUTCOME_WORDS[entry["outcome"]]
             if entry["outcome"] == "asked" and not entry["pending"]:
                 outcome = _UNANSWERED
+            if entry["tool"] == "approval_level":
+                outcome = "You changed it"
             writer.writerow([_cell(item) for item in (
                 entry["at"], entry["conversation_title"], SURFACE_WORDS[entry["surface"]],
                 entry["title"] or activity_log.tool_words(entry["tool"]),

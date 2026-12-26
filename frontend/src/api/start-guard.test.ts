@@ -26,7 +26,7 @@ function startPage({
     document: doc,
     location: { reload: vi.fn() },
     reachable,
-    fetch: vi.fn(async () => {
+    fetch: vi.fn(async (_url: string) => {
       if (!page.reachable) throw new TypeError('Failed to fetch');
       return new Response('');
     }),
@@ -68,6 +68,45 @@ it('reloads once by itself, then says so and offers to try again', async () => {
   expect(second.reload).not.toHaveBeenCalled();
   expect(words(second.doc)).toContain('Your workspace didn’t open');
   second.doc.querySelector('button')!.click();
+  expect(words(second.doc)).toBe('Opening your workspace…');
+  await vi.advanceTimersByTimeAsync(0);
+  expect(second.reload).toHaveBeenCalledOnce();
+});
+
+it('asks for each start script again before it reloads, and reloads whatever comes of it', async () => {
+  // WebKit fails them again after the reload, without asking, when it doesn't.
+  const files = ['index-1', 'vendor-1'].map(
+    (name) => `http://row-bot.test/app-v2/assets/${name}.js`,
+  );
+  const withScripts = (kept?: Map<string, string>) => {
+    const start = startPage({ kept });
+    start.doc.head.innerHTML = `<script type="module" src="${files[0]}"></script><link rel="modulepreload" href="${files[1]}">`;
+    const asked = () =>
+      start.page.fetch.mock.calls
+        .map(([url]) => url)
+        .filter((url) => files.includes(url));
+    return { ...start, asked };
+  };
+  const first = withScripts();
+  let answer = () => {};
+  first.page.fetch.mockImplementation(async (url) => {
+    if (url === files[0]) throw new TypeError('Failed to fetch');
+    if (url === files[1]) await new Promise<void>((done) => (answer = done));
+    return new Response('');
+  });
+  await first.hears('error');
+  expect(first.asked()).toEqual(files);
+  expect(first.reload).not.toHaveBeenCalled();
+  answer();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(first.reload).toHaveBeenCalledOnce();
+
+  const second = withScripts(first.kept);
+  await second.hears('error');
+  expect(second.asked()).toEqual([]);
+  second.doc.querySelector('button')!.click();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(second.asked()).toEqual(files);
   expect(second.reload).toHaveBeenCalledOnce();
 });
 

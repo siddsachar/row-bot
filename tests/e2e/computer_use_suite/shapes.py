@@ -136,7 +136,7 @@ PLACEHOLDER = re.compile(r"^‹[a-z ]+(?: \d+)?›$")
 # ── Loading into the fake desktop ───────────────────────────────────────────
 
 
-def fake_windows(shape: dict[str, Any], first_pid: int = 9001, first_window_id: int = 9101) -> list[Any]:
+def fake_windows(shape: dict[str, Any], first_pid: int = 9001_0001, first_window_id: int = 9101) -> list[Any]:
     """The shape's windows as fake desktop windows (one program, one pid), controls where they were drawn."""
 
     from tests.fixtures.fake_desktop import INSET, FakeControl, FakeWindow

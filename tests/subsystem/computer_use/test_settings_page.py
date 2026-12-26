@@ -17,10 +17,10 @@ pytestmark = [pytest.mark.subsystem]
 
 def _settings(desktop: FakeDesktop) -> None:
     desktop.launchable["Settings"] = lambda _desk: FakeWindow(
-        8900, 8901, "SystemSettings.exe", "Settings", (0, 0, 1000, 700),
+        8900_0001, 8901, "SystemSettings.exe", "Settings", (0, 0, 1000, 700),
         controls=[FakeControl("Button", "Bluetooth", (40, 120, 200, 30)),
                   FakeControl("Switch", "Bluetooth on", (600, 120, 60, 30))])
-    desktop.apps[8900] = "Settings"
+    desktop.apps[8900_0001] = "Settings"
 
 
 def test_settings_page_opens_settings_at_the_page_after_the_card(turn, desktop):
