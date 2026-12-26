@@ -1,0 +1,54 @@
+name: Docs drift
+
+# The public docs against the code they describe (scripts/docs/drift): Settings paths, the labels a
+# how-to tells you to use, what the screenshot capture looks for, environment variables, CLI commands,
+# the metadata's docs routes and the version words. Seconds, offline, no build. It runs on changes to the
+# app as well as to the docs, so a change that renames what a page describes is caught in its own pull
+# request; the Docs build itself still runs only for the docs. What is allowed or already known is in
+# docs-content/metadata/drift.yml.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: &paths
+      - ".github/workflows/docs-drift.yml"
+      - "docs-site/docs/**"
+      - "docs-content/**"
+      - "scripts/docs/**"
+      - "frontend/src/**"
+      - "src/row_bot/**"
+      - "services/railway-relay/src/**"
+      - "deploy/**"
+      - "installer/**"
+      - ".github/actions/**"
+      - "launcher.py"
+      - "app.py"
+  pull_request:
+    paths: *paths
+
+concurrency:
+  group: docs-drift-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  drift:
+    name: Docs drift
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install PyYAML
+        run: python -m pip install pyyaml
+
+      - name: Check the docs against the code
+        run: python scripts/docs/drift/run.py
