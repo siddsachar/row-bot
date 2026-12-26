@@ -469,6 +469,77 @@ test('the cards under the player stay where they are when its video arrives', as
   expect(Math.abs((await top()) - waiting)).toBeLessThan(1);
 });
 
+test('what the person is about to press stays where it is when the video arrives', async ({
+  page,
+}) => {
+  await page.setViewportSize(DESKTOP);
+  let arrive = () => {};
+  const held = new Promise<void>((resolve) => (arrive = resolve));
+  await page.route('**/api/v1/attachments/*/frame', async (route) => {
+    await held;
+    await route.continue();
+  });
+  await newConversation(page);
+  await composer(page).fill('b3 video fixture');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await page
+    .getByRole('log', { name: 'Conversation' })
+    .getByRole('group', { name: 'Launch demo · video' })
+    .getByRole('button', { name: 'Open' })
+    .click();
+  const panel = page.getByRole('region', { name: 'Launch demo video' });
+  // Near the panel's end: had the player's place gone for a moment, there'd be less to scroll.
+  const make = panel
+    .getByRole('listitem')
+    .filter({ hasText: 'Tall 9:16' })
+    .getByRole('button', { name: 'Make' });
+  await make.scrollIntoViewIfNeeded();
+  const top = () => make.evaluate((it) => it.getBoundingClientRect().top);
+  const before = await top();
+  arrive();
+  await expect(panel.getByLabel('Launch demo, version 2')).toHaveAttribute(
+    'src',
+    /attachment-frames/,
+  );
+  expect(Math.abs((await top()) - before)).toBeLessThan(1);
+
+  // The first letter typed puts the live preview in the player's place: a little taller, no more.
+  await panel
+    .getByLabel('Scene 2 line')
+    .evaluate((line: HTMLElement) => line.focus({ preventScroll: true }));
+  await page.keyboard.insertText('x');
+  await expect(panel.locator('.video-preview')).toBeAttached();
+  expect(Math.abs((await top()) - before)).toBeLessThan(100);
+});
+
+test('a tall video has the panel’s whole width, as a wide one', async ({
+  page,
+}) => {
+  await page.setViewportSize(DESKTOP);
+  await page.route(/\/api\/v1\/video-projects\/vid-[^/]+$/, async (route) => {
+    const response = await route.fetch();
+    const view = await response.json();
+    view.edit = { ...view.edit, width: 1080, height: 1920 };
+    await route.fulfill({ response, json: view });
+  });
+  await newConversation(page);
+  await composer(page).fill('b3 video fixture');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await page
+    .getByRole('log', { name: 'Conversation' })
+    .getByRole('group', { name: 'Launch demo · video' })
+    .getByRole('button', { name: 'Open' })
+    .click();
+  const panel = page.getByRole('region', { name: 'Launch demo video' });
+  const video = panel.getByLabel('Launch demo, version 2');
+  await expect(video).toHaveAttribute('src', /attachment-frames/);
+  const width = async (it: Locator) => (await it.boundingBox())!.width;
+  expect(await width(video)).toBeCloseTo(
+    await width(panel.getByRole('list', { name: 'Storyboard' })),
+    0,
+  );
+});
+
 test('another shape says why it couldn’t be made, shows Making at once, also after a reload, and its file comes by itself', async ({
   page,
 }, info) => {

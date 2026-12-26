@@ -478,6 +478,40 @@ test.describe('what a window loads before Home shows', () => {
   });
 });
 
+test('a page left while its code still comes never says that it couldn’t load', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    setInterval(() => {
+      if (document.body?.innerText.includes('couldn’t load'))
+        sessionStorage.setItem('said', 'yes');
+    }, 20);
+  });
+  let leaving = false;
+  const slowly = (ms: number) => new Promise((done) => setTimeout(done, ms));
+  // Settings' code is still on its way, and so is the page opened instead of it.
+  await page.route(
+    /\/assets\/(SettingRoute|SettingsShell)-[^/]+\.js$/,
+    async (route) => {
+      if (!leaving) await slowly(3_000);
+      // Cut off meanwhile: there is no one to answer.
+      await route.continue().catch(() => undefined);
+    },
+  );
+  await page.route('**/app-v2/', async (route) => {
+    if (leaving && route.request().isNavigationRequest()) await slowly(1_000);
+    await route.continue();
+  });
+  await page.goto('/app-v2/settings/models', { waitUntil: 'commit' });
+  await expect(page.getByLabel('Opening view')).toBeVisible();
+  leaving = true;
+  await page.goto('/app-v2/');
+  await expect(
+    page.getByRole('heading', { name: 'Home', exact: true }),
+  ).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.getItem('said'))).toBeNull();
+});
+
 test.describe('one of the scripts Row-Bot starts with does not load', () => {
   test.use({ consoleJudged: false });
   // The app's own entry imports it, so nothing of the app has run.

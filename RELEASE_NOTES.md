@@ -144,6 +144,11 @@ one chat can run a whole project.
   file name and press Enter, which opened the file.
 - **Design pages fill their frame** - slides and pages Row-Bot wrote no longer show scroll bars at their edges
   or sit 8 px off in exports; a page that sets its own margin looks as before.
+- **No false alarm as you leave a page in Safari** - when you left a page that was still opening, "This page couldn't
+  load" could show until the next page came. It now shows only when the page really can't load, about 2 seconds later.
+- **The Video panel holds still** - when a video arrived, or as you typed the first letter in a scene, what was below the
+  player could move, and a press on **Make** could land beside it, mostly in Safari. It now stays in place as the video
+  arrives.
 
 ### Apps
 

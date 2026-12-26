@@ -565,92 +565,95 @@ export default function VideoPanel({
         </section>
       ) : (
         <div className="video-player" data-status={view.status}>
-          {dirty ? (
-            <LivePreview
-              scenes={edited.scenes}
-              shown={scenes}
-              captions={edited.captions}
-            />
-          ) : url ? (
-            <video
-              ref={player}
-              src={url}
-              // Its space before the video says its own size: what's below never moves under the pointer.
-              style={{ aspectRatio: `auto ${shape}` }}
-              onError={(event) => {
-                if (
-                  !resumed(event.currentTarget, () =>
-                    controller.mediaAddress(reference, undefined, webm),
+          {/* It stays, with a height of its own: what's below never moves while one takes the other's place. */}
+          <div
+            className="video-player-stage"
+            data-preview={dirty || undefined}
+            style={{ aspectRatio: dirty ? undefined : shape }}
+          >
+            {dirty ? (
+              <LivePreview
+                scenes={edited.scenes}
+                shown={scenes}
+                captions={edited.captions}
+              />
+            ) : url ? (
+              <video
+                ref={player}
+                src={url}
+                onError={(event) => {
+                  if (
+                    !resumed(event.currentTarget, () =>
+                      controller.mediaAddress(reference, undefined, webm),
+                    )
                   )
-                )
-                  setWebmFor(reference);
-              }}
-              onTimeUpdate={(event) => setTime(event.currentTarget.currentTime)}
-              onSeeking={readAhead}
-              onSeeked={(event) => setTime(event.currentTarget.currentTime)}
-              controls
-              playsInline
-              loop={loop}
-              aria-label={`${view.title}, version ${view.number}`}
-            />
-          ) : (
-            <div
-              className="video-player-empty"
-              // The shape the video will have, while it's made or its address comes.
-              style={{ aspectRatio: shape }}
-            >
-              {working ? (
-                <>
-                  <span>{words.detail}</span>
-                  {view.edit?.progress !== null &&
-                    view.edit?.progress !== undefined && (
-                      <progress
-                        aria-label="Making the video"
-                        max={1}
-                        value={view.edit.progress}
-                      />
-                    )}
-                  <Button
-                    disabled={busy}
-                    onClick={() =>
-                      void act(() =>
-                        controller.stopVideoProject(projectId, view.number),
-                      )
-                    }
-                  >
-                    <Square size={12} aria-hidden />
-                    {busy ? 'Stopping…' : 'Stop'}
-                  </Button>
-                </>
-              ) : (
-                <>
-                  <span>{words.detail}</span>
-                  {status === 'failed' && latest && !planned && (
-                    <div className="video-player-retry">
-                      {view.own_voice_instead && (
-                        <Button
-                          disabled={busy}
-                          onClick={() => void makeWith({ voice: 'own' })}
-                        >
-                          Use Row-Bot’s voice
-                        </Button>
+                    setWebmFor(reference);
+                }}
+                onTimeUpdate={(event) =>
+                  setTime(event.currentTarget.currentTime)
+                }
+                onSeeking={readAhead}
+                onSeeked={(event) => setTime(event.currentTarget.currentTime)}
+                controls
+                playsInline
+                loop={loop}
+                aria-label={`${view.title}, version ${view.number}`}
+              />
+            ) : (
+              <div className="video-player-empty">
+                {working ? (
+                  <>
+                    <span>{words.detail}</span>
+                    {view.edit?.progress !== null &&
+                      view.edit?.progress !== undefined && (
+                        <progress
+                          aria-label="Making the video"
+                          max={1}
+                          value={view.edit.progress}
+                        />
                       )}
-                      <Button disabled={busy} onClick={make}>
-                        <RotateCcw size={16} aria-hidden />
-                        Try again
-                      </Button>
-                    </div>
-                  )}
-                  {status === 'stopped' && latest && !planned && (
-                    <Button disabled={busy} onClick={make}>
-                      <Clapperboard size={16} aria-hidden />
-                      Make video
+                    <Button
+                      disabled={busy}
+                      onClick={() =>
+                        void act(() =>
+                          controller.stopVideoProject(projectId, view.number),
+                        )
+                      }
+                    >
+                      <Square size={12} aria-hidden />
+                      {busy ? 'Stopping…' : 'Stop'}
                     </Button>
-                  )}
-                </>
-              )}
-            </div>
-          )}
+                  </>
+                ) : (
+                  <>
+                    <span>{words.detail}</span>
+                    {status === 'failed' && latest && !planned && (
+                      <div className="video-player-retry">
+                        {view.own_voice_instead && (
+                          <Button
+                            disabled={busy}
+                            onClick={() => void makeWith({ voice: 'own' })}
+                          >
+                            Use Row-Bot’s voice
+                          </Button>
+                        )}
+                        <Button disabled={busy} onClick={make}>
+                          <RotateCcw size={16} aria-hidden />
+                          Try again
+                        </Button>
+                      </div>
+                    )}
+                    {status === 'stopped' && latest && !planned && (
+                      <Button disabled={busy} onClick={make}>
+                        <Clapperboard size={16} aria-hidden />
+                        Make video
+                      </Button>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+          </div>
           {/* Its row is kept while the video is made or comes: the cards below never move. */}
           {!dirty && (url || working || reference) && (
             <div

@@ -10,6 +10,9 @@ import { Button, ErrorState } from '../../ui/primitives';
 
 class PageLoadError extends Error {}
 
+/** How long a page that is being left may still stand here before the next one comes. */
+const LEAVING_MS = 2_000;
+
 const parts: (() => Promise<unknown>)[] = [];
 
 /**
@@ -57,6 +60,10 @@ class PageBoundary extends Component<
  * A page whose code loads when it's opened. When that fails (this device is
  * offline), the error stands in the page's place and the sidebar stays.
  *
+ * Safari cuts off what still loads as soon as the page is left, and shows the
+ * page until the next one comes. Nothing sure tells that apart from a page that
+ * can't load, so a failed one waits a moment before it says so.
+ *
  * A browser may remember a failed module and fail it again without asking, so
  * a second try that fails while Row-Bot answers opens the page afresh.
  */
@@ -82,6 +89,7 @@ export function loadedPage<Props extends object = object>(
       try {
         return await loadNow();
       } catch (cause) {
+        await new Promise((resolve) => setTimeout(resolve, LEAVING_MS));
         if (again && (await rowBotAnswers())) reload();
         failed = true;
         throw new PageLoadError('page_load_failed', { cause });
