@@ -113,14 +113,14 @@ def _tool_display_label(tool) -> str:
 
 def _query_overview() -> str:
     """A short summary: version, the model and whether it can use tools, approval level, problems, update."""
-    from row_bot.approval_policy import approval_label
+    from row_bot.approval_policy import approval_line
     from row_bot.version import __version__
 
     lines = [f"**Row-Bot v{__version__}**", _model_summary_line()]
     try:
-        from row_bot.agent import get_approval_mode
+        from row_bot.agent import _code_folder, get_approval_mode
 
-        lines.append(f"- Approval level for this chat: {approval_label(get_approval_mode())}")
+        lines.append(f"- {approval_line(get_approval_mode(), code_folder=bool(_code_folder()))}")
     except Exception as exc:
         lines.append(f"- Approval level: unavailable ({exc})")
     try:
