@@ -3,6 +3,11 @@ import type * as Preset from '@docusaurus/preset-classic';
 
 const landingPageUrl = 'https://row-bot.ai/';
 const installationUrl = 'https://row-bot.ai/#install';
+// CI and the release publish build on reference pages generated from the code as it is now, so a link
+// to an anchor that doesn't exist fails there; a local build of the committed pages only warns.
+const strictBuild = process.env.ROW_BOT_DOCS_STRICT === '1';
+const editUrlBase = 'https://github.com/siddsachar/row-bot/edit/main/docs-site/';
+
 const marketingSitemapUrls = [
   'https://row-bot.ai/features.html',
   'https://row-bot.ai/architecture.html',
@@ -22,10 +27,11 @@ const config: Config = {
   projectName: 'row-bot',
 
   onBrokenLinks: 'throw',
+  onBrokenAnchors: strictBuild ? 'throw' : 'warn',
   trailingSlash: true,
   markdown: {
     hooks: {
-      onBrokenMarkdownLinks: 'warn',
+      onBrokenMarkdownLinks: 'throw',
     },
   },
 
@@ -42,7 +48,9 @@ const config: Config = {
           path: 'docs',
           routeBasePath: 'docs',
           sidebarPath: './sidebars.ts',
-          editUrl: 'https://github.com/siddsachar/row-bot/edit/main/docs-site/',
+          // Generated reference pages are rewritten from the code at each release: no edit link.
+          editUrl: ({docPath}) =>
+            docPath.startsWith('reference/generated/') ? undefined : `${editUrlBase}docs/${docPath}`,
         },
         blog: false,
         theme: {
@@ -68,6 +76,12 @@ const config: Config = {
 
   themeConfig: {
     image: 'img/brand/row_bot_preview.png',
+    // The site has one designed look, dark like the landing page.
+    colorMode: {
+      defaultMode: 'dark',
+      disableSwitch: true,
+      respectPrefersColorScheme: false,
+    },
     metadata: [
       {
         name: 'description',
@@ -90,7 +104,7 @@ const config: Config = {
         {to: '/docs/designer/', label: 'Designer', position: 'left'},
         {to: '/docs/developer/', label: 'Developer', position: 'left'},
         {to: '/docs/settings/', label: 'Settings', position: 'left'},
-        {to: '/search', label: 'Search', position: 'left'},
+        {type: 'custom-search', position: 'right'},
         {
           href: 'https://github.com/siddsachar/row-bot',
           label: 'GitHub',

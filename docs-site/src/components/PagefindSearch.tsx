@@ -80,10 +80,31 @@ export default function PagefindSearch(): JSX.Element {
     return '';
   }, [message, ready, searched, results.length]);
 
-  async function runSearch(event?: React.FormEvent) {
+  // A search started from the navbar box arrives as ?q=…: run it once the index is ready.
+  useEffect(() => {
+    if (!ready || typeof window === 'undefined') {
+      return;
+    }
+    const asked = new URLSearchParams(window.location.search).get('q')?.trim();
+    if (asked) {
+      setQuery(asked);
+      void runSearch(undefined, asked);
+    }
+  }, [ready]);
+
+  async function runSearch(event?: React.FormEvent, text: string = query) {
     event?.preventDefault();
-    const trimmed = query.trim();
+    const trimmed = text.trim();
     setSearched(true);
+    if (event && typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      if (trimmed) {
+        url.searchParams.set('q', trimmed);
+      } else {
+        url.searchParams.delete('q');
+      }
+      window.history.replaceState(null, '', url);
+    }
     if (!trimmed || !window.pagefind) {
       setResults([]);
       return;

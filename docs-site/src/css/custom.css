@@ -45,6 +45,12 @@ body {
   backdrop-filter: blur(14px);
 }
 
+/* A blur on the navbar confines its fixed children to the navbar's own box, so the phone menu would open
+   59 px tall and show nothing below its header: no blur while the menu is open. */
+.navbar.navbar-sidebar--show {
+  backdrop-filter: none;
+}
+
 .navbar__brand,
 .navbar__link,
 .footer__link-item {
@@ -303,4 +309,38 @@ tr:nth-child(2n) {
   .rowBotSearchForm {
     flex-direction: column;
   }
+}
+
+.rowBotNavbarSearch {
+  display: flex;
+  align-items: center;
+  margin: 0 0.5rem;
+}
+
+.rowBotNavbarSearch input {
+  width: 12rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.4rem 0.7rem;
+  font: inherit;
+  font-size: 0.9rem;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.rowBotNavbarSearch input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.rowBotNavbarSearchMobile {
+  margin: 0.5rem 0.75rem;
+}
+
+.rowBotNavbarSearchMobile input {
+  width: 100%;
+}
+
+.navbar-sidebar {
+  background-color: var(--bg-alt);
 }

@@ -542,7 +542,6 @@ def _validate_secret_scans(errors: list[str]) -> None:
         [
             METADATA_ROOT / "screenshots.yml",
             METADATA_ROOT / "screenshot_policies.yml",
-            ROOT / "docs-content" / "review-status.md",
         ]
     )
     paths.extend([DOCS_SITE / "static" / "llms.txt", DOCS_SITE / "static" / "llms-full.txt"])

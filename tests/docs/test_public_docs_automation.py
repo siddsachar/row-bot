@@ -1163,3 +1163,12 @@ def test_validator_allows_the_home_install_folders_but_not_the_checkouts_private
 
 def test_public_docs_metadata_validates() -> None:
     assert validate() == []
+
+
+def test_the_docs_home_names_the_release_the_app_reports() -> None:
+    # scripts/cut_release.py stamps this line with the release; never typed by hand.
+    version = re.search(r'__version__ = "([^"]+)"',
+                        (ROOT / "src" / "row_bot" / "version.py").read_text(encoding="utf-8")).group(1)
+    home = (ROOT / "docs-site" / "docs" / "index.mdx").read_text(encoding="utf-8")
+
+    assert f"These pages describe Row-Bot {version}." in home.splitlines()

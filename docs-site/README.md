@@ -37,6 +37,10 @@ cd docs-site
 npm run build:ci
 ```
 
+A link to a missing anchor only warns in a local build. CI and the release publish build strictly
+(`ROW_BOT_DOCS_STRICT=1`), on reference pages regenerated from the code;
+`docs-content/MAINTENANCE.md` says how to build that way locally.
+
 ### Build-Dependency Audit Note
 
 As of 2026-08-27, `npm audit --omit=dev` reports 17 high-severity dependency
@@ -72,7 +76,7 @@ canonical artifact:
 
 ```powershell
 docker run --rm --platform linux/amd64 --mount "type=bind,src=$PWD,dst=/repo" `
-  --env NO_UPDATE_NOTIFIER=1 node:20.20.2-bookworm `
+  --env NO_UPDATE_NOTIFIER=1 --env ROW_BOT_DOCS_STRICT=1 node:20.20.2-bookworm `
   bash -lc "ln -sf /usr/bin/python3 /usr/local/bin/python && cd /repo/docs-site && npm ci && npm run build:ci && cd /repo && python scripts/docs/sync_github_pages.py"
 ```
 
