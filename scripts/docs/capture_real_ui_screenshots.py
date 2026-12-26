@@ -29,6 +29,7 @@ from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import yaml
 from PIL import Image, ImageStat
@@ -536,6 +537,39 @@ def _crop_clip(page, shot: dict[str, Any], width: int, height: int) -> dict[str,
     return {"x": left, "y": top, "width": right - left, "height": bottom - top}
 
 
+def _as_connected_phone(route) -> None:
+    """Answer a phone shot's handshake as a connected phone's, not this computer's own window."""
+
+    response = route.fetch()
+    view = response.json()
+    view["application_capabilities"] = [
+        name
+        for name in view.get("application_capabilities") or []
+        if not name.startswith("native:") and name != "computer:interactive"
+    ]
+    view["place"] = {**(view.get("place") or {}), "kind": "server"}
+    view["authentication_kind"] = "session"
+    route.fulfill(response=response, json=view)
+
+
+def _sign_in(page, base_url: str, launcher_secret: str) -> None:
+    """Sign the page in to the demo app as Row-Bot's own window is: without it, a page can only look."""
+
+    request = urllib.request.Request(
+        f"{base_url}/api/launcher/sign-in",
+        data=b"",
+        method="POST",
+        headers={"Authorization": f"Bearer {launcher_secret}"},
+    )
+    with urllib.request.urlopen(request, timeout=10) as response:
+        invitation = str(json.loads(response.read())["invitation"])
+    page.goto(f"{base_url}{REACT_BASE}#sign-in={quote(invitation, safe='')}", wait_until="load", timeout=30_000)
+    page.wait_for_function(
+        "async () => (await (await fetch('/api/access/session')).json()).may_act === true",
+        timeout=20_000,
+    )
+
+
 def _capture_one(
     browser,
     port: int,
@@ -543,6 +577,7 @@ def _capture_one(
     shot: dict[str, Any],
     *,
     real_data: bool = False,
+    launcher_secret: str = "",
 ) -> dict[str, Any]:
     if _is_hand_curated(shot):
         return _preserved_record(shot_id, shot)
@@ -554,7 +589,10 @@ def _capture_one(
         device_scale_factor=scale,
         color_scheme=str(shot.get("color_scheme") or "light"),
         reduced_motion="reduce",
+        **({"is_mobile": True, "has_touch": True} if viewport_name == "mobile" else {}),
     )
+    if viewport_name == "mobile":
+        page.route("**/api/v1/handshake", _as_connected_phone)
     # Per-device client state the capture starts from (for example, notices
     # this device has already shown), set before the page's own scripts run.
     local_storage = shot.get("local_storage") or {}
@@ -572,6 +610,8 @@ def _capture_one(
     try:
         if "/docs-mode/" in route:
             raise RuntimeError("fake docs-mode screenshot routes are forbidden")
+        if launcher_secret:
+            _sign_in(page, base_url, launcher_secret)
         page.goto(base_url + route, wait_until="load", timeout=30_000)
         for action in shot.get("actions") or []:
             if isinstance(action, dict):
@@ -1010,6 +1050,8 @@ def _capture_profile(
                                 shot_id,
                                 runtime_shot,
                                 real_data=authorize_real_data,
+                                # A real profile is only ever looked at.
+                                launcher_secret="" if authorize_real_data else launcher_secret,
                             )
                         )
                 finally:
