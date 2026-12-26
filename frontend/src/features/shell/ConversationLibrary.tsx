@@ -45,6 +45,7 @@ import type { CapabilityResult, SavedFile } from '../../platform';
 import { useClientSelector, useRuntime } from '../../runtime';
 import { absoluteTime } from '../../ui/format';
 import { usePhone } from '../../ui/on-your-computer';
+import { useLargeText } from '../../ui/text-size';
 import { useOverlay } from '../../ui/overlays';
 import {
   Button,
@@ -386,6 +387,7 @@ export default function ConversationLibrary({
 }) {
   const { controller, platform, conversationActionsOwner } = useRuntime();
   const phone = usePhone();
+  const largeText = useLargeText();
   const deleting = useDeletingConversations();
   // Only the search: token updates elsewhere must not re-render the list.
   const hasSearch = useClientSelector((state) => Boolean(state.search));
@@ -1223,7 +1225,11 @@ export default function ConversationLibrary({
           scope ? `Search ${scope.name}` : 'Search titles and messages'
         }
         placeholder={
-          scope ? `Search ${scope.name}` : 'Search titles and messages'
+          largeText
+            ? 'Search'
+            : scope
+              ? `Search ${scope.name}`
+              : 'Search titles and messages'
         }
         value={query}
         maxLength={200}

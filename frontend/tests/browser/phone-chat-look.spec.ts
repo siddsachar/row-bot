@@ -75,6 +75,54 @@ async function fingerSized(target: Locator): Promise<void> {
   expect(small).toEqual([]);
 }
 
+for (const width of [360, 375, 390, 412])
+  test.describe(`${width} wide`, () => {
+    onPhone({
+      ...PHONES[0],
+      use: { ...PHONES[0].use, viewport: { width, height: 800 } },
+    });
+
+    // WebKit cut the scroll position short by the second row's height.
+    test('one letter, typed and deleted, moves no message in a long or a short chat', async ({
+      page,
+    }) => {
+      for (const height of [520, 1100]) {
+        await openChat(page, height);
+        const newest = page
+          .getByRole('article', { name: 'Row-Bot message' })
+          .last();
+        const before = await box(newest);
+        await composer(page).focus();
+        for (const [key, sends] of [
+          ['H', true],
+          ['Backspace', false],
+        ] as const) {
+          await page.keyboard.press(key);
+          await expect(button(page, 'Send')).toBeVisible({ visible: sends });
+          for (const wait of [0, 300]) {
+            await page.waitForTimeout(wait);
+            const { y } = await box(newest);
+            expect(Math.abs(y - before.y), `${key} at ${height}`).toBeLessThan(
+              1.01,
+            );
+          }
+        }
+        // Nor does an emptied last line put the field over one.
+        for (const key of ['a', 'Shift+Enter', 'b', 'Backspace']) {
+          await page.keyboard.press(key);
+          await page.waitForTimeout(100);
+          const at = await box(newest);
+          expect(at.y + at.height, `${key} at ${height}`).toBeLessThanOrEqual(
+            (await box(field(page))).y,
+          );
+        }
+        await expect(
+          page.getByRole('button', { name: 'Latest messages' }),
+        ).toHaveCount(0);
+      }
+    });
+  });
+
 test.describe('at 360', () => {
   onPhone({
     ...PHONES[0],

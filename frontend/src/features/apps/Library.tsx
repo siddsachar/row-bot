@@ -25,6 +25,7 @@ import {
   Skeleton,
 } from '../../ui/primitives';
 import { usePhone } from '../../ui/on-your-computer';
+import { useLargeText } from '../../ui/text-size';
 import { PhonePlaceActions } from '../shell/PhonePlace';
 import AddFromLink, { type LinkedAddress } from './AddFromLink';
 import { installAddress, installKind } from './install-link';
@@ -140,6 +141,7 @@ export default function Library({
   const { controller } = useRuntime();
   const navigate = useNavigate();
   const phone = usePhone();
+  const largeText = useLargeText();
   const [params, setParams] = useSearchParams();
   const query = params.get('q') ?? '';
   const category = params.get('category') ?? '';
@@ -461,7 +463,11 @@ export default function Library({
               type="search"
               value={draft}
               maxLength={256}
-              placeholder={PLACEHOLDER[kind][phone ? 'phone' : 'wide']}
+              placeholder={
+                largeText
+                  ? 'Search'
+                  : PLACEHOLDER[kind][phone ? 'phone' : 'wide']
+              }
               onChange={(event) => setDraft(event.target.value)}
             />
           </label>

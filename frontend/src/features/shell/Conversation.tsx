@@ -40,6 +40,7 @@ import {
 } from '../../shell-settled';
 import { useOverlay } from '../../ui/overlays';
 import { fitField, stableGutterWidth, useTouchFirst } from '../../ui/use-media';
+import { useLargeText } from '../../ui/text-size';
 import {
   applyComposerEdit,
   enterEdit,
@@ -506,6 +507,7 @@ export default function Conversation({
   );
   // The phone layout: the workspace folds the header's actions into ⋯.
   const phone = Boolean(headerMenu);
+  const largeText = useLargeText();
   // Its project (5.6): the list row first, which a move refreshes.
   const projects = useProjects(useBackgroundReady());
   const projectActions = useProjectActions();
@@ -1918,22 +1920,6 @@ export default function Conversation({
       observer.disconnect();
     };
   }, [id, state.history, state.loadingConversation, hasLiveTranscript]);
-  // A field that empties is one row lower again on a phone. While the browser
-  // lays that out it can cut the scroll position short: the newest message
-  // stays where it was, before anything is painted.
-  useLayoutEffect(() => {
-    if (
-      draftEmpty &&
-      singleLine &&
-      hasLiveTranscript &&
-      !state.history &&
-      !state.loadingConversation &&
-      followingLatest.current
-    )
-      scrollToLatest();
-    // Only the draft's own change: the chat's are followed above.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draftEmpty]);
   // An empty chat taller than its space (a phone, with the Waiting strip under
   // it) fades at the edge that hides more of it, so a suggestion cut at the
   // edge reads as more to scroll to, never as covered. Its live transcript
@@ -4387,12 +4373,33 @@ export default function Conversation({
     !!pendingUploads.length ||
     (singleLine && needsModel) ||
     !!answeringBackup;
-  // A phone's composer is one row until there is something to send.
+  // A phone's composer is one row until there is something to send, or while
+  // large text needs the row for a longer hint.
+  const longHint = largeText && (isRunning || incognito || keepGoing);
   const composerRows = singleLine
-    ? draftEmpty && !chipsShown
+    ? draftEmpty && !chipsShown && !longHint
       ? 'one'
       : 'two'
     : undefined;
+  // A phone's field that gains or loses its second row keeps its end where it
+  // is, so the messages keep their size. While the browser lays that out they
+  // can be taller for a moment (WebKit both ways, Chromium as it empties),
+  // which cuts the scroll position short and leaves no size change to follow:
+  // the newest message goes back before anything is painted. WebKit does the
+  // same when a draft's last line loses its only letter.
+  const lastLineEmpty = draft.text.endsWith('\n');
+  useLayoutEffect(() => {
+    if (
+      composerRows &&
+      hasLiveTranscript &&
+      !state.history &&
+      !state.loadingConversation &&
+      followingLatest.current
+    )
+      scrollToLatest();
+    // Only the field's own change: the chat's are followed above.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [composerRows, lastLineEmpty]);
   const sendBlocked =
     busy ||
     pendingUploads.some((item) => !item.error) ||
