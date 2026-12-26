@@ -17,7 +17,6 @@ import base64
 import json
 import logging
 import os
-import pathlib
 import sys
 import threading
 from types import ModuleType
@@ -127,7 +126,46 @@ def _encoded_image_mime(image_bytes: bytes) -> str:
         and image_bytes[8:12] == b"WEBP"
     ):
         return "image/webp"
+    if _is_heic(image_bytes):
+        return "image/heic"
     return "image/jpeg"
+
+
+def _is_heic(data: bytes) -> bool:
+    return data[4:8] == b"ftyp" and data[8:12] in {b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx", b"mif1", b"msf1"}
+
+
+# What Pillow turns into PNG for a model; formats that run a program to be read (EPS) stay out.
+_CONVERTED = ("AVIF", "BMP", "DIB", "ICNS", "ICO", "JPEG2000", "PCX", "PPM", "PSD", "QOI", "SGI", "TGA", "TIFF")
+READABLE = "Row-Bot can look at PNG, JPEG, WebP, GIF, BMP, TIFF and AVIF pictures"
+
+
+def as_picture(data: bytes, name: str) -> bytes:
+    """A picture file's bytes as a model can take them, judged by what is in the file, not by its name: PNG, JPEG,
+    GIF, WebP and HEIC as they are, others as PNG. ValueError, in plain words, for what isn't a picture."""
+    import io
+
+    from PIL import Image, ImageOps
+
+    from row_bot.contact_sheet import MAX_SOURCE_PIXELS
+
+    if _encoded_image_mime(data) != "image/jpeg" or data.startswith(b"\xff\xd8\xff"):
+        return data
+    Image.init()
+    try:
+        with Image.open(io.BytesIO(data), formats=[name for name in _CONVERTED if name in Image.OPEN]) as source:
+            if source.width * source.height > MAX_SOURCE_PIXELS:
+                raise ValueError(f"{name} is too large to look at (more than 64 megapixels).")
+            picture = ImageOps.exif_transpose(source)
+            if picture.mode.startswith("I;16"):  # A scan's 16 bits a pixel: made 8, not cut off at white.
+                picture = picture.point(lambda value: value / 256).convert("L")
+            see_through = "A" in picture.getbands() or "transparency" in picture.info
+            output = io.BytesIO()
+            picture.convert("RGBA" if see_through else "RGB").save(output, format="PNG")
+    except (OSError, SyntaxError, Image.DecompressionBombError):
+        text = " It's text: read it with workspace_read_file." if name.casefold().endswith(".svg") else ""
+        raise ValueError(f"{name} isn't a picture that can be looked at. {READABLE}.{text}") from None
+    return output.getvalue()
 
 # Images in one look (F5, decision D6); more go on a contact sheet. Each is sent at most this
 # many pixels on its longer side (what vision models read anyway), as JPEG.
@@ -721,7 +759,6 @@ class VisionService:
         self,
         question: str,
         source: str = "camera",
-        file_path: str = "",
     ) -> str:
         """Capture from the given source and analyze in one call.
 
@@ -730,14 +767,8 @@ class VisionService:
         question : str
             The user's visual question.
         source : str
-            ``"camera"`` for webcam, ``"screen"`` for screenshot,
-            or ``"file"`` to analyze an image file on disk.
-        file_path : str
-            Path to the image file when *source* is ``"file"``.
-            Can be workspace-relative or absolute.
+            ``"camera"`` for webcam or ``"screen"`` for screenshot.
         """
-        if source == "file":
-            return self._analyze_from_file(file_path, question)
         if source == "screen":
             frame = self.screenshot()
             if frame is None:
@@ -753,40 +784,7 @@ class VisionService:
             question = f"This is a live photo from the user's webcam. {question}"
         return self.analyze(frame, question)
 
-    def _analyze_from_file(self, file_path: str, question: str) -> str:
-        """Read an image file and analyze it."""
-        resolved = self._resolve_image_path(file_path)
-        if resolved is None:
-            return f"Image file not found: {file_path}"
-        try:
-            data = resolved.read_bytes()
-        except Exception as exc:
-            return f"Failed to read image file '{file_path}': {exc}"
-        if not data:
-            return f"Image file is empty: {file_path}"
+    def look_at(self, data: bytes, question: str) -> str:
+        """Analyze a picture's bytes, and keep it as the chat's latest picture looked at."""
         self.captures.put(data)
         return self.analyze(data, question)
-
-    @staticmethod
-    def _resolve_image_path(file_path: str) -> pathlib.Path | None:
-        """Resolve a workspace-relative or absolute image path."""
-        p = pathlib.Path(file_path)
-        if p.is_absolute() and p.is_file():
-            return p
-        # Try workspace root from filesystem tool config
-        try:
-            from row_bot.tools import registry as _reg
-            fs_tool = _reg.get_tool("filesystem")
-            if fs_tool:
-                ws_root = fs_tool.get_config("workspace_root", "")
-                if ws_root:
-                    candidate = pathlib.Path(ws_root) / file_path
-                    if candidate.is_file():
-                        return candidate.resolve()
-        except Exception:
-            pass
-        # Try cwd
-        cwd_candidate = pathlib.Path.cwd() / file_path
-        if cwd_candidate.is_file():
-            return cwd_candidate.resolve()
-        return None

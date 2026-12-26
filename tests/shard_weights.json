@@ -440,7 +440,7 @@
 "tests/subsystem/client_protocol/test_monitor_live_updates.py": 0.1,
 "tests/subsystem/client_protocol/test_moving_row_bot.py": 24.5,
 "tests/subsystem/client_protocol/test_onboarding_api.py": 4.2,
-"tests/subsystem/client_protocol/test_opened_by_click_reads.py": 9.0,
+"tests/subsystem/client_protocol/test_paced_lanes.py": 9.0,
 "tests/subsystem/client_protocol/test_outlook_sign_in.py": 2.9,
 "tests/subsystem/client_protocol/test_output_routes.py": 14.9,
 "tests/subsystem/client_protocol/test_page_routes.py": 36.6,

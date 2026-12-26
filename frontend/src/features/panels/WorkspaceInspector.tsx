@@ -1829,6 +1829,12 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
                     {APPROVAL_WORDS[policy.approval_mode] ??
                       policy.approval_mode}
                   </dd>
+                  <dt>File edits</dt>
+                  <dd>
+                    {policy.approval_mode === 'block'
+                      ? 'Blocked'
+                      : 'Made without asking'}
+                  </dd>
                   <dt>Runs in</dt>
                   <dd>
                     {policy.execution_mode === 'docker'

@@ -65,12 +65,12 @@ import {
 import { AppIcon } from '../apps/parts';
 import { currentProfileChoice, profileChoices } from './agent-profiles';
 import {
-  APPROVAL_DESCRIPTIONS,
   APPROVAL_ICONS,
   APPROVAL_LABELS,
   APPROVAL_LEVELS,
   SHARED_CONVERSATION_NOTE,
   agentLevelNote,
+  approvalDescriptions,
   pastAgentsLevel,
   approvalLevel,
   useConfirmFullAutonomy,
@@ -529,6 +529,11 @@ export default function ComposerControls({
   // A narrow composer's + menu leaves no room beside it: its submenus open over it
   // instead of running off the screen.
   const submenuOffset = singleLine ? -SUBMENU_OVERLAP : 4;
+  const levelWords = approvalDescriptions(
+    (workspace.resources ?? []).some(
+      (resource) => resource.binding.kind === 'workspace',
+    ),
+  );
   const levelActions = APPROVAL_LEVELS.map((value) => {
     const agents = workspace.approval?.agent_level;
     const limit = pastAgentsLevel(value, agents)
@@ -539,7 +544,7 @@ export default function ComposerControls({
     const Icon = APPROVAL_ICONS[value];
     return {
       label: APPROVAL_LABELS[value],
-      description: limit || APPROVAL_DESCRIPTIONS[value],
+      description: limit || levelWords[value],
       icon: <Icon size={16} />,
       selected: mode === value,
       disabled: !!limit,
@@ -988,7 +993,7 @@ export default function ComposerControls({
             <RowLabel
               icon={<Shield size={18} data-mode={mode} />}
               title="Approvals"
-              detail={why ?? APPROVAL_DESCRIPTIONS[mode]}
+              detail={why ?? levelWords[mode]}
             />
             <span className="menu-item-meta">
               {changingTo ? `${APPROVAL_LABELS[changingTo]}…` : approval}

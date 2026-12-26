@@ -95,6 +95,9 @@ one chat can run a whole project.
   fit, **Review** opens all of it. While Row-Bot uses your computer, Buddy's bar grows to show the whole request with
   **Approve** and **Deny**, clear of what it asks about, and goes back once you answer; one that needs more than a third
   of the screen is approved in Row-Bot. An approval card no longer cuts a long command to one line.
+- **See what changes in a code folder** - the card to apply container changes lists each file and shows the change
+  itself, and Row-Bot asks again if a file changed before you answered. Cards for commits, pushes, merges and pull
+  requests list what goes in them. Ask and Auto now say that Row-Bot edits files in a code folder without asking.
 - **Buddy's bar leaves the keyboard alone** - on Windows, Buddy's bar and marks no longer take the keyboard from the
   app you or Row-Bot are using when they open.
 - **Only the app in Row-Bot's pictures** - on Windows, a picture Row-Bot took of an app's open menu could also show
@@ -119,6 +122,8 @@ one chat can run a whole project.
 - **File edits leave Git's own files alone** - Row-Bot's file edits don't change `.git`, in a code folder or anywhere
   else. Branches and commits go through Git, as before, and files like `.gitignore` and `.github` are edited as usual.
   In a code folder inside a bigger repository, a patch now lands in that folder.
+- **More tools ask as the file tools do** - charts, pictures Row-Bot looks at, and folders read or repositories cloned
+  for a custom tool now follow the chat's approval level when they use files outside the workspace or save new ones.
 - **A new chat leaves you where you are** - over a slow connection, a new chat could move you to its message box after
   you had already pressed something else, which on a phone brought up the keyboard. It now goes there only if you haven't,
   and what you type while the chat still opens is all in the box.
@@ -384,6 +389,9 @@ once.
 
 - **Stop ends a Gemini reply at once** - with a Gemini model, Stop did nothing until Google answered. It now ends the
   request straight away, as with the other providers.
+- **Quick clicks no longer run into "too many requests"** - trying a video again and again, or changing screens fast,
+  could have Row-Bot refuse one of the window's own reads. The window now waits its turn. What you type in Claude's
+  sign-in also shows at once, and no longer holds up the rest of the window.
 - **Larger text on an iPhone keeps its lines apart** - with a large text size, some lines on an iPhone or iPad could run
   into the next. Their height now grows with the text.
 - **Stop ends a picture or video being made** - Stop waited until the provider had finished, for up to minutes, with

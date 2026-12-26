@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from row_bot import file_replace, text_files
-from row_bot.developer import sandbox_egress
+from row_bot.developer import container_files, sandbox_egress
 from row_bot.developer.executables import resolve_docker, resolve_podman
 from row_bot.developer.state import DeveloperWorkspace
 from row_bot.developer.storage import DEVELOPER_DIR
@@ -471,11 +471,12 @@ def restore_shadow_files(workspace: DeveloperWorkspace, paths: list[str]) -> Non
     for rel_path in paths:
         source = _validate_shadow_relative_path(host_root, rel_path)
         target = _validate_shadow_relative_path(shadow_root, rel_path)
+        name = target.relative_to(shadow_root).as_posix()
+        now = container_files.read(shadow_root, name)
         if source.is_file():
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source, target)
-        elif target.is_file():
-            target.unlink()
+            container_files.put(shadow_root, name, container_files.Kept(source.read_bytes(), mode=now and now.mode))
+        elif now is not None:
+            container_files.put(shadow_root, name, None)
 
 
 def pending_change_revision(raw: dict) -> str:
@@ -682,10 +683,14 @@ def write_file_in_docker_sandbox(
         )
     before = _snapshot_text_files(shadow)
     try:
-        target = _validate_shadow_relative_path(shadow, path)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        old = target.read_bytes() if target.exists() else None
-        target.write_bytes(text_files.encode_like(content, old, suffix=target.suffix))
+        root = shadow.resolve()
+        target = _validate_shadow_relative_path(root, path)
+        name = target.relative_to(root).as_posix()
+        old = container_files.read(root, name)
+        if old is not None and old.mode is not None and not old.mode & stat.S_IWUSR:
+            raise PermissionError(f"{path} is read-only.")
+        data = text_files.encode_like(content, old.data if old else None, suffix=target.suffix)
+        container_files.put(root, name, container_files.Kept(data, mode=old and old.mode))
     except Exception as exc:
         return SandboxCommandOutcome(
             command=f"write {path}",
@@ -731,25 +736,8 @@ def apply_patch_in_docker_sandbox(
         paths = _paths_from_patch(shadow, patch)
         if not paths:
             raise ValueError("Patch did not include any workspace file paths.")
-        from row_bot.developer.edits import git_without_folder_settings, refuse_git_folder_patch
-
-        refuse_git_folder_patch(shadow.resolve(), patch)
         # The code folder's own line endings and attributes count here, never settings in the container's copy.
-        host_root = pathlib.Path(workspace.path).expanduser().resolve()
-        with git_without_folder_settings(shadow.resolve(), like=host_root) as env:
-            for step, failed in ((["--check"], "Patch did not apply."), ([], "Patch failed while applying.")):
-                done = subprocess.run(
-                    ["git", "apply", *step, "--whitespace=nowarn", "-"],
-                    cwd=str(shadow),
-                    env=env,
-                    input=patch,
-                    capture_output=True,
-                    text=True,
-                    timeout=30,
-                    check=False,
-                )
-                if done.returncode != 0:
-                    raise ValueError((done.stderr or done.stdout or failed).strip())
+        container_files.apply_patch(shadow.resolve(), patch, like=pathlib.Path(workspace.path).expanduser().resolve())
     except Exception as exc:
         return SandboxCommandOutcome(
             command=summary or "apply patch",

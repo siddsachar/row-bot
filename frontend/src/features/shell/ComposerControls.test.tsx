@@ -314,6 +314,24 @@ it('removes old Thinking content immediately after a model switch without sendin
   expect(mock.controller.intent).not.toHaveBeenCalled();
 });
 
+it('says under Ask and Auto that a code folder’s edits don’t ask', async () => {
+  mock.state.workspace = {
+    ...mock.state.workspace!,
+    resources: [{ binding: { kind: 'workspace' }, available: true }] as never,
+  };
+  render(<ComposerControls onError={vi.fn()} onNotice={vi.fn()} />);
+  const approvals = await menu('Approvals: Ask');
+  expect(approvals.getByRole('menuitem', { name: /^Ask/ })).toHaveTextContent(
+    'Edits this code folder without asking; asks before other changes',
+  );
+  expect(approvals.getByRole('menuitem', { name: /^Auto/ })).toHaveTextContent(
+    'Edits this code folder; a reviewer approves the rest or asks you',
+  );
+  expect(approvals.getByRole('menuitem', { name: /^Block/ })).toHaveTextContent(
+    'Nothing that makes changes runs',
+  );
+});
+
 it('keeps approval, runtime and profile distinct in their compact menus', async () => {
   render(<ComposerControls onError={vi.fn()} onNotice={vi.fn()} />);
   const approvals = await menu('Approvals: Ask');

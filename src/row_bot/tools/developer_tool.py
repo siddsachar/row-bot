@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 from row_bot import text_files
 from row_bot.data_paths import private_data_dirs
-from row_bot.developer import change_ledger
+from row_bot.developer import change_cards, change_ledger
 from row_bot.developer import edits as developer_edits
 from row_bot.developer.git import (
     branch_changes,
@@ -35,9 +35,7 @@ from row_bot.developer.runtime import (
     run_workspace_shell_command,
 )
 from row_bot.developer.sandbox_runtime import (
-    _client_file_patch,
     apply_patch_in_docker_sandbox,
-    carry_over_pending_change,
     get_pending_change,
     list_pending_changes,
     mark_pending_change_imported,
@@ -162,6 +160,22 @@ def _ask(payload: dict) -> object:
         # This module's own name, so a test can stand in for the person.
         approval_callback=lambda request: interrupt(request),
     )
+
+
+def _ask_for(make) -> bool:
+    """Ask for exactly what *make*'s card shows; what changed before the yes is asked again.
+
+    A change that can't be worked out is never asked about: nothing happens, and the error says why. Only under
+    Hands-off, where nobody is asked, it goes ahead as before."""
+    from row_bot.tools.approval_gate import card_was_shown
+
+    try:
+        return change_cards.ask_for(make, _ask)
+    except (ValueError, OSError, subprocess.SubprocessError) as error:
+        if _active_approval_mode() != "full" or card_was_shown():
+            raise
+        return bool(_ask({"tool": "developer", "label": "Developer action", "args": {}, "whole": False,
+                          "description": f"What it changes couldn't be worked out first: {error}"}))
 
 
 class _ListFilesInput(BaseModel):
@@ -455,7 +469,7 @@ def _prepare_sandbox() -> str:
     """Prepare the Docker sandbox for tests (F18): asks, then installs with the network on for that only."""
     from row_bot.developer import sandbox_prepare
 
-    workspace, _root = _active_workspace(write=True)
+    workspace, root = _active_workspace(write=True)
     if workspace.execution_mode != "docker":
         return ("This code folder runs commands on this computer, not in a container, so there is no "
                 "container to prepare. To install test tools here, use developer_run_command (it asks first).")
@@ -472,17 +486,18 @@ def _prepare_sandbox() -> str:
         return ("Approvals are set to Block in this conversation, so Row-Bot can't prepare the container. Tell the "
                 "person; they can change Approvals, or use Prepare container under Where commands run in the code "
                 "folder's settings.")
-    installs = "; ".join(plan.commands)
-    approval = _ask({
-        "tool": "developer_prepare_sandbox",
-        "label": "Prepare container",
-        "question": "Prepare the container for tests?",
-        "description": (f"Turns the container network on for the install only, installs {plan.summary} (from "
-                        f"{', '.join(plan.sources)}) in {workspace.name}'s container, then turns the network off "
-                        "again."),
-        "args": {"workspace": workspace.name, "installs": installs},
-    })
-    if not approval:
+
+    def prepare_card() -> dict:
+        now = sandbox_prepare.plan_for(workspace.path) or plan
+        return change_cards.text_card("developer_prepare_sandbox", "Prepare container", [
+            f"Turns the container network on for the install only, installs {now.summary} (from "
+            f"{', '.join(now.sources)}) in {workspace.name}'s container, then turns the network off again. It runs:",
+            *map(change_cards.visible, now.commands),
+        ], args={"workspace": workspace.name, "installs": "; ".join(now.commands)},
+            made_from=change_cards.digests(_container_files(workspace, root), now.sources),
+            question="Prepare the container for tests?")
+
+    if not _ask_for(prepare_card):
         return "Prepare container cancelled by the person: nothing was installed and the container network stayed off."
     try:
         job = sandbox_prepare.start(workspace, get_thread_id(), by="agent")
@@ -537,12 +552,13 @@ def _commit_changes(message: str, paths: list[str] | None = None) -> str:
     workspace, _root = _active_workspace(write=True)
     decision = decide_action(_active_approval_mode(), "git_commit")
     if not decision.allowed:
-        approval = _ask({
-            "tool": "developer_commit_changes",
-            "label": "Create Developer commit",
-            "description": f"Commit changes in {workspace.name}: {message}",
-            "args": {"workspace": workspace.name, "message": message, "paths": paths or []},
-        }) if decision.requires_approval else False
+        def commit_card() -> dict:
+            files, made_from = change_cards.committed_files(workspace.path, paths or [])
+            return change_cards.text_card("developer_commit_changes", "Create Developer commit", [
+                f"Commit changes in {workspace.name}: {change_cards.visible(message)}", "", *files,
+            ], args={"workspace": workspace.name, "message": message, "paths": paths or []}, made_from=made_from)
+
+        approval = _ask_for(commit_card) if decision.requires_approval else False
         if not approval:
             return decision.reason
         decision = ApprovalDecision("allow", "User explicitly approved this commit.")
@@ -554,13 +570,9 @@ def _push_current_branch() -> str:
     workspace, _root = _active_workspace(write=True)
     result = push_current_branch(workspace.path, _active_approval_mode(), confirmed=False)
     if result.decision and result.decision.requires_approval:
-        approval = _ask({
-            "tool": "developer_push_current_branch",
-            "label": "Push Developer branch",
-            "description": f"Push the current branch from {workspace.name} to origin",
-            "args": {"workspace": workspace.name},
-        })
-        if not approval:
+        if not _ask_for(lambda: change_cards.text_card("developer_push_current_branch", "Push Developer branch", [
+            f"Push the current branch from {workspace.name} to origin", *change_cards.pushed_commits(workspace.path),
+        ], args={"workspace": workspace.name}, made_from=change_cards.head(workspace.path))):
             return "Push cancelled by user."
         result = push_current_branch(workspace.path, _active_approval_mode(), confirmed=True)
     return compact_json(result.__dict__)
@@ -586,13 +598,11 @@ def _create_pull_request(title: str = "", body: str = "", draft: bool = True) ->
     branch = get_git_status(workspace.path).branch or ""
     result = create_pull_request(workspace.path, _active_approval_mode(), title=title, body=body, draft=draft)
     if result.decision and result.decision.requires_approval:
-        approval = _ask({
-            "tool": "developer_create_pull_request",
-            "label": "Open pull request",
-            "description": f"Open a {'draft ' if draft else ''}pull request from {workspace.name}: {title}",
-            "args": {"workspace": workspace.name, "title": title, "draft": draft, **({"body": body} if body else {})},
-        })
-        if not approval:
+        if not _ask_for(lambda: change_cards.text_card("developer_create_pull_request", "Open pull request", [
+            f"Open a {'draft ' if draft else ''}pull request from {workspace.name}: {change_cards.visible(title)}",
+            *change_cards.pull_request_target(workspace.path), *(["", change_cards.visible(body)] if body else []),
+        ], args={"workspace": workspace.name, "title": title, "draft": draft, **({"body": body} if body else {})},
+                made_from=change_cards.head(workspace.path))):
             return "Pull request cancelled by user."
         result = create_pull_request(
             workspace.path, _active_approval_mode(), title=title, body=body, draft=draft, confirmed=True
@@ -625,12 +635,15 @@ def _fast_forward_merge(branch_name: str) -> str:
     workspace, _root = _active_workspace(write=True)
     decision = decide_action(_active_approval_mode(), "git_branch")
     if not decision.allowed:
-        approval = _ask({
-            "tool": "developer_fast_forward_merge",
-            "label": "Fast-forward merge",
-            "description": f"Fast-forward merge {branch_name} into the current branch in {workspace.name}",
-            "args": {"workspace": workspace.name, "branch_name": branch_name},
-        }) if decision.requires_approval else False
+        def merge_card() -> dict:
+            brings, commit = change_cards.merged_commits(workspace.path, branch_name)
+            return change_cards.text_card("developer_fast_forward_merge", "Fast-forward merge", [
+                f"Fast-forward merge {change_cards.visible(branch_name)} into "
+                f"{change_cards.branch(workspace.path) or 'the current branch'} in {workspace.name}", *brings,
+            ], args={"workspace": workspace.name, "branch_name": branch_name},
+                made_from=[commit, change_cards.head(workspace.path)])
+
+        approval = _ask_for(merge_card) if decision.requires_approval else False
         if not approval:
             return decision.reason
     status = fast_forward_merge(workspace.path, branch_name)
@@ -669,14 +682,10 @@ def _import_sandbox_changes(pending_change_id: str = "", summary: str = "") -> s
         return decision.reason
     confirmed = False
     if decision.requires_approval:
-        sets = f" ({len(batch)} container changes)" if len(batch) > 1 else ""
-        approval = _ask({
-            "tool": "developer_import_sandbox_changes",
-            "label": "Apply these changes",
-            "description": summary or f"Apply {len(files)} changed file(s) from the container to {workspace.name}{sets}",
-            "args": {"workspace": workspace.name, "files": files, "changes": len(batch)},
-        })
-        if not approval:
+        if not _ask_for(lambda: change_cards.card(
+                "developer_import_sandbox_changes", "Apply these changes",
+                f"Apply the container changes to {workspace.name}?", change_cards.importing(root, batch),
+                args={"workspace": workspace.name, "files": files, "changes": len(batch)})):
             return "Container import cancelled by user."
         confirmed = True
     lines: list[str] = []
@@ -696,12 +705,11 @@ def _import_sandbox_changes(pending_change_id: str = "", summary: str = "") -> s
 
     def carry_over(change):
         """The code folder changed since the sandbox made this change (B334): merge it into the files as they are."""
-        merged = carry_over_pending_change(change, root)
-        if merged is None:
+        for path in change.files:
+            _inside(root, path)
+        patch = change_cards.carried_patch(change, root)
+        if patch is None:
             return None, None, "set_aside"
-        current = {path: _host_text(root, path) for path in merged}
-        patch = "".join(_client_file_patch(path, current[path], merged[path])
-                        for path in change.files if current[path] != merged[path])
         if not patch:
             return None, None, "already"
         try:
@@ -755,11 +763,6 @@ def _import_sandbox_changes(pending_change_id: str = "", summary: str = "") -> s
     return "\n".join(lines)
 
 
-def _host_text(root: pathlib.Path, path: str) -> str | None:
-    target = _inside(root, path)
-    return target.read_text(encoding="utf-8", errors="replace") if target.is_file() else None
-
-
 class _PatchInput(BaseModel):
     patch: str = Field(description="Unified diff patch to apply inside the active workspace.")
     summary: str = Field(default="", description="Short summary of the intended change.")
@@ -771,20 +774,17 @@ def _apply_patch(patch: str, summary: str = "", dry_run: bool = False) -> str:
     if dry_run:  # A check that writes nothing: no approval, no change set (developer_preview_patch before WP7).
         workspace, _root = _active_workspace()
         return developer_edits.preview_patch(workspace.id, patch)
-    workspace, _root = _active_workspace(write=True)
+    workspace, root = _active_workspace(write=True)
     thread_id = get_thread_id()
     if workspace.execution_mode == "docker":
         decision = developer_edits.ordinary_edit_decision(_active_approval_mode())
         if decision.decision == "block":
             return decision.reason
         if decision.requires_approval:
-            approval = _ask({
-                "tool": "developer_apply_patch",
-                "label": "Apply Developer patch in the container",
-                "description": summary or "Apply a patch inside the container's copy of the code folder",
-                "args": {"workspace": workspace.name, "summary": summary},
-            })
-            if not approval:
+            if not _ask_for(lambda: change_cards.card(
+                    "developer_apply_patch", "Apply Developer patch in the container",
+                    f"Change files in {workspace.name}'s container?",
+                    change_cards.patching(_container_files(workspace, root), patch), args={"workspace": workspace.name})):
                 return "Container patch application cancelled by user."
         outcome = apply_patch_in_docker_sandbox(
             workspace,
@@ -810,13 +810,9 @@ def _apply_patch(patch: str, summary: str = "", dry_run: bool = False) -> str:
         confirmed=False,
     )
     if decision.requires_approval:
-        approval = _ask({
-            "tool": "developer_apply_patch",
-            "label": "Apply Developer patch",
-            "description": summary or "Apply a patch inside the active Developer workspace",
-            "args": {"workspace": workspace.name, "summary": summary},
-        })
-        if not approval:
+        if not _ask_for(lambda: change_cards.card(
+                "developer_apply_patch", "Apply Developer patch", f"Change files in {workspace.name}?",
+                change_cards.patching(root, patch), args={"workspace": workspace.name})):
             return "Patch application cancelled by user."
         change_set, decision = developer_edits.apply_patch_to_workspace(
             workspace_id=workspace.id,
@@ -873,12 +869,17 @@ def _import_media(media_ref: str, path: str) -> str:
     return f"Imported {path} as change set {change_set.id}."
 
 
+def _container_files(workspace, root: pathlib.Path) -> pathlib.Path:
+    """The files an edit changes: the container's own copy once there is one, else the code folder's."""
+    copy = sandbox_shadow_path(workspace.id)
+    return copy.resolve() if workspace.execution_mode == "docker" and copy.is_dir() else root
+
+
 def _write_file(path: str, content: str, summary: str = "", expected_sha256: str = "",
                 allow_shorter: bool = False) -> str:
     workspace, root = _active_workspace(write=True)
     thread_id = get_thread_id()
-    if workspace.execution_mode == "docker" and sandbox_shadow_path(workspace.id).is_dir():
-        root = sandbox_shadow_path(workspace.id).resolve()  # The sandbox's own copy is the one this write replaces.
+    root = _container_files(workspace, root)
     existing = developer_edits._validate_relative_path(root, path)
     if not allow_shorter and existing.is_file() and text_files.much_shorter(old := existing.read_bytes(), content):
         return text_files.shorter_refusal(path, old, content, edit_with="developer_apply_patch")
@@ -887,13 +888,10 @@ def _write_file(path: str, content: str, summary: str = "", expected_sha256: str
         if decision.decision == "block":
             return decision.reason
         if decision.requires_approval:
-            approval = _ask({
-                "tool": "developer_write_file",
-                "label": "Write Developer file in the container",
-                "description": summary or f"Write {path} inside the container's copy of the code folder",
-                "args": {"workspace": workspace.name, "path": path, "summary": summary},
-            })
-            if not approval:
+            if not _ask_for(lambda: change_cards.card(
+                    "developer_write_file", "Write Developer file in the container",
+                    f"Change a file in {workspace.name}'s container?", change_cards.writing(root, path, content),
+                    args={"workspace": workspace.name})):
                 return "Container file write cancelled by user."
         outcome = write_file_in_docker_sandbox(
             workspace,
@@ -920,13 +918,9 @@ def _write_file(path: str, content: str, summary: str = "", expected_sha256: str
         expected_sha256=expected_sha256,
     )
     if decision.requires_approval:
-        approval = _ask({
-            "tool": "developer_write_file",
-            "label": "Write Developer file",
-            "description": summary or f"Write {path} inside the active Developer workspace",
-            "args": {"workspace": workspace.name, "path": path, "summary": summary},
-        })
-        if not approval:
+        if not _ask_for(lambda: change_cards.card(
+                "developer_write_file", "Write Developer file", f"Change a file in {workspace.name}?",
+                change_cards.writing(root, path, content), args={"workspace": workspace.name})):
             return "File write cancelled by user."
         change_set, decision = developer_edits.write_file_to_workspace(
             workspace_id=workspace.id,
@@ -970,10 +964,17 @@ def _revert_change_set(change_set_id: str) -> str:
             return "Undo is blocked by the current workspace policy."
         client_undo.reserve_retained_undo_review(review, command_id, validate=validate)
         if review.approval_required:
-            approved = _ask({"tool": "developer_revert_change_set", "label": "Undo imported workspace changes",
-                "description": "Restore the exact retained original files. Created directories will remain.",
-                "args": {"change_set_id": change_set_id, "files": list(review.files),
-                    "directories_retained": list(review.directories_retained), "action_digest": review.action_digest}})
+            try:
+                files = client_undo.undo_files(workspace.id, thread_id, change_set_id)
+            except (ValueError, OSError):  # An undo that stopped half-way goes on from its own record.
+                files = None
+            approved = _ask(change_cards.card(
+                "developer_revert_change_set", "Undo imported workspace changes",
+                f"Put these files in {workspace.name} back as they were?",
+                change_cards.restoring(review.files, files, review.directories_retained),
+                args={"change_set_id": change_set_id, "files": list(review.files),
+                      "directories_retained": list(review.directories_retained),
+                      "action_digest": review.action_digest}))
             if not approved:
                 admissions.reject_command("developer-undo:" + thread_id, command_id, "action_denied")
                 return "Workspace Undo cancelled by user."
@@ -982,6 +983,9 @@ def _revert_change_set(change_set_id: str) -> str:
         if result.status != "undone":
             return f"Workspace Undo {result.status}: {result.code}. Retry this same change set to recover its original operation."
         return f"Reverted {len(result.files_restored)} file(s) from change set {change_set_id}. Created directories were retained."
+    decision = decide_action(_active_approval_mode(), "edit")
+    if decision.decision == "block":
+        return decision.reason
     return developer_edits.revert_change_set(workspace.id, change_set_id)
 
 

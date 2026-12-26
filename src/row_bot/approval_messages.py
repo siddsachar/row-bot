@@ -466,12 +466,17 @@ def _beside(item: Mapping[str, Any]) -> tuple[list[str], bool]:
     lines: list[str] = []
     whole = True
     for key, value in item.items():
+        if key == "whole":  # The card itself says whether it shows everything.
+            whole = whole and value is True
+            continue
         if key in _NEVER_SHOWN or key in _SAID_ELSEWHERE or not _some(value):
             continue
         if key in _PARTS and isinstance(value, Mapping):
             said, all_there = _PARTS[key](value)
         elif key == "changed":
             said, all_there = ["This changed since you were last asked."], value is True
+        elif key == "file_changes":  # Only that the description is a file's difference.
+            said, all_there = [], value is True
         elif key == "app_only":
             said, all_there = [], False  # A real payment: only the person approves it, and only in the app.
         elif key == "incomplete":
