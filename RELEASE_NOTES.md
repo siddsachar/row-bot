@@ -113,6 +113,9 @@ one chat can run a whole project.
 
 ### On Your Phone
 
+- **A calmer, tighter look** - text, icons and buttons on a phone are smaller and the same size everywhere, on one
+  background, with a box only around what needs you. The filters in Chats, Files, Workflows and Knowledge are icons, and
+  the chosen one says its name. Sheets and menus follow the same sizes. Everything is as easy to hit as before.
 - **A message from Home always starts its own chat** - over a slow connection, a message sent from Home could open a
   chat you were already using, and the message was lost. It now always gets a new chat, or stays on Home with a line
   that says why. If you go elsewhere while the chat is made, the message still goes, and a notice opens it.
