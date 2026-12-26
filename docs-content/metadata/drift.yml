@@ -39,36 +39,7 @@ allowed:
   # For contributors: running the live GitHub test.
   - {check: env-vars, page: extending/index.mdx, text: ROW_BOT_GITHUB_LIVE_DATA, why: "the live test's own setting"}
   - {check: env-vars, page: extending/index.mdx, text: ROW_BOT_GITHUB_LIVE, why: "the live test's own setting"}
+  # A label the app fills in with a lowercase word: Manage pod, Manage service (access/setup_page.py manage_label).
+  - {check: ui-labels, page: operations/hosting.mdx, text: Manage service, why: "manage_label() names the host's unit"}
 
-known:
-  - {check: settings-paths, page: chat/reasoning-controls.mdx, text: Settings -> Providers}
-  - {check: settings-paths, page: chat/reasoning-controls.mdx, text: Settings › Providers}
-  - {check: settings-paths, page: chat/tools-approvals-and-terminal.mdx, text: Settings › Devices}
-  - {check: settings-paths, page: configuration/models-and-providers.mdx, text: Settings -> Providers}
-  - {check: settings-paths, page: configuration/models-and-providers.mdx, text: Settings › Providers}
-  - {check: settings-paths, page: configuration/models-and-providers.mdx, text: Settings -> Models}
-  - {check: settings-paths, page: guides/progressive-tools-and-skills.mdx, text: Settings → Tools}
-  - {check: settings-paths, page: operations/docker.mdx, text: Settings → Devices & remote}
-  - {check: settings-paths, page: operations/docker.mdx, text: Settings → Models}
-  - {check: settings-paths, page: operations/docker.mdx, text: Settings → Models under Search}
-  - {check: settings-paths, page: operations/docker.mdx, text: Settings → Models lists the}
-  - {check: settings-paths, page: operations/docker.mdx, text: Settings → Models with its}
-  - {check: settings-paths, page: privacy-safety/index.mdx, text: Settings › Devices}
-  - {check: settings-paths, page: voice-and-buddy/index.mdx, text: Settings -> Voice}
-  - {check: ui-labels, page: chat/reasoning-controls.mdx, text: Advanced -> Reasoning}
-  - {check: ui-labels, page: guides/morning-brief.mdx, text: Edit brief}
-  - {check: ui-labels, page: guides/morning-brief.mdx, text: Turn off the morning brief}
-  - {check: metadata-routes, page: docs-content/metadata/settings.yml, text: 'pages.learning.docs_route: /docs/settings/'}
-  - {check: metadata-routes, page: docs-content/metadata/settings.yml, text: 'pages.storage.docs_route: /docs/operations/'}
-  - {check: metadata-routes, page: docs-content/metadata/home_tabs.yml, text: 'tabs.workflows.docs_route: /docs/home/workflows'}
-  - {check: metadata-routes, page: docs-content/metadata/home_tabs.yml, text: 'tabs.knowledge.docs_route: /docs/home/knowledge'}
-  - {check: metadata-routes, page: docs-content/metadata/home_tabs.yml, text: 'tabs.monitor.docs_route: /docs/home/monitor'}
-  - {check: metadata-routes, page: docs-content/metadata/home_tabs.yml, text: 'tabs.learning.docs_route: /docs/home/'}
-  - {check: metadata-routes, page: docs-content/metadata/ui_surfaces.yml, text: 'surfaces.home_workflows.docs_page: /docs/home/workflows'}
-  - {check: metadata-routes, page: docs-content/metadata/screenshots.yml, text: 'screenshots.home-workflows.docs_pages: /docs/home/workflows'}
-  - {check: metadata-routes, page: docs-content/metadata/screenshots.yml, text: 'screenshots.knowledge-graph.docs_pages: /docs/home/knowledge'}
-  - {check: metadata-routes, page: docs-content/metadata/screenshots.yml, text: 'screenshots.home-knowledge.docs_pages: /docs/home/knowledge'}
-  - {check: metadata-routes, page: docs-content/metadata/screenshots.yml, text: 'screenshots.home-monitor.docs_pages: /docs/home/monitor'}
-  - {check: version-words, page: getting-started/index.mdx, text: What's New In 5.3}
-  - {check: version-words, page: index.mdx, text: What's New In 5.3}
-  - {check: ui-labels, page: learning/personal-model.mdx, text: I agree}
+known: []

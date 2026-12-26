@@ -75,7 +75,7 @@ docker compose -f compose.yaml exec row-bot \
 
 Open the printed URL, review the confirmation, and select **Connect**. Use `--layout compact` for phone presentation. Both layouts grant the same owner authority.
 
-<Screenshot id="remote-access-invitation" alt="Row-Bot Connect a phone or computer, with the ways to reach this computer, then the code to scan." caption="After connecting the first browser from the terminal invitation, use Settings → Devices & remote access to connect later devices. Each code is a one-time owner credential." />
+<Screenshot id="remote-access-invitation" alt="Row-Bot Connect a phone or computer, with the ways to reach this computer, then the code to scan." caption="After connecting the first browser from the terminal invitation, use Settings › Devices & remote access to connect later devices. Each code is a one-time owner credential." />
 
 Useful secret-free checks are:
 
@@ -90,11 +90,11 @@ Do not paste invitation URLs, cookies, provider credentials, or unredacted logs 
 
 ## Finish Setup And Install Private Knowledge Search
 
-First launch is the same in desktop, source, and Docker installations: answer **How should Row-Bot think?** to choose your first model. Private knowledge search uses **Mixedbread Embed Large v1**, a separate local model for semantic memory and document search, as a 671 MB download you start from Settings → Models › Search model (Setup Center links there). The download requires internet access to Hugging Face and does not upload documents or memories.
+First launch is the same in desktop, source, and Docker installations: answer **How should Row-Bot think?** to choose your first model. Private knowledge search uses **Mixedbread Embed Large v1**, a separate local model for semantic memory and document search, as a 671 MB download you start from Settings › Models › Search model (Setup Center links there). The download requires internet access to Hugging Face and does not upload documents or memories.
 
-In Docker, the downloaded files live in the `/data` cache, so the named volume preserves them across restarts and container replacement. Install it for the recommended semantic search experience. Until then, Row-Bot still works and uses bounded lexical and graph fallback; install the model from [Settings → Models](/docs/settings/models#search-model) under **Search model**.
+In Docker, the downloaded files live in the `/data` cache, so the named volume preserves them across restarts and container replacement. Install it for the recommended semantic search experience. Until then, Row-Bot still works and uses bounded lexical and graph fallback; install the model from [Settings › Models](/docs/settings/models#search-model) under **Search model**.
 
-<Screenshot id="settings-models" alt="Row-Bot Models settings, whose defaults end with the search model." caption="Settings → Models lists the defaults; the last, Search model, has where search runs and the Download, Retry, Repair and Rebuild actions." />
+<Screenshot id="settings-models" alt="Row-Bot Models settings, whose defaults end with the search model." caption="Settings › Models lists the defaults; the last, Search model, has where search runs and the Download, Retry, Repair and Rebuild actions." />
 
 After changing an embedding provider or model, rebuild the document and memory vectors from this screen. A cloud embedding provider is a separate opt-in choice and sends the indexed text to that provider; the recommended default stays local after the initial download.
 
@@ -104,7 +104,7 @@ Row-Bot in Docker doesn't download or run a chat model itself. To keep your chat
 
 - **Ollama:** in its container, Row-Bot looks for Ollama at `host.docker.internal:11434`, so a running Ollama with a model pulled shows in setup under **Found on the computer that runs Docker**. To use an Ollama somewhere else, set `OLLAMA_HOST` in the container's environment.
 - **LM Studio, vLLM or a llama.cpp server:** setup asks the same computer on each one's usual port and lists what answers; **Use** connects it.
-- **Any other OpenAI-compatible server:** **Add a model server** opens Settings → Models with its address to fill in.
+- **Any other OpenAI-compatible server:** **Add a model server** opens Settings › Models with its address to fill in.
 
 Docker Desktop on Windows and macOS gives every container the name `host.docker.internal`. On Linux, the compose file adds it (`extra_hosts`), and the model server has to listen beyond loopback for the container to reach it, for example `OLLAMA_HOST=0.0.0.0 ollama serve`. That also opens the port to your local network unless a firewall blocks it.
 

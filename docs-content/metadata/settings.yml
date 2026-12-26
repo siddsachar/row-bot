@@ -22,8 +22,7 @@ pages:
       from, how changes are used, its monthly limit, experimental learning, the personal
       model and where it trains, and delete learning data. Create skills while chatting
       is here too, with Learning on or off.
-    # The Settings overview until Settings › Learning has its own guide page.
-    docs_route: /docs/settings/
+    docs_route: /docs/settings/learning
     security: Learning is on from the start, for learning from your corrections;
       experimental learning, reading past chats and the personal model are off until you
       turn them on. Its records, tests and models stay on this computer; its own model
@@ -127,7 +126,7 @@ pages:
   storage:
     description: See where Row-Bot keeps the models and runtimes it downloads, with
       their size and the free space there, and move them to another folder or drive.
-    docs_route: /docs/operations/
+    docs_route: /docs/settings/storage
   data:
     description: Back up and restore Row-Bot data, import from another assistant, and
       run irreversible clean-up.

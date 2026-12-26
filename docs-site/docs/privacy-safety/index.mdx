@@ -130,11 +130,11 @@ See [Remote Access And Server Mode](/docs/operations/remote-access) for layouts,
 
 ### Notifications On A Phone
 
-A phone or computer signed in over HTTPS (Tailscale, a tunnel or a hosted Row-Bot) can turn on **Notifications on this device** in Settings › Devices. It's off until you turn it on, and on an iPhone or iPad it needs Row-Bot added to the Home Screen first.
+A phone or computer signed in over HTTPS (Tailscale, a tunnel or a hosted Row-Bot) can turn on **Notifications on this device** in Settings › Devices & remote access. It's off until you turn it on, and on an iPhone or iPad it needs Row-Bot added to the Home Screen first.
 
 - **When**: only when Row-Bot starts waiting for you, for an approval or a question.
 - **What is sent**: a short notice, through that device's browser push service (Google, Apple, Mozilla or Microsoft, whichever the browser uses): a title of up to 60 characters and one line of up to 120 saying what it's about, such as "Approval needed: Send email to Sam?" or "Row-Bot asked you a question: Which venue?". Tapping it opens the conversation it's about. Secrets such as keys and tokens are removed from the line.
-- **Show details in notifications**: on unless you turn it off, in Settings › Devices. Off, every notice says only "Row-Bot is waiting for you". It's one switch for all your devices. Your phone's own lock-screen preview setting decides whether a notice's words show while the phone is locked.
+- **Show details in notifications**: on unless you turn it off, in Settings › Devices & remote access. Off, every notice says only "Row-Bot is waiting for you". It's one switch for all your devices. Your phone's own lock-screen preview setting decides whether a notice's words show while the phone is locked.
 - **How it's protected**: each notice is end-to-end encrypted for that one browser under the Web Push standard (RFC 8291) and signed with Row-Bot's own push key (VAPID, RFC 8292). Only that browser can decrypt it.
 - **What is kept**: Row-Bot keeps the device's push address and its encryption keys in `push_subscriptions.json`, its own push key in `push_vapid_key.pem` and, once you change it, the details switch in `push_settings.json`, all in the Row-Bot data folder. Turning the switch off, or signing the device out, stops the notices; a push address the browser drops is forgotten.
 - **What the push service sees**: that an encrypted notice was sent to that browser, when, and about how long it is; it can't read it.

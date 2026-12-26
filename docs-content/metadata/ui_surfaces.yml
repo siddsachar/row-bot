@@ -149,7 +149,7 @@ surfaces:
     app_route: /app-v2/?tab=workflows
     state: complete, failed, and approval-pending demo runs
     scenario: configured
-    docs_page: /docs/home/workflows
+    docs_page: /docs/guides/workflows
     screenshot_id: home-workflows
     capture_type: automated
     status: ready

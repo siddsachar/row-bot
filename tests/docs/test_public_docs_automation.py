@@ -236,8 +236,8 @@ def test_progressive_tools_and_skills_are_documented_at_public_entry_points() ->
 
 
 def test_reasoning_controls_are_documented_at_public_entry_points() -> None:
+    # The guide's wording is checked against the app by the docs drift checks, not pinned here.
     docs_root = ROOT / "docs-site" / "docs"
-    guide = (docs_root / "chat" / "reasoning-controls.mdx").read_text(encoding="utf-8")
     chat = (docs_root / "chat" / "index.mdx").read_text(encoding="utf-8")
     models = (docs_root / "configuration" / "models-and-providers.mdx").read_text(
         encoding="utf-8"
@@ -245,14 +245,6 @@ def test_reasoning_controls_are_documented_at_public_entry_points() -> None:
     channels = (docs_root / "integrations" / "channels.mdx").read_text(encoding="utf-8")
     sidebar = (ROOT / "docs-site" / "sidebars.ts").read_text(encoding="utf-8")
 
-    for phrase in (
-        "Provider default",
-        "one thread and one exact provider-qualified model",
-        "/reasoning budget 4096",
-        "retries once with Provider default",
-        "Settings -> Providers",
-    ):
-        assert phrase in guide
     assert "/docs/chat/reasoning-controls" in chat
     assert "/docs/chat/reasoning-controls" in models
     assert "`/reasoning`" in channels
@@ -486,6 +478,33 @@ def test_hand_curated_home_screenshot_matches_both_approved_copies() -> None:
     assert capture._validate_image(published, {"id": "home-knowledge", **shot}) == []
     assert source.read_bytes() == published.read_bytes()
 
+
+def test_the_capture_refuses_a_page_build_older_than_the_clients_sources(tmp_path: Path) -> None:
+    import os
+
+    import scripts.docs.capture_real_ui_screenshots as capture
+
+    def write(relative: str, when: int) -> None:
+        path = tmp_path / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x", encoding="utf-8")
+        os.utime(path, (when, when))
+
+    assert "no client build" in capture._client_build_problem(tmp_path)
+    write("frontend/index.html", 1_700_000_000)
+    write("frontend/src/App.tsx", 1_700_000_000)
+    write("contracts/client-platform/v1/typescript/client.ts", 1_700_000_000)
+    write("frontend/dist/.vite/manifest.json", 1_700_000_100)
+    assert capture._client_build_problem(tmp_path) == ""
+
+    write("frontend/src/App.test.tsx", 1_700_000_200)  # a test isn't built
+    assert capture._client_build_problem(tmp_path) == ""
+    for source in ("frontend/src/App.tsx", "contracts/client-platform/v1/typescript/client.ts"):
+        write(source, 1_700_000_200)
+        problem = capture._client_build_problem(tmp_path)
+        assert "older than the client's sources" in problem
+        assert capture.CLIENT_BUILD_COMMAND in problem
+        write(source, 1_700_000_000)
 
 def test_capture_preserves_hand_curated_screenshot_without_opening_a_browser() -> None:
     import scripts.docs.capture_real_ui_screenshots as capture
