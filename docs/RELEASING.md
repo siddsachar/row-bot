@@ -44,7 +44,8 @@ Row-Bot uses semantic versioning:
   checks that the requested version matches `src/row_bot/version.py` and
   `installer/row_bot_setup.iss`, refuses a run that is not from the tag
   `vX.Y.Z`, refuses release notes for the version that still say `TODO:`,
-  refuses an app catalog that isn't signed for the version, and refuses a
+  refuses an app catalog that isn't signed for the version, refuses docs
+  reference pages that don't match the code (a dry run only warns), and refuses a
   commit without a green `CI / ci-ok`. It runs the
   nightly suite once only if that commit has no green nightly run. Nothing else
   is re-tested; each build install-smokes its own package and rehearses a
@@ -397,7 +398,12 @@ GitHub Actions.
 
 ### Steps
 
-1. Tag the merge commit:
+1. Tag the merge commit. Publishing the docs is the last step before the tag:
+   the reference pages are generated from the code, so if anything was merged
+   after the release-prep pull request's publish, run
+   `python scripts/docs/publish.py` again, merge what it changed, and tag that
+   commit. The release gate refuses a tag whose reference pages don't match its
+   code.
 
    ```bash
    git checkout main
