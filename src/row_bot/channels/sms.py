@@ -417,12 +417,12 @@ def _split_sms(text: str, max_len: int = SMS_MAX_LEN) -> list[str]:
     return parts
 
 
-def send_outbound(phone: str, text: str) -> None:
-    """Send an SMS to a phone number."""
+def send_outbound(phone: str, text: str, *, exact: bool = False) -> None:
+    """Send an SMS to a phone number. ``exact``: *text* as it is, its Markdown signs too (an approval's words)."""
     if not _running or _client is None:
         raise RuntimeError("SMS channel is not running")
 
-    parts = _split_sms(_strip_markdown(text))
+    parts = _split_sms(text if exact else _strip_markdown(text))
     for part in parts:
         _client.messages.create(
             body=part,
@@ -572,12 +572,7 @@ async def _handle_inbound_sms(request) -> Any:
             ),
         )
         if result.interrupt_data:
-            with _pending_lock:
-                _pending_interrupts[from_number] = {
-                    "data": result.interrupt_data, "config": config
-                }
-            from row_bot.channels import approval as approval_helpers
-            _send_reply(from_number, approval_helpers.interrupt_prompt(result.interrupt_data, "Reply YES or NO."))
+            _ask(from_number, result.interrupt_data, config)
         return Response("<Response/>", media_type=_XML)
     cmd_response = ch_commands.dispatch(
         "sms",
@@ -593,14 +588,20 @@ async def _handle_inbound_sms(request) -> Any:
     from row_bot.channels import approval as approval_helpers
     with _pending_lock:
         task_approval = _pending_task_approvals.get(from_number)
-    if task_approval and task_approval.get("data") is not None:
+        interrupt = _pending_interrupts.get(from_number)
+        waiting = [entry for entry in approval_helpers.all_waiting(_pending_task_approvals, from_number)
+                   if entry.get("data") is None]
+    asks_approval = interrupt is not None and approval_helpers.question_of(interrupt.get("data")) is None
+    # A reply with a waiting approval's code is for that one, also while a question waits.
+    coded = approval_helpers.names_one(body, [*([interrupt] if asks_approval else []), *waiting])
+    if task_approval and task_approval.get("data") is not None and not coded:
         # Row-Bot's question from a workflow or a helper (N4): one reply per question, then it goes on.
         state, value = approval_helpers.question_reply(task_approval, body)
         if state in {"again", "next"}:
             _send_reply(from_number, value)
             return Response("<Response/>", media_type=_XML)
         with _pending_lock:
-            _pending_task_approvals.pop(from_number, None)
+            approval_helpers.forget(_pending_task_approvals, from_number, task_approval)
         from row_bot.tasks import respond_to_approval
         result = await asyncio.get_event_loop().run_in_executor(
             None, lambda: respond_to_approval(task_approval["resume_token"], state == "answered", answer=value,
@@ -608,43 +609,42 @@ async def _handle_inbound_sms(request) -> Any:
         _send_reply(from_number, approval_helpers.answered_text(task_approval["data"], value) if result
                     else "This question can no longer be answered.")
         return Response("<Response/>", media_type=_XML)
-    if task_approval:
-        decision = approval_helpers.is_approval_text(body)
-        if decision is None:
-            _send_reply(from_number, "Approval pending. Reply YES or NO.")
+    decision = None
+    if approval_helpers.said_while_sending(body, "sms", from_number):
+        _send_reply(from_number, approval_helpers.STILL_SENDING)
+        return Response("<Response/>", media_type=_XML)
+    if not waiting and interrupt is None and (gone := approval_helpers.old_code(body, "sms", from_number)):
+        _send_reply(from_number, gone)
+        return Response("<Response/>", media_type=_XML)
+    if waiting or asks_approval:
+        decision, answered, reply = approval_helpers.answer_in_words(
+            body, [*([interrupt] if asks_approval else []), *waiting])
+        if not answered:
+            _send_reply(from_number, reply)
             return Response("<Response/>", media_type=_XML)
-        if decision is not None:
+        for entry in answered:
+            if entry is interrupt:
+                if len(answered) > 1:
+                    _send_reply(from_number, f"❌ Denied — {approval_helpers.request_name(entry)}")
+                continue
             with _pending_lock:
-                _pending_task_approvals.pop(from_number, None)
+                approval_helpers.forget(_pending_task_approvals, from_number, entry)
             try:
                 from row_bot.tasks import respond_to_approval
-                loop = asyncio.get_event_loop()
-                result = await loop.run_in_executor(
-                    None,
-                    lambda: respond_to_approval(
-                        task_approval["resume_token"], decision,
-                        note=f"{'Approved' if decision else 'Denied'} via SMS",
-                        source="sms",
-                    ),
-                )
+                token = entry["resume_token"]
+                result = await asyncio.get_event_loop().run_in_executor(
+                    None, lambda token=token: respond_to_approval(token, decision, source="sms",
+                                                                  note=f"{'Approved' if decision else 'Denied'} via SMS"))
                 action = "✅ Approved" if decision else "❌ Denied"
-                if result:
-                    _send_reply(from_number,
-                                f"{action} — {task_approval['task_name']}")
-                else:
-                    from row_bot.channels import approval as approval_helpers
-
-                    _send_reply(from_number, approval_helpers.not_taken_text(task_approval["resume_token"]))
+                _send_reply(from_number, f"{action} — {entry['task_name']}" if result
+                      else approval_helpers.not_taken_text(entry["resume_token"]))
             except Exception as exc:
                 log.error("Task approval error: %s", exc)
-                _send_reply(from_number,
-                            f"Error processing approval: {exc}")
+                _send_reply(from_number, f"Error processing approval: {exc}")
+        if not any(entry is interrupt for entry in answered):
             return Response("<Response/>", media_type=_XML)
 
     # Check pending live-chat interrupts
-    with _pending_lock:
-        interrupt = _pending_interrupts.get(from_number)
-
     if interrupt:
         resume_values = None
         if approval_helpers.question_of(interrupt.get("data")) is not None:
@@ -656,14 +656,11 @@ async def _handle_inbound_sms(request) -> Any:
             resume_values = approval_helpers.question_resume(interrupt.get("data"), value)
             chosen = approval_helpers.answered_text(interrupt.get("data"), value)
             decision = True
-        else:
-            decision = approval_helpers.is_approval_text(body)
-        if decision is None:
-            _send_reply(from_number, "Approval pending. Reply YES or NO.")
-            return Response("<Response/>", media_type=_XML)
         with _pending_lock:
-            interrupt = _pending_interrupts.pop(from_number, None)
-        if interrupt is None:
+            waits = _pending_interrupts.get(from_number) is interrupt
+            if waits:
+                _pending_interrupts.pop(from_number)
+        if not waits:
             _send_reply(from_number, NO_LONGER_PENDING)
             return Response("<Response/>", media_type=_XML)
         if resume_values is not None:
@@ -693,11 +690,7 @@ async def _handle_inbound_sms(request) -> Any:
                 send_text=lambda message: _send_reply(from_number, message),
             )
         if new_interrupt:
-            with _pending_lock:
-                _pending_interrupts[from_number] = {
-                    "data": new_interrupt, "config": config
-                }
-            _send_reply(from_number, approval_helpers.interrupt_prompt(new_interrupt, "Reply YES or NO."))
+            _ask(from_number, new_interrupt, config)
         elif answer and not ch_runtime.channel_turn_is_suspended(answer):
             thread_id = ch_runtime.thread_id_from_config(config)
             if thread_id:
@@ -714,12 +707,7 @@ async def _handle_inbound_sms(request) -> Any:
                     ),
                 )
                 if goal_result.interrupt_data:
-                    with _pending_lock:
-                        _pending_interrupts[from_number] = {
-                            "data": goal_result.interrupt_data, "config": config
-                        }
-                    _send_reply(from_number, approval_helpers.interrupt_prompt(goal_result.interrupt_data,
-                                                                              "Reply YES or NO."))
+                    _ask(from_number, goal_result.interrupt_data, config)
         return Response("<Response/>", media_type=_XML)
 
     # Normal message
@@ -768,14 +756,31 @@ async def _handle_inbound_sms(request) -> Any:
         )
 
     if interrupt_data:
-        with _pending_lock:
-            _pending_interrupts[from_number] = {
-                "data": interrupt_data, "config": config
-            }
-        from row_bot.channels import approval as approval_helpers
-        _send_reply(from_number, approval_helpers.interrupt_prompt(interrupt_data, "Reply YES or NO."))
+        _ask(from_number, interrupt_data, config)
 
     return Response("<Response/>", media_type=_XML)
+
+
+def _ask(phone: str, interrupt_data: Any, config: dict) -> None:
+    """Ask what a turn waits on: Row-Bot's question (N4), or an approval, all of it."""
+    from row_bot.channels import approval as approval_helpers
+
+    entry = {"data": interrupt_data, "config": config}
+    if approval_helpers.question_of(interrupt_data) is not None:
+        with _pending_lock:
+            _pending_interrupts[phone] = entry
+        _send_reply(phone, approval_helpers.interrupt_prompt(interrupt_data, ""))
+        return
+    _ask_approval(phone, entry, approval_helpers.asked_words(interrupt_data), _pending_interrupts)
+
+
+def _ask_approval(phone: str, entry: dict, words: Any, store: dict[str, dict], *, in_app: bool = False) -> None:
+    from row_bot.channels import approval as approval_helpers
+
+    approval_helpers.ask_in_words(
+        "sms", phone, entry, words, store=store, stores=(_pending_interrupts, _pending_task_approvals),
+        lock=_pending_lock, send=lambda text: send_outbound(phone, text, exact=True), limit=SMS_MAX_LEN,
+        most=approval_helpers.MOST_SMS, in_app=in_app)
 
 
 def _send_reply(phone: str, text: str) -> None:
@@ -1068,24 +1073,24 @@ class SMSChannel(Channel):
                               config: dict) -> str | None:
         """Send a task-approval prompt and store pending state."""
         task_name = config.get("task_name", "Unknown task")
-        message = config.get("message", "Approval required.")
         resume_token = config.get("resume_token", "")
         from row_bot.channels import approval as approval_helpers
 
         question = approval_helpers.question_of(interrupt_data)
-        text = (f"{task_name}\n{approval_helpers.question_prompt(question)}" if question
-                else f"Approval: {task_name}\n{message}\nReply YES or NO.")
+        import time as _time
+
+        entry = {"resume_token": resume_token, "task_name": task_name, "_ts": _time.time(),
+                 **({"data": question} if question else {})}
         try:
-            send_outbound(str(target), text)
-            import time as _time
-            with _pending_lock:
-                _pending_task_approvals[str(target)] = {
-                    "resume_token": resume_token,
-                    "task_name": task_name,
-                    "_ts": _time.time(),
-                    **({"data": question} if question else {}),
-                }
-            return str(target)
+            if question:
+                send_outbound(str(target), f"{task_name}\n{approval_helpers.question_prompt(question)}")
+                with _pending_lock:
+                    entry["older"] = _pending_task_approvals.get(str(target))
+                    _pending_task_approvals[str(target)] = entry
+            else:
+                _ask_approval(str(target), entry, approval_helpers.pushed_words(f"Approval: {task_name}", config),
+                              _pending_task_approvals, in_app=True)
+            return approval_helpers.reference(str(target), entry)
         except Exception as exc:
             log.warning("Failed to send SMS approval: %s", exc)
             return None
@@ -1094,13 +1099,12 @@ class SMSChannel(Channel):
                                 status: str,
                                 source: str = "") -> None:
         """Clear pending task approval and notify that it was resolved elsewhere."""
-        with _pending_lock:
-            _pending_task_approvals.pop(message_ref, None)
-        from row_bot.channels.approval import resolution_words
+        from row_bot.channels.approval import forget_reference, resolution_words
 
+        place = forget_reference(_pending_task_approvals, message_ref, _pending_lock)
         action = resolution_words(status)
         try:
-            send_outbound(message_ref,
+            send_outbound(place,
                           f"{action} (via {source})" if source else action)
         except Exception:
             pass
