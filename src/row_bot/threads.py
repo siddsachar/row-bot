@@ -2643,6 +2643,23 @@ def get_latest_checkpoint_messages(thread_id: str) -> list:
     return []
 
 
+def waiting_interrupts(thread_id: str) -> list[dict]:
+    """The questions the thread's paused turn waits on, each with its ``__interrupt_id``, read from its latest
+    checkpoint without building the agent graph."""
+    from langgraph._internal._constants import INTERRUPT
+
+    if not thread_id:
+        return []
+    saved = checkpointer.get_tuple({"configurable": {"thread_id": str(thread_id), "checkpoint_ns": ""}})
+    waiting = []
+    for _task, channel, value in (saved.pending_writes or ()) if saved else ():
+        for asked in (value if isinstance(value, (list, tuple)) else [value]) if channel == INTERRUPT else ():
+            said = getattr(asked, "value", None)
+            waiting.append({**(said if isinstance(said, dict) else {"description": str(said)}),
+                            "__interrupt_id": str(getattr(asked, "id", "") or "")})
+    return waiting
+
+
 def paused_at_a_question(thread_id: str) -> bool:
     """Whether the thread's latest checkpoint is a turn paused at a question (an approval, or Row-Bot's own).
 
