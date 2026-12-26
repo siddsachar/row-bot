@@ -103,6 +103,12 @@
   padding-inline: 14px;
 }
 
+/* A setting's name is read whole, on two lines if it must be. */
+:is(.phone-settings, .phone-settings-proactive) .phone-row-title {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 /* This phone: the notifications switch, then the theme under its name. */
 .phone-settings-notify {
   display: flex;
@@ -159,8 +165,14 @@
 .segmented.phone-settings-theme {
   display: flex;
 }
+/* With large text the choices take a second line rather than lose a word. */
+.segmented.phone-settings-theme,
+.settings-shell[data-mode] .settings-page-content .segmented {
+  flex-wrap: wrap;
+}
 .segmented.phone-settings-theme .segmented-option,
 .settings-shell[data-mode] .settings-page-content .segmented-option {
+  min-width: max-content;
   min-height: var(--phone-tap);
   border: 3px solid transparent;
   border-radius: var(--phone-radius-card);

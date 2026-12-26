@@ -273,6 +273,24 @@ for (const phone of PHONES)
             { message: `${path}, twice the size` },
           )
           .toEqual([]);
+        // And no choice or setting's name is cut.
+        await expect
+          .poll(
+            () =>
+              page
+                .locator('.segmented-option, .phone-settings .phone-row-title')
+                .evaluateAll((nodes) =>
+                  nodes
+                    .filter(
+                      (node) =>
+                        node.checkVisibility() &&
+                        node.scrollWidth > node.clientWidth + 1,
+                    )
+                    .map((node) => node.textContent),
+                ),
+            { message: `${path}, twice the size, whole` },
+          )
+          .toEqual([]);
       }
     });
 
