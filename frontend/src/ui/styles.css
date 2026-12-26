@@ -859,6 +859,7 @@ hr {
   left: 16px;
   z-index: 200;
   background: var(--surface);
+  min-height: 44px;
   padding: 12px 16px;
 }
 .skip-link:focus {

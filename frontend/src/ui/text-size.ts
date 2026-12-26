@@ -9,9 +9,29 @@ const LARGE = 1.25;
 let large = false;
 const listeners = new Set<() => void>();
 
-/** Marks large text on the root element as `data-large-text`. */
+/** A phone or a small tablet held either way: its text size is the person's own setting. */
+function isPhone(): boolean {
+  return (
+    typeof matchMedia === 'function' &&
+    matchMedia('(pointer: coarse)').matches &&
+    Math.min(screen.width, screen.height) < 768
+  );
+}
+
+/**
+ * Follows the person's text size. A phone's browser leaves the text at its
+ * usual size unless the page asks for the phone's own setting, which this
+ * does; a computer is not asked, as the same tag changes its zoom. Large text
+ * is marked on the root element as `data-large-text`.
+ */
 export function installTextSize(): () => void {
   const root = document.documentElement;
+  if (isPhone() && !document.querySelector('meta[name="text-scale"]')) {
+    const tag = document.createElement('meta');
+    tag.name = 'text-scale';
+    tag.content = 'scale';
+    document.head.append(tag);
+  }
   const read = () => {
     const now = parseFloat(getComputedStyle(root).fontSize) >= REM * LARGE;
     if (now === large) return;

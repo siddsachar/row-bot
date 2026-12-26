@@ -6,11 +6,12 @@ import {
   screenshot,
   test,
 } from './evidence';
-import { onPhone, PHONES } from './phone-helpers';
+import { onPhone, PHONES, smallControls } from './phone-helpers';
 import { fixtureHeaders } from './surface-helpers';
 import { composer, newConversation } from './unified-helpers';
 
-// A phone whose person chose text twice the size: names take a second line,
+// A phone whose person chose another text size. Smaller: everything stays 44px
+// for a finger. Twice the size: names take a second line,
 // what stood beside a name goes under it, and no line covers another.
 const box = async (target: Locator) => (await target.boundingBox())!;
 const bottom = async (target: Locator) => {
@@ -52,12 +53,77 @@ const hintCut = (field: Locator) =>
     return pen.measureText(input.placeholder).width - room;
   });
 
+/** How far under the name a row's time begins, both read at one moment. */
+const timeUnder = (row: Locator, name: string, time: string) =>
+  row.evaluate(
+    (node, [name, time]) =>
+      node.querySelector(time)!.getBoundingClientRect().top -
+      node.querySelector(name)!.getBoundingClientRect().bottom,
+    [name, time],
+  );
+
 async function seed(page: Page): Promise<void> {
   const seeded = await page.request.post('/__b1_fixture/seed', {
     headers: fixtureHeaders(),
   });
   expect(seeded.ok()).toBe(true);
 }
+
+test.describe('at 360, smaller text', () => {
+  onPhone({
+    ...PHONES[0],
+    use: { ...PHONES[0].use, viewport: { width: 360, height: 800 } },
+  });
+
+  test('Home, Chats, a chat, Settings, Apps, Knowledge and the sheets keep 44px for a finger', async ({
+    page,
+  }, info) => {
+    await seed(page);
+    const comfortable = async (name: string) => {
+      await page.addStyleTag({
+        content: ':root { font-size: calc(87.5% * 0.85) !important }',
+      });
+      await expect
+        .poll(() => smallControls(page), { message: name })
+        .toEqual([]);
+      await assertNoOverflow(page);
+    };
+    for (const [name, path] of [
+      ['Home', ''],
+      ['Chats', 'library'],
+      ['Settings', 'settings'],
+      ['Models', 'settings/models'],
+      ['Apps', 'settings/apps'],
+      ['Knowledge', '?tab=knowledge'],
+    ]) {
+      await page.goto(`/app-v2/${path}`);
+      await expect(page.locator('.connection-status.connected')).toHaveText(
+        'Connected',
+      );
+      await comfortable(name);
+      await screenshot(page, info, `phone-small-text-${name.toLowerCase()}`);
+    }
+    await newConversation(page);
+    await comfortable('a new chat');
+    await page.getByRole('button', { name: /^Model:/ }).tap();
+    await expect(page.locator('.model-picker-input')).toBeVisible();
+    await comfortable('the models');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.model-picker-input')).toHaveCount(0);
+    for (const sheet of ['Add files and more', 'Conversation menu']) {
+      await page.getByRole('button', { name: sheet, exact: true }).tap();
+      await expect(page.getByRole('menuitem').first()).toBeVisible();
+      await comfortable(sheet);
+      await screenshot(
+        page,
+        info,
+        `phone-small-text-${sheet.split(' ')[0].toLowerCase()}`,
+      );
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('menuitem')).toHaveCount(0);
+    }
+  });
+});
 
 test.describe('at 360, text twice the size', () => {
   onPhone({
@@ -111,10 +177,8 @@ test.describe('at 360, text twice the size', () => {
       .first();
     await expect(home).toBeVisible();
     expect(
-      (await box(home.locator('.overview-row-time'))).y,
-    ).toBeGreaterThanOrEqual(
-      (await bottom(home.locator('.overview-row-title'))) - 1,
-    );
+      await timeUnder(home, '.overview-row-title', '.overview-row-time'),
+    ).toBeGreaterThanOrEqual(-1);
     await assertNoOverflow(page);
     await screenshot(page, info, 'phone-large-text-home');
 
@@ -122,9 +186,10 @@ test.describe('at 360, text twice the size', () => {
     await largeText(page);
     const recent = page.locator('.chat-empty-recent a').first();
     const name = recent.locator('.chat-empty-recent-title');
-    expect((await box(recent.locator('time'))).y).toBeGreaterThanOrEqual(
-      (await bottom(name)) - 1,
-    );
+    await expect(recent).toBeVisible();
+    expect(
+      await timeUnder(recent, '.chat-empty-recent-title', 'time'),
+    ).toBeGreaterThanOrEqual(-1);
     // The name has the row, less its icon.
     expect((await box(name)).width).toBeGreaterThan(200);
     await assertNoOverflow(page);

@@ -2,8 +2,40 @@
  * A phone whose person chose large text (`data-large-text`, text-size.ts):
  * names and descriptions take a second line instead of being cut, and what
  * stands beside a name goes under it. At the usual size nothing here applies,
- * and a computer never gets it. At the end, the phone's high contrast.
+ * and a computer never gets it. First, what keeps 44px for a finger at every
+ * text size; at the end, the phone's high contrast.
  */
+@media (max-width: 767px) {
+  html .activity-copy.button {
+    min-height: var(--phone-tap);
+  }
+  /* These look as they did: the margins take back what the finger gets. */
+  html .keep-going-summary {
+    min-height: var(--phone-tap);
+    margin-block: -8px;
+  }
+  html .model-picker-input {
+    min-height: var(--phone-tap);
+    margin-block: -10px;
+  }
+  html .model-picker-manage.button {
+    min-height: var(--phone-tap);
+    margin-block: -9px;
+  }
+  html .model-picker-option {
+    min-height: var(--phone-tap);
+  }
+  html .model-picker-row-menu {
+    inset-inline-end: -2px;
+  }
+  html .model-picker-row-menu-button {
+    inline-size: var(--phone-tap);
+    block-size: var(--phone-tap);
+  }
+  html .model-picker-thinking .segmented-option {
+    min-height: var(--phone-tap);
+  }
+}
 @media (max-width: 767px) {
   html[data-large-text]
     :is(
