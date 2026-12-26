@@ -557,7 +557,7 @@ export default function ConversationLibrary({
       event.button === 0 &&
       !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
     )
-      void controller.showConversation(id);
+      void controller.askForConversation(id);
   }
 
   // A tick toggles one row; Shift extends from the last ticked row to this

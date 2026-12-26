@@ -579,7 +579,7 @@ export default function Home({
   }
 
   const openConversation = (id: string) => {
-    void controller.showConversation(id);
+    void controller.askForConversation(id);
     navigate(`/conversations/${encodeURIComponent(id)}`);
   };
   /** Open the memory in the editor, then its relations and replacement. */

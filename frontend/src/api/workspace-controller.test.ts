@@ -103,10 +103,16 @@ it.each([false, true])(
   },
 );
 
-it('asks for the picked chat before the screens hear of it, and once', async () => {
-  class OpenTransport extends DraftTransport {
-    openConversation = vi.fn(
-      async (id: string): Promise<ConversationOpenView> => ({
+/** Answers a whole chat at once, as Row-Bot does, when `gate` lets it. */
+class OpenTransport extends DraftTransport {
+  gate: Promise<void> = Promise.resolve();
+  signals: AbortSignal[] = [];
+  openConversation = vi.fn(
+    async (id: string, signal?: AbortSignal): Promise<ConversationOpenView> => {
+      this.signals.push(signal!);
+      const draft = await this.draft(id);
+      await this.gate;
+      return {
         conversation: await super.getConversation(id),
         history: await super.getTranscript(id),
         workspace: {
@@ -117,26 +123,89 @@ it('asks for the picked chat before the screens hear of it, and once', async () 
           resources: [],
           actions: [],
         },
-        draft: await this.draft(id),
-      }),
-    );
-  }
+        draft,
+      };
+    },
+  );
+}
+async function openStart() {
   const transport = new OpenTransport();
   const controller = new ClientController(transport, () => 1);
   clients.push(controller);
   await controller.start();
-  const askedWhenTold: number[] = [];
-  controller.subscribe(() => {
-    if (controller.getSnapshot().loadingConversation)
-      askedWhenTold.push(transport.openConversation.mock.calls.length);
-  });
-  const opened = controller.showConversation('conversation-a');
-  // The route's own turn comes after the tap: nothing is asked again.
-  void controller.showConversation('conversation-a');
-  await opened;
-  expect(askedWhenTold[0]).toBe(1);
+  return { transport, controller };
+}
+
+it('asks for a chat on the press without telling the screens; its page picks it with that answer', async () => {
+  const { transport, controller } = await openStart();
+  await controller.selectConversation('conversation-2');
+  transport.openConversation.mockClear();
+  const told: (string | null)[] = [];
+  const stop = controller.subscribe(() =>
+    told.push(controller.getSnapshot().selectedConversationId),
+  );
+  void controller.askForConversation('conversation-a');
+  void controller.askForConversation('conversation-a');
+  await flush();
+  expect(transport.openConversation).toHaveBeenCalledTimes(1);
+  expect(told).not.toContain('conversation-a');
+  expect(controller.getSnapshot().selectedConversationId).toBe(
+    'conversation-2',
+  );
+  stop();
+  await controller.selectConversation('conversation-a');
   expect(transport.openConversation).toHaveBeenCalledTimes(1);
   expect(controller.getSnapshot().conversation?.id).toBe('conversation-a');
+  // Used once: the next visit reads the chat anew.
+  await controller.selectConversation('conversation-a');
+  expect(transport.openConversation).toHaveBeenCalledTimes(2);
+});
+
+it('gives up the chat asked for when another one is pressed or picked', async () => {
+  const { transport, controller } = await openStart();
+  transport.gate = new Promise(() => undefined);
+  void controller.askForConversation('conversation-a');
+  void controller.askForConversation('conversation-2');
+  expect(transport.signals.map((signal) => signal.aborted)).toEqual([
+    true,
+    false,
+  ]);
+  void controller.selectConversation('conversation-a');
+  expect(transport.signals.map((signal) => signal.aborted)).toEqual([
+    true,
+    true,
+    false,
+  ]);
+  expect(controller.getSnapshot().selectedConversationId).toBe(
+    'conversation-a',
+  );
+});
+
+it('asks again when the connection changed since the press', async () => {
+  const { transport, controller } = await openStart();
+  void controller.askForConversation('conversation-a');
+  await controller.setOnline(false);
+  expect(transport.signals[0].aborted).toBe(true);
+  await controller.setOnline(true);
+  transport.openConversation.mockClear();
+  await controller.selectConversation('conversation-a');
+  expect(transport.openConversation).toHaveBeenCalledTimes(1);
+  expect(controller.getSnapshot().conversation?.id).toBe('conversation-a');
+});
+
+it('keeps a draft saved between the press and the page over the older one in the answer', async () => {
+  const { transport, controller } = await openStart();
+  await controller.selectConversation('conversation-a');
+  controller.setDraft('conversation-a', { text: 'First', attachments: [] });
+  await flush();
+  await controller.selectConversation('conversation-2');
+  void controller.askForConversation('conversation-a');
+  await flush();
+  controller.setDraft('conversation-a', { text: 'Newer', attachments: [] });
+  await flush();
+  expect(transport.saved.get('conversation-a')?.text).toBe('Newer');
+  await controller.selectConversation('conversation-a');
+  expect(controller.getDraft('conversation-a').text).toBe('Newer');
 });
 
 it('adopts a newer saved server draft on return when local text is clean', async () => {

@@ -181,6 +181,37 @@ for (const phone of PHONES)
       await expect(heading(page)).toContainText(second);
     });
 
+    test('a long chat is not drawn out of sight while Chats still shows', async ({
+      page,
+    }, info) => {
+      const title = `Sixty messages ${width} ${own(info)}`;
+      await chat(page, title, 60);
+      await page.goto('/app-v2/library');
+      await expect(row(page, title)).toBeVisible();
+      // As slow as a phone: the answer is here before Chats has made way.
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 });
+      await page.evaluate(() => {
+        const drawn: boolean[] = [];
+        Object.assign(window, { __drawnHidden: drawn });
+        new MutationObserver(() => {
+          const chat = document.getElementById('conversation');
+          if (chat?.textContent.includes('Message 59.'))
+            drawn.push(Boolean(chat.hidden));
+        }).observe(document.body, { childList: true, subtree: true });
+      });
+      await row(page, title).tap();
+      await expect(
+        page.getByRole('log', { name: 'Conversation' }),
+      ).toContainText('Message 59.');
+      await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+      const drawn = await page.evaluate(
+        () => (window as unknown as { __drawnHidden: boolean[] }).__drawnHidden,
+      );
+      expect(drawn.length).toBeGreaterThan(0);
+      expect(drawn).not.toContain(true);
+    });
+
     test('each way into a chat asks for it once', async ({ page }, info) => {
       const title = `Many ways ${width} ${own(info)}`;
       const id = await chat(page, title, 4);
@@ -304,7 +335,9 @@ test('on a computer a chat picked in the sidebar takes the open one’s place wi
   await page.goto(`/app-v2/conversations/${from}`);
   const log = page.getByRole('log', { name: 'Conversation' });
   await expect(log).toContainText('Message 59.');
-  const link = page.locator(`a[href$="/conversations/${next}"]`).first();
+  const link = page
+    .getByRole('list', { name: 'Recent conversations' })
+    .getByRole('button', { name: title, exact: true });
   await expect(link).toBeVisible();
   // As slow as a phone, so the page's own turn after the press is long enough to see.
   const cdp = await page.context().newCDPSession(page);

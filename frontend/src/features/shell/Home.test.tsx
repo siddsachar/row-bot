@@ -108,7 +108,7 @@ const mock = vi.hoisted(() => ({
     }[],
   },
   controller: {
-    showConversation: vi.fn(),
+    askForConversation: vi.fn(),
     onboardingCommand: vi.fn(),
     onboarding: vi.fn(),
     knowledgeGraph: vi.fn(),
@@ -336,7 +336,7 @@ it('keeps the old welcome, examples, and connection chrome out of Overview while
   fireEvent.click(
     within(recent).getByRole('button', { name: 'Open Design review' }),
   );
-  expect(mock.controller.showConversation).toHaveBeenCalledWith('chat-a');
+  expect(mock.controller.askForConversation).toHaveBeenCalledWith('chat-a');
   expect(location()).toBe('/conversations/chat-a');
   await waitFor(() =>
     expect(mock.controller.savedTasks).toHaveBeenCalledTimes(1),
@@ -465,7 +465,7 @@ it('starts a new chat from Overview through the shell’s New chat owner', async
   fireEvent.click(screen.getByRole('button', { name: 'Start chat' }));
   expect(onAsk).toHaveBeenCalledWith('Plan my week');
   // Overview itself never creates a conversation.
-  expect(mock.controller.showConversation).not.toHaveBeenCalled();
+  expect(mock.controller.askForConversation).not.toHaveBeenCalled();
 });
 
 it('opens New design and New code folder setup, and a new workflow’s editor', async () => {

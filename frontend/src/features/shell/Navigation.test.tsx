@@ -7,7 +7,7 @@ import {
   within,
 } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { ComponentProps } from 'react';
+import { type ComponentProps, useLayoutEffect } from 'react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { ClientController } from '../../api/controller';
 import { FixtureTransport } from '../../api/fixtures';
@@ -79,8 +79,14 @@ function observeListEnd() {
     });
 }
 
-function CurrentRoute() {
+/** Stands in for the page around the sidebar, which picks the chat its address names. */
+function CurrentRoute({ controller }: { controller: ClientController }) {
   const location = useLocation();
+  const chat = /^\/conversations\/([^/]+)$/.exec(location.pathname)?.[1];
+  useLayoutEffect(() => {
+    if (chat && chat !== controller.getSnapshot().selectedConversationId)
+      void controller.selectConversation(chat);
+  }, [chat, controller]);
   return (
     <output aria-label="Current route" data-history-key={location.key}>
       {location.pathname}
@@ -112,7 +118,7 @@ async function setup(
   };
   render(
     <MemoryRouter initialEntries={[route]}>
-      <CurrentRoute />
+      <CurrentRoute controller={controller} />
       <RuntimeContext.Provider
         value={{
           controller,
@@ -1247,7 +1253,7 @@ it('keeps Home, New chat, commands and Settings reachable on the collapsed rail 
   const onCommands = vi.fn();
   render(
     <MemoryRouter initialEntries={['/conversations/conversation-a']}>
-      <CurrentRoute />
+      <CurrentRoute controller={controller} />
       <RuntimeContext.Provider
         value={{ controller, platform: createFakePlatform() }}
       >
