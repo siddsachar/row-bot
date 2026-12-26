@@ -6,6 +6,7 @@ put. No window is shown."""
 from __future__ import annotations
 
 import ctypes
+import ctypes.wintypes
 import math
 import sys
 import threading
@@ -142,6 +143,8 @@ def test_on_windows_opening_the_stage_and_pill_leaves_the_focus_where_it_is(monk
     user32.CloseDesktop.argtypes = [ctypes.c_void_p]
     user32.GetActiveWindow.restype = ctypes.c_void_p
     user32.SetActiveWindow.argtypes = [ctypes.c_void_p]
+    user32.WindowFromPoint.restype = ctypes.c_void_p
+    user32.WindowFromPoint.argtypes = [ctypes.wintypes.POINT]
 
     class Form(Windows.Forms.Form):  # What pywebview's own window does (webview/platforms/winforms.py).
         def __init__(self, window, _cache):
@@ -190,7 +193,10 @@ def test_on_windows_opening_the_stage_and_pill_leaves_the_focus_where_it_is(monk
                 style = native.user32.GetWindowLongPtrW(ctypes.c_void_p(form.Handle.ToInt64()), native.GWL_EXSTYLE)
                 found[title] = {"took the focus": user32.GetActiveWindow() != in_use.Handle.ToInt64(),
                                 "a click takes it": not style & native.WS_EX_NOACTIVATE,
-                                "seen": form.Visible, "on top": bool(style & 0x8)}
+                                "seen": form.Visible, "on top": bool(style & 0x8),
+                                "takes clicks": user32.WindowFromPoint(
+                                    ctypes.wintypes.POINT(form.Left + form.Width // 2, form.Top + form.Height // 2)
+                                ) == form.Handle.ToInt64()}
                 form.Close()
             in_use.Close()
             settle()
@@ -209,8 +215,10 @@ def test_on_windows_opening_the_stage_and_pill_leaves_the_focus_where_it_is(monk
         module._made_not_to_activate.cache_clear()
 
     assert found == {
-        "Row-Bot pill": {"took the focus": False, "a click takes it": False, "seen": True, "on top": True},
-        "Row-Bot": {"took the focus": True, "a click takes it": True, "seen": True, "on top": True},
+        "Row-Bot pill": {"took the focus": False, "a click takes it": False, "seen": True, "on top": True,
+                         "takes clicks": True},
+        "Row-Bot": {"took the focus": True, "a click takes it": True, "seen": True, "on top": True,
+                    "takes clicks": True},
     }
 
 
