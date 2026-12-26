@@ -13,6 +13,7 @@ installed on the capturing computer.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -215,10 +216,12 @@ def _real_user_data_dir() -> Path:
     return default_data_dir().expanduser().resolve()
 
 
-def _browser_type(pw):
+def _browser_type(pw, scale: int = 1):
     # Edge, when it's the browser found, never signs in to the capturing person's Microsoft account by itself.
-    no_sign_in = ["--disable-features=msImplicitSignin"]
-    launch_options: dict[str, Any] = {"headless": True, "args": no_sign_in}
+    # The browser runs at the scale its pages emulate: when the two differ, Chromium draws a scaled iframe
+    # (a design's slide) only in part, cut off at 1/scale of its size.
+    args = ["--disable-features=msImplicitSignin", f"--force-device-scale-factor={scale}"]
+    launch_options: dict[str, Any] = {"headless": True, "args": args}
     executable = _managed_chromium()
     if executable:
         launch_options["executable_path"] = executable
@@ -226,8 +229,12 @@ def _browser_type(pw):
         return pw.chromium.launch(**launch_options)
     except Exception:
         if executable:
-            return pw.chromium.launch(headless=True, args=no_sign_in)
+            return pw.chromium.launch(headless=True, args=args)
         raise
+
+
+def _shot_scale(shot: dict[str, Any]) -> int:
+    return DEVICE_SCALE.get(str(shot.get("viewport") or "desktop"), 1)
 
 
 def _seed(
@@ -601,7 +608,7 @@ def _capture_one(
         return _preserved_record(shot_id, shot)
     viewport_name = str(shot.get("viewport") or "desktop")
     frame = VIEWPORTS.get(viewport_name, VIEWPORTS["desktop"])
-    scale = DEVICE_SCALE.get(viewport_name, 1)
+    scale = _shot_scale(shot)
     page = browser.new_page(
         viewport={"width": frame["width"] // scale, "height": frame["height"] // scale},
         device_scale_factor=scale,
@@ -1052,13 +1059,10 @@ def _capture_profile(
                     for shot_id, shot in manifest.items()
                 ]
             with sync_playwright() as pw:
-                try:
-                    browser = _browser_type(pw)
-                except Exception as exc:
-                    return [
-                        _blocked_record(shot_id, shot, f"Chromium launch failed: {exc}")
-                        for shot_id, shot in manifest.items()
-                    ]
+                # One browser for each scale the captured shots use, started when a shot first needs it;
+                # a scale whose browser would not start blocks only its own shots, without trying again.
+                browsers: dict[int, Any] = {}
+                launch_failures: dict[int, str] = {}
                 try:
                     for shot_id, shot in manifest.items():
                         if not isinstance(shot, dict):
@@ -1066,10 +1070,22 @@ def _capture_profile(
                         if shot.get("status") == "deferred":
                             records.append(_blocked_record(shot_id, shot, str(shot.get("reason") or "deferred")))
                             continue
+                        if _is_hand_curated(shot):
+                            records.append(_preserved_record(shot_id, shot))
+                            continue
                         runtime_shot = _real_data_shot(shot) if authorize_real_data else shot
+                        scale = _shot_scale(runtime_shot)
+                        if scale not in browsers and scale not in launch_failures:
+                            try:
+                                browsers[scale] = _browser_type(pw, scale)
+                            except Exception as exc:
+                                launch_failures[scale] = f"Chromium launch failed: {exc}"
+                        if scale in launch_failures:
+                            records.append(_blocked_record(shot_id, shot, launch_failures[scale]))
+                            continue
                         records.append(
                             _capture_one(
-                                browser,
+                                browsers[scale],
                                 port,
                                 shot_id,
                                 runtime_shot,
@@ -1079,7 +1095,9 @@ def _capture_profile(
                             )
                         )
                 finally:
-                    browser.close()
+                    for browser in browsers.values():
+                        with contextlib.suppress(Exception):
+                            browser.close()
     finally:
         if proc and proc.poll() is None:
             proc.terminate()
