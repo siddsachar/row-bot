@@ -174,7 +174,25 @@ it('shows what the document is, who read it, its summary, sections and facts', a
   expect(onBack).toHaveBeenCalledOnce();
 });
 
-it('a document only made searchable shows what it has, and a failed one offers Retry', async () => {
+it('a document only made searchable is promised no summary', async () => {
+  show(
+    detail({
+      document: summary({ status: 'searchable' }),
+      read_with: null,
+      summary_id: '',
+      summary: '',
+      sections: page([]),
+      facts: page([]),
+    }),
+  );
+  expect(
+    await screen.findByText(
+      'This document is only searchable, so it has no summary.',
+    ),
+  ).toBeVisible();
+});
+
+it('a document that failed shows what it has, and offers Retry', async () => {
   const onRetry = vi.fn();
   show(
     detail({
@@ -189,7 +207,7 @@ it('a document only made searchable shows what it has, and a failed one offers R
   );
   expect(
     await screen.findByText(
-      'Row-Bot writes a summary once it has read the whole document.',
+      'Row-Bot writes a summary when it reads a document into Knowledge.',
     ),
   ).toBeVisible();
   expect(screen.queryByText(/^Read with/)).toBeNull();

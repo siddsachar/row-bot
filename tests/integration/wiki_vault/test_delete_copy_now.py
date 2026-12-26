@@ -144,15 +144,16 @@ def test_an_article_with_unsynced_edits_is_named_first_and_stays(ada):
 
 def test_old_lists_lose_a_short_memory_too(ada):
     kg, wiki = ada["kg"], ada["wiki_vault"]
-    short = _learned(kg, "Gate", "Gate 4417.")
+    code = "XK7Q"  # As short as a gate's code, with letters no hash, id or date in the vault's files has.
+    short = _learned(kg, "Gate", f"Gate {code}.")
     wiki.export_entity(kg.get_entity(short["id"]))
     wiki.rebuild_vault()
-    assert "wiki/person/_index.md" in _holding(ada["vault"], ["4417"])
+    assert "wiki/person/_index.md" in _holding(ada["vault"], [code])
     command_id = _forget(ada)
 
     _delete(ada, command_id)
 
-    assert _holding(ada["vault"], ["4417"]) == []
+    assert _holding(ada["vault"], [code]) == []
 
 
 def test_a_folder_not_connected_is_named_and_its_copies_go_at_the_next_sweep_that_finds_it(ada, tmp_path):

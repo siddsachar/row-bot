@@ -26,6 +26,7 @@ import re
 
 import pytest
 
+from row_bot.application import approval_grants
 from row_bot.computer_use.readiness import CuaReadiness, ReadinessCode
 from tests.fixtures.fake_desktop import FakeBar, FakeControl, FakeWindow
 from tests.subsystem.computer_use.conftest import Turn
@@ -1324,7 +1325,7 @@ def test_a_terminal_takes_commands_checked_as_the_shell_tool_checks_them(turn, d
     turn.answers = [True, False, True]
     turn.call("screenshot", app="Terminal")
 
-    assert turn.call("type", text="git status").startswith("Typed 10 characters.")  # Read-only: no card.
+    assert turn.call("type", text="ls -la dir").startswith("Typed 10 characters.")  # Read-only: no card.
     assert "didn't type that command" in turn.call("type", text="npm install left-pad\n")
     assert turn.call("type", text="npm test\n").startswith("Typed 9 characters.")
     assert turn.call("type", text="rm -rf /").startswith("Blocked: BLOCKED: that command matches a blocked")
@@ -1333,7 +1334,36 @@ def test_a_terminal_takes_commands_checked_as_the_shell_tool_checks_them(turn, d
 
     assert [card["label"] for card in turn.asked[1:]] == ["Run shell command", "Run shell command"]
     assert turn.asked[1]["args"] == {"command": "npm install left-pad"}
-    assert [text for _window, text in desktop.typed] == ["git status", "npm test\n"]
+    assert [text for _window, text in desktop.typed] == ["ls -la dir", "npm test\n"]
+
+
+@pytest.mark.parametrize("command", ["git status", 'g"i"t log', "ls\ngit status"], ids=["one", "two", "three"])
+def test_git_typed_into_a_terminal_asks_because_its_folder_isnt_known(turn, desktop, command):
+    turn.answers = [True, False]
+    turn.call("screenshot", app="Terminal")
+
+    assert "didn't type that command" in turn.call("type", text=command)
+    card = turn.asked[-1]
+    assert "can't tell which folder that terminal is in" in card["description"]
+    assert not desktop.typed
+
+    # Allowing the chat's other read-only commands doesn't cover it; allowing this one covers only its own kind.
+    others = approval_grants.approval_kinds({"tool": "run_command", "args": {"command": "ls"}})
+    own = approval_grants.approval_kinds(card)
+    assert own and others and not own & others
+
+
+def test_git_typed_into_a_terminal_follows_block_and_hands_off(turn, desktop):
+    turn.answers = [True]
+    turn.call("screenshot", app="Terminal")
+    asked = len(turn.asked)
+
+    turn.mode = "block"
+    assert "BLOCKED" in turn.call("type", text="git status")
+    assert not desktop.typed
+    turn.mode = "full"
+    assert turn.call("type", text="git status").startswith("Typed 10 characters.")
+    assert len(turn.asked) == asked
 
 
 USER_FOLDER_SEARCH = ("Blocked: Row-Bot doesn't search the person's whole user folder or drive from a terminal. "

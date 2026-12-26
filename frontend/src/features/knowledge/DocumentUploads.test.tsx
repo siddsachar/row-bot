@@ -88,6 +88,33 @@ describe('document upload retained staging', () => {
     expect(onView).toHaveBeenCalledOnce();
   });
 
+  it('adds to make searchable, names no reader and promises no reading while memory is off', async () => {
+    const { session } = fixture();
+    const onAddAndProcess = vi.fn();
+    render(
+      <DocumentUploads
+        session={session}
+        memoryOff
+        modelControl={<p>Read documents with qwen</p>}
+        onAddAndProcess={onAddAndProcess}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText('Choose documents'), {
+      target: { files: [source()] },
+    });
+    expect(screen.queryByText(/Read documents with/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Add and read' })).toBeNull();
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Add and make searchable' }),
+      );
+    });
+    expect(onAddAndProcess).toHaveBeenCalledOnce();
+    expect(screen.getByRole('status')).toHaveTextContent(
+      '1 document added. Memory is off, so Row-Bot only makes it searchable, below.',
+    );
+  });
+
   it('is one line to tap when compact, still saying what it reads and how big', () => {
     const { session } = fixture();
     render(<DocumentUploads session={session} compact />);

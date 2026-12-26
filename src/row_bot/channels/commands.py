@@ -234,6 +234,17 @@ _APPROVAL_WORDS = {
 }
 
 
+def _approval_words(mode: str, thread_id: str) -> str:
+    """What *mode* does in this chat; a code folder's edits don't ask, except on Block."""
+    from row_bot.approval_policy import EXCEPT_CODE_FOLDER_EDITS
+    from row_bot.developer.tool_context import infer_workspace_id_from_thread
+
+    words = _APPROVAL_WORDS[mode]
+    if mode in {"approve", "auto"} and infer_workspace_id_from_thread(thread_id):
+        words += EXCEPT_CODE_FOLDER_EDITS
+    return words
+
+
 def cmd_approval(channel_name: str, arg: str = "", *, thread_id: str | None = None) -> str:
     """Handle ``/approval [block|ask|auto]`` for channel conversations.
 
@@ -253,7 +264,7 @@ def cmd_approval(channel_name: str, arg: str = "", *, thread_id: str | None = No
     aliases = {"allow": "auto", "reviewed": "auto"}
     if not raw:
         mode = _get_thread_approval_mode(thread_id)
-        return f"Approvals here: **{approval_label(mode)}**: {_APPROVAL_WORDS[mode]}."
+        return f"Approvals here: **{approval_label(mode)}**: {_approval_words(mode, thread_id)}."
     mode = known_approval_mode(aliases.get(raw, raw))
     if mode == "full":
         return ("Hands-off can only be turned on in the Row-Bot app, for your own chats. "
@@ -275,7 +286,7 @@ def cmd_approval(channel_name: str, arg: str = "", *, thread_id: str | None = No
     now = _get_thread_approval_mode(thread_id)
     if now != before:
         activity_log.level_changed(thread_id, before, now, by="/approval in a chat app changed the approval level")
-    words = f"Approvals here: **{approval_label(now)}**: {_APPROVAL_WORDS[now]}."
+    words = f"Approvals here: **{approval_label(now)}**: {_approval_words(now, thread_id)}."
     return words if now == mode else f"This chat's agent works on {approval_label(now)} at most. {words}"
 
 

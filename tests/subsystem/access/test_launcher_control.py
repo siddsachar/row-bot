@@ -20,6 +20,7 @@ from row_bot.access.launcher_control import (
     request_open_link,
     request_open_window,
     request_quit,
+    request_layers,
     request_stage,
 )
 
@@ -434,6 +435,24 @@ def test_buddys_stage_opens_and_closes_only_with_the_launch_secret() -> None:
     finally:
         no_window.stop()
     assert request_stage(True, environ={}).accepted is False
+
+
+def test_the_app_windows_layers_leave_copies_of_the_screen_only_with_the_launch_secret() -> None:
+    asked: list[bool] = []
+    server = LauncherControlServer(lambda: None, layers=lambda leave: asked.append(leave) or leave,
+                                   open_window=lambda: True, secret="v" * 43)
+    port = server.start()
+    environ = {LAUNCH_SECRET_ENV: server.secret, LAUNCHER_CONTROL_PORT_ENV: str(port)}
+    try:
+        assert request_layers(True, environ=environ).accepted
+        assert request_layers(False, environ=environ).status is LauncherControlStatus.REJECTED
+        with pytest.raises(urllib.error.HTTPError) as with_open_token:
+            _post(port, server.open_token, "f" * 24, "/v1/layers-leave")
+        assert with_open_token.value.code == 403
+        assert asked == [True, False]
+    finally:
+        server.stop()
+    assert request_layers(True, environ={}).accepted is False
 
 
 def _post_body(port: int, token: str, nonce: str, path: str, body: bytes) -> int:

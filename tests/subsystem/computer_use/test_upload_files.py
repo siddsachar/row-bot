@@ -88,6 +88,18 @@ def test_several_files_are_chosen_by_their_folder_then_their_quoted_names(turn, 
     assert "Chose 2 files for the page: one.mp4, two.mp4." in said
 
 
+def test_the_card_names_every_file_however_many_there_are(turn, desktop, tmp_path):
+    _page(desktop)
+    clips = _files(tmp_path / "Videos", *(f"a clip with quite a long name, number {number}.mp4" for number in range(12)))
+    turn.mode, turn.answers = "approve", [True, False]
+    seen = turn.call("screenshot", app="Microsoft Edge")
+
+    turn.call("upload_files", id=_button(seen), path="\n".join(map(str, clips)))
+
+    card = turn.asked[1]
+    assert all(clip.name in card["description"] and clip.name in card["args"]["action"] for clip in clips)
+
+
 def test_a_declined_card_clicks_nothing(turn, desktop, tmp_path):
     got = _page(desktop)
     clip, = _files(tmp_path / "Videos", "clip.mp4")

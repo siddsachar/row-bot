@@ -20,7 +20,11 @@ import KnowledgeDocuments from './KnowledgeDocuments';
 const owner = <T,>(value: T) => ({ get: () => value });
 
 /** The view over a small synthetic library whose removals really remove. */
-function open(empty: boolean | 'missing' = false, id = 'one') {
+function open(
+  empty: boolean | 'missing' = false,
+  id = 'one',
+  memoryOff = false,
+) {
   const removed = new Set<string>();
   const batches = { status: 'running' };
   const state = {
@@ -38,6 +42,8 @@ function open(empty: boolean | 'missing' = false, id = 'one') {
     subscribe: () => () => {},
     // The model choice waits for saved settings; the library works without them.
     settingsSnapshot: vi.fn(async () => {
+      if (memoryOff)
+        return { revision: 'saved', knowledge: { memory_enabled: false } };
       throw new Error('offline');
     }),
     savedDocuments: vi.fn(
@@ -114,6 +120,7 @@ function open(empty: boolean | 'missing' = false, id = 'one') {
               pause_requested: false,
               cancel_requested: false,
               revision: 'row',
+              ...(memoryOff && { status: 'paused', failed_count: 1 }),
             },
           ],
         }) as unknown as DocumentQueuePage,
@@ -539,4 +546,18 @@ it("opens a document's page from its row, removes it there, and goes back to the
   expect(transport.execute).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole('button', { name: 'Documents' }));
   expect((await row()).getByText('Removed')).toBeVisible();
+});
+
+it('promises no reading while memory is off: the intro and the queue say searchable', async () => {
+  open(true, 'one', true);
+  expect(
+    await screen.findByText(
+      'Memory is off, so for now it only makes them searchable.',
+    ),
+  ).toBeVisible();
+  expect(
+    await screen.findByText(
+      'Paused · 1 failed · Make searchable takes the rest',
+    ),
+  ).toBeVisible();
 });

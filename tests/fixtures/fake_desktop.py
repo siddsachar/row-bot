@@ -259,6 +259,10 @@ class FakeDesktop:
     titles: dict[int, str] = field(default_factory=dict)
     # The processes that are Row-Bot's own (its server, its launcher's window process).
     row_bot_pids: set[int] = field(default_factory=set)
+    # Row-Bot's own layers out of copies of the screen now, those that never leave, and what they were asked.
+    left_out: set[int] = field(default_factory=set)
+    stuck_layers: set[int] = field(default_factory=set)
+    layer_asks: list[bool] = field(default_factory=list)
     # Windows shows a minimized window again, not in front (ShowWindowAsync); False: it stays minimized.
     restores: bool = True
     # The system this fake answers as, for ``platform.system()``: its window in front, popups, owners and windows a
@@ -381,11 +385,25 @@ class FakeDesktop:
                 + [(window.window_id, window.pid, window.bounds, window) for window in order]
                 + [(window_id, of_no_process(pid), rect, None) for window_id, pid, rect in self.beneath])
 
-    def own_picture(self, window_id: int, pid: int) -> OwnPicture | None:
+    def own_picture(self, window_id: int, pid: int,
+                    leave: Callable[[bool], None] | None = None) -> OwnPicture | None:
         if not self.screen_copies or not any(window.window_id == window_id and not window.minimized
                                              for window in self.windows):
             return None
-        return display.picture_of_its_own(window_id, pid, self)
+        return display.picture_of_its_own(window_id, pid, self, leave)
+
+    def leave_copies(self, leave: bool) -> None:
+        """Row-Bot's own layers leave copies of the screen, or come back; those in ``stuck_layers`` never leave."""
+
+        self.layer_asks.append(leave)
+        self.left_out = ({window_id for window_id, pid, _rect in self.overlays if pid in self.row_bot_pids}
+                         - self.stuck_layers) if leave else set()
+
+    def out_of_captures(self, window_id: int) -> bool:
+        return window_id in self.left_out
+
+    def wait_out_of_captures(self, window_ids: list[int]) -> bool:
+        return all(map(self.out_of_captures, window_ids))
 
     def monitor_box(self, _window_id: int) -> tuple[int, int, int, int] | None:
         return self.monitor
@@ -416,9 +434,11 @@ class FakeDesktop:
 
         left, top, right, bottom = box
         screen = Image.new("RGB", (right - left, bottom - top), (0, 0, 0))
-        for _found, _pid, (x, y, width, height), window in reversed(self._z_order()):
+        for found, _pid, (x, y, width, height), window in reversed(self._z_order()):
             if x >= right or y >= bottom or x + width <= left or y + height <= top or min(width, height) <= 2:
                 continue  # Not in the box, or nothing of it shows.
+            if found in self.left_out:
+                continue  # Windows copies what is behind it.
             if window is None:
                 screen.paste((255, 0, 255), (x - left, y - top, x - left + width, y - top + height))
                 continue
@@ -1092,8 +1112,9 @@ class FakeBar:
 
     instances: list["FakeBar"] = []
 
-    def __init__(self, *, on_stop: Callable[[str], None], on_input: Callable[[str], None]) -> None:
-        self.on_stop, self.on_input = on_stop, on_input
+    def __init__(self, *, on_stop: Callable[[str], None], on_input: Callable[[str], None],
+                 leave_copies: Callable[[bool], None] = lambda _leave: None) -> None:
+        self.on_stop, self.on_input, self.leave_copies = on_stop, on_input, leave_copies
         self.shown: list[str] = []
         self.avoided: list[tuple[float, float]] = []
         self.busy_flags: list[bool] = []

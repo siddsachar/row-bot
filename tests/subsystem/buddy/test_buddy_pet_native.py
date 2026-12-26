@@ -6,8 +6,10 @@ put. No window is shown."""
 from __future__ import annotations
 
 import ctypes
+import ctypes.wintypes
 import math
 import sys
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -119,6 +121,107 @@ def test_on_macos_the_stage_and_pill_are_panels_that_dont_activate_row_bot(monke
     assert pill.isKindOfClass_(AppKit.NSPanel) and pill.styleMask() & AppKit.NSWindowStyleMaskNonactivatingPanel
     assert not pill.hidesOnDeactivate() and not pill.canBecomeKeyWindow()
     assert not main.isKindOfClass_(AppKit.NSPanel)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="how pywebview's WinForms windows take the focus")
+def test_on_windows_opening_the_stage_and_pill_leaves_the_focus_where_it_is(monkeypatch):
+    """pywebview activates a window as it is built, shown and loaded, focus=False or not, so the pill could take the
+    keyboard from the app Row-Bot works in. On a desktop of its own: no window is seen."""
+    import clr
+
+    clr.AddReference("System.Windows.Forms")
+    from System import Windows
+    from webview.platforms.winforms import BrowserView
+
+    from row_bot.buddy import pet_native as module
+    from row_bot.buddy.stage_host import PILL_TITLE, STAGE_TITLE
+
+    user32 = ctypes.WinDLL("user32")
+    user32.CreateDesktopW.restype = ctypes.c_void_p
+    user32.CreateDesktopW.argtypes = [ctypes.c_wchar_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint,
+                                      ctypes.c_uint, ctypes.c_void_p]
+    user32.SetThreadDesktop.argtypes = [ctypes.c_void_p]
+    user32.CloseDesktop.argtypes = [ctypes.c_void_p]
+    user32.GetActiveWindow.restype = ctypes.c_void_p
+    user32.SetActiveWindow.argtypes = [ctypes.c_void_p]
+    user32.WindowFromPoint.restype = ctypes.c_void_p
+    user32.WindowFromPoint.argtypes = [ctypes.wintypes.POINT]
+
+    class Form(Windows.Forms.Form):  # What pywebview's own window does (webview/platforms/winforms.py).
+        def __init__(self, window, _cache):
+            super().__init__()
+            self.TopMost = window.on_top
+            self.Shown += self.on_shown
+
+        def on_shown(self, *_args):
+            page = Windows.Forms.TextBox()
+            self.Controls.Add(page)
+            page.Focus()
+
+    def settle():
+        for _ in range(8):
+            Windows.Forms.Application.DoEvents()
+
+    def open_as_pywebview_does(title, native, on_top):
+        window = SimpleNamespace(title=title, on_top=on_top, events=SimpleNamespace(shown=threading.Event()))
+        form = window.native = BrowserView.BrowserForm(window, None)
+        window.show = lambda: (form.Show(), form.Activate())
+        form.Opacity = 0
+        form.Show()
+        form.Hide()
+        form.Opacity = 1
+        settle()
+        window.show()  # Its page starts to load.
+        settle()
+        assert native.prepare(window)
+        native.set_click_through(window, False)
+        native.reveal(window)
+        settle()
+        return form
+
+    found = {}
+
+    def run():
+        try:
+            assert desktop and user32.SetThreadDesktop(desktop)
+            native = pet_native()
+            native.float_over_apps((STAGE_TITLE, PILL_TITLE))
+            in_use = Windows.Forms.Form()
+            in_use.Show()
+            for title, on_top in ((STAGE_TITLE, False), (PILL_TITLE, False), ("Row-Bot", True)):
+                user32.SetActiveWindow(in_use.Handle.ToInt64())
+                form = open_as_pywebview_does(title, native, on_top)
+                style = native.user32.GetWindowLongPtrW(ctypes.c_void_p(form.Handle.ToInt64()), native.GWL_EXSTYLE)
+                found[title] = {"took the focus": user32.GetActiveWindow() != in_use.Handle.ToInt64(),
+                                "a click takes it": not style & native.WS_EX_NOACTIVATE,
+                                "seen": form.Visible, "on top": bool(style & 0x8),
+                                "takes clicks": user32.WindowFromPoint(
+                                    ctypes.wintypes.POINT(form.Left + form.Width // 2, form.Top + form.Height // 2)
+                                ) == form.Handle.ToInt64()}
+                form.Close()
+            in_use.Close()
+            settle()
+        except BaseException as exc:
+            found["failed"] = repr(exc)
+
+    monkeypatch.setattr(BrowserView, "BrowserForm", Form)
+    module._made_not_to_activate.cache_clear()
+    try:
+        desktop = user32.CreateDesktopW("row-bot-test-focus", None, None, 0, 0x10000000, None)
+        thread = threading.Thread(target=run)
+        thread.start()
+        thread.join(30)
+        user32.CloseDesktop(desktop)
+    finally:
+        module._made_not_to_activate.cache_clear()
+
+    beside = {"took the focus": False, "a click takes it": False, "seen": True, "on top": True, "takes clicks": True}
+    assert found == {
+        STAGE_TITLE: beside,
+        PILL_TITLE: beside,
+        "Row-Bot": {"took the focus": True, "a click takes it": True, "seen": True, "on top": True,
+                    "takes clicks": True},
+    }
 
 
 def test_elsewhere_there_is_no_adapter_and_the_pet_stays_an_ordinary_window():

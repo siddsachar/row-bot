@@ -8,7 +8,15 @@ import {
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ComponentProps } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from 'vitest';
 import type {
   ApprovalView,
   AttachmentView,
@@ -65,7 +73,6 @@ const mock = vi.hoisted(() => ({
     suggestions: [],
   },
   version: 0,
-  path: '/conversations/conversation-a',
   navigate: vi.fn(),
   intent: vi.fn(),
   controlsSettled: vi.fn(),
@@ -123,7 +130,10 @@ vi.mock('react-router-dom', () => ({
     children?: import('react').ReactNode;
   }) => <a href={to}>{children}</a>,
   useNavigate: () => mock.navigate,
-  useLocation: () => ({ pathname: mock.path, search: '' }),
+  useLocation: () => ({
+    pathname: '/conversations/conversation-a',
+    search: '',
+  }),
   useInRouterContext: () => false,
 }));
 vi.mock('../../runtime', () => {
@@ -246,7 +256,6 @@ beforeEach(() => {
   localStorage.clear();
   setHomeDraft('');
   mock.version = 0;
-  mock.path = '/conversations/conversation-a';
   mock.state.selectedConversationId = null;
   mock.state.conversation = null;
   mock.state.projection = null;
@@ -3237,6 +3246,57 @@ it('keeps what was typed while New chat is on its way out of the open chat and m
   expect(mock.drafts.get('conversation-a')?.text).toBe('Old draft');
 });
 
+it.each([
+  ['takes the focus as soon as it shows', () => {}, true],
+  [
+    'still takes the focus from someone who already types',
+    () => fireEvent.keyDown(document.body, { key: 'B' }),
+    true,
+  ],
+  [
+    'leaves the focus to someone who already pressed something in it',
+    () => fireEvent.pointerDown(document.body),
+    false,
+  ],
+  [
+    'leaves the focus to someone who already moved on with Tab',
+    () => fireEvent.keyDown(document.body, { key: 'Tab' }),
+    false,
+  ],
+] as const)(
+  'a new chat’s message field %s',
+  async (_name, meanwhile, takes) => {
+    idleConversation();
+    mock.intent.mockImplementation(
+      async (_target, _type, _payload, _revision, commandId) => ({
+        command_id: commandId,
+        conversation_id: 'made-1',
+        status: 'completed',
+      }),
+    );
+    mock.selectConversation.mockResolvedValue(undefined);
+    let rendered!: ReturnType<typeof conversation>;
+    await act(async () => {
+      rendered = conversation();
+    });
+    await act(async () =>
+      fireEvent.click(screen.getByRole('button', { name: 'New chat' })),
+    );
+    expect(mock.navigate).toHaveBeenLastCalledWith('/conversations/made-1');
+    await act(async () => meanwhile());
+    // It shows only now, and its own answer isn't here yet.
+    mock.state.selectedConversationId = 'made-1';
+    mock.state.conversation = null;
+    mock.state.loadingConversation = true;
+    await act(async () =>
+      rendered.rerender(<Conversation onPanel={vi.fn()} />),
+    );
+    const field = screen.getByRole('textbox', { name: 'Message' });
+    if (takes) expect(field).toHaveFocus();
+    else expect(field).not.toHaveFocus();
+  },
+);
+
 it('leaves a draft the open chat read back from the server in that chat when New chat opens another', async () => {
   idleConversation();
   let finish!: () => void;
@@ -4536,13 +4596,12 @@ async function leavesWhileMade() {
           });
       }),
   );
-  let rendered!: ReturnType<typeof conversation>;
-  await act(async () => {
-    rendered = conversation();
-  });
+  await act(async () => conversation());
   await press('Ask from Home');
-  mock.path = '/library';
-  await act(async () => rendered.rerender(<Conversation onPanel={vi.fn()} />));
+  // The address says Chats; the page itself is still being drawn.
+  const before = window.location.href;
+  window.history.pushState(null, '', '/library');
+  onTestFinished(() => window.history.replaceState(null, '', before));
   await act(async () => finish());
 }
 

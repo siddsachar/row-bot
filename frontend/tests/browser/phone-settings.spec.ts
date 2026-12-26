@@ -7,7 +7,13 @@ import {
   screenshot,
   test,
 } from './evidence';
-import { asPairedPhone, onPhone, PHONES, tapPath } from './phone-helpers';
+import {
+  asPairedPhone,
+  onPhone,
+  PHONES,
+  smallControls,
+  tapPath,
+} from './phone-helpers';
 
 // Settings on a phone (C3, D6 A, D7 A, D13 A): one grouped list (This phone
 // with the notifications switch and the theme, Row-Bot's six pages, and More
@@ -221,6 +227,99 @@ for (const phone of PHONES)
         await page.getByRole('link', { name: 'Back to Settings' }).tap();
         await expect(title(page)).toHaveText('Settings');
       }
+    });
+
+    test('Settings starts where the other tabs do, and every control keeps a finger’s size, also with larger text', async ({
+      page,
+    }) => {
+      for (const path of [
+        '',
+        '?view=more',
+        '/appearance',
+        '/models',
+        '/voice',
+        '/activity',
+        '/proactive',
+      ]) {
+        await page.goto(`/app-v2/settings${path}`);
+        await expect(title(page)).toBeVisible();
+        // Past ‹, a page's name starts where Knowledge's does.
+        const { x } = (await title(page).boundingBox())!;
+        expect(x).toBeLessThanOrEqual(path ? 52 : 17);
+        await expect
+          .poll(() => smallControls(page), { message: path })
+          .toEqual([]);
+        await page.addStyleTag({
+          content: ':root { font-size: 140% !important }',
+        });
+        await expect
+          .poll(() => smallControls(page), { message: `${path}, larger` })
+          .toEqual([]);
+        await assertNoOverflow(page);
+        // At twice the size no line runs into the next: line heights grow too.
+        await page.addStyleTag({
+          content: ':root { font-size: 200% !important }',
+        });
+        await expect
+          .poll(
+            () =>
+              page.locator('.settings-shell').evaluate((shell) =>
+                [...shell.querySelectorAll('p, span, h2, h3, label, strong')]
+                  .filter((node) => node.checkVisibility())
+                  .filter((node) => {
+                    const { fontSize, lineHeight } = getComputedStyle(node);
+                    return parseFloat(lineHeight) < parseFloat(fontSize);
+                  })
+                  .map((node) => node.textContent?.slice(0, 40)),
+              ),
+            { message: `${path}, twice the size` },
+          )
+          .toEqual([]);
+        // And no choice or setting's name is cut.
+        await expect
+          .poll(
+            () =>
+              page
+                .locator('.segmented-option, .phone-settings .phone-row-title')
+                .evaluateAll((nodes) =>
+                  nodes
+                    .filter(
+                      (node) =>
+                        node.checkVisibility() &&
+                        node.scrollWidth > node.clientWidth + 1,
+                    )
+                    .map((node) => node.textContent),
+                ),
+            { message: `${path}, twice the size, whole` },
+          )
+          .toEqual([]);
+      }
+    });
+
+    test('Activity’s choices stay on one row that scrolls, also at twice the size', async ({
+      page,
+    }) => {
+      await page.goto('/app-v2/settings/activity');
+      const show = page.getByRole('radiogroup', { name: 'Show', exact: true });
+      const last = show.getByRole('radio').last();
+      const rows = () =>
+        show
+          .getByRole('radio')
+          .evaluateAll(
+            (all) =>
+              new Set(all.map((one) => one.getBoundingClientRect().top)).size,
+          );
+      await expect(last).toBeAttached();
+      expect(await rows()).toBe(1);
+      await page.addStyleTag({
+        content: ':root { font-size: 200% !important }',
+      });
+      await expect(show).toHaveClass(/alog-clip-end/);
+      expect(await rows()).toBe(1);
+      await last.tap();
+      await expect(last).toBeChecked();
+      await expect(last).toBeInViewport({ ratio: 0.99 });
+      await assertNoOverflow(page);
     });
 
     test('More settings reaches every other page; Updates is three taps and goes back to More settings', async ({

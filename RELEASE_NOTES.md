@@ -55,6 +55,10 @@ one chat can run a whole project.
   sheet with its links, where it came from and its actions. Documents, Review, Activity and Scope work there too.
 - **One settings page for memory and documents** - Settings › Memory & documents holds what the Memory and Documents
   pages did, and old links still work. Adding documents and seeing how your memories link are now in Knowledge.
+- **Memory off means off** - with memory switched off in Settings › Memory & documents, Row-Bot saves no
+  memories by itself and recalls none, and documents you add are only made searchable. What is saved stays, and what
+  you say meanwhile isn't read for memories later. Asked in a chat to turn memory on again, Row-Bot always asks you
+  first, also on Hands-off; restoring a backup and **Start from defaults** say so when they turn it on.
 - **The search model is in Settings › Models** - it finds your memories and your documents, so it moved there from
   Settings › Documents. When search isn't working, Row-Bot says the cause and links to the setting that fixes it.
 
@@ -95,14 +99,38 @@ one chat can run a whole project.
   fit, **Review** opens all of it. While Row-Bot uses your computer, Buddy's bar grows to show the whole request with
   **Approve** and **Deny**, clear of what it asks about, and goes back once you answer; one that needs more than a third
   of the screen is approved in Row-Bot. An approval card no longer cuts a long command to one line.
+- **See what changes in a code folder** - the card to apply container changes lists each file and shows the change
+  itself, and Row-Bot asks again if a file changed before you answered. Cards for commits, pushes, merges and pull
+  requests list what goes in them. Ask and Auto now say that Row-Bot edits files in a code folder without asking.
+- **Buddy's bar leaves the keyboard alone** - on Windows, Buddy's bar and marks no longer take the keyboard from the
+  app you or Row-Bot are using when they open.
+- **Only the app in Row-Bot's pictures** - on Windows, a picture Row-Bot took of an app's open menu could also show
+  Buddy's marks or bar on top of it, and the model could take their words for the app's. They now stay out of it.
 - **See all of what gets sent** - when Row-Bot is about to send from an app on your computer, its approval shows
-  everyone in the To box and the whole message. Before, it stopped after 160 characters. A very long message says that
-  it was cut, and how long it is.
+  everyone it goes to, in To, Cc and Bcc, and the whole message. When there are more people than it can read, it says
+  so. Before, it named only who was in To and stopped after 160 characters. A very long message says that it was cut,
+  and how long it is. A command for a terminal and the names of files to upload show whole too, and Row-Bot types exactly
+  what you approved: a text too long to type at once is refused, never cut. What Row-Bot couldn't read or had to cut
+  can't be approved from a chat app, and neither can a click in a window whose controls it can't read.
+- **Chat apps show the whole request too** - in Telegram, Slack, Discord, WhatsApp and SMS, a long request comes in
+  several messages, with **Approve** only under the last one. One that is too long (more than 3 SMS, or 8 messages
+  elsewhere) or didn't all get through has only **Deny**, and says what to do.
+- **Each answer goes to its own request** - in Telegram, Slack and Discord, the buttons on an earlier request no longer
+  answer a newer one. Where a plain "yes" could mean another request, Row-Bot asks for a short code, like YES 47. A
+  plain "no" denies whatever waits in that chat.
 
 ### Chats, Tools And Answers
 
 - **Row-Bot links to your other chats** - ask it to find a chat, and its answer has a link that opens it, under the
   chat's current name. In chat apps, emails and exports, the name stands there instead.
+- **File edits leave Git's own files alone** - Row-Bot's file edits don't change `.git`, in a code folder or anywhere
+  else. Branches and commits go through Git, as before, and files like `.gitignore` and `.github` are edited as usual.
+  In a code folder inside a bigger repository, a patch now lands in that folder.
+- **More tools ask as the file tools do** - charts, pictures Row-Bot looks at, and folders read or repositories cloned
+  for a custom tool now follow the chat's approval level when they use files outside the workspace or save new ones.
+- **A new chat leaves you where you are** - over a slow connection, a new chat could move you to its message box after
+  you had already pressed something else, which on a phone brought up the keyboard. It now goes there only if you haven't,
+  and what you type while the chat still opens is all in the box.
 
 ### Apps
 
@@ -113,9 +141,17 @@ one chat can run a whole project.
 
 ### On Your Phone
 
+- **Chats and Home open at once** - Chats shows the chats Row-Bot already knows right away and then brings the list up to
+  date, and Home no longer loads again each time you come back. They stay quick when you tap from chat to chat.
+- **Chats open faster** - Row-Bot asks for a chat the moment you tap it, and coming from a long chat costs less time than
+  before. Back brings you to the same place in Chats, also far down the list.
 - **A calmer, tighter look** - text, icons and buttons on a phone are smaller and the same size everywhere, on one
-  background, with a box only around what needs you. The filters in Chats, Files, Workflows and Knowledge are icons, and
-  the chosen one says its name. Sheets and menus follow the same sizes. Everything is as easy to hit as before.
+  background, with a box only around what needs you. The filters in Chats, Files, Workflows, Knowledge, Apps and Skills
+  are icons, and the chosen one says its name. Sheets and menus follow the same sizes. Everything is as easy to hit as
+  before. In **Apps**, the other filters are inside the search box and **Advanced** is in the header's **⋯**. Who made
+  an app, whether it is out of date and what it may do still show without a tap.
+- **A tap elsewhere wins over a new chat** - on a slow phone, a chat started from Home could still open just after you
+  had tapped Chats or another page. You now stay where you went, and Row-Bot answers in the new chat.
 - **A message from Home always starts its own chat** - over a slow connection, a message sent from Home could open a
   chat you were already using, and the message was lost. It now always gets a new chat, or stays on Home with a line
   that says why. If you go elsewhere while the chat is made, the message still goes, and a notice opens it.
@@ -353,6 +389,11 @@ once.
 
 - **Stop ends a Gemini reply at once** - with a Gemini model, Stop did nothing until Google answered. It now ends the
   request straight away, as with the other providers.
+- **Quick clicks no longer run into "too many requests"** - trying a video again and again, or changing screens fast,
+  could have Row-Bot refuse one of the window's own reads. The window now waits its turn. What you type in Claude's
+  sign-in also shows at once, and no longer holds up the rest of the window.
+- **Larger text on an iPhone keeps its lines apart** - with a large text size, some lines on an iPhone or iPad could run
+  into the next. Their height now grows with the text.
 - **Stop ends a picture or video being made** - Stop waited until the provider had finished, for up to minutes, with
   every provider except ChatGPT. It now ends the request, the wait for a video and its download at once, and the watching
   of a video too. A video the provider has already started may still be finished, and charged, there.

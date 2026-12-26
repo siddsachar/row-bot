@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, type ComponentProps } from 'react';
 import type { ClientController } from '../../api/controller';
 import {
   createDocumentJobsSession,
@@ -8,7 +8,6 @@ import {
   type DocumentControlReview,
   type DocumentJobAction,
   type DocumentQueuePage,
-  type DocumentQueueItem,
 } from './DocumentJobs';
 
 export type DocumentQueueController = Pick<
@@ -127,13 +126,12 @@ export type DocumentQueueOwner = ReturnType<typeof createDocumentQueueSession>;
 
 export function DocumentQueuePanel({
   owner,
-  onProcess,
+  ...actions
 }: {
   owner: DocumentQueueOwner;
-  onProcess?: (batch: DocumentQueueItem) => void;
-}) {
+} & Omit<ComponentProps<typeof DocumentJobs>, 'session'>) {
   useEffect(() => {
     owner.loadInitial();
   }, [owner]);
-  return <DocumentJobs session={owner.session} onProcess={onProcess} />;
+  return <DocumentJobs session={owner.session} {...actions} />;
 }

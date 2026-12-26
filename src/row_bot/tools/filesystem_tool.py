@@ -244,6 +244,24 @@ def _whole_workspace_refusal(operation: str, kwargs: dict, root_dir: str) -> str
         return ""
 
 
+def _taken_from_git(source: Path, written: str) -> str:
+    """The refusal for moving Git's own folder, or a file in it, away; a bare repository moves whole, as a folder."""
+    from row_bot.developer.edits import GIT_FOLDER_REFUSAL, in_git_folder, is_git_name
+
+    names = [*written.replace("\\", "/").split("/"), *source.parts]
+    refused = any(is_git_name(name) for name in names) or in_git_folder("", source.parent)
+    return f"{BLOCKED_PREFIX}{GIT_FOLDER_REFUSAL}" if refused else ""
+
+
+def _git_folder_refusal(target: Path, written: str, root_dir: str = "") -> str:
+    """The refusal when a file saved as *written* would land in Git's own folder; "" for every other file. The same
+    at every approval level, as for Developer's edits."""
+    from row_bot.developer.edits import GIT_FOLDER_REFUSAL, in_git_folder
+
+    root = Path(root_dir).resolve() if root_dir else None
+    return f"{BLOCKED_PREFIX}{GIT_FOLDER_REFUSAL}" if in_git_folder(written, target, root) else ""
+
+
 # File operations that only read: outside the workspace they still ask, since they reach the person's
 # other files, but the card says reading.
 _READING_OPERATIONS = {"read_file", "list_directory", "file_search"}
@@ -277,6 +295,8 @@ def outside_workspace_refusal(operation: str, paths: list[Path], *, tool: str = 
         "description": "Outside the workspace: " + ", ".join(names) + (
             f". What is there now at {', '.join(replaced)} is replaced." if replaced else ""),
         "args": {"paths": names},
+        # Allowing one tool's reading in a chat never allows its saving.
+        **({"grant_kind": f"{tool}:read"} if reading and tool and not tool.startswith("workspace_") else {}),
     }
     return approval_check(
         payload,
@@ -313,7 +333,7 @@ class _Change(BaseModel):
     path: str  # relative to the workspace, with forward slashes
     kind: str  # "new", "replace", "edit" or "append"
     copy_of: str = ""  # a copy's source, as given
-    pdf: bool = False
+    what: str = "new text"  # what a file there now is replaced with
     parts: int = 0  # an edit's number of changes
 
 
@@ -329,7 +349,7 @@ def _change_card(change: _Change) -> dict:
                 "description": f"Row-Bot will save {path}{detail} in the workspace. Nothing there now is changed.",
                 "risk_class": "low", "args": {"path": path}, "grant_kind": _NEW_KIND}
     if change.kind == "replace":
-        what = (f"a copy of {change.copy_of}" if change.copy_of else "a new PDF" if change.pdf else "new text")
+        what = f"a copy of {change.copy_of}" if change.copy_of else change.what
         return {"tool": change.tool, "label": "Replace a file", "question": f"Replace {path} in the workspace?",
                 "description": f"Row-Bot will overwrite {path} in the workspace with {what}. What is there now "
                                "is replaced.",
@@ -375,6 +395,52 @@ def change_refusal(change: _Change) -> str | None:
                            f"{_NO_WAY_ROUND_UNLESS_ASKED}"),
     )
     return refusal
+
+
+def _climbs(name: str, root_dir: str) -> bool:
+    """Whether a relative *name* leaves the workspace by its own words ("../"), not through a link."""
+    if Path(name.strip()).expanduser().is_absolute():
+        return False
+    return os.path.normpath(_normalise_path(name, root_dir)).split(os.sep)[0] == os.pardir
+
+
+def _climbs_refusal(name: str, root_dir: str) -> str:
+    return f"Error: path '{name}' climbs out of the workspace folder ({root_dir}); give the file's full path instead."
+
+
+def ask_to_save(name: str, root_dir: str, *, tool: str, what: str) -> tuple[Path, str]:
+    """Where a tool that makes a file (*what*, "a new PDF") saves it under *name*, and why it may not, or "".
+
+    Found as every other file tool finds a path (#1822): one elsewhere, by its full path or through a link in the
+    workspace, asks first, Row-Bot's data folder and Git's own never, and one that climbs out is refused.
+    """
+    path = _absolute(name, root_dir)
+    if is_private_data_path(path):
+        return path, PRIVATE_DATA_PATH_REFUSAL
+    inside = _within(path, root_dir)
+    if refusal := _git_folder_refusal(path, name, root_dir if inside else ""):
+        return path, refusal
+    there = path.is_file()
+    if not inside and _climbs(name, root_dir):
+        refusal = _climbs_refusal(name, root_dir)
+    elif not inside:
+        refusal, _line = outside_workspace_refusal(tool, [path], tool=tool, replacing=[path] if there else [])
+    else:
+        refusal = change_refusal(_Change(tool=tool, path=_shown(path, root_dir), kind="replace" if there else "new",
+                                         what=what))
+    return path, refusal or ""
+
+
+def ask_to_read(name: str, root_dir: str, *, tool: str) -> tuple[Path, str]:
+    """The file *name* leads to, found the same way, and why *tool* may not read it, or ""."""
+    path = _absolute(name, root_dir)
+    if is_private_data_path(path):
+        return path, PRIVATE_DATA_PATH_REFUSAL
+    if _within(path, root_dir):
+        return path, ""
+    if _climbs(name, root_dir):
+        return path, _climbs_refusal(name, root_dir)
+    return path, outside_workspace_refusal("read_file", [path], tool=tool)[0] or ""
 
 
 def _change_for(operation: str, kwargs: dict, target: Path, root_dir: str, *, tool: str) -> _Change | None:
@@ -740,6 +806,8 @@ def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
         asking = [path for key, path in paths.items() if not _within(path, root_dir)
                   and not (operation == "copy_file" and key == "source_path" and sandbox_files(path))]
         saving = paths.get(_SAVED_TO.get(operation, ""))
+        if saving is not None and (refusal := _git_folder_refusal(saving, kwargs[_SAVED_TO[operation]])):
+            return refusal
         if asking:
             # A file there now that this overwrites is said on the same card (#1822).
             replacing = [saving] if (saving is not None and operation in {"write_file", "copy_file"}
@@ -770,11 +838,22 @@ def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
             return _where_saved(operation, result, given, paths[_SAVED_TO[operation]], root_dir)
         return result
 
+    def _moves_git(kwargs: dict) -> str:
+        source = kwargs.get("source_path")
+        if operation == "move_file" and isinstance(source, str) and source.strip() and (
+                refusal := _taken_from_git(_absolute(source, root_dir), source)):
+            return refusal
+        to = kwargs.get(_SAVED_TO.get(operation, ""))
+        if not isinstance(to, str) or not to.strip():
+            return ""
+        target = _absolute(to, root_dir)
+        return _git_folder_refusal(target, to, root_dir if _within(target, root_dir) else "")
+
     def _wrapped(**kwargs):
         given_source = kwargs.get("source_path")
         whole = (_delete_refusal(kwargs, root_dir) if operation == "file_delete" else
                  _whole_workspace_refusal(operation, kwargs, root_dir))
-        if whole:
+        if whole or (operation == "move_file" and (whole := _moves_git(kwargs))):
             return whole
         # A path outside the workspace asks first (5.3.1 B1); inside it, paths are normalised.
         if any(isinstance(kwargs.get(key), str) and _is_outside_workspace(kwargs[key], root_dir)
@@ -789,6 +868,8 @@ def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
         change = None
         if isinstance(saving, str):
             target = (Path(root_dir) / saving).resolve()
+            if _within(target, root_dir) and (refusal := _git_folder_refusal(target, saving, root_dir)):
+                return refusal
             # A path that climbs out is the tool's to refuse; anything else it changes asks by the level first.
             change = _change_for(operation, kwargs, target, root_dir, tool=card_name) if _within(target, root_dir) \
                 else None
@@ -827,7 +908,8 @@ def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
         _wrapped.row_bot_card = lambda kwargs: _delete_card(kwargs, root_dir)
     elif operation in _WHOLE_WORKSPACE_REFUSALS:
         # Read by the approval gate before it asks: moving the whole workspace gets no card (5.6 Shell-b).
-        _wrapped.row_bot_refuses_first = lambda kwargs: _whole_workspace_refusal(operation, kwargs, root_dir)
+        _wrapped.row_bot_refuses_first = lambda kwargs: (_whole_workspace_refusal(operation, kwargs, root_dir)
+                                                         or _moves_git(kwargs))
 
     # Rename to workspace_*; the scope note goes once, on the tool that saves a new file.
     new_name = _RENAMED.get(tool.name, f"workspace_{tool.name}")
@@ -1093,24 +1175,9 @@ def _make_export_to_pdf_tool(root_dir: str):
         fname = filename.strip()
         if not fname.lower().endswith(".pdf"):
             fname += ".pdf"
-        # Found as every other file tool finds a path (#1822): an absolute one elsewhere asks first, Row-Bot's
-        # data folder never, and one that climbs out of the workspace is refused.
-        out_path = _absolute(fname, root_dir)
-        if is_private_data_path(out_path):
-            return PRIVATE_DATA_PATH_REFUSAL
-        there = out_path.is_file()
-        if _is_outside_workspace(fname, root_dir):
-            refusal, _line = outside_workspace_refusal("export_to_pdf", [out_path], tool="export_to_pdf",
-                                                       replacing=[out_path] if there else [])
-            if refusal:
-                return refusal
-        elif not _within(out_path, root_dir):
-            return INVALID_PATH_TEMPLATE.format(arg_name="filename", value=filename)
-        else:
-            refusal = change_refusal(_Change(tool="export_to_pdf", path=_shown(out_path, root_dir),
-                                             kind="replace" if there else "new", pdf=True))
-            if refusal:
-                return refusal
+        out_path, refusal = ask_to_save(fname, root_dir, tool="export_to_pdf", what="a new PDF")
+        if refusal:
+            return refusal
         out_path.parent.mkdir(parents=True, exist_ok=True)
         return _render_pdf(content, out_path)
 

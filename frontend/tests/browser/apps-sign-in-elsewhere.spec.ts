@@ -111,7 +111,11 @@ async function connect(page: Page, app: string) {
   await page
     .getByRole('searchbox', { name: 'Search apps' })
     .fill(app.toLowerCase());
-  await page.getByRole('link', { name: new RegExp(`^${app}`) }).click();
+  // The search's own result: the list shown before it goes as the results come, and a press on it with it.
+  await page
+    .getByRole('region', { name: 'Best match' })
+    .getByRole('link', { name: new RegExp(`^${app}`) })
+    .click();
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
   const consent = page.getByRole('dialog');
   await expect(consent).toHaveAccessibleName(`Connect ${app}`);

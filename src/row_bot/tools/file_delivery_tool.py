@@ -91,7 +91,7 @@ def channel_approval(plan, sources, caption: str = "") -> dict:
     who = (f"Everyone in {plan.place} will be able to open {'it' if one else 'them'}." if plan.shared
            else "It leaves Row-Bot and stays in that chat." if one
            else "They leave Row-Bot and stay in that chat.")
-    words = f" with the message “{caption.strip()[:200]}”" if caption.strip() else ""
+    words = f" with the message “{caption.strip()}”" if caption.strip() else ""
     return {
         "tool": "send_file",
         "label": f"Send files to {plan.label}",

@@ -246,6 +246,7 @@ export type ApprovalRequired = {
   "approval_id"?: string | null;
   "approve_verb"?: "" | "Download" | "Install";
   "changed"?: boolean;
+  "file_changes"?: boolean;
   "folder"?: string;
   "memory_text"?: string;
   "payment"?: ApprovalPayment | null;
@@ -1571,6 +1572,7 @@ export type DataRestoreReview = {
   "review_id": string;
   "sign_in_again": Array<DataBackupSignIn>;
   "source_name": string;
+  "turns_memory_on"?: boolean;
 };
 export type DeckSetupPayload = {
   "aspect_ratio"?: string;
@@ -5621,6 +5623,14 @@ export type SearchHealthAction = {
   "kind": "download" | "retry" | "rebuild" | "add_key" | "turn_on";
   "label": string;
 };
+export type SearchHealthView = {
+  "action"?: SearchHealthAction | null;
+  "detail": string;
+  "line": string;
+  "percent"?: number | null;
+  "schema_version": 1;
+  "state": "ready" | "needs_model" | "downloading" | "loading" | "model_failed" | "needs_key" | "index_failed" | "needs_rebuild" | "memory_paused" | "catching_up";
+};
 export type SearchHit = {
   "checkpoint_revision": string;
   "conversation_id": string;
@@ -7632,6 +7642,7 @@ export type ApprovalView = {
   "approve_verb"?: "" | "Download" | "Install";
   "changed"?: boolean;
   "expires_at"?: string | null;
+  "file_changes"?: boolean;
   "folder"?: string;
   "id": string;
   "memory_text"?: string;
@@ -8973,6 +8984,12 @@ export type IntegrationSourceList = {
   "items": Array<IntegrationSourceView>;
   "schema_version": 1;
 };
+export type KnowledgeAtAGlance = {
+  "documents"?: number | null;
+  "memories"?: number | null;
+  "schema_version": 1;
+  "search"?: SearchHealthView | null;
+};
 export type KnowledgeEditorState = {
   "entity": KnowledgeEntity | null;
   "entity_types": Array<string>;
@@ -10163,6 +10180,7 @@ export type ProjectDeleteResult = {
 export type ProjectDocumentList = {
   "items": Array<ProjectDocument>;
   "limit": number;
+  "memory_off"?: boolean;
   "project_id": string;
   "revision": string;
   "schema_version": 1;
@@ -10420,14 +10438,6 @@ export type ScheduledPostRetried = {
 };
 export type ScheduledPostRetry = {
   "without_media"?: boolean;
-};
-export type SearchHealthView = {
-  "action"?: SearchHealthAction | null;
-  "detail": string;
-  "line": string;
-  "percent"?: number | null;
-  "schema_version": 1;
-  "state": "ready" | "needs_model" | "downloading" | "loading" | "model_failed" | "needs_key" | "index_failed" | "needs_rebuild" | "memory_paused" | "catching_up";
 };
 export type SearchPage = {
   "has_more": boolean;
@@ -11707,6 +11717,7 @@ const wireDefs: Record<string, any> = {
 "approval_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},{"type":"null"}],"default":null,"title":"Approval Id"},
 "approve_verb": {"default":"","enum":["","Download","Install"],"title":"Approve Verb","type":"string"},
 "changed": {"default":false,"title":"Changed","type":"boolean"},
+"file_changes": {"default":false,"title":"File Changes","type":"boolean"},
 "folder": {"default":"","maxLength":120,"title":"Folder","type":"string"},
 "memory_text": {"default":"","maxLength":4096,"title":"Memory Text","type":"string"},
 "payment": {"anyOf":[{"$ref":"#/$defs/ApprovalPayment"},{"type":"null"}],"default":null},
@@ -14040,6 +14051,7 @@ const wireDefs: Record<string, any> = {
 "review_id": {"pattern":"^[0-9a-f]{64}$","title":"Review Id","type":"string"},
 "sign_in_again": {"items":{"$ref":"#/$defs/DataBackupSignIn"},"maxItems":100,"title":"Sign In Again","type":"array"},
 "source_name": {"maxLength":200,"title":"Source Name","type":"string"},
+"turns_memory_on": {"default":false,"title":"Turns Memory On","type":"boolean"},
 },
 "required": ["app_version","bytes","created_at","files","left_out","review_id","sign_in_again","source_name"],
 "title": "DataRestoreReview",
@@ -21304,6 +21316,21 @@ const wireDefs: Record<string, any> = {
 "title": "SearchHealthAction",
 "type": "object",
 },
+"SearchHealthView": {
+"additionalProperties": false,
+"description": "Whether memories and documents can be searched by meaning: one state, its cause first.",
+"properties": {
+"action": {"anyOf":[{"$ref":"#/$defs/SearchHealthAction"},{"type":"null"}],"default":null},
+"detail": {"maxLength":512,"title":"Detail","type":"string"},
+"line": {"maxLength":256,"title":"Line","type":"string"},
+"percent": {"anyOf":[{"maximum":100,"minimum":0,"type":"integer"},{"type":"null"}],"default":null,"title":"Percent"},
+"schema_version": {"const":1,"title":"Schema Version","type":"integer"},
+"state": {"enum":["catching_up","downloading","index_failed","loading","memory_paused","model_failed","needs_key","needs_model","needs_rebuild","ready"],"title":"State","type":"string"},
+},
+"required": ["detail","line","schema_version","state"],
+"title": "SearchHealthView",
+"type": "object",
+},
 "SearchHit": {
 "additionalProperties": false,
 "properties": {
@@ -24930,6 +24957,7 @@ const wireSchemas: Record<string, any> = {
 "approve_verb": {"default":"","enum":["","Download","Install"],"title":"Approve Verb","type":"string"},
 "changed": {"default":false,"title":"Changed","type":"boolean"},
 "expires_at": {"anyOf":[{"maxLength":80,"type":"string"},{"type":"null"}],"default":null,"title":"Expires At"},
+"file_changes": {"default":false,"title":"File Changes","type":"boolean"},
 "folder": {"default":"","maxLength":120,"title":"Folder","type":"string"},
 "id": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Id","type":"string"},
 "memory_text": {"default":"","maxLength":4096,"title":"Memory Text","type":"string"},
@@ -27573,6 +27601,19 @@ const wireSchemas: Record<string, any> = {
 "IntegrationWay": {
 "$ref": "#/$defs/IntegrationWay",
 },
+"KnowledgeAtAGlance": {
+"additionalProperties": false,
+"description": "What a phone's Home says of Knowledge, in one read. A part that can't be read is left out.",
+"properties": {
+"documents": {"anyOf":[{"minimum":0,"type":"integer"},{"type":"null"}],"default":null,"title":"Documents"},
+"memories": {"anyOf":[{"minimum":0,"type":"integer"},{"type":"null"}],"default":null,"title":"Memories"},
+"schema_version": {"const":1,"title":"Schema Version","type":"integer"},
+"search": {"anyOf":[{"$ref":"#/$defs/SearchHealthView"},{"type":"null"}],"default":null},
+},
+"required": ["schema_version"],
+"title": "KnowledgeAtAGlance",
+"type": "object",
+},
 "KnowledgeEditorState": {
 "additionalProperties": false,
 "properties": {
@@ -29975,6 +30016,7 @@ const wireSchemas: Record<string, any> = {
 "properties": {
 "items": {"items":{"$ref":"#/$defs/ProjectDocument"},"maxItems":100,"title":"Items","type":"array"},
 "limit": {"maximum":100,"minimum":1,"title":"Limit","type":"integer"},
+"memory_off": {"default":false,"title":"Memory Off","type":"boolean"},
 "project_id": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Project Id","type":"string"},
 "revision": {"maxLength":64,"minLength":64,"title":"Revision","type":"string"},
 "schema_version": {"const":1,"title":"Schema Version","type":"integer"},
@@ -30597,19 +30639,7 @@ const wireSchemas: Record<string, any> = {
 "type": "object",
 },
 "SearchHealthView": {
-"additionalProperties": false,
-"description": "Whether memories and documents can be searched by meaning: one state, its cause first.",
-"properties": {
-"action": {"anyOf":[{"$ref":"#/$defs/SearchHealthAction"},{"type":"null"}],"default":null},
-"detail": {"maxLength":512,"title":"Detail","type":"string"},
-"line": {"maxLength":256,"title":"Line","type":"string"},
-"percent": {"anyOf":[{"maximum":100,"minimum":0,"type":"integer"},{"type":"null"}],"default":null,"title":"Percent"},
-"schema_version": {"const":1,"title":"Schema Version","type":"integer"},
-"state": {"enum":["catching_up","downloading","index_failed","loading","memory_paused","model_failed","needs_key","needs_model","needs_rebuild","ready"],"title":"State","type":"string"},
-},
-"required": ["detail","line","schema_version","state"],
-"title": "SearchHealthView",
-"type": "object",
+"$ref": "#/$defs/SearchHealthView",
 },
 "SearchPage": {
 "additionalProperties": false,
@@ -32378,7 +32408,20 @@ function proofHeaders(proof?: SessionProof): Record<string, string> {
 // budgets. Pending work is bounded and abortable; no mutation is replayed.
 // Kept by session, not by proof: a page that reconnects resumes its session with a new proof, and the server
 // goes on counting where it was.
-type Bucket = {tokens:number; at:number; waiting:number; queue:object[]};
+/**
+ * Where a waiting read stands. `first`: the screen on show can't draw without it. `turn`: first come, first
+ * served. `later`: only a screen that isn't on show wants it; it is not sent, uses no allowance and holds nobody
+ * up until a screen that wants it shows again. Only reads step aside: a write always keeps its turn.
+ */
+export type ReadPlace = 'first' | 'turn' | 'later';
+const places = new WeakMap<AbortSignal, () => ReadPlace>();
+const waitingReads = new Set<() => void>();
+/** Say where the read made with this signal stands; asked again each time the line moves. */
+export function placeRead(signal: AbortSignal, place: () => ReadPlace): void { places.set(signal, place); }
+/** A screen showed or was left: every waiting read looks at its place again. */
+export function readPlacesChanged(): void { [...waitingReads].forEach(look => look()); }
+type Turn = {place: () => ReadPlace};
+type Bucket = {tokens:number; at:number; waiting:number; queue:Turn[]};
 const budgets = new Map<string, Map<string, Bucket>>();
 function refilled(session: string, lane: string): {rate:number; bucket:Bucket} {
   let lanes = budgets.get(session);
@@ -32393,34 +32436,11 @@ function refilled(session: string, lane: string): {rate:number; bucket:Bucket} {
 }
 async function pace(proof: SessionProof | undefined, path: string, method: string, signal?: AbortSignal, body?: unknown): Promise<void> {
   if (!proof) return;
-  // An approval card reads what it asks about, a sent-files card what was
-  // sent and a video edit card its edit (every second while it runs), and a
-  // reply's ticks and sent choices are read as it is shown (and again before
-  // the person's tick is saved), a page card its page's title, the details
-  // card its chat's goal, Home's Review the posts scheduled to go out and
-  // the sidebar's Buddy card its status and look (R9), a proposed or
-  // started conversation's card its state (5.3.1 C) and a video card its
-  // project (every two seconds while it's made): the person is looking
-  // at them, so they never wait behind background reads. (The server counts
-  // each of these as a view read too.)
-  const view = /^\/conversations\/[^/?]+(?:\/(?:open|workspace|delegated|answer-state|goals|links))?(?:\?|$)/.test(path)
-    || /^\/approvals\/[^/?]+(?:\?|$)/.test(path)
-    // A product card's facts and photos (J3), read as the card shows.
-    || method === 'GET' && /^\/conversations\/[^/]+\/products\/prod-[0-9a-f]{10}$/.test(path)
-    // The Home Board, read as it is shown.
-    || method === 'GET' && path === '/boards'
-    // A guide Row-Bot cited, the rest of a reply, a memory, a file or a workflow's runs: what the
-    // person's click opened in place (OPENED_BY_CLICK in the generator).
-    || method === 'GET' && /^(?:\/guides\/page|\/conversations\/[^\/?]+\/text\/[^\/?]+|\/knowledge\/entities\/[^\/?]+|\/knowledge\/entities\/[^\/?]+\/provenance|\/knowledge\/entities\/editor|\/knowledge\/relations|\/knowledge\/review\/overview|\/knowledge\/import\/sources|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/preview|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/directory|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/file|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/diff|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/change\-sets\/[^\/?]+|\/tasks\/[^\/?]+\/run\-review|\/tasks\/[^\/?]+\/runs|\/tasks\/[^\/?]+\/editing|\/tasks\/[^\/?]+\/settings|\/proactive\/moments\/[^\/?]+|\/workspace\-folders|\/settings\/models\/local\-model|\/storage\/areas\/[^\/?]+\/free\-up|\/row\-bot\-sandboxes\/[^\/?]+\/items|\/outputs|\/settings\/snapshot|\/waits)(?:\?|$)/.test(path)
-    // What a design's panel reads as it shows: the server counts these as views too (ARTIFACT_PANEL_READS).
-    || method === 'GET' && /^(?:\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/editing|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/palette|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/lifecycle|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/design\-controls|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/design\-review|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/presentation|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/publication)(?:\?|$)/.test(path)
-    // A sandbox's card in a chat reads its sandbox, and again while it starts (§5). So do an app's card and page.
-    || method === 'GET' && /^\/(?:deliveries\/[^/?]+|video-edits(?:\/[^/?]+)?|video-projects\/[^/?]+|pages\/page-[0-9a-f]{8}|monitor\/scheduled-posts|row-bot-sandboxes|integrations\/detail)(?:\?|$)/.test(path)
-    || method === 'GET' && /^(?:\/conversations\/[^/?]+)?\/buddy(?:\/packs(?:\/[^/?]+)?)?(?:\?|$)/.test(path);
-  // Reads sent as a POST, read as they show: a surface's values filled in on this computer, and the
-  // composer's state (its slash commands, what the draft can do). The server counts them as views, so they
-  // are paced as views, not as commands in the mutation lane.
-  const viewPost = method === 'POST' && /^\/conversations\/[^/]+\/(?:surface-data|composer\/query)$/.test(path);
+  // What the person is looking at never waits behind background reads. The server counts exactly these as
+  // views too (VIEW_READS and VIEW_POSTS in the generator).
+  const view = method === 'GET' && /^(?:\/conversations\/[^\/?]+|\/conversations\/[^\/?]+\/open|\/conversations\/[^\/?]+\/workspace|\/conversations\/[^\/?]+\/delegated|\/conversations\/[^\/?]+\/answer\-state|\/conversations\/[^\/?]+\/links|\/conversations\/[^\/?]+\/documents|\/conversations\/[^\/?]+\/used\-memories|\/conversations\/[^\/?]+\/text\/[^\/?]+|\/conversations\/[^\/?]+\/products\/[^\/?]+|\/conversations\/[^\/?]+\/goals|\/conversations\/[^\/?]+\/goals\/items\/[^\/?]+|\/conversations\/[^\/?]+\/goals\/commands\/[^\/?]+|\/conversations\/[^\/?]+\/actions|\/conversations\/[^\/?]+\/actions\/commands\/[^\/?]+|\/conversations\/[^\/?]+\/browser|\/conversations\/[^\/?]+\/browser\/demo|\/conversations\/[^\/?]+\/browser\/local\-addresses|\/browser\/sites|\/approvals\/[^\/?]+|\/deliveries\/[^\/?]+|\/deleted\-files\/[^\/?]+|\/guides\/page|\/pages\/[^\/?]+|\/waits|\/outputs|\/video\-edits|\/video\-edits\/[^\/?]+|\/video\-projects\/[^\/?]+|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/preview|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/editing|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/palette|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/lifecycle|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/design\-controls|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/design\-review|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/presentation|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/publication|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/exports\/[^\/?]+|\/sharing\/channels|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/directory|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/file|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/diff|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/change\-sets\/[^\/?]+|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/processes|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/processes\/recovery|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/processes\/[^\/?]+\/output|\/workspace\-folders|\/boards|\/monitor\/scheduled\-posts|\/proactive\/moments\/[^\/?]+|\/buddy|\/buddy\/packs|\/buddy\/packs\/[^\/?]+|\/conversations\/[^\/?]+\/buddy|\/conversations\/[^\/?]+\/buddy\/packs|\/conversations\/[^\/?]+\/buddy\/packs\/[^\/?]+|\/tasks\/[^\/?]+\/run\-review|\/tasks\/[^\/?]+\/runs|\/tasks\/[^\/?]+\/editing|\/tasks\/[^\/?]+\/settings|\/tasks\/[^\/?]+\/webhook\-configuration|\/knowledge\/entities\/[^\/?]+|\/knowledge\/entities\/[^\/?]+\/provenance|\/knowledge\/entities\/editor|\/knowledge\/at\-a\-glance|\/knowledge\/relations|\/knowledge\/review\/overview|\/knowledge\/import\/sources|\/knowledge\/documents\/[^\/?]+|\/knowledge\/forget\-copies|\/knowledge\/maintenance\/commands\/[^\/?]+\/copy|\/integrations\/detail|\/integrations\/icons|\/settings\/snapshot|\/settings\/models\/local\-model|\/settings\/profiles|\/settings\/profiles\/items\/[^\/?]+|\/settings\/profiles\/items\/[^\/?]+\/instructions|\/settings\/profiles\/[^\/?]+\/receipts\/[^\/?]+|\/storage\/areas\/[^\/?]+\/free\-up|\/row\-bot\-sandboxes|\/row\-bot\-sandboxes\/[^\/?]+\/items|\/sandbox\-standing)(?:\?|$)/.test(path)
+    || method === 'POST' && /^(?:\/conversations\/[^\/?]+\/surface\-data|\/conversations\/[^\/?]+\/composer\/query|\/conversations\/[^\/?]+\/composer\/command|\/conversations\/[^\/?]+\/attachments\/fit|\/conversations\/[^\/?]+\/files\/delete\-plan|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/document\-import\-preview|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/review\-draft|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/preset\-review|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/sharing\-review|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/processes\/review|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/imports\/review|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/imports\/commands\/[^\/?]+\/review|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/undo\/review|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/undo\/commands\/[^\/?]+\/review)(?:\?|$)/.test(path);
+  const read = method === 'GET' || method === 'POST' && /^(?:\/approval\-rules\/dry\-run|\/storage\/downloads\/plan|\/tasks\/[^\/?]+\/settings\-review)(?:\?|$)/.test(path);
   // Following a computer-use session (about once a second) is observation.
   const observation = path.startsWith('/events') || path.startsWith('/live') || /^\/conversations\/[^/]+\/subscriptions$/.test(path) || /^\/subscriptions\/[^/]+$/.test(path)
     || method === 'GET' && /^\/conversations\/[^/]+\/computer(?:\/preview)?(?:\?|$)/.test(path);
@@ -32434,40 +32454,57 @@ async function pace(proof: SessionProof | undefined, path: string, method: strin
   // Draft autosaves, uploads and ordinary commands consume one server bucket.
   // Stop/approval/cancel and ACK retain their independent admission paths.
   if (control || mcpCleanup || type === 'provider.subscription.cancel' || type === 'buddy.cancel' || /\/settings\/providers\/subscriptions\/(?:starts|probes)\/[^/]+\/cancel$/.test(path) || method === 'DELETE' && path === '/settings/providers/subscriptions/flows' || /^\/subscriptions\/[^/]+\/ack$/.test(path) || /\/voice\/(?:talk|realtime)\/[^/]+\/stop$/.test(path)) return;
-  // The desktop terminal sends each typed key and reads its echo (B248); the Browser pane sends the person's keys.
-  const terminal = method !== 'DELETE' && /^\/native\/terminals\/[^/?]+(?:\/(?:input|resize))?(?:\?|$)/.test(path)
+  // The desktop terminal sends each typed key and reads its echo (B248), and so does Claude's sign-in; the
+  // Browser pane sends the person's keys.
+  const terminal = method !== 'DELETE' && /^\/(?:native\/terminals|settings\/providers\/claude-plan\/sign-in)\/[^/?]+(?:\/(?:input|resize))?(?:\?|$)/.test(path)
     || method === 'POST' && /^\/conversations\/[^/]+\/browser\/input$/.test(path);
   // Pictures and media a screen shows (a storyboard's frames, a chat's thumbnails, a product's photos): many at
   // once as a page opens, so they have their own lane and never hold up a card's read. The server counts
   // them in the same lane, so what the client lets through it also answers.
   const media = method === 'GET' && /^(?:\/attachments\/[^/?]+(?:\/(?:thumbnail|display))?|\/video-projects\/[^/?]+\/scenes\/[^/?]+\/frame|\/conversations\/[^/?]+\/(?:products\/[^/?]+\/images\/\d+|artifacts\/[^/?]+\/assets\/[^/?]+\/thumbnail)|(?:\/conversations\/[^/?]+)?\/buddy\/packs\/[^/?]+\/media\/[^/?]+)(?:\?|$)/.test(path)
     || method === 'POST' && /^\/attachments\/[^/?]+\/frame(?:\?|$)/.test(path);
-  const lane = terminal ? 'terminal' : observation ? 'observation' : media ? 'media' : viewPost ? 'view' : method === 'GET' ? (view ? 'view' : 'query') : 'mutation';
+  const lane = terminal ? 'terminal' : observation ? 'observation' : media ? 'media' : view ? 'view' : read ? 'query' : 'mutation';
   const {rate, bucket} = refilled(proof.client_session_id, lane);
   if (bucket.waiting >= 128) throw {code:'rate_limited'};
   // The chat the person is opening is what they wait for: it goes before the reads its panels and cards
   // make, and may use a little of the headroom left under the server's view budget (50 of its 60), so
   // flicking between chats never leaves the chat queued behind its own side reads.
   const opening = method === 'GET' && /^\/conversations\/[^/?]+\/open(?:\?|$)/.test(path);
-  const floor = opening ? -4 : 1;
+  // So does what the screen on show can't draw without (`placeRead`), such as the chat list or Home: in the
+  // query lane too, a little of the headroom under the server's budget (20 of its 30).
   // Otherwise first come, first served: a request that is waiting is never overtaken by
   // a newer one, so a card read can't starve behind a stream of fresh reads.
-  const turn = {};
+  const said = method === 'GET' && signal ? places.get(signal) : undefined;
+  const turn: Turn = {place: () => opening ? 'first' : said?.() ?? 'turn'};
   if (opening) bucket.queue.unshift(turn); else bucket.queue.push(turn);
   bucket.waiting++;
   try {
     while (true) {
       signal?.throwIfAborted();
       refilled(proof.client_session_id, lane);
-      const ahead = bucket.queue.indexOf(turn);
-      if (ahead === 0 && bucket.tokens >= floor) { bucket.tokens--; return; }
+      const place = turn.place();
+      const floor = place === 'first' ? -4 : 1;
+      const index = bucket.queue.indexOf(turn);
+      const ahead = bucket.queue.filter((other, at) => {
+        const its = other.place();
+        return its !== 'later' && (its === place ? at < index : its === 'first');
+      }).length;
+      if (place !== 'later' && ahead === 0 && bucket.tokens >= floor) { bucket.tokens--; return; }
       await new Promise<void>((resolve,reject) => {
-        const abort = () => { clearTimeout(timer); reject(new DOMException('Cancelled','AbortError')); };
-        const timer = setTimeout(() => { signal?.removeEventListener('abort',abort); resolve(); }, Math.max(1, Math.ceil((ahead+floor-bucket.tokens)*1000/rate)));
+        const done = () => { clearTimeout(timer); waitingReads.delete(look); signal?.removeEventListener('abort',abort); };
+        const abort = () => { done(); reject(new DOMException('Cancelled','AbortError')); };
+        const look = () => { done(); resolve(); };
+        // One whose screen was left waits for `readPlacesChanged`, not for a turn.
+        const timer = place === 'later' ? undefined : setTimeout(look, Math.max(1, Math.ceil((ahead+floor-bucket.tokens)*1000/rate)));
+        waitingReads.add(look);
         signal?.addEventListener('abort',abort,{once:true});
       });
     }
-  } finally { bucket.waiting--; bucket.queue.splice(bucket.queue.indexOf(turn), 1); }
+  } finally {
+    bucket.waiting--; bucket.queue.splice(bucket.queue.indexOf(turn), 1);
+    // One called off gives its place to those behind it now, not when their old wait ends.
+    if (signal?.aborted) readPlacesChanged();
+  }
 }
 async function jsonRequest<T>(baseUrl: string, path: string, schema: string,
   proof?: SessionProof, method = 'GET', body?: unknown, key?: string, signal?: AbortSignal, keepalive = false): Promise<T> {
@@ -32992,6 +33029,9 @@ export const removeLocalModelRuntime = (base: string, proof: SessionProof, body:
   jsonRequest(base, '/local-runtime/remove', 'LocalModelRuntimeView', proof, 'POST', validateWire('LocalModelRemoveRequest', body), undefined, signal);
 export const repairLocalModelRuntime = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<LocalModelRuntimeView> =>
   jsonRequest(base, '/local-runtime/repair', 'LocalModelRuntimeView', proof, 'POST', undefined, undefined, signal);
+/** How much Knowledge holds and whether its search needs the person, in one read (a phone's Home). */
+export const getKnowledgeAtAGlance = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<KnowledgeAtAGlance> =>
+  jsonRequest(base, '/knowledge/at-a-glance', 'KnowledgeAtAGlance', proof, 'GET', undefined, undefined, signal);
 export const getSearchHealth = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<SearchHealthView> =>
   jsonRequest(base, '/knowledge/search-health', 'SearchHealthView', proof, 'GET', undefined, undefined, signal);
 export const getSettingsDownloads = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<SettingsDownloadsView> =>

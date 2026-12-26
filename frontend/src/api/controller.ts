@@ -12,6 +12,7 @@ import { networkFailure, reportNetworkFailures } from './network-failure';
 import { Acknowledgements } from './acknowledgements';
 import type { DeviceDrafts, KeptDraft } from './device-drafts';
 import { projectionBytes } from './projection-size';
+import { noChatShown } from './read-place';
 import {
   applyVisibility,
   markModels,
@@ -251,12 +252,24 @@ function turnActivity(
 const SEARCH_HITS = 20;
 const SEARCH_PAGES = 25;
 
+/** A chat asked for ahead of its page is asked for again when its page takes longer than this. */
+const ASKED_AHEAD_MS = 10_000;
+
 /** One authenticated connection owner. Presentation stores never receive session proofs. */
 export class ClientController {
   private state: ClientState = { ...INITIAL };
   private listeners = new Set<() => void>();
   private lifetime = new AbortController();
   private selection = new AbortController();
+  /** A chat already asked for, until its page picks it. */
+  private ahead: {
+    id: string;
+    at: number;
+    lifetime: AbortController;
+    abort: AbortController;
+    draft: string | undefined;
+    answer: Promise<import('./types').ConversationOpenView>;
+  } | null = null;
   private observer: AbortController | null = null;
   private activeSubscription: string | null = null;
   private startPromise: Promise<void> | null = null;
@@ -792,6 +805,8 @@ export class ClientController {
       this.stopObservation();
       this.live.stop();
       this.transport.clearSession();
+      this.keptLibrary = null;
+      this.sidebarRead = false;
       // Nothing private stays visible without a session. What the person
       // typed and had not saved yet is kept aside and comes back only when
       // a new session opens (a restart, an expired session), never for a
@@ -1184,6 +1199,7 @@ export class ClientController {
         (reset ? [] : this.state.conversations).map((row) => [row.id, row]),
       );
       page.items.forEach((row) => rows.set(row.id, row));
+      this.sidebarRead = true;
       this.update({
         conversations: [...rows.values()].slice(-1000),
         hasMoreConversations: page.has_more,
@@ -1256,6 +1272,7 @@ export class ClientController {
             ? this.state.conversations.filter((row) => !listed.has(row.id))
             : [];
           this.conversationCursor = page.next_cursor ?? undefined;
+          this.sidebarRead = true;
           this.update({
             conversations: [...page.items, ...below].slice(0, 1000),
             hasMoreConversations: page.has_more,
@@ -1346,9 +1363,11 @@ export class ClientController {
    * An explicit library review reads every page without the sidebar's
    * 1,000-row cache cap, in the server's largest pages: each read waits its
    * turn in the paced query lane, so 426 chats are three reads, not nine.
+   * `onPage` gets the chats read so far while more are still to come.
    */
   async readConversationLibrary(
     signal?: AbortSignal,
+    onPage?: (rows: import('./types').ConversationView[]) => void,
   ): Promise<import('./types').ConversationView[]> {
     if (
       this.disposed ||
@@ -1386,8 +1405,54 @@ export class ClientController {
       if (page.has_more && (!page.next_cursor || page.next_cursor === cursor))
         throw clientError({ code: 'cursor_expired' });
       cursor = page.has_more ? (page.next_cursor ?? undefined) : undefined;
+      if (cursor) onPage?.([...rows]);
     } while (cursor);
+    this.keptLibrary = rows;
     return rows;
+  }
+  /** The last whole library read, until this device's sign-in ends. */
+  private keptLibrary: import('./types').ConversationView[] | null = null;
+  /** Whether the sidebar's list was read: before that, an empty one says nothing. */
+  private sidebarRead = false;
+  /**
+   * The chats this window already knows, for a screen to show at once while it
+   * reads them again: the sidebar's rows, which follow every change, then the
+   * last library's. `whole` says whether every chat was ever read. A kept
+   * row says nothing about work or approvals, which may have ended since.
+   */
+  listedLibrary(): {
+    rows: import('./types').ConversationView[];
+    whole: boolean;
+  } {
+    const listed = this.state.conversations;
+    const ids = new Set(listed.map((row) => row.id));
+    // The sidebar holds every chat newer than its last one: a kept one it lacks is gone.
+    // Compared as text, as the server orders them.
+    const oldest = this.state.hasMoreConversations
+      ? listed
+          .filter((row) => !row.pinned)
+          .map((row) => row.updated_at ?? '')
+          .sort()[0]
+      : null;
+    const below = (this.keptLibrary ?? [])
+      .filter(
+        (row) =>
+          !ids.has(row.id) &&
+          (oldest === undefined ||
+            (oldest !== null && (row.updated_at ?? '') <= oldest)),
+      )
+      .map((row) => ({
+        ...row,
+        generation_state: [],
+        activity_state: null,
+        activity_phase: '',
+      }));
+    return {
+      rows: [...listed, ...below],
+      whole:
+        this.keptLibrary !== null ||
+        (this.sidebarRead && !this.state.hasMoreConversations),
+    };
   }
   /**
    * The sidebar's type filter (B239): list that type from the server with
@@ -1474,6 +1539,11 @@ export class ClientController {
   forgetConversation(id: string): void {
     if (this.disposed) return;
     this.forgetOnDevice(id);
+    if (this.ahead?.id === id) {
+      this.ahead.abort.abort();
+      this.ahead = null;
+    }
+    this.keptLibrary = this.keptLibrary?.filter((row) => row.id !== id) ?? null;
     const conversations = this.state.conversations.filter(
       (row) => row.id !== id,
     );
@@ -1537,6 +1607,55 @@ export class ClientController {
       return Promise.resolve();
     return this.selectConversation(id);
   }
+  /** Asks for a chat on the press that goes to it; its page picks it, with
+   * this answer, once it is there. The screens aren't told: a change to them
+   * makes React start over the page it is about to show. With a chat on show
+   * the new one is picked at once: what is typed next must not land in the old. */
+  askForConversation(id: string): Promise<void> {
+    if (this.state.selectedConversationId === id || !noChatShown())
+      return this.showConversation(id);
+    if (this.ahead?.id !== id || !this.askedFor(id)) this.ask(id);
+    return Promise.resolve();
+  }
+  private ask(id: string) {
+    this.ahead?.abort.abort();
+    this.ahead = null;
+    if (
+      this.disposed ||
+      !this.online ||
+      !this.state.handshake ||
+      !this.transport.openConversation
+    )
+      return null;
+    const { lifetime } = this;
+    const abort = new AbortController();
+    lifetime.signal.addEventListener('abort', () => abort.abort(), {
+      once: true,
+      signal: abort.signal,
+    });
+    const answer = (async () =>
+      this.transport.openConversation!(id, abort.signal))();
+    // Its page says what went wrong, if it still comes to it.
+    answer.catch(() => undefined);
+    this.ahead = {
+      id,
+      at: Date.now(),
+      lifetime,
+      abort,
+      draft: this.draftRevisions.get(id),
+      answer,
+    };
+    return this.ahead;
+  }
+  /** The answer on its way for this chat, unless it belongs to an earlier connection or is old. */
+  private askedFor(id: string) {
+    const { ahead } = this;
+    return ahead?.id === id &&
+      ahead.lifetime === this.lifetime &&
+      Date.now() - ahead.at < ASKED_AHEAD_MS
+      ? ahead
+      : null;
+  }
   async selectConversation(id: string): Promise<void> {
     if (this.disposed) return;
     if (!this.online) {
@@ -1560,7 +1679,11 @@ export class ClientController {
     const ticket = ++this.selectionNumber;
     this.historyNumber += 1;
     this.selection.abort();
-    this.selection = new AbortController();
+    // Asked before the screens hear of it: drawing the change took longer than
+    // sending this, and the answer is what the person waits for.
+    const opening = this.askedFor(id) ?? this.ask(id);
+    this.ahead = null;
+    this.selection = opening?.abort ?? new AbortController();
     this.stopObservation();
     this.transcriptCursor = undefined;
     this.earlierCursor = undefined;
@@ -1584,12 +1707,12 @@ export class ClientController {
     // Selection is local intent even while an authenticated bootstrap is pending.
     if (!this.state.handshake) return;
     // What was typed and saved while the chat opens is newer than the draft read here.
-    const draftBefore = this.draftRevisions.get(id);
+    const draftBefore = opening ? opening.draft : this.draftRevisions.get(id);
     try {
-      const opened = this.transport.openConversation
+      const opened = opening
         ? validateWire<import('./types').ConversationOpenView>(
             'ConversationOpenView',
-            await this.transport.openConversation(id, this.selection.signal),
+            await opening.answer,
           )
         : null;
       const [conversation, page, workspace, draft] = opened
@@ -4116,6 +4239,9 @@ export class ClientController {
         throw clientError({ code: 'capability_unavailable' });
       return this.transport.repairLocalModelRuntime(signal);
     });
+  /** How much Knowledge holds and whether its search needs the person, in one read. */
+  knowledgeAtAGlance = (signal?: AbortSignal) =>
+    this.query(() => this.transport.knowledgeAtAGlance?.(signal));
   /** Whether memories and documents can be searched by meaning: one state, its cause first. */
   searchHealth = (signal?: AbortSignal) =>
     this.query(() => this.transport.searchHealth?.(signal));

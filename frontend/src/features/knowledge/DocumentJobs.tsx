@@ -40,13 +40,13 @@ const BATCH_STATUS: Record<string, string> = {
   completed_with_errors: 'Completed with errors',
   cancelled: 'Cancelled',
 };
-function batchStatus(item: DocumentQueueItem) {
+function batchStatus(item: DocumentQueueItem, memoryOff: boolean) {
   const status = BATCH_STATUS[item.status] ?? item.status;
   if (item.cancel_requested && !terminal.has(item.status))
     return `${status} · cancelling`;
   // A failed document pauses the rest of its batch for the person to decide (B330).
   if (item.status === 'paused' && item.failed_count)
-    return `${status} · ${item.failed_count} failed · Start reading reads the rest`;
+    return `${status} · ${item.failed_count} failed · ${memoryOff ? 'Make searchable takes' : 'Start reading reads'} the rest`;
   // A reviewed upload waits, paused, until the person starts reading it (5.6 P4):
   // the same words as its documents and the project card.
   if (item.status === 'paused' && item.id.startsWith('client_'))
@@ -493,9 +493,12 @@ function batchTone(item: DocumentQueueItem) {
 export function DocumentJobs({
   session,
   onProcess,
+  memoryOff = false,
 }: {
   session: DocumentJobsSession;
   onProcess?: (batch: DocumentQueueItem) => void;
+  /** Nothing is read then: a waiting document is offered to be made searchable. */
+  memoryOff?: boolean;
 }) {
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
   // A paused batch from Settings that hasn't been processed yet.
@@ -557,7 +560,7 @@ export function DocumentJobs({
             data-pulse={item.status === 'running' ? 'true' : undefined}
             aria-hidden
           />
-          <span>{batchStatus(item)}</span>
+          <span>{batchStatus(item, memoryOff)}</span>
         </small>
       </div>
       <div className="document-batch-actions">
@@ -566,10 +569,14 @@ export function DocumentJobs({
             variant="ghost"
             className="settings-link"
             disabled={disabled}
-            aria-label={`Start reading ${batchTitle(item)}`}
+            aria-label={
+              memoryOff
+                ? `Make ${batchTitle(item)} searchable`
+                : `Start reading ${batchTitle(item)}`
+            }
             onClick={() => onProcess?.(item)}
           >
-            Start reading
+            {memoryOff ? 'Make searchable' : 'Start reading'}
           </Button>
         )}
         {/* A batch waiting to be read offers Start reading only, not Resume as well (F26). */}

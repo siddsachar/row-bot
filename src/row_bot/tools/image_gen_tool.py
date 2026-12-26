@@ -1123,7 +1123,7 @@ def paid_generation_check(tool: str, surface: str, selection: str, what: str, pr
          "description": (f"Row-Bot will {what} with {model} on {label}: \"{brief}\". {label} charges your "
                          "API key for each one, so this costs money."),
          "risk_class": "medium",
-         "args": {"prompt": brief, "model": model, "provider": label},
+         "args": {"prompt": str(prompt or ""), "model": model, "provider": label},  # All of it, for who approves.
          # For the card only: the reviewer and the model never see it.
          "price": price},
         risks=(f"costs money: {label} charges the person's API key for it",),

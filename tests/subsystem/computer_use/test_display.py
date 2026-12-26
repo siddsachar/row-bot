@@ -40,6 +40,7 @@ def test_row_bots_own_picture_that_takes_too_long_is_none(monkeypatch, caplog):
     monkeypatch.setattr(display, "_shown", lambda _window_id: True)
     monkeypatch.setattr(display, "picture_of_its_own", lambda *_args: release.wait(10) and None)
     monkeypatch.setattr(display, "OWN_PICTURE_SECONDS", 0.01)
+    monkeypatch.setattr(display, "LAYERS_SECONDS", 0.01)
     try:
         with caplog.at_level("INFO", logger=display.logger.name):
             assert display.own_picture(5105, 5001) is None

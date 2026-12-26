@@ -8220,6 +8220,13 @@ def create_router(
 
         return await respond(request, dto.SearchHealthView, await call(read_search_health))
 
+    @router.get("/knowledge/at-a-glance")
+    async def knowledge_at_a_glance(request: Request) -> JSONResponse:
+        await session(request, lane="view")
+        from row_bot.application.knowledge_glance import read_at_a_glance
+
+        return await respond(request, dto.KnowledgeAtAGlance, await call(read_at_a_glance))
+
     @router.get("/knowledge/entities/editor")
     async def knowledge_editor(
         request: Request, entity_id: str | None = None
@@ -13516,6 +13523,7 @@ def create_router(
                 "reason",
                 "actions",
                 "changed",
+                "file_changes",
                 "risk_class",
                 "scope",
                 "safe_argument_summary",
