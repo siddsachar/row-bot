@@ -30,7 +30,9 @@ from row_bot.developer.sandbox_runtime import SandboxPendingChange, _client_file
 from row_bot.tools.approval_gate import call_binding
 
 # Texts longer than this together aren't compared line by line: the card says so, and the person decides.
-_COMPARE_CHARS = 4_000_000
+_COMPARE_CHARS = 8_000_000
+# Python compares this many lines at once; Git, which stays quick whatever the lines are, compares more.
+_PYTHON_LINES = 1_000
 # Characters that show as nothing or reorder what is around them: a card names them instead.
 _UNSEEN = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff"
                      "\ufff9-\ufffb\U000e0000-\U000e007f]")
@@ -79,6 +81,24 @@ def _lines(text: str) -> list[str]:
     return lines if lines[-1] else lines[:-1]
 
 
+def _difference(old: list[str], new: list[str]) -> list[str]:
+    """The lines of a unified difference, from its first "@@"."""
+    if not old or not new or len(old) + len(new) <= _PYTHON_LINES:
+        return list(difflib.unified_diff(old, new, lineterm=""))[2:]
+    with tempfile.TemporaryDirectory(prefix="row-bot-difference-") as folder:
+        for name, lines in (("old", old), ("new", new)):
+            (pathlib.Path(folder) / name).write_bytes("".join(f"{line}\n" for line in lines).encode("utf-8", "replace"))
+        done = subprocess.run(["git", "-c", "core.autocrlf=false", "-c", "core.safecrlf=false", "diff", "--no-index",
+                               "--no-color", "--no-ext-diff", "--no-textconv", "--text", "--unified=3", "--", "old", "new"],
+                              cwd=folder, capture_output=True, timeout=30, check=False)
+    if done.returncode not in {0, 1}:
+        raise ValueError("Git couldn't compare the file with what it would become.")
+    rows = done.stdout.decode("utf-8", "replace").split("\n")[:-1]
+    start = next((at for at, row in enumerate(rows) if row.startswith("@@")), len(rows))
+    # Git adds the line a part is under after its "@@ … @@": left out, as it is no part of the change.
+    return [re.sub(r"^(@@ [^@]+ @@).*", r"\1", row) for row in rows[start:]]
+
+
 def file_change(path: str, before: bytes | None, after: bytes | None, *, executable: bool = False) -> Shown | None:
     """A file's part of the card: what happens to it, then its difference; None when nothing changes."""
     if before == after and not executable:
@@ -99,7 +119,7 @@ def file_change(path: str, before: bytes | None, after: bytes | None, *, executa
             notes.append("Its line endings or encoding change.")
         if old and new and old.endswith("\n") != new.endswith("\n"):
             notes.append("The line break after its last line is " + ("added." if new.endswith("\n") else "removed."))
-    rows = list(difflib.unified_diff(_lines(old), _lines(new), lineterm=""))[2:]
+    rows = _difference(_lines(old), _lines(new))
     counts = _counts(sum(row.startswith("+") for row in rows), sum(row.startswith("-") for row in rows))
     return Shown("\n".join([lead + (f" ({counts})" if counts else ""), *notes, *map(visible, rows)]), made_from)
 

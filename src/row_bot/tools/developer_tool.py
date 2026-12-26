@@ -674,7 +674,7 @@ def _import_sandbox_changes(pending_change_id: str = "", summary: str = "") -> s
         if not _ask_for(lambda: change_cards.card(
                 "developer_import_sandbox_changes", "Apply these changes",
                 f"Apply the container changes to {workspace.name}?", change_cards.importing(root, batch),
-                args={"workspace": workspace.name, "files": files})):
+                args={"workspace": workspace.name, "files": files, "changes": len(batch)})):
             return "Container import cancelled by user."
         confirmed = True
     lines: list[str] = []

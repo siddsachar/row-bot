@@ -497,3 +497,15 @@ def test_small_differences_are_all_said(before, after, expected):
     from row_bot.developer.change_cards import file_change
 
     assert file_change("f", before, after).words == expected
+
+
+def test_a_small_change_in_a_very_long_file_shows_only_that_change():
+    from row_bot.developer.change_cards import file_change
+
+    lines = [f"value {number % 50}" for number in range(40_000)]
+    after = [*lines[:30_000], "new words", *lines[30_001:]]
+
+    shown = file_change("rows.txt", "\n".join(lines).encode(), "\n".join(after).encode()).words
+
+    assert shown == ("Changes rows.txt (+1 −1)\n@@ -29998,7 +29998,7 @@\n value 47\n value 48\n value 49\n"
+                     "-value 0\n+new words\n value 1\n value 2\n value 3")
