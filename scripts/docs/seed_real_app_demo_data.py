@@ -40,6 +40,11 @@ def _parse_args() -> argparse.Namespace:
         default="",
         help="The capture's display-only local runtime; the model catalog is seeded only from it",
     )
+    parser.add_argument(
+        "--search-model-cache",
+        default="",
+        help="A Hugging Face cache folder that already holds a local search model for the demo profile",
+    )
     return parser.parse_args()
 
 
@@ -1033,6 +1038,23 @@ def _seed_integrations_and_mobile(data_dir: Path, state: dict) -> None:
         )
 
 
+def _seed_search_model(cache: Path) -> str:
+    """Point the demo profile at a local search model already in *cache*, nothing downloaded: the default
+    model when it is there, else the first other one whose files are all there."""
+
+    os.environ["HF_HUB_CACHE"] = str(cache)
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    from row_bot import embedding_config, search_model_files
+
+    default = str(embedding_config.DEFAULT_CONFIG["local_model"])
+    for key in [default, *(name for name in embedding_config.LOCAL_MODELS if name != default)]:
+        if search_model_files.local_model_files(key) == "complete":
+            if key != default:
+                _write_json(embedding_config.CONFIG_PATH, {"provider": "local", "local_model": key})
+            return key
+    raise SystemExit(f"No local search model has all its files in {cache}")
+
+
 def main() -> int:
     args = _parse_args()
     data_dir = Path(args.data_dir).resolve()
@@ -1062,6 +1084,8 @@ def main() -> int:
     state = default_docs_capture_demo_state()
     state["scenario"] = scenario
     _seed_app_config(data_dir, first_run=first_run)
+    if args.search_model_cache:
+        print(f"Search model: {_seed_search_model(Path(args.search_model_cache).resolve())}")
     if not first_run:
         _seed_conversations(state)
         _seed_chat_projects(state)
@@ -1071,6 +1095,11 @@ def main() -> int:
             _seed_chat_approval()
             _seed_workflows(state)
         _seed_knowledge_and_wiki(data_dir, state)
+        if args.search_model_cache:
+            # With its search model here, the memories are searchable by meaning, as after a first rebuild.
+            from row_bot import knowledge_graph
+
+            knowledge_graph.rebuild_index()
         _seed_developer_workspace(data_dir, state)
         _seed_designer_project(state)
         _bind_designer_project(state)

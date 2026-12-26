@@ -216,7 +216,9 @@ def _real_user_data_dir() -> Path:
 
 
 def _browser_type(pw):
-    launch_options: dict[str, Any] = {"headless": True}
+    # Edge, when it's the browser found, never signs in to the capturing person's Microsoft account by itself.
+    no_sign_in = ["--disable-features=msImplicitSignin"]
+    launch_options: dict[str, Any] = {"headless": True, "args": no_sign_in}
     executable = _managed_chromium()
     if executable:
         launch_options["executable_path"] = executable
@@ -224,11 +226,17 @@ def _browser_type(pw):
         return pw.chromium.launch(**launch_options)
     except Exception:
         if executable:
-            return pw.chromium.launch(headless=True)
+            return pw.chromium.launch(headless=True, args=no_sign_in)
         raise
 
 
-def _seed(data_dir: Path, scenario: str, *, ollama_host: str = "") -> None:
+def _seed(
+    data_dir: Path,
+    scenario: str,
+    *,
+    ollama_host: str = "",
+    search_model_cache: Path | None = None,
+) -> None:
     command = [
         sys.executable,
         "scripts/docs/seed_real_app_demo_data.py",
@@ -240,6 +248,8 @@ def _seed(data_dir: Path, scenario: str, *, ollama_host: str = "") -> None:
     if ollama_host:
         # The demo model catalog is read from the display-only runtime.
         command.extend(["--ollama-host", ollama_host])
+    if search_model_cache is not None:
+        command.extend(["--search-model-cache", str(search_model_cache)])
     subprocess.run(command, cwd=str(ROOT), check=True)
 
 
@@ -326,6 +336,7 @@ def _launch_app(
     *,
     real_data: bool = False,
     ollama_host: str = "",
+    search_model_cache: Path | None = None,
 ) -> tuple[subprocess.Popen, str]:
     LOG_ROOT.mkdir(parents=True, exist_ok=True)
     stdout_path = LOG_ROOT / "docs_capture_stdout.log"
@@ -354,6 +365,13 @@ def _launch_app(
     }
     if not real_data:
         env["OLLAMA_HOST"] = ollama_host or _start_demo_ollama(stack)
+        # The demo profile's own workspace, never the capturing person's Documents/Row-Bot (a first-run
+        # profile has chosen none yet).
+        env["ROW_BOT_WORKSPACE"] = str(data_dir / "docs-demo-workspace")
+        if search_model_cache is not None:
+            # A search model already on this computer, read where it is and never downloaded.
+            env["HF_HUB_CACHE"] = str(search_model_cache)
+            env["HF_HUB_OFFLINE"] = "1"
         # Remote access shows its not-installed state instead of reading the
         # capturing computer's Tailscale configuration.
         env["PATH"] = os.pathsep.join(
@@ -916,7 +934,10 @@ def capture(
     source_filter: str = "all",
     screenshot_ids: set[str] | None = None,
     authorize_real_data: bool = False,
+    search_model_cache: Path | None = None,
 ) -> dict[str, Any]:
+    if search_model_cache is not None and authorize_real_data:
+        raise RuntimeError("--search-model-cache is for the demo profile only, never a real one")
     OUTPUT_ROOT.mkdir(parents=True, exist_ok=True)
     RAW_OUTPUT_ROOT.mkdir(parents=True, exist_ok=True)
     DOM_ROOT.mkdir(parents=True, exist_ok=True)
@@ -971,6 +992,7 @@ def capture(
                 seed_demo_data=seed_demo_data,
                 use_temp_data=use_temp_data,
                 authorize_real_data=authorize_real_data,
+                search_model_cache=search_model_cache,
             )
         )
     return _write_report(records, mode="capture")
@@ -995,6 +1017,7 @@ def _capture_profile(
     seed_demo_data: bool,
     use_temp_data: bool,
     authorize_real_data: bool,
+    search_model_cache: Path | None = None,
 ) -> list[dict[str, Any]]:
     records: list[dict[str, Any]] = []
     data_dir, temp_dir = _safe_capture_data_dir(
@@ -1011,13 +1034,14 @@ def _capture_profile(
         with ExitStack() as stack:
             ollama_host = "" if authorize_real_data else _start_demo_ollama(stack)
             if seed_demo_data:
-                _seed(data_dir, scenario, ollama_host=ollama_host)
+                _seed(data_dir, scenario, ollama_host=ollama_host, search_model_cache=search_model_cache)
             proc, launcher_secret = _launch_app(
                 port,
                 data_dir,
                 stack,
                 real_data=authorize_real_data,
                 ollama_host=ollama_host,
+                search_model_cache=search_model_cache,
             )
             _wait_ping(port, proc, timeout, launcher_secret=launcher_secret)
             try:
@@ -1101,6 +1125,14 @@ def main() -> int:
             "requires --data-dir, --keep-demo-data, and --no-seed-demo-data"
         ),
     )
+    parser.add_argument(
+        "--search-model-cache",
+        default=None,
+        help=(
+            "A Hugging Face cache folder that already holds a local search model; the demo profile uses it "
+            "offline, so Knowledge and Settings show search ready. Nothing is downloaded"
+        ),
+    )
     parser.add_argument("--validate-only", action="store_true")
     parser.add_argument("--timeout", type=float, default=90.0)
     args = parser.parse_args()
@@ -1119,6 +1151,7 @@ def main() -> int:
                 source_filter=str(args.source_filter or "all"),
                 screenshot_ids=set(args.ids or []) or None,
                 authorize_real_data=bool(args.authorize_real_data_capture),
+                search_model_cache=Path(args.search_model_cache).resolve() if args.search_model_cache else None,
             )
         except RuntimeError as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
