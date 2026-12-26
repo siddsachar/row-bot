@@ -41,8 +41,8 @@
   max-width: 280px;
 }
 .video-player {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1);
 }
 .video-player-stage {
@@ -52,12 +52,6 @@
   width: 100%;
   aspect-ratio: 16 / 9;
   max-height: 52vh;
-}
-/* The live preview has a height of its own, its bar included. */
-.video-player-stage[data-preview] {
-  display: block;
-  aspect-ratio: auto;
-  max-height: none;
 }
 .video-player-stage > video {
   position: absolute;
@@ -88,23 +82,48 @@
 .video-player-empty progress {
   width: min(240px, 70%);
 }
+/* Over the player: its picture in the player's place, its bar in the tools'. */
 .video-preview {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
+  display: grid;
+  grid-area: 1 / 1 / 3 / 2;
+  grid-template-rows: subgrid;
 }
-.video-preview-stage {
+.video-preview-place {
   position: relative;
-  container-type: inline-size;
+}
+/* The video's own shape, as large as the player's place has room for. */
+.video-preview-stage {
+  --words-in: 4.5cqh;
+  --words-up: 4.5cqh;
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  margin-inline: auto;
+  container-type: size;
   overflow: hidden;
-  aspect-ratio: 16 / 9;
   border-radius: var(--radius-card);
   background: #000;
 }
+/* Clear of what the apps lay over a tall or square video, as the made one's words are. */
+.video-preview-stage[data-shape='9:16'] {
+  --words-in: 7.5cqw;
+  --words-up: 21cqh;
+}
+.video-preview-stage[data-shape='1:1'] {
+  --words-in: 5.5cqw;
+  --words-up: 5.5cqh;
+}
+.video-preview-stage[data-shape='4:5'] {
+  --words-in: 6.5cqw;
+  --words-up: 9.2cqh;
+}
 .video-preview-stage video {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  max-width: none;
+  object-fit: cover;
+  transform-origin: 0 0;
   transition: transform 300ms ease;
 }
 .video-preview-still {
@@ -130,7 +149,7 @@
 }
 .video-preview-card {
   top: 50%;
-  font-size: clamp(16px, 4cqw, 28px);
+  font-size: max(12px, 4.5cqw);
   font-weight: var(--weight-semibold);
   background: rgba(17, 24, 39, 0.84);
   transform: translate(-50%, -50%);
@@ -138,13 +157,16 @@
 /* Over a picture the card sits in the lower third on the left, as the made video has it. */
 .video-preview-card[data-over='picture'] {
   top: 68%;
-  left: 4.5%;
+  left: var(--words-in);
+  max-width: 80%;
+  font-size: max(12px, 4.5cqmin);
   text-align: left;
   transform: translateY(-50%);
 }
 .video-preview-caption {
-  bottom: 6%;
-  font-size: var(--type-size-body);
+  bottom: var(--words-up);
+  width: max-content;
+  font-size: max(12px, min(4.5cqh, 7.5cqw));
   background: rgba(0, 0, 0, 0.7);
 }
 .video-preview-bar {

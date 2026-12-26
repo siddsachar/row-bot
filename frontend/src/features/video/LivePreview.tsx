@@ -5,6 +5,7 @@ import { useRuntime } from '../../runtime';
 import { IconButton } from '../../ui/primitives';
 import { acquire, release, resumed } from './media-urls';
 import { span } from './VideoTimeline';
+import { SHAPES } from './video-words';
 
 /** How long a card shows over a scene, in seconds of the video. */
 const CARD_SECONDS = 3;
@@ -51,14 +52,34 @@ export function pieces(
   });
 }
 
-/** Punch in on a region: scale the picture up around the region's middle. */
-function zoomStyle(zoom: number[] | null) {
-  if (!zoom) return undefined;
-  const [x, y, width, height] = zoom;
+/**
+ * A clip in the frame as the made video has it (`crop_box`): it fills the
+ * frame around its middle, or around its zoom's region, never past its edge.
+ * `clip` and `frame` are widths over heights.
+ */
+export function placed(zoom: number[] | null, clip: number, frame: number) {
+  const [x, y, width, height] = zoom ?? [0, 0, 1, 1];
+  const scale = Math.min(1 / Math.max(width, 0.05), 1 / Math.max(height, 0.05));
+  const wide = Math.max(1, clip / frame);
+  const tall = Math.max(1, frame / clip);
+  // The view's middle stays this far in from the clip's edges.
+  const within = (middle: number, edge: number) =>
+    Math.min(Math.max(middle, edge), 1 - edge);
+  const across = within(x + width / 2, 1 / (2 * wide * scale));
+  const down = within(y + height / 2, 1 / (2 * tall * scale));
   return {
-    transformOrigin: `${(x + width / 2) * 100}% ${(y + height / 2) * 100}%`,
-    transform: `scale(${1 / Math.max(width, height, 0.05)})`,
+    width: `${wide * 100}%`,
+    height: `${tall * 100}%`,
+    transform: `scale(${scale}) translate(${-across * 100}%, ${-down * 100}%)`,
   };
+}
+
+/** The shape's name, for where its words may sit; none for any other. */
+function shapeName(frame: number) {
+  return SHAPES.find(({ shape }) => {
+    const [width, height] = shape.split(':').map(Number);
+    return height && Math.abs((frame * height) / width - 1) < 0.03;
+  })?.shape;
 }
 
 /**
@@ -72,10 +93,13 @@ export function LivePreview({
   scenes,
   shown,
   captions,
+  shape,
 }: {
   scenes: VideoSceneWrite[];
   shown: VideoScene[];
   captions: boolean;
+  /** The video's width over its height: the preview's frame has it too. */
+  shape: number;
 }) {
   const { controller } = useRuntime();
   const list = useMemo(() => pieces(scenes, shown), [scenes, shown]);
@@ -86,6 +110,7 @@ export function LivePreview({
   const video = useRef<HTMLVideoElement>(null);
   const voice = useRef<HTMLAudioElement>(null);
   const still = useRef(0);
+  const [clip, setClip] = useState<number | null>(null);
 
   // The addresses to play from, asked for once each while the set stays the same (typing a line doesn't fetch again).
   const wanted = [...new Set(list.flatMap((piece) => [piece.ref, piece.voice]))]
@@ -167,56 +192,66 @@ export function LivePreview({
   const cardShown = piece.card && elapsed < CARD_SECONDS;
   return (
     <div className="video-preview" aria-label="Preview of your edits">
-      <div className="video-preview-stage">
-        {source ? (
-          <video
-            ref={video}
-            src={source}
-            muted={Boolean(piece.voice)}
-            playsInline
-            style={zoomStyle(piece.zoom)}
-            onTimeUpdate={(event) => {
-              const element = event.currentTarget;
-              setElapsed((element.currentTime - piece.start) / piece.speed);
-              if (element.currentTime >= piece.end - 0.02) next();
-            }}
-            onEnded={next}
-            onError={(event) => {
-              const ref = piece.ref;
-              if (!ref) return;
-              const webm = webms.includes(ref);
-              if (
-                resumed(event.currentTarget, () =>
-                  controller.mediaAddress(ref, undefined, webm),
+      <div className="video-preview-place">
+        <div
+          className="video-preview-stage"
+          data-shape={shapeName(shape)}
+          style={{ aspectRatio: shape }}
+        >
+          {source ? (
+            <video
+              ref={video}
+              src={source}
+              muted={Boolean(piece.voice)}
+              playsInline
+              style={placed(piece.zoom, clip ?? shape, shape)}
+              onLoadedMetadata={(event) => {
+                const { videoWidth, videoHeight } = event.currentTarget;
+                setClip(videoHeight ? videoWidth / videoHeight : null);
+              }}
+              onTimeUpdate={(event) => {
+                const element = event.currentTarget;
+                setElapsed((element.currentTime - piece.start) / piece.speed);
+                if (element.currentTime >= piece.end - 0.02) next();
+              }}
+              onEnded={next}
+              onError={(event) => {
+                const ref = piece.ref;
+                if (!ref) return;
+                const webm = webms.includes(ref);
+                if (
+                  resumed(event.currentTarget, () =>
+                    controller.mediaAddress(ref, undefined, webm),
+                  )
                 )
-              )
-                return;
-              if (!webm) setWebms([...webms, ref]);
-            }}
-            aria-label={`Scene ${index + 1}`}
-          />
-        ) : (
-          <div
-            className="video-preview-still"
-            aria-label={`Scene ${index + 1}`}
-          >
-            {piece.ref
-              ? 'Loading…'
-              : 'This scene’s video shows once the video is made.'}
-          </div>
-        )}
-        {voiceUrl && <audio ref={voice} src={voiceUrl} />}
-        {cardShown && (
-          <span
-            className="video-preview-card"
-            data-over={piece.ref ? 'picture' : 'card'}
-          >
-            {piece.card}
-          </span>
-        )}
-        {captions && piece.line && (
-          <span className="video-preview-caption">{piece.line}</span>
-        )}
+                  return;
+                if (!webm) setWebms([...webms, ref]);
+              }}
+              aria-label={`Scene ${index + 1}`}
+            />
+          ) : (
+            <div
+              className="video-preview-still"
+              aria-label={`Scene ${index + 1}`}
+            >
+              {piece.ref
+                ? 'Loading…'
+                : 'This scene’s video shows once the video is made.'}
+            </div>
+          )}
+          {voiceUrl && <audio ref={voice} src={voiceUrl} />}
+          {cardShown && (
+            <span
+              className="video-preview-card"
+              data-over={piece.ref ? 'picture' : 'card'}
+            >
+              {piece.card}
+            </span>
+          )}
+          {captions && piece.line && (
+            <span className="video-preview-caption">{piece.line}</span>
+          )}
+        </div>
       </div>
       <div className="video-preview-bar">
         <IconButton
