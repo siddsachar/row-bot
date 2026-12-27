@@ -421,3 +421,49 @@ def test_a_cancelled_step_lets_go_of_what_it_found(stack, monkeypatch) -> None:
     settle()
     view = service.status(SESSION, batch_id)
     assert view["job"]["status"] == "cancelled" and view["found"] == 0 and not view["scanned"]
+
+
+def test_undo_never_puts_back_words_over_an_edit_the_import_left_alone(stack, monkeypatch) -> None:
+    """The memory was edited at the very moment of the import: the fact is saved beside it, and Undo takes only that."""
+    from row_bot import memory_reconcile
+
+    kg, service = stack.kg, stack.service
+    greenhouse = kg.save_entity("project", "Greenhouse", "Is building a greenhouse")
+    stack.close[greenhouse["id"]] = 0.85
+    batch_id = _scanned(service, text="```\nproject | unknown | Is building a greenhouse from recycled windows\n```")
+    preview = _previewed(service, batch_id)
+    apply, edited = memory_reconcile.apply, "Has sold the greenhouse"
+
+    def edited_first(*args, **kwargs):
+        kg.update_entity(greenhouse["id"], edited)
+        return apply(*args, **kwargs)
+
+    monkeypatch.setattr(memory_reconcile, "apply", edited_first)
+    receipt = service.apply(SESSION, batch_id, command_id="c0ffee00-0000-4000-8000-000000000031",
+                            revision=preview["revision"], exclude=[])
+    assert (receipt["added"], receipt["updated"]) == (1, 0) and len(kg.list_entities(limit=50)) == 2
+
+    service.undo(batch_id)
+    [left] = kg.list_entities(limit=50)
+    assert (left["id"], left["description"]) == (greenhouse["id"], edited)
+
+
+@pytest.mark.parametrize("known", ["The person Row-Bot works for.", ""])
+def test_undoing_an_import_keeps_what_the_persons_record_learned_since(stack, known) -> None:
+    """The record had something before the import, or began with it: either way only the import's words go."""
+    kg, service = stack.kg, stack.service
+    if known:
+        kg.save_entity("person", "User", known)
+    batch_id = _scanned(service, text="```\nidentity | unknown | Lives in a canal boat near Leeds\n```")
+    preview = _previewed(service, batch_id)
+    service.apply(SESSION, batch_id, command_id="c0ffee00-0000-4000-8000-00000000000a",
+                  revision=preview["revision"], exclude=[])
+    user = kg.find_by_subject(None, "User")
+    assert "canal boat" in user["description"]
+    kg.save_entity("person", "User", "Is allergic to penicillin.")
+
+    service.undo(batch_id)
+
+    left = kg.get_entity(user["id"])["description"]
+    assert "canal boat" not in left
+    assert known in left and "Is allergic to penicillin." in left

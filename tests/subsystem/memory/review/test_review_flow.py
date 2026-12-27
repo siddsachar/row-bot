@@ -251,6 +251,42 @@ def test_the_person_record_becomes_a_short_profile_and_separate_memories_with_co
     assert snapshot(kg.DB_PATH) == before
 
 
+def test_undoing_a_split_keeps_what_the_persons_record_learned_since(stack) -> None:
+    kg = stack.kg
+    said = " ".join(["Name is Sam Rivers.", "Lives in Leeds.",
+                     *[f"Has a project number {n} on the allotment shed." for n in range(40)]])
+    user = kg.save_entity("person", "User", said)["id"]
+    view, found = _review(stack.service)
+    _apply(stack.service, view, [{"proposal_id": found[user]["proposal_id"]}])
+    assert kg.get_entity(user)["description"] != said
+    kg.save_entity("person", "User", "Is allergic to penicillin.")
+
+    stack.service.undo(view["run_id"])
+
+    assert kg.get_entity(user)["description"] == f"{said} Is allergic to penicillin."
+
+
+def test_a_split_never_writes_over_the_record_when_it_was_edited_meanwhile(stack, monkeypatch) -> None:
+    import row_bot.memory_reconcile as reconcile
+
+    kg = stack.kg
+    said = " ".join(["Name is Sam Rivers.", *[f"Has a project number {n} on the allotment shed." for n in range(40)]])
+    user = kg.save_entity("person", "User", said)["id"]
+    view, found = _review(stack.service)
+    apply = reconcile.apply
+
+    def edited_meanwhile(planned, **how):
+        if "Is allergic" not in kg.get_entity(user)["description"]:
+            kg.save_entity("person", "User", "Is allergic to penicillin.")
+        return apply(planned, **how)
+
+    monkeypatch.setattr(reconcile, "apply", edited_meanwhile)
+    receipt = _apply(stack.service, view, [{"proposal_id": found[user]["proposal_id"]}])
+
+    assert (receipt["split"], receipt["failed"]) == (0, 1)
+    assert kg.get_entity(user)["description"] == f"{said} Is allergic to penicillin."
+
+
 def test_tidying_up_after_an_import_reads_only_that_import_and_its_closest_memories(stack) -> None:
     kg = stack.kg
     batch = "ab" * 16

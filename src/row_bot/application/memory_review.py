@@ -1153,6 +1153,7 @@ def apply(session_id: str, run_id: str, *, command_id: str, revision: str, choic
             if validate is not None:
                 validate()
             entity = kg.get_entity(proposal["memory_id"])
+            done = len(receipt["changes"])
             try:
                 if choice["remove"] or proposal["action"] == "remove":
                     held = _held([entity["id"]])
@@ -1187,6 +1188,10 @@ def apply(session_id: str, run_id: str, *, command_id: str, revision: str, choic
             except Exception:
                 logger.warning("Memory review: one change could not be made", exc_info=True)
                 receipt["failed"] += 1
+            for change in receipt["changes"][done:]:
+                # What each memory says after it, so an Undo weeks later can tell what was written since.
+                change["after"] = {held["id"]: now_says["description"] for held in change.get("entities") or []
+                                   if (now_says := kg.get_entity(held["id"])) is not None}
         run.receipt = receipt
         run.proposals = None
         _write_json(run.folder / "receipt.json", receipt)
@@ -1217,19 +1222,25 @@ def _apply_split(user: dict, proposal: dict, choice: dict, receipt: dict, run_id
                                      properties={**properties})
         if entry["action"] == "add":
             [outcome] = reconcile.apply([("add", memory, None, entry["subject"])], actor="review")
-            receipt["changes"].append({"kind": "created", "id": outcome.entity_id})
+            if outcome.action == "add":
+                receipt["changes"].append({"kind": "created", "id": outcome.entity_id})
             receipt["added"] += 1
             link = _LINKS.get(entry["category"])
             if link:
                 kg.add_relation(user["id"], outcome.entity_id, link, source="review")
         else:
             target = kg.get_entity(entry["target"])
-            reconcile.apply([("update", memory, target, entry["new_text"])], actor="review")
+            [outcome] = reconcile.apply([("update", memory, target, entry["new_text"])], actor="review")
+            if outcome.action == "add":  # The memory was edited meanwhile: the fact is on its own.
+                receipt["changes"].append({"kind": "created", "id": outcome.entity_id})
+                receipt["added"] += 1
     user_properties = memory_evo.merge_properties(
         user.get("properties"), {"last_reviewed_at": memory_evo.now_iso(), "review_run": run_id},
         source=user.get("source", ""), entity_type=user.get("entity_type", ""), actor="review",
         source_context={"kind": "review", "run_id": run_id})
-    kg.update_entity(user["id"], choice["text"] or proposal["proposed_text"], properties=user_properties)
+    if kg.update_entity(user["id"], choice["text"] or proposal["proposed_text"], properties=user_properties,
+                        expected_updated_at=str(user.get("updated_at") or "")) is None:
+        raise RuntimeError("changed")  # The person's record stays whole; the memories made of it stay beside it.
     receipt["split"] += 1
 
 
@@ -1262,7 +1273,15 @@ def undo(run_id: str, *, validate: Callable[[], None] | None = None) -> dict:
                 if kg.get_entity(change["id"]) is not None:
                     kg.delete_entity(change["id"])
                 continue
-            kg.restore_entities(change["entities"], change["relations"],
+            entities = []
+            for held in change["entities"]:
+                now_says = kg.get_entity(held["id"])
+                after = (change.get("after") or {}).get(held["id"])
+                text = held["description"] if now_says is None or after is None else memory_evo.text_undone(
+                    now_says["description"], after, held["description"])
+                if text is not None:  # None: edited since, so what the person wrote stays.
+                    entities.append({**held, "description": text})
+            kg.restore_entities(entities, change["relations"],
                                 remove_relations=change.get("remove_relations") or [],
                                 recall=change.get("recall") or {}, validate=validate)
         receipt["status"] = "undone"

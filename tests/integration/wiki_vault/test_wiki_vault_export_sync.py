@@ -8,6 +8,8 @@ from typing import Any
 
 import pytest
 
+from tests.fixtures.memory_stack import chat_turn
+
 
 pytestmark = [pytest.mark.integration, pytest.mark.subsystem]
 
@@ -365,14 +367,15 @@ def test_knowledge_editability_and_hybrid_search(wiki_stack: dict[str, Any]) -> 
     recall_hits = kg.graph_enhanced_recall("NeedleAlias", top_k=10, threshold=0.0)
     assert any(hit["id"] == entity_id for hit in recall_hits)
 
-    update_result = memory_tool._update_memory(
-        entity_id,
-        "HybridKeywordNeedle updated via memory tool.",
-        subject="HybridKeywordNeedleTooled",
-        entity_type="concept",
-        aliases="ToolAlias",
-        tags="tool_tag",
-    )
+    with chat_turn(memory_tool._search_memory("HybridKeywordNeedleRenamed")):
+        update_result = memory_tool._update_memory(
+            entity_id,
+            "HybridKeywordNeedle updated via memory tool.",
+            subject="HybridKeywordNeedleTooled",
+            entity_type="concept",
+            aliases="ToolAlias",
+            tags="tool_tag",
+        )
     assert "updated successfully" in update_result.lower()
     after_tool = kg.get_entity(entity_id)
     assert after_tool["subject"] == "HybridKeywordNeedleTooled"

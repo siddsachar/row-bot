@@ -181,6 +181,15 @@ describe('memory changes in plain words', () => {
     ],
     [
       {
+        action: 'changed_in_chat',
+        actor: 'chat',
+        reason: 'memory_tool_update',
+      },
+      'Changed in a chat',
+      'Alpha project',
+    ],
+    [
+      {
         action: 'set_status',
         old_status: 'active',
         new_status: 'archived',
