@@ -4242,6 +4242,7 @@ export default function Conversation({
   // One way forward when the model can't answer (decision 10): reconnect its
   // provider, or choose a model (Setup when nothing can be chosen yet).
   const modelStatus = state.workspace?.model_status;
+  const visionEndpoint = modelStatus?.vision_endpoint_id;
   // The backup model answers while this chat's model can't (#140).
   const answeringBackup =
     modelStatus?.state === 'unavailable' ? modelStatus.backup_name || '' : '';
@@ -5166,9 +5167,30 @@ export default function Conversation({
                     ) && (
                       <p className="composer-vision-note" role="status">
                         <ImageOff aria-hidden />
-                        <span>
-                          {modelName || 'This model'} can't see images.
-                        </span>
+                        {visionEndpoint ? (
+                          <>
+                            <span>
+                              Row-Bot can't tell if {modelName || 'this model'}{' '}
+                              sees images. If it does, turn on{' '}
+                              <strong>Vision input</strong> for its endpoint.
+                            </span>
+                            <button
+                              type="button"
+                              className="composer-vision-choose"
+                              onClick={() =>
+                                navigate(
+                                  `/settings/models?vision-input=${encodeURIComponent(visionEndpoint)}`,
+                                )
+                              }
+                            >
+                              Open endpoint
+                            </button>
+                          </>
+                        ) : (
+                          <span>
+                            {modelName || 'This model'} can't see images.
+                          </span>
+                        )}
                         <button
                           type="button"
                           className="composer-vision-choose"

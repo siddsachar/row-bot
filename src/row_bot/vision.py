@@ -226,6 +226,8 @@ def vision_model_compatibility(model: str | None) -> dict[str, Any]:
         "usable": True,
         "explicit": False,
         "reason": "",
+        # The custom endpoint whose server doesn't say if the model reads images, with Vision input on Auto.
+        "unstated_endpoint_id": "",
     }
     if not raw:
         return result
@@ -259,10 +261,13 @@ def vision_model_compatibility(model: str | None) -> dict[str, Any]:
                         continue
                     snapshot = item.get("capabilities_snapshot") if isinstance(item.get("capabilities_snapshot"), dict) else {}
                     if snapshot and not snapshot_supports_surface(snapshot, "vision"):
+                        unstated = not (item.get("image_input_stated") or endpoint.get("managed"))
                         result.update({
                             "usable": False,
                             "explicit": True,
-                            "reason": "capability metadata says this model is not compatible with vision",
+                            "reason": "its server doesn't say whether this model sees images" if unstated
+                            else "capability metadata says this model is not compatible with vision",
+                            "unstated_endpoint_id": str(endpoint.get("id") or "") if unstated else "",
                         })
                     return result
             except Exception:
@@ -585,6 +590,13 @@ class VisionService:
             self.captures.put(shot)
         return shot
 
+    def unstated_endpoint(self, chat_model: str | None = None) -> str:
+        """The custom endpoint to turn Vision input on for, when Row-Bot can't tell if its chat model sees images and
+        no Vision model is chosen; empty otherwise."""
+        if not self._enabled or self._model:
+            return ""
+        return str(vision_model_compatibility(self.effective_model(chat_model)).get("unstated_endpoint_id") or "")
+
     def cannot_see(self, chat_model: str | None = None) -> str:
         """Why the model can't look at images now, in plain words; empty when it can.
 
@@ -599,6 +611,12 @@ class VisionService:
         compatibility = vision_model_compatibility(model)
         if compatibility.get("explicit") and not compatibility.get("usable"):
             if not self._model:
+                if compatibility.get("unstated_endpoint_id"):
+                    return (
+                        "Row-Bot can't tell if the chat model sees images, so it wasn't shown any. If it does, turn "
+                        "on Vision input for its endpoint (Settings › Models, its Edit, Advanced), then ask again. "
+                        "Or choose a model that sees images for Vision there."
+                    )
                 return (
                     "The chat model can't see images. Choose a model that can for Vision in Settings › Models "
                     "(or switch this chat to one), then ask again."

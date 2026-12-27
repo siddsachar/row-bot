@@ -17,6 +17,7 @@ import type {
   ProviderEndpointFields,
 } from '../../api/types';
 import { clientError } from '../../api/errors';
+import { readFirst } from '../../api/read-place';
 import {
   Button,
   CompactAction,
@@ -255,6 +256,13 @@ export function useNoServers(session?: ProviderConfigurationSession) {
   );
 }
 const noSubscription = () => () => {};
+/** Brings the setting a link names to the middle of the form. */
+const intoView = (element: HTMLElement | null) => {
+  if (element)
+    requestAnimationFrame(() =>
+      element.scrollIntoView?.({ block: 'center', behavior: 'auto' }),
+    );
+};
 
 export type ProviderConfigurationProps = {
   compact?: boolean;
@@ -265,6 +273,10 @@ export type ProviderConfigurationProps = {
   addFromGallery?: boolean;
   /** Open "Add custom endpoint" once the list has loaded (Setup's link). */
   autoAdd?: boolean;
+  /** Open this saved endpoint at Vision input (the message box's "Open endpoint"). */
+  openVisionInput?: string | null;
+  /** It opened, or there is no such endpoint any more: the link is used up. */
+  onVisionInputOpened?: () => void;
   /** The server type it opens with: a hosted first run's "Use my own model server" picks Ollama (U3). */
   addProfile?: string | null;
   /** A new or edited endpoint answered with its models (not when it couldn't be reached). */
@@ -363,6 +375,63 @@ export default function ProviderConfiguration(
     session,
     inDocker,
   ]);
+  const [atVision, setAtVision] = useState('');
+  const { openVisionInput, onVisionInputOpened, load: loadEndpoints } = props;
+  const visionAsked = useRef('');
+  useEffect(() => {
+    if (!openVisionInput) {
+      visionAsked.current = '';
+      return;
+    }
+    if (!page || locked || visionAsked.current === openVisionInput) return;
+    visionAsked.current = openVisionInput;
+    const named = (row: ProviderConfigurationPage['items'][number]) =>
+      row.fields.endpoint_id === openVisionInput;
+    const abort = session.read();
+    // The list shows only its first endpoints: another is asked for by its id.
+    // It is what the person pressed for, so neither read waits behind the page's.
+    void Promise.resolve(
+      page.items.some(named)
+        ? page
+        : loadEndpoints(openVisionInput, undefined, readFirst(abort.signal)),
+    )
+      .then((found) => {
+        const now = session.getSnapshot();
+        if (abort.signal.aborted || !now.active) return;
+        const item = found.items.find(named);
+        // Unsaved changes in the form stay as they are.
+        if (item && !(now.editing && now.dirty)) {
+          setAtVision(openVisionInput);
+          session.update({
+            fields: structuredClone(item.fields),
+            revision: found.revision,
+            existing: true,
+            editing: true,
+            operation: 'provider.endpoint.save',
+            reviewed: null,
+          });
+        } else if (!item)
+          session.update({ error: 'This endpoint was removed.' });
+        onVisionInputOpened?.();
+      })
+      .catch((cause) => {
+        if (!abort.signal.aborted)
+          session.update({ error: clientError(cause).message });
+      })
+      .finally(() => session.finishRead(abort));
+  }, [
+    openVisionInput,
+    onVisionInputOpened,
+    loadEndpoints,
+    page,
+    locked,
+    session,
+  ]);
+  const showVision =
+    !!atVision && state.existing && fields.endpoint_id === atVision;
+  useEffect(() => {
+    if (!state.editing) setAtVision('');
+  }, [state.editing]);
   const networkAction =
     operation === 'provider.endpoint.probe' ||
     operation === 'provider.endpoint.refresh';
@@ -385,7 +454,7 @@ export default function ProviderConfiguration(
       const result = await props.load(
         session.getSnapshot().query,
         cursor,
-        abort.signal,
+        openVisionInput ? readFirst(abort.signal) : abort.signal,
       );
       if (abort.signal.aborted || !session.getSnapshot().active) return;
       if (cursor && result.revision !== session.getSnapshot().page?.revision)
@@ -584,6 +653,11 @@ export default function ProviderConfiguration(
       return;
     const generation = epoch.current;
     const revision = fresh ?? page.revision;
+    const wasReady = page.items.some(
+      (item) =>
+        item.fields.endpoint_id === captured.endpoint_id &&
+        ['agent_ready', 'chat_only'].includes(item.probe_state),
+    );
     const abort = session.read();
     session.update({ busy: 'review', error: '', notice: '', keyFor: '' });
     let reviewed: Review;
@@ -710,7 +784,21 @@ export default function ProviderConfiguration(
                   session.getSnapshot().page?.revision,
                 ),
               );
-            else void load();
+            else
+              // A changed setting drops the endpoint's check, and chats can't
+              // use its models without one: check one that was ready again.
+              void load().then(() => {
+                const saved = session.getSnapshot().page;
+                const item = saved?.items.find(
+                  (row) => row.fields.endpoint_id === captured.endpoint_id,
+                );
+                if (wasReady && item?.probe_state === 'unknown')
+                  void performDirect(
+                    'provider.endpoint.probe',
+                    fields,
+                    saved!.revision,
+                  );
+              });
           } catch (cause) {
             const failure = clientError(cause);
             // An endpoint that doesn't answer, refuses its key or may not be
@@ -1239,38 +1327,62 @@ export default function ProviderConfiguration(
                   endpoint's models.
                 </p>
               )}
-              <details>
+              <details open={showVision || undefined}>
                 <summary>Advanced</summary>
                 <div className="stack">
                   {modelNames}
-                  {modes.map((key) => (
-                    <Field
-                      key={key}
-                      label={
-                        {
-                          vision_mode: 'Vision input',
-                          tool_mode: 'Tool calling',
-                          reasoning_mode: 'Reasoning mode',
-                        }[key]
-                      }
-                    >
-                      <Select
-                        value={fields[key]}
-                        disabled={locked}
-                        onChange={(event) =>
-                          field(
-                            key,
-                            event.target
-                              .value as ProviderEndpointFields[typeof key],
-                          )
-                        }
+                  {modes.map((key) => {
+                    const vision = key === 'vision_mode';
+                    return (
+                      <div
+                        key={key}
+                        className="stack"
+                        ref={vision && showVision ? intoView : undefined}
                       >
-                        <option value="auto">Auto</option>
-                        <option value="on">On</option>
-                        <option value="off">Off</option>
-                      </Select>
-                    </Field>
-                  ))}
+                        <Field
+                          label={
+                            {
+                              vision_mode: 'Vision input',
+                              tool_mode: 'Tool calling',
+                              reasoning_mode: 'Reasoning mode',
+                            }[key]
+                          }
+                        >
+                          <Select
+                            value={fields[key]}
+                            disabled={locked}
+                            aria-describedby={
+                              vision ? 'endpoint-vision-help' : undefined
+                            }
+                            data-initial-focus={
+                              vision && showVision ? '' : undefined
+                            }
+                            onChange={(event) =>
+                              field(
+                                key,
+                                event.target
+                                  .value as ProviderEndpointFields[typeof key],
+                              )
+                            }
+                          >
+                            <option value="auto">Auto</option>
+                            <option value="on">On</option>
+                            <option value="off">Off</option>
+                          </Select>
+                        </Field>
+                        {vision && (
+                          <p
+                            id="endpoint-vision-help"
+                            className="settings-help"
+                          >
+                            Auto follows what the server says about each model.
+                            If it says nothing, Row-Bot sends no pictures:
+                            choose On if your models see images.
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
                   <Field label="Native context limit">
                     <Input
                       type="number"

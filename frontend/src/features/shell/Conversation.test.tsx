@@ -4871,6 +4871,40 @@ it('says so when an attached image cannot be seen and offers a vision model (dec
   expect(mock.navigate).toHaveBeenCalledWith('/settings/models#vision-model');
 });
 
+it('names the endpoint setting when Row-Bot can’t tell if its model sees images', async () => {
+  idleConversation();
+  mock.state.workspace!.model_status = {
+    state: 'ready',
+    local: true,
+    sees_images: false,
+    vision_endpoint_id: 'my server',
+  };
+  mock.drafts.set('conversation-a', {
+    text: 'What is in this picture?',
+    attachments: [
+      {
+        attachment_ref: 'attachment-photo',
+        name: 'photo.png',
+        mime_type: 'image/png',
+        size_bytes: 1024,
+        revision: '1',
+      },
+    ],
+  } as never);
+  await act(async () => conversation());
+  expect(screen.queryByText(/can't see images/)).toBeNull();
+  expect(
+    screen.getByText(/^Row-Bot can't tell if .+ sees images\. If it does/),
+  ).toHaveTextContent(/turn on Vision input for its endpoint\.$/);
+  expect(
+    screen.getByRole('button', { name: 'Choose a vision model' }),
+  ).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Open endpoint' }));
+  expect(mock.navigate).toHaveBeenCalledWith(
+    '/settings/models?vision-input=my%20server',
+  );
+});
+
 it('offers the fix that matches why the model cannot answer', async () => {
   idleConversation();
   mock.state.workspace!.actions = [{ action: 'send', ready: false }];

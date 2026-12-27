@@ -43,7 +43,8 @@ def _status(monkeypatch, service, readiness, *, provider="ollama", model="qwen3.
 def test_no_model_yet_offers_choose_a_model(service):
     assert workspace_setup.model_status(service, {"model_selection": None}) == {
         "state": "missing", "reason": "No model chosen yet", "fix": "choose", "local": False,
-        "execution_location": "unknown", "server_name": "", "sees_images": None, "backup_name": "",
+        "execution_location": "unknown", "server_name": "", "sees_images": None, "vision_endpoint_id": "",
+        "backup_name": "",
     }
 
 
@@ -51,7 +52,7 @@ def test_ready_models_carry_the_local_glyph(monkeypatch, service):
     monkeypatch.delenv("OLLAMA_HOST", raising=False)
     local = _status(monkeypatch, service, _readiness())
     assert local == {"state": "ready", "reason": "", "fix": None, "local": True, "execution_location": "local",
-                     "server_name": "", "sees_images": None, "backup_name": ""}
+                     "server_name": "", "sees_images": None, "vision_endpoint_id": "", "backup_name": ""}
     cloud = _status(monkeypatch, service, _readiness(), provider="codex", model="gpt-5.6-sol")
     assert cloud["state"] == "ready" and cloud["local"] is False and cloud["execution_location"] == "cloud"
 

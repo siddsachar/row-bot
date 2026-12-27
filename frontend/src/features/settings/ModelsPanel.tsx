@@ -27,6 +27,7 @@ import type {
 } from '../../api/types';
 import { clientError } from '../../api/errors';
 import { usePlace } from '../../api/place';
+import { readFirst } from '../../api/read-place';
 import {
   Button,
   Input,
@@ -249,10 +250,12 @@ export default function ModelsPanel({
 
   useEffect(() => {
     const abort = new AbortController();
+    // The page draws nothing without these three.
+    const signal = readFirst(abort.signal);
     void Promise.all([
-      controller.modelsSettings(abort.signal),
-      controller.defaultModel(abort.signal),
-      controller.agentRuntimeSettings(abort.signal),
+      controller.modelsSettings(signal),
+      controller.defaultModel(signal),
+      controller.agentRuntimeSettings(signal),
     ]).then(
       ([settings, defaultModel, agentSettings]) => {
         if (abort.signal.aborted) return;

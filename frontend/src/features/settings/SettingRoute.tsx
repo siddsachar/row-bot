@@ -247,6 +247,18 @@ export default function SettingRoute() {
     settingsSnapshotReload,
     state.handshake?.server_epoch,
   ]);
+  const visionInputOpened = useCallback(
+    () =>
+      setSearch(
+        (current) => {
+          const next = new URLSearchParams(current);
+          next.delete('vision-input');
+          return next;
+        },
+        { replace: true },
+      ),
+    [setSearch],
+  );
   // Memory & documents' "Delete all" is reviewed against this catalog (B264).
   const loadKnowledgeCatalog = useCallback(
     (signal?: AbortSignal) =>
@@ -645,6 +657,8 @@ export default function SettingRoute() {
                         addServer > 0 || search.get('add') === 'custom-endpoint'
                       }
                       addProfile={serverType || search.get('type')}
+                      openVisionInput={search.get('vision-input')}
+                      onVisionInputOpened={visionInputOpened}
                       credentialRefreshRequest={
                         endpointCredentialRefresh?.session === session
                           ? endpointCredentialRefresh
@@ -683,7 +697,11 @@ export default function SettingRoute() {
                           )
                         ).status
                       }
-                      onSaved={() => setProviderReload((value) => value + 1)}
+                      onSaved={() => {
+                        setProviderReload((value) => value + 1);
+                        // The open chat's model may see pictures now.
+                        void controller.refreshWorkspace();
+                      }}
                       onModelsReady={() => {
                         // Opened from a hosted first run (U3): back to it, where the
                         // endpoint's models are listed to pick from. One that can't

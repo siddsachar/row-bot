@@ -598,6 +598,16 @@ def sees_images(model_ref: str) -> bool | None:
     return None
 
 
+def vision_endpoint_id(model_ref: str) -> str:
+    """The endpoint whose Vision input lets attached images be seen, when Row-Bot can't tell if its model can."""
+    try:
+        from row_bot.vision_runtime import get_vision_service
+
+        return get_vision_service().unstated_endpoint(model_ref)
+    except Exception:
+        return ""
+
+
 def unavailable_reason(model_ref: str, provider_id: str, result: Any, runtime_mode: str) -> tuple[str, str]:
     """A short reason in words and the one fix that helps (decision 10). Monitor's model check and
     /status say the same (W3)."""
@@ -642,7 +652,7 @@ def model_status(service: Any, controls: dict, conversation_id: str = "") -> dic
     if not selection:
         return {"state": "missing", "reason": "No model chosen yet", "fix": "choose",
                 "local": False, "execution_location": "unknown", "server_name": "", "sees_images": None,
-                "backup_name": ""}
+                "vision_endpoint_id": "", "backup_name": ""}
     model_ref = str(selection.get("model_ref") or "")
     provider_id = str(selection.get("provider_id") or "")
     from row_bot.providers.catalog import is_own_model_server
@@ -650,7 +660,8 @@ def model_status(service: Any, controls: dict, conversation_id: str = "") -> dic
 
     where, server_name = where_a_model_runs(model_ref)
     base = {"local": is_own_model_server(provider_id), "execution_location": where,
-            "server_name": server_name, "sees_images": sees_images(model_ref), "backup_name": ""}
+            "server_name": server_name, "sees_images": sees_images(model_ref),
+            "vision_endpoint_id": vision_endpoint_id(model_ref), "backup_name": ""}
     if service.readiness_factory is not None:
         ready = bool(service.readiness_factory(controls))
         status = {**base, "state": "ready" if ready else "unavailable",

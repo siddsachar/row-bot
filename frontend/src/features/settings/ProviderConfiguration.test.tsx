@@ -7,7 +7,7 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
-import { expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import ProviderConfiguration, {
   ProviderConfigurationSession,
 } from './ProviderConfiguration';
@@ -1043,4 +1043,89 @@ it('on Models, adds servers only from Add a provider and shows the list once one
   expect(
     screen.queryByRole('button', { name: 'Add custom endpoint' }),
   ).toBeNull();
+});
+
+describe('Vision input from a chat', () => {
+  const far = {
+    ...page.items[0],
+    provider_id: 'custom_openai_far',
+    probe_state: 'agent_ready' as const,
+    fields: { ...fields, endpoint_id: 'far', display_name: 'Far server' },
+  };
+  const found = { ...page, items: [far] };
+
+  it('opens the endpoint at the setting, also one past the first page', async () => {
+    const props = options();
+    props.load.mockImplementation(async (query: string) =>
+      query === 'far' ? found : page,
+    );
+    const opened = vi.fn();
+    render(
+      <ProviderConfiguration
+        {...props}
+        compact
+        openVisionInput="far"
+        onVisionInputOpened={opened}
+      />,
+    );
+    const vision = await screen.findByLabelText('Vision input');
+    expect(screen.getByLabelText('Display name')).toHaveValue('Far server');
+    expect(vision.closest('details')).toHaveAttribute('open');
+    await waitFor(() => expect(vision).toHaveFocus());
+    expect(vision).toHaveAccessibleDescription(
+      /If it says nothing, Row-Bot sends no pictures: choose On/,
+    );
+    expect(opened).toHaveBeenCalledTimes(1);
+  });
+
+  it('checks a ready endpoint again after its setting changed, so chats can go on', async () => {
+    const props = options();
+    let saved = false;
+    props.load.mockImplementation(async () =>
+      saved
+        ? { ...found, items: [{ ...far, probe_state: 'unknown' as const }] }
+        : found,
+    );
+    props.apply.mockImplementation(async () => {
+      saved = true;
+      return { configuration_revision: 'b'.repeat(64) };
+    });
+    render(<ProviderConfiguration {...props} compact openVisionInput="far" />);
+    fireEvent.change(await screen.findByLabelText('Vision input'), {
+      target: { value: 'on' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(props.apply).toHaveBeenCalledTimes(3));
+    expect(vi.mocked(props.apply).mock.calls.map((call) => call[0])).toEqual([
+      'provider.endpoint.save',
+      'provider.endpoint.refresh',
+      'provider.endpoint.probe',
+    ]);
+    expect(vi.mocked(props.apply).mock.calls[0][2]).toMatchObject({
+      vision_mode: 'on',
+    });
+  });
+
+  it('leaves an endpoint nobody had checked as it is, and says when one was removed', async () => {
+    const props = options();
+    const view = render(
+      <ProviderConfiguration {...props} compact openVisionInput="gone" />,
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'This endpoint was removed.',
+    );
+    view.rerender(
+      <ProviderConfiguration {...props} compact openVisionInput="synthetic" />,
+    );
+    expect(await screen.findByLabelText('Vision input')).toBeVisible();
+    // It is in the list already: only the list and the removed one were read.
+    expect(props.load).toHaveBeenCalledTimes(2);
+    fireEvent.change(await screen.findByLabelText('Vision input'), {
+      target: { value: 'on' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText('Endpoint saved and models refreshed.');
+    await act(async () => {});
+    expect(props.apply).toHaveBeenCalledTimes(2);
+  });
 });
