@@ -6883,7 +6883,7 @@ ul.sandbox-items-said {
   border: 1px solid var(--border-subtle);
   border-radius: 8px;
   background: var(--surface-sunken);
-  font: var(--text-12) / 18px var(--font-mono);
+  font: var(--text-12) / calc(18 * var(--text-px)) var(--font-mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

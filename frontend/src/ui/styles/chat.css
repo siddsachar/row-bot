@@ -140,7 +140,8 @@
   border-radius: var(--radius-control);
   background: var(--surface);
   color: var(--text-primary);
-  font: var(--weight-semibold) var(--text-15) / 22px var(--font-sans);
+  font: var(--weight-semibold) var(--text-15) / calc(22 * var(--text-px))
+    var(--font-sans);
   outline: none;
 }
 .conversation-model-chip,
@@ -611,7 +612,7 @@ button.conversation-waiting-chip:hover {
 }
 /* A paged slice of a large message is shown exactly as sent. */
 .message-text[data-paged] {
-  font: var(--text-14) / 22px var(--font-mono);
+  font: var(--text-14) / calc(22 * var(--text-px)) var(--font-mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -3586,7 +3587,7 @@ button.conversation-waiting-chip:hover {
   border-collapse: separate;
   border-spacing: 0;
   font-size: var(--text-13);
-  line-height: 20px;
+  line-height: calc(20 * var(--text-px));
 }
 .markdown-table-scroll th,
 .markdown-table-scroll td {
@@ -3759,7 +3760,8 @@ button.conversation-waiting-chip:hover {
   min-width: 0;
   margin: 0;
   color: var(--text-primary);
-  font: var(--weight-semibold) var(--text-14) / 20px var(--font-sans);
+  font: var(--weight-semibold) var(--text-14) / calc(20 * var(--text-px))
+    var(--font-sans);
   overflow-wrap: anywhere;
 }
 .answer-count {
@@ -3941,7 +3943,7 @@ button.conversation-waiting-chip:hover {
   border-radius: 999px;
   color: var(--text-muted);
   font-size: var(--text-12);
-  line-height: 18px;
+  line-height: calc(18 * var(--text-px));
   white-space: nowrap;
 }
 .answer-visual-frame {
@@ -4114,7 +4116,8 @@ button.conversation-waiting-chip:hover {
 }
 .chat-empty-prompt-label {
   color: var(--text-primary);
-  font: var(--weight-medium) var(--text-14) / 20px var(--font-sans);
+  font: var(--weight-medium) var(--text-14) / calc(20 * var(--text-px))
+    var(--font-sans);
 }
 .chat-empty-prompt-text {
   display: -webkit-box;
@@ -4207,7 +4210,8 @@ button.conversation-waiting-chip:hover {
   border-radius: 999px;
   background: color-mix(in srgb, var(--accent-solid) 8%, var(--surface));
   color: var(--text-primary);
-  font: var(--weight-medium) var(--text-15) / 20px var(--font-sans);
+  font: var(--weight-medium) var(--text-15) / calc(20 * var(--text-px))
+    var(--font-sans);
   cursor: pointer;
 }
 .chat-empty-first-message svg {
@@ -4378,7 +4382,7 @@ button.conversation-waiting-chip:hover {
   box-shadow: none;
   color: var(--text-primary);
   font-size: var(--type-size-reading);
-  line-height: 24px;
+  line-height: calc(24 * var(--text-px));
   outline: none;
 }
 /* Engines with field-sizing grow the field to its text (up to max-height)

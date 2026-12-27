@@ -8,7 +8,7 @@ import {
 } from './evidence';
 import { onPhone, PHONES, smallControls } from './phone-helpers';
 import { fixtureHeaders } from './surface-helpers';
-import { composer, newConversation } from './unified-helpers';
+import { composer, newConversation, openAddResource } from './unified-helpers';
 
 // A phone whose person chose another text size. Smaller: everything stays 44px
 // for a finger. Twice the size: names take a second line,
@@ -278,6 +278,77 @@ test.describe('at 360, text twice the size', () => {
     }
   });
 
+  test('nor in a new chat, a reply’s table and Copy diagnostics', async ({
+    page,
+  }, info) => {
+    await newConversation(page);
+    await largeText(page);
+    await expect.poll(() => linesOnLines(page)).toEqual([]);
+    try {
+      await composer(page).fill('f3 components fixture');
+      await page.getByRole('button', { name: 'Send', exact: true }).tap();
+      await expect(page.locator('.answer-title').first()).toBeVisible();
+      await expect(
+        page.getByRole('button', { name: 'Stop', exact: true }),
+      ).toHaveCount(0);
+      await expect.poll(() => linesOnLines(page)).toEqual([]);
+      await screenshot(page, info, 'phone-large-text-reply');
+    } finally {
+      const reset = await page.request.post('/__f3_fixture/reset', {
+        headers: fixtureHeaders(),
+      });
+      expect(reset.ok()).toBe(true);
+    }
+    await page.goto('/app-v2/settings/system');
+    await page.getByRole('button', { name: 'Copy diagnostics' }).click();
+    await expect(
+      page.getByRole('dialog', { name: 'Copy diagnostics' }),
+    ).toContainText('Row-Bot diagnostics');
+    await largeText(page);
+    await expect.poll(() => linesOnLines(page)).toEqual([]);
+    await screenshot(page, info, 'phone-large-text-diagnostics');
+  });
+
+  test('typing / over a notice shows the commands; the notice comes back after', async ({
+    page,
+  }, info) => {
+    await newConversation(page);
+    await largeText(page);
+    await composer(page).fill('/profile default');
+    await page.getByRole('button', { name: 'Send', exact: true }).tap();
+    const notice = page.getByText('Agent profile: Default', { exact: true });
+    await expect(notice).toBeVisible();
+    await composer(page).fill('/');
+    const commands = page.getByRole('listbox', { name: 'Slash commands' });
+    await expect(commands).toBeVisible();
+    await expect(notice).toBeHidden();
+    await screenshot(page, info, 'phone-large-text-commands');
+    await composer(page).fill('');
+    await expect(commands).toHaveCount(0);
+    await expect(notice).toBeVisible();
+  });
+
+  test('Add resource: its button comes after the name, never on it', async ({
+    page,
+  }, info) => {
+    await newConversation(page);
+    await page.setViewportSize({ ...page.viewportSize()!, height: 667 });
+    await largeText(page);
+    await openAddResource(page);
+    const sheet = page.getByRole('dialog', {
+      name: 'Add resource',
+      exact: true,
+    });
+    const name = sheet.getByRole('textbox', { name: 'Name (optional)' });
+    await expect(name).toBeVisible();
+    // Also while the form is at its top and both are further down.
+    expect(
+      (await box(sheet.getByRole('button', { name: 'Create Deck' }))).y,
+    ).toBeGreaterThanOrEqual(await bottom(name));
+    await name.fill('Allotment plan');
+    await screenshot(page, info, 'phone-large-text-add-resource');
+  });
+
   test('in Settings, a control never lies on words: it goes under them', async ({
     page,
   }, info) => {
@@ -338,12 +409,16 @@ test.describe('at 360, text twice the size', () => {
       .poll(async () => [await size(title), await size(words)])
       .toEqual([titled.map((px) => px * 2), worded.map((px) => px * 2)]);
     await screenshot(page, info, 'phone-large-text-dialog');
-    // What the dialog is for keeps its place on the screen.
-    await expect(
-      dialog.getByRole('button', { name: 'New sandbox' }),
-    ).toBeInViewport({ ratio: 1 });
-    // To its last word, by keyboard.
+    // A row's field stands under its name.
+    expect(
+      (await box(dialog.getByRole('textbox', { name: 'Name' }))).y,
+    ).toBeGreaterThanOrEqual(
+      await bottom(dialog.getByText('Name', { exact: true })),
+    );
+    // What the dialog is for keeps most of the screen.
     const heading = dialog.locator('.dialog-header > div');
+    expect((await box(heading)).height).toBeLessThanOrEqual(667 * 0.4 + 1);
+    // To its last word, by keyboard.
     await heading.focus();
     await expect(heading).toBeFocused();
     await page.keyboard.press('End');

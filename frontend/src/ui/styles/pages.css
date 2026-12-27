@@ -236,7 +236,7 @@
   background: var(--status-info-background);
   color: var(--status-info-text);
   font-size: var(--type-size-metadata);
-  line-height: 20px;
+  line-height: calc(20 * var(--text-px));
   font-weight: var(--weight-medium);
   white-space: nowrap;
 }
@@ -352,7 +352,7 @@
   color: var(--text-secondary);
   font-size: var(--type-size-metadata);
   font-weight: var(--weight-regular);
-  line-height: 18px;
+  line-height: calc(18 * var(--text-px));
 }
 .media-library-meta {
   color: var(--text-muted);
@@ -373,7 +373,7 @@
   background: var(--surface-sunken);
   color: var(--text-secondary);
   font-size: var(--type-size-metadata);
-  line-height: 20px;
+  line-height: calc(20 * var(--text-px));
   white-space: nowrap;
 }
 .media-library-tags-edit {

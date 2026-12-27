@@ -212,6 +212,28 @@
     > .settings-row-extra {
     padding-inline-start: calc(var(--phone-icon-column) + 12px);
   }
+  /* In a dialog, a row's field goes under its name, as on a narrow Settings page. */
+  html[data-large-text] .dialog .settings-row[data-layout='row'] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  html[data-large-text]
+    .dialog
+    .settings-row[data-layout='row']
+    > .settings-row-control {
+    justify-content: flex-start;
+  }
+  html[data-large-text]
+    .dialog
+    .settings-row[data-layout='row']
+    > .settings-row-control
+    > .input {
+    flex: 1 1 10rem;
+  }
+  /* Its button comes after the form: held at the foot, it lies on the field
+     the person types in. */
+  html[data-large-text] .resource-setup .setup-submit {
+    position: static;
+  }
   /* A choice too long for its line wraps rather than lose its end. */
   html[data-large-text]
     .settings-row
