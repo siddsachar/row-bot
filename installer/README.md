@@ -329,8 +329,9 @@ Opened by hand, the Inno Setup installer shows one page with **Install**, then i
    icon's Quit does, on the data folder and port it was opened with (`Row-Bot.exe` 5.5
    and later). Setup waits up to 100 seconds and never ends it by force. If it is still
    open (5.2 to 5.4 can't be asked), Setup offers **Retry** and **Cancel**; a silent run
-   stops with exit code 3 and no window (`/LOG` says why). Either way nothing has changed. An editor's `Row-Bot.exe mcp`
-   bridge keeps running.
+   stops with exit code 3 and no window (`/LOG` says why). Either way nothing has
+   changed. An editor's `Row-Bot.exe mcp` bridge keeps running. An uninstall that is
+   still going is waited for in the same way.
 2. **Remove an install for all users** — a 5.x Row-Bot installed in `Program Files` is
    uninstalled first, with one administrator prompt, so Apps & features does not list
    Row-Bot twice. If the prompt is declined (or the user is not an administrator), the
