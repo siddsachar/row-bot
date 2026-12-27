@@ -12812,7 +12812,8 @@ class ConversationModelStatus(WireModel):
     state: Literal["ready", "unavailable", "missing"]
     reason: str = Field(default="", max_length=256)
     fix: Literal["reconnect", "choose"] | None = None
-    # Free to use: a model of the person's own, on this computer or another.
+    # A server the person runs (Ollama, or an endpoint they marked Local/private): its models load on demand
+    # and have their own settings. It says nothing about where it is or what it costs.
     local: bool = False
     # Where it runs: "remote" is a server the person connected, called ``server_name``; "cloud" a provider's.
     execution_location: Literal["local", "remote", "cloud", "unknown"] = "unknown"

@@ -278,6 +278,47 @@ it('creates through the distinct collision-safe action with editable endpoint fi
   );
 });
 
+it.each([false, true])(
+  "a new endpoint's Execution location follows its address until it is chosen (compact: %s)",
+  async (compact) => {
+    render(<ProviderConfiguration {...options()} compact={compact} />);
+    const add = compact ? 'Add custom endpoint' : 'New endpoint';
+    fireEvent.click(await screen.findByRole('button', { name: add }));
+    const at = (base_url: string) =>
+      fireEvent.change(screen.getByLabelText('Base URL'), {
+        target: { value: base_url },
+      });
+    const place = screen.getByLabelText('Execution location');
+    expect(place).toHaveValue('local');
+    at('https://gateway.example.com/v1');
+    expect(place).toHaveValue('remote');
+    at('http://192.168.1.20:8000/v1');
+    expect(place).toHaveValue('local');
+    fireEvent.change(place, { target: { value: 'remote' } });
+    at('http://127.0.0.1:4000/v1');
+    expect(place).toHaveValue('remote');
+  },
+);
+
+it('a saved endpoint keeps its Execution location when its address changes', async () => {
+  const props = options();
+  render(<ProviderConfiguration {...props} />);
+  await edit();
+  fireEvent.change(screen.getByLabelText('Base URL'), {
+    target: { value: 'https://gateway.example.com/v1' },
+  });
+  await save();
+  expect(props.review).toHaveBeenCalledWith(
+    'provider.endpoint.save',
+    page.revision,
+    expect.objectContaining({
+      base_url: 'https://gateway.example.com/v1',
+      execution_location: 'local',
+    }),
+    expect.any(AbortSignal),
+  );
+});
+
 it('saves exact advanced endpoint fields without starting a model', async () => {
   const props = options();
   render(<ProviderConfiguration {...props} />);

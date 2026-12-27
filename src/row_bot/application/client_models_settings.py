@@ -65,7 +65,7 @@ def _picker(surface: str, current: str, rows: tuple, *, enabled: bool | None = N
                       format_model_choice_label(provider_id, model_id, include_icon=False))[:256],
             "source": "configured_default" if available else "included_value",
             "available": available, "unavailable_reason": None if available else "unavailable",
-            "context_window": None, "billing": provider_billing(provider_id),
+            "context_window": None, "billing": provider_billing(provider_id, model_id),
             "execution_location": where_a_model_runs(current)[0] if parsed else "unknown",
             "reason": "" if available else "This saved model is not available in the local catalog.",
         })

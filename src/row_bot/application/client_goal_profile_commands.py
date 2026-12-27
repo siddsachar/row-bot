@@ -163,8 +163,9 @@ def _cursor(cursor: str | None, revision: str, limit: int) -> int:
 
 def _spend(goal: Mapping[str, Any]) -> dict[str, Any] | None:
     """What a run has cost since it started, from the usage ledger (5.6 K1): "local" when every call ran on this
-    computer, "plan" when any used a subscription's allowance, else "paid" with the approximate price where the
-    provider or catalog gives one. ``None`` before its first call."""
+    computer or the person's network, "plan" when any used a subscription's allowance, else "paid" with the
+    approximate price where the provider or catalog gives one. ``None`` before its first call, and when nothing
+    says what a server's calls cost."""
     from datetime import datetime
 
     from row_bot.providers.catalog import provider_billing
@@ -175,11 +176,11 @@ def _spend(goal: Mapping[str, Any]) -> dict[str, Any] | None:
         usage = usage_summary(since=since, thread_id=str(goal.get("thread_id") or ""))
     except (ValueError, OSError, sqlite3.Error):
         return None
-    kinds = {kind for row in usage["by_model"] if row.get("calls") and (kind := provider_billing(row["provider"]))}
-    if not kinds:
-        return None
+    kinds = {provider_billing(row["provider"], row["model"]) for row in usage["by_model"] if row.get("calls")}
     if kinds == {"local"}:
         return {"billing": "local", "cost_usd": None}
+    if kinds <= {"local", None}:
+        return None
     if "subscription" in kinds:
         return {"billing": "plan", "cost_usd": None}
     cost = usage.get("cost")

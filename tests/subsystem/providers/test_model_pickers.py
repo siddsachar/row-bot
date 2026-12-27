@@ -319,13 +319,16 @@ def test_a_pickers_models_say_where_they_run(saved_state, tmp_path):
     from row_bot.api.v1.routes import cached_choices
 
     providers = tmp_path / "providers.json"
-    for address, runs in (("http://127.0.0.1:9/v1", "local"), ("http://192.168.1.20:8000/v1", "remote")):
+    for address, runs, billing in (("http://127.0.0.1:9/v1", "local", "local"),
+                                   ("http://192.168.1.20:8000/v1", "remote", "local"),
+                                   ("https://gateway.example.com/v1", "remote", None)):
         _vllm_endpoint(tmp_path, PROVEN)
         providers.write_text(providers.read_text(encoding="utf-8").replace("http://127.0.0.1:9/v1", address),
                              encoding="utf-8")
-        assert _options("brain")[VLLM]["execution_location"] == runs
+        shown = _options("brain")[VLLM]
+        assert (shown["execution_location"], shown["billing"]) == (runs, billing)
         [choice] = [model for model in cached_choices()["models"] if model["model_ref"] == VLLM]
-        assert choice["execution_location"] == runs
+        assert (choice["execution_location"], choice["billing"]) == (runs, billing)
     assert _options("brain")[SONNET]["execution_location"] == "cloud"
 
 

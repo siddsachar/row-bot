@@ -64,7 +64,8 @@ export function billingLabel(
   billing: ModelChoice['billing'],
   where?: ModelChoice['execution_location'],
 ): string {
-  if (billing === 'local' && where === 'remote') return 'Free';
+  if (billing === 'local' && (where === 'remote' || where === 'cloud'))
+    return 'Free';
   return billing ? BILLING_LABELS[billing] : '';
 }
 

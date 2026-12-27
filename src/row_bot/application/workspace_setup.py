@@ -645,11 +645,11 @@ def model_status(service: Any, controls: dict, conversation_id: str = "") -> dic
                 "backup_name": ""}
     model_ref = str(selection.get("model_ref") or "")
     provider_id = str(selection.get("provider_id") or "")
-    from row_bot.providers.catalog import provider_billing
+    from row_bot.providers.catalog import is_own_model_server
     from row_bot.providers.resolution import where_a_model_runs
 
     where, server_name = where_a_model_runs(model_ref)
-    base = {"local": provider_billing(provider_id) == "local", "execution_location": where,
+    base = {"local": is_own_model_server(provider_id), "execution_location": where,
             "server_name": server_name, "sees_images": sees_images(model_ref), "backup_name": ""}
     if service.readiness_factory is not None:
         ready = bool(service.readiness_factory(controls))

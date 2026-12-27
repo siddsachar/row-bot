@@ -357,8 +357,8 @@ def picker_options(
     choosing = {row.provider_id for row in rows if starred_for_job(row)}
     # Each provider is named once for the whole list, not once per model.
     names: dict[str, str] = {}
-    # Where each runs, too: only Ollama has models in more than one place (its own cloud's).
-    places: dict[tuple[str, bool], str] = {}
+    # Where each runs and how it is paid for, too: only Ollama has models in more than one place (its own cloud's).
+    places: dict[tuple[str, bool], tuple[str, str | None]] = {}
     options = []
     for row in rows:
         known = bool(row.categories)
@@ -380,15 +380,16 @@ def picker_options(
             names[row.provider_id] = provider_display_label(row.provider_id)
         place = (row.provider_id, row.provider_id == "ollama" and is_ollama_cloud_offload_model(row.model_id))
         if place not in places:
-            places[place] = where_a_model_runs(row.selection_ref)[0]
+            places[place] = (where_a_model_runs(row.selection_ref)[0],
+                             provider_billing(row.provider_id, row.model_id))
         options.append({
             "selection_ref": row.selection_ref, "provider_id": row.provider_id,
             "label": format_model_choice_label(row.provider_id, row.model_id, row.display_name, include_icon=False,
                                                provider_label=names[row.provider_id])[:256],
             "source": row.source[:80], "available": unavailable is None,
             "unavailable_reason": unavailable, "reason": reason[:256],
-            "context_window": row.context_window or None, "billing": provider_billing(row.provider_id),
-            "execution_location": places[place],
+            "context_window": row.context_window or None, "billing": places[place][1],
+            "execution_location": places[place][0],
             # It can't use tools: chat only (I15).
             "chat_only": row.runtime_mode == "chat_only",
         })
