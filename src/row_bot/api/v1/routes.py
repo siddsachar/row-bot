@@ -13516,12 +13516,12 @@ def create_router(
 
     @router.get("/approvals/{approval_id}")
     async def approval_view(
-        approval_id: str, request: Request, include_summary: bool = False
+        approval_id: str, request: Request, include_summary: bool = False, whole: bool = False
     ) -> JSONResponse:
         # The card the person is looking at, like a conversation view: it does
         # not wait behind the background reads that a reply sets off.
         current = await session(request, lane="view")
-        view = await call(service.get_approval, approval_id)
+        view = await call(service.get_approval, approval_id, whole=whole)
         ttl = 300.0
         if view.get("expires_at"):
             expiry = datetime.fromisoformat(view["expires_at"].replace("Z", "+00:00"))
@@ -13547,6 +13547,8 @@ def create_router(
                 "actions",
                 "changed",
                 "file_changes",
+                "changes",
+                "cut",
                 "risk_class",
                 "scope",
                 "safe_argument_summary",

@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from tests.contracts.client_platform.test_headless_lifecycle import platform, submit  # noqa: F401
+from tests.helpers.stored_text import files_holding
 
 pytestmark = pytest.mark.subsystem
 
@@ -18,6 +19,7 @@ class _Sandbox:
     def __init__(self) -> None:
         self.record = "pending"
         self.reads = 0
+        self.asks: dict = {}  # More of what its card shows.
 
     def waiting(self, _chat: str = "") -> list:
         return [SimpleNamespace(approval_id="appr-1", chat="chat-1")]
@@ -30,7 +32,7 @@ class _Sandbox:
     def approval(self, _approval_id: str) -> dict:
         self.reads += 1
         return {"id": "appr-1", "revision": "0", "nonce": f"nonce-{self.reads}", "action_digest": "digest",
-                "action_label": "workspace_delete_file", "reason": "Delete file: 'notes-552.txt'"}
+                "action_label": "workspace_delete_file", "reason": "Delete file: 'notes-552.txt'", **self.asks}
 
     def resolve(self, _approval_id: str, view: dict, *, approve: bool, answers=None) -> None:
         from row_bot.sandbox_chat import NoLongerWaiting
@@ -45,7 +47,7 @@ class _Sandbox:
 
 
 @pytest.fixture
-def asked(platform, monkeypatch):  # noqa: F811
+def asked(platform, monkeypatch, request):  # noqa: F811
     """(the sandbox, this chat's waiting cards as a function), once a turn here asked the person."""
     from langchain_core.tools import tool
 
@@ -55,6 +57,7 @@ def asked(platform, monkeypatch):  # noqa: F811
 
     monkeypatch.setattr(sandbox_use, "_TOLD_NO", {})  # Every test's message has the same id here.
     box = _Sandbox()
+    box.asks = getattr(request, "param", {})
     monkeypatch.setattr(sandboxes, "get", lambda _id: SimpleNamespace(sandbox_id="box-1", name="Demo",
                                                                       status="running"))
     monkeypatch.setattr(sandbox_chat, "signed_in", lambda _id, act: act(box))
@@ -102,6 +105,34 @@ def test_one_answer_here_is_the_sandboxs_own_record_even_after_the_card_was_read
     assert asked.box.record == record
     [*_, last] = asked.model.seen
     assert f"My record says {record}." in str(last[-1].content)
+
+
+CHANGE = "Changes notes.txt (+1 −1)\n@@ -1 +1 @@\n-zebra-kumquat\n+Tea"
+
+
+@pytest.mark.parametrize("asked", [{"action_label": "workspace_write_file", "question": "Replace notes.txt in the workspace?",
+                                    "reason": "Row-Bot will overwrite notes.txt.", "changes": [CHANGE]}], indirect=True)
+def test_a_sandboxs_file_card_shows_its_change_here_and_keeps_none_of_it(asked, platform, tmp_path):  # noqa: F811
+    [card] = asked.cards()
+
+    assert platform.get_approval(card, whole=True)["changes"] == [CHANGE]
+    assert files_holding(b"zebra-kumquat", tmp_path) == []
+
+    platform._resolve_approval(card, {"decision": "approve"})
+    assert asked.cards() == [] and asked.box.record == "approved"
+
+
+@pytest.mark.parametrize("asked", [{"changes": [CHANGE]}], indirect=True)
+def test_a_sandboxs_file_card_from_before_a_restart_is_asked_again(asked, platform):  # noqa: F811
+    from row_bot import waiting_changes
+
+    [card] = asked.cards()
+    waiting_changes._WAITING.clear()
+
+    platform._resolve_approval(card, {"decision": "approve"})
+
+    assert asked.cards() == [] and asked.box.record == "pending"
+    assert "couldn't show what appr-1 changes" in str(asked.model.seen[-1][-1].content)
 
 
 @pytest.mark.parametrize("decision", ["approve", "reject"])

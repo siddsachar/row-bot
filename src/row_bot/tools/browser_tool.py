@@ -1874,7 +1874,7 @@ _SANDBOX_STILL_NO = _SANDBOX_TOLD_NO.replace("the person was asked and didn't ap
 
 
 def _sandbox_ask_and_answer(item: Any, approval_id: str, decision: str = "") -> str:
-    from row_bot import questions, sandbox_chat, sandbox_use
+    from row_bot import questions, sandbox_chat, sandbox_use, waiting_changes
     from row_bot.approval_policy import decision_for_action, normalize_approval_mode
     from row_bot.sandboxes import called
     from row_bot.tools import approval_gate
@@ -1932,8 +1932,18 @@ def _sandbox_ask_and_answer(item: Any, approval_id: str, decision: str = "") -> 
         card = _sandbox_approval(item, view)
         approve = False
         if not (held := sandbox_use.told_no(item.sandbox_id, card)):
-            approve, line = approval_gate.person_approval(
-                card, binding=binding, reason="Only you answer what a sandbox waits on.")
+            def ask(asked: dict[str, Any]) -> tuple[bool, str]:
+                return approval_gate.person_approval(asked, binding=binding,
+                                                     reason="Only you answer what a sandbox waits on.")
+
+            if view.get("changes"):  # A file's change is shown here as it is there, and kept nowhere either.
+                (approve, line), unseen = waiting_changes.ask_showing(
+                    {**card, "binding": binding}, lambda: [str(change) for change in view["changes"]], ask)
+                if approve and unseen:
+                    return (f"Not answered, so it still waits: Row-Bot restarted, so the person's card couldn't show "
+                            f"what {approval_id} changes. Answer it again; they'll be asked with the change.")
+            else:
+                approve, line = ask(card)
             if line == approval_gate.APPROVAL_CHANGED:  # Neither a yes nor a no to what it asks now.
                 return f"What it asks changed after the person answered, so it still waits: {approval_id}."
             if not approve:

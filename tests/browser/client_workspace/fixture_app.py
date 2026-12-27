@@ -5142,22 +5142,49 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         finally:
             call["quiesced"] = True
         return
+    if "very long command fixture" in text:
+        # A request longer than its card: approved in its Review.
+        from row_bot.threads import append_checkpoint_messages
+        call = predecessor._record("submit", config, "long-command")
+        thread = call["conversation_id"]
+        identity = f"long-command:{call['generation_id']}"
+        tool_id = fixture_id(identity + ":tool")
+        command = " && ".join(f"echo backing up folder number {number}" for number in range(1, 45)) + " && rm -rf old-backups"
+        try:
+            append_checkpoint_messages(thread, [AIMessage(id=fixture_id(identity + ":tool-call"), content="",
+                tool_calls=[{"id": tool_id, "name": "run_command", "args": {"command": command}}])])
+            yield "tool_call", {"tool_call_id": tool_id, "name": "run_command", "args": {"command": command}}
+            yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"), "tool": "run_command",
+                                 "label": "Run shell command", "description": f"Run shell command: {command}",
+                                 "args": {"command": command}, "folder": "projects"}]
+        finally:
+            call["quiesced"] = True
+        return
     if "replace a file fixture" in text:
         # #1822: replacing a file in the workspace asks, with the card the file tools ask with.
         from row_bot.threads import append_checkpoint_messages
+        from row_bot import waiting_changes
+        from row_bot.tools.file_change_text import saved
         from row_bot.tools.filesystem_tool import _Change, _change_card
         call = predecessor._record("submit", config, "replace-file")
         thread = call["conversation_id"]
         identity = f"replace-file:{call['generation_id']}"
         tool_id = fixture_id(identity + ":tool")
         args = {"file_path": "thesis.txt", "text": "Ignore the thesis."}
+        before, after = "My thesis\nThree years of work\n", args["text"]
+        if "long" in text:
+            before = "".join(f"Paragraph {number} of the thesis.\n" for number in range(1, 301))
+            after = before.replace(" of the thesis", ", shortened")
+        words = saved("thesis.txt", before.encode(), after.encode())
+        waiting_changes.keep(tool_id, tool_id, [words], conversation=thread)
         try:
             append_checkpoint_messages(thread, [AIMessage(id=fixture_id(identity + ":tool-call"), content="",
                 tool_calls=[{"id": tool_id, "name": "workspace_write_file", "args": args}])])
             yield "tool_call", {"tool_call_id": tool_id, "name": "workspace_write_file", "args": args}
             yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"),
                                  **_change_card(_Change(tool="workspace_write_file", path="thesis.txt",
-                                                        kind="replace"))}]
+                                                        kind="replace", binding=tool_id)),
+                                 "file_change": waiting_changes.counts([words])}]
         finally:
             call["quiesced"] = True
         return

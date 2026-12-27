@@ -2329,14 +2329,14 @@
           "default": null
         },
         "after": {
-          "maxLength": 240,
+          "maxLength": 1000100,
           "minLength": 1,
           "title": "After",
           "type": "string"
         },
         "before": {
           "default": "",
-          "maxLength": 240,
+          "maxLength": 1000100,
           "title": "Before",
           "type": "string"
         },

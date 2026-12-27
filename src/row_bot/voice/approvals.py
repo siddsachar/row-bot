@@ -6,7 +6,7 @@ the kinds "Allow in this chat" may cover (``approval_grants.approval_kinds``),
 which never include actions that reach other people, cost money, delete,
 publish code, read private data, carry a high risk, or that only the person
 may approve. Voice narrows that further: exactly one action, and never a
-command, an app's tool, the computer, a paid call, a setting, a question or a
+command, a request too long for its card, an app's tool, the computer, a paid call, a setting, a question or a
 setup card, or an action that writes or replaces files, cancels, uploads or
 answers for the person. Everything else needs a tap.
 """
@@ -25,6 +25,8 @@ _TAP_WORDS = re.compile(
 )
 _TAP_FIELDS = ("person_only", "binding", "x_post", "memory_save", "price", "setup", "change", "questions")
 _SUMMARY_CHARS = 160
+# A card shows no more than this of a request, and has Review in Approve's place then (``approval-inline.ts``).
+_CARD_CHARS, _CARD_LINES = 700, 8
 
 
 def _items(interrupt: Any) -> list[Any]:
@@ -34,6 +36,7 @@ def _items(interrupt: Any) -> list[Any]:
 def voice_may_answer(interrupt: Any) -> bool:
     """True only for one action the approval system lets be approved again for the chat, and voice's own narrowing."""
     from row_bot.application.approval_grants import approval_kinds
+    from row_bot.approval_messages import said_in_full
     from row_bot.questions import question_item
 
     items = _items(interrupt)
@@ -43,6 +46,9 @@ def voice_may_answer(interrupt: Any) -> bool:
     tool = str(item.get("tool") or "")
     if (not tool or tool in _TAP_TOOLS or tool.startswith(("mcp_", "computer")) or any(item.get(key) for key in _TAP_FIELDS)
             or _TAP_WORDS.search(tool) or _TAP_WORDS.search(str(item.get("label") or ""))):
+        return False
+    said = str(item.get("description") or item.get("reason") or "")
+    if len(said) > _CARD_CHARS or len(said.splitlines()) > _CARD_LINES or said_in_full(item) != (said.strip(), True):
         return False
     return approval_kinds(interrupt) is not None
 

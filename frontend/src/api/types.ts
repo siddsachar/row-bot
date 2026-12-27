@@ -2441,7 +2441,12 @@ export interface ClientTransport {
     cursor?: string,
     signal?: AbortSignal,
   ): Promise<Wire.WorkspaceChangeSetFiles>;
-  approval?(identity: string, signal?: AbortSignal): Promise<Wire.ApprovalView>;
+  /** `whole`: every word of what it asks, and what its files would change. */
+  approval?(
+    identity: string,
+    signal?: AbortSignal,
+    whole?: boolean,
+  ): Promise<Wire.ApprovalView>;
   content?(
     conversation: string,
     message: string,

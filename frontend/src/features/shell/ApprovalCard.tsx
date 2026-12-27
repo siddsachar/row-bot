@@ -43,7 +43,7 @@ import {
 } from '../../ui/primitives';
 import { absoluteTime, humanizeToken, relativeTime } from '../../ui/format';
 import { PHONE_LAYOUT, useMedia } from '../../ui/use-media';
-import SandboxKeepCard from './SandboxKeepCard';
+import SandboxKeepCard, { keepIsCut } from './SandboxKeepCard';
 import FolderSetupCard from './FolderSetupCard';
 import { BrowserThumbnail } from '../browser/BrowserThumbnail';
 import { ComputerThumbnail } from './ComputerStep';
@@ -53,6 +53,7 @@ import {
   actionWords,
   answeredWords,
   answerWords,
+  approvalCut,
   fieldsWritten,
   LONG_REASON,
   reasonWords,
@@ -60,6 +61,7 @@ import {
 } from './approval-inline';
 import XPostDetails, { XPostEditor } from './XPostDetails';
 import { resolveApproval } from './resolve-approval';
+import { closeReview, openReview } from './review-sheet';
 import { AlwaysAllowSheet } from './AlwaysAllow';
 import { AppIcon } from '../apps/parts';
 import { WaitingSince } from './waiting-since';
@@ -287,27 +289,89 @@ function ChangeText({ text }: { text: string }) {
   );
 }
 
-/** Whether a card shows only the first lines of a text: Details has the rest, and the card says so. */
+// How much of a file's change Review shows at first; "Show all of it" opens the rest.
+const FIRST_LINES = 200;
+const FIRST_CHARACTERS = 16_000;
+
+/** A change's first lines, and how many more there are; null when it is short enough to show whole. */
+export function firstLines(
+  text: string,
+): { text: string; more: number } | null {
+  const lines = text.split('\n');
+  if (lines.length <= FIRST_LINES && text.length <= FIRST_CHARACTERS)
+    return null;
+  const first = lines
+    .slice(0, FIRST_LINES)
+    .join('\n')
+    .slice(0, FIRST_CHARACTERS);
+  return { text: first, more: lines.length - first.split('\n').length };
+}
+
+/** What the files a card is about would change, in Review: a long one by its first lines until all of it is opened. */
+function WaitingChanges({
+  changes,
+  opened,
+}: {
+  changes: string[];
+  opened: boolean;
+}) {
+  return (
+    <section className="approval-card-changes" aria-label="What changes">
+      {changes.map((text, index) => {
+        const first = opened ? null : firstLines(text);
+        return (
+          <div key={index} className="approval-card-file">
+            <ChangeText text={first ? first.text : text} />
+            {first && (
+              <small className="approval-card-meta">
+                {first.more
+                  ? `and ${first.more.toLocaleString()} more ${first.more === 1 ? 'line' : 'lines'}`
+                  : 'and more of this line'}
+              </small>
+            )}
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
+/** Whether a card shows only the first lines of a text: Review has the rest, and the card says so. */
 function isLong(text: string, characters = LONG_REASON, lines = 8): boolean {
   return text.length > characters || text.split('\n').length > lines;
 }
+/** How much of the one argument that says what a tool does a card shows. */
+const ARGUMENT = 400;
 const longAction = (words: string) => isLong(words, 400, 6);
 /** A one-line change with the lines around it always shows whole. */
 const longChange = (words: string) => isLong(words, 900, 10);
 
-/** Said under a text the card doesn't show to its end: nothing is approved unread without knowing it. */
-function MoreInDetails({ texts }: { texts: string[] }) {
-  if (!texts.length) return null;
-  const cut = texts
-    .map((text) => /\(cut here: ([\d,]+) characters in all\)$/.exec(text)?.[1])
-    .filter(Boolean);
+/** Whether the card shows less than the server sent of it: lines clamped in chat.css, or an argument's start. */
+function longOnCard(view: ApprovalView): boolean {
+  if (view.payment || view.memory_text || view.setting_change) return false;
+  if (view.x_post)
+    return (
+      isLong(view.x_post.text ?? '') || isLong(view.x_post.target_text ?? '')
+    );
+  if (view.actions?.length)
+    return view.actions.some(view.file_changes ? longChange : longAction);
   return (
-    <small className="approval-card-meta approval-card-long">
-      {!cut.length
-        ? 'There’s more than fits here. Read it all in Details.'
-        : texts.length === 1
-          ? `This is ${cut[0]} characters long, too long to show in full. Details shows how it starts.`
-          : 'Some of these are too long to show in full. Details shows how each starts, and how long it is.'}
+    (view.file_changes ? longChange : isLong)(reasonWords(view)) ||
+    (!fieldsWritten(view) &&
+      keyArgument(view.safe_argument_summary, ARGUMENT).length >= ARGUMENT)
+  );
+}
+
+/** In Review, under what Row-Bot itself doesn't have to its end: said before anyone approves it. */
+function StillCut({ texts }: { texts: string[] }) {
+  const long = texts
+    .map((text) => /\(cut here: ([\d,]+) characters in all\)/.exec(text)?.[1])
+    .find(Boolean);
+  return (
+    <small className="approval-card-meta approval-card-long" role="note">
+      {long
+        ? `This is ${long} characters long, too long to show in full. You see how it starts.`
+        : 'Where this ends in “…”, there may be more than Row-Bot can show.'}
     </small>
   );
 }
@@ -316,9 +380,12 @@ function MoreInDetails({ texts }: { texts: string[] }) {
 function ActionList({
   actions,
   fileChanges,
+  whole,
 }: {
   actions: string[];
   fileChanges?: boolean;
+  /** Review: each to its end. */
+  whole?: boolean;
 }) {
   return (
     <ol className="approval-card-actions-list">
@@ -326,7 +393,8 @@ function ActionList({
         <li
           key={index}
           data-long={
-            (fileChanges ? longChange : longAction)(words) || undefined
+            (!whole && (fileChanges ? longChange : longAction)(words)) ||
+            undefined
           }
         >
           {fileChanges ? (
@@ -360,7 +428,11 @@ function ApprovalDetails({
   return (
     <div className="approval-detail stack">
       {view.actions?.length ? (
-        <ActionList actions={view.actions} fileChanges={view.file_changes} />
+        <ActionList
+          actions={view.actions}
+          fileChanges={view.file_changes}
+          whole
+        />
       ) : (
         <p className="approval-detail-reason">
           {view.file_changes ? (
@@ -502,6 +574,7 @@ export default function ApprovalCard({
   onResolved,
   notice = false,
   shortcut = true,
+  review = false,
   onLater,
 }: {
   id: string;
@@ -518,6 +591,12 @@ export default function ApprovalCard({
   notice?: boolean;
   /** False where several cards share a page (Home's Review): Ctrl+Enter answers none of them. */
   shortcut?: boolean;
+  /**
+   * The card in its Review: all of the request, however long, so Approve is
+   * here once all of it is shown. Elsewhere a request that doesn't show whole
+   * has Review in Approve's place.
+   */
+  review?: boolean;
   /** Not now: Home's Review sets the card aside; it keeps waiting. */
   onLater?: () => void;
 }) {
@@ -529,10 +608,12 @@ export default function ApprovalCard({
   const [busy, setBusy] = useState(false);
   const [resolution, setResolution] = useState('');
   const [editing, setEditing] = useState(false);
+  // All of a long change was opened: here in Review, or a sandbox's item on its card.
+  const [opened, setOpened] = useState(false);
   useEffect(() => {
     const abort = new AbortController();
     void controller
-      .approval(id, abort.signal)
+      .approval(id, abort.signal, review)
       .then(setView)
       .catch((error) => {
         if (abort.signal.aborted) return;
@@ -541,7 +622,7 @@ export default function ApprovalCard({
         else setError(failure.message);
       });
     return () => abort.abort();
-  }, [controller, id, notice]);
+  }, [controller, id, notice, review]);
   async function resolve(
     decision: 'approve' | 'reject',
     allow = false,
@@ -671,6 +752,37 @@ export default function ApprovalCard({
       setBusy(false);
     }
   }
+  // What the card doesn't show to its end is approved only once it was opened.
+  const keep = view?.sandbox_keep ?? null;
+  const unread = !view
+    ? false
+    : keep
+      ? keepIsCut(keep) && !opened
+      : review
+        ? !opened && Boolean(view.changes?.some((text) => firstLines(text)))
+        : approvalCut(view) || longOnCard(view);
+  /** In Approve's place while some of the request isn't shown: opens the rest. */
+  function read(from?: HTMLElement) {
+    if (keep || review) setOpened(true);
+    else
+      openReview(overlay, {
+        returnFocusTo: from,
+        content: (
+          <ApprovalCard
+            id={id}
+            conversationId={conversationId}
+            onAllowInChat={onAllowInChat}
+            shortcut={false}
+            review
+            onResolved={() => {
+              setResolution('Answered.');
+              onResolved?.();
+              closeReview(overlay);
+            }}
+          />
+        ),
+      });
+  }
   const setup = view?.setup ?? hint?.setup ?? null;
   const questions = view?.questions?.length
     ? view.questions
@@ -700,7 +812,8 @@ export default function ApprovalCard({
       )
         return;
       event.preventDefault();
-      void resolve('approve');
+      if (unread) read();
+      else void resolve('approve');
     };
     document.addEventListener('keydown', key);
     return () => document.removeEventListener('keydown', key);
@@ -722,12 +835,14 @@ export default function ApprovalCard({
   // A post on X (N7) shows exactly what goes out, and as whom, in place of the reason.
   const post = view?.x_post ?? null;
   const longReason =
-    !!view && (view.file_changes ? longChange : isLong)(reasonWords(view));
+    !!view &&
+    !review &&
+    (view.file_changes ? longChange : isLong)(reasonWords(view));
   // The reason names every field already when an app's tool asks; the key argument would repeat one.
   const argument =
     post || (view && fieldsWritten(view))
       ? ''
-      : keyArgument(view?.safe_argument_summary, 400);
+      : keyArgument(view?.safe_argument_summary, review ? Infinity : ARGUMENT);
   const settled = busy || Boolean(resolution);
   // A payment's button says what it does: "Pay £60.00". When an earlier
   // payment may have gone through, the person says they checked.
@@ -746,7 +861,27 @@ export default function ApprovalCard({
       {answers.reject}
     </Button>
   );
-  const approve = (
+  const readRest = (
+    <Button
+      variant="primary"
+      aria-label={review ? 'Show all of it' : 'Review'}
+      aria-keyshortcuts={
+        notice || !shortcut ? undefined : 'Control+Enter Meta+Enter'
+      }
+      disabled={settled}
+      onClick={(event) => read(event.currentTarget)}
+    >
+      {review ? 'Show all of it' : 'Review'}
+      {!notice && shortcut && keyboard && (
+        <span aria-hidden className="approval-card-kbd">
+          <Kbd keys="Mod+Enter" />
+        </span>
+      )}
+    </Button>
+  );
+  const approve = unread ? (
+    readRest
+  ) : (
     <Button
       variant="primary"
       aria-label={approveLabel}
@@ -764,7 +899,8 @@ export default function ApprovalCard({
       )}
     </Button>
   );
-  const details = view && (
+  // Review has all that Details has to say of the request, so a card with Review needs no Details beside it.
+  const details = view && !(unread && !review) && (
     <Button
       variant="ghost"
       disabled={settled}
@@ -778,7 +914,7 @@ export default function ApprovalCard({
               approveLabel={approveLabel}
               rejectLabel={answers.reject}
               decide={
-                phone
+                phone && !unread
                   ? (decision) => {
                       overlay.close();
                       void resolve(decision);
@@ -819,7 +955,7 @@ export default function ApprovalCard({
           },
         ]
       : []),
-    ...(view?.repeatable
+    ...(view?.repeatable && !unread
       ? [
           {
             label: 'Allow in this chat',
@@ -829,7 +965,7 @@ export default function ApprovalCard({
           },
         ]
       : []),
-    ...(view?.rule_eligible
+    ...(view?.rule_eligible && !unread
       ? [
           {
             label: 'Always allow…',
@@ -839,7 +975,7 @@ export default function ApprovalCard({
           },
         ]
       : []),
-    ...(offersAuto
+    ...(offersAuto && !unread
       ? [
           {
             label: 'Use Auto in this chat',
@@ -942,7 +1078,6 @@ export default function ApprovalCard({
       </aside>
     );
   // Keeping one of a sandbox's workflows, skills or agents here (X2).
-  const keep = view?.sandbox_keep ?? null;
   if (keep)
     return (
       <SandboxKeepCard
@@ -952,6 +1087,8 @@ export default function ApprovalCard({
         phone={phone}
         keyboard={keyboard}
         shortcut={shortcut}
+        opened={opened}
+        onOpen={() => setOpened(true)}
         resolution={resolution}
         error={error}
         onDecide={(decision) => void resolve(decision)}
@@ -1024,21 +1161,25 @@ export default function ApprovalCard({
           >
             <X size={16} aria-hidden />
           </IconButton>
-          <Button
-            variant="primary"
-            aria-keyshortcuts={
-              shortcut ? 'Control+Enter Meta+Enter' : undefined
-            }
-            disabled={settled}
-            onClick={() => void resolve('approve')}
-          >
-            {turnOn ? 'Turn on' : (selfAction?.verb ?? 'Change')}
-            {keyboard && shortcut && (
-              <span aria-hidden className="approval-card-kbd">
-                <Kbd keys="Mod+Enter" />
-              </span>
-            )}
-          </Button>
+          {unread ? (
+            readRest
+          ) : (
+            <Button
+              variant="primary"
+              aria-keyshortcuts={
+                shortcut ? 'Control+Enter Meta+Enter' : undefined
+              }
+              disabled={settled}
+              onClick={() => void resolve('approve')}
+            >
+              {turnOn ? 'Turn on' : (selfAction?.verb ?? 'Change')}
+              {keyboard && shortcut && (
+                <span aria-hidden className="approval-card-kbd">
+                  <Kbd keys="Mod+Enter" />
+                </span>
+              )}
+            </Button>
+          )}
         </div>
         {resolution && (
           <p role="status" className="approval-card-status">
@@ -1109,51 +1250,45 @@ export default function ApprovalCard({
                 onCancel={() => setEditing(false)}
               />
             ) : post ? (
-              <XPostDetails post={post} />
+              <XPostDetails post={post} whole={review} />
             ) : payment ? (
               <PaymentParts payment={payment} />
             ) : view.actions?.length ? (
-              <>
-                <ActionList
-                  actions={view.actions}
-                  fileChanges={view.file_changes}
-                />
-                <MoreInDetails
-                  texts={view.actions.filter(
-                    view.file_changes ? longChange : longAction,
-                  )}
-                />
-              </>
+              <ActionList
+                actions={view.actions}
+                fileChanges={view.file_changes}
+                whole={review}
+              />
             ) : (
-              <>
-                <span
-                  className="approval-card-reason"
-                  data-fields={
-                    fieldsWritten(view) ||
-                    reasonWords(view).includes('\n') ||
-                    undefined
-                  }
-                  data-long={longReason || undefined}
-                >
-                  {view.file_changes ? (
-                    <ChangeText text={reasonWords(view)} />
-                  ) : (
-                    <ReasonText text={reasonWords(view)} />
-                  )}
-                </span>
-                <MoreInDetails
-                  texts={
-                    longReason
-                      ? [reasonWords(view)]
-                      : argument.length >= 400
-                        ? [argument]
-                        : []
-                  }
-                />
-              </>
+              <span
+                className="approval-card-reason"
+                data-fields={
+                  fieldsWritten(view) ||
+                  reasonWords(view).includes('\n') ||
+                  undefined
+                }
+                data-long={longReason || undefined}
+              >
+                {view.file_changes ? (
+                  <ChangeText text={reasonWords(view)} />
+                ) : (
+                  <ReasonText text={reasonWords(view)} />
+                )}
+              </span>
             )}
             {argument && (
               <code className="approval-card-argument">{argument}</code>
+            )}
+            {review && !!view.changes?.length && (
+              <WaitingChanges changes={view.changes} opened={opened} />
+            )}
+            {review && view.cut && (
+              <StillCut texts={[reasonWords(view), ...(view.actions ?? [])]} />
+            )}
+            {unread && !review && (
+              <small className="approval-card-meta approval-card-long">
+                There’s more to read. Review shows all of it.
+              </small>
             )}
             {view.sandbox?.hint && (
               <small className="approval-card-meta">{view.sandbox.hint}</small>

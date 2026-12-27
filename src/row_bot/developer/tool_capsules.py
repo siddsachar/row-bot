@@ -959,6 +959,21 @@ Repository brief:
     )
 
 
+_MANIFEST = "row-bot-custom-tool.json"
+_MANIFESTS = (_MANIFEST, ".row-bot-custom-tool.json", "custom-tool.json", "row-bot-capsule.json",
+              ".row-bot-capsule.json", "capsule.json")
+
+
+def manifest_to_write(folder: str | Path, *, overwrite: bool) -> tuple[Path | None, bool]:
+    """The file that creating a Custom Tool writes into its *folder*, and whether it replaces one; None when the one
+    there is kept."""
+    root = Path(folder).expanduser().resolve()
+    there = next((root / name for name in _MANIFESTS if (root / name).exists()), None)
+    if there is not None and not overwrite:
+        return None, False
+    return there or root / _MANIFEST, there is not None
+
+
 def write_capsule_manifest(
     installed_path: str,
     proposal: CapsuleManifestProposal | dict,
@@ -968,28 +983,9 @@ def write_capsule_manifest(
     root = Path(installed_path).expanduser().resolve()
     if not root.exists() or not root.is_dir():
         raise ValueError(f"Custom Tool folder does not exist: {installed_path}")
-    existing_manifest_path = next(
-        (
-            root / filename
-            for filename in (
-                "row-bot-custom-tool.json",
-                ".row-bot-custom-tool.json",
-                "custom-tool.json",
-                "row-bot-capsule.json",
-                ".row-bot-capsule.json",
-                "row-bot-custom-tool.json",
-                ".row-bot-custom-tool.json",
-                "row-bot-capsule.json",
-                ".row-bot-capsule.json",
-                "capsule.json",
-            )
-            if (root / filename).exists()
-        ),
-        None,
-    )
-    manifest_path = existing_manifest_path or root / "row-bot-custom-tool.json"
-    if manifest_path.exists() and not overwrite:
-        raise FileExistsError(f"Custom Tool config already exists: {manifest_path}")
+    manifest_path, _replaces = manifest_to_write(root, overwrite=overwrite)
+    if manifest_path is None:
+        raise FileExistsError(f"Custom Tool config already exists in {root}")
     payload = proposal.to_manifest() if isinstance(proposal, CapsuleManifestProposal) else dict(proposal)
     commands = payload.get("commands", [])
     if not isinstance(commands, list) or not commands:
@@ -1365,23 +1361,7 @@ def create_tool_from_draft(draft_id: str, *, overwrite: bool = False, community:
     draft = get_custom_tool_draft(draft_id)
     _append_unique_warnings(draft, _custom_tool_readiness_warnings(draft))
     proposal = draft.to_proposal()
-    root = Path(draft.installed_path).expanduser().resolve()
-    manifest_exists = any(
-        (root / filename).exists()
-        for filename in (
-            "row-bot-custom-tool.json",
-            ".row-bot-custom-tool.json",
-            "custom-tool.json",
-            "row-bot-capsule.json",
-            ".row-bot-capsule.json",
-            "row-bot-custom-tool.json",
-            ".row-bot-custom-tool.json",
-            "row-bot-capsule.json",
-            ".row-bot-capsule.json",
-            "capsule.json",
-        )
-    )
-    if not manifest_exists or overwrite:
+    if manifest_to_write(draft.installed_path, overwrite=overwrite)[0] is not None:
         write_capsule_manifest(draft.installed_path, proposal, overwrite=overwrite)
     tool = register_capsule(draft.source_url, installed_path=draft.installed_path, community=community)
     draft.created_tool_id = tool.id

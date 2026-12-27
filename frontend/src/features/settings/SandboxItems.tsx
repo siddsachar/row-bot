@@ -51,6 +51,8 @@ export function SandboxItems({
   const [items, setItems] = useState<RowBotSandboxItems | null>(null);
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
   const [lines, setLines] = useState<string[]>([]);
+  // The item whose whole change was opened on its card.
+  const [opened, setOpened] = useState<unknown>(null);
   const [keep, setKeep] = useState<{
     ref: string;
     view: RowBotSandboxKeepView;
@@ -156,6 +158,8 @@ export function SandboxItems({
             phone={phone}
             keyboard={false}
             shortcut={false}
+            opened={opened === keep}
+            onOpen={() => setOpened(keep)}
             resolution=""
             error=""
             onDecide={decide}

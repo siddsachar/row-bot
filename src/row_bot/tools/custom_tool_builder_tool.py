@@ -11,7 +11,8 @@ from langgraph.types import interrupt
 from pydantic import BaseModel, Field
 
 from row_bot.developer.sandbox import decide_action
-from row_bot.developer.tool_capsules import _active_approval_mode, custom_tool_builder, get_custom_tool_draft
+from row_bot.developer.tool_capsules import (
+    _active_approval_mode, custom_tool_builder, get_custom_tool_draft, manifest_to_write)
 from row_bot.tools import registry
 from row_bot.tools.base import BaseTool
 
@@ -49,7 +50,7 @@ def _run_builder(
     overwrite: bool = False,
     delete_files: bool = False,
 ) -> str:
-    refusal = _approve_running_code(action, draft_id, command_name, enable)
+    refusal = _approve_running_code(action, draft_id, command_name, enable, overwrite)
     if refusal:
         return refusal
     result = custom_tool_builder(
@@ -141,9 +142,11 @@ _RUNS_CODE = {
 }
 
 
-def _approve_running_code(action: str, draft_id: str, command_name: str, enable: bool) -> str:
+def _approve_running_code(action: str, draft_id: str, command_name: str, enable: bool,
+                          overwrite: bool = False) -> str:
     """Testing, setting up, creating, turning on or offering a Custom Tool lets its commands run on this computer,
-    so the agent asks first (by the approval mode) and the card shows the exact commands."""
+    so the agent asks first (by the approval mode) and the card shows the exact commands. Creating one also writes a
+    file into its folder, which the card names, and says when it replaces one."""
     verb = _RUNS_CODE.get(action.strip().lower())
     if not verb or not draft_id or (action.strip().lower() == "enable" and not enable):
         return ""
@@ -158,18 +161,26 @@ def _approve_running_code(action: str, draft_id: str, command_name: str, enable:
         return decision.reason
     commands = [item for item in draft.commands if not command_name or item.get("name") == command_name]
     listed = "; ".join(str(item.get("command", "")) for item in commands) or "no commands"
-    from row_bot.tools.approval_gate import request_approval
+    from row_bot.tools.approval_gate import call_binding, request_approval
+    from row_bot.tools.file_change_text import mark
 
+    saved, replaces = (manifest_to_write(draft.installed_path, overwrite=overwrite)
+                       if action.strip().lower() == "create" else (None, False))
+    says = ("" if saved is None else f"Row-Bot will replace {saved} with its settings. " if replaces else
+            f"Row-Bot will save its settings as {saved}. ")
     approval = request_approval(
         {
             "tool": "custom_tool_builder",
             "label": f"{verb} Custom Tool",
-            "description": f"{verb} {draft.name}. It runs on this computer: {listed}",
+            "description": f"{verb} {draft.name}. {says}It runs on this computer: {listed}",
             "args": {"tool": draft.name, "action": action,
                      "commands": [item.get("command", "") for item in commands]},
+            # A yes to replacing the file is for the one there when it was asked.
+            **({"binding": call_binding("custom_tool_builder", [str(saved), mark(saved)])} if replaces else {}),
         },
         approval_mode=_active_approval_mode(),
-        risks=("runs a Custom Tool's commands on this computer",),
+        risks=("runs a Custom Tool's commands on this computer",
+               *(("replaces a file in the tool's folder",) if replaces else ())),
         approval_callback=lambda request: interrupt(request),
     )
     return "" if approval else "Cancelled by user."

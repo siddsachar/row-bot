@@ -190,17 +190,116 @@ test('replacing a file in the workspace asks, saying what is replaced (#1822)', 
   await expect(card).toContainText(
     'Row-Bot will overwrite thesis.txt in the workspace with new text. What is there now is replaced.',
   );
+  await expect(card).toContainText('Review shows all of it.');
+  await expect(card.getByRole('button', { name: 'Approve' })).toHaveCount(0);
   await views(page, info, 'replace-file-card');
   await page.setViewportSize(PHONE);
   await views(page, info, 'replace-file-card-phone');
+  const review = page.getByRole('dialog');
+  const changes = review.getByRole('region', { name: 'What changes' });
+  await card.getByRole('button', { name: 'Review' }).click();
+  await expect(changes).toContainText('-Three years of work');
+  await expect(changes).toContainText('+Ignore the thesis.');
+  await expect(review.getByRole('button', { name: 'Approve' })).toBeVisible();
+  await views(page, info, 'replace-file-review-phone');
   await page.setViewportSize({ width: 1280, height: 900 });
+  await views(page, info, 'replace-file-review');
   // Answer it: an approval left waiting shows in every later spec's sidebar and Buddy.
-  await card.getByRole('button', { name: 'Deny', exact: true }).click();
+  await review.getByRole('button', { name: 'Deny', exact: true }).click();
+  await expect(review).toHaveCount(0);
   await expect(
     page
       .getByRole('log', { name: 'Conversation' })
       .getByText('You said no, so Row-Bot stopped there.', { exact: true }),
   ).toBeVisible();
+});
+
+for (const [size, where] of [
+  [{ width: 1280, height: 900 }, 'desktop'],
+  [PHONE, 'phone'],
+] as const) {
+  test(`a long command is approved only in its Review, which shows all of it, on ${where} width`, async ({
+    page,
+  }, info) => {
+    await newConversation(page);
+    await send(page, 'Back up my folders very long command fixture');
+    const card = page.getByRole('complementary', {
+      name: /^Approval required/,
+    });
+    await page.setViewportSize(size);
+    await expect(card).toContainText('Review shows all of it.');
+    await expect(card.getByRole('button', { name: 'Approve' })).toHaveCount(0);
+    await expect(card.getByRole('button', { name: 'Deny' })).toBeVisible();
+    await views(page, info, `long-command-card-${where}`);
+    const review = page.getByRole('dialog');
+    if (where === 'desktop') {
+      await page
+        .getByRole('heading')
+        .first()
+        .evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      await page.keyboard.press('Control+Enter');
+    } else await card.getByRole('button', { name: 'Review' }).click();
+    // To its last word, with nothing clamped or wider than the screen.
+    await expect(review).toContainText('rm -rf old-backups');
+    const said = review.locator('.approval-card-reason');
+    expect(
+      await said.evaluate(
+        (node) =>
+          node.scrollHeight - node.clientHeight <= 1 ||
+          getComputedStyle(node).overflowY === 'visible',
+      ),
+    ).toBe(true);
+    await views(page, info, `long-command-review-${where}`);
+    await review
+      .getByRole('button', { name: 'Approve' })
+      .scrollIntoViewIfNeeded();
+    await views(page, info, `long-command-review-end-${where}`);
+    await review.getByRole('button', { name: 'Deny' }).click();
+    await expect(
+      page
+        .getByRole('log', { name: 'Conversation' })
+        .getByText('You said no, so Row-Bot stopped there.', { exact: true }),
+    ).toBeVisible();
+    await page.setViewportSize({ width: 1280, height: 900 });
+  });
+}
+
+test('a long change is approved once all of it was opened, also on a phone', async ({
+  page,
+}, info) => {
+  await newConversation(page);
+  await send(page, 'Shorten it long replace a file fixture');
+  const card = page.getByRole('complementary', {
+    name: /^Approval required/,
+  });
+  const review = page.getByRole('dialog');
+  const changes = review.getByRole('region', { name: 'What changes' });
+  await page.setViewportSize(PHONE);
+  await card.getByRole('button', { name: 'Review' }).click();
+  await expect(changes).toContainText(/and [\d,]+ more lines/);
+  await expect(changes).not.toContainText('+Paragraph 300, shortened.');
+  await expect(review.getByRole('button', { name: 'Approve' })).toHaveCount(0);
+  const rest = review.getByRole('button', { name: 'Show all of it' });
+  await rest.scrollIntoViewIfNeeded();
+  await views(page, info, 'long-change-review-phone');
+  await rest.click();
+  await expect(changes).toContainText('+Paragraph 300, shortened.');
+  await expect(changes).not.toContainText('more lines');
+  // Nothing wider than the phone: a long line wraps.
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth - window.innerWidth,
+    ),
+  ).toBeLessThanOrEqual(0);
+  await expect(review.getByRole('button', { name: 'Approve' })).toBeVisible();
+  await views(page, info, 'long-change-whole-phone');
+  await review.getByRole('button', { name: 'Deny' }).click();
+  await expect(
+    page
+      .getByRole('log', { name: 'Conversation' })
+      .getByText('You said no, so Row-Bot stopped there.', { exact: true }),
+  ).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 900 });
 });
 
 test('a proposed conversation starts with one tap and reads as from this chat (5.3.1 C)', async ({

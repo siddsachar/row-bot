@@ -239,6 +239,16 @@ it('Review wins over Download when the text is cut; Not now stays', async () => 
   );
 });
 
+it('Review stands in for Approve while the card doesn’t have all of it, such as a file’s change; Deny stays', async () => {
+  runtime.approval.mockResolvedValue(view({ cut: true }));
+  show();
+  expect(
+    await screen.findByRole('button', { name: /^Review: / }),
+  ).toBeEnabled();
+  expect(screen.queryByRole('button', { name: /^Approve: / })).toBeNull();
+  expect(screen.getByRole('button', { name: /^Deny: / })).toBeEnabled();
+});
+
 it('a press measures again: text that was cut since is not approved', async () => {
   show();
   const approve = await screen.findByRole('button', { name: /^Approve: / });

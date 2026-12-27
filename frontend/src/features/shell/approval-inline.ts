@@ -6,7 +6,7 @@ import {
   plainApprovalReason,
 } from './tool-activity';
 
-/** Past this the approval's own card shows the first lines of what it asks, and Details the rest. */
+/** Past this the approval's own card shows the first lines of what it asks, and Review the rest. */
 export const LONG_REASON = 700;
 
 /**
@@ -97,23 +97,9 @@ function names(text: string, words: string): boolean {
   return false;
 }
 
-/**
- * The server's signs that there is more than it sent: how long a text is in
- * all, a line that ends in dots, an app's arguments given by name only
- * (approval_projection.py, approval_messages.py). Dots of the person's own
- * only mean one tap more.
- */
-const CUT_HERE =
-  /[\d,]+ characters in all\)|(?:…|\.{3})["”')]?\.?\s*$|^Also sent: /m;
-
-/** Whether the server had to cut what this approval says: it is never approved outside its card. */
+/** Whether the server sent less than the approval asks, or it changes a file: it is approved only in its Review. */
 export function approvalCut(view: ApprovalView): boolean {
-  return [
-    view.question,
-    view.reason,
-    view.setting_change?.before,
-    view.setting_change?.after,
-  ].some((words) => CUT_HERE.test(words ?? ''));
+  return Boolean(view.cut || view.changes?.length);
 }
 
 /**

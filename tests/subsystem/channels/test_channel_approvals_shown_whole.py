@@ -197,7 +197,7 @@ def test_whatever_the_apps_card_reads_is_said_in_a_chat_or_the_request_isnt_whol
 PART_NOT_WORDS = {
     "price": {"status", "low_usd", "high_usd"}, "change": {"tier", "href", "action"},
     "sandbox_keep": {"name", "kind", "new"}, "x_post": {"account_id", "target_id", "limit"}, "sandbox": set(),
-    "card": set(), "payment": set(), "setup": set(),
+    "card": set(), "payment": set(), "setup": set(), "file_change": set(),
     "memory_save": set()}
 
 
@@ -211,7 +211,7 @@ def test_every_word_inside_a_cards_part_is_said_or_the_request_isnt_whole(part) 
     names = {"status", "low_usd", "high_usd", "basis", "label", "where", "before", "after", "href", "tier", "action",
              "name", "kind", "item", "new", "notes", "changes", "account_id", "username", "text", "target_id",
              "target_url", "target_text", "limit", "post_at", "media", "total", "how", "warning", "items", "hint",
-             "repo_url", "folders", "destination", "account", "made_next_year"}
+             "repo_url", "folders", "destination", "account", "added", "removed", "made_next_year"}
     for name in sorted(names - PART_NOT_WORDS[part]):
         for value in ("zebra", [{"name": "zebra", "label": "zebra", "after": "zebra", "price": "zebra"}]):
             words = helpers.asked_words([{"tool": "x", "description": "Do it", "args": {},

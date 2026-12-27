@@ -7652,6 +7652,8 @@ export type ApprovalView = {
   "app_only"?: boolean;
   "approve_verb"?: "" | "Download" | "Install";
   "changed"?: boolean;
+  "changes"?: Array<string>;
+  "cut"?: boolean;
   "expires_at"?: string | null;
   "file_changes"?: boolean;
   "folder"?: string;
@@ -21392,8 +21394,8 @@ const wireDefs: Record<string, any> = {
 "description": "A change to one of Row-Bot's settings, in words: the row's name, where it is, what it was and becomes.",
 "properties": {
 "action": {"anyOf":[{"$ref":"#/$defs/SettingAction"},{"type":"null"}],"default":null},
-"after": {"maxLength":240,"minLength":1,"title":"After","type":"string"},
-"before": {"default":"","maxLength":240,"title":"Before","type":"string"},
+"after": {"maxLength":1000100,"minLength":1,"title":"After","type":"string"},
+"before": {"default":"","maxLength":1000100,"title":"Before","type":"string"},
 "href": {"default":"","maxLength":200,"pattern":"^(/settings/[A-Za-z0-9/?=&#._:-]{0,189})?$","title":"Href","type":"string"},
 "label": {"maxLength":120,"minLength":1,"title":"Label","type":"string"},
 "where": {"default":"","maxLength":200,"title":"Where","type":"string"},
@@ -24981,23 +24983,25 @@ const wireSchemas: Record<string, any> = {
 "properties": {
 "action_digest": {"default":"","maxLength":128,"title":"Action Digest","type":"string"},
 "action_label": {"default":"Requested action","maxLength":180,"title":"Action Label","type":"string"},
-"actions": {"items":{"maxLength":16384,"minLength":1,"type":"string"},"maxItems":200,"title":"Actions","type":"array"},
+"actions": {"items":{"maxLength":1000100,"minLength":1,"type":"string"},"maxItems":5000,"title":"Actions","type":"array"},
 "app": {"anyOf":[{"$ref":"#/$defs/TraceAppRef"},{"type":"null"}],"default":null},
 "app_only": {"default":false,"title":"App Only","type":"boolean"},
 "approve_verb": {"default":"","enum":["","Download","Install"],"title":"Approve Verb","type":"string"},
 "changed": {"default":false,"title":"Changed","type":"boolean"},
+"changes": {"items":{"maxLength":1100000,"type":"string"},"maxItems":5000,"title":"Changes","type":"array"},
+"cut": {"default":false,"title":"Cut","type":"boolean"},
 "expires_at": {"anyOf":[{"maxLength":80,"type":"string"},{"type":"null"}],"default":null,"title":"Expires At"},
 "file_changes": {"default":false,"title":"File Changes","type":"boolean"},
 "folder": {"default":"","maxLength":120,"title":"Folder","type":"string"},
 "id": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Id","type":"string"},
-"memory_text": {"default":"","maxLength":4096,"title":"Memory Text","type":"string"},
+"memory_text": {"default":"","maxLength":1000100,"title":"Memory Text","type":"string"},
 "nonce": {"maxLength":256,"minLength":32,"title":"Nonce","type":"string"},
 "payment": {"anyOf":[{"$ref":"#/$defs/ApprovalPayment"},{"type":"null"}],"default":null},
 "policy_revision": {"pattern":"^(0|[1-9][0-9]{0,19})$","title":"Policy Revision","type":"string"},
 "price": {"anyOf":[{"$ref":"#/$defs/ApprovalPrice"},{"type":"null"}],"default":null},
-"question": {"default":"","maxLength":240,"title":"Question","type":"string"},
+"question": {"default":"","maxLength":1000100,"title":"Question","type":"string"},
 "questions": {"items":{"$ref":"#/$defs/ApprovalQuestion"},"maxItems":4,"title":"Questions","type":"array"},
-"reason": {"default":"","maxLength":16384,"title":"Reason","type":"string"},
+"reason": {"default":"","maxLength":1000100,"title":"Reason","type":"string"},
 "repeatable": {"default":false,"title":"Repeatable","type":"boolean"},
 "requested_at": {"anyOf":[{"maxLength":80,"type":"string"},{"type":"null"}],"default":null,"title":"Requested At"},
 "requesting_trace_id": {"default":"","maxLength":256,"title":"Requesting Trace Id","type":"string"},
@@ -33936,8 +33940,8 @@ export const reviewProviderSettings = (base: string, proof: SessionProof, provid
   jsonRequest(base, `/settings/providers/${id(provider)}/credential-review`, 'ProviderSettingsReview', proof, 'POST', body, undefined, signal);
 export const getProviderSettingsReceipt = (base: string, proof: SessionProof, provider: string, command: string, signal?: AbortSignal): Promise<ProviderSettingsReceipt> =>
   jsonRequest(base, `/settings/providers/${id(provider)}/receipts/${id(command)}`, 'ProviderSettingsReceipt', proof, 'GET', undefined, undefined, signal);
-export const getApproval = (base: string, proof: SessionProof, approval: string, signal?: AbortSignal): Promise<ApprovalView> =>
-  jsonRequest(base, `/approvals/${id(approval)}?include_summary=true`, 'ApprovalView', proof, 'GET', undefined, undefined, signal);
+export const getApproval = (base: string, proof: SessionProof, approval: string, signal?: AbortSignal, whole = false): Promise<ApprovalView> =>
+  jsonRequest(base, `/approvals/${id(approval)}?include_summary=true${whole ? '&whole=true' : ''}`, 'ApprovalView', proof, 'GET', undefined, undefined, signal);
 export const getResource = (base: string, proof: SessionProof, reference: string, signal?: AbortSignal): Promise<ResourceView> =>
   jsonRequest(base, `/resources/${id(reference)}`, 'ResourceView', proof, 'GET', undefined, undefined, signal);
 export const subscribe = (base: string, proof: SessionProof, conversation: string, signal?: AbortSignal): Promise<SubscriptionView> =>

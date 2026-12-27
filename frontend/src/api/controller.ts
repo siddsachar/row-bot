@@ -6978,8 +6978,8 @@ export class ClientController {
         signal,
       ),
     );
-  approval = (id: string, signal?: AbortSignal) =>
-    this.query(() => this.transport.approval?.(id, signal));
+  approval = (id: string, signal?: AbortSignal, whole?: boolean) =>
+    this.query(() => this.transport.approval?.(id, signal, whole));
   diff = (
     conversation: string,
     binding: string,

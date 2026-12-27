@@ -1851,8 +1851,10 @@ class ClientPlatformService:
                 return {"conversation_id": target, "status": "DeleteCompleted"}
             result = delete_thread(target)
             if result.deleted:
+                from row_bot import waiting_changes
                 from row_bot.application import approval_grants
                 approval_grants.end_chat(target)
+                waiting_changes.end_chat(target)
             return {
                 "conversation_id": target,
                 "status": "DeleteCompleted" if result.deleted else "DeleteBlocked",
@@ -2752,8 +2754,11 @@ class ClientPlatformService:
             self.projection.publish(conversation_id, "generation.error", handle.refusal or {
                 "code": "generation_failed", "message": handle.failure_reason})
 
-    def get_approval(self, approval_id: str) -> dict:
-        from row_bot.application.approval_projection import project_approval_context
+    def get_approval(self, approval_id: str, *, whole: bool = False) -> dict:
+        """A waiting approval as its card shows it, and whether that is ``cut``. *whole*: with every word of what it
+        asks and what its files would change, for Review; ``cut`` is then only what Row-Bot itself doesn't have."""
+        from row_bot.application.approval_projection import (
+            SHORTENED, project_approval_context, waiting_file_changes, whole_cut)
         from row_bot.tasks import _get_conn
         with closing(_get_conn()) as conn:
             row = conn.execute("SELECT * FROM approval_requests WHERE id=?", (approval_id,)).fetchone()
@@ -2768,10 +2773,13 @@ class ClientPlatformService:
         # A delegated agent's request keeps its interrupts as a list, with the
         # reason in words beside them (B162).
         agent_request = row["resume_kind"] == "agent_run"
-        public_context = project_approval_context(
-            context.get("interrupts") if agent_request else context.get("interrupt"),
-            fallback_reason=str((context.get("reason") if agent_request else "") or row["message"] or ""),
-        )
+        interrupt = context.get("interrupts") if agent_request else context.get("interrupt")
+        fallback = str((context.get("reason") if agent_request else "") or row["message"] or "")
+        full = project_approval_context(interrupt, fallback_reason=fallback, whole=True)
+        public_context = full if whole else project_approval_context(interrupt, fallback_reason=fallback)
+        changes = waiting_file_changes(interrupt)
+        cut = whole_cut(interrupt, full) or not whole and (
+            bool(changes) or any(public_context.get(key) != full.get(key) for key in SHORTENED))
         from row_bot.application.approval_grants import approval_kinds
         asked = context.get("interrupt")
         # Approving an app tool that uses credits already covers it for the chat: there is nothing more to allow.
@@ -2786,6 +2794,8 @@ class ClientPlatformService:
                 "requested_at": row["requested_at"], "repeatable": repeatable, "rule_eligible": rule_eligible,
                 "expires_at": row["timeout_at"], "summary": str(row["message"] or "Review the pending action.")[:4096],
                 "policy_revision": "1", "action_digest": admissions.keyed_digest(dict(row)),
+                "changes": changes if whole else [],
+                "cut": cut,
                 **public_context}
 
     @staticmethod

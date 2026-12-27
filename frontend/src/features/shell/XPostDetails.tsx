@@ -21,7 +21,14 @@ const TARGET: Record<XPost['action'], string> = {
  * full text (never cut) and each file by name, size and the start of its
  * SHA-256. The approval is bound to all of it: any change asks again.
  */
-export default function XPostDetails({ post }: { post: XPost }) {
+export default function XPostDetails({
+  post,
+  whole = false,
+}: {
+  post: XPost;
+  /** In Review a long text takes the room it needs, instead of scrolling in a box. */
+  whole?: boolean;
+}) {
   const text = post.action === 'delete' ? post.target_text : post.text;
   return (
     <div className="x-post-card">
@@ -39,7 +46,9 @@ export default function XPostDetails({ post }: { post: XPost }) {
         </p>
       )}
       {text ? (
-        <p className="x-post-text">{text}</p>
+        <p className="x-post-text" data-whole={whole || undefined}>
+          {text}
+        </p>
       ) : (
         post.action === 'delete' && (
           <p className="x-post-muted">X didn’t say what this post says.</p>

@@ -8,6 +8,7 @@ import { useOverlay } from '../../ui/overlays';
 import { Button, Hint, InlineEmpty } from '../../ui/primitives';
 import ApprovalCard from './ApprovalCard';
 import { unannounced, usePendingApprovals } from './pending-approvals';
+import { closeReview, openReview } from './review-sheet';
 import { WaitingSince } from './waiting-since';
 
 export { WaitingSince, waitingSince } from './waiting-since';
@@ -66,8 +67,6 @@ export function ApprovalDecision({
   );
 }
 
-const APPROVAL_SHEET = 'approval-sheet';
-
 /**
  * A waiting approval's own card in a sheet, with every choice it has (Always
  * allow, Allow in this chat, Details…); a question's card has Answer and Skip.
@@ -88,8 +87,7 @@ export function openApprovalSheet(
     returnFocusTo?: HTMLElement;
   },
 ): void {
-  overlay.open({
-    key: APPROVAL_SHEET,
+  openReview(overlay, {
     title:
       kind === 'question' ? 'Row-Bot has a question' : 'Review and approve',
     description: subject,
@@ -98,10 +96,10 @@ export function openApprovalSheet(
       <ApprovalCard
         id={approvalId}
         notice
+        review
         onResolved={() => {
           onResolved?.();
-          // Answered from "Always allow…" opened over it on a phone: both go.
-          if (!overlay.dismiss(APPROVAL_SHEET)) overlay.close();
+          closeReview(overlay);
         }}
       />
     ),

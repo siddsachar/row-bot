@@ -10720,8 +10720,8 @@ class SettingChange(WireModel):
     where: str = Field(default="", max_length=200)
     # The row in the app ("/settings/knowledge#dream-cycle"); "" when it has no row (a chat's own model).
     href: str = Field(default="", max_length=200, pattern=r"^(/settings/[A-Za-z0-9/?=&#._:-]{0,189})?$")
-    before: str = Field(default="", max_length=240)
-    after: str = Field(min_length=1, max_length=240)
+    before: str = Field(default="", max_length=1_000_100)
+    after: str = Field(min_length=1, max_length=1_000_100)
     # Set for an action (run, open, restart), never guessed: its card reads as that action, not "Change …?".
     action: SettingAction | None = None
 
@@ -12564,14 +12564,22 @@ class ApprovalView(WireModel):
     expires_at: str | None = Field(default=None, max_length=80)
     summary: str | None = Field(default=None, max_length=4096)
     action_label: str = Field(default="Requested action", max_length=180)
-    reason: str = Field(default="", max_length=16384)
-    # Every action one yes covers, when several are asked together: the card names each.
-    actions: list[Annotated[str, StringConstraints(min_length=1, max_length=16384)]] = Field(default_factory=list,
-                                                                                             max_length=200)
+    # At most 16,000 characters on a card, and all of it with whole=true.
+    reason: str = Field(default="", max_length=1_000_100)
+    # Every action one yes covers, when several are asked together: the card names each (200, or 5,000 with whole=true).
+    actions: list[Annotated[str, StringConstraints(min_length=1, max_length=1_000_100)]] = Field(
+        default_factory=list, max_length=5000)
     # Asked again because what it asks changed after the person answered.
     changed: bool = False
     # Its reason (or each action) is a file and its difference, line by line: shown as code.
     file_changes: bool = False
+    # Not all that it asks: whole=true gives the rest, and what its files would change. With whole=true, only what
+    # Row-Bot itself had shortened. Nothing is approved where it is cut, but where it was read whole.
+    cut: bool = False
+    # What the files it saves, edits or adds to would become, line by line; with whole=true only, never streamed or
+    # stored.
+    changes: list[Annotated[str, StringConstraints(max_length=1_100_000)]] = Field(default_factory=list,
+                                                                                   max_length=5000)
     risk_class: Literal["low", "medium", "high", "critical", "unknown"] = "unknown"
     scope: str = Field(default="", max_length=1024)
     safe_argument_summary: str = Field(default="", max_length=1024)
@@ -12585,13 +12593,13 @@ class ApprovalView(WireModel):
     # Under Auto: why the reviewer asked the person rather than approving ("The reviewer asked you: …").
     reviewer_reason: str = Field(default="", max_length=240)
     # The card's question in Row-Bot's own words, when the action has one.
-    question: str = Field(default="", max_length=240)
+    question: str = Field(default="", max_length=1_000_100)
     # A one-time download's card: its approve button reads this ("Download", "Install"), the other "Not now".
     approve_verb: Literal["", "Download", "Install"] = ""
     # Row-Bot's questions with options (N4): a question card, answered (approval.resolve with answers) or skipped.
     questions: list[ApprovalQuestion] = Field(default_factory=list, max_length=4)
     # A memory write in an incognito chat (N11): the exact text to save, Save or Don't save, the person's alone.
-    memory_text: str = Field(default="", max_length=4096)
+    memory_text: str = Field(default="", max_length=1_000_100)
     # The folder a command runs in, by its name only, never its path (U7).
     folder: str = Field(default="", max_length=120)
     # A post, reply, quote or delete on X (N7): exactly what goes out, and as which account.

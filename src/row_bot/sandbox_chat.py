@@ -203,8 +203,8 @@ class SandboxClient:
         return self.get("/api/v1/sandbox-standing")
 
     def approval(self, approval_id: str) -> dict[str, Any]:
-        """What it asks, as its card shows it (ApprovalView)."""
-        return self.get(f"/api/v1/approvals/{approval_id}")
+        """All that it asks, as its Review shows it (ApprovalView): every word, and what its files would change."""
+        return self.get(f"/api/v1/approvals/{approval_id}?whole=true")
 
     def resolve(self, approval_id: str, view: dict[str, Any], *, approve: bool,
                 answers: list[dict[str, Any]] | None = None) -> None:
