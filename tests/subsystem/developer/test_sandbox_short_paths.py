@@ -2,6 +2,7 @@
 data folder, and plain words when Windows still couldn't (a working folder over 258 characters)."""
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -23,16 +24,28 @@ def sandboxes(tmp_path, monkeypatch):
     return root
 
 
-def test_a_new_copy_is_one_short_folder_in_the_workspaces_own(sandboxes):
+def _longer(sandboxes: Path) -> Path:
+    return sandboxes / WORKSPACE.id / hashlib.sha1(WORKSPACE.id.encode()).hexdigest()[:12] / "workspace"
+
+
+@pytest.mark.parametrize("deep", [False, True])
+def test_a_new_copy_is_where_5_5_looks_for_it_unless_that_is_too_deep_for_windows(tmp_path, monkeypatch, deep):
+    """Going back to 5.5 finds the same copy, with its unsaved changes, and the container they share has that folder."""
+    monkeypatch.setattr(windows_start_paths, "_WINDOWS", True)
+    root = Path(tmp_path.anchor) / ("d" * 150 if deep else "row-bot-test") / "sandboxes"  # Never made: only named.
+    monkeypatch.setattr(sandbox_runtime, "SANDBOX_ROOT", root)
+    assert sandbox_runtime.sandbox_shadow_path(WORKSPACE.id) == (root / WORKSPACE.id / "w" if deep else _longer(root))
+
+
+def test_a_copy_already_in_the_short_folder_stays_the_one_that_is_used(sandboxes, monkeypatch):
+    monkeypatch.setattr(windows_start_paths, "_WINDOWS", False)
+    (sandboxes / WORKSPACE.id / "w").mkdir(parents=True)
     assert sandbox_runtime.sandbox_shadow_path(WORKSPACE.id) == sandboxes / WORKSPACE.id / "w"
 
 
 def test_a_copy_made_by_an_earlier_row_bot_is_used_where_it_is(sandboxes):
     """No rebuild: its container was made with that folder, and the pending changes are in it."""
-    import hashlib
-
-    digest = hashlib.sha1(WORKSPACE.id.encode()).hexdigest()[:12]
-    earlier = sandboxes / WORKSPACE.id / digest / "workspace"
+    earlier = _longer(sandboxes)
     earlier.mkdir(parents=True)
 
     assert sandbox_runtime.sandbox_shadow_path(WORKSPACE.id) == earlier

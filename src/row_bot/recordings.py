@@ -269,14 +269,24 @@ def _iso(value: float | None) -> str | None:
     return None if value is None else datetime.fromtimestamp(value, tz=timezone.utc).isoformat()
 
 
+# 5.5 refuses to list a chat's recordings when one says a word it doesn't know. Its record keeps the nearest word 5.5
+# has, and this version's own beside it.
+_NEW_WORDS = "words_5_6"
+_IN_5_5 = {"turn_ended": "agent", "idle": "agent", "deleted": "not_saved"}
+
+
 def _data(record: Recording) -> dict[str, Any]:
+    new_words = {key: word for key, word in (("stopped_by", record.stopped_by), ("problem", record.problem))
+                 if word in _IN_5_5}
     return {
         "recording_id": record.recording_id, "conversation_id": record.conversation_id, "kind": record.kind,
         "started_at": record.started_at, "max_seconds": record.max_seconds, "status": record.status,
-        "stopped_by": record.stopped_by, "ended_at": record.ended_at, "duration_seconds": record.duration_seconds,
+        "stopped_by": _IN_5_5.get(record.stopped_by, record.stopped_by),
+        "ended_at": record.ended_at, "duration_seconds": record.duration_seconds,
         "media_ref": record.media_ref, "later_parts": record.later_parts, "mime_type": record.mime_type,
-        "size_bytes": record.size_bytes, "problem": record.problem, "beats": record.beats, "trail": record.trail, "actions": record.actions,
-        "started_by": record.started_by, "turn": record.turn,
+        "size_bytes": record.size_bytes, "problem": _IN_5_5.get(record.problem, record.problem),
+        "beats": record.beats, "trail": record.trail, "actions": record.actions,
+        "started_by": record.started_by, "turn": record.turn, **({_NEW_WORDS: new_words} if new_words else {}),
     }
 
 
@@ -307,15 +317,16 @@ def _load(path: Path) -> Recording | None:
         data = json.loads(path.read_text(encoding="utf-8"))
         if not RECORDING_ID.fullmatch(str(data.get("recording_id") or "")) or data.get("kind") not in KINDS:
             return None
+        words = {**data, **(data.get(_NEW_WORDS) or {})}
         return Recording(
             recording_id=data["recording_id"], conversation_id=str(data["conversation_id"]), kind=data["kind"],
             started_at=float(data["started_at"]), max_seconds=int(data["max_seconds"]),
-            status=data.get("status") or "failed", stopped_by=data.get("stopped_by") or "",
+            status=data.get("status") or "failed", stopped_by=words.get("stopped_by") or "",
             ended_at=data.get("ended_at"), duration_seconds=float(data.get("duration_seconds") or 0),
             media_ref=str(data.get("media_ref") or ""),
             later_parts=[str(ref) for ref in data.get("later_parts") or []],
             mime_type=str(data.get("mime_type") or ""),
-            size_bytes=int(data.get("size_bytes") or 0), problem=data.get("problem") or "",
+            size_bytes=int(data.get("size_bytes") or 0), problem=words.get("problem") or "",
             beats=[[float(at), str(kind), str(note), str(line[0]) if line else ""]
                    for at, kind, note, *line in data.get("beats") or [] if kind in {"live", "work", "cut"}][:200],
             trail=[[float(at), float(x), float(y)] for at, x, y in data.get("trail") or []][:2_000],
