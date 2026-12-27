@@ -397,6 +397,11 @@ def change_refusal(change: _Change) -> str | None:
     return refusal
 
 
+def save_refusal(path: str, *, tool: str) -> str | None:
+    """Ask by the level before *tool* saves a new file at *path*, relative to the workspace: the refusal, or None."""
+    return change_refusal(_Change(tool=tool, path=path, kind="new"))
+
+
 def _climbs(name: str, root_dir: str) -> bool:
     """Whether a relative *name* leaves the workspace by its own words ("../"), not through a link."""
     if Path(name.strip()).expanduser().is_absolute():
