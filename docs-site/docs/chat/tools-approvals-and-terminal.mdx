@@ -142,6 +142,9 @@ Charts follow the same rules: saving a chart's picture asks as a new or replaced
 ### What Asks In A Code Folder
 
 - **Edits don't ask.** Under **Ask**, **Auto** and **Hands-off**, Row-Bot edits, creates and deletes files in the code folder with its edit tools without a card. Each edit is listed in the Developer panel's **Changes**, with **Undo**. **Block** refuses them.
+- **Undoing a change asks.** When you ask Row-Bot to undo one of its changes, the card shows each file it puts back or deletes, and says so when it is a change you saved yourself or one from another chat. **Auto**'s reviewer decides or asks, **Hands-off** undoes it, and **Block** refuses it.
+- **A folder you haven't added asks.** Row-Bot can start a [helper](/docs/developer/#parallel-child-workspaces) in another folder. If it isn't the chat's, its project's or one of your code folders, a card names it first. Say yes and it joins your code folders; what **Auto**'s reviewer or **Hands-off** allows counts for that one helper. **Block** refuses it. No level gives a helper your home folder, a whole drive, a system folder or Row-Bot's own data.
+- **A copy of its own asks.** A helper or a conversation that works in its own Git copy gets a new folder beside your repository and a new branch, so its card says where. **Block** makes none.
 - A Developer command that isn't on the read-only list (such as `ls`, `git status`, `git diff` or `node --version`), or a read-only one that reads outside the workspace and the folder the shell is in (such as `ls ..`), or a Git one in a bare Git repository, counts as running a command: **Ask** asks ("Run a command?"), **Auto**'s reviewer decides or asks, **Hands-off** runs it, **Block** refuses it. Installs, deletes, network use, Git commits and pushes, and starting a server keep their own checks.
 - **Apply the container changes to …?** applies every container change waiting in this conversation, oldest first, with one approval. The card lists each file it creates, changes or deletes with the change itself, compared with the file as it is now, and names what it leaves out. Row-Bot works this out from the files, not from the model's description. If a file changes before you answer, Row-Bot asks again with the new change.
 - A commit's card lists its files, a push's the branch and its commits, and a merge's the commits and files it brings in.
@@ -150,7 +153,7 @@ Charts follow the same rules: saving a chart's picture asks as a new or replaced
 
 ### Row-Bot's Own Data Folder
 
-Row-Bot's data folder holds your conversations, settings and keys, so the Shell tool refuses commands that name it, and file tools refuse paths inside it. To let the agent read it, turn on **Let the agent read Row-Bot's data folder** in [Settings › System](/docs/settings/system) › Advanced; such commands then ask you under **Ask**; under **Auto** the reviewer approves one only when you clearly asked for it, **Hands-off** runs them, and **Block** still refuses them. With the setting off, no level reads the folder.
+Row-Bot's data folder holds your conversations, settings and keys, so the Shell tool refuses commands that name it, and file tools refuse paths inside it, in a code folder that holds it or links to it too. To let the agent read it, turn on **Let the agent read Row-Bot's data folder** in [Settings › System](/docs/settings/system) › Advanced; such commands then ask you under **Ask**; under **Auto** the reviewer approves one only when you clearly asked for it, **Hands-off** runs them, and **Block** still refuses them. With the setting off, no level reads the folder.
 
 ## Background Processes
 

@@ -72,6 +72,10 @@ class LinkError(ValueError):
     """Why a conversation can't be started or messaged, in plain words."""
 
 
+class NotAllowed(LinkError):
+    """The approval level, or the person, said no: the refusal as every tool words it."""
+
+
 @dataclass(frozen=True)
 class Origin:
     """A conversation that starts or messages another, and the turn doing it."""
@@ -248,7 +252,8 @@ def start(title: str, message: str, *, mode: Mode = "fresh", propose: bool = Fal
     if mode not in ("fresh", "fork"):
         raise LinkError("mode is fresh or fork.")
     level = _level_for_child(source.conversation_id, approval_mode)
-    if own_copy and (propose or _code_folder(source.conversation_id) is None):
+    folder = _code_folder(source.conversation_id) if own_copy else None
+    if own_copy and (propose or folder is None):
         raise LinkError("own_copy is for a conversation started now, from one with a code folder.")
     if propose:
         return _card(_insert(source_id=source.conversation_id, kind="proposal", status="proposed", title=title,
@@ -259,12 +264,10 @@ def start(title: str, message: str, *, mode: Mode = "fresh", propose: bool = Fal
     hops = _next_hop(source, own=True)
     if hops is None:
         raise LinkError("the person said to stop this chain of conversations. Tell them where things stand.")
-    with _LOCK:
-        started = _STARTS.get(source.generation_id, 0)
-        if started >= MAX_STARTS_PER_TURN:
-            raise LinkError(f"A turn starts at most {MAX_STARTS_PER_TURN} conversations. Propose the rest "
-                            "(propose=true), or start them in a later turn.")
-        _STARTS[source.generation_id] = started + 1
+    if folder is not None:
+        _count_start(source.generation_id, 0)  # What can't start isn't asked about.
+        _ask_for_own_copy(folder.resource_id, title, message)
+    _count_start(source.generation_id)
     record = _insert(source_id=source.conversation_id, kind="started", status="working", title=title,
                      message=message, mode=mode, approval_mode=level, reply_expected=int(report))
     try:
@@ -362,12 +365,36 @@ def _code_folder(conversation_id: str) -> Any:
     return folders[0] if folders else None
 
 
+def _count_start(generation_id: str, more: int = 1) -> None:
+    with _LOCK:
+        started = _STARTS.get(generation_id, 0)
+        if started >= MAX_STARTS_PER_TURN:
+            raise LinkError(f"A turn starts at most {MAX_STARTS_PER_TURN} conversations. Propose the rest "
+                            "(propose=true), or start them in a later turn.")
+        _STARTS[generation_id] = started + more
+
+
+def _ask_for_own_copy(workspace_id: str, title: str, message: str) -> None:
+    """A copy makes a folder and a branch beside the person's repository: asked by the level before it starts."""
+    from pathlib import Path
+
+    from row_bot.developer import folder_access, storage, worktrees
+
+    source = storage.get_workspace(worktrees.project_of_workspace(workspace_id))
+    if source is None:
+        return  # It can't be made: that says why.
+    if refused := folder_access.refusal(tool="conversation_start", starting=f"“{title}”", task=message,
+                                        copy_of=Path(source.path)):
+        raise NotAllowed(refused)
+
+
 def _own_copy(conversation_id: str, workspace_id: str, title: str) -> str:
     """A Git worktree of a code folder for one conversation, on a branch of its own; its folder's id."""
-    from row_bot.developer.worktrees import allocate_worktree
+    from row_bot.developer.worktrees import allocate_worktree, project_of_workspace
 
     try:
-        made = allocate_worktree("thread", conversation_id, workspace_id, objective=title)
+        made = allocate_worktree("thread", conversation_id, project_of_workspace(workspace_id),
+                                 source_workspace_id=workspace_id, objective=title)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         raise LinkError(f"it couldn't have its own copy of the code folder: {error}") from None
     if made["status"] != "active":

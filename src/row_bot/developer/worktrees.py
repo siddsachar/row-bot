@@ -12,6 +12,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Mapping
 
+from row_bot.data_paths import is_private_data_path, private_data_in
 from row_bot.developer.git import create_worktree, get_git_status, git_reason, sanitize_branch_name
 from row_bot.developer.git_places import own_git_environment
 
@@ -401,11 +402,27 @@ def _owner_prefix(owner_kind: str) -> str:
     }.get(owner_kind, "worktree")
 
 
-def _project_for_source_workspace(source_workspace_id: str) -> str:
-    row = get_worktree_for_workspace(source_workspace_id)
-    if row and row.get("project_workspace_id"):
-        return str(row["project_workspace_id"])
-    return source_workspace_id
+def project_of_workspace(workspace_id: str) -> str:
+    """The code folder a copy was made from, through a copy of a copy; any other folder's own id."""
+    seen: set[str] = set()
+    while workspace_id not in seen:
+        seen.add(workspace_id)
+        workspace_id = str((get_worktree_for_workspace(workspace_id) or {}).get("project_workspace_id") or workspace_id)
+    return workspace_id
+
+
+def no_copy_reason(path: str | pathlib.Path) -> str:
+    """Why a folder can't have a copy, or "": it isn't a repository, or Row-Bot's own data is in it."""
+    from row_bot.developer.storage import is_git_repository_root
+
+    folder = pathlib.Path(path).expanduser().resolve()
+    if is_private_data_path(folder) or private_data_in(folder):
+        return f"{folder.name} can't have a copy of its own: Row-Bot's own data is in it."
+    if shutil.which("git") is None:
+        return "Git isn't installed on this computer."
+    if not is_git_repository_root(str(folder)):
+        return f"{folder.name} can't have a copy of its own: it isn't a Git repository's own folder."
+    return ""
 
 
 def _copy_workspace_settings(source, target) -> None:
@@ -416,6 +433,11 @@ def _copy_workspace_settings(source, target) -> None:
     target.sandbox_image = source.sandbox_image
     target.sandbox_env_allowlist = list(source.sandbox_env_allowlist)
     target.trusted = source.trusted
+
+
+def copies_folder(project_path: pathlib.Path) -> pathlib.Path:
+    """Where the copies of a repository go: a folder beside it."""
+    return project_path.parent / ".row-bot-worktrees"
 
 
 def allocate_worktree(
@@ -452,11 +474,14 @@ def allocate_worktree(
         raise ValueError(f"Developer source workspace not found: {source_id}")
     project_path = pathlib.Path(project.path).expanduser().resolve()
     source_path = pathlib.Path(source.path).expanduser().resolve()
+    for folder in {project_path, source_path}:
+        if is_private_data_path(folder) or private_data_in(folder):
+            raise ValueError(no_copy_reason(folder))
     _require_git_root(project_path, label="project")
     _require_git_root(source_path, label="source")
 
     seed = _capture_seed_state(source_path, seed_mode)
-    base_parent = project_path.parent / ".row-bot-worktrees" / _safe_segment(project.id)
+    base_parent = copies_folder(project_path) / _safe_segment(project.id)
     base_parent.mkdir(parents=True, exist_ok=True)
     slug = _branch_slug(branch_slug or objective or clean_owner_id)
     branch_base = sanitize_branch_name(f"row-bot/{_owner_prefix(owner_kind)}-{clean_owner_id}-{slug}")
@@ -557,19 +582,10 @@ def allocate_agent_worktree(
     seed_mode: str = "current_changes",
     parent_thread_id: str = "",
 ) -> dict[str, Any]:
-    project_workspace_id = ""
-    if parent_thread_id:
-        try:
-            from row_bot.threads import _get_thread_project_workspace
-
-            project_workspace_id = _get_thread_project_workspace(parent_thread_id)
-        except Exception:
-            project_workspace_id = ""
-    project_workspace_id = project_workspace_id or _project_for_source_workspace(parent_workspace_id)
     return allocate_worktree(
         "agent_run",
         run_id,
-        project_workspace_id,
+        project_of_workspace(parent_workspace_id),  # The helper's folder: it needn't be the chat's.
         source_workspace_id=parent_workspace_id,
         objective=objective,
         branch_slug=branch_slug,

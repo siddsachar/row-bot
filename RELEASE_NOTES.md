@@ -173,6 +173,12 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Row-Bot never deletes your workspace or home folder** - a command or file tool that would delete or empty the
   workspace, a code folder, your home folder or a folder that holds one of them is refused before any card, at every
   approval level, Hands-off included.
+- **Row-Bot asks before a helper works in a folder you haven't added** - the card names the whole folder, and your yes
+  adds it to your code folders. It also asks before a helper or a new chat gets its own Git copy of your repository, and
+  says where the copy goes; both are one card. Block refuses them. A helper is never given your home folder, a whole
+  drive, a system folder or Row-Bot's own data.
+- **Undoing a change asks** - when Row-Bot undoes one of its changes in a code folder, the card shows each file first,
+  and says when it is a change you saved yourself. **Undo** in the Developer panel works as before.
 - **A no to a sandbox holds for a workflow** - when a workflow's run asks to use one of your sandboxes and you say no,
   its later runs don't ask again. If you write in its chat and your own message needs the sandbox, Row-Bot asks you
   then. A no to one request inside the sandbox is asked again on the next run.

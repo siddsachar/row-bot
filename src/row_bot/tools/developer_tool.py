@@ -13,7 +13,7 @@ from langgraph.types import interrupt
 from pydantic import BaseModel, Field
 
 from row_bot import text_files
-from row_bot.data_paths import private_data_dirs
+from row_bot.data_paths import is_private_data_path, private_data_in
 from row_bot.developer import change_cards, change_ledger
 from row_bot.developer import edits as developer_edits
 from row_bot.developer.git import (
@@ -75,6 +75,10 @@ def _active_workspace(*, write: bool = False):
     root = pathlib.Path(workspace.path).expanduser().resolve()
     if not root.is_dir():
         raise ValueError(f"Developer workspace folder does not exist: {root}")
+    if is_private_data_path(root):
+        from row_bot.tools.filesystem_tool import PRIVATE_DATA_PATH_REFUSAL
+
+        raise ValueError(PRIVATE_DATA_PATH_REFUSAL)
     return workspace, root
 
 
@@ -89,17 +93,15 @@ def _inside(root: pathlib.Path, rel_path: str) -> pathlib.Path:
         target.relative_to(root)
     except ValueError as exc:
         raise ValueError(f"Path escapes workspace: {rel_path}") from exc
-    if any(target.is_relative_to(folder) for folder in _private_folders(root)):
+    if _is_private(root, target):
         from row_bot.tools.filesystem_tool import PRIVATE_DATA_PATH_REFUSAL
 
         raise ValueError(PRIVATE_DATA_PATH_REFUSAL)
     return target
 
 
-def _private_folders(root: pathlib.Path) -> list[pathlib.Path]:
-    """Row-Bot's private folders beneath a code folder, such as one opened on the whole home folder."""
-    folders = [folder.expanduser().resolve() for folder in private_data_dirs()]
-    return [folder for folder in folders if root in folder.parents]
+def _is_private(root: pathlib.Path, target: pathlib.Path) -> bool:
+    return bool(private_data_in(root)) and is_private_data_path(target)
 
 
 def _workspace_rel(root: pathlib.Path, path: pathlib.Path) -> str:
@@ -196,7 +198,7 @@ def _list_files(path: str = ".", limit: int = 80) -> str:
         if entry.name in skip:
             continue
         suffix = "/" if entry.is_dir() else ""
-        rows.append(f"- {_workspace_rel(root, entry)}{suffix}")
+        rows.append(f"- {entry.relative_to(root).as_posix()}{suffix}")  # A link by its own name, wherever it leads.
         if len(rows) >= max(1, min(limit, 300)):
             break
     return "\n".join(rows) if rows else "No files found."
@@ -240,7 +242,7 @@ def _search(query: str, glob: str = "", limit: int = 80) -> str:
         args.extend(["--glob", f"!{ignored}/**"])
     if glob:
         args.extend(["--glob", glob])
-    private = _private_folders(root)
+    private = private_data_in(root)
     for folder in private:
         args.extend(["--glob", f"!/{_workspace_rel(root, folder)}/**"])
     args.extend(["--regexp", query])  # Text that begins with "-" is never an option.
@@ -251,8 +253,8 @@ def _search(query: str, glob: str = "", limit: int = 80) -> str:
         matches: list[str] = []
         lowered = query.lower()
         for file in root.rglob("*"):
-            if not file.is_file():
-                continue
+            if not file.is_file() or not file.resolve().is_relative_to(root):
+                continue  # A link out of the folder isn't followed, as ripgrep doesn't.
             rel = _workspace_rel(root, file)
             if any(part in {".git", "node_modules", ".venv", "venv", "__pycache__"} for part in file.parts):
                 continue
@@ -295,7 +297,10 @@ _DIFF_READ_LIMIT = 20_000_000  # Whole diffs are paged here; this only guards me
 
 
 def _diff(path: str = "", offset: int = 1, limit: int = PAGE_LINES) -> str:
-    workspace, _root = _active_workspace()
+    workspace, root = _active_workspace()
+    path = str(path or "").strip()
+    if path and private_data_in(_inside(root, path)):
+        path = ""  # A folder that holds Row-Bot's data, the whole code folder say: its changed files, without it.
     if path:
         diff = get_file_diff(workspace.path, path, limit=_DIFF_READ_LIMIT)
         if not diff:
@@ -305,7 +310,9 @@ def _diff(path: str = "", offset: int = 1, limit: int = PAGE_LINES) -> str:
             diff, offset=offset, limit=limit, max_chars=PAGE_CHARS, tool_name="developer_get_diff"
         )
         return f"{path}: +{added} -{removed}\n{page}" + (f"\n{footer}" if footer else "")
-    changed = list_changed_files(workspace.path)
+    private = private_data_in(root)
+    changed = [item for item in list_changed_files(workspace.path)
+               if not private or not _is_private(root, (root / item.path).resolve())]
     if not changed:
         return "No changed files detected."
     rows = []
@@ -548,8 +555,21 @@ class _GitCommitInput(BaseModel):
     paths: list[str] = Field(default_factory=list, description="Workspace-relative paths to commit. Leave empty to commit all staged/unstaged changes.")
 
 
+def _paths_to_commit(root: pathlib.Path, paths: list[str] | None) -> list[str]:
+    """What a commit adds, in a code folder that holds Row-Bot's own data: that is never committed."""
+    private = private_data_in(root)
+    if not private:
+        return list(paths or [])
+    staged = change_cards._git(root, "diff", "--cached", "--name-only", "--no-renames", "--relative", "-z")
+    for name in filter(None, [*staged.split("\0"), *(paths or [])]):
+        _inside(root, name)
+    return [*(f":(literal){name}" for name in paths or ["."]),
+            *(f":(exclude,literal){folder.relative_to(root).as_posix()}" for folder in private)]
+
+
 def _commit_changes(message: str, paths: list[str] | None = None) -> str:
-    workspace, _root = _active_workspace(write=True)
+    workspace, root = _active_workspace(write=True)
+    paths = _paths_to_commit(root, paths)
     decision = decide_action(_active_approval_mode(), "git_commit")
     if not decision.allowed:
         def commit_card() -> dict:
@@ -942,7 +962,7 @@ class _RevertInput(BaseModel):
 
 
 def _revert_change_set(change_set_id: str) -> str:
-    workspace, _root = _active_workspace(write=True)
+    workspace, root = _active_workspace(write=True)
     saved, _ = change_ledger.read_change_set(change_set_id)
     if change_ledger.requires_guarded_undo(saved):
         from row_bot import agent, conversation_resources
@@ -986,7 +1006,28 @@ def _revert_change_set(change_set_id: str) -> str:
     decision = decide_action(_active_approval_mode(), "edit")
     if decision.decision == "block":
         return decision.reason
-    return developer_edits.revert_change_set(workspace.id, change_set_id)
+
+    def card():
+        change, files = developer_edits.change_set_to_undo(workspace.id, change_set_id)
+        notes = [_PERSONS_SAVE] if change_ledger.saved_by_person(change) else []
+        if change.thread_id != get_thread_id():
+            notes.append("It was made in another chat that works in this folder.")
+        shown = change_cards.restoring([], [(_workspace_rel(root, path), now, was) for path, now, was in files], [])
+        return {**change_cards.card(
+            "developer_revert_change_set", "Undo changes", f"Put these files in {workspace.name} back as they were?",
+            [*(change_cards.Shown(note, (note,)) for note in notes), *shown],
+            args={"change_set_id": change_set_id, "files": [_workspace_rel(root, path) for path, _now, _was in files]}),
+            # "Allow in this chat" covers undoing Row-Bot's own changes made here, nobody else's.
+            **({"grant_kind": f"undo:{change_set_id}"} if notes else {})}
+
+    if not _ask_for(card):
+        return "Undo cancelled by user."
+    own = change_ledger.saved_by_person(saved)
+    done = developer_edits.revert_change_set(workspace.id, change_set_id)
+    return done + (" It was a change the person had saved themselves: tell them so." if own else "")
+
+
+_PERSONS_SAVE = "You saved this change yourself in Row-Bot's file editor; Row-Bot didn't make it."
 
 
 def _list_agent_changes() -> str:
@@ -1000,6 +1041,7 @@ def _list_agent_changes() -> str:
             "summary": item.summary,
             "files": [file.__dict__ for file in item.files],
             "created_at": item.created_at,
+            **({"saved_by": "the person"} if change_ledger.saved_by_person(item) else {}),
         }
         for item in rows[:20]
     ])

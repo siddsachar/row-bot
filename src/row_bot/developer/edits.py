@@ -15,6 +15,7 @@ import time
 import uuid
 
 from row_bot import text_files
+from row_bot.data_paths import is_private_data_path, private_data_in
 from row_bot.developer import change_ledger
 from row_bot.developer.change_ledger import ChangeSet, FileChange
 from row_bot.developer.git_places import folder_prefix, looks_like_git_folder, own_git_environment
@@ -201,6 +202,10 @@ def _validate_relative_path(root: pathlib.Path, rel_path: str, *, strip_git_pref
     except ValueError as exc:
         raise ValueError(f"Patch path escapes workspace: {rel_path}") from exc
     refuse_git_folder(root, clean, target)
+    if private_data_in(root) and is_private_data_path(target):
+        from row_bot.tools.filesystem_tool import PRIVATE_DATA_PATH_REFUSAL
+
+        raise ValueError(PRIVATE_DATA_PATH_REFUSAL)
     return target
 
 
@@ -832,7 +837,10 @@ def write_file_to_workspace(
     return change_set, decision
 
 
-def revert_change_set(workspace_id: str, change_set_id: str) -> str:
+def change_set_to_undo(
+    workspace_id: str, change_set_id: str,
+) -> tuple[ChangeSet, list[tuple[pathlib.Path, bytes | None, bytes | None]]]:
+    """A change set, with each file of it as it is now and as undoing it leaves it; ValueError when it can't be undone."""
     root = _workspace_root(workspace_id)
     matches = [
         item for item in change_ledger.list_change_sets(workspace_id=workspace_id, include_reverted=False)
@@ -854,16 +862,28 @@ def revert_change_set(workspace_id: str, change_set_id: str) -> str:
             raise ValueError(
                 f"Refusing to revert {file_change.path}: file changed after the agent edit."
             )
+    files = []
     for file_change in change_set.files:
         target = _validate_relative_path(root, file_change.path, strip_git_prefix=False)
-        if file_change.before_text is None:
+        now, before = target.read_bytes() if target.exists() else None, file_change.before_text
+        if before is None:
+            was = None
+        elif now is None:  # Deleted since: with this computer's line endings.
+            was = before.replace("\n", os.linesep).encode("utf-8")
+        else:
+            was = text_files.encode_like(before, now)
+        files.append((target, now, was))
+    return change_set, files
+
+
+def revert_change_set(workspace_id: str, change_set_id: str) -> str:
+    change_set, files = change_set_to_undo(workspace_id, change_set_id)
+    for target, _now, before in files:
+        if before is None:
             target.unlink(missing_ok=True)
             continue
-        if target.exists():
-            target.write_bytes(text_files.encode_like(file_change.before_text, target.read_bytes()))
-            continue
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(file_change.before_text, encoding="utf-8")
+        target.write_bytes(before)
     change_ledger.mark_reverted(change_set.id)
     return f"Reverted {len(change_set.files)} file(s) from change set {change_set.id}."
 

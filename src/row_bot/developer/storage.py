@@ -283,7 +283,8 @@ def set_workspace_execution_settings(
 
 
 @_registry_mutation
-def add_or_update_local_workspace(path: str, *, repo_url: str = "") -> DeveloperWorkspace:
+def add_or_update_local_workspace(path: str, *, repo_url: str = "", listed: bool = True) -> DeveloperWorkspace:
+    """Keep a folder as a code folder. *listed*: on the person's own list of them, where every chat may use it."""
     if not str(path or "").strip():
         raise ValueError("Choose a workspace folder before opening a Developer project.")
     raw = pathlib.Path(path).expanduser()
@@ -297,7 +298,7 @@ def add_or_update_local_workspace(path: str, *, repo_url: str = "") -> Developer
         existing.name = _workspace_name(resolved)
         if repo_url:
             existing.repo_url = repo_url
-        existing.hidden = False
+        existing.hidden = existing.hidden and not listed
         existing.touch()
         return save_workspace(existing)
     workspace = DeveloperWorkspace(
@@ -306,6 +307,7 @@ def add_or_update_local_workspace(path: str, *, repo_url: str = "") -> Developer
         path=str(resolved),
         repo_url=repo_url,
         trusted=True,
+        hidden=not listed,
     )
     return save_workspace(workspace)
 
@@ -445,9 +447,13 @@ def detect_git_summary(path: str) -> dict:
 
 
 def is_git_repository_root(path: str) -> bool:
+    """Whether *path* is a repository's own folder. It asks Git only where the repository starts, which is all a
+    helper's card needs: keep it to that."""
+    from row_bot.developer.git import _run_git
+
     folder = pathlib.Path(path).expanduser().resolve()
-    status = detect_git_summary(str(folder))
-    if not status.get("is_git") or status.get("error"):
+    try:
+        return pathlib.Path(_run_git(folder, ["rev-parse", "--show-toplevel"])).resolve() == folder
+    except (OSError, subprocess.SubprocessError):
         return False
-    return bool(status.get("is_repo_root"))
 

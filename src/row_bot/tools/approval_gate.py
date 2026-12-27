@@ -344,6 +344,11 @@ def _bound_outcome(response: Any, binding: str) -> str:
 _approved_call_var: contextvars.ContextVar[str] = contextvars.ContextVar("approved_call", default="")
 
 
+def in_approved_call() -> bool:
+    """Whether the person approved this whole call by its arguments: a card it would show itself isn't shown."""
+    return bool(_approved_call_var.get())
+
+
 @contextlib.contextmanager
 def approved_by_person(binding: str) -> Iterator[None]:
     """While one call the person approved runs: what it asks inside is already approved by them."""

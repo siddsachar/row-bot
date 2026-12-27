@@ -9,7 +9,7 @@ import threading
 import time
 import uuid
 from datetime import datetime
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 from row_bot.approval_policy import DEFAULT_APPROVAL_MODE, normalize_approval_mode
 from row_bot.runtime.executions import generation_registry
@@ -401,12 +401,46 @@ def _developer_workspace_supports_auto_worktree(workspace_id: str) -> bool:
     if not str(workspace_id or "").strip():
         return False
     try:
-        from row_bot.developer.storage import get_workspace, is_git_repository_root
+        from row_bot.developer.storage import get_workspace
+        from row_bot.developer.worktrees import no_copy_reason
 
         workspace = get_workspace(workspace_id)
-        return bool(workspace and is_git_repository_root(workspace.path))
+        return bool(workspace and not no_copy_reason(workspace.path))
     except Exception:
         return False
+
+
+OWN_COPY_BLOCKED = ("This chat is on Block, so nothing gets its own copy of the code folder: that makes a new folder and "
+                    "a new Git branch.")
+
+
+def _run_workspace_mode(profile_snapshot: Mapping[str, Any], workspace_mode: str, *, use_worktree: bool,
+                        orchestrated: bool, level: str, in_repository: Callable[[], bool]) -> str:
+    """How a helper works in its code folder: its own mode, else its profile's."""
+    mode = _normalize_workspace_mode(
+        workspace_mode, default=_normalize_workspace_mode(_profile_workspace_mode(profile_snapshot)))
+    if use_worktree or mode == "worktree":
+        return "worktree"
+    # Parallel automatic writers must not share a Git checkout. Ordinary folders retain the profile's single-writer
+    # lock instead, and on Block, where nothing is written, no copy is made.
+    if orchestrated and level != "block" and _profile_requires_write_lock(profile_snapshot) and in_repository():
+        return "worktree"
+    return mode
+
+
+def gets_own_copy(*, profile: str, workspace_mode: str, orchestrated: bool, level: str, folder: str) -> bool:
+    """Whether a helper started so would get its own Git copy of *folder* (:func:`spawn_agent_run`)."""
+    from row_bot.agent_profiles import resolve_profile_for_run
+    from row_bot.developer.worktrees import no_copy_reason
+
+    try:
+        resolved = resolve_profile_for_run(str(profile or "worker").strip(), parent_approval_mode=level)
+        return bool(folder) and _run_workspace_mode(
+            resolved["profile_snapshot"], workspace_mode, use_worktree=False, orchestrated=orchestrated,
+            level=normalize_approval_mode(resolved["effective_approval_mode"], level),
+            in_repository=lambda: not no_copy_reason(folder)) == "worktree"
+    except (ValueError, OSError, AgentRunnerError):
+        return False  # It can't start: that says why.
 
 
 def _parent_thread_defaults(parent_thread_id: str) -> dict[str, Any]:
@@ -706,24 +740,13 @@ def spawn_agent_run(
     parent_developer_workspace_id = str(
         developer_workspace_id or parent_defaults["developer_workspace_id"] or ""
     )
-    profile_workspace_mode = _normalize_workspace_mode(_profile_workspace_mode(profile_snapshot))
-    effective_workspace_mode = _normalize_workspace_mode(
-        workspace_mode,
-        default=profile_workspace_mode,
-    )
-    if use_worktree:
-        effective_workspace_mode = "worktree"
     requires_write_lock = _profile_requires_write_lock(profile_snapshot)
-    if (
-        orchestration_id
-        and requires_write_lock
-        and parent_developer_workspace_id
-        and effective_workspace_mode != "worktree"
-        and _developer_workspace_supports_auto_worktree(parent_developer_workspace_id)
-    ):
-        # Parallel automatic writers must not share a Git checkout. Ordinary
-        # folders retain the profile's single-writer lock instead.
-        effective_workspace_mode = "worktree"
+    effective_workspace_mode = _run_workspace_mode(
+        profile_snapshot, workspace_mode, use_worktree=use_worktree, orchestrated=bool(orchestration_id),
+        level=effective_approval,
+        in_repository=lambda: _developer_workspace_supports_auto_worktree(parent_developer_workspace_id))
+    if effective_workspace_mode == "worktree" and parent_approval == "block":
+        raise AgentRunnerError(OWN_COPY_BLOCKED)
 
     from row_bot.agent_context import build_child_agent_prompt
     from row_bot.agent_runs import (

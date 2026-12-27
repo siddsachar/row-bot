@@ -3332,13 +3332,13 @@ def _default_retry_executor(
     )
 
 
-def retry_member(
+def member_to_retry(
     run_id: str,
     *,
     explicit_resume: bool = False,
     force: bool = False,
-) -> dict[str, Any]:
-    """Create one auditable replacement run while retaining the failed attempt."""
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    """The run's place in its orchestration, that, and the run; OrchestrationError when it can't be tried again."""
 
     member = get_member_for_run(run_id)
     if not member:
@@ -3355,6 +3355,18 @@ def retry_member(
         raise OrchestrationError("This failure is not safe to retry automatically.")
     if not explicit_resume and int(member.get("attempt") or 1) >= 2:
         raise OrchestrationError("The transient retry has already been used.")
+    return member, orchestration, run
+
+
+def retry_member(
+    run_id: str,
+    *,
+    explicit_resume: bool = False,
+    force: bool = False,
+) -> dict[str, Any]:
+    """Create one auditable replacement run while retaining the failed attempt."""
+
+    member, orchestration, run = member_to_retry(run_id, explicit_resume=explicit_resume, force=force)
     conn = _conn()
     try:
         conn.execute(
