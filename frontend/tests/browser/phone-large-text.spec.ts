@@ -40,6 +40,33 @@ const wordsPast = (target: Locator) =>
     );
   });
 
+/** Words whose lines stand closer than their letters are tall: one lies on the next. */
+const linesOnLines = (page: Page) =>
+  page.evaluate(() => {
+    const found: string[] = [];
+    const texts = document.createTreeWalker(document.body, 4);
+    while (texts.nextNode()) {
+      const text = texts.currentNode as Text;
+      const holder = text.parentElement!;
+      if (!text.data.trim() || !holder.checkVisibility()) continue;
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      const tops = [...range.getClientRects()]
+        .filter(({ width, height }) => width > 1 && height > 1)
+        .map(({ top }) => top)
+        .sort((a, b) => a - b);
+      const letters = parseFloat(getComputedStyle(holder).fontSize) * 0.95;
+      if (
+        tops.some(
+          (top, at) =>
+            at > 0 && top - tops[at - 1] > 1 && top - tops[at - 1] < letters,
+        )
+      )
+        found.push(text.data.trim().slice(0, 60));
+    }
+    return found;
+  });
+
 /** The width a field's hint needs, less the width it has. */
 const hintCut = (field: Locator) =>
   field.evaluate((input: HTMLInputElement | HTMLTextAreaElement) => {
@@ -163,6 +190,36 @@ test.describe('at 360, text twice the size', () => {
     }
     await card.getByRole('button', { name: 'Deny', exact: true }).tap();
     await expect(card).toHaveCount(0);
+  });
+
+  test('no line of text lies on another, in a chat and in Settings', async ({
+    page,
+  }, info) => {
+    await newConversation(page);
+    await composer(page).fill('n4 question fixture');
+    await page.getByRole('button', { name: 'Send', exact: true }).tap();
+    const skip = page.getByRole('button', { name: 'Skip', exact: true });
+    await expect(skip).toBeVisible();
+    await largeText(page);
+    await expect.poll(() => linesOnLines(page)).toEqual([]);
+    await screenshot(page, info, 'phone-large-text-question');
+    await skip.tap();
+    await expect(
+      page.getByRole('group', { name: 'You skipped the question' }),
+    ).toBeVisible();
+    await expect.poll(() => linesOnLines(page)).toEqual([]);
+    await screenshot(page, info, 'phone-large-text-answered');
+    for (const pane of ['data', 'proactive', 'system']) {
+      await page.goto(`/app-v2/settings/${pane}`);
+      await expect(
+        page.locator('.settings-page-content h3').first(),
+      ).toBeVisible();
+      await largeText(page);
+      await expect
+        .poll(() => linesOnLines(page), { message: pane })
+        .toEqual([]);
+      await screenshot(page, info, `phone-large-text-${pane}`);
+    }
   });
 
   test('Recent, on Home and in a new chat: the time goes under the name', async ({

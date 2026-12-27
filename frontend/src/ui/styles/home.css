@@ -392,7 +392,7 @@
   color: var(--text-primary);
   font: inherit;
   font-size: var(--text-15);
-  line-height: 24px;
+  line-height: calc(24 * var(--text-px));
 }
 /* Grows with its lines; the measured fallback is fitField. */
 @supports (field-sizing: content) {

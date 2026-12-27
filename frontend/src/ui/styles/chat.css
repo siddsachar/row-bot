@@ -101,7 +101,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: var(--text-15);
-  line-height: 22px;
+  line-height: calc(22 * var(--text-px));
   font-weight: var(--weight-semibold);
   letter-spacing: -0.005em;
 }
@@ -807,7 +807,7 @@ button.conversation-waiting-chip:hover {
   min-width: 0;
   color: var(--text-muted);
   font-size: var(--text-12);
-  line-height: 18px;
+  line-height: calc(18 * var(--text-px));
   text-align: end;
 }
 .message-edit-actions {
@@ -1121,7 +1121,7 @@ button.conversation-waiting-chip:hover {
   color: var(--text-primary);
   font-size: var(--text-13);
   font-weight: var(--weight-medium);
-  line-height: 20px;
+  line-height: calc(20 * var(--text-px));
 }
 .activity-step[data-trace-status='failed'] .activity-step-verb,
 .activity-step[data-trace-status='blocked'] .activity-step-verb,
@@ -1140,7 +1140,7 @@ button.conversation-waiting-chip:hover {
   color: var(--text-muted);
   font-size: var(--text-12);
   font-weight: var(--weight-regular);
-  line-height: 18px;
+  line-height: calc(18 * var(--text-px));
 }
 /* Approval apart from the result, the wait apart from the run (B235). */
 .activity-step-approval {
@@ -1175,7 +1175,7 @@ button.conversation-waiting-chip:hover {
   border-radius: 10px;
   background: var(--surface);
   font-size: var(--text-13);
-  line-height: 20px;
+  line-height: calc(20 * var(--text-px));
 }
 .activity-step-tool {
   display: flex;
@@ -1462,7 +1462,7 @@ button.conversation-waiting-chip:hover {
   background: var(--surface);
   color: var(--text-primary);
   font-size: var(--text-14);
-  line-height: 21px;
+  line-height: calc(21 * var(--text-px));
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -1499,7 +1499,7 @@ button.conversation-waiting-chip:hover {
   min-width: 0;
   color: var(--text-secondary);
   font-size: var(--text-12);
-  line-height: 18px;
+  line-height: calc(18 * var(--text-px));
 }
 .x-post-media-name {
   color: var(--text-primary);
@@ -1565,7 +1565,7 @@ button.conversation-waiting-chip:hover {
   max-height: 20rem;
   resize: vertical;
   font-size: var(--text-14);
-  line-height: 21px;
+  line-height: calc(21 * var(--text-px));
 }
 .x-post-edit-count {
   color: var(--text-muted);
@@ -1786,7 +1786,7 @@ button.conversation-waiting-chip:hover {
   background: var(--surface);
   color: var(--text-secondary);
   font-size: var(--text-12);
-  line-height: 20px;
+  line-height: calc(20 * var(--text-px));
 }
 .question-card-chip[data-state='current'] {
   border-color: color-mix(in srgb, var(--accent-solid) 45%, transparent);
@@ -1811,7 +1811,7 @@ button.conversation-waiting-chip:hover {
   color: var(--text-primary);
   font-size: var(--text-14);
   font-weight: var(--weight-semibold);
-  line-height: 20px;
+  line-height: calc(20 * var(--text-px));
   overflow-wrap: anywhere;
 }
 .question-option {
@@ -1858,7 +1858,7 @@ button.conversation-waiting-chip:hover {
   gap: 4px 8px;
   color: var(--text-primary);
   font-size: var(--text-14);
-  line-height: 20px;
+  line-height: calc(20 * var(--text-px));
   overflow-wrap: anywhere;
 }
 .question-option-tag {
@@ -1868,12 +1868,12 @@ button.conversation-waiting-chip:hover {
   color: var(--accent-solid);
   font-size: var(--text-12);
   font-weight: var(--weight-medium);
-  line-height: 18px;
+  line-height: calc(18 * var(--text-px));
 }
 .question-option-description {
   color: var(--text-secondary);
   font-size: var(--text-13);
-  line-height: 18px;
+  line-height: calc(18 * var(--text-px));
 }
 .question-option-key {
   display: inline-grid;
@@ -2270,7 +2270,7 @@ button.conversation-waiting-chip:hover {
   min-width: 0;
   color: var(--text-secondary);
   font-size: var(--text-14);
-  line-height: 20px;
+  line-height: calc(20 * var(--text-px));
 }
 .transcript-card-text strong {
   color: var(--text-primary);
@@ -2438,7 +2438,7 @@ button.conversation-waiting-chip:hover {
 .sandbox-offer-advice {
   color: var(--text-secondary);
   font-size: var(--text-12);
-  line-height: 18px;
+  line-height: calc(18 * var(--text-px));
 }
 .sandbox-job-progress {
   display: block;
@@ -2536,7 +2536,7 @@ button.conversation-waiting-chip:hover {
 .delivery-advice {
   color: var(--text-secondary);
   font-size: var(--text-12);
-  line-height: 18px;
+  line-height: calc(18 * var(--text-px));
 }
 .delivery-files {
   display: grid;
@@ -2673,7 +2673,7 @@ button.conversation-waiting-chip:hover {
   color: var(--code-text);
   font-family: var(--font-mono);
   font-size: var(--text-12);
-  line-height: 18px;
+  line-height: calc(18 * var(--text-px));
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -2702,12 +2702,12 @@ button.conversation-waiting-chip:hover {
 }
 .computer-step-window {
   font-size: var(--text-13);
-  line-height: 20px;
+  line-height: calc(20 * var(--text-px));
 }
 .computer-step-hint {
   color: var(--text-muted);
   font-size: var(--text-12);
-  line-height: 18px;
+  line-height: calc(18 * var(--text-px));
 }
 .computer-step[data-setup] {
   flex-wrap: wrap;
@@ -2719,7 +2719,7 @@ button.conversation-waiting-chip:hover {
 .computer-step-fix {
   color: var(--text-secondary);
   font-size: var(--text-13);
-  line-height: 20px;
+  line-height: calc(20 * var(--text-px));
 }
 .computer-step-error {
   color: var(--status-danger-text);
@@ -2743,7 +2743,7 @@ button.conversation-waiting-chip:hover {
   margin: 12px 0;
   color: var(--text-muted);
   font-size: var(--text-12);
-  line-height: 18px;
+  line-height: calc(18 * var(--text-px));
 }
 .transcript-note svg {
   width: 14px;
@@ -2809,7 +2809,7 @@ button.conversation-waiting-chip:hover {
   );
   color: var(--text-primary);
   font-size: var(--text-13);
-  line-height: 20px;
+  line-height: calc(20 * var(--text-px));
 }
 .chat-error > svg {
   flex: none;
@@ -2933,7 +2933,7 @@ button.conversation-waiting-chip:hover {
   padding: 4px 12px 10px;
   color: var(--text-muted);
   font-size: var(--text-12);
-  line-height: 18px;
+  line-height: calc(18 * var(--text-px));
 }
 .rich-chart-plot {
   width: 100%;
@@ -3192,7 +3192,7 @@ button.conversation-waiting-chip:hover {
   background: linear-gradient(transparent, rgb(0 0 0 / 0.72));
   color: #fff;
   font-size: var(--text-12);
-  line-height: 18px;
+  line-height: calc(18 * var(--text-px));
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--motion-popover) var(--ease-out);
@@ -3406,7 +3406,7 @@ button.conversation-waiting-chip:hover {
 .media-lightbox .dialog-title {
   overflow: hidden;
   font-size: var(--text-15);
-  line-height: 22px;
+  line-height: calc(22 * var(--text-px));
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -3773,7 +3773,7 @@ button.conversation-waiting-chip:hover {
   margin: 0;
   color: var(--text-secondary);
   font-size: var(--text-13);
-  line-height: 20px;
+  line-height: calc(20 * var(--text-px));
 }
 .answer-prompt {
   color: var(--text-primary);
@@ -3844,7 +3844,7 @@ button.conversation-waiting-chip:hover {
   justify-content: space-between;
   gap: 2px 12px;
   font-size: var(--text-13);
-  line-height: 18px;
+  line-height: calc(18 * var(--text-px));
 }
 .answer-progress-label {
   color: var(--text-primary);
@@ -4121,7 +4121,7 @@ button.conversation-waiting-chip:hover {
   overflow: hidden;
   color: var(--text-muted);
   font-size: var(--text-12);
-  line-height: 18px;
+  line-height: calc(18 * var(--text-px));
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
@@ -4151,7 +4151,7 @@ button.conversation-waiting-chip:hover {
   min-width: 0;
   color: var(--text-secondary);
   font-size: var(--text-13);
-  line-height: 20px;
+  line-height: calc(20 * var(--text-px));
 }
 .phone-card-text h3 {
   margin: 0;
@@ -4976,7 +4976,7 @@ a.chat-document-name:hover {
   gap: 6px;
   width: min(320px, calc(100vw - 24px));
   font-size: var(--text-12);
-  line-height: 18px;
+  line-height: calc(18 * var(--text-px));
 }
 .context-meter-detail p {
   margin: 0;
@@ -6321,7 +6321,7 @@ a.chat-document-name:hover {
   color: var(--text-link);
   font: inherit;
   font-size: var(--text-13);
-  line-height: 18px;
+  line-height: calc(18 * var(--text-px));
   text-decoration: none;
   vertical-align: baseline;
   cursor: pointer;

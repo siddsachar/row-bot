@@ -277,7 +277,7 @@
   margin: 0;
   color: var(--text-secondary);
   font-size: var(--text-13);
-  line-height: 20px;
+  line-height: calc(20 * var(--text-px));
 }
 .proactive-intro-head {
   display: flex;
@@ -306,7 +306,7 @@
   gap: 8px;
   color: var(--text-muted);
   font-size: var(--text-12);
-  line-height: 18px;
+  line-height: calc(18 * var(--text-px));
 }
 .proactive-privacy svg {
   flex: none;
@@ -346,7 +346,7 @@
   margin: 0;
   color: var(--text-primary);
   font-size: var(--text-14);
-  line-height: 21px;
+  line-height: calc(21 * var(--text-px));
 }
 .proactive-why-head {
   margin: 0;
@@ -403,7 +403,7 @@
   list-style: none;
   color: var(--text-secondary);
   font-size: var(--text-13);
-  line-height: 20px;
+  line-height: calc(20 * var(--text-px));
 }
 .proactive-history li {
   display: flex;
@@ -542,7 +542,7 @@
   min-height: 180px;
   resize: vertical;
   font: inherit;
-  line-height: 21px;
+  line-height: calc(21 * var(--text-px));
 }
 .proactive-draft-foot {
   display: flex;
