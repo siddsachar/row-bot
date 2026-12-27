@@ -103,7 +103,7 @@ def _compared(data, recommend="document_lookups") -> None:
         "rows": [{"kind": "document_lookups", "label": "Document lookups", "total": 24, "verdict": "better",
                   "passed": {"base": 15, "v1": 21, "main": 22}, "counted": {"base": 24, "v1": 24, "main": 24}}],
         "overall": {"verdict": "better", "recommend": recommend, "line": "Better at document lookups."},
-        "note": "Testing used 0 tokens (and 1.2M on this computer).", "stopped": "", "left_out": [
+        "note": "Testing used 0 tokens (and 1.2M on local models).", "stopped": "", "left_out": [
             model_compare.CODING_NOTE], "baseline_unavailable": None, "main_unavailable": None,
         "details": {"visible": {"v1": {"Document lookups": [5, 6]}}, "hidden": {"v1": {"Document lookups": [16, 18]}}},
         "runs": {}, "budget": {"task_tokens": 150000},

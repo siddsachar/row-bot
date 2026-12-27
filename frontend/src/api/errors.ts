@@ -705,6 +705,10 @@ const CATALOG: Record<string, Entry> = {
     'This endpoint needs an API key. Add it, then refresh the endpoint.',
     'review',
   ],
+  endpoint_no_model_list: [
+    "This server doesn't list its models. Edit the endpoint and type their names under Advanced › Model names.",
+    'review',
+  ],
   endpoint_private_address: [
     "This endpoint's address is on your host's private network. Edit the endpoint to allow it.",
     'review',

@@ -553,8 +553,10 @@ def test_row_bot_status_model_labels_endpoint_types(monkeypatch):
     import row_bot.providers.resolution as resolution
     import row_bot.tools.row_bot_status_tool as row_bot_status_tool
 
+    addresses = {"custom_openai_gateway": "https://gateway.example.com/v1"}
     cases = [
         ("model:ollama:qwen", "ollama", "Ollama Local", "local", "local_private", "Local (Ollama)"),
+        ("model:custom_openai_gateway:qwen", "custom_openai_gateway", "Gateway", "local", "local_private", "Custom endpoint"),
         ("model:custom_openai_lm-studio:qwen", "custom_openai_lm-studio", "LM Studio", "local", "local_private", "Local custom endpoint"),
         ("model:custom_openai_proxy:qwen", "custom_openai_proxy", "Proxy", "remote", "custom_endpoint", "Custom endpoint"),
         ("model:openai:gpt-5", "openai", "OpenAI", "remote", "api_key", "Provider (OpenAI)"),
@@ -582,12 +584,13 @@ def test_row_bot_status_model_labels_endpoint_types(monkeypatch):
                 provider_display_name=provider_label,
                 execution_location=execution_location,
                 risk_label=risk_label,
+                base_url=addresses.get(provider_id, ""),
             ),
         )
 
         output = row_bot_status_tool._query_model()
 
-        assert f"Type: {expected_type}" in output
+        assert f"Type: {expected_type}\n" in output
 
 
 def test_ollama_parameter_schema_error_is_agent_mode_failure():

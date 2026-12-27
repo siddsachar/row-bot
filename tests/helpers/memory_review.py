@@ -128,7 +128,7 @@ def memory_review_stack(tmp_path, monkeypatch, reload_for_data_dir):
     model = FakeReviewModel()
     monkeypatch.setattr("row_bot.providers.background.invoke_background", model)
     monkeypatch.setattr(service, "_model", lambda: {"name": "fixture-model", "provider": "Local",
-                                                    "on_this_computer": True})
+                                                    "execution_location": "local"})
     service.close_runs()
     yield SimpleNamespace(kg=kg, memory=memory, evolution=evolution, dream=dream, service=service, model=model,
                           near=near, root=tmp_path / "data" / service.FOLDER, data=tmp_path / "data")

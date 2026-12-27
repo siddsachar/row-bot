@@ -609,6 +609,32 @@ it('the monthly limit takes a custom amount at once and asks before No limit', a
   );
 });
 
+it.each([
+  ['a cloud model', false],
+  ['a model on this computer', true],
+])(
+  'at a limit of 0 it never says Learning uses %s it does not call',
+  (_what, model_local) => {
+    const spending = {
+      ...learningSnapshot().spending,
+      model_name: 'the-default',
+      model_local,
+      limit_tokens: 0,
+    };
+    showSaving(
+      fakeIO(learningSnapshot({ state: 'on', spending })),
+      { ...learningSettings, enabled: true, monthly_token_limit: 0 },
+      {},
+    );
+    const said = screen.getByRole('combobox', { name: 'Monthly limit' });
+    expect(said).toHaveAccessibleDescription(/Learning calls no cloud models/);
+    if (model_local)
+      expect(said).toHaveAccessibleDescription(/Learning uses the-default/);
+    else
+      expect(said).not.toHaveAccessibleDescription(/Learning uses the-default/);
+  },
+);
+
 it('with no monthly limit, what this month used still shows', () => {
   const io = fakeIO(
     learningSnapshot({

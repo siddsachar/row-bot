@@ -24,7 +24,7 @@ from langchain_core.messages import HumanMessage
 
 from row_bot.cancellation import CancellationScope, use_cancellation_scope
 from row_bot.providers.transports.cancellable_http import RequestStopped
-from tests.helpers.fake_provider_http import HOLD, Hold, Reply, fake_provider_http
+from tests.helpers.fake_provider_http import HOLD, Hold, Reply, fake_provider_http, provider_at
 
 # How a blocked read is ended differs by OS (closing a socket doesn't wake it on Linux), so these run everywhere.
 pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
@@ -94,12 +94,12 @@ class Family:
     content_type: str = "text/event-stream"
 
 
-def _runtime_model(provider: str, model: str, base_env: str, path: str = "") -> Callable:
+def _runtime_model(provider: str, model: str, path: str = "") -> Callable:
     def build(url: str, monkeypatch: pytest.MonkeyPatch) -> Any:
         from row_bot.providers import runtime
 
         monkeypatch.setattr(runtime, "get_provider_secret", lambda *_args, **_kwargs: "test-key")
-        monkeypatch.setenv(base_env, url + path)
+        provider_at(monkeypatch, provider, url + path)
         return runtime.create_chat_model(model, provider_id=provider)
 
     return build
@@ -119,6 +119,16 @@ def _local_openai_compatible(url: str, _monkeypatch: pytest.MonkeyPatch) -> Any:
     endpoint = {"provider_id": "custom_openai_llamacpp-stop", "base_url": f"{url}/v1", "transport": "openai_chat",
                 "profile": "llama_cpp", "execution_location": "local"}
     return ChatOpenAICompatible(model_name="m", base_url=f"{url}/v1", endpoint=endpoint)
+
+
+def _custom_anthropic(url: str, monkeypatch: pytest.MonkeyPatch) -> Any:
+    # A gateway added in Settings with Anthropic's API format.
+    from row_bot.providers import runtime
+
+    endpoint = {"id": "stop-test", "base_url": url, "transport": "anthropic_messages"}
+    monkeypatch.setattr(runtime, "get_custom_endpoint", lambda _provider: endpoint)
+    monkeypatch.setattr(runtime, "custom_endpoint_secret", lambda _provider: "k")
+    return runtime.create_chat_model("claude-sonnet-4-5", provider_id="custom_openai_stop-test")
 
 
 def _codex(url: str, monkeypatch: pytest.MonkeyPatch) -> Any:
@@ -147,13 +157,14 @@ def _ollama_cloud(url: str, _monkeypatch: pytest.MonkeyPatch) -> Any:
 
 
 FAMILIES = {
-    "openai": Family(_runtime_model("openai", "gpt-4.1", "OPENAI_API_BASE", "/v1"), CHAT_FIRST, CHAT_ANSWER, True),
-    "anthropic": Family(_runtime_model("anthropic", "claude-sonnet-4-5", "ANTHROPIC_API_URL"),
+    "openai": Family(_runtime_model("openai", "gpt-4.1", "/v1"), CHAT_FIRST, CHAT_ANSWER, True),
+    "anthropic": Family(_runtime_model("anthropic", "claude-sonnet-4-5"),
                         ANTHROPIC_FIRST, ANTHROPIC_ANSWER, True),
-    "openrouter": Family(_runtime_model("openrouter", "openai/gpt-4.1", "OPENROUTER_API_BASE", "/api/v1"),
+    "openrouter": Family(_runtime_model("openrouter", "openai/gpt-4.1", "/api/v1"),
                          CHAT_FIRST, CHAT_ANSWER, True),
-    "google": Family(_runtime_model("google", "gemini-2.5-flash", "GOOGLE_GEMINI_BASE_URL"),
+    "google": Family(_runtime_model("google", "gemini-2.5-flash"),
                      GEMINI_FIRST, GEMINI_ANSWER, True),
+    "custom_anthropic": Family(_custom_anthropic, ANTHROPIC_FIRST, ANTHROPIC_ANSWER, True),
     "openai_compatible": Family(_openai_compatible, CHAT_FIRST, CHAT_ANSWER, False),
     "local_openai_compatible": Family(_local_openai_compatible, CHAT_FIRST, CHAT_ANSWER, False),
     "codex": Family(_codex, RESPONSES_FIRST, RESPONSES_ANSWER, False),

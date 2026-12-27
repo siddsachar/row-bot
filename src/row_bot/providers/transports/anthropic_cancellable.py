@@ -17,7 +17,6 @@ API rejects them (``prompt_cache_breakpoints``).
 from __future__ import annotations
 
 import logging
-import os
 from functools import cached_property
 from typing import Any
 
@@ -28,6 +27,7 @@ from langchain_core.messages import AIMessageChunk
 
 from row_bot.cancellation import current_cancellation_scope
 from row_bot.prompt_cache import conversation_cache_request
+from row_bot.providers.own_address import own_headers
 from row_bot.providers.transports import prompt_cache_breakpoints as cache_breakpoints
 from row_bot.providers.transports.cancellable_http import (
     RequestStopped,
@@ -55,9 +55,7 @@ stop_ends_retry_waits(anthropic_requests, stopped=AnthropicRequestStopped)
 
 def _http_client_kwargs(client_params: dict[str, Any], anthropic_proxy: str | None) -> dict[str, Any]:
     kwargs: dict[str, Any] = {
-        "base_url": client_params.get("base_url")
-        or os.environ.get("ANTHROPIC_BASE_URL")
-        or "https://api.anthropic.com",
+        "base_url": client_params["base_url"],
     }
     if "timeout" in client_params:
         kwargs["timeout"] = client_params["timeout"]
@@ -86,6 +84,10 @@ class CancellableChatAnthropic(ChatAnthropic):
     def _request_hooks(self, *, asynchronous: bool) -> list[Any]:
         """httpx request hooks for the SDK clients; none unless a gateway needs them."""
         return []
+
+    def _own_headers(self, client: Any) -> Any:
+        """The SDK client with this model's headers only, none from the environment (``own_address``)."""
+        return own_headers(client, self._client_params.get("default_headers"))
 
     def _get_request_payload(self, input_: Any, *, stop: list[str] | None = None, **kwargs: Any) -> dict:
         payload = super()._get_request_payload(input_, stop=stop, **kwargs)
@@ -200,26 +202,26 @@ class CancellableChatAnthropic(ChatAnthropic):
     @cached_property
     def _client(self) -> anthropic.Client:
         client_params = self._client_params
-        return anthropic.Client(
+        return self._own_headers(anthropic.Client(
             **client_params,
             http_client=cancellable_http_client(
                 stopped=AnthropicRequestStopped,
                 event_hooks={"request": self._request_hooks(asynchronous=False)},
                 **_http_client_kwargs(client_params, self.anthropic_proxy),
             ),
-        )
+        ))
 
     @cached_property
     def _async_client(self) -> anthropic.AsyncClient:
         client_params = self._client_params
-        return anthropic.AsyncClient(
+        return self._own_headers(anthropic.AsyncClient(
             **client_params,
             http_client=cancellable_async_http_client(
                 stopped=AnthropicRequestStopped,
                 event_hooks={"request": self._request_hooks(asynchronous=True)},
                 **_http_client_kwargs(client_params, self.anthropic_proxy),
             ),
-        )
+        ))
 
 
 class CustomEndpointChatAnthropic(CancellableChatAnthropic):
@@ -227,11 +229,32 @@ class CustomEndpointChatAnthropic(CancellableChatAnthropic):
 
     endpoint: dict[str, Any] = {}
 
-    def _request_hooks(self, *, asynchronous: bool) -> list[Any]:
-        from row_bot.providers.endpoint_addresses import connection_check
+    def _own_headers(self, client: Any) -> Any:
+        return client  # The person's own server: what they set on this computer for it stays.
 
-        check = connection_check(self.endpoint)
-        return check.event_hooks(asynchronous=asynchronous)["request"] if check is not None else []
+    def _request_hooks(self, *, asynchronous: bool) -> list[Any]:
+        return custom_request_hooks(self.endpoint, asynchronous=asynchronous)
+
+
+def custom_request_hooks(endpoint: dict[str, Any], *, asynchronous: bool) -> list[Any]:
+    """What a custom endpoint's requests need: its connection check, and the key where its gateway reads it
+    (``Authorization: Bearer`` instead of the SDK's ``x-api-key``)."""
+    from row_bot.providers.endpoint_addresses import connection_check
+
+    check = connection_check(endpoint)
+    hooks = list(check.event_hooks(asynchronous=asynchronous)["request"]) if check is not None else []
+    if endpoint.get("key_as_bearer"):
+        hooks.append(_key_as_bearer_async if asynchronous else _key_as_bearer)
+    return hooks
+
+
+def _key_as_bearer(request: Any) -> None:
+    if key := request.headers.pop("x-api-key", ""):
+        request.headers["Authorization"] = f"Bearer {key}"
+
+
+async def _key_as_bearer_async(request: Any) -> None:
+    _key_as_bearer(request)
 
 
 class OpenCodeChatAnthropic(CancellableChatAnthropic):

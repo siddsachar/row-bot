@@ -123,7 +123,7 @@
     },
     "GoalSpend": {
       "additionalProperties": false,
-      "description": "What a Keep going run has cost since it started: free on this computer, a plan's allowance, or an\napproximate price where the provider or catalog gives one (``None`` when unknown).",
+      "description": "What a Keep going run has cost since it started: free on the person's own server, a plan's allowance, or an\napproximate price where the provider or catalog gives one (``None`` when unknown).",
       "properties": {
         "billing": {
           "enum": [
@@ -146,6 +146,11 @@
           ],
           "default": null,
           "title": "Cost Usd"
+        },
+        "on_this_computer": {
+          "default": false,
+          "title": "On This Computer",
+          "type": "boolean"
         }
       },
       "required": [

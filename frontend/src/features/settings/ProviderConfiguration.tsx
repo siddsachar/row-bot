@@ -32,6 +32,7 @@ import {
 import { apiKeyLabel, humanizeToken } from '../../ui/format';
 import { ModalTask } from '../../ui/overlays';
 import { OWN_MODEL_SERVER_GUIDE } from '../shell/hosted-links';
+import { isPublicAddress } from './endpoint-address';
 import { localServer } from './local-servers';
 import { useInDocker } from '../local-runtime/useInDocker';
 
@@ -72,15 +73,23 @@ const blank = (): ProviderEndpointFields => ({
   supports_reasoning_replay: false,
   extra_body_json: '{}',
   allow_private_address: false,
+  api_format: 'openai',
+  anthropic_key_header: 'x-api-key',
+  model_names: [],
 });
 
 /** Ollama has no server type of its own: Row-Bot talks to its OpenAI-compatible
  * API at its `/v1` address, so the choice saves as OpenAI-compatible. */
 const OLLAMA = 'ollama';
-const sendable = (draft: ProviderEndpointFields): ProviderEndpointFields =>
-  draft.profile === OLLAMA
-    ? { ...draft, profile: 'generic_openai' }
-    : structuredClone(draft);
+const sendable = (draft: ProviderEndpointFields): ProviderEndpointFields => ({
+  ...structuredClone(draft),
+  profile: draft.profile === OLLAMA ? 'generic_openai' : draft.profile,
+  model_names: (draft.model_names ?? [])
+    .map((name) => name.trim())
+    .filter(Boolean),
+});
+const speaksAnthropic = (draft: ProviderEndpointFields) =>
+  draft.api_format === 'anthropic';
 /** OpenAI-compatible and Ollama first, then the others by name. */
 function serverTypes(page: ProviderConfigurationPage | null) {
   const types = (page?.profiles ?? [])
@@ -98,8 +107,10 @@ function serverTypes(page: ProviderConfigurationPage | null) {
 }
 function serverTypeName(
   page: ProviderConfigurationPage | null,
-  id: string | undefined,
+  fields: ProviderEndpointFields,
 ) {
+  const id = fields.profile;
+  if (speaksAnthropic(fields)) return 'Anthropic-compatible';
   return (
     page?.profiles.find((profile) => profile.id === id)?.name ??
     humanizeToken(id)
@@ -120,6 +131,7 @@ const ENDPOINT_PROBLEMS = new Set([
   'endpoint_slow',
   'endpoint_key_rejected',
   'endpoint_key_missing',
+  'endpoint_no_model_list',
   'endpoint_private_address',
   'endpoint_address_blocked',
 ]);
@@ -166,6 +178,8 @@ type State = {
   reviewed: Review | null;
   pending: Pending | null;
   active: boolean;
+  /** The person chose a new endpoint's Execution location: it no longer follows the address. */
+  placeChosen: boolean;
   /** The address the owner is asked about (H16), while asking. */
   ask: string;
   /** The endpoint whose key was refused or is missing, for "Enter API key". */
@@ -186,6 +200,7 @@ const initial = (): State => ({
   reviewed: null,
   pending: null,
   active: true,
+  placeChosen: false,
   ask: '',
   keyFor: '',
 });
@@ -333,6 +348,7 @@ export default function ProviderConfiguration(
         : blank(),
       revision: page.revision,
       existing: false,
+      placeChosen: false,
       editing: true,
       operation: 'provider.endpoint.create',
       reviewed: null,
@@ -410,13 +426,19 @@ export default function ProviderConfiguration(
     name: K,
     value: ProviderEndpointFields[K],
   ) {
-    // An OK for a private address is for that address only (H16).
+    const next = { ...fields, [name]: value };
+    if (name === 'base_url') {
+      // An OK for a private address is for that address only (H16).
+      next.allow_private_address = false;
+      // A saved endpoint keeps its mark.
+      if (!state.existing && !state.placeChosen)
+        next.execution_location = isPublicAddress(next.base_url)
+          ? 'remote'
+          : 'local';
+    }
     changed({
-      fields: {
-        ...fields,
-        [name]: value,
-        ...(name === 'base_url' ? { allow_private_address: false } : {}),
-      },
+      fields: next,
+      ...(name === 'execution_location' ? { placeChosen: true } : {}),
     });
   }
   const hostName = props.hostName ?? null;
@@ -837,6 +859,67 @@ export default function ProviderConfiguration(
       </Select>
     </Field>
   );
+  // What the gateway's own setup page calls it: OpenAI's API or Anthropic's.
+  const apiFormat = (
+    <Field label="API format">
+      <Select
+        value={fields.api_format ?? 'openai'}
+        disabled={locked || state.existing}
+        onChange={(event) =>
+          changed({
+            fields: {
+              ...fields,
+              api_format: event.target
+                .value as ProviderEndpointFields['api_format'],
+              // The server types are kinds of OpenAI-compatible server.
+              profile: 'generic_openai',
+            },
+          })
+        }
+      >
+        <option value="openai">OpenAI</option>
+        <option value="anthropic">Anthropic</option>
+      </Select>
+    </Field>
+  );
+  const keyHeader = speaksAnthropic(fields) && fields.auth_required && (
+    <Field label="Send the key as">
+      <Select
+        value={fields.anthropic_key_header ?? 'x-api-key'}
+        disabled={locked}
+        onChange={(event) =>
+          field(
+            'anthropic_key_header',
+            event.target
+              .value as ProviderEndpointFields['anthropic_key_header'],
+          )
+        }
+      >
+        <option value="x-api-key">x-api-key</option>
+        <option value="Authorization">Authorization: Bearer</option>
+      </Select>
+    </Field>
+  );
+  // The reasoning settings are for OpenAI-compatible servers.
+  const modes: ('vision_mode' | 'tool_mode' | 'reasoning_mode')[] =
+    speaksAnthropic(fields)
+      ? ['vision_mode', 'tool_mode']
+      : ['vision_mode', 'tool_mode', 'reasoning_mode'];
+  const modelNames = (
+    <Field
+      label="Model names"
+      hint="One per line. Only needed when the server doesn't list its models."
+    >
+      <textarea
+        className="input"
+        value={(fields.model_names ?? []).join('\n')}
+        disabled={locked}
+        onChange={(event) =>
+          field('model_names', event.target.value.split('\n'))
+        }
+      />
+    </Field>
+  );
   const ollamaHint = (
     <>
       {fields.profile === OLLAMA && !state.existing && (
@@ -946,7 +1029,7 @@ export default function ProviderConfiguration(
               const meta = [
                 item.fields.base_url,
                 humanizeToken(item.fields.execution_location),
-                serverTypeName(page, item.fields.profile),
+                serverTypeName(page, item.fields),
                 item.model_count !== null
                   ? `${item.model_count} model${item.model_count === 1 ? '' : 's'}`
                   : '',
@@ -1045,6 +1128,7 @@ export default function ProviderConfiguration(
                 fields: blank(),
                 revision: page!.revision,
                 existing: false,
+                placeChosen: false,
                 editing: true,
                 operation: 'provider.endpoint.create',
                 reviewed: null,
@@ -1107,7 +1191,8 @@ export default function ProviderConfiguration(
               {allowedNote}
               {!state.existing && (
                 <div className="field-row">
-                  {serverType}
+                  {apiFormat}
+                  {!speaksAnthropic(fields) && serverType}
                   <Field label="Execution location">
                     <Select
                       value={fields.execution_location}
@@ -1147,6 +1232,7 @@ export default function ProviderConfiguration(
                 />{' '}
                 API key required
               </label>
+              {keyHeader}
               {!state.existing && fields.auth_required && (
                 <p>
                   After saving, add the API key before refreshing this
@@ -1156,9 +1242,8 @@ export default function ProviderConfiguration(
               <details>
                 <summary>Advanced</summary>
                 <div className="stack">
-                  {(
-                    ['vision_mode', 'tool_mode', 'reasoning_mode'] as const
-                  ).map((key) => (
+                  {modelNames}
+                  {modes.map((key) => (
                     <Field
                       key={key}
                       label={
@@ -1202,47 +1287,54 @@ export default function ProviderConfiguration(
                       }
                     />
                   </Field>
-                  <Field label="Thinking budget">
-                    <Input
-                      type="number"
-                      min={1}
-                      value={fields.thinking_budget ?? ''}
-                      disabled={locked}
-                      onChange={(event) =>
-                        field(
-                          'thinking_budget',
-                          event.target.value
-                            ? Number(event.target.value)
-                            : null,
-                        )
-                      }
-                    />
-                  </Field>
-                  <label>
-                    <Toggle
-                      label="Endpoint returns reasoning content"
-                      checked={fields.supports_reasoning_content}
-                      disabled={locked}
-                      onChange={(event) =>
-                        field(
-                          'supports_reasoning_content',
-                          event.target.checked,
-                        )
-                      }
-                    />{' '}
-                    Endpoint returns reasoning content
-                  </label>
-                  <label>
-                    <Toggle
-                      label="Send earlier reasoning back"
-                      checked={fields.supports_reasoning_replay}
-                      disabled={locked}
-                      onChange={(event) =>
-                        field('supports_reasoning_replay', event.target.checked)
-                      }
-                    />{' '}
-                    Send earlier reasoning back
-                  </label>
+                  {!speaksAnthropic(fields) && (
+                    <>
+                      <Field label="Thinking budget">
+                        <Input
+                          type="number"
+                          min={1}
+                          value={fields.thinking_budget ?? ''}
+                          disabled={locked}
+                          onChange={(event) =>
+                            field(
+                              'thinking_budget',
+                              event.target.value
+                                ? Number(event.target.value)
+                                : null,
+                            )
+                          }
+                        />
+                      </Field>
+                      <label>
+                        <Toggle
+                          label="Endpoint returns reasoning content"
+                          checked={fields.supports_reasoning_content}
+                          disabled={locked}
+                          onChange={(event) =>
+                            field(
+                              'supports_reasoning_content',
+                              event.target.checked,
+                            )
+                          }
+                        />{' '}
+                        Endpoint returns reasoning content
+                      </label>
+                      <label>
+                        <Toggle
+                          label="Send earlier reasoning back"
+                          checked={fields.supports_reasoning_replay}
+                          disabled={locked}
+                          onChange={(event) =>
+                            field(
+                              'supports_reasoning_replay',
+                              event.target.checked,
+                            )
+                          }
+                        />{' '}
+                        Send earlier reasoning back
+                      </label>
+                    </>
+                  )}
                   <Field label="Extra request JSON">
                     <textarea
                       className="input"
@@ -1425,7 +1517,7 @@ export default function ProviderConfiguration(
                       {item.fields.execution_location}
                     </span>
                     <span className="status-chip">
-                      {serverTypeName(page, item.fields.profile)}
+                      {serverTypeName(page, item.fields)}
                     </span>
                     <span className="status-chip">
                       {item.model_count == null
@@ -1473,6 +1565,7 @@ export default function ProviderConfiguration(
               fields: blank(),
               revision: page!.revision,
               existing: false,
+              placeChosen: false,
               editing: true,
               operation: 'provider.endpoint.create',
               reviewed: null,
@@ -1565,7 +1658,8 @@ export default function ProviderConfiguration(
               <>
                 {allowedNote}
                 <div className="field-row">
-                  {serverType}
+                  {apiFormat}
+                  {!speaksAnthropic(fields) && serverType}
                   <Field label="Execution location">
                     <Select
                       disabled={locked || state.existing}
@@ -1604,6 +1698,7 @@ export default function ProviderConfiguration(
                   />
                   Require an existing saved credential
                 </label>
+                {keyHeader}
                 <p>
                   Credential bytes are managed separately. This form never
                   replaces or deletes them.
@@ -1611,9 +1706,8 @@ export default function ProviderConfiguration(
                 <details>
                   <summary>Advanced capabilities and reasoning</summary>
                   <div className="stack">
-                    {(
-                      ['vision_mode', 'tool_mode', 'reasoning_mode'] as const
-                    ).map((key) => (
+                    {modelNames}
+                    {modes.map((key) => (
                       <Field
                         key={key}
                         label={
@@ -1641,56 +1735,60 @@ export default function ProviderConfiguration(
                         </Select>
                       </Field>
                     ))}
-                    {(['context_window', 'thinking_budget'] as const).map(
-                      (key) => (
-                        <Field
-                          key={key}
-                          label={
-                            key === 'context_window'
-                              ? 'Native context limit'
-                              : 'Thinking budget'
+                    {(speaksAnthropic(fields)
+                      ? (['context_window'] as const)
+                      : (['context_window', 'thinking_budget'] as const)
+                    ).map((key) => (
+                      <Field
+                        key={key}
+                        label={
+                          key === 'context_window'
+                            ? 'Native context limit'
+                            : 'Thinking budget'
+                        }
+                      >
+                        <Input
+                          type="number"
+                          min={1}
+                          max={10000000}
+                          disabled={locked}
+                          value={fields[key] ?? ''}
+                          onChange={(event) =>
+                            field(
+                              key,
+                              event.target.value === ''
+                                ? null
+                                : Number(event.target.value),
+                            )
                           }
-                        >
-                          <Input
-                            type="number"
-                            min={1}
-                            max={10000000}
+                        />
+                      </Field>
+                    ))}
+                    {!speaksAnthropic(fields) &&
+                      (
+                        [
+                          'supports_reasoning_content',
+                          'supports_reasoning_replay',
+                        ] as const
+                      ).map((key) => (
+                        <label className="actions" key={key}>
+                          <Toggle
+                            label={
+                              key === 'supports_reasoning_content'
+                                ? 'Endpoint returns reasoning content'
+                                : 'Send earlier reasoning back'
+                            }
+                            checked={fields[key]}
                             disabled={locked}
-                            value={fields[key] ?? ''}
                             onChange={(event) =>
-                              field(
-                                key,
-                                event.target.value === ''
-                                  ? null
-                                  : Number(event.target.value),
-                              )
+                              field(key, event.target.checked)
                             }
                           />
-                        </Field>
-                      ),
-                    )}
-                    {(
-                      [
-                        'supports_reasoning_content',
-                        'supports_reasoning_replay',
-                      ] as const
-                    ).map((key) => (
-                      <label className="actions" key={key}>
-                        <Toggle
-                          label={
-                            key === 'supports_reasoning_content'
-                              ? 'Endpoint returns reasoning content'
-                              : 'Send earlier reasoning back'
-                          }
-                          checked={fields[key]}
-                          disabled={locked}
-                          onChange={(event) => field(key, event.target.checked)}
-                        />
-                        {key === 'supports_reasoning_content'
-                          ? 'Endpoint returns reasoning content'
-                          : 'Send earlier reasoning back'}
-                      </label>
-                    ))}
+                          {key === 'supports_reasoning_content'
+                            ? 'Endpoint returns reasoning content'
+                            : 'Send earlier reasoning back'}
+                        </label>
+                      ))}
                     <Field label="Credential-free extra request JSON">
                       <textarea
                         className="input"

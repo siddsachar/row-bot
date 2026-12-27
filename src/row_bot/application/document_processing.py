@@ -57,15 +57,15 @@ def _read_with(chat: Any) -> dict | None:
     model_ref, provider = getattr(resolved, "selection_ref", None), getattr(resolved, "provider_id", None)
     if not (isinstance(model_ref, str) and isinstance(provider, str) and model_ref and provider):
         return None
-    from row_bot.providers.resolution import where_it_runs
+    from row_bot.providers.resolution import server_it_runs_on
 
     try:
-        location = where_it_runs(resolved)
+        location, server = server_it_runs_on(resolved, address=False)
     except Exception:
-        location = "unknown"
+        location, server = "unknown", ""
     found = {"model_ref": model_ref[:512], "provider_id": provider[:128], "execution_location": location}
     if location == "remote":
-        found["connection"] = str(getattr(resolved, "provider_display_name", "") or "")[:128]
+        found["connection"] = server
     return found
 
 

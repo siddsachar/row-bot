@@ -386,7 +386,7 @@ export default function LocalModelsSettings({
     <SettingsGroup
       title="Local"
       anchor="local-models providers-local"
-      note={`Models that run ${inDocker ? `on ${DOCKER_COMPUTER}` : place.on}: private and free.`}
+      note={`Models that run ${inDocker ? `on ${DOCKER_COMPUTER}` : place.on}${runtimes?.some((card) => card.server_name) ? ' or on a server of yours' : ''}: private and free.`}
       meta={
         <IconButton
           label="Add a way to run models locally"
@@ -403,11 +403,14 @@ export default function LocalModelsSettings({
           label={card.display_name}
           help={
             // What is on the computer; the Catalog counts what is ready.
-            card.model_count != null
-              ? `${card.model_count} installed`
-              : inDocker
-                ? `On ${DOCKER_COMPUTER}`
-                : `On ${place.again}`
+            [
+              card.server_name &&
+                `On ${card.server_name === card.display_name ? 'another computer' : card.server_name}`,
+              card.model_count != null && `${card.model_count} installed`,
+            ]
+              .filter(Boolean)
+              .join(' · ') ||
+            (inDocker ? `On ${DOCKER_COMPUTER}` : `On ${place.again}`)
           }
           icon={<Server size={16} aria-hidden />}
           tone="neutral"

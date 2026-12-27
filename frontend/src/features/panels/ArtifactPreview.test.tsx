@@ -31,6 +31,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+// The size observers counted here are the panel's own, not the notices'.
+vi.mock('../../ui/notice-clearance', async (original) => ({
+  ...(await original<typeof import('../../ui/notice-clearance')>()),
+  useNoticeClearance: () => undefined,
+}));
+
 function resizeFixture() {
   const observers: {
     notify: () => void;

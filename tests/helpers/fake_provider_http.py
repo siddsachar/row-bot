@@ -30,9 +30,10 @@ import tempfile
 import threading
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager, suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 
 
 @dataclass(frozen=True)
@@ -56,6 +57,13 @@ class HangUp:
 
 
 HOLD = Hold()
+
+
+def provider_at(monkeypatch: Any, provider_id: str, url: str) -> None:
+    """Give a built-in provider *url* as its own address in the catalog, the only one its key goes to."""
+    from row_bot.providers.catalog import PROVIDER_DEFINITIONS
+
+    monkeypatch.setitem(PROVIDER_DEFINITIONS, provider_id, replace(PROVIDER_DEFINITIONS[provider_id], base_url=url))
 
 
 @dataclass

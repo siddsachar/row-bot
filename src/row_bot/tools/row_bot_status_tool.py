@@ -165,7 +165,7 @@ def _query_model(*, compact_pinned: bool = False) -> str:
                             _active_model_override,
                             get_local_context_mode)
         from row_bot.providers.readiness import evaluate_runtime_readiness
-        from row_bot.providers.resolution import resolve_provider_config
+        from row_bot.providers.resolution import resolve_provider_config, server_it_runs_on
         from row_bot.providers.selection import provider_display_label
         default_model = get_current_model()
         override = _active_model_override.get("")
@@ -200,10 +200,19 @@ def _query_model(*, compact_pinned: bool = False) -> str:
         resolved = resolve_provider_config(model, allow_legacy_local=True)
         local = resolved.execution_location == "local" or resolved.risk_label == "local_private"
         provider_label = resolved.provider_display_name or provider_display_label(resolved.provider_id)
+        where, server = server_it_runs_on(resolved, address=False)
+        runs = {"local": "on this computer; what it is sent stays here",
+                "remote": f"through {server or 'a server you connected'}; what it is sent goes there",
+                "cloud": f"in the cloud; what it is sent goes to "
+                         f"{'Ollama' if resolved.provider_id == 'ollama' else provider_label}"
+                }.get(where, "Row-Bot doesn't know where")
         if resolved.provider_id == "ollama":
             type_label = "Local (Ollama)"
         elif str(resolved.provider_id).startswith("custom_openai_"):
-            type_label = "Local custom endpoint" if local else "Custom endpoint"
+            from row_bot.browser.addresses import url_host_kind
+
+            public = url_host_kind(getattr(resolved, "base_url", "")) == "public"
+            type_label = "Local custom endpoint" if local and not public else "Custom endpoint"
         else:
             type_label = f"Provider ({provider_label})"
         emoji = get_provider_emoji(model)
@@ -227,6 +236,7 @@ def _query_model(*, compact_pinned: bool = False) -> str:
             f"- Runtime model: {resolved.runtime_model}",
             f"- Provider: {provider_label}",
             f"- Type: {type_label}",
+            f"- Runs: {runs}",
             f"- Effective context: {ctx:,} tokens" if ctx else "- Effective context: unavailable",
             f"- Usable input: {context_policy.usable_input_tokens:,} tokens"
             if context_policy.usable_input_tokens else "- Usable input: unavailable",

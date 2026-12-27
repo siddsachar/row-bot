@@ -16,8 +16,6 @@ class CapturedMediaAuth:
     credential: str = field(repr=False)
     identity: str
     base_url: str
-    organization: str = ""
-    project: str = ""
 
 
 @dataclass
@@ -133,6 +131,7 @@ def google_client():
 def openai_client():
     import openai
 
+    from row_bot.providers.own_address import own_headers
     from row_bot.providers.transports.cancellable_http import cancellable_http_client
     from row_bot.providers.transports.openai_direct import OpenAIRequestStopped
 
@@ -143,12 +142,12 @@ def openai_client():
         cancellable_http_client(stopped=OpenAIRequestStopped, trust_env=False, follow_redirects=False)
     )
     return register_media_client(
-        openai.OpenAI(
-            api_key=auth.credential,
-            base_url=auth.base_url,
-            organization=auth.organization,
-            project=auth.project,
-            max_retries=0,
-            http_client=transport,
+        own_headers(
+            openai.OpenAI(
+                api_key=auth.credential,
+                base_url=auth.base_url,
+                max_retries=0,
+                http_client=transport,
+            )
         )
     )

@@ -254,7 +254,8 @@ def _model() -> dict | None:
     """The default chat model, named before anything is sent to it."""
     try:
         from row_bot.providers.background import background_model_ref
-        from row_bot.providers.selection import parse_model_ref, provider_display_label
+        from row_bot.providers.resolution import who_reads_it
+        from row_bot.providers.selection import parse_model_ref
 
         reference = background_model_ref("dream")
         parsed = parse_model_ref(reference) if reference else None
@@ -263,9 +264,7 @@ def _model() -> dict | None:
         return None
     if not parsed:
         return None
-    provider, model_id = parsed
-    return {"name": model_id[:200], "provider": provider_display_label(provider)[:120],
-            "on_this_computer": provider in {"ollama", "local"}}
+    return {"name": parsed[1][:200], **who_reads_it(reference)}
 
 
 class ModelUnavailable(RuntimeError):

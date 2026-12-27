@@ -1274,10 +1274,12 @@ export type ConversationLinkView = {
 };
 export type ConversationModelStatus = {
   "backup_name"?: string;
+  "execution_location"?: "local" | "remote" | "cloud" | "unknown";
   "fix"?: "reconnect" | "choose" | null;
   "local"?: boolean;
   "reason"?: string;
   "sees_images"?: boolean | null;
+  "server_name"?: string;
   "state": "ready" | "unavailable" | "missing";
 };
 export type ConversationPinCommand = {
@@ -2398,6 +2400,7 @@ export type GoalControlCommand = {
 export type GoalSpend = {
   "billing": "local" | "plan" | "paid";
   "cost_usd"?: number | null;
+  "on_this_computer"?: boolean;
 };
 export type GoalSummary = {
   "active_profile_id": string;
@@ -3484,6 +3487,7 @@ export type LearningSpending = {
   "limit_tokens": number | null;
   "model_local"?: boolean;
   "model_name": string;
+  "model_server"?: string;
   "resets_on": string;
   "used_tokens": number;
 };
@@ -4009,8 +4013,8 @@ export type MemoryImportJob = {
   "total"?: number | null;
 };
 export type MemoryImportModel = {
+  "execution_location": "local" | "remote" | "cloud" | "unknown";
   "name": string;
-  "on_this_computer": boolean;
   "provider": string;
 };
 export type MemoryImportPreviewItem = {
@@ -4199,6 +4203,7 @@ export type ModelChoice = {
   "available": boolean;
   "billing"?: "subscription" | "pay_per_use" | "credits" | "local" | null;
   "chat_only"?: boolean;
+  "execution_location"?: "local" | "remote" | "cloud" | "unknown";
   "favourite_rank"?: number | null;
   "label": string;
   "model_ref": string;
@@ -4218,6 +4223,7 @@ export type ModelPickerOption = {
   "billing"?: "subscription" | "pay_per_use" | "credits" | "local" | null;
   "chat_only"?: boolean;
   "context_window"?: number | null;
+  "execution_location"?: "local" | "remote" | "cloud" | "unknown";
   "favourite_rank"?: number | null;
   "label": string;
   "provider_id": string;
@@ -5055,6 +5061,8 @@ export type ProviderEndpointDeleteCommand = {
 };
 export type ProviderEndpointFields = {
   "allow_private_address"?: boolean;
+  "anthropic_key_header"?: "x-api-key" | "Authorization";
+  "api_format"?: "openai" | "anthropic";
   "auth_required"?: boolean;
   "base_url": string;
   "context_window"?: number | null;
@@ -5063,6 +5071,7 @@ export type ProviderEndpointFields = {
   "endpoint_id": string;
   "execution_location"?: "local" | "remote";
   "extra_body_json"?: string;
+  "model_names"?: Array<string>;
   "profile"?: string;
   "reasoning_mode"?: "auto" | "on" | "off";
   "supports_reasoning_content"?: boolean;
@@ -5131,6 +5140,7 @@ export type ProviderLiveCard = {
   "reconnect_required"?: boolean;
   "risk_label": string;
   "runtime_enabled": boolean;
+  "server_name"?: string;
   "source": string;
   "user_hash": string;
 };
@@ -9344,6 +9354,7 @@ export type LocalModelSettingsView = {
   "context": LocalModelContextSettings;
   "engine": "ollama" | "built_in" | "server";
   "engine_name": string;
+  "execution_location"?: "local" | "remote" | "cloud" | "unknown";
   "model_ref": string;
   "name": string;
   "notice"?: string | null;
@@ -9352,6 +9363,7 @@ export type LocalModelSettingsView = {
   "sampling": LocalModelSamplingSettings;
   "schema_version"?: 1;
   "sees_images"?: boolean | null;
+  "server_name"?: string;
   "thinking": LocalModelThinkingSettings;
 };
 export type LocalRuntimeSnapshot = {
@@ -13534,10 +13546,12 @@ const wireDefs: Record<string, any> = {
 "description": "What the composer's model pill says about the conversation's model.",
 "properties": {
 "backup_name": {"default":"","maxLength":256,"title":"Backup Name","type":"string"},
+"execution_location": {"default":"unknown","enum":["cloud","local","remote","unknown"],"title":"Execution Location","type":"string"},
 "fix": {"anyOf":[{"enum":["choose","reconnect"],"type":"string"},{"type":"null"}],"default":null,"title":"Fix"},
 "local": {"default":false,"title":"Local","type":"boolean"},
 "reason": {"default":"","maxLength":256,"title":"Reason","type":"string"},
 "sees_images": {"anyOf":[{"type":"boolean"},{"type":"null"}],"default":null,"title":"Sees Images"},
+"server_name": {"default":"","maxLength":128,"title":"Server Name","type":"string"},
 "state": {"enum":["missing","ready","unavailable"],"title":"State","type":"string"},
 },
 "required": ["state"],
@@ -15582,10 +15596,11 @@ const wireDefs: Record<string, any> = {
 },
 "GoalSpend": {
 "additionalProperties": false,
-"description": "What a Keep going run has cost since it started: free on this computer, a plan's allowance, or an\napproximate price where the provider or catalog gives one (``None`` when unknown).",
+"description": "What a Keep going run has cost since it started: free on the person's own server, a plan's allowance, or an\napproximate price where the provider or catalog gives one (``None`` when unknown).",
 "properties": {
 "billing": {"enum":["local","paid","plan"],"title":"Billing","type":"string"},
 "cost_usd": {"anyOf":[{"minimum":0,"type":"number"},{"type":"null"}],"default":null,"title":"Cost Usd"},
+"on_this_computer": {"default":false,"title":"On This Computer","type":"boolean"},
 },
 "required": ["billing"],
 "title": "GoalSpend",
@@ -17463,6 +17478,7 @@ const wireDefs: Record<string, any> = {
 "limit_tokens": {"anyOf":[{"maximum":1000000000,"minimum":0,"type":"integer"},{"type":"null"}],"title":"Limit Tokens"},
 "model_local": {"default":false,"title":"Model Local","type":"boolean"},
 "model_name": {"maxLength":256,"title":"Model Name","type":"string"},
+"model_server": {"default":"","maxLength":128,"title":"Model Server","type":"string"},
 "resets_on": {"maxLength":16,"title":"Resets On","type":"string"},
 "used_tokens": {"minimum":0,"title":"Used Tokens","type":"integer"},
 },
@@ -18412,11 +18428,11 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "description": "The default chat model that finding memories in conversations and the preview use.",
 "properties": {
+"execution_location": {"enum":["cloud","local","remote","unknown"],"title":"Execution Location","type":"string"},
 "name": {"maxLength":200,"title":"Name","type":"string"},
-"on_this_computer": {"title":"On This Computer","type":"boolean"},
 "provider": {"maxLength":120,"title":"Provider","type":"string"},
 },
-"required": ["name","on_this_computer","provider"],
+"required": ["execution_location","name","provider"],
 "title": "MemoryImportModel",
 "type": "object",
 },
@@ -18750,6 +18766,7 @@ const wireDefs: Record<string, any> = {
 "available": {"title":"Available","type":"boolean"},
 "billing": {"anyOf":[{"enum":["credits","local","pay_per_use","subscription"],"type":"string"},{"type":"null"}],"default":null,"title":"Billing"},
 "chat_only": {"default":false,"title":"Chat Only","type":"boolean"},
+"execution_location": {"default":"unknown","enum":["cloud","local","remote","unknown"],"title":"Execution Location","type":"string"},
 "favourite_rank": {"anyOf":[{"maximum":256,"minimum":1,"type":"integer"},{"type":"null"}],"default":null,"title":"Favourite Rank"},
 "label": {"maxLength":256,"title":"Label","type":"string"},
 "model_ref": {"maxLength":256,"minLength":1,"title":"Model Ref","type":"string"},
@@ -18782,6 +18799,7 @@ const wireDefs: Record<string, any> = {
 "billing": {"anyOf":[{"enum":["credits","local","pay_per_use","subscription"],"type":"string"},{"type":"null"}],"default":null,"title":"Billing"},
 "chat_only": {"default":false,"title":"Chat Only","type":"boolean"},
 "context_window": {"anyOf":[{"minimum":1,"type":"integer"},{"type":"null"}],"default":null,"title":"Context Window"},
+"execution_location": {"default":"unknown","enum":["cloud","local","remote","unknown"],"title":"Execution Location","type":"string"},
 "favourite_rank": {"anyOf":[{"maximum":256,"minimum":1,"type":"integer"},{"type":"null"}],"default":null,"title":"Favourite Rank"},
 "label": {"maxLength":256,"title":"Label","type":"string"},
 "provider_id": {"maxLength":128,"title":"Provider Id","type":"string"},
@@ -20295,6 +20313,8 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "allow_private_address": {"default":false,"title":"Allow Private Address","type":"boolean"},
+"anthropic_key_header": {"default":"x-api-key","enum":["Authorization","x-api-key"],"title":"Anthropic Key Header","type":"string"},
+"api_format": {"default":"openai","enum":["anthropic","openai"],"title":"Api Format","type":"string"},
 "auth_required": {"default":false,"title":"Auth Required","type":"boolean"},
 "base_url": {"maxLength":2048,"minLength":1,"title":"Base Url","type":"string"},
 "context_window": {"anyOf":[{"maximum":10000000,"minimum":1,"type":"integer"},{"type":"null"}],"default":null,"title":"Context Window"},
@@ -20303,6 +20323,7 @@ const wireDefs: Record<string, any> = {
 "endpoint_id": {"pattern":"^[a-z0-9][a-z0-9_-]{0,63}$","title":"Endpoint Id","type":"string"},
 "execution_location": {"default":"local","enum":["local","remote"],"title":"Execution Location","type":"string"},
 "extra_body_json": {"default":"{}","maxLength":16384,"title":"Extra Body Json","type":"string"},
+"model_names": {"items":{"maxLength":256,"minLength":1,"type":"string"},"maxItems":200,"title":"Model Names","type":"array"},
 "profile": {"default":"generic_openai","maxLength":128,"minLength":1,"title":"Profile","type":"string"},
 "reasoning_mode": {"default":"auto","enum":["auto","off","on"],"title":"Reasoning Mode","type":"string"},
 "supports_reasoning_content": {"default":false,"title":"Supports Reasoning Content","type":"boolean"},
@@ -20413,6 +20434,7 @@ const wireDefs: Record<string, any> = {
 "reconnect_required": {"default":false,"title":"Reconnect Required","type":"boolean"},
 "risk_label": {"maxLength":80,"title":"Risk Label","type":"string"},
 "runtime_enabled": {"title":"Runtime Enabled","type":"boolean"},
+"server_name": {"default":"","maxLength":128,"title":"Server Name","type":"string"},
 "source": {"maxLength":80,"title":"Source","type":"string"},
 "user_hash": {"maxLength":80,"title":"User Hash","type":"string"},
 },
@@ -28242,6 +28264,7 @@ const wireSchemas: Record<string, any> = {
 "context": {"$ref":"#/$defs/LocalModelContextSettings"},
 "engine": {"enum":["built_in","ollama","server"],"title":"Engine","type":"string"},
 "engine_name": {"maxLength":256,"title":"Engine Name","type":"string"},
+"execution_location": {"default":"unknown","enum":["cloud","local","remote","unknown"],"title":"Execution Location","type":"string"},
 "model_ref": {"maxLength":647,"minLength":1,"title":"Model Ref","type":"string"},
 "name": {"maxLength":256,"title":"Name","type":"string"},
 "notice": {"anyOf":[{"maxLength":256,"type":"string"},{"type":"null"}],"default":null,"title":"Notice"},
@@ -28250,6 +28273,7 @@ const wireSchemas: Record<string, any> = {
 "sampling": {"$ref":"#/$defs/LocalModelSamplingSettings"},
 "schema_version": {"const":1,"default":1,"title":"Schema Version","type":"integer"},
 "sees_images": {"anyOf":[{"type":"boolean"},{"type":"null"}],"default":null,"title":"Sees Images"},
+"server_name": {"default":"","maxLength":128,"title":"Server Name","type":"string"},
 "thinking": {"$ref":"#/$defs/LocalModelThinkingSettings"},
 },
 "required": ["context","engine","engine_name","model_ref","name","profile","reply_limit","sampling","thinking"],

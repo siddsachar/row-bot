@@ -30,6 +30,7 @@ import type {
 import { AppLink } from '../../ui/app-link';
 import { clientError } from '../../api/errors';
 import { useRuntime } from '../../runtime';
+import { noticesWait } from '../../ui/notice-clearance';
 import { useOverlay } from '../../ui/overlays';
 import {
   Button,
@@ -849,6 +850,8 @@ export default function ApprovalCard({
         ]
       : []),
   ];
+  // On a phone, notices wait until it's answered.
+  const card = resolution ? undefined : noticesWait;
   if (answered)
     return (
       <p className="approval-card-answered">
@@ -859,6 +862,7 @@ export default function ApprovalCard({
   if (questions.length)
     return (
       <QuestionCard
+        ref={card}
         questions={questions}
         changed={Boolean(view?.changed)}
         ready={Boolean(view) && !busy && !resolution}
@@ -871,6 +875,7 @@ export default function ApprovalCard({
   if (setup && (setup.kind === 'folder' || setup.kind === 'clone'))
     return (
       <FolderSetupCard
+        ref={card}
         setup={{ ...setup, kind: setup.kind }}
         reason={view?.reason || hint?.reason || ''}
         conversationId={notice ? undefined : conversationId}
@@ -884,6 +889,7 @@ export default function ApprovalCard({
   if (memoryText)
     return (
       <aside
+        ref={card}
         className="approval-card"
         data-kind="memory"
         aria-label={`Approval required: ${question}`}
@@ -940,6 +946,7 @@ export default function ApprovalCard({
   if (keep)
     return (
       <SandboxKeepCard
+        ref={card}
         keep={keep}
         settled={!view || busy || Boolean(resolution)}
         phone={phone}
@@ -971,6 +978,7 @@ export default function ApprovalCard({
     const settled = !view || busy || Boolean(resolution);
     return (
       <aside
+        ref={card}
         className="approval-card"
         data-kind="setting"
         data-layout={phone ? 'phone' : undefined}
@@ -1053,6 +1061,7 @@ export default function ApprovalCard({
   }
   return (
     <aside
+      ref={card}
       className="approval-card"
       aria-label={
         view?.question || hint?.question

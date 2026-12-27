@@ -232,6 +232,9 @@ BROWSER_SMOKE_SPECS = (
     # A phone with text twice the size: names on two lines, times under names, short hints, no line over another.
     # Appended likewise.
     "phone-large-text",
+    # What appears by itself on a phone (a notice, Buddy's strip, the offer to install) covers no button at the
+    # foot, over the keyboard and with large text too; a notice waits while a card does. Appended likewise.
+    "phone-notices",
 )
 # Nightly at desktop width, in four fixture runs (each run starts a fresh backend).
 BROWSER_NIGHTLY_SPECS = (

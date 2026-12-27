@@ -150,6 +150,7 @@ def read_local_model_settings(model_ref: str, *, validate: Callable[[], None] = 
     """The sheet for one local model: what it reads and why, and what may be chosen. No network."""
     validate()
     from row_bot import local_runtime, models
+    from row_bot.providers.resolution import where_a_model_runs
     from row_bot.providers.transports.openai_compatible import LLAMA_CPP_REPLY_TOKEN_LIMIT
 
     provider_id, model_id, endpoint, engine = _identify(model_ref)
@@ -184,9 +185,12 @@ def read_local_model_settings(model_ref: str, *, validate: Callable[[], None] = 
         thinks_by_default = local_thinking_default(endpoint, model_id)
     else:
         thinks_by_default = None  # Ollama's template decides
+    where, server_name = where_a_model_runs(model_ref)
     result = {
         "schema_version": 1,
         "model_ref": model_ref,
+        "execution_location": where,
+        "server_name": server_name,
         "name": name[:256],
         "engine": engine,
         "engine_name": engine_name[:256],

@@ -85,7 +85,7 @@ def memory_import_stack(tmp_path, monkeypatch, reload_for_data_dir):
     model = FakeModel()
     monkeypatch.setattr("row_bot.providers.background.invoke_background", model)
     monkeypatch.setattr(service, "_model", lambda: {"name": "fixture-model", "provider": "Local",
-                                                    "on_this_computer": True})
+                                                    "execution_location": "local"})
     service.close_batches()
     yield SimpleNamespace(kg=kg, memory=memory, evolution=evolution, service=service, close=close, model=model,
                           root=tmp_path / "data" / service.FOLDER)

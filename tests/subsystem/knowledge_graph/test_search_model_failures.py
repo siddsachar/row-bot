@@ -253,10 +253,10 @@ def test_an_unknown_search_failure_never_repeats_what_the_provider_said(document
                                                                          caplog):
     import langchain_openai
 
-    def unknown(self, text):
+    def unknown(self, texts):
         raise RuntimeError(f"unexpected answer for {MASKED}")
 
-    monkeypatch.setattr(langchain_openai.OpenAIEmbeddings, "embed_query", unknown)
+    monkeypatch.setattr(langchain_openai.OpenAIEmbeddings, "embed_documents", unknown)
     with caplog.at_level(logging.DEBUG):
         said = document_search.ask()
     assert "OpenAI couldn't run the search model just now." in said

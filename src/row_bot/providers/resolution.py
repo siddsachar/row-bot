@@ -106,6 +106,8 @@ def where_it_runs(resolved: Any) -> str:
     location = getattr(resolved, "execution_location", None)
     location = str(getattr(location, "value", location) or "")
     provider = str(getattr(resolved, "provider_id", "") or "")
+    if provider == "local":  # A model saved before models named their provider: Ollama runs it.
+        provider, location = "ollama", "local"
     if provider.startswith("custom_openai_"):
         # Marked local means private, which may be another computer on the person's network; an address here
         # that the person marked remote passes documents on.
@@ -122,6 +124,39 @@ def where_it_runs(resolved: Any) -> str:
         return "local"
     known = get_provider_definition(provider) is not None
     return "cloud" if known and location in {"remote", "cloud"} else "unknown"
+
+
+def server_it_runs_on(resolved: Any, *, address: bool = True) -> tuple[str, str]:
+    """``where_it_runs`` and, for a server the person connected, what to call that server. Ollama elsewhere has
+    only its address for a name; ``address=False`` leaves it out of words that are kept or that a model reads."""
+    where = where_it_runs(resolved)
+    if where != "remote":
+        return where, ""
+    if resolved.provider_id in {"ollama", "local"}:  # Its name says this computer; the person set the address.
+        from row_bot.models import _ollama_endpoint_parts
+
+        return where, _ollama_endpoint_parts()[0][:128] if address else "Ollama on another computer"
+    return where, str(getattr(resolved, "provider_display_name", "") or "")[:128]
+
+
+def where_a_model_runs(selection_ref: str) -> tuple[str, str]:
+    """``server_it_runs_on`` for a chosen model. Whatever tells the person where their words go asks here."""
+    try:
+        return server_it_runs_on(resolve_provider_config(selection_ref))
+    except Exception:  # A saved choice can name anything, and its endpoint may be gone.
+        return "unknown", ""
+
+
+def who_reads_it(selection_ref: str) -> dict[str, str]:
+    """Where a chosen model runs, and the name of whoever gets what it is sent: the person's server, the
+    provider, or the provider's own cloud."""
+    where, server = where_a_model_runs(selection_ref)
+    parsed = parse_model_ref(selection_ref)
+    provider = parsed[0] if parsed else ""
+    if provider in {"ollama", "local"}:
+        server = server and f"Ollama on {server}"
+        provider = "ollama_cloud" if where == "cloud" else provider
+    return {"provider": (server or provider_display_label(provider))[:120], "execution_location": where}
 
 
 def _resolve_custom_openai(provider: str, model_id: str, source: str) -> ResolvedProviderConfig:

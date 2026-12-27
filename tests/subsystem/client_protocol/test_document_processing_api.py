@@ -147,7 +147,7 @@ def reader(monkeypatch, tmp_path, providers):
     ("local", "http://192.168.1.20:8000/v1", "Rack server"),
     ("remote", "https://models.example/v1", "Rack server"),
     ("remote", "http://127.0.0.1:8000/v1", "Rack server"),  # Here, but the person says it passes on.
-    ("ollama", "192.168.1.30", None),
+    ("ollama", "192.168.1.30", "Ollama on another computer"),
     ("ollama cloud", "127.0.0.1", None),  # Ollama is here, but it passes this model on to its cloud.
 ])
 def test_nothing_goes_to_another_computer_before_start_reading(service, queue, providers, reader, kind, address, named):

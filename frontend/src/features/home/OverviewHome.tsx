@@ -61,6 +61,7 @@ import { useRuntime } from '../../runtime';
 import { Hint, IconButton } from '../../ui/primitives';
 import { usePhone } from '../../ui/on-your-computer';
 import { useLargeText } from '../../ui/text-size';
+import { noticesAbove } from '../../ui/notice-clearance';
 import { useRootMark } from '../../ui/root-mark';
 import { fitField, useTouchFirst } from '../../ui/use-media';
 import { updateReminderPending, UpdateLink } from '../shell/AttentionIndicator';
@@ -1720,7 +1721,7 @@ export default function OverviewHome({
         )}
 
       {phone && !needsModel && onAsk && (
-        <div className="phone-home-dock">
+        <div ref={noticesAbove} className="phone-home-dock">
           <AskBox onAsk={onAsk} asking={asking} docked voice={voice} />
         </div>
       )}

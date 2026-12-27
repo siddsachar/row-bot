@@ -1,12 +1,6 @@
 import { useRef, useState, type RefObject } from 'react';
 import * as Popover from '@radix-ui/react-popover';
-import {
-  AlertTriangle,
-  ChevronDown,
-  Cloud,
-  HardDrive,
-  SlidersHorizontal,
-} from 'lucide-react';
+import { AlertTriangle, ChevronDown, SlidersHorizontal } from 'lucide-react';
 import type {
   ConversationModelStatus,
   ModelChoice,
@@ -29,11 +23,7 @@ import ModelList, {
   type ListedModel,
   type VisibilityAction,
 } from './ModelList';
-import {
-  isLocalProvider,
-  modelRefName,
-  splitModelLabel,
-} from './model-choices';
+import { modelPlaceIcon, modelRefName, splitModelLabel } from './model-choices';
 
 function selectionKey(value: ReasoningSelectionValue) {
   return JSON.stringify(value);
@@ -140,8 +130,7 @@ export default function ModelPicker({
     : selected
       ? splitModelLabel(selected.label).name
       : modelRefName(current) || 'Choose a model';
-  const local =
-    status?.local ?? (selected ? isLocalProvider(selected.provider_id) : false);
+  const where = status?.execution_location ?? selected?.execution_location;
   const chatOnly = runtimeMode === 'chat_only';
   const choices = reasoning?.choices ?? [];
   const short = (label: string) =>
@@ -157,7 +146,15 @@ export default function ModelPicker({
   const hint = missing
     ? 'No model chosen yet'
     : `Model: ${name}${chatOnly ? ' · Chat only' : ''}${reason ? ` · ${reason}` : ''}${reasoning?.available ? ` · Thinking: ${thinkingLabel}` : ''}`;
-  const Glyph = local ? HardDrive : Cloud;
+  const Glyph = modelPlaceIcon(where);
+  const runs =
+    where === 'cloud'
+      ? 'Cloud model'
+      : where === 'remote'
+        ? `Runs through ${status?.server_name || 'your server'}`
+        : place.kind === 'this_computer'
+          ? 'Runs on this computer'
+          : `Runs on ${place.name}`;
   return (
     <Popover.Root open={open} onOpenChange={onOpenChange}>
       {anchor ? (
@@ -192,18 +189,14 @@ export default function ModelPicker({
                   aria-label="Unavailable"
                 />
               ) : (
-                <Glyph
-                  className="composer-model-glyph"
-                  size={13}
-                  role="img"
-                  aria-label={
-                    !local
-                      ? 'Cloud model'
-                      : place.kind === 'this_computer'
-                        ? 'Runs on this computer'
-                        : `Runs on ${place.name}`
-                  }
-                />
+                Glyph && (
+                  <Glyph
+                    className="composer-model-glyph"
+                    size={13}
+                    role="img"
+                    aria-label={runs}
+                  />
+                )
               )}
               <span className="composer-model-name">{name}</span>
               {chatOnly && !missing && (
@@ -415,7 +408,10 @@ export default function ModelPicker({
                 {onModelSettings &&
                   current &&
                   !selected?.personal &&
-                  hasLocalModelSettings(current, local) && (
+                  hasLocalModelSettings(
+                    current,
+                    status?.local ?? selected?.billing === 'local',
+                  ) && (
                     <IconButton
                       size="sm"
                       label={`Settings for ${name}`}

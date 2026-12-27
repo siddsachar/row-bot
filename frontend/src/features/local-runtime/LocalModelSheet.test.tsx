@@ -369,6 +369,19 @@ it('shows what a server the person runs loaded, and reloads LM Studio at another
   });
 });
 
+it.each([
+  ['local', '', 'Runs in LM Studio on this computer.'],
+  ['remote', 'LM Studio', 'Runs on LM Studio.'],
+  ['remote', '192.168.1.30', 'Runs in LM Studio on 192.168.1.30.'],
+  ['cloud', '', 'Runs in LM Studio’s cloud.'],
+] as const)(
+  'says where the model runs (%s %s)',
+  async (where, server, words) => {
+    open({ ...lmStudio(), execution_location: where, server_name: server });
+    expect(await screen.findByText(words)).toBeVisible();
+  },
+);
+
 it('offers a way back when the settings cannot be read', async () => {
   mock.controller.localModelSettings.mockRejectedValueOnce({
     code: 'model_configuration_unavailable',

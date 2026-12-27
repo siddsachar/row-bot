@@ -9324,8 +9324,9 @@ def l1a_learning(action: str, x_fixture_token: str = Header(default="")) -> dict
         _l1a_saved["used"] = spending.used_this_month
         _l1a_saved["gpu_memory"] = hardware.gpu_memory
         _l1a_saved["memory_free"] = hardware.memory_free_for_training
-        from row_bot.application import client_learning
+        from row_bot.application import client_first_run, client_learning
         _l1a_saved["hardware_read"] = client_learning.read_learning_hardware
+        _l1a_saved["default_model"] = client_first_run.saved_default_model
     if action == "stand-ins":
         # The personal model's download (L2b): a stand-in whose states the specs set; never a real one.
         from row_bot.learning.training import downloads as _downloads
@@ -9352,9 +9353,14 @@ def l1a_learning(action: str, x_fixture_token: str = Header(default="")) -> dict
     elif action == "paused":
         from row_bot.application.settings_commands import write_learning_settings
         write_learning_settings({"paused": True})
-    elif action == "limit":
+    elif action in {"limit", "limit-own-model"}:
+        # The month's limit used up: with a default model whose tokens count, or with the fixture's own (on this
+        # computer, so nothing waits for the limit).
+        from row_bot.application import client_first_run
         limit = learning.read_settings().monthly_token_limit
         spending.used_this_month = lambda **_kwargs: limit
+        client_first_run.saved_default_model = (
+            (lambda: "model:openai:gpt-5") if action == "limit" else _l1a_saved["default_model"])
     elif action == "reading":
         from row_bot.learning import past_chats
         past_chats.stop_background(10)  # the real import of the fixture's chats, if still running
@@ -9388,6 +9394,8 @@ def l1a_learning(action: str, x_fixture_token: str = Header(default="")) -> dict
         hardware.check = _l1a_saved["check"]
         hardware.peek = _l1a_saved["peek"]
         spending.used_this_month = _l1a_saved["used"]
+        from row_bot.application import client_first_run
+        client_first_run.saved_default_model = _l1a_saved["default_model"]
         hardware.gpu_memory = _l1a_saved["gpu_memory"]
         hardware.memory_free_for_training = _l1a_saved["memory_free"]
         past = sys.modules.get("row_bot.learning.past_chats")
@@ -10896,7 +10904,7 @@ def _l2c2_comparison(verdict: str) -> dict:
         {"key": "main", "label": main, "role": "main", "ran": 40, "cached": 40,
          "seconds_per_task": 21.5, "cloud_tokens_per_task": 18_400},
     ]
-    note = f"Testing used 590K tokens (and 1.1M on this computer); {main}\u2019s results were reused."
+    note = f"Testing used 590K tokens (and 1.1M on local models); {main}\u2019s results were reused."
     if verdict == "no_difference":
         passed["document_lookups"]["v1"] = 7
     if verdict == "trade_off":
@@ -10907,7 +10915,7 @@ def _l2c2_comparison(verdict: str) -> dict:
         totals = {"document_lookups": 24, "structured_transforms": 10, "tool_workflows": 24, "own_work": 10}
         for arm, seconds in zip(arms, (7.0, 7.7, 26.0)):
             arm.update({"seconds_per_task": seconds, "cloud_tokens_per_task": 0, "cached": 0, "local": True})
-        note = "Testing used 0 tokens (and 3.4M on this computer)."
+        note = "Testing used 0 tokens (and 3.4M on local models)."
         tables = {key: {kind: [passed[kind][key], total] for kind, total in totals.items()}
                   for key in ("base", "v1", "main")}
         rows, overall = model_compare.summarize(arms, tables, new="v1", baseline="base",
@@ -11773,7 +11781,7 @@ def mi_seed(x_fixture_token: str = Header(default="")) -> dict:
 
     kg.semantic_search = semantic_search
     background.invoke_background = invoke_background
-    memory_import._model = lambda: {"name": "qwen3:8b", "provider": "Local", "on_this_computer": True}
+    memory_import._model = lambda: {"name": "qwen3:8b", "provider": "Local", "execution_location": "local"}
     return {"ok": True}
 
 
@@ -11890,7 +11898,7 @@ def mr_seed(x_fixture_token: str = Header(default="")) -> dict:
 
     kg.semantic_search = semantic_search
     background.invoke_background = invoke_background
-    memory_review._model = lambda: {"name": "qwen3:8b", "provider": "Local", "on_this_computer": True}
+    memory_review._model = lambda: {"name": "qwen3:8b", "provider": "Local", "execution_location": "local"}
     return {"ok": True}
 
 
@@ -12427,6 +12435,24 @@ def l31_downloads(state: str, x_fixture_token: str = Header(default="")) -> dict
     elif state != "restore":
         raise HTTPException(status_code=404, detail="Unknown state")
     return {"state": state, "python_download": python_runtime.size_words()}
+
+
+@app.post("/__notices_fixture/post")
+def notices_post(body: dict, x_fixture_token: str = Header(default="")) -> dict:
+    """A background notice, as a finished workflow raises one: every open page shows it.
+
+    The ones before it are forgotten unless "keep"; without a title there is no new one.
+    """
+    predecessor._authorize(x_fixture_token)
+    from row_bot.application.app_notices import app_notices
+
+    if not body.get("keep"):
+        app_notices._notices.clear()  # A page opened later would show the ones before it too.
+    if not body.get("title"):
+        return {}
+    notice = app_notices.post(title=str(body["title"]), message=str(body["message"]), source="workflow",
+                              requested=True)
+    return {"id": notice.id}
 
 
 if __name__ == "__main__":

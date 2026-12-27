@@ -205,6 +205,9 @@ def normalize_custom_endpoint(endpoint: dict[str, Any]) -> dict[str, Any]:
     profile = str(endpoint.get("profile") or endpoint.get("compatibility_profile") or DEFAULT_CUSTOM_ENDPOINT_PROFILE).strip().lower()
     profile_defaults = custom_endpoint_profile(profile)
     transport = str(endpoint.get("transport") or profile_defaults.get("transport") or TransportMode.OPENAI_CHAT.value)
+    speaks_messages = transport == TransportMode.ANTHROPIC_MESSAGES.value
+    if speaks_messages:
+        base_url = base_url.removesuffix("/v1")  # Anthropic's SDK adds it; a gateway may give either.
     execution_location = str(endpoint.get("execution_location") or endpoint.get("privacy") or "remote")
     risk_label = str(endpoint.get("risk_label") or ("local_private" if execution_location == "local" else "custom_endpoint"))
     unknown_context_fallback = max(
@@ -267,6 +270,13 @@ def normalize_custom_endpoint(endpoint: dict[str, Any]) -> dict[str, Any]:
     manual = endpoint.get("manual_capabilities")
     if isinstance(manual, dict):
         normalized["manual_capabilities"] = dict(manual)
+    if speaks_messages:
+        # Its own field: an endpoint saved before it existed says "Authorization" and sends x-api-key.
+        normalized["key_as_bearer"] = endpoint.get("key_as_bearer") is True
+        normalized["api_key_header"] = "Authorization" if normalized["key_as_bearer"] else "x-api-key"
+    model_names = endpoint.get("model_names")
+    if isinstance(model_names, list) and model_names:
+        normalized["model_names"] = [str(name) for name in model_names]
     headers = endpoint.get("headers")
     if isinstance(headers, dict):
         normalized["headers"] = {str(k): str(v) for k, v in headers.items()}
@@ -414,7 +424,7 @@ def save_custom_endpoint(endpoint: dict, *, expected_revision: str | None = None
             replacement["credential_scope"] = old["credential_scope"]
         else:
             replacement.pop("credential_scope", None)
-        for optional in ("thinking_budget", endpoint_addresses.ALLOWED_ORIGIN):
+        for optional in ("thinking_budget", "model_names", endpoint_addresses.ALLOWED_ORIGIN):
             if optional in endpoint and optional not in normalized:
                 replacement.pop(optional, None)
         if old and endpoint_configuration_revision(old) != endpoint_configuration_revision(replacement):
@@ -460,6 +470,21 @@ class EndpointAuthorityError(ProviderConfigError):
 
 class EndpointKeyMissing(ValueError):
     """The endpoint needs an API key and none is saved."""
+
+
+class EndpointModelListMissing(ValueError):
+    """The server has no list of models, and none are named in the endpoint."""
+
+
+def speaks_anthropic_messages(endpoint: dict[str, Any] | None) -> bool:
+    """Whether a custom endpoint's API format is Anthropic Messages rather than OpenAI's."""
+    return bool(endpoint) and endpoint.get("transport") == TransportMode.ANTHROPIC_MESSAGES.value
+
+
+def _api_root(endpoint: dict[str, Any]) -> str:
+    """The address an endpoint's own paths (``/models``, ``/messages``) follow."""
+    base_url = str(endpoint["base_url"]).rstrip("/")
+    return f"{base_url}/v1" if speaks_anthropic_messages(endpoint) else base_url
 
 
 def key_rejected(error: BaseException) -> bool:
@@ -695,11 +720,8 @@ def refresh_custom_endpoint_models(endpoint_or_provider_id: str, *, validate: Ca
     validate()
     headers = _custom_endpoint_headers(endpoint)
     guard = _endpoint_probe_authority(endpoint, headers, validate)
-    url = f"{str(endpoint['base_url']).rstrip('/')}/models"
     guard()
-    response = _probe_request("GET", url, headers=headers, timeout=_endpoint_timeout(guard, 15), validate=guard, strict=strict)
-    response.raise_for_status()
-    payload = response.json()
+    payload = _listed_models(endpoint, headers, guard, strict)
     guard()
     native_metadata = _fetch_custom_endpoint_native_model_metadata(
         endpoint,
@@ -742,6 +764,30 @@ def refresh_custom_endpoint_models(endpoint_or_provider_id: str, *, validate: Ca
     except Exception:
         logger.debug("Failed to reset current model after refreshing %s", endpoint["provider_id"], exc_info=True)
     return CustomEndpointModelRefreshResult(infos, default_reset=default_reset)
+
+
+def _listed_models(endpoint: dict[str, Any], headers: dict[str, str], guard: Callable[[], None],
+                   strict: bool) -> dict[str, Any]:
+    """The server's list of models, and those the person named: a gateway may have no list, or leave some out."""
+    import httpx
+
+    named = [{"id": name} for name in endpoint.get("model_names") or []]
+    try:
+        response = _probe_request("GET", f"{_api_root(endpoint)}/models", headers=headers,
+                                  timeout=_endpoint_timeout(guard, 15), validate=guard, strict=strict)
+        response.raise_for_status()
+        payload = response.json()
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code not in {404, 405, 501}:
+            raise
+        if not named:
+            raise EndpointModelListMissing("The server has no list of models.") from exc
+        payload = {}
+    if not named:
+        return payload
+    listed = _catalog_model_items(payload)
+    known = {str(item.get("id") or "") for item in listed if isinstance(item, dict)}
+    return {"data": [*listed, *(item for item in named if item["id"] not in known)]}
 
 
 class LmStudioReloadError(ValueError):
@@ -861,8 +907,8 @@ def probe_custom_endpoint(endpoint_or_provider_id: str, model_id: str | None = N
     except (EndpointAuthorityError, endpoint_addresses.EndpointAddressRefused):
         raise
     except Exception as exc:
-        if strict and key_rejected(exc):
-            raise  # A reviewed probe says the key is wrong, not "unavailable".
+        if strict and (key_rejected(exc) or isinstance(exc, EndpointModelListMissing)):
+            raise  # A reviewed probe says what is wrong, not "unavailable".
         infos = []
         failed("models", exc)
 
@@ -894,7 +940,11 @@ def probe_custom_endpoint(endpoint_or_provider_id: str, model_id: str | None = N
     if matched and matched.context_window:
         result["context_window"] = int(matched.context_window)
 
-    chat_url = f"{str(endpoint['base_url']).rstrip('/')}/chat/completions"
+    chat_url, request, answer, stream = f"{_api_root(endpoint)}/chat/completions", dict, dict, iter
+    if speaks_anthropic_messages(endpoint):
+        from row_bot.providers.messages_probe import chat_answer, chat_stream, messages_request
+
+        chat_url, request, answer, stream = f"{_api_root(endpoint)}/messages", messages_request, chat_answer, chat_stream
     body = {
         "model": target_model,
         "messages": [{"role": "user", "content": "ping"}],
@@ -903,7 +953,7 @@ def probe_custom_endpoint(endpoint_or_provider_id: str, model_id: str | None = N
     }
     try:
         guard()
-        response = _probe_request("POST", chat_url, headers=headers, json_body=body, timeout=_endpoint_timeout(guard, 20), validate=guard, strict=strict)
+        response = _probe_request("POST", chat_url, headers=headers, json_body=request(body), timeout=_endpoint_timeout(guard, 20), validate=guard, strict=strict)
         response.raise_for_status()
         result["chat_ok"] = True
     except EndpointAuthorityError:
@@ -925,9 +975,9 @@ def probe_custom_endpoint(endpoint_or_provider_id: str, model_id: str | None = N
     tool_call_payload: dict[str, Any] | None = None
     try:
         guard()
-        response = _probe_request("POST", chat_url, headers=headers, json_body=tool_body, timeout=_endpoint_timeout(guard, 30), validate=guard, strict=strict)
+        response = _probe_request("POST", chat_url, headers=headers, json_body=request(tool_body), timeout=_endpoint_timeout(guard, 30), validate=guard, strict=strict)
         response.raise_for_status()
-        payload = response.json()
+        payload = answer(response.json())
         tool_call_payload = _extract_structured_tool_call(payload, "row_bot_probe_echo")
         result["tool_calling"] = tool_call_payload is not None
         if tool_call_payload is None:
@@ -960,7 +1010,7 @@ def probe_custom_endpoint(endpoint_or_provider_id: str, model_id: str | None = N
         }
         try:
             guard()
-            response = _probe_request("POST", chat_url, headers=headers, json_body=round_trip_body, timeout=_endpoint_timeout(guard, 30), validate=guard, strict=strict)
+            response = _probe_request("POST", chat_url, headers=headers, json_body=request(round_trip_body), timeout=_endpoint_timeout(guard, 30), validate=guard, strict=strict)
             response.raise_for_status()
             result["tool_round_trip"] = True
         except EndpointAuthorityError:
@@ -974,9 +1024,9 @@ def probe_custom_endpoint(endpoint_or_provider_id: str, model_id: str | None = N
     try:
         saw_stream_event = False
         guard()
-        with _probe_stream(chat_url, headers=headers, json_body=stream_body, timeout=_endpoint_timeout(guard, 20), validate=guard, strict=strict) as response:
+        with _probe_stream(chat_url, headers=headers, json_body=request(stream_body), timeout=_endpoint_timeout(guard, 20), validate=guard, strict=strict) as response:
             response.raise_for_status()
-            for line in _checked_probe_lines(response.iter_lines(), guard):
+            for line in stream(_checked_probe_lines(response.iter_lines(), guard)):
                 text = line.decode("utf-8", errors="replace") if isinstance(line, bytes) else str(line or "")
                 if _stream_line_has_usable_delta(text):
                     saw_stream_event = True
@@ -995,9 +1045,9 @@ def probe_custom_endpoint(endpoint_or_provider_id: str, model_id: str | None = N
     stream_tool_body["max_tokens"] = TOOL_PROBE_MAX_TOKENS
     try:
         guard()
-        with _probe_stream(chat_url, headers=headers, json_body=stream_tool_body, timeout=_endpoint_timeout(guard, 30), validate=guard, strict=strict) as response:
+        with _probe_stream(chat_url, headers=headers, json_body=request(stream_tool_body), timeout=_endpoint_timeout(guard, 30), validate=guard, strict=strict) as response:
             response.raise_for_status()
-            tool_call_payload = _extract_streamed_structured_tool_call(_checked_probe_lines(response.iter_lines(), guard), "row_bot_probe_echo")
+            tool_call_payload = _extract_streamed_structured_tool_call(stream(_checked_probe_lines(response.iter_lines(), guard)), "row_bot_probe_echo")
         result["streaming_tool_calling"] = tool_call_payload is not None
         if tool_call_payload is None:
             result["streaming_tool_error"] = "no streamed structured tool call returned"
@@ -1012,13 +1062,13 @@ def probe_custom_endpoint(endpoint_or_provider_id: str, model_id: str | None = N
     should_probe_vision, vision_skip_reason = _vision_probe_decision(endpoint, matched, target_model)
     if should_probe_vision:
         result["vision_probed"] = True
-        result["vision_content_format"] = "openai_image_url"
+        result["vision_content_format"] = "anthropic_image" if speaks_anthropic_messages(endpoint) else "openai_image_url"
         vision_body = _vision_probe_body(target_model)
         try:
             guard()
-            response = _probe_request("POST", chat_url, headers=headers, json_body=vision_body, timeout=_endpoint_timeout(guard, 30), validate=guard, strict=strict)
+            response = _probe_request("POST", chat_url, headers=headers, json_body=request(vision_body), timeout=_endpoint_timeout(guard, 30), validate=guard, strict=strict)
             response.raise_for_status()
-            text = _extract_probe_text(response.json()).strip().lower()
+            text = _extract_probe_text(answer(response.json())).strip().lower()
             result["vision_probe_response"] = text[:200]
             if _vision_probe_text_indicates_success(text):
                 result["vision_ok"] = True
@@ -1442,6 +1492,8 @@ def _stream_line_has_usable_delta(line: str) -> bool:
 
 def _custom_endpoint_headers(endpoint: dict[str, Any]) -> dict[str, str]:
     headers = dict(endpoint.get("headers") or {})
+    if speaks_anthropic_messages(endpoint):
+        headers.setdefault("anthropic-version", "2023-06-01")
     if endpoint.get("managed"):
         live = managed_connection(endpoint)
         if live is None:

@@ -19,7 +19,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.prebuilt import create_react_agent
 
 from row_bot.cancellation import CancellationScope, use_cancellation_scope
-from tests.helpers.fake_provider_http import HOLD, fake_provider_http
+from tests.helpers.fake_provider_http import HOLD, fake_provider_http, provider_at
 
 pytestmark = pytest.mark.subsystem
 
@@ -39,7 +39,7 @@ def _anthropic(url: str, monkeypatch):
     from row_bot.providers import runtime
 
     monkeypatch.setattr(runtime, "get_provider_secret", lambda *_args, **_kwargs: "test-key")
-    monkeypatch.setenv("ANTHROPIC_API_URL", url)
+    provider_at(monkeypatch, "anthropic", url)
     return runtime.create_chat_model("claude-sonnet-4-5", provider_id="anthropic")
 
 
@@ -47,7 +47,7 @@ def _gemini(url: str, monkeypatch):
     from row_bot.providers import runtime
 
     monkeypatch.setattr(runtime, "get_provider_secret", lambda *_args, **_kwargs: "test-key")
-    monkeypatch.setenv("GOOGLE_GEMINI_BASE_URL", url)
+    provider_at(monkeypatch, "google", url)
     return runtime.create_chat_model("gemini-2.5-flash", provider_id="google")
 
 

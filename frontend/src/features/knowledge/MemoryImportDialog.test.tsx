@@ -50,7 +50,7 @@ function sources(over: Partial<MemoryImportSources> = {}): MemoryImportSources {
     file_max_bytes: 8 * 1024 ** 3,
     conversation_limit: 200,
     character_limit: 400000,
-    model: { name: 'qwen3:8b', provider: 'Local', on_this_computer: true },
+    model: { name: 'qwen3:8b', provider: 'Local', execution_location: 'local' },
     recent: [],
     waiting: [],
     ...over,
@@ -81,7 +81,7 @@ function batch(over: Partial<MemoryImportBatch> = {}): MemoryImportBatch {
       characters: 0,
       found: 0,
     },
-    model: { name: 'qwen3:8b', provider: 'Local', on_this_computer: true },
+    model: { name: 'qwen3:8b', provider: 'Local', execution_location: 'local' },
     ...over,
   };
 }
@@ -343,6 +343,21 @@ describe('Import memories', () => {
     await screen.findByText('Import undone');
     expect(io.undo).toHaveBeenCalledWith(BATCH, expect.any(String));
     expect(onImported).toHaveBeenCalledTimes(2);
+  });
+
+  it('says one conversation when there is one', async () => {
+    const io = fakeIO();
+    const read = io.batch;
+    io.batch = vi.fn(async (...args: Parameters<typeof read>) => {
+      const found = await read(...args);
+      return {
+        ...found,
+        conversations: { ...found.conversations, available: 1, limit: 1 },
+      };
+    });
+    show(io);
+    await pasteAndFind();
+    expect(await screen.findByText(/up to 1 conversation or/)).toBeVisible();
   });
 
   it('looks in past conversations only when turned on, naming the model first', async () => {

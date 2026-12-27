@@ -314,7 +314,7 @@ class Comparison:
     def note(self) -> str:
         used = f"Testing used {_short_tokens(self.tokens)} tokens"
         if self.local_tokens:
-            used += f" (and {_short_tokens(self.local_tokens)} on this computer)"
+            used += f" (and {_short_tokens(self.local_tokens)} on local models)"
         parts = [used]
         if self.small_sample:
             parts.append(VARIANCE_NOTE.rstrip("."))

@@ -311,10 +311,13 @@ def test_a_finished_goal_cannot_be_edited():
 
 @pytest.mark.parametrize(("calls", "spend"), [
     ([], None),
-    ([("ollama", None), ("ollama", None)], {"billing": "local", "cost_usd": None}),
+    ([("ollama", None), ("ollama", None)], {"billing": "local", "cost_usd": None, "on_this_computer": True}),
     ([("ollama", None), ("codex", None)], {"billing": "plan", "cost_usd": None}),
     ([("openai", 0.25), ("openai", 0.5), ("ollama", None)], {"billing": "paid", "cost_usd": 0.75}),
     ([("openai", None)], {"billing": "paid", "cost_usd": None}),
+    # Nothing says what a server that isn't known to be the person's own costs: never "free".
+    ([("custom_openai_gone", None)], None),
+    ([("ollama", None), ("custom_openai_gone", None)], None),
 ])
 def test_the_page_says_what_the_run_has_spent_since_it_started(tmp_path, monkeypatch, calls, spend):
     from row_bot.prompt_cache import ModelUsage

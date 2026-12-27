@@ -8,7 +8,6 @@ import type {
 import { chartLayout, figureTable } from './chart-embed';
 import {
   groupModels,
-  isLocalProvider,
   matchesModel,
   modelRefName,
   splitModelLabel,
@@ -526,6 +525,7 @@ describe('model choices', () => {
     model_ref: ref,
     label,
     available,
+    execution_location: provider === 'ollama' ? 'local' : 'cloud',
   });
 
   it('groups by provider with connected providers first', () => {
@@ -540,7 +540,7 @@ describe('model choices', () => {
       ['Anthropic API', true],
       ['OpenRouter', false],
     ]);
-    expect(groups[0].local).toBe(true);
+    expect(groups.map((group) => group.local)).toEqual([true, false, false]);
     expect(groups[0].models).toHaveLength(2);
   });
 
@@ -555,8 +555,6 @@ describe('model choices', () => {
     const qwen = model('ollama', 'ollama/qwen', 'qwen3.8:27b - Ollama Local');
     expect(matchesModel(qwen, 'qwen local')).toBe(true);
     expect(matchesModel(qwen, 'qwen cloud')).toBe(false);
-    expect(isLocalProvider('lmstudio')).toBe(true);
-    expect(isLocalProvider('ollama_cloud')).toBe(false);
   });
 });
 

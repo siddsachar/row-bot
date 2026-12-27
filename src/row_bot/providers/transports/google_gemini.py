@@ -36,6 +36,8 @@ def _gemini_class(base: type) -> type:
             # LangChain's own builds the client. A class with a client of its own replaces this whole step, so that
             # client is left as it is (``captured_chat_model``: its HTTP client is guarded).
             super().validate_environment()
+            if self.vertexai is False:
+                self.client = with_the_gemini_api(self.client, self.google_api_key, self.api_version)
             _let_stop_end_requests(self.client)
             return self
 
@@ -65,14 +67,29 @@ def google_media_client(api_key: str, *, http_options: Mapping[str, Any] | None 
     from google import genai
     from google.genai._gaos.utils import retries
 
+    from row_bot.providers.own_address import provider_address
+
     stop_ends_retry_waits(retries)
     client = genai.Client(api_key=api_key, http_options={
-        "httpx_client": google_http_client(), "retry_options": {"attempts": 1}, **(http_options or {})}, **kwargs)
+        "base_url": provider_address("google"), "httpx_client": google_http_client(),
+        "retry_options": {"attempts": 1}, **(http_options or {})}, **{"vertexai": False, **kwargs})
     # The SDK's other calls took ``attempts`` above as all their tries. Its interactions read these later, and
     # ``attempts`` as the tries after the first.
     options = client._api_client._http_options.retry_options
     options.attempts, options.http_status_codes = busy_retries, list(BUSY_STATUSES)
     return client
+
+
+def with_the_gemini_api(client: Any, api_key: Any, api_version: str | None = None) -> Any:
+    """LangChain's SDK client for a Google AI key. LangChain doesn't tell the SDK it isn't for Vertex AI, so a switch
+    on this computer (``GOOGLE_GENAI_USE_VERTEXAI``) decides; such a client is built again for the Gemini API."""
+    if not client._api_client.vertexai:
+        return client
+    from google import genai
+
+    options = client._api_client._http_options.model_copy(update={"api_version": api_version})
+    client.close()
+    return genai.Client(api_key=api_key.get_secret_value(), vertexai=False, http_options=options)
 
 
 def _let_stop_end_requests(client: Any) -> None:

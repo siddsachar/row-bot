@@ -145,10 +145,11 @@ function tokenWords(tokens: number) {
   return `${thousands < 100 ? thousands.toFixed(1).replace(/\.0$/, '') : Math.round(thousands)}K tokens`;
 }
 
-/** "On this computer · free", "uses your plan's allowance", "about $1.20". */
+/** "On this computer · free", "free" on a server elsewhere, "uses your plan's allowance", "about $1.20". */
 function spendWords(spend: GoalSpend | null | undefined) {
   if (!spend) return [];
-  if (spend.billing === 'local') return ['On this computer · free'];
+  if (spend.billing === 'local')
+    return [spend.on_this_computer ? 'On this computer · free' : 'free'];
   if (spend.billing === 'plan') return ["uses your plan's allowance"];
   if (spend.cost_usd === null || spend.cost_usd === undefined) return [];
   return [

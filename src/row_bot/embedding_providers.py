@@ -5,6 +5,7 @@ from __future__ import annotations
 import gc
 import importlib.util
 import logging
+import math
 import pathlib
 import queue
 import sys
@@ -306,6 +307,7 @@ def captured_embedding_provider(capture: CapturedEmbeddingRuntime, *, validate: 
         validate()
         yield _CapturedEmbeddings(provider, validate)
         return
+    from row_bot.providers.own_address import own_headers
     from row_bot.providers.runtime import captured_http_clients, captured_google_client
     dimension = int(active_embedding_metadata(capture.config)["dimension"])
     definition = CLOUD_MODELS[capture.config["cloud_model"]]
@@ -317,8 +319,11 @@ def captured_embedding_provider(capture: CapturedEmbeddingRuntime, *, validate: 
                 organization="", project="", max_retries=0, http_client=sync)
             async_root = openai.AsyncOpenAI(api_key=capture.credential, base_url=capture.base_url,
                 organization="", project="", max_retries=0, http_client=asynchronous)
+            own_headers(root)
+            own_headers(async_root)
             provider = OpenAIEmbeddings(model=definition["model"], dimensions=dimension,
                 api_key=capture.credential, base_url=capture.base_url, openai_organization="", openai_proxy="",
+                openai_api_type="",
                 check_embedding_ctx_length=False,
                 max_retries=0, client=root.embeddings, async_client=async_root.embeddings,
                 http_client=sync, http_async_client=asynchronous)
@@ -361,6 +366,95 @@ class _CloudEmbeddings(Embeddings):
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
         return self._call("embed_documents", texts)
+
+
+# OpenAI's limits, in tokens, for one text and for one request. A token covers at least one byte, so no more bytes than
+# this always fit, without the word list a token count needs (a download from another server).
+_OPENAI_TEXT_LIMIT, _OPENAI_REQUEST_LIMIT = 8_191, 300_000
+_OPENAI_TOO_LONG = {400, 413}  # How a text or a request over a limit is refused; other refusals share them.
+
+
+def _sized(text: str) -> bytes:
+    return text.encode("utf-8", "replace")
+
+
+def _parts_that_fit(text: str) -> list[str]:
+    """*text* cut between characters, at a space where there is one, into parts that always fit OpenAI's limit."""
+    parts = []
+    while text:
+        end = len(_sized(text[:_OPENAI_TEXT_LIMIT])[:_OPENAI_TEXT_LIMIT].decode("utf-8", "ignore"))
+        if end < len(text):
+            space = max(text.rfind(mark, 0, end) for mark in " \n\t") + 1
+            end = space if space > end // 2 else end
+        parts.append(text[:end])
+        text = text[end:]
+    return parts
+
+
+class _OpenAIFittingEmbeddings(Embeddings):
+    """An OpenAI search model that takes texts of any length. When a request that may be too long is refused, its texts
+    are asked again, each at most twice: those sure to fit together, any other whole, and then in parts. Once a request
+    that is sure to fit is refused as well, length wasn't the reason: nothing more is asked."""
+
+    def __init__(self, inner: Any):
+        self.inner = inner
+
+    def embed_query(self, text: str) -> list[float]:
+        return self.embed_documents([text])[0]
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        import openai
+
+        try:
+            return self.inner.embed_documents(texts)
+        except openai.APIStatusError as exc:
+            sizes = [len(_sized(text)) for text in texts]
+            if (exc.status_code not in _OPENAI_TOO_LONG
+                    or sum(sizes) <= _OPENAI_REQUEST_LIMIT and max(sizes, default=0) <= _OPENAI_TEXT_LIMIT):
+                raise
+            refused = exc
+        try:
+            short = [index for index, size in enumerate(sizes) if size <= _OPENAI_TEXT_LIMIT]
+            found = dict(zip(short, self._together([texts[index] for index in short]), strict=True))
+            for index, text in enumerate(texts):
+                if index not in found:
+                    found[index] = (self._whole(text) if len(texts) > 1 else None) or self._in_parts(text)
+        except openai.APIStatusError as exc:
+            raise (refused if exc.status_code in _OPENAI_TOO_LONG else exc) from None
+        return [found[index] for index in range(len(texts))]
+
+    def _whole(self, text: str) -> list[float] | None:
+        """The vector of a text that may be too long; None when it is refused."""
+        import openai
+
+        try:
+            return self.inner.embed_documents([text])[0]
+        except openai.APIStatusError as exc:
+            if exc.status_code not in _OPENAI_TOO_LONG:
+                raise
+            return None
+
+    def _together(self, texts: list[str]) -> list[list[float]]:
+        """The vectors of texts that each fit, in as few requests as always fit."""
+        vectors: list[list[float]] = []
+        waiting: list[str] = []
+        size = 0
+        for text in texts:
+            if waiting and size + len(_sized(text)) > _OPENAI_REQUEST_LIMIT:
+                vectors += self.inner.embed_documents(waiting)
+                waiting, size = [], 0
+            waiting.append(text)
+            size += len(_sized(text))
+        return vectors + (self.inner.embed_documents(waiting) if waiting else [])
+
+    def _in_parts(self, text: str) -> list[float]:
+        """One vector for a text too long to ask whole: its parts' average by their length, as long as any other."""
+        parts = _parts_that_fit(text)
+        weights = [len(_sized(part)) for part in parts]
+        total = [sum(weight * value for weight, value in zip(weights, values, strict=True))
+                 for values in zip(*self._together(parts), strict=True)]
+        length = math.sqrt(sum(value * value for value in total)) or 1.0
+        return [value / length for value in total]
 
 
 class _DimensionAdapter(Embeddings):
@@ -769,7 +863,9 @@ def release_embedding_resources(reason: str = "manual", *, collect: bool = True)
 
 def _build_provider(cfg: dict[str, Any]) -> Any:
     if cfg.get("provider") == "cloud":
-        return _CloudEmbeddings(_build_cloud_provider(cfg), str(CLOUD_MODELS[str(cfg["cloud_model"])]["provider"]))
+        provider = str(CLOUD_MODELS[str(cfg["cloud_model"])]["provider"])
+        model = _build_cloud_provider(cfg)
+        return _CloudEmbeddings(_OpenAIFittingEmbeddings(model) if provider == "openai" else model, provider)
     return _build_local_provider(cfg)
 
 
@@ -836,6 +932,8 @@ def _build_local_provider(cfg: dict[str, Any]) -> Any:
 
 
 def _build_cloud_provider(cfg: dict[str, Any]) -> Any:
+    from row_bot.providers.own_address import own_openai_model, provider_address
+
     model_key = str(cfg.get("cloud_model") or "openai:text-embedding-3-small")
     model_def = CLOUD_MODELS[model_key]
     dimension = int(active_embedding_metadata(cfg)["dimension"])
@@ -848,11 +946,17 @@ def _build_cloud_provider(cfg: dict[str, Any]) -> Any:
     if provider_name == "openai":
         from langchain_openai import OpenAIEmbeddings
 
-        return OpenAIEmbeddings(model=model, dimensions=dimension, api_key=api_key)
+        return own_openai_model(OpenAIEmbeddings(
+            model=model, dimensions=dimension, api_key=api_key, base_url=provider_address("openai"), openai_api_type="",
+            check_embedding_ctx_length=False))
     if provider_name == "google":
         from langchain_google_genai import GoogleGenerativeAIEmbeddings
 
-        provider = GoogleGenerativeAIEmbeddings(model=model, google_api_key=api_key)
+        from row_bot.providers.transports.google_gemini import with_the_gemini_api
+
+        provider = GoogleGenerativeAIEmbeddings(
+            model=model, google_api_key=api_key, base_url=provider_address("google"), vertexai=False)
+        provider.client = with_the_gemini_api(provider.client, provider.google_api_key)
         default_dim = int(model_def["dimension"])
         if dimension == default_dim:
             return provider

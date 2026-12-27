@@ -49,6 +49,7 @@ import {
 } from '../../ui/primitives';
 import { DesignRow } from './ArtifactDesignStyles';
 import type { DesignLook } from './artifact-design-values';
+import { useNoticeClearance } from '../../ui/notice-clearance';
 import { ModalTask } from '../../ui/overlays';
 import ArtifactEditor, { type ArtifactEditorProps } from './ArtifactEditor';
 import { artifactBridgeMessage } from './artifact-bridge';
@@ -341,6 +342,10 @@ export default function ArtifactPreview({
   const panel = useRef<HTMLElement>(null);
   const presentButton = useRef<HTMLButtonElement>(null);
   const stage = useRef<HTMLDivElement>(null);
+  useNoticeClearance(
+    () => panel.current?.querySelector('.design-dock'),
+    [presenting],
+  );
   // Present fills the screen (U36); leaving full screen (Escape) ends it.
   const [fullscreen, setFullscreen] = useState(false);
   const enteredFullscreen = useRef(false);

@@ -327,8 +327,8 @@ def gather(arms: Sequence[WorkerArm]) -> tuple[list[Credential], dict[str, Any],
                 continue
             handed = endpoints.setdefault(provider, {})
             handed.update({key: endpoint[key] for key in (
-                "id", "name", "base_url", "profile", "execution_location", "auth_required", "reasoning_mode",
-                "manual_capabilities", "enabled") if key in endpoint})
+                "id", "name", "base_url", "profile", "transport", "key_as_bearer", "execution_location",
+                "auth_required", "reasoning_mode", "manual_capabilities", "enabled") if key in endpoint})
             # The probe Row-Bot's readiness asks for, for this arm's model (several arms can share an endpoint).
             probe = custom.custom_probe_for_model(endpoint, model_id)
             if probe:
@@ -1107,13 +1107,16 @@ class _TaskGate:
 def _install_gate(gate: _TaskGate) -> None:
     from row_bot.agent import _PREPARED_COMPACTION_KEY as prepared_mark
     from row_bot.learning.evaluation import estimate_tokens
-    from row_bot.learning.spending import is_local_provider
+    from row_bot.learning.spending import is_local_model
     from row_bot.providers import usage_ledger
 
     callback = usage_ledger.UsageLedgerCallback
     original_start = callback.on_chat_model_start
     original_end = callback.on_llm_end
     original_error = callback.on_llm_error
+
+    def is_local(call: Any) -> bool:
+        return is_local_model(str(getattr(call, "provider_id", "") or ""), str(getattr(call, "model_name", "") or ""))
 
     def flatten(messages: Any) -> list[Any]:
         found: list[Any] = []
@@ -1128,7 +1131,7 @@ def _install_gate(gate: _TaskGate) -> None:
             raise RuntimeError("learning evaluation: no compaction is prepared ahead")
         tools = (kwargs.get("invocation_params") or {}).get("tools")
         estimate = estimate_tokens(flatten(messages), tools)
-        gate.admit(run_id, estimate, local=is_local_provider(str(getattr(self, "provider_id", "") or "")))
+        gate.admit(run_id, estimate, local=is_local(self))
         gate.sending(flatten(messages), tools)
         return original_start(self, serialized, messages, run_id=run_id, **kwargs)
 
@@ -1138,7 +1141,7 @@ def _install_gate(gate: _TaskGate) -> None:
             used = int(usage.input_tokens or 0) + int(usage.output_tokens or 0)
         except Exception:  # noqa: BLE001
             used = 0
-        gate.charge(run_id, used, local=is_local_provider(str(getattr(self, "provider_id", "") or "")))
+        gate.charge(run_id, used, local=is_local(self))
         gate.replied(response)
         return original_end(self, response, run_id=run_id, **kwargs)
 
@@ -1217,7 +1220,7 @@ def _run_task(message: Mapping[str, Any], spec: Mapping[str, Any], tools: list[s
     from row_bot.learning.packs import PackTask
     from row_bot.learning.packs.fake_apps import FakeApps
     from row_bot.learning.packs.verify import Outcome, verify, workspace_files
-    from row_bot.learning.spending import is_local_provider
+    from row_bot.learning.spending import is_local_model, is_local_ref
     from row_bot.tools import registry
 
     task = PackTask.from_dict(dict(message["task"]))
@@ -1274,8 +1277,8 @@ def _run_task(message: Mapping[str, Any], spec: Mapping[str, Any], tools: list[s
         _forget_task(thread_id)
         unseed()
     tokens = sum(row["input"] + row["output"] for row in rows)
-    local = sum(row["input"] + row["output"] for row in rows if is_local_provider(row["provider"]))
-    if gate.estimated and tokens < gate.spent and is_local_provider(_provider_of(str(arm["model_ref"]))):
+    local = sum(row["input"] + row["output"] for row in rows if is_local_model(row["provider"], row["model"]))
+    if gate.estimated and tokens < gate.spent and is_local_ref(str(arm["model_ref"])):
         tokens = local = gate.spent  # a local runtime that reports no usage: what was sent (estimated)
     status, detail, guarded = "failed", "", False
     if gate.refused == "limit":

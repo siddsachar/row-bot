@@ -170,6 +170,10 @@ def _provider_uses_anthropic_messages(provider_id: str | None, model_id: str | N
             "bedrock/claude-",
             "vertex/claude-",
         ))
+    if normalized_provider.startswith("custom_openai_"):
+        from row_bot.providers.custom import get_custom_endpoint, speaks_anthropic_messages
+
+        return speaks_anthropic_messages(get_custom_endpoint(normalized_provider))
     if provider_id in {"opencode_zen", "opencode_go"} and model_id:
         try:
             from row_bot.providers.models import TransportMode
