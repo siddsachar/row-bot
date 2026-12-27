@@ -53,6 +53,7 @@ Row-Bot 5.6 adds projects, so related chats share instructions, defaults and mem
 - At Ask, a read-only command that reaches outside the workspace, such as listing the folder above, asks. On Auto the reviewer decides.
 - A folder in the workspace is deleted with what is in it, on one card that names it and counts the items; on Hands-off without a card. Row-Bot never deletes the workspace, a code folder, your home folder or a folder that holds one of them, at any approval level.
 - When you say no to a workflow using one of your sandboxes, its later runs don't ask again.
+- Your GitHub sign-in is one more you can lend a sandbox, off until you switch it on, for a new one or one you have. See [Sandboxes](/docs/operations/#sandboxes).
 
 ### Chats, tools and answers
 
@@ -158,6 +159,7 @@ Row-Bot 5.6 adds projects, so related chats share instructions, defaults and mem
 - **Gateways set on your computer.** Row-Bot no longer follows `OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL` or similar settings with a provider's saved key. To chat through a company gateway, add it in Settings › Models as a custom endpoint. The cloud search model and pictures with an OpenAI key go straight to OpenAI.
 - **Who pays for OpenAI.** Row-Bot no longer sends `OPENAI_ORG_ID` or `OPENAI_PROJECT_ID`. If you set them to choose who pays, an older key that works in several organizations now bills your default one. To bill another, create a key in the project that should pay, and save it in Settings › Models.
 - **Imagen is gone.** Google shut it down. If you chose an Imagen model for pictures, choose another.
+- **A sandbox and your GitHub sign-in.** Commands in a sandbox use your GitHub account only when you lend it. If you have a sandbox that should, choose **More** › **Lend your GitHub sign-in** on its row in Settings › Data.
 - **Some Learning changes wait again.** A change marked Ready on a test too small to tell goes back to waiting until it is tested again.
 - **Copies Row-Bot deletes.** Second copies of documents, 30 days after you set them aside in Settings › Storage; copies of documents you removed, 30 days after you update; packages of apps you remove, and unused ones a day later; earlier app sign-ins in your system keychain; the backups Row-Bot made of your memory before a clean-up review or the first Dream Cycle, 30 days after they were made, or 30 days after you update for an older Dream Cycle copy; a damaged list of documents and an earlier search index it set aside, 30 days after you update, unless that index has the last text of a document you didn't remove; and what Learning kept from chats with Google results.
 - **Words that moved.** XHigh is **Extra high**; a code folder's sandbox is its container; ChatGPT's existing sign-in is **ChatGPT (Codex)**; **Search online catalogs** on Apps is **Refresh catalogs**; Settings › Memory and Settings › Documents are **Memory & documents**; the search model is in Settings › Models; wiki rebuild is in Settings › Memory & documents.

@@ -1538,25 +1538,29 @@ def browser_record(action: str, pointer: bool = False, beat: str = "live", note:
 def _ask_sign_ins(offered: list[dict[str, Any]], chat_provider: str) -> list[str]:
     """Ask the person once which of their sign-ins a new sandbox may use (SB4): the provider ids they chose. Only
     the person answers (a question is never an approval); nobody answering lends none. The chat's own provider,
-    the least it needs to answer, is recommended."""
+    the least it needs to answer, is recommended. Their GitHub sign-in, which reaches a real account, is only ever
+    part of a choice that says so."""
     from row_bot import questions
+    from row_bot.sandboxes import GITHUB
     from row_bot.tools.approval_gate import call_binding, person_answer
 
     ids, names = [item["provider_id"] for item in offered], [item["name"] for item in offered]
     kinds = {item["provider_id"]: item.get("how", "copied") for item in offered}
 
     def how(chosen: list[str]) -> str:
+        github = "GitHub lent to its commands, so what they do there is real" if GITHUB in chosen else ""
+        chosen = [item for item in chosen if item != GITHUB]
         present = [kind for kind in ("copied", "lent", "own_app") if kind in {kinds[item] for item in chosen}]
-        if present == ["copied"]:
+        if not github and present == ["copied"]:
             return "copied into it and removed when it's deleted"
-        if present == ["lent"]:
+        if not github and present == ["lent"]:
             return "lent while it runs, never copied: your Row-Bot keeps renewing it"
-        if present == ["own_app"]:
+        if not github and present == ["own_app"]:
             return "through your Claude app's own sign-in, never copied"
         words = {"copied": "keys copied into it and removed when it's deleted",
                  "lent": "ChatGPT and Grok lent while it runs, never copied",
                  "own_app": "Claude through your Claude app's own sign-in"}
-        return "; ".join(words[kind] for kind in present)
+        return "; ".join([*(words[kind] for kind in present), *([github] if github else [])])
 
     def sentence(words: str) -> str:
         return words[:1].upper() + words[1:]
@@ -1566,10 +1570,17 @@ def _ask_sign_ins(offered: list[dict[str, Any]], chat_provider: str) -> list[str
         choices.append(({"label": f"Only {names[ids.index(chat_provider)]}",
                          "description": f"{sentence(how([chat_provider]))}.", "recommended": True},
                         [chat_provider]))
-    if len(offered) > 1:
-        choices.append(({"label": "All my sign-ins", "description": f"{', '.join(names)}: {how(ids)}."}, ids))
-    elif chat_provider not in ids:
-        choices.append(({"label": f"My {names[0]} sign-in", "description": f"{sentence(how(ids))}."}, ids))
+    # Without GitHub, then with it: one more choice, unless that is what another says already.
+    others = [item for item in ids if item != GITHUB]
+    for these in ([others, ids] if GITHUB in ids else [ids]):
+        if not these or these == [chat_provider]:
+            continue
+        called = [name for item, name in zip(ids, names) if item in these]
+        if len(these) == 1:
+            choices.append(({"label": f"My {called[0]} sign-in", "description": f"{sentence(how(these))}."}, these))
+            continue
+        label = "All my sign-ins" if these == ids else "All but GitHub"
+        choices.append(({"label": label, "description": f"{', '.join(called)}: {how(these)}."}, these))
     choices.append(({"label": "None", "description": "It signs in on its own, inside the sandbox."}, []))
     item = questions.card(questions.normalize([{
         "header": "Sign-ins",
@@ -1586,7 +1597,7 @@ def _ask_sign_ins(offered: list[dict[str, Any]], chat_provider: str) -> list[str
         return []
     if entry["choices"]:
         return choices[entry["choices"][0]][1]
-    words = entry["other"].casefold()
+    words = re.sub(r"\b(?:no|not|without|except|but|never)\b[^,.;]*?github", "", entry["other"].casefold())
     return [provider for provider, name in zip(ids, names) if provider in words or name.casefold() in words]
 
 

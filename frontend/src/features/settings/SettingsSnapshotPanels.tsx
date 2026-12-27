@@ -5313,6 +5313,7 @@ function GitHubAccount({
 }) {
   const state = accountState([account.authentication_state]);
   const place = usePlace();
+  const sandbox = access?.sandbox === true;
   const usable = access && access.snapshot;
   const source = access?.snapshot?.credential_source;
   // Row-Bot's own GitHub app: a code entered on GitHub's page, nothing to install or paste.
@@ -5324,12 +5325,14 @@ function GitHubAccount({
         login || 'With your GitHub sign-in'
       : source === 'github_cli'
         ? `Through the GitHub CLI on ${place.name}`
-        : account.credential?.source === 'environment' ||
-            source === 'environment'
-          ? 'With a token from your environment'
-          : account.credential?.configured || source === 'keyring'
-            ? 'With a token in your keychain'
-            : '';
+        : source === 'lent'
+          ? 'Lent by your own Row-Bot'
+          : account.credential?.source === 'environment' ||
+              source === 'environment'
+            ? 'With a token from your environment'
+            : account.credential?.configured || source === 'keyring'
+              ? 'With a token in your keychain'
+              : '';
   // Without the CLI a sign-in that stopped working is fixed in the guide.
   // Its sign-in opens a console on the computer Row-Bot runs on: the desktop
   // app there offers it, other devices use a token.
@@ -5357,7 +5360,7 @@ function GitHubAccount({
   const otherWays: ConnectStep[] = [
     {
       id: 'token',
-      text: `Sign in with the GitHub CLI ${place.on}, or create a fine-grained token for the repositories Row-Bot should use.`,
+      text: `${sandbox ? 'Create' : `Sign in with the GitHub CLI ${place.on}, or create`} a fine-grained token for the repositories Row-Bot should use.`,
       link: {
         href: ACCOUNT_LINKS.githubToken,
         label: 'Create a token',
@@ -5445,7 +5448,9 @@ function GitHubAccount({
           ? [how, state === 'reconnect' ? 'its sign-in stopped working' : '']
               .filter(Boolean)
               .join(' · ')
-          : 'Issues, pull requests and code. Public repositories work without it.'
+          : sandbox
+            ? 'Your own GitHub sign-in isn’t lent to this sandbox. To lend it, open Settings › Data › Sandboxes in your own Row-Bot and choose Lend your GitHub sign-in in its More menu.'
+            : 'Issues, pull requests and code. Public repositories work without it.'
       }
       actions={
         usable && (
