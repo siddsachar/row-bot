@@ -4,13 +4,13 @@ Learning's own model calls (testing a change, judging, diagnosis, teacher and st
 trials) are tagged ``learning_*`` in the usage ledger (``usage.db``) and run on the
 default chat model at the lowest effort (``providers.background``, the cost plan's D1
 rule). What they used this calendar month, in local time, counts against the person's
-``monthly_token_limit`` (2M by default; 0 means no Learning model calls, O5; ``None`` means no limit, the
+``monthly_token_limit`` (2M by default; 0 means no cloud model calls, O5; ``None`` means no limit, the
 person's choice: nothing is refused, and what is used still counts and shows).
 
 - **Tokens** are what the ledger counts per call: input (cache reads and writes
   included) plus output.
-- **Local models don't count** (D25): Ollama, and custom endpoints that run on this
-  computer.
+- **Local models don't count** (D25): Ollama and custom endpoints on this computer or
+  the person's own network. A model that Ollama runs in its own cloud counts.
 - A :class:`TokenMeter` is one run's view of the allowance: what the ledger says was
   used this month when the run starts, plus what the run spends. It refuses a call that
   would pass the limit *before* it is sent, so a run stops cleanly and says so.
@@ -23,7 +23,6 @@ Reading the ledger never creates it (it is opened read-only).
 
 from __future__ import annotations
 
-import ipaddress
 import logging
 import sqlite3
 import time
@@ -33,7 +32,6 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +39,6 @@ LEARNING_PURPOSES: tuple[str, ...] = ("learning_diagnosis", "learning_test", "le
 #: The strategy trials' calls (comparing methods, ``improver.meta``) and their share of a fixed monthly limit (E13).
 TRIAL_PURPOSE = "learning_meta"
 TRIAL_SHARE = 0.20
-LOCAL_PROVIDERS = frozenset({"ollama"})
 #: What no limit leaves a run: more tokens than a month of Learning's work uses, so the meter keeps whole numbers.
 UNLIMITED_TOKENS = 10**12
 #: About what one test run costs on a cloud model: the 5.4 real-user test measured 28-36K tokens a run (the system
@@ -58,28 +55,28 @@ def month_start(now: float | None = None) -> float:
     return moment.replace(day=1, hour=0, minute=0, second=0, microsecond=0).timestamp()
 
 
-def is_local_provider(provider_id: str) -> bool:
-    """Whether a provider's calls run on this computer (they cost no tokens of the limit)."""
+def is_local_model(provider_id: str, model_id: str) -> bool:
+    """Whether a model's calls cost no tokens of the limit: it runs on this computer or another of the person's
+    own, as the rest of Row-Bot calls a model free. One that Ollama runs in its own cloud counts, and so does
+    any whose place isn't known."""
 
     provider = str(provider_id or "").strip()
-    if provider in LOCAL_PROVIDERS:
-        return True
-    if not provider.startswith("custom_openai_"):
-        return False
     try:
-        from row_bot.providers.custom import get_custom_endpoint
+        from row_bot.providers.catalog import provider_billing
 
-        endpoint = get_custom_endpoint(provider) or {}
-        host = urlparse(str(endpoint.get("base_url") or "")).hostname or ""
+        return provider_billing("ollama" if provider == "local" else provider, str(model_id or "")) == "local"
     except Exception:
         logger.debug("Learning could not tell where %s runs; it counts", provider, exc_info=True)
         return False
-    if host == "localhost" or host.endswith(".localhost"):
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
+
+
+def is_local_ref(model_ref: str | None) -> bool:
+    """:func:`is_local_model` for a chosen model."""
+
+    from row_bot.providers.selection import parse_model_ref
+
+    parsed = parse_model_ref(model_ref) if model_ref else None
+    return bool(parsed) and is_local_model(*parsed)
 
 
 def _ledger_path() -> Path:
@@ -92,7 +89,7 @@ def used_this_month(
     *,
     now: float | None = None,
     path: Path | None = None,
-    local: Callable[[str], bool] = is_local_provider,
+    local: Callable[[str, str], bool] = is_local_model,
     purposes: tuple[str, ...] = LEARNING_PURPOSES,
 ) -> int:
     """Tokens Learning's own calls used this month, local models left out (``purposes``: only those, e.g. the
@@ -105,14 +102,14 @@ def used_this_month(
     try:
         with closing(sqlite3.connect(f"{ledger.resolve().as_uri()}?mode=ro", uri=True, timeout=5)) as connection:
             rows = connection.execute(
-                "SELECT provider, COALESCE(SUM(input_tokens), 0) + COALESCE(SUM(output_tokens), 0)"
-                f" FROM model_usage WHERE created_at >= ? AND purpose IN ({marks}) GROUP BY provider",
+                "SELECT provider, model, COALESCE(SUM(input_tokens), 0) + COALESCE(SUM(output_tokens), 0)"
+                f" FROM model_usage WHERE created_at >= ? AND purpose IN ({marks}) GROUP BY provider, model",
                 (month_start(now), *purposes),
             ).fetchall()
     except sqlite3.Error:
         logger.debug("Learning could not read the usage ledger", exc_info=True)
         return 0
-    return sum(int(tokens or 0) for provider, tokens in rows if not local(str(provider or "")))
+    return sum(int(tokens or 0) for provider, model, tokens in rows if not local(str(provider or ""), str(model or "")))
 
 
 def kept_for_trials(limit: int | None, *, now: float | None = None) -> int:
@@ -162,7 +159,7 @@ def limit_note(limit: int | None, kept_back: int = 0) -> str:
     if limit is None:
         return "Stopped: this run used the tokens it was given."
     if limit <= 0:
-        return "Stopped: Learning's monthly token limit is 0, so it makes no model calls."
+        return "Stopped: Learning's monthly token limit is 0, so it calls no cloud models."
     if kept_back > 0:
         return (f"Stopped: Learning reached this month's token limit ({limit:,} tokens), apart from the "
                 f"{kept_back:,} kept for comparing methods.")
@@ -229,14 +226,14 @@ class TokenMeter:
 __all__ = [
     "Allowance",
     "LEARNING_PURPOSES",
-    "LOCAL_PROVIDERS",
     "RUN_TOKENS",
     "TRIAL_PURPOSE",
     "TRIAL_SHARE",
     "TokenMeter",
     "UNLIMITED_TOKENS",
     "allowance",
-    "is_local_provider",
+    "is_local_model",
+    "is_local_ref",
     "kept_for_trials",
     "limit_note",
     "month_start",

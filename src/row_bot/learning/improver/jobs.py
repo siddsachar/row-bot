@@ -171,7 +171,8 @@ def model_for(store: Any, job: str) -> str | None:
 
 class JobClient:
     """A Learning client for one job: the personal model while it does the job, else the main model. A personal call
-    that fails hands the job back and is made again on the main model. Card time of the personal calls is counted."""
+    that fails hands the job back and is made again on the main model, when the month's limit allows that one too.
+    Card time of the personal calls is counted."""
 
     def __init__(self, store: Any, job: str, client: Any) -> None:
         self.store = store
@@ -192,6 +193,13 @@ class JobClient:
         except Exception as error:  # noqa: BLE001 - the main model is the fallback
             logger.info("Learning's personal model couldn't do its %s job (%s)", self.job, type(error).__name__)
             hand_back(self.store, self.job, "not_served")
+            if self.client.is_local(personal) and not self.client.is_local(None):
+                # The caller asked the limit about the personal model, whose tokens are free; this one's aren't.
+                from row_bot.learning.calls import estimate_tokens
+                from row_bot.learning.spending import TokenMeter
+
+                if not TokenMeter.for_month().allows(estimate_tokens(messages, tools)):
+                    raise
             return self.client.invoke(messages, tools=tools, model_ref=None, purpose=purpose)
         _count(self.store, self.job, int(reply.tokens), time.monotonic() - started)
         return reply

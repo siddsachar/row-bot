@@ -123,20 +123,23 @@ function Banners({
           </Button>
         </div>
       )}
-      {snapshot.state === 'on' && snapshot.spending.limit_reached && (
-        <div className="learning-banner" data-tone="warning" role="status">
-          <p>
-            {snapshot.spending.limit_tokens === 0
-              ? 'Your monthly limit is 0, so Learning makes no model calls. Local training continues.'
-              : (snapshot.spending.kept_for_comparing ?? 0) > 0
-                ? `Monthly limit reached, apart from ${tokenWords(snapshot.spending.kept_for_comparing ?? 0)} tokens kept for comparing methods. Testing resumes on ${dayWords(snapshot.spending.resets_on)}. Local training continues.`
-                : `Monthly limit reached. Testing resumes on ${dayWords(snapshot.spending.resets_on)}. Local training continues.`}
-          </p>
-          <Button className="small" onClick={onRaiseLimit}>
-            Raise limit
-          </Button>
-        </div>
-      )}
+      {/* A default model on the person's own computer counts against no limit: nothing waits for it. */}
+      {snapshot.state === 'on' &&
+        snapshot.spending.limit_reached &&
+        !snapshot.spending.model_local && (
+          <div className="learning-banner" data-tone="warning" role="status">
+            <p>
+              {snapshot.spending.limit_tokens === 0
+                ? 'Your monthly limit is 0, so Learning calls no cloud models. Local training continues.'
+                : (snapshot.spending.kept_for_comparing ?? 0) > 0
+                  ? `Monthly limit reached, apart from ${tokenWords(snapshot.spending.kept_for_comparing ?? 0)} tokens kept for comparing methods. Testing resumes on ${dayWords(snapshot.spending.resets_on)}. Local training continues.`
+                  : `Monthly limit reached. Testing resumes on ${dayWords(snapshot.spending.resets_on)}. Local training continues.`}
+            </p>
+            <Button className="small" onClick={onRaiseLimit}>
+              Raise limit
+            </Button>
+          </div>
+        )}
       {snapshot.state === 'on' && reading && total > 0 && (
         <div className="learning-progress" role="status">
           <p className="home-caption">

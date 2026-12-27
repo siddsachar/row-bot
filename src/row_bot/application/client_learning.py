@@ -154,21 +154,16 @@ def _next_month(today: date) -> date:
 
 
 def _default_model_local() -> tuple[bool, str]:
-    """Whether Learning's calls on the default chat model count against no limit, and where such a model runs
-    when that isn't this computer: a server of the person's, by its name, or Ollama's cloud."""
+    """Whether Learning's calls on the default chat model count against no limit, and the name of the person's
+    server it runs on when that is another computer."""
 
     try:
         from row_bot.application.client_first_run import saved_default_model
-        from row_bot.learning.spending import is_local_provider
+        from row_bot.learning.spending import is_local_ref
         from row_bot.providers.resolution import where_a_model_runs
-        from row_bot.providers.selection import parse_model_ref
 
         ref = saved_default_model()
-        parsed = parse_model_ref(ref) if ref else None
-        where, server = where_a_model_runs(ref) if parsed else ("unknown", "")
-        if where == "cloud":
-            server = "Ollama’s cloud"  # The one cloud whose tokens Learning doesn't count.
-        return bool(parsed) and is_local_provider(parsed[0]), server
+        return is_local_ref(ref), where_a_model_runs(ref)[1] if ref else ""
     except Exception:
         logger.debug("Learning could not tell where the default model runs", exc_info=True)
         return False, ""
@@ -593,7 +588,7 @@ def _method_view(store: Any, now: float | None = None) -> dict[str, Any]:
                                 "against": parent.version if parent else None, "can_undo": False})
     # Newest first; the first method is always the oldest line.
     history.sort(key=lambda row: (row["event"] != "first", row["at"], row["version"]), reverse=True)
-    plan = meta.plan(store, quick=True)
+    plan = meta.plan(store, local=_default_model_local()[0], quick=True)
     fresh = evaluation.fresh_count(store=store)
     state = {"resume": "running", "ready": "ready", "limit": "limit"}.get(plan.state, "waiting")
     if not learning.experimental_enabled():

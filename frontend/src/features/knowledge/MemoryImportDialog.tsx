@@ -965,7 +965,7 @@ function ReviewStep({
             </strong>
             <small>
               {model
-                ? `Reads only what you wrote, newest first: up to ${conversations.limit.toLocaleString()} conversations or ${conversations.character_limit.toLocaleString()} characters. ${usesModelWords(model, 'What you wrote is')}`
+                ? `Reads only what you wrote, newest first: up to ${plural(conversations.limit, 'conversation')} or ${conversations.character_limit.toLocaleString()} characters. ${usesModelWords(model, 'What you wrote is')}`
                 : 'Choose a chat model in Settings › Models to use this.'}
             </small>
             {running?.kind === 'conversations' && (

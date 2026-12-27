@@ -904,11 +904,9 @@ def _with_pack_limit(focus: Any, count: int) -> Any:
 
 
 def _local(ref: str) -> bool:
-    from row_bot.learning.spending import is_local_provider
-    from row_bot.providers.selection import parse_model_ref
+    from row_bot.learning.spending import is_local_ref
 
-    parsed = parse_model_ref(ref) if ref else None
-    return bool(parsed) and is_local_provider(parsed[0])
+    return is_local_ref(ref)
 
 
 # ── Using and undoing ───────────────────────────────────────────────────────

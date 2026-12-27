@@ -476,6 +476,15 @@ def _reset_test_data_env_between_tests():
     _set_default_test_data_env()
 
 
+@pytest.fixture(autouse=True)
+def _no_chat_model_left_by_an_earlier_test():
+    # A turn run on the test's own thread leaves its chat's model set, and later tests would read it as theirs.
+    # Before the test, not after it: a test may still have a stand-in for the module in place then.
+    models = sys.modules.get("row_bot.models")
+    if models is not None:
+        models.set_active_model_override("")
+
+
 _TEST_WORKSPACES = itertools.count(1)
 
 

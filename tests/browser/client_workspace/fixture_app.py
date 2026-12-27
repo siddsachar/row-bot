@@ -9324,8 +9324,9 @@ def l1a_learning(action: str, x_fixture_token: str = Header(default="")) -> dict
         _l1a_saved["used"] = spending.used_this_month
         _l1a_saved["gpu_memory"] = hardware.gpu_memory
         _l1a_saved["memory_free"] = hardware.memory_free_for_training
-        from row_bot.application import client_learning
+        from row_bot.application import client_first_run, client_learning
         _l1a_saved["hardware_read"] = client_learning.read_learning_hardware
+        _l1a_saved["default_model"] = client_first_run.saved_default_model
     if action == "stand-ins":
         # The personal model's download (L2b): a stand-in whose states the specs set; never a real one.
         from row_bot.learning.training import downloads as _downloads
@@ -9352,9 +9353,14 @@ def l1a_learning(action: str, x_fixture_token: str = Header(default="")) -> dict
     elif action == "paused":
         from row_bot.application.settings_commands import write_learning_settings
         write_learning_settings({"paused": True})
-    elif action == "limit":
+    elif action in {"limit", "limit-own-model"}:
+        # The month's limit used up: with a default model whose tokens count, or with the fixture's own (on this
+        # computer, so nothing waits for the limit).
+        from row_bot.application import client_first_run
         limit = learning.read_settings().monthly_token_limit
         spending.used_this_month = lambda **_kwargs: limit
+        client_first_run.saved_default_model = (
+            (lambda: "model:openai:gpt-5") if action == "limit" else _l1a_saved["default_model"])
     elif action == "reading":
         from row_bot.learning import past_chats
         past_chats.stop_background(10)  # the real import of the fixture's chats, if still running
@@ -9388,6 +9394,8 @@ def l1a_learning(action: str, x_fixture_token: str = Header(default="")) -> dict
         hardware.check = _l1a_saved["check"]
         hardware.peek = _l1a_saved["peek"]
         spending.used_this_month = _l1a_saved["used"]
+        from row_bot.application import client_first_run
+        client_first_run.saved_default_model = _l1a_saved["default_model"]
         hardware.gpu_memory = _l1a_saved["gpu_memory"]
         hardware.memory_free_for_training = _l1a_saved["memory_free"]
         past = sys.modules.get("row_bot.learning.past_chats")
