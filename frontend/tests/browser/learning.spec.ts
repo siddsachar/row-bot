@@ -355,6 +355,12 @@ test('the Learning tab: paused, limit reached, reading past chats, its other vie
   await expect(page.getByText(/^Monthly limit reached/)).toBeVisible();
   await shoot(page, info, 'overview-limit');
 
+  // A default model on this computer counts against no limit: nothing waits, so no banner.
+  await fixture(page, 'limit-own-model');
+  await open();
+  await expect(page.getByText(/2M of 2M tokens this month/)).toBeVisible();
+  await expect(page.getByText(/^Monthly limit reached/)).toHaveCount(0);
+
   await page.getByRole('button', { name: 'More for Learning' }).click();
   await page.getByRole('menuitem', { name: 'Pause' }).click();
   await expect(
