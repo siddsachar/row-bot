@@ -1,4 +1,4 @@
-import SafeMarkdown from './chat-parity-markdown';
+import SafeMarkdown, { ReadingFile } from './chat-parity-markdown';
 
 // Code spans first, so what they hold is left alone. An address may hold
 // balanced brackets, one level deep, and have a title after it.
@@ -15,10 +15,9 @@ const LINK = new RegExp(
 const ON_THE_WEB = /^(?:https?:\/\/|mailto:)/i;
 
 /**
- * A file's Markdown as this app can show it. A picture is never loaded: it
- * shows as its words, a link to it when it is on the web. A link to another
- * file, or to a place in the page, leads nowhere from here, and must never be
- * read as a place in Row-Bot: it shows as its words too.
+ * What files have and messages don't, for looks only: a picture, never
+ * loaded, shows as its words, a link to it when it is on the web; and a
+ * link's title goes. Where links may lead is the renderer's to keep.
  */
 function forReading(text: string) {
   let fenced = false;
@@ -42,13 +41,21 @@ function forReading(text: string) {
         )
         .replace(LINK, (whole, code?: string, words = '', address = '') => {
           if (code) return whole;
-          return ON_THE_WEB.test(address) ? `[${words}](${address})` : words;
+          return address ? `[${words}](${address})` : words;
         });
     })
     .join('\n');
 }
 
-/** A Markdown file as it reads, with the chat's own safe Markdown: no raw HTML. */
+/**
+ * A Markdown file as it reads, with the chat's own safe Markdown: no raw
+ * HTML, and only links to the web lead anywhere. One to another file, or one
+ * that names a place in Row-Bot, is only its words.
+ */
 export function FileMarkdown({ text }: { text: string }) {
-  return <SafeMarkdown text={forReading(text)} />;
+  return (
+    <ReadingFile.Provider value>
+      <SafeMarkdown text={forReading(text)} />
+    </ReadingFile.Provider>
+  );
 }
