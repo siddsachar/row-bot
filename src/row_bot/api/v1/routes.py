@@ -831,6 +831,7 @@ _STATUS.update(
             "endpoint_slow",
             "endpoint_key_rejected",
             "endpoint_key_missing",
+            "endpoint_no_model_list",
             "endpoint_private_address",
             "endpoint_address_blocked",
         ),

@@ -544,6 +544,66 @@ it('names each server type, with Ollama saved as OpenAI-compatible', async () =>
   );
 });
 
+it('adds a gateway that speaks Anthropic, with its key header and typed model names', async () => {
+  const props = options();
+  render(<ProviderConfiguration {...props} compact />);
+  await addEndpoint('https://gateway.example.com');
+  expect(screen.queryByLabelText('Send the key as')).toBeNull();
+  fireEvent.change(screen.getByLabelText('API format'), {
+    target: { value: 'anthropic' },
+  });
+  // The server types and reasoning settings are for OpenAI-compatible servers.
+  expect(screen.queryByLabelText('Server type')).toBeNull();
+  expect(screen.queryByLabelText('Reasoning mode')).toBeNull();
+  expect(screen.queryByLabelText('Thinking budget')).toBeNull();
+  fireEvent.click(screen.getByLabelText('API key required'));
+  fireEvent.change(screen.getByLabelText('Send the key as'), {
+    target: { value: 'Authorization' },
+  });
+  fireEvent.change(screen.getByLabelText(/^Model names/), {
+    target: { value: 'team-sonnet\n\n team-haiku ' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(props.apply).toHaveBeenCalled());
+  expect(props.apply.mock.calls[0]![2]).toMatchObject({
+    api_format: 'anthropic',
+    anthropic_key_header: 'Authorization',
+    auth_required: true,
+    profile: 'generic_openai',
+    model_names: ['team-sonnet', 'team-haiku'],
+  });
+});
+
+it('says a server without a model list needs the names typed, and keeps its format on edit', async () => {
+  const props = options();
+  props.load.mockResolvedValue({
+    ...page,
+    items: [
+      {
+        ...page.items[0]!,
+        fields: { ...fields, api_format: 'anthropic' },
+        transport: 'anthropic_messages',
+      },
+    ],
+  });
+  props.apply.mockRejectedValueOnce({ code: 'endpoint_no_model_list' });
+  render(<ProviderConfiguration {...props} compact />);
+  expect(
+    await screen.findByText(
+      'http://127.0.0.1:8123/v1 · Local · Anthropic-compatible',
+    ),
+  ).toBeVisible();
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Refresh Synthetic endpoint models' }),
+  );
+  expect(
+    await screen.findByText(/type their names under Advanced › Model names/),
+  ).toBeVisible();
+  await chooseEndpoint('Edit Synthetic endpoint');
+  expect(screen.queryByLabelText('API format')).toBeNull();
+  expect(screen.getByLabelText(/^Model names/)).toBeEnabled();
+});
+
 it('asks before a hosted endpoint reaches a private address, and saves once allowed (H16)', async () => {
   const props = options();
   props.review.mockRejectedValueOnce({

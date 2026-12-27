@@ -121,6 +121,16 @@ def _local_openai_compatible(url: str, _monkeypatch: pytest.MonkeyPatch) -> Any:
     return ChatOpenAICompatible(model_name="m", base_url=f"{url}/v1", endpoint=endpoint)
 
 
+def _custom_anthropic(url: str, monkeypatch: pytest.MonkeyPatch) -> Any:
+    # A gateway added in Settings with Anthropic's API format.
+    from row_bot.providers import runtime
+
+    endpoint = {"id": "stop-test", "base_url": url, "transport": "anthropic_messages"}
+    monkeypatch.setattr(runtime, "get_custom_endpoint", lambda _provider: endpoint)
+    monkeypatch.setattr(runtime, "custom_endpoint_secret", lambda _provider: "k")
+    return runtime.create_chat_model("claude-sonnet-4-5", provider_id="custom_openai_stop-test")
+
+
 def _codex(url: str, monkeypatch: pytest.MonkeyPatch) -> Any:
     from row_bot.providers import codex
     from row_bot.providers.transports.codex_responses import ChatCodexResponses
@@ -154,6 +164,7 @@ FAMILIES = {
                          CHAT_FIRST, CHAT_ANSWER, True),
     "google": Family(_runtime_model("google", "gemini-2.5-flash", "GOOGLE_GEMINI_BASE_URL"),
                      GEMINI_FIRST, GEMINI_ANSWER, True),
+    "custom_anthropic": Family(_custom_anthropic, ANTHROPIC_FIRST, ANTHROPIC_ANSWER, True),
     "openai_compatible": Family(_openai_compatible, CHAT_FIRST, CHAT_ANSWER, False),
     "local_openai_compatible": Family(_local_openai_compatible, CHAT_FIRST, CHAT_ANSWER, False),
     "codex": Family(_codex, RESPONSES_FIRST, RESPONSES_ANSWER, False),

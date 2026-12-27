@@ -499,7 +499,14 @@ def captured_chat_model(
         elif provider in {"anthropic", "minimax"} or transport == "anthropic_messages":
             import anthropic
             from functools import cached_property
-            from row_bot.providers.transports.anthropic_cancellable import CancellableChatAnthropic
+            from row_bot.providers.transports.anthropic_cancellable import (
+                CancellableChatAnthropic, custom_request_hooks)
+            is_custom = is_custom_openai_provider(provider)
+            if is_custom:
+                for client in (sync, asynchronous):
+                    client.event_hooks = {**client.event_hooks, "request": [
+                        *client.event_hooks.get("request", []),
+                        *custom_request_hooks(resolved.endpoint, asynchronous=client is asynchronous)]}
             class CapturedAnthropic(CancellableChatAnthropic):
                 @cached_property
                 def _client(self):
@@ -510,8 +517,12 @@ def captured_chat_model(
                     return anthropic.AsyncClient(api_key=capture.credential, base_url=resolved.base_url,
                         max_retries=0, http_client=asynchronous)
             model = CapturedAnthropic(model=resolved.runtime_model, api_key=capture.credential,
-                base_url=resolved.base_url, anthropic_proxy="", max_retries=0,
-                **_reasoning_constructor_kwargs(capture.reasoning_plan, provider=provider))
+                anthropic_proxy="", max_retries=0,
+                **(_custom_messages_kwargs(resolved.endpoint, capture.reasoning_plan) if is_custom else {
+                    "base_url": resolved.base_url,
+                    **_reasoning_constructor_kwargs(capture.reasoning_plan, provider=provider)}))
+            if is_custom:
+                _with_room_to_reply(model, provider)
         elif provider == "openrouter":
             import openrouter
             from row_bot.providers.transports.openrouter_cancellable import (
@@ -1051,15 +1062,9 @@ def _create_chat_model(
         if endpoint.get("transport") == "anthropic_messages":
             from row_bot.providers.transports.anthropic_cancellable import CustomEndpointChatAnthropic
 
-            headers = endpoint.get("headers")
-            return CustomEndpointChatAnthropic(
-                model=model_name,
-                api_key=api_key,
-                base_url=endpoint["base_url"],
-                endpoint=endpoint,
-                **({"default_headers": dict(headers)} if isinstance(headers, dict) and headers else {}),
-                **_reasoning_constructor_kwargs(reasoning_plan, provider="anthropic"),
-            )
+            return _with_room_to_reply(CustomEndpointChatAnthropic(
+                model=model_name, api_key=api_key, endpoint=endpoint,
+                **_custom_messages_kwargs(endpoint, reasoning_plan)), provider)
         return ChatOpenAICompatible(
             model_name=model_name,
             api_key=api_key,
@@ -1313,6 +1318,29 @@ def _reasoning_constructor_kwargs(
     if selection.kind == "effort":
         return {"reasoning_effort": selection.effort}
     return {}
+
+
+def _custom_messages_kwargs(endpoint: dict[str, Any], reasoning_plan: ReasoningRequestPlan | None) -> dict[str, Any]:
+    """A custom endpoint's address and its own settings, for a LangChain Anthropic model."""
+    headers, extra_body = endpoint.get("headers"), endpoint.get("extra_body")
+    return {
+        "base_url": endpoint["base_url"],
+        **({"default_headers": dict(headers)} if isinstance(headers, dict) and headers else {}),
+        **({"model_kwargs": {"extra_body": dict(extra_body)}} if isinstance(extra_body, dict) and extra_body else {}),
+        **_reasoning_constructor_kwargs(reasoning_plan, provider="anthropic"),
+    }
+
+
+def _with_room_to_reply(model: Any, provider: str) -> Any:
+    """Messages always states a longest reply, and for a model LangChain doesn't know it is 4,096 tokens: too short to
+    write a file. Such a model gets a quarter of its context, up to 16,000."""
+    if not (model.profile or {}).get("max_output_tokens"):
+        from row_bot.models import get_context_policy
+        from row_bot.providers.selection import model_ref
+
+        context = get_context_policy(model_ref(provider, model.model), allow_probe=False).effective_limit_tokens or 0
+        model.max_tokens = max(model.max_tokens, min(16_000, context // 4))
+    return model
 
 
 def _custom_endpoint_responses_baseline(endpoint: dict[str, Any]) -> dict[str, Any]:

@@ -228,10 +228,28 @@ class CustomEndpointChatAnthropic(CancellableChatAnthropic):
     endpoint: dict[str, Any] = {}
 
     def _request_hooks(self, *, asynchronous: bool) -> list[Any]:
-        from row_bot.providers.endpoint_addresses import connection_check
+        return custom_request_hooks(self.endpoint, asynchronous=asynchronous)
 
-        check = connection_check(self.endpoint)
-        return check.event_hooks(asynchronous=asynchronous)["request"] if check is not None else []
+
+def custom_request_hooks(endpoint: dict[str, Any], *, asynchronous: bool) -> list[Any]:
+    """What a custom endpoint's requests need: its connection check, and the key where its gateway reads it
+    (``Authorization: Bearer`` instead of the SDK's ``x-api-key``)."""
+    from row_bot.providers.endpoint_addresses import connection_check
+
+    check = connection_check(endpoint)
+    hooks = list(check.event_hooks(asynchronous=asynchronous)["request"]) if check is not None else []
+    if endpoint.get("key_as_bearer"):
+        hooks.append(_key_as_bearer_async if asynchronous else _key_as_bearer)
+    return hooks
+
+
+def _key_as_bearer(request: Any) -> None:
+    if key := request.headers.pop("x-api-key", ""):
+        request.headers["Authorization"] = f"Bearer {key}"
+
+
+async def _key_as_bearer_async(request: Any) -> None:
+    _key_as_bearer(request)
 
 
 class OpenCodeChatAnthropic(CancellableChatAnthropic):

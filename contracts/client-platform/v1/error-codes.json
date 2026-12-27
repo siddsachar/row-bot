@@ -203,6 +203,7 @@
     "endpoint_address_blocked": 409,
     "endpoint_key_missing": 409,
     "endpoint_key_rejected": 409,
+    "endpoint_no_model_list": 409,
     "endpoint_private_address": 409,
     "endpoint_slow": 409,
     "endpoint_unreachable": 409,

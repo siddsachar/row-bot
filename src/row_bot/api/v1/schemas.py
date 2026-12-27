@@ -1962,6 +1962,13 @@ class ProviderEndpointFields(WireModel):
     extra_body_json: str = Field(default="{}", max_length=16384)
     # On a hosted server: the owner allowed this endpoint's address to be private (H16).
     allow_private_address: bool = False
+    api_format: Literal["openai", "anthropic"] = "openai"
+    # The header a gateway with Anthropic's format reads the key from.
+    anthropic_key_header: Literal["x-api-key", "Authorization"] = "x-api-key"
+    # Models the person names, for a server that doesn't list its own.
+    model_names: list[Annotated[str, StringConstraints(min_length=1, max_length=256)]] = Field(
+        default_factory=list, max_length=200
+    )
 
 
 class ProviderEndpointProfile(WireModel):

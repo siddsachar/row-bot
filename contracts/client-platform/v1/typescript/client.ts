@@ -5055,6 +5055,8 @@ export type ProviderEndpointDeleteCommand = {
 };
 export type ProviderEndpointFields = {
   "allow_private_address"?: boolean;
+  "anthropic_key_header"?: "x-api-key" | "Authorization";
+  "api_format"?: "openai" | "anthropic";
   "auth_required"?: boolean;
   "base_url": string;
   "context_window"?: number | null;
@@ -5063,6 +5065,7 @@ export type ProviderEndpointFields = {
   "endpoint_id": string;
   "execution_location"?: "local" | "remote";
   "extra_body_json"?: string;
+  "model_names"?: Array<string>;
   "profile"?: string;
   "reasoning_mode"?: "auto" | "on" | "off";
   "supports_reasoning_content"?: boolean;
@@ -20295,6 +20298,8 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "allow_private_address": {"default":false,"title":"Allow Private Address","type":"boolean"},
+"anthropic_key_header": {"default":"x-api-key","enum":["Authorization","x-api-key"],"title":"Anthropic Key Header","type":"string"},
+"api_format": {"default":"openai","enum":["anthropic","openai"],"title":"Api Format","type":"string"},
 "auth_required": {"default":false,"title":"Auth Required","type":"boolean"},
 "base_url": {"maxLength":2048,"minLength":1,"title":"Base Url","type":"string"},
 "context_window": {"anyOf":[{"maximum":10000000,"minimum":1,"type":"integer"},{"type":"null"}],"default":null,"title":"Context Window"},
@@ -20303,6 +20308,7 @@ const wireDefs: Record<string, any> = {
 "endpoint_id": {"pattern":"^[a-z0-9][a-z0-9_-]{0,63}$","title":"Endpoint Id","type":"string"},
 "execution_location": {"default":"local","enum":["local","remote"],"title":"Execution Location","type":"string"},
 "extra_body_json": {"default":"{}","maxLength":16384,"title":"Extra Body Json","type":"string"},
+"model_names": {"items":{"maxLength":256,"minLength":1,"type":"string"},"maxItems":200,"title":"Model Names","type":"array"},
 "profile": {"default":"generic_openai","maxLength":128,"minLength":1,"title":"Profile","type":"string"},
 "reasoning_mode": {"default":"auto","enum":["auto","off","on"],"title":"Reasoning Mode","type":"string"},
 "supports_reasoning_content": {"default":false,"title":"Supports Reasoning Content","type":"boolean"},

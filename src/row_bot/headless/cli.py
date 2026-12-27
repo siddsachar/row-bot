@@ -120,8 +120,8 @@ def add_run_subcommand(subparsers: Any) -> argparse.ArgumentParser:
                              "model ref, provider:model (ollama:qwen3:8b, anthropic:<model>, openai:<model>)")
     endpoint = parser.add_argument_group("a custom model endpoint")
     endpoint.add_argument("--base-url", default=_env("BASE_URL"),
-                          help="[env] The endpoint's address (https://host/v1; for --api-style anthropic, the "
-                               "address before /v1)")
+                          help="[env] The endpoint's address (https://host/v1; for --api-style anthropic, with "
+                               "or without /v1)")
     endpoint.add_argument("--api-style", choices=sorted(API_STYLES), default=_env("API_STYLE") or "chat",
                           help="[env] chat: OpenAI Chat Completions (default); responses: OpenAI Responses; "
                                "anthropic: Anthropic Messages")
