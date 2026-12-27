@@ -69,10 +69,15 @@ def asked(monkeypatch) -> Asked:
 
 @pytest.fixture
 def saved_keys(monkeypatch) -> None:
+    import tiktoken
+
     from row_bot import embedding_providers
     from row_bot.providers import auth_store, media, runtime
     from row_bot.voice import provider_base
 
+    # Its word lists are a download from another server, and only the first time: a computer that has them hides it.
+    for name in ("encoding_for_model", "get_encoding"):
+        monkeypatch.setattr(tiktoken, name, lambda *_args: pytest.fail("asked for a word list from another server"))
     monkeypatch.setattr(auth_store, "get_provider_secret", lambda *_args, **_kwargs: KEY)
     monkeypatch.setattr(runtime, "get_provider_secret", lambda *_args, **_kwargs: KEY)
     monkeypatch.setattr(media, "media_api_key", lambda _provider: KEY)
@@ -104,15 +109,9 @@ def _document_chat(provider: str, model: str) -> Callable:
 
 
 def _search(model: str) -> Callable:
-    def call(monkeypatch: pytest.MonkeyPatch, _asked: Asked) -> None:
-        import tiktoken
-
+    def call(_monkeypatch: pytest.MonkeyPatch, _asked: Asked) -> None:
         from row_bot.embedding_providers import _build_cloud_provider
 
-        # LangChain counts tokens before it asks; the real word list is a download the first time.
-        words = tiktoken.Encoding("bytes", pat_str=r"(?s).", mergeable_ranks={bytes([n]): n for n in range(256)},
-                                  special_tokens={})
-        monkeypatch.setattr(tiktoken, "encoding_for_model", lambda _model: words)
         provider = _build_cloud_provider({"provider": "cloud", "cloud_model": model, "dimension": None})
         for ask in (lambda: provider.embed_query("hi"), lambda: asyncio.run(provider.aembed_query("hi"))):
             with contextlib.suppress(Exception):

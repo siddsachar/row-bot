@@ -247,6 +247,98 @@ def test_cloud_embedding_provider_is_not_locally_serialized(monkeypatch):
     assert not isinstance(provider, embedding_providers._SerializedLocalEmbeddings)
 
 
+@pytest.fixture
+def openai_search(monkeypatch):
+    """The OpenAI search model over a stand-in for its service, where a character is a token; and what it was asked."""
+    import httpx
+    import tiktoken
+
+    import row_bot.embedding_providers as embedding_providers
+
+    asked = []
+
+    def service(_transport, request):
+        texts = json.loads(request.content)["input"]
+        asked.append((str(request.url), texts))
+        status = 400 if any("refused" in text or len(text) > 8_191 for text in texts) else 200
+        if sum(map(len, texts)) > 300_000:
+            status = 413
+        if status != 200:
+            return httpx.Response(status, json={"error": {"message": "refused"}}, request=request)
+        return httpx.Response(200, request=request, json={
+            "object": "list", "model": "m", "usage": {"prompt_tokens": 1, "total_tokens": 1},
+            "data": [{"object": "embedding", "index": index, "embedding": [1.0, 0.0] if "a" in text else [0.0, 1.0]}
+                     for index, text in enumerate(texts)]})
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", service)
+    monkeypatch.setattr(embedding_providers, "get_key", lambda _name: "test-key")
+    for name in ("encoding_for_model", "get_encoding"):
+        monkeypatch.setattr(tiktoken, name, lambda *_args: pytest.fail("asked for a word list from another server"))
+    return embedding_providers._build_provider({"provider": "cloud", "cloud_model": "openai:text-embedding-3-small",
+                                                "dimension": 256}), asked
+
+
+def test_openai_search_asks_only_openai_and_once(openai_search):
+    provider, asked = openai_search
+
+    assert provider.embed_query("a question") == [1.0, 0.0]
+    assert provider.embed_documents(["a", "b"]) == [[1.0, 0.0], [0.0, 1.0]]
+    address = "https://api.openai.com/v1/embeddings"
+    assert asked == [(address, ["a question"]), (address, ["a", "b"])]
+
+
+def test_a_memory_longer_than_openai_takes_is_still_searchable_beside_the_others(openai_search):
+    provider, asked = openai_search
+    long = "aaa " * 6_000 + "bbb " * 2_000  # Three quarters of it is about a.
+
+    first, vector, last = provider.embed_documents(["a", long, "b"])
+
+    assert (first, last) == ([1.0, 0.0], [0.0, 1.0])
+    parts = asked[-1][1]
+    assert "".join(parts) == long and all(part.endswith(" ") for part in parts)  # Nothing lost, no word cut.
+    about_a = sum(len(part) for part in parts if "a" in part) / len(long)
+    length = (about_a ** 2 + (1 - about_a) ** 2) ** 0.5
+    assert vector == pytest.approx([about_a / length, (1 - about_a) / length])
+    assert len(asked) == 4  # Refused together; the two short ones; the long one whole, and in parts.
+
+
+@pytest.mark.parametrize("text", ["漢" * 20_000, "🧭" * 9_000, "b" * 20_000],
+                         ids=["chinese", "emoji", "one word"])
+def test_a_long_question_without_spaces_is_cut_between_characters(openai_search, text):
+    provider, asked = openai_search
+
+    assert provider.embed_query(text) == [0.0, 1.0]
+    assert len(asked) == 2 and "".join(asked[-1][1]) == text
+
+
+def test_texts_that_are_too_much_together_are_asked_in_as_few_requests_as_fit(openai_search):
+    provider, asked = openai_search
+
+    assert provider.embed_documents(["a" * 8_000] * 80) == [[1.0, 0.0]] * 80
+    assert [len(texts) for _url, texts in asked] == [80, 37, 37, 6]
+
+
+def test_the_longest_memory_takes_few_requests(openai_search):
+    provider, asked = openai_search
+
+    provider.embed_query("word " * 400_000)  # 2 MB, the most a memory may hold.
+    assert len(asked) == 8
+
+
+@pytest.mark.parametrize(("texts", "requests"), [
+    (["a", "refused"], 1),
+    (["a", "refused", "a" * 20_000], 2),
+    (["a", "refused", *["a" * 8_000] * 80], 2),
+    (["refused" * 4_000], 2),
+], ids=["short", "beside a long text", "in a large request", "a long text itself"])
+def test_an_openai_refusal_that_is_not_for_length_is_asked_again_once_at_most(openai_search, texts, requests):
+    provider, asked = openai_search
+
+    with pytest.raises(RuntimeError, match="OpenAI couldn't run the search model"):
+        provider.embed_documents(texts)
+    assert len(asked) == requests
+
+
 def test_embedding_resource_release_keeps_stable_local_execution_lane(monkeypatch):
     from langchain_core.embeddings import Embeddings
     import row_bot.embedding_providers as embedding_providers
