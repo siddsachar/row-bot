@@ -78,7 +78,7 @@
   margin: 0;
   color: var(--text-primary);
   font-size: var(--text-14);
-  line-height: 21px;
+  line-height: 1.5;
   font-weight: var(--weight-medium);
 }
 .proactive-bubble-title {
@@ -157,6 +157,29 @@
 @media (min-width: 768px) {
   .proactive-strip {
     bottom: calc(16px + env(safe-area-inset-bottom));
+  }
+}
+@media (max-width: 767px) {
+  /* Between the page and the tab bar: the page ends above it, so what a page
+     keeps at its foot (Home's Ask box) and its last row stay in reach. */
+  .proactive-strip {
+    position: relative;
+    left: auto;
+    bottom: auto;
+    flex: none;
+    width: auto;
+    margin: 4px 12px 8px;
+    transform: none;
+  }
+  /* The tab bar and the keyboard cover the phone's own strip. */
+  html:not([data-phone-tabs], [data-virtual-keyboard]) .proactive-strip {
+    margin-bottom: calc(8px + env(safe-area-inset-bottom));
+  }
+}
+@media (max-width: 767px) and (orientation: landscape) {
+  /* A phone on its side has room over the keyboard for the Ask box alone. */
+  html[data-virtual-keyboard] .proactive-strip {
+    display: none;
   }
 }
 .proactive-strip-actions .button {

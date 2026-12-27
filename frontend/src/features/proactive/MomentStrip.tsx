@@ -1,6 +1,7 @@
 import { LayoutList, X } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { Button, IconButton } from '../../ui/primitives';
+import { noticesAbove } from '../../ui/notice-clearance';
 import { useMedia } from '../../ui/use-media';
 import { FOR_YOU_PATH, useMomentActions } from './moment-actions';
 import { bubbleLine, useBuddyMoment } from './BuddyMoment';
@@ -12,9 +13,9 @@ const NARROW = '(max-width: 1023px)';
 
 /**
  * Phones and narrow windows: the sidebar's Buddy is in a drawer, so a
- * moment Buddy delivers shows as a strip above the tab bar instead. Never
- * inside a conversation (it would cover the composer); one action and Not
- * now; it fades like the bubble.
+ * moment Buddy delivers shows as a strip above the tab bar instead. On a
+ * phone the page ends above it and it covers nothing. Never inside a
+ * conversation; one action and Not now; it fades like the bubble.
  */
 export function MomentStrip({ hidden = false }: { hidden?: boolean }) {
   const narrow = useMedia(NARROW);
@@ -35,6 +36,7 @@ export function MomentStrip({ hidden = false }: { hidden?: boolean }) {
   return (
     <>
       <div
+        ref={noticesAbove}
         className="proactive-strip"
         role="dialog"
         aria-modal="false"

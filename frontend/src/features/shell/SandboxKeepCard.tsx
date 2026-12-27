@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type Ref } from 'react';
 import { FlaskConical } from 'lucide-react';
 import type { SandboxKeep, SandboxKeepChange } from '../../api/types';
 import { Button, Kbd } from '../../ui/primitives';
@@ -99,6 +99,7 @@ function Row({ change, whole }: { change: SandboxKeepChange; whole: boolean }) {
  * The person approves every word, so the whole change is always one click away.
  */
 export default function SandboxKeepCard({
+  ref,
   keep,
   settled,
   phone,
@@ -108,6 +109,7 @@ export default function SandboxKeepCard({
   error,
   onDecide,
 }: {
+  ref?: Ref<HTMLElement>;
   keep: SandboxKeep;
   settled: boolean;
   phone: boolean;
@@ -127,6 +129,7 @@ export default function SandboxKeepCard({
   const rows = whole ? keep.changes : keep.changes.slice(0, SHOWN_ROWS);
   return (
     <aside
+      ref={ref}
       className="approval-card"
       data-kind="sandbox-keep"
       data-layout={phone ? 'phone' : undefined}

@@ -1,19 +1,11 @@
-import type { Page } from '@playwright/test';
 import { expect, test, writeEvidence } from './evidence';
-import { captureSurface, openHome, watchReads } from './surface-helpers';
+import {
+  captureSurface,
+  offerInstall,
+  openHome,
+  watchReads,
+} from './surface-helpers';
 import { composer, newConversation } from './unified-helpers';
-
-/** The browser offers to install Row-Bot as an app. */
-async function offerInstall(page: Page): Promise<void> {
-  await page.evaluate(() =>
-    window.dispatchEvent(
-      Object.assign(new Event('beforeinstallprompt', { cancelable: true }), {
-        prompt: async () => {},
-        userChoice: Promise.resolve({ outcome: 'dismissed', platform: 'web' }),
-      }),
-    ),
-  );
-}
 
 test('manifest and installed service worker cache only immutable public assets', async ({
   context,
