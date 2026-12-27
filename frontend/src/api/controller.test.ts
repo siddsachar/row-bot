@@ -2356,6 +2356,35 @@ describe('event order, atomic reset and commands', () => {
     await value.retryCommand('conversation-a', lost, 'lost-key');
     expect(transport.counters.commands).toBe(2);
   });
+  it('sends a command whose answer was lost again when asked, under its id, also from a new session (U37)', async () => {
+    vi.stubGlobal('crypto', webcrypto);
+    const transport = new FixtureTransport();
+    const value = client(transport);
+    await value.start();
+    const sent = vi
+      .spyOn(transport, 'command')
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    const identity = '00000000-0000-4000-8000-000000000037';
+    const press = () =>
+      value.intent(null, 'conversation.create', {}, '0', identity);
+    await expect(press()).rejects.toMatchObject({
+      code: 'network_unavailable',
+    });
+    const { handshake } = value.getSnapshot();
+    vi.spyOn(value, 'getSnapshot').mockReturnValue({
+      ...value.getSnapshot(),
+      handshake: { ...handshake!, client_session_id: 'another-session' },
+    });
+
+    await expect(press()).resolves.toMatchObject({ command_id: identity });
+
+    expect(sent).toHaveBeenCalledTimes(2);
+    const ids = sent.mock.calls.map(([, command]) => command.command_id);
+    expect(ids).toEqual([identity, identity]);
+    // Answered now: a press more shares that answer.
+    await press();
+    expect(sent).toHaveBeenCalledTimes(2);
+  });
   it('explicitly reconciles a proven partial task save with its original command only', async () => {
     vi.stubGlobal('crypto', webcrypto);
     const transport = new FixtureTransport();

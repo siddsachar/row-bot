@@ -205,6 +205,39 @@ it('the sidebar offers All projects with only a few, and an archived one is foun
   ).toBe(false);
 });
 
+it('makes one project when Create is pressed again after its answer was lost, with what was changed since (U37)', async () => {
+  const user = userEvent.setup();
+  const { transport, nav } = await setup();
+  const make = transport.createProject.bind(transport);
+  vi.spyOn(transport, 'createProject').mockImplementationOnce(async (body) => {
+    await make(body);
+    throw new TypeError('Failed to fetch');
+  });
+  await user.click(
+    await within(nav).findByRole('button', { name: 'New project' }),
+  );
+  const dialog = await screen.findByRole('dialog', { name: 'New project' });
+  const name = within(dialog).getByRole('textbox', { name: 'Name' });
+  const create = within(dialog).getByRole('button', {
+    name: 'Create project',
+  });
+  await user.type(name, 'Writing');
+  await user.click(create);
+  expect(await within(dialog).findByRole('alert')).toBeVisible();
+
+  await user.type(name, ' group');
+  await user.click(create);
+
+  await waitFor(() =>
+    expect(screen.getByLabelText('Current route')).toHaveTextContent(
+      '/projects/project-1',
+    ),
+  );
+  expect(transport.projectsData.map((item) => item.name)).toEqual([
+    'Writing group',
+  ]);
+});
+
 it('makes the first project from the sidebar and opens its page', async () => {
   const user = userEvent.setup();
   const { transport, nav } = await setup();

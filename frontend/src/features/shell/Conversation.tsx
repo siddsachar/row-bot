@@ -30,6 +30,7 @@ import type {
 import { clientError, rejectedBeforeRunning } from '../../api/errors';
 import { usePlace } from '../../api/place';
 import { unbindWithUndo } from './resource-unbind';
+import { isKept, sendKept, settleKept, useOnceBack } from './unanswered';
 import { deleteWithUndo } from './delete-with-undo';
 import { useClientState, useRuntime } from '../../runtime';
 import type { FilePickerOptions } from '../../platform/types';
@@ -422,6 +423,13 @@ const signInFrom = (reason: string) =>
 /** Refused before anything ran. A check that finds no record can't say that: the message may still arrive. */
 const neverRan = (error: ClientError, checking: boolean) =>
   rejectedBeforeRunning(error) && !(checking && error.code === 'not_found');
+
+/** Whether the box still says what was sent from it: only then may it go again by itself. */
+const sameDraft = (now: SentDraft, then: SentDraft) =>
+  now.text === then.text &&
+  now.attachments.map((item) => item.attachment_ref).join() ===
+    then.attachments.map((item) => item.attachment_ref).join();
+type SentDraft = { text: string; attachments: { attachment_ref: string }[] };
 
 export default function Conversation({
   onPanel,
@@ -1082,6 +1090,14 @@ export default function Conversation({
           }
         : null;
   const stillUnknown = toCheck?.claim.commandId === checked;
+  // Sent from this page and lost on its way: found out, or sent again, once Row-Bot can be reached.
+  useOnceBack(
+    state.status === 'ready',
+    toCheck && isKept(toCheck.claim.commandId) ? toCheck.claim.commandId : '',
+    () => {
+      if (toCheck && !busy && !receiptOperation.current) void check(toCheck);
+    },
+  );
   const composerStateReason = checkSteering
     ? 'Checking whether your waiting message went through before another message can be sent.'
     : checkSubmit
@@ -1406,6 +1422,27 @@ export default function Conversation({
     });
   }
 
+  const skillReceipt = (claim: PendingCommand) =>
+    controller.receipt(claim.commandId).catch((cause: unknown) => {
+      if (clientError(cause).code === 'not_found') return null;
+      throw cause;
+    });
+  // Back after a lost line, what became of a skill change is found out without a press.
+  useOnceBack(
+    state.status === 'ready',
+    pendingSkill && !composerBusy ? pendingSkill.commandId : '',
+    () => {
+      if (!pendingSkill) return;
+      void skillReceipt(pendingSkill).then(
+        (receipt) => {
+          if (receipt?.status === 'admitting') return;
+          commandReceipts.clear(skillKey, pendingSkill.commandId);
+          void controller.refreshWorkspace();
+        },
+        () => undefined,
+      );
+    },
+  );
   async function skillAction(
     skillActionName: 'activate' | 'remove' | 'reset',
     skillId = '',
@@ -1421,25 +1458,31 @@ export default function Conversation({
     setComposerBusy(true);
     try {
       let claim: PendingCommand | null = commandReceipts.read(skillKey);
-      const checking = Boolean(claim);
+      // Whether the last change went through. One Row-Bot never got is let go: this press counts.
+      const known = claim && (await skillReceipt(claim));
+      const checking = Boolean(known);
+      if (claim && !known) {
+        commandReceipts.clear(skillKey, claim.commandId);
+        claim = null;
+      }
       if (!claim) {
         claim = { commandId: crypto.randomUUID(), steeringId: null };
         commandReceipts.reserve(skillKey, claim);
         setSkillClaim({ key: skillKey, claim });
       }
-      const receipt = checking
-        ? await controller.receipt(claim.commandId)
-        : await controller.intent(
-            id,
-            'conversation.skills',
-            {
-              action: skillActionName,
-              composer_revision: composerSnapshot.composer_revision,
-              skill_id: skillId,
-            },
-            state.conversation.revision,
-            claim.commandId,
-          );
+      const receipt =
+        known ||
+        (await controller.intent(
+          id,
+          'conversation.skills',
+          {
+            action: skillActionName,
+            composer_revision: composerSnapshot.composer_revision,
+            skill_id: skillId,
+          },
+          state.conversation.revision,
+          claim.commandId,
+        ));
       if (receipt.command_id !== claim.commandId)
         throw { code: 'operation_uncertain' };
       if (receipt.status !== 'completed' && receipt.status !== 'accepted') {
@@ -2069,35 +2112,45 @@ export default function Conversation({
           }
         }
       };
+      // What didn't come from the box (Retry, a reply's button) can't have been changed in it.
+      const fromBox = cleared;
+      const submit = () =>
+        controller.intent(
+          target,
+          'conversation.submit',
+          {
+            submission_id: sent.steeringId,
+            text,
+            attachment_refs: capturedDraft!.attachments.map(
+              (a) => a.attachment_ref,
+            ),
+            model_selection: sendControls!.model_selection,
+            write_targets: targets,
+            // Retry runs the last message again in place, never a second copy of it.
+            ...(retry ? { retry: true } : {}),
+            // A reply button's words: marked as the person's tap on that reply (never a note from Row-Bot).
+            // A surface's button: Row-Bot writes the message from that surface (never approval).
+            // A product card's Buy: the browser stops at the shop's payment with the basket ready.
+            ...(tapped
+              ? 'surface' in tapped
+                ? { surface_action: tapped.surface }
+                : 'buy' in tapped
+                  ? { buy_press: true }
+                  : { tapped_choice: tapped }
+              : {}),
+          },
+          sendRevision,
+          sent.commandId,
+          { onReceipt: leaveComposer },
+        );
       const receipt = checking
-        ? await controller.receipt(claim.commandId)
-        : await controller.intent(
-            target,
-            'conversation.submit',
-            {
-              submission_id: claim.steeringId,
-              text,
-              attachment_refs: capturedDraft!.attachments.map(
-                (a) => a.attachment_ref,
-              ),
-              model_selection: sendControls!.model_selection,
-              write_targets: targets,
-              // Retry runs the last message again in place, never a second copy of it.
-              ...(retry ? { retry: true } : {}),
-              // A reply button's words: marked as the person's tap on that reply (never a note from Row-Bot).
-              // A surface's button: Row-Bot writes the message from that surface (never approval).
-              // A product card's Buy: the browser stops at the shop's payment with the basket ready.
-              ...(tapped
-                ? 'surface' in tapped
-                  ? { surface_action: tapped.surface }
-                  : 'buy' in tapped
-                    ? { buy_press: true }
-                    : { tapped_choice: tapped }
-                : {}),
-            },
-            sendRevision,
-            claim.commandId,
-            { onReceipt: leaveComposer },
+        ? await settleKept(controller, sent.commandId)
+        : await sendKept(
+            sent.commandId,
+            submit,
+            () =>
+              !fromBox ||
+              sameDraft(controller.getDraft(target), capturedDraft!),
           );
       if (
         receipt.command_id !== claim.commandId ||
@@ -2543,14 +2596,17 @@ export default function Conversation({
       }
       setResumeClaim({ key: scope, claim });
       setError('');
+      const { commandId } = claim;
       const result = checking
-        ? await controller.receipt(claim.commandId)
-        : await controller.intent(
-            target,
-            'conversation.resume',
-            { model_selection: controls?.model_selection },
-            state.conversation!.revision,
-            claim.commandId,
+        ? await settleKept(controller, commandId)
+        : await sendKept(commandId, () =>
+            controller.intent(
+              target,
+              'conversation.resume',
+              { model_selection: controls?.model_selection },
+              state.conversation!.revision,
+              commandId,
+            ),
           );
       if (
         result.command_id !== claim.commandId ||
@@ -2637,20 +2693,26 @@ export default function Conversation({
       setSteeringClaim({ key: scope, claim });
       setError('');
       const captured = steeringDraft.current;
+      const { commandId, steeringId } = claim;
       const result = checking
-        ? await controller.receipt(claim.commandId)
-        : await controller.intent(
-            target,
-            'conversation.steer',
-            {
-              steering_id: claim.steeringId,
-              text: captured!.value.text,
-              attachment_refs: captured!.value.attachments.map(
-                (item) => item.attachment_ref,
+        ? await settleKept(controller, commandId)
+        : await sendKept(
+            commandId,
+            () =>
+              controller.intent(
+                target,
+                'conversation.steer',
+                {
+                  steering_id: steeringId,
+                  text: captured!.value.text,
+                  attachment_refs: captured!.value.attachments.map(
+                    (item) => item.attachment_ref,
+                  ),
+                },
+                state.conversation!.revision,
+                commandId,
               ),
-            },
-            state.conversation!.revision,
-            claim.commandId,
+            () => sameDraft(controller.getDraft(target), captured!.value),
           );
       if (
         result.command_id !== claim.commandId ||
@@ -3761,6 +3823,9 @@ export default function Conversation({
   const retryLast = useCallback(() => retryAction.current(), []);
   // Edit and resend, Fork from here (B5): a new conversation from an earlier
   // message; this one stays as it is. A refusal rejects, for the row to say.
+  const forksAsked = useRef(
+    new Map<string, { commandId: string; revision: string }>(),
+  );
   const forkAction = useRef<
     (messageId: string, text?: string) => Promise<void>
   >(async () => undefined);
@@ -3769,17 +3834,31 @@ export default function Conversation({
       if (!id) return;
       const source = id;
       const snapshot = controller.getSnapshot();
-      const receipt = await controller.intent(
-        source,
-        'conversation.fork',
-        {
-          at_message_id: messageId,
-          mode: text === undefined ? 'fork' : 'edit',
-        },
-        snapshot.conversation?.id === source
-          ? snapshot.conversation.revision
-          : '0',
-      );
+      const mode = text === undefined ? 'fork' : 'edit';
+      // Pressed again after its answer was lost, it is the same fork: Row-Bot makes one.
+      const press = `${source} ${messageId} ${mode}`;
+      const identity = forksAsked.current.get(press) ?? {
+        commandId: crypto.randomUUID(),
+        revision:
+          snapshot.conversation?.id === source
+            ? snapshot.conversation.revision
+            : '0',
+      };
+      forksAsked.current.set(press, identity);
+      const receipt = await controller
+        .intent(
+          source,
+          'conversation.fork',
+          { at_message_id: messageId, mode },
+          identity.revision,
+          identity.commandId,
+        )
+        .catch((cause: unknown) => {
+          if (rejectedBeforeRunning(clientError(cause)))
+            forksAsked.current.delete(press);
+          throw cause;
+        });
+      forksAsked.current.delete(press);
       const fork = receipt.forked_conversation_id;
       if (receipt.status !== 'completed' || !fork)
         throw { code: receipt.code ?? 'operation_uncertain' };

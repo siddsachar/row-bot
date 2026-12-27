@@ -1,5 +1,6 @@
 import type { ClientController } from '../../api/controller';
 import { clientError } from '../../api/errors';
+import { neverArrived } from './task-runs';
 import type {
   Command,
   CommandReceipt,
@@ -78,7 +79,7 @@ export function taskMutation<T>(
       throw clientError({ code: 'authentication_required' });
     return state.handshake!;
   };
-  return (
+  const mutate = (
     type: Command['type'],
     payload: object,
     task: string | undefined,
@@ -94,8 +95,21 @@ export function taskMutation<T>(
     if (owner.pending && owner.pending.authentication !== authentication)
       return Promise.reject(clientError({ code: 'authentication_required' }));
     const signature = JSON.stringify([type, task, captured]);
-    if (owner.pending && owner.pending.signature !== signature)
-      return Promise.reject(clientError({ code: 'operation_uncertain' }));
+    if (owner.pending && owner.pending.signature !== signature) {
+      // Changed after a save whose answer was lost. One Row-Bot has no record of saved nothing, so what is
+      // here now goes; anything else is still found out first.
+      const earlier = owner.pending;
+      const uncertain = clientError({ code: 'operation_uncertain' });
+      if (earlier.result) return Promise.reject(uncertain);
+      return neverArrived(controller, earlier.command.command_id).then(
+        (free) => {
+          if (!free || (owner.pending && owner.pending !== earlier))
+            throw uncertain;
+          owner.pending = null;
+          return mutate(type, captured, task, read);
+        },
+      );
+    }
     if (owner.pending?.result) return owner.pending.result;
     const replay = !!owner.pending;
     const attempt = owner.pending ?? {
@@ -172,6 +186,7 @@ export function taskMutation<T>(
     });
     return attempt.result;
   };
+  return mutate;
 }
 
 /** Retain uncertain save identity until its receipt and saved state are read. */
