@@ -19,6 +19,7 @@ function element(values = {}) {
 const root = element();
 const sections = ['home', 'second'].map(route => element({'data-row-bot-route': route}));
 const button = element({'aria-pressed': 'false'});
+const drawer = element({'data-row-bot-when': 'cart'});
 const messages = [], media = [], listeners = {}, documentListeners = {};
 const parent = {postMessage: payload => messages.push(payload)};
 const window = {parent, addEventListener: (kind, callback) => { listeners[kind] = callback; }};
@@ -29,7 +30,8 @@ if (scenario === 'published') {
 const document = {
     documentElement: root, body: element(), readyState: 'complete',
     getElementById: () => ({textContent: JSON.stringify({initial: 'home', order: ['home', 'second']})}),
-    querySelectorAll: selector => selector === '[data-row-bot-route-host]' ? sections : [button],
+    querySelectorAll: selector => selector === '[data-row-bot-route-host]' ? sections
+        : selector.startsWith('[data-row-bot-when=') ? [drawer] : [button],
     querySelector: selector => selector.includes('video') ? {play: () => media.push('played')} : sections[0],
     addEventListener: (kind, callback) => { documentListeners[kind] = callback; },
 };
@@ -80,7 +82,17 @@ if (scenario === 'foreign') {
     let prevented = false;
     documentListeners.click({target: control, preventDefault() { prevented = true; }});
     assert.equal(root.getAttribute('data-row-bot-active-route'), 'second');
+    assert.equal(root.getAttribute('data-row-bot-transition'), 'fade');
     assert.equal(prevented, true);
+    control.setAttribute('data-row-bot-transition', 'slide_left');
+    documentListeners.click({target: control, preventDefault() {}});
+    assert.equal(root.getAttribute('data-row-bot-transition'), 'slide_left');
+    // A part shown only while its state is on.
+    control.setAttribute('data-row-bot-action', 'toggle_state:cart');
+    documentListeners.click({target: control, preventDefault() {}});
+    assert.equal(drawer.hasAttribute('data-row-bot-shown'), true);
+    documentListeners.click({target: control, preventDefault() {}});
+    assert.equal(drawer.hasAttribute('data-row-bot-shown'), false);
 } else {
     assert.fail('Unknown scenario');
 }

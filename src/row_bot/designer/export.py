@@ -13,11 +13,11 @@ import time
 from collections.abc import Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Optional
 
 from row_bot.data_paths import default_workspace_root
-from row_bot.designer.preview import render_page_html
+from row_bot.designer.preview import INTERACTIVE_MODES, render_page_html
 from row_bot.designer.state import DesignerProject
 
 logger = logging.getLogger(__name__)
@@ -123,7 +123,7 @@ def _from_the_web(value: str) -> bool:
     return value.strip().strip('"\'').lower().startswith(('http://', 'https://', '//'))
 
 
-def _offline_export_html(html: str, project: DesignerProject) -> str:
+def _offline_export_html(html: str, project: DesignerProject, *, pages: int = 1, scripts: bool = False) -> str:
     state = _STRICT_EXPORT.get()
     if state is None:
         return html
@@ -131,7 +131,7 @@ def _offline_export_html(html: str, project: DesignerProject) -> str:
     from row_bot.designer.fonts import available_offline
     from row_bot.designer.preview import isolate_preview_html
 
-    if len(html.encode('utf-8')) > 2 * 1024 * 1024:
+    if len(html.encode('utf-8')) > pages * 2 * 1024 * 1024:
         raise RuntimeError('export_page_size_limit')
     brand = project.brand
     families = [family for family in dict.fromkeys((brand.heading_font, brand.body_font) if brand else ())
@@ -153,7 +153,7 @@ def _offline_export_html(html: str, project: DesignerProject) -> str:
                    for face in re.findall(r'@font-face\s*\{[^}]*\}', checked, re.IGNORECASE)
                    for value in re.findall(r'url\((.*?)\)', face, re.IGNORECASE | re.DOTALL))):
         state.warnings.add('external_assets_unavailable')
-    return isolate_preview_html(html, strict_fonts=True, font_families=tuple(families))
+    return isolate_preview_html(html, scripts=scripts, strict_fonts=True, font_families=tuple(families))
 
 
 def _render_export_html(project: DesignerProject, html: str, *, page_index: int) -> str:
@@ -604,18 +604,78 @@ def _escape_attr(text: str) -> str:
     )
 
 
-def build_html_export(project: DesignerProject, pages: Optional[str] = None) -> bytes:
-    """Bundle all or selected pages into a single self-contained HTML file."""
-    selected = _selected_pages(project, pages)
+# What a press does on a screen, as Designer's own script reads it (``runtime_bridge.js``).
+_ACTION_RE = re.compile(r"""\bdata-row-bot-action\s*=\s*(["'])(navigate|toggle_state|play_media)(?::([^"']*))?\1""",
+                        re.IGNORECASE)
 
+
+def _embedded_font_css(project: DesignerProject) -> str:
     from row_bot.designer.fonts import get_font_css_embedded
 
     brand = project.brand
-    font_families = list(dict.fromkeys([brand.heading_font, brand.body_font] if brand else []))
-    embedded_font_css = "\n".join(get_font_css_embedded(f) for f in font_families)
-    if _STRICT_EXPORT.get() is not None and "@import" in embedded_font_css:
+    css = "\n".join(get_font_css_embedded(family) for family in dict.fromkeys(
+        [brand.heading_font, brand.body_font] if brand else []))
+    if _STRICT_EXPORT.get() is not None and "@import" in css:
         _STRICT_EXPORT.get().warnings.add("external_assets_unavailable")
-        embedded_font_css = re.sub(r"@import\s+[^;]+;", "", embedded_font_css)
+        css = re.sub(r"@import\s+[^;]+;", "", css)
+    return css
+
+
+def _linked_screens_html(project: DesignerProject) -> bytes:
+    """The screens as they work in Designer: one shows at a time, and a press goes on to the next. Screens no link
+    leads to are in a small Screens menu."""
+    from row_bot.designer.preview import _ensure_page_route_ids, get_preview_chrome, render_multi_route_html
+    from row_bot.designer.publish import _wrap_in_phone_bezel
+    from row_bot.designer.runtime.loader import runtime_script_csp_source
+
+    routes = _ensure_page_route_ids(project)
+    leads_to = {route: [match.group(3) for match in _ACTION_RE.finditer(page.html)
+                        if match.group(2).lower() == "navigate"]
+                for route, page in zip(routes, project.pages, strict=True)}
+    reached, ahead = set(), routes[:1]
+    while ahead:
+        route = ahead.pop()
+        if route in leads_to and route not in reached:
+            reached.add(route)
+            ahead += leads_to[route]
+
+    html = _offline_export_html(render_multi_route_html(project, active_route_id=routes[0]), project,
+                                pages=len(project.pages), scripts=True)
+    # Only Designer's own script runs, whatever a page holds.
+    head = f'<meta http-equiv="Content-Security-Policy" content="script-src {runtime_script_csp_source()}">'
+    if _STRICT_EXPORT.get() is None:  # A strict export has its pages' fonts already.
+        head += f"<style>{_embedded_font_css(project)}</style>"
+    if "<meta charset" not in html.lower():
+        head = '<meta charset="utf-8">' + head
+    html = re.sub(r"<head\b[^>]*>", lambda match: match.group(0) + head, html, count=1, flags=re.IGNORECASE)
+    if len(reached) < len(routes):
+        links = "".join(
+            f'<button type="button" data-row-bot-action="navigate:{_escape_attr(route)}" style="all:initial;display:block;'
+            f'font:14px system-ui;color:#fff;padding:6px 0;cursor:pointer">{_escape_html(page.title or route)}</button>'
+            for route, page in zip(routes, project.pages, strict=True))
+        menu = ('<details style="all:initial;position:fixed;left:12px;bottom:12px;z-index:2147483647;max-height:60vh;'
+                'overflow:auto;background:#111827;color:#fff;border:1px solid #4b5563;border-radius:10px;padding:8px 14px">'
+                '<summary style="all:initial;display:block;font:14px system-ui;color:#fff;cursor:pointer">Screens</summary>'
+                f'{links}</details>')
+        html = re.sub(r"</body>", lambda match: menu + match.group(0), html, count=1, flags=re.IGNORECASE)
+    chrome = get_preview_chrome(project)
+    if chrome.get("kind") == "phone":
+        html = _wrap_in_phone_bezel(html, chrome, project, isolated=True)
+    return html.encode("utf-8")
+
+
+def build_html_export(project: DesignerProject, pages: Optional[str] = None) -> bytes:
+    """Bundle all or selected pages into a single self-contained HTML file.
+
+    A design whose screens do something when pressed is exported as it works in Designer; any other as its pages one
+    under the other."""
+    selected = _selected_pages(project, pages)
+    if project.mode in INTERACTIVE_MODES and any(_ACTION_RE.search(page.html) for _index, page in selected):
+        data = _linked_screens_html(replace(project, pages=[page for _index, page in selected], active_page=0))
+        _export_collection_size([data])
+        return data
+
+    embedded_font_css = _embedded_font_css(project)
 
     sections = []
     for i, page in selected:

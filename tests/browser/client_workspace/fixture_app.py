@@ -499,6 +499,30 @@ def published_probe(x_fixture_token: str = Header(default="")) -> dict:
     return {"path": "/published/isolation-probe.html"}
 
 
+# A design with screens, exported as HTML as the panel and the chat export it, served where a page can open it.
+@app.post("/__published_fixture/screens/{mode}")
+def exported_screens(mode: str, x_fixture_token: str = Header(default="")) -> dict:
+    predecessor._authorize(x_fixture_token)
+    from row_bot.designer.export import build_html_export, strict_export
+    from row_bot.designer.publish import ensure_published_dir
+    from row_bot.designer.state import DesignerPage, DesignerProject
+
+    def screen(title: str, body: str) -> DesignerPage:
+        return DesignerPage(title=title, route_id=title.lower(), html=(
+            "<html><head><style>body { background: #fff; color: #111; font: 20px sans-serif } "
+            "button { font: inherit }</style></head>" f"<body><h1>{title}</h1>{body}</body></html>"))
+
+    design = DesignerProject(id=f"screens-{mode}", name="Orbit", mode=mode, pages=[
+        screen("Home", '<button data-row-bot-action="navigate:plans">See plans</button>'
+                       '<button data-row-bot-action="toggle_state:cart">Cart</button>'
+                       '<aside data-row-bot-when="cart" style="display:flex">Your cart is empty</aside>'),
+        screen("Plans", '<button data-row-bot-action="navigate:home" data-row-bot-transition="slide_left">Back</button>'),
+        screen("Contact", "<p>Write to us</p>")])
+    with strict_export(lambda: None):
+        (ensure_published_dir() / f"{design.id}.html").write_bytes(build_html_export(design))
+    return {"path": f"/published/{design.id}.html"}
+
+
 @app.post("/__pay4_fixture/preview")
 def pay4_preview(body: dict, x_fixture_token: str = Header(default="")) -> dict:
     """Turn the Payments preview on with a fresh payments folder, history and (optionally) Link; or off."""

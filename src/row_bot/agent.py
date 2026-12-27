@@ -3295,7 +3295,8 @@ def _collect_agent_complete_input(state: dict, *, policy: Any = None, pressure: 
         _dp = get_active_project()
         if _dp is not None:
             from row_bot.designer.prompt import build_designer_guide
-            _section = stable_section("designer.guide", build_designer_guide(_dp.mode), source="designer")
+            _section = stable_section("designer.guide", build_designer_guide(
+                _dp.mode, offered=lambda name: tool_offered(name, parent="designer")), source="designer")
             if _section is not None:
                 _stable_injection_sections.append(_section)
     except Exception:
@@ -7591,9 +7592,11 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
     # project a client currently shows.
     if "designer" in enabled_tool_names:
         from row_bot.conversation_resources import current_execution_context
+        from row_bot.designer.session import get_active_project
         resources = current_execution_context()
         has_design = bool(resources and any(item.kind == "artifact" for item in resources.bindings))
-        cache_key |= frozenset({f"designer_binding:{has_design}"})
+        design = get_active_project()  # Its kind too: a design with screens has the tools for them.
+        cache_key |= frozenset({f"designer_binding:{has_design}:{design.mode if design is not None else ''}"})
     if normalized_allowlist is not None:
         cache_key = cache_key | frozenset(
             f"tool_allow:{name}" for name in sorted(normalized_allowlist)

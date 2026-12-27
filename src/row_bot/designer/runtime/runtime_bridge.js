@@ -73,6 +73,9 @@
         else { current.push(key); isOn = true; }
         if (current.length) html.setAttribute("data-row-bot-state", current.join(" "));
         else html.removeAttribute("data-row-bot-state");
+        // Parts of the page shown only while their state is on (a drawer, a dialog).
+        var parts = doc.querySelectorAll('[data-row-bot-when="' + cssEscape(key) + '"]');
+        for (var p = 0; p < parts.length; p++) parts[p].toggleAttribute("data-row-bot-shown", isOn);
 
         // Mirror the new on/off value onto the clicked control (if any)
         // and any other control that targets the same state key. This
@@ -122,14 +125,14 @@
     }
 
     // ── Action dispatch ────────────────────────────────────────────
-    function handleAction(actionStr, ev) {
+    function handleAction(actionStr, ev, transition) {
         if (!actionStr) return false;
         var parts = actionStr.split(":");
         var verb = parts.shift();
         var arg = parts.join(":");
         if (verb === "navigate") {
             if (ev) ev.preventDefault();
-            setActiveRoute(arg);
+            setActiveRoute(arg, {transition: transition});
             return true;
         }
         if (verb === "toggle_state") {
@@ -150,7 +153,7 @@
         var anchor = null;
         while (t && t !== doc.body) {
             var action = t.getAttribute && t.getAttribute("data-row-bot-action");
-            if (action && handleAction(action, ev)) return;
+            if (action && handleAction(action, ev, t.getAttribute("data-row-bot-transition"))) return;
             if (!anchor && t.tagName === "A") anchor = t;
             t = t.parentNode;
         }

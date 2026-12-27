@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timezone
 import logging
 import pathlib
@@ -12,7 +13,7 @@ from starlette.responses import Response
 from starlette.staticfiles import StaticFiles
 from starlette.types import Scope
 
-from row_bot.designer.export import build_html_export
+from row_bot.designer.export import _selected_pages, build_html_export
 from row_bot.designer.preview import (
     INTERACTIVE_MODES,
     get_preview_chrome,
@@ -98,6 +99,8 @@ def build_publish_bytes(project: DesignerProject, pages: str | None = None, *, i
     """
     mode = getattr(project, "mode", "deck")
     if mode in INTERACTIVE_MODES:
+        if pages and project.pages:
+            project = replace(project, pages=[page for _index, page in _selected_pages(project, pages)], active_page=0)
         html = render_multi_route_html(project)
         if isolated:
             from row_bot.designer.preview import isolate_preview_html

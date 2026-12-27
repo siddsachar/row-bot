@@ -44,7 +44,6 @@ from row_bot.designer.session import (
     changed_by_words,
     changing_design,
     get_active_project,
-    get_ui_active_project,
     mark_page_read,
     mark_pages_listed,
     page_moved,
@@ -1641,13 +1640,15 @@ def _set_mode(mode: str) -> str:
     if project.mode == m:
         return f"Project is already in '{m}' mode."
     _pre_mutate(project, f"set_mode_{m}")
-    project.mode = m
+    before, project.mode = project.mode, m
     # Update page.kind so preview/nav pick the right variant.
     new_kind = default_page_kind_for_mode(m)
     for page in project.pages:
         page.kind = new_kind
     save_project(project)
-    return f"Project mode set to '{m}'. Pages converted to kind='{new_kind}'."
+    screens = (" The tools for screens and links come with the next turn."
+               if m in INTERACTIVE_PROJECT_MODES and before not in INTERACTIVE_PROJECT_MODES else "")
+    return f"Project mode set to '{m}'. Pages converted to kind='{new_kind}'.{screens}"
 
 
 @_changes
@@ -1691,8 +1692,11 @@ def _add_screen(title: str, route_id: str = "", html: str = "",
     )
 
 
-def _patch_action_attribute(html: str, selector: str, action_value: str) -> tuple[str, bool]:
-    """Set data-row-bot-action on the first element matching the selector."""
+TRANSITIONS = ("fade", "slide_left", "slide_up", "none")
+
+
+def _patch_action_attribute(html: str, selector: str, action_value: str, transition: str = "fade") -> tuple[str, bool]:
+    """Set data-row-bot-action (and how the next screen comes in) on the first element matching the selector."""
     from bs4 import BeautifulSoup
     from row_bot.designer.html_ops import ensure_element_identifier
     soup = BeautifulSoup(html, "html.parser")
@@ -1718,12 +1722,23 @@ def _patch_action_attribute(html: str, selector: str, action_value: str) -> tupl
         return html, False
     ensure_element_identifier(target)
     target["data-row-bot-action"] = action_value
+    if transition in TRANSITIONS and transition != "fade":
+        target["data-row-bot-transition"] = transition
+    elif target.has_attr("data-row-bot-transition"):
+        del target["data-row-bot-transition"]
     return str(soup), True
+
+
+def _keep_interaction(project: DesignerProject, interaction: DesignerInteraction) -> None:
+    """Add an interaction in place of the one that element had before: an element does one thing."""
+    project.interactions = [item for item in project.interactions
+                            if (item.source_route, item.selector) != (interaction.source_route, interaction.selector)]
+    project.interactions.append(interaction)
 
 
 @_changes
 def _link_screens(source_route: str, selector: str, target_route: str,
-                  event: str = "click", transition: str = "fade") -> str:
+                  transition: str = "fade") -> str:
     """Wire a click on ``selector`` within ``source_route`` to navigate to
     ``target_route``. Adds a DesignerInteraction and patches HTML."""
     project = _require_project()
@@ -1733,11 +1748,14 @@ def _link_screens(source_route: str, selector: str, target_route: str,
     src_idx = _find_page_by_route(project, source_route)
     if src_idx < 0:
         return f"Error: source route '{source_route}' not found."
-    if _find_page_by_route(project, target_route) < 0:
+    target_idx = _find_page_by_route(project, target_route)
+    if target_idx < 0:
         return f"Error: target route '{target_route}' not found."
+    # As the pages have them: a link finds its screen by its exact id.
+    source_route, target_route = project.pages[src_idx].route_id, project.pages[target_idx].route_id
     action_value = f"navigate:{target_route}"
     new_html, ok = _patch_action_attribute(
-        project.pages[src_idx].html, selector, action_value
+        project.pages[src_idx].html, selector, action_value, transition
     )
     if not ok:
         return f"Error: selector '{selector}' matched nothing on '{source_route}'."
@@ -1747,12 +1765,12 @@ def _link_screens(source_route: str, selector: str, target_route: str,
     interaction = DesignerInteraction(
         source_route=source_route,
         selector=selector,
-        event=event or "click",
+        event="click",
         action="navigate",
         target=target_route,
         transition=transition or "fade",
     )
-    project.interactions.append(interaction)
+    _keep_interaction(project, interaction)
     save_project(project)
     return (
         f"Linked '{selector}' on '{source_route}' → navigate to '{target_route}' "
@@ -1762,8 +1780,7 @@ def _link_screens(source_route: str, selector: str, target_route: str,
 
 @_changes
 def _set_interaction(source_route: str, selector: str, action: str,
-                     target: str = "", event: str = "click",
-                     transition: str = "fade") -> str:
+                     target: str = "", transition: str = "fade") -> str:
     """Generic — attach navigate/toggle_state/play_media to any selector."""
     project = _require_project()
     err = _require_interactive(project, "designer_set_interaction")
@@ -1777,21 +1794,27 @@ def _set_interaction(source_route: str, selector: str, action: str,
     src_idx = _find_page_by_route(project, source_route)
     if src_idx < 0:
         return f"Error: source route '{source_route}' not found."
-    if action == "navigate" and _find_page_by_route(project, target) < 0:
-        return f"Error: navigate target route '{target}' not found."
-    action_value = f"{action}:{target}" if target else action
+    if action == "navigate":
+        target_idx = _find_page_by_route(project, target)
+        if target_idx < 0:
+            return f"Error: navigate target route '{target}' not found."
+        target = project.pages[target_idx].route_id
+    elif not (target or "").strip():
+        return f"Error: {action} needs a target ({'a state key' if action == 'toggle_state' else 'an asset id'})."
+    source_route = project.pages[src_idx].route_id
+    action_value = f"{action}:{target}"
     new_html, ok = _patch_action_attribute(
-        project.pages[src_idx].html, selector, action_value
+        project.pages[src_idx].html, selector, action_value, transition
     )
     if not ok:
         return f"Error: selector '{selector}' matched nothing on '{source_route}'."
     _pre_mutate(project, f"set_interaction_{action}")
     project.pages[src_idx].html = new_html
     project.pages[src_idx].thumbnail_b64 = None
-    project.interactions.append(DesignerInteraction(
+    _keep_interaction(project, DesignerInteraction(
         source_route=source_route,
         selector=selector,
-        event=event or "click",
+        event="click",
         action=action,
         target=target,
         transition=transition or "fade",
@@ -1823,9 +1846,10 @@ def _reorder_routes(route_ids: list[str]) -> str:
     if err:
         return err
     wanted = [(r or "").strip() for r in (route_ids or []) if r and (r or "").strip()]
-    if len(wanted) != len(project.pages):
+    if len(wanted) != len(project.pages) or len(set(wanted)) != len(wanted):
         return (
-            f"Error: expected {len(project.pages)} route_ids, got {len(wanted)}."
+            f"Error: route_ids must name each of the {len(project.pages)} screens once: "
+            f"{', '.join(page.route_id for page in project.pages)}."
         )
     lookup: dict[str, int] = {}
     for idx, p in enumerate(project.pages):
@@ -1882,7 +1906,8 @@ class DesignerTool(BaseTool):
         return {"designer_get_reference"}
 
     def as_langchain_tools(self) -> list:
-        if get_active_project() is None:
+        project = get_active_project()
+        if project is None:
             return []
         base_tools = [
             StructuredTool.from_function(
@@ -2157,12 +2182,8 @@ class DesignerTool(BaseTool):
             ),
         ]
 
-        # ── Phase 2.2 — mode-gated interactive sub-tools ───────────────
-        project = get_ui_active_project()
-        current_mode = getattr(project, "mode", "deck") if project else "deck"
-        is_interactive = current_mode in INTERACTIVE_PROJECT_MODES
-
-        if is_interactive:
+        # Tools for screens and links, when this chat's own design is of a kind that has them.
+        if project.mode in INTERACTIVE_PROJECT_MODES:
             # Remove designer_move_page — pages are routes in interactive
             # modes and nav order is controlled by designer_reorder_routes.
             base_tools = [
@@ -2174,7 +2195,7 @@ class DesignerTool(BaseTool):
                     func=_add_screen,
                     name="designer_add_screen",
                     description=(
-                        "Add a new screen/route in an interactive project (landing or app_mockup). "
+                        "Add a new screen/route to this design. "
                         "Input: title (display name), optional route_id (auto-slugified from title if empty), "
                         "optional html (branded blank if empty), optional copy_from (page index to duplicate)."
                     ),
@@ -2186,7 +2207,7 @@ class DesignerTool(BaseTool):
                         "Wire a click on one element to navigate to another screen. "
                         "Input: source_route (existing route_id), selector (CSS selector or "
                         "data-row-bot-element-id), target_route (existing route_id), "
-                        "optional event ('click'), optional transition ('fade'/'slide_left'/'slide_up'/'none')."
+                        "optional transition ('fade'/'slide_left'/'slide_up'/'none')."
                     ),
                 ),
                 StructuredTool.from_function(
@@ -2195,7 +2216,7 @@ class DesignerTool(BaseTool):
                     description=(
                         "Attach a generic interaction to an element. "
                         "Input: source_route, selector, action ('navigate'|'toggle_state'|'play_media'), "
-                        "target (route_id / state key / asset_id), optional event, optional transition."
+                        "target (route_id / state key / asset_id), optional transition."
                     ),
                 ),
                 StructuredTool.from_function(

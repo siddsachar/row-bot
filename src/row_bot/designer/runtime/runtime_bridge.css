@@ -3,7 +3,7 @@
    scoped to the outer host section (data-row-bot-route-host) so that any stray
    data-row-bot-route attributes inside agent-authored page HTML do not get
    hidden by our rules.  State-scoped overlays (<div data-row-bot-when="cart-open">)
-   follow <html data-row-bot-state>. */
+   are marked data-row-bot-shown while their state is on. */
 
 [data-row-bot-route-host] {
     display: none;
@@ -38,9 +38,9 @@ html[data-row-bot-transition="none"] [data-row-bot-route-host][data-row-bot-rout
     to   { transform: translateY(0);    opacity: 1; }
 }
 
-/* State-scoped overlays: hidden by default, shown when matching state is set. */
-[data-row-bot-when] {
-    display: none;
+/* State-scoped overlays: hidden until their state is on, then laid out as the page says. */
+[data-row-bot-when]:not([data-row-bot-shown]) {
+    display: none !important;
 }
 
 /* Interactive affordances */

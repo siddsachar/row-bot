@@ -1,4 +1,4 @@
-import { expect, test } from './evidence';
+import { expect, screenshot, test } from './evidence';
 import { fixtureHeaders } from './surface-helpers';
 
 /*
@@ -32,3 +32,44 @@ test("a published page can't reach the Row-Bot window that opened it", async ({
   });
   await probe.close();
 });
+
+/*
+ * An exported design with screens works as it does in Designer: a press goes
+ * to the linked screen, a part that waits for a press shows, and a screen no
+ * link leads to is in the Screens menu. An app mockup does so in its phone.
+ */
+for (const mode of ['landing', 'app_mockup'] as const) {
+  test(`linked screens work in an exported ${mode === 'landing' ? 'page' : 'app mockup'}`, async ({
+    page,
+  }, testInfo) => {
+    const made = await page.request.post(
+      `/__published_fixture/screens/${mode}`,
+      { headers: fixtureHeaders() },
+    );
+    expect(made.ok(), await made.text()).toBe(true);
+    await page.goto(((await made.json()) as { path: string }).path);
+
+    const screens =
+      mode === 'landing'
+        ? page.locator('body')
+        : page.frameLocator('iframe').locator('body');
+    const heading = (name: string) => screens.getByRole('heading', { name });
+    await expect(heading('Home')).toBeVisible();
+    await expect(heading('Plans')).toBeHidden();
+
+    await expect(screens.getByText('Your cart is empty')).toBeHidden();
+    await screens.getByRole('button', { name: 'Cart' }).click();
+    await expect(screens.getByText('Your cart is empty')).toBeVisible();
+
+    await screens.getByRole('button', { name: 'See plans' }).click();
+    await expect(heading('Plans')).toBeVisible();
+    await expect(heading('Home')).toBeHidden();
+    await screens.getByRole('button', { name: 'Back' }).click();
+    await expect(heading('Home')).toBeVisible();
+
+    await screens.getByText('Screens', { exact: true }).click();
+    await screenshot(page, testInfo, `exported-screens-${mode}`);
+    await screens.getByRole('button', { name: 'Contact' }).click();
+    await expect(screens.getByText('Write to us')).toBeVisible();
+  });
+}
