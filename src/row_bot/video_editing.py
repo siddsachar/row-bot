@@ -1340,6 +1340,31 @@ def place(position: str, width: int, height: int, frame_width: int, frame_height
     return max(0, x), max(0, y)
 
 
+def _meet(a: Overlay, b: Overlay) -> bool:
+    """Whether two pictures' visible parts cover each other anywhere."""
+    return (a.x + a.inset < b.x + b.width - b.inset and b.x + b.inset < a.x + a.width - a.inset
+            and a.y + a.inset < b.y + b.height - b.inset and b.y + b.inset < a.y + a.height - a.inset)
+
+
+def clear_of(title: Overlay, captions: list[Overlay], frame_width: int, frame_height: int,
+             logo: Overlay | None = None) -> tuple[Overlay, bool]:
+    """A title where it is, unless a caption would cover it: then just above the captions, which keep their place
+    (clear of what the apps lay at a tall video's bottom), or just below them when they're at the top of the frame;
+    never on the logo or past the margins. And whether it has such a place: without one it's as high as it may go."""
+    if not any(_meet(title, words) for words in captions):
+        return title, True
+    gap = round(min(frame_width, frame_height) * 0.02)
+    _left, top, _right, bottom = margins(frame_width, frame_height)
+    height = title.height - 2 * title.inset
+    above = min(words.y + words.inset for words in captions) - gap - height
+    below = max(words.y + words.height - words.inset for words in captions) + gap
+    for y in (above, below, *([max(below, logo.y + logo.height + gap)] if logo else [])):
+        moved = replace(title, y=y - title.inset)
+        if top <= y <= frame_height - bottom - height and not (logo and _meet(moved, logo)):
+            return moved, True
+    return replace(title, y=max(top, above) - title.inset), False
+
+
 def text_overlay(step: Step, frame_width: int, frame_height: int, family: str = "sans") -> Overlay:
     style = step.style or "badge"
     png, width, height = render_text(step.text, style, frame_width, frame_height, fill=step.fill, plain=step.plain,
@@ -1941,38 +1966,29 @@ class _Builder:
             self.video = video
         # A sped-up scene carries no "2.5×" badge: in a finished demo it reads as a leftover label (U26). A speed
         # step still shows one when asked.
+        logo = logo_overlay(look.logo, look.logo_corner, self.width, self.height) if look.logo else None
+        captions = self._scene_captions(step, look)
         for index, scene in enumerate(step.scenes):
             begin, end = self.marks[index], self.marks[index + 1]
             if scene.input is None and scene.card:  # The whole scene, on its own backdrop (no box).
-                self.video = self.lay(self.video, self._card_words(scene.card, look), start=begin, end=end,
-                                      kind="card")
+                words = self._clear_card(scene.card, look, self._meanwhile(captions, begin, end), logo)
+                self.video = self.lay(self.video, words, start=begin, end=end, kind="card")
             elif scene.card:  # Over a picture, a lower third: the middle is where the action is.
                 # A scene too short for it to slide in, rest and slide out shows it still, for the whole scene,
                 # rather than half in at its end (G40).
                 settles = end - begin >= TITLE_DELAY + SLIDE_IN + SLIDE_OUT + 1.0
                 shown = ((begin + min(TITLE_DELAY, (end - begin) / 4), min(end, begin + TITLE_DELAY + TITLE_SECONDS))
                          if settles else (begin, end))
-                self.video = self.lay(self.video, lower_third(scene.card, look.colour, self.width, self.height,
-                                                              style=look.titles, family=look.font, high=scene.high),
-                                      start=shown[0], end=shown[1], slide=settles, kind="title")
+                title = lower_third(scene.card, look.colour, self.width, self.height, style=look.titles,
+                                    family=look.font, high=scene.high)
+                title, _clear = clear_of(title, self._meanwhile(captions, *shown), self.width, self.height, logo)
+                self.video = self.lay(self.video, title, start=shown[0], end=shown[1], slide=settles, kind="title")
             said = min(end, begin + scene.voice_seconds) if scene.voice_seconds else end
-            timed = scene.words or (estimated_words(scene.line, said - begin) if look.captions == "word" else ())
             heard = scene.words or (estimated_words(scene.line, said - begin) if scene.voice else ())
             self.spoken += [(begin + start, min(end, begin + until), word) for start, until, word in heard
                             if begin + start < end]
-            if step.style == "caption" and not step.words and timed:
-                # Word by word as its voice says them, or as its own footage's speech does (C7).
-                self._word_captions([(begin + start, min(end, begin + until), word) for start, until, word in timed
-                                     if begin + start < end], look, end, step.scenes)
-            elif scene.line and step.style == "caption" and not step.words:
-                # One phrase at a time, each for its share of the line's time: never a paragraph.
-                parts = phrases(scene.line, phrase_limit(look.captions, self.width, self.height, look.font))
-                at = begin
-                for part in parts:
-                    until = at + (said - begin) * len(part) / max(1, sum(len(each) for each in parts))
-                    self.video = self.lay(self.video, self._caption([part], None, look, scene.high), start=at,
-                                          end=until if part != parts[-1] else max(until, said), kind="caption")
-                    at = until
+            for words in captions[index]:
+                self.video = self.lay(self.video, words, start=words.start, end=words.end, kind="caption")
             if scene.voice:
                 self.voice_cues.append((begin, scene.voice))
             self.effect_cues += [(begin, end - begin, name) for name in scene.effects]
@@ -1981,21 +1997,55 @@ class _Builder:
                 self.sections.append(begin)
         if step.words:  # One narration over the whole video, with any clip's own speech.
             self.spoken = sorted(self.spoken + [word for word in step.words if word[0] < self.duration])
-        if step.style == "caption" and step.words:  # One narration over the whole video: its words as it says them.
-            self._word_captions([word for word in step.words if word[0] < self.duration], look, self.duration,
-                                step.scenes)
+        for words in captions[-1]:
+            self.video = self.lay(self.video, words, start=words.start, end=words.end, kind="caption")
         self.review += _slide_show(step.scenes, self.marks) + _waiting(step.scenes, self.marks)
         ending = self.duration - BOOKEND_SECONDS
         for text, start, last in ((look.intro, 0.0, False), (look.outro, ending, True)):
             if text:
-                words = self._card_words(text, look)
+                # The end card's logo needs its room above the words (``end_logo``).
+                words = self._clear_card(text, look, self._meanwhile(captions, start, start + BOOKEND_SECONDS),
+                                         None if last else logo, room=bool(look.logo) and last)
                 self.video = self.lay(self.video, words, start=start, end=start + BOOKEND_SECONDS, kind="card")
                 if look.logo and last:  # The end card: the logo above its words.
                     self.video = self.lay(self.video, end_logo(look.logo, words, self.width, self.height),
                                           start=start, end=start + BOOKEND_SECONDS, kind="logo")
-        if look.logo:  # In its corner, but not over the end card, which shows it already.
-            self.video = self.lay(self.video, logo_overlay(look.logo, look.logo_corner, self.width, self.height),
-                                  end=ending if look.outro else None, kind="logo")
+        if logo:  # In its corner, but not over the end card, which shows it already.
+            self.video = self.lay(self.video, logo, end=ending if look.outro else None, kind="logo")
+
+    def _scene_captions(self, step: Step, look: Look) -> list[list[Overlay]]:
+        """Every caption of a project's scenes, each where and when it shows: a list for each scene, then one for
+        the narration over the whole video."""
+        groups: list[list[Overlay]] = [[] for _scene in step.scenes] + [[]]
+        if step.style != "caption":
+            return groups
+        if step.words:  # One narration over the whole video: its words as it says them.
+            groups[-1] = self._word_captions([word for word in step.words if word[0] < self.duration], look,
+                                             self.duration, step.scenes)
+            return groups
+        for index, scene in enumerate(step.scenes):
+            begin, end = self.marks[index], self.marks[index + 1]
+            said = min(end, begin + scene.voice_seconds) if scene.voice_seconds else end
+            timed = scene.words or (estimated_words(scene.line, said - begin) if look.captions == "word" else ())
+            if timed:  # Word by word as its voice says them, or as its own footage's speech does (C7).
+                groups[index] = self._word_captions(
+                    [(begin + start, min(end, begin + until), word) for start, until, word in timed
+                     if begin + start < end], look, end, step.scenes)
+            elif scene.line:  # One phrase at a time, each for its share of the line's time: never a paragraph.
+                parts = phrases(scene.line, phrase_limit(look.captions, self.width, self.height, look.font))
+                at = begin
+                for part in parts:
+                    until = at + (said - begin) * len(part) / max(1, sum(len(each) for each in parts))
+                    groups[index].append(replace(self._caption([part], None, look, scene.high), start=at,
+                                                 end=until if part != parts[-1] else max(until, said)))
+                    at = until
+        return groups
+
+    @staticmethod
+    def _meanwhile(captions: list[list[Overlay]], start: float, end: float) -> list[Overlay]:
+        """The captions that show at some moment between *start* and *end*."""
+        return [words for group in captions for words in group
+                if (words.start or 0.0) < end and (words.end is None or words.end > start)]
 
     def _caption(self, words: list[str], active: int | None, look: Look, high: bool = False) -> Overlay:
         """A caption in the brand kit's style (``CAPTION_STYLES``): white words in a dark box (box), white with a soft
@@ -2016,23 +2066,35 @@ class _Builder:
         x, y = place(position, width, height, self.width, self.height)
         return Overlay(png, width, height, x, y)
 
-    def _word_captions(self, words: list[Word], look: Look, end: float, scenes: list[SceneCut]) -> None:
+    def _word_captions(self, words: list[Word], look: Look, end: float, scenes: list[SceneCut]) -> list[Overlay]:
         """Captions from words in time on the video (C7): a phrase at a time, or a short's big words one by one."""
         limit = phrase_limit(look.captions, self.width, self.height, look.font)
+        found = []
         for start, until, shown, active in caption_pages(words, limit, big=look.captions == "word"):
             index = bisect.bisect_right(self.marks, start) - 1
             high = 0 <= index < len(scenes) and scenes[index].high
-            self.video = self.lay(self.video, self._caption(shown, active, look, high), start=start,
-                                  end=min(until, end), kind="caption")
+            found.append(replace(self._caption(shown, active, look, high), start=start, end=min(until, end)))
+        return found
 
-    def _card_words(self, text: str, look: Look) -> Overlay:
+    def _card_words(self, text: str, look: Look, smaller: float = 1.0) -> Overlay:
         """A title card's words, centred, as the title style has them (``TITLE_STYLES``): with a soft shadow on the
         brand's lit colour (studio), a little smaller on black (minimal), larger on its solid colour (bold)."""
-        scale = {"minimal": 0.85, "bold": 1.25}.get(look.titles, 1.0)
+        scale = {"minimal": 0.85, "bold": 1.25}.get(look.titles, 1.0) * smaller
         png, width, height = render_text(text, "title", self.width, self.height, plain=True,
                                          shadow=look.titles != "minimal", family=look.font, scale=scale)
         x, y = place("center", width, height, self.width, self.height)
         return Overlay(png, width, height, x, y)
+
+    def _clear_card(self, text: str, look: Look, meanwhile: list[Overlay], logo: Overlay | None, *,
+                    room: bool = False) -> Overlay:
+        """A title card's words clear of the captions shown meanwhile (``clear_of``), smaller only where long ones
+        have no clear place; ``room``: with the end card's logo above them."""
+        words = usual = self._card_words(text, look)
+        for smaller in (1.0, 0.85, 0.7, 0.55):
+            words, clear = clear_of(self._card_words(text, look, smaller), meanwhile, self.width, self.height, logo)
+            if clear and (not room or words == usual or words.y >= self.height * 0.21):
+                break
+        return words
 
     def _dissolve(self, pieces: list[tuple[str, str | None]], lengths: list[float], overlap: float) -> None:
         """The scenes one after another, each fading into the next over *overlap* seconds (C5's crossfades): the next

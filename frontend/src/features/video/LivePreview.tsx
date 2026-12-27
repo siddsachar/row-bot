@@ -5,7 +5,7 @@ import { useRuntime } from '../../runtime';
 import { IconButton } from '../../ui/primitives';
 import { acquire, release, resumed } from './media-urls';
 import { span } from './VideoTimeline';
-import { SHAPES } from './video-words';
+import { isPlanned, SHAPES } from './video-words';
 
 /** How long a card shows over a scene, in seconds of the video. */
 const CARD_SECONDS = 3;
@@ -20,6 +20,8 @@ type Piece = {
   speed: number;
   zoom: number[] | null;
   card: string;
+  /** A title card: its words on the brand's colour, over no picture. */
+  titled: boolean;
   line: string;
   voice: string | null;
 };
@@ -43,6 +45,8 @@ export function pieces(
       speed: scene.speed ?? 1,
       zoom: scene.zoom ?? null,
       card: scene.card ?? '',
+      titled:
+        Boolean(scene.card) && !scene.source && !(made && isPlanned(made)),
       line: scene.line ?? '',
       voice:
         made && made.voice_ref && made.line === (scene.line ?? '')
@@ -94,12 +98,15 @@ export function LivePreview({
   shown,
   captions,
   shape,
+  storyboard = false,
 }: {
   scenes: VideoSceneWrite[];
   shown: VideoScene[];
   captions: boolean;
   /** The video's width over its height: the preview's frame has it too. */
   shape: number;
+  /** Nothing is made yet, so no line is said. */
+  storyboard?: boolean;
 }) {
   const { controller } = useRuntime();
   const list = useMemo(() => pieces(scenes, shown), [scenes, shown]);
@@ -191,7 +198,12 @@ export function LivePreview({
   if (!piece) return null;
   const cardShown = piece.card && elapsed < CARD_SECONDS;
   return (
-    <div className="video-preview" aria-label="Preview of your edits">
+    <div
+      className="video-preview"
+      aria-label={
+        storyboard ? 'Preview of the storyboard' : 'Preview of your edits'
+      }
+    >
       <div className="video-preview-place">
         <div
           className="video-preview-stage"
@@ -232,6 +244,7 @@ export function LivePreview({
           ) : (
             <div
               className="video-preview-still"
+              data-footage={piece.titled ? 'card' : undefined}
               aria-label={`Scene ${index + 1}`}
             >
               {piece.ref
@@ -245,7 +258,7 @@ export function LivePreview({
             {cardShown && (
               <span
                 className="video-preview-card"
-                data-over={piece.ref ? 'picture' : 'card'}
+                data-over={piece.titled ? 'card' : 'picture'}
               >
                 {piece.card}
               </span>
@@ -276,7 +289,8 @@ export function LivePreview({
           )}
         </IconButton>
         <span>
-          Scene {index + 1} of {list.length} · changed lines aren’t said yet
+          Scene {index + 1} of {list.length} ·{' '}
+          {storyboard ? 'lines' : 'changed lines'} aren’t said yet
         </span>
       </div>
     </div>

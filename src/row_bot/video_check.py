@@ -345,6 +345,24 @@ def _safe_area(plan: Plan) -> list[Finding]:
     return list(found.values())
 
 
+def _words_meet(plan: Plan) -> list[Finding]:
+    """A title and a caption laid over each other: neither can be read."""
+    found: dict[tuple[int | None, str], Finding] = {}
+    captions = [text for text in plan.texts if text.kind == "caption"]
+    for title in plan.texts:
+        number = _scene_at(plan, title.start)
+        if title.kind not in {"title", "card"} or (number, title.kind) in found:
+            continue
+        end = plan.duration if title.end is None else title.end
+        for caption in captions:
+            if _shown(caption, plan, title.start, end) > 0.05 and _overlap(_text_box(title), _text_box(caption)) > 0:
+                found[(number, title.kind)] = Finding(
+                    f"{_where(number, max(title.start, caption.start))}: the {WORDS[title.kind]} and the caption cover "
+                    "each other. Shorten or move the title, or choose another caption style.")
+                break
+    return list(found.values())
+
+
 def _jumps(plan: Plan, shots: list[_Shot], measures: Measures) -> list[Finding]:
     """Sudden jumps in the picture inside a scene, away from its cuts: a jump cut nobody meant. A recording's
     pages change at once, so its scenes aren't read."""
@@ -502,7 +520,7 @@ def findings(render: Render, measures: Measures) -> list[Finding]:
     """What the render and one frame per scene show that a good video doesn't."""
     plan = render.plan
     shots = _shots(render)
-    found = _sharpness(render, shots) + _over_the_action(plan, shots) + _safe_area(plan)
+    found = _sharpness(render, shots) + _over_the_action(plan, shots) + _safe_area(plan) + _words_meet(plan)
     frames = _key_frames(render, shots) if shots else {}
     return (found + _over_faces(plan, shots, frames) + _jumps(plan, shots, measures) + _continuity(shots, frames)
             + _speech_timing(render))

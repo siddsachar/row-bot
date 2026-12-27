@@ -137,6 +137,10 @@
   font-size: var(--type-size-metadata);
   text-align: center;
 }
+/* A title card, as the scene's own frame has it. */
+.video-preview-still[data-footage='card'] {
+  background: var(--accent-solid);
+}
 /* Its words: the caption at the foot, a card in the lower third, or higher when the caption needs the room. */
 .video-preview-words {
   position: absolute;
@@ -164,7 +168,6 @@
   top: 50cqh;
   font-size: max(12px, 4.5cqw);
   font-weight: var(--weight-semibold);
-  background: rgba(17, 24, 39, 0.84);
   transform: translateY(-50%);
 }
 /* Over a picture the card sits in the lower third on the left, as the made video has it. */
@@ -175,6 +178,7 @@
   margin-left: var(--words-in);
   font-size: max(12px, 4.5cqmin);
   text-align: left;
+  background: rgba(17, 24, 39, 0.84);
   transform: none;
 }
 .video-preview-caption {

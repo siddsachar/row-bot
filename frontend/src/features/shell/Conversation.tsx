@@ -38,6 +38,7 @@ import {
   useSettledIdentity,
   useShellSettled,
 } from '../../shell-settled';
+import { useNoticeClearance } from '../../ui/notice-clearance';
 import { useOverlay } from '../../ui/overlays';
 import { fitField, stableGutterWidth, useTouchFirst } from '../../ui/use-media';
 import { useLargeText } from '../../ui/text-size';
@@ -408,20 +409,6 @@ function TranscriptContexts({
       </SpeakersContext.Provider>
     </CardActionsContext.Provider>
   );
-}
-
-// Each mounted composer's distance from its top edge to the bottom of the
-// window. Notices clear the highest one; none mounted, the variable goes.
-const composerClearances = new Map<object, number>();
-function publishComposerClearance() {
-  const root = document.documentElement;
-  if (composerClearances.size === 0)
-    root.style.removeProperty('--composer-clearance');
-  else
-    root.style.setProperty(
-      '--composer-clearance',
-      `${Math.max(...composerClearances.values())}px`,
-    );
 }
 
 /** turn_failure's first sentence when OpenRouter's free models stop for the day. */
@@ -1009,37 +996,7 @@ export default function Conversation({
     observer.observe(composer);
     return () => observer.disconnect();
   }, [id]);
-  // Notices float above the composer (styles.css): publish how far its top
-  // edge is from the bottom of the window. Hidden (Home, a route), it is 0.
-  useLayoutEffect(() => {
-    const composer = toolbarRef.current?.closest('.composer');
-    if (!composer) return;
-    const own = {};
-    const publish = () => {
-      const shown = composer.getClientRects().length > 0;
-      const clearance = shown
-        ? window.innerHeight - composer.getBoundingClientRect().top
-        : 0;
-      composerClearances.set(own, Math.max(0, Math.round(clearance)));
-      publishComposerClearance();
-    };
-    publish();
-    // Its own size, and the column's (a bottom panel or the keyboard moves it).
-    // Its border box: the install notice raises it with padding alone.
-    const observer =
-      typeof ResizeObserver === 'function'
-        ? new ResizeObserver(publish)
-        : undefined;
-    observer?.observe(composer, { box: 'border-box' });
-    if (composer.parentElement) observer?.observe(composer.parentElement);
-    window.addEventListener('resize', publish);
-    return () => {
-      observer?.disconnect();
-      window.removeEventListener('resize', publish);
-      composerClearances.delete(own);
-      publishComposerClearance();
-    };
-  }, [id]);
+  useNoticeClearance(() => toolbarRef.current?.closest('.composer'), [id]);
   // The field grows from one line; width changes re-measure.
   const fitComposer = useCallback(
     () => fitField(composerRef.current, 24, 240),
