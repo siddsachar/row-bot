@@ -773,6 +773,26 @@ html[data-phone-tabs] .notification-layer {
 html[data-phone-tabs] .pwa-status {
   bottom: calc(var(--phone-tab-bar) + env(safe-area-inset-bottom) + 8px);
 }
+/* The page, or the panel in its place, ends above it: it covers neither
+   Home's Ask box nor a panel's buttons. The keyboard covers it itself. */
+@media (max-width: 767px) {
+  html[data-pwa-status]:not([data-virtual-keyboard]) .phone-tabs {
+    margin-top: calc(var(--pwa-status-height, 0px) + 16px);
+  }
+  html[data-pwa-status]:not([data-virtual-keyboard]) .panel-sheet {
+    padding-bottom: calc(
+      var(--pwa-status-height, 0px) + 8px +
+        max(12px, env(safe-area-inset-bottom))
+    );
+  }
+}
+html[data-pwa-status][data-phone-tabs]:not([data-virtual-keyboard])
+  .notification-layer {
+  --notice-floor: calc(
+    var(--phone-tab-bar) + env(safe-area-inset-bottom) +
+      var(--pwa-status-height, 0px) + 16px
+  );
+}
 
 /* ------------------------------------------------ long-press a message */
 

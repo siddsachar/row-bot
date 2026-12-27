@@ -4,6 +4,7 @@ import { asPairedPhone, onPhone, PHONES, tapPath } from './phone-helpers';
 import {
   fixtureHeaders,
   installVisualViewportFixture,
+  offerInstall,
   setVisualViewportHeight,
 } from './surface-helpers';
 import { composer, newConversation, openConversation } from './unified-helpers';
@@ -129,6 +130,43 @@ for (const phone of PHONES)
       );
     });
 
+    test('the offer to install leaves the foot of a page free, and is itself in reach', async ({
+      page,
+    }, info) => {
+      await installVisualViewportFixture(page);
+      await page.goto('/app-v2/');
+      const box = page.locator('.phone-ask');
+      await expect(box).toBeInViewport();
+      await offerInstall(page);
+      const offer = page.getByTestId('pwa-status');
+      const install = offer.getByRole('button', { name: 'Install app' });
+      const free = async (name: string) => {
+        await expect.poll(() => covered(page, box, offer)).toBe(0);
+        for (const button of [
+          install,
+          box.getByRole('button', { name: /^Add / }),
+        ]) {
+          await expect(button).toBeInViewport({ ratio: 1 });
+          await button.tap({ trial: true });
+        }
+        await staysClear(page, info, name, [box, offer]);
+      };
+      await free(`install-home-${width}`);
+      const large = await largeText(page);
+      await free(`install-home-large-${width}`);
+      await large.evaluate((style) => (style as Element).remove());
+      const tabs = page.getByRole('navigation', { name: 'Main' });
+      for (const tab of ['Chats', 'Workflows', 'Settings']) {
+        await tabs.getByRole('link', { name: tab }).tap();
+        await expect
+          .poll(() => covered(page, page.locator('.workspace-columns'), offer))
+          .toBe(0);
+        await staysClear(page, info, `install-${tab.toLowerCase()}-${width}`, [
+          offer,
+        ]);
+      }
+    });
+
     test('a page’s decisions: Send to Row-Bot stays in reach', async ({
       page,
     }, info) => {
@@ -160,6 +198,12 @@ for (const phone of PHONES)
       await staysClear(page, info, `notice-page-${width}`, buttons);
       await largeText(page);
       await staysClear(page, info, `notice-page-large-${width}`, buttons);
+      await offerInstall(page);
+      const install = page.getByTestId('pwa-status');
+      await expect(install).toBeVisible();
+      for (const button of buttons)
+        await expect.poll(() => covered(page, button, install)).toBe(0);
+      await screenshot(page, info, `install-page-large-${width}`);
     });
 
     test('a design’s page controls stay in reach', async ({ page }, info) => {
@@ -266,6 +310,16 @@ for (const phone of PHONES)
       await act.focus();
       await setVisualViewportHeight(page, height);
       await inReach(`buddy-home-large-${width}`, [field, add, start]);
+      // Its lines grow with the text, never into each other.
+      expect(
+        await strip
+          .getByText(/Priya Shah/)
+          .first()
+          .evaluate((line) => {
+            const style = getComputedStyle(line);
+            return parseFloat(style.lineHeight) / parseFloat(style.fontSize);
+          }),
+      ).toBeGreaterThan(1.2);
       await staysClear(page, info, `notice-buddy-large-${width}`, [strip, box]);
       await large.evaluate((style) => (style as Element).remove());
       // On its side, the strip gives way to the box while the keyboard is up.

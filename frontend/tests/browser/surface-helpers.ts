@@ -335,3 +335,15 @@ export async function captureSurface(
   if (options.axe !== false) await accessibility(page, testInfo, `${name}-axe`);
   await screenshot(page, testInfo, name);
 }
+
+/** The browser offers to install Row-Bot as an app. */
+export async function offerInstall(page: Page): Promise<void> {
+  await page.evaluate(() =>
+    window.dispatchEvent(
+      Object.assign(new Event('beforeinstallprompt', { cancelable: true }), {
+        prompt: async () => {},
+        userChoice: Promise.resolve({ outcome: 'dismissed', platform: 'web' }),
+      }),
+    ),
+  );
+}
