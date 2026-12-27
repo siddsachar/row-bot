@@ -289,6 +289,10 @@ def _keep_workflow(client: SandboxClient, sandbox_id: str, name: str) -> Keep:
     level = str(settings.get("approval_mode") or "")
     if level and level != (held.approval_mode if held else "inherit"):
         notes.append(f"Not copied: its approval level in the sandbox ({_LEVELS.get(level, level)}).")
+    from row_bot import tasks, workflow_levels
+
+    if here and (saved := tasks.get_task(here.id)):
+        notes += workflow_levels.looser_words(saved)
     model = str(settings.get("model_override") or "")
     if model and model != (str(held.model_override or "") if held else ""):
         notes.append(f"Not copied: its model in the sandbox ({model.split(':')[-1]}).")
@@ -297,6 +301,7 @@ def _keep_workflow(client: SandboxClient, sandbox_id: str, name: str) -> Keep:
 
 
 def _write_workflow(keep: Keep) -> None:
+    from row_bot import tasks, workflow_levels
     from row_bot.application.task_controls import TaskEditableFields, create_saved_task, update_saved_task
 
     fields = TaskEditableFields(**{**keep.fields, "prompts": tuple(keep.fields["prompts"]),
@@ -306,11 +311,15 @@ def _write_workflow(keep: Keep) -> None:
     if keep.new:
         if here is not None:
             raise _changed_here()
-        create_saved_task(fields, stable_task_id=uuid.uuid4().hex, validate=lambda: None)
+        new_id = uuid.uuid4().hex
+        # The person said yes to this very workflow, on keep's card.
+        with workflow_levels.approved({new_id: workflow_levels.default_level()}):
+            create_saved_task(fields, stable_task_id=new_id, validate=lambda: None)
     else:
         if here is None or here.revision != keep.here:
             raise _changed_here()
-        update_saved_task(here.id, fields, expected_revision=here.revision, validate=lambda: None)
+        with workflow_levels.approved(workflow_levels.levels_with(tasks.get_task(here.id) or {"id": here.id})):
+            update_saved_task(here.id, fields, expected_revision=here.revision, validate=lambda: None)
 
 
 # ── Skills ───────────────────────────────────────────────────────────────────

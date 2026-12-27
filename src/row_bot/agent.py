@@ -6356,7 +6356,7 @@ def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False, money: bool = F
     from functools import wraps
     from row_bot.approval_rules import APP_ASKS_RISK, CHANGE_RISK, SPENDS_RISK
     from row_bot.tools.approval_gate import (CALENDAR_GUESTS_RISK, approved_first, call_binding, first_in_chat,
-                                             payment_approval,
+                                             payment_approval, person_approval,
                                              resolve_approval_line, with_approval)
 
     label = _DESTRUCTIVE_LABELS.get(tool.name, tool.name)
@@ -6435,6 +6435,14 @@ def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False, money: bool = F
                                              blocked_message="", cancelled_message="Action cancelled by user.",
                                              approval_callback=lambda payload: interrupt(payload))
             return (None, line) if refused is None else (refused, "")
+        # A call that reaches further than this chat's level is the person's own to approve, on a card of its own.
+        asks_person = getattr(sync_target, "row_bot_asks_person", None)
+        if callable(asks_person) and (own := asks_person(dict(kwargs))) is not None:
+            asked, said_whole, why = own
+            payload = {**payload, "question": asked, "description": said_whole}
+            yes, line = person_approval(payload, binding=call_binding(tool.name, [payload["args"], said_whole]),
+                                        reason=why, approval_callback=lambda payload: interrupt(payload))
+            return (None, line) if yes else (with_approval(line, "Action cancelled by user."), "")
         if spends and spends.once:
             payload = first_in_chat(payload)
         outcome, line = resolve_approval_line(
