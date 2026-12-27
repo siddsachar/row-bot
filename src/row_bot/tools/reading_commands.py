@@ -286,6 +286,7 @@ def pipeline(line: str, shell: str, *, typed: bool = False, folders: bool = Fals
 # ── Commands that only read ──────────────────────────────────────────────────
 
 _PLAIN_NUMBER = re.compile(r"-\d+")
+_COUNT_VALUE = re.compile(r"[\d.,]+")
 
 
 @dataclass(frozen=True)
@@ -304,12 +305,20 @@ class _Reads:
     writes: bool = False
     takes: str = ""
     ends: bool = True  # "--" ends its options.
+    # For a program that reads its options itself, not as getopt does. *counts*: after one of these it reads a number
+    # and then goes on with more options ("less -j5oNAME" writes NAME), also in the next word, so only a number may
+    # follow. *last*: its value is always a later word, so other letters after it are options ("tree -Po").
+    counts: frozenset[str] = frozenset()
+    last: str = ""
 
     def allows(self, args: list[Word], folder: Path | None, shell: str) -> bool:
         # "sort -o" is the program's own option where sort isn't PowerShell's Sort-Object.
         parameters = self.parameters if shell == POWERSHELL or not self.writes else frozenset()
-        skip = False
+        skip = counted = False
         for index, arg in enumerate(args):
+            if counted and not _COUNT_VALUE.fullmatch(arg):
+                return False
+            counted = False
             if self.writes and arg.pattern and not _no_file_looks_like_an_option(folder):
                 return False
             if skip:
@@ -318,15 +327,18 @@ class _Reads:
             if arg == "--" and self.ends:
                 return self.plain is None or all(self.plain.fullmatch(word) for word in args[index + 1:])
             if not arg.startswith("-") or arg == "-":
-                if self.slash is not None and arg.startswith("/") and "/" not in arg[1:]:
+                if self.slash is not None and arg.startswith("/") and (
+                        "/" not in arg[1:] or "/" + arg.split("/")[1].lower() in self.slash):
                     if arg.split(":", 1)[0].lower() not in self.slash and not re.fullmatch(r"/\+\d+", arg):
                         return False
                 elif self.plain is not None and not self.plain.fullmatch(arg):
                     return False
                 continue
             if arg.startswith("--"):
-                if arg[2:].split("=", 1)[0] not in self.long:
+                name, given, value = arg[2:].partition("=")
+                if name not in self.long or (self.counts and given and not _COUNT_VALUE.fullmatch(value)):
                     return False
+                counted = name in self.counts and not given
                 continue
             if self.numbers and _PLAIN_NUMBER.fullmatch(arg):
                 continue
@@ -337,13 +349,18 @@ class _Reads:
                     return False
                 continue
             skip = taken != "" and (not self.writes or taken in self.takes)
+            counted = taken in self.counts and not skip
         return True
 
     def _cluster(self, letters: str) -> str | None:
         """The option at the end of *letters* that takes the next word, "" for none; None when one isn't listed."""
         for index, letter in enumerate(letters):
             if letter in self.values:
-                return letter if index == len(letters) - 1 else ""
+                value = letters[index + 1:]
+                if value and (letter in self.last or letter in self.counts) and not (
+                        letter in self.counts and _COUNT_VALUE.fullmatch(value)):
+                    return None
+                return "" if value else letter
             if letter not in self.flags:
                 return None
         return ""
@@ -362,10 +379,11 @@ def _no_file_looks_like_an_option(folder: Path | None) -> bool:
 
 def _reads(flags: str = "", values: str = "", long: str = "", parameters: str = "", *, slash: str | None = None,
            plain: str | None = None, numbers: bool = False, writes: bool = False, takes: str = "",
-           ends: bool = True) -> _Reads:
+           ends: bool = True, counts: str = "", last: str = "") -> _Reads:
     return _Reads(flags, values, frozenset(long.split()), frozenset((parameters + _COMMON).split()) if parameters else frozenset(),
                   numbers, None if slash is None else frozenset(slash.split()),
-                  None if plain is None else re.compile(plain), writes, takes, ends)
+                  None if plain is None else re.compile(plain), writes, takes, ends,
+                  frozenset(counts.split()), last)
 
 
 _COMMON = " erroraction ea verbose vb debug db warningaction wa informationaction infa progressaction"
@@ -398,7 +416,7 @@ _COMMANDS: dict[str, _Reads] = {
     "tree": _reads("adlfxqNQpugshDFvtcUrinCASXJ", "LPIHT",
                    "all noreport dirsfirst filesfirst filelimit prune gitignore gitfile matchdirs metafirst ignore-case "
                    "inodes device du si timefmt sort charset info infofile fromfile fromtabfile fflinks hintro houtro "
-                   "nolinks hyperlink help version", writes=True, takes="LPI", ends=False),
+                   "nolinks hyperlink help version", writes=True, takes="LPI", ends=False, counts="L", last="PIHT"),
     # Reading
     "cat": _reads("AbeElnstTuv", long="show-all number-nonblank show-ends number squeeze-blank show-tabs "
                                       "show-nonprinting help version", parameters=_CONTENT),
@@ -409,9 +427,9 @@ _COMMANDS: dict[str, _Reads] = {
     "less": _reads("aBcCdeEfFgGiIJmMnNqQrRsSuUwWX~", "bhjxyz",
                    "quit-if-one-screen quit-at-eof RAW-CONTROL-CHARS raw-control-chars chop-long-lines LINE-NUMBERS "
                    "line-numbers ignore-case IGNORE-CASE no-init squeeze-blank-lines quiet silent status-column tabs "
-                   "help version", plain=_PAGER_WORD, writes=True, numbers=True),
-    "more": _reads("dflpcsue", "n", "silent logical no-pause print-over clean-print squeeze plain lines help version",
-                   "paths", plain=_PAGER_WORD, writes=True, numbers=True),
+                   "help version", plain=_PAGER_WORD, writes=True, numbers=True, counts="b h j x y z tabs"),
+    "more": _reads("dflcsue", "n", "silent logical no-pause print-over clean-print squeeze plain lines help version",
+                   "paths", plain=_PAGER_WORD, writes=True, numbers=True, counts="n lines"),
     "type": _reads("aftpP", parameters=_CONTENT),
     "select-string": _reads(parameters="path literalpath pattern simplematch casesensitive quiet list raw noemphasis "
                                        "include exclude notmatch allmatches encoding context inputobject culture"),
@@ -488,8 +506,8 @@ _COMMANDS: dict[str, _Reads] = {
                  "python js ts java cc cpp csharp go rust ruby html css json yaml md markdown shell php sql xml swift "
                  "kotlin perl lua", numbers=True, writes=True),
     # System info
-    "systeminfo": _reads(slash="/fo /nh /?"),  # /s asks another computer, and signs in to it.
-    "tasklist": _reads(slash="/v /svc /m /fi /fo /nh /apps /?"),
+    "systeminfo": _reads(slash="/fo /nh /?", plain=r"[^/].*"),  # /s asks another computer, and signs in to it.
+    "tasklist": _reads(slash="/v /svc /m /fi /fo /nh /apps /?", plain=r"[^/].*"),
     "ver": _reads(), "lsb_release": _reads("asdcrivh", long="all short description codename release id version help"),
     # -ComputerName signs in to another computer.
     "get-process": _reads(parameters="name id module fileversioninfo includeusername inputobject"),
@@ -619,18 +637,25 @@ _POWERSHELL_PATH_COMMANDS = frozenset({
 # doesn't escape a quote inside a word.
 _POWERSHELL_OWN = _POWERSHELL_PATH_COMMANDS | frozenset({
     "echo", "pwd", "popd", "ps", "where", "select", "sort", "measure", "ft", "fl"})
-_NAMES_FILES = frozenset({*_COMMANDS, *_FILTERS, "ps", "find", "git"}) - {"echo", "write-output", "write-host"}
+_NAMES_NO_FILES = frozenset({"echo", "write-output", "write-host"})
 _PROVIDER_PATH = re.compile(r"^(env|variable|function|alias|cert|hklm|hkcu|wsman):|\w::", re.IGNORECASE)
-# \\server\share (or //server/share): reading it connects to that server and, on Windows, signs in to it.
-_NETWORK_PATH = re.compile(r"^(\\\\|//)[^\\/\s]")
-_OPTION_PREFIX = re.compile(r"^--?[\w-]+[=:]")
+# \\server\share, with any two slashes: reading it connects to that server and, on Windows, signs in to it. "\??\" is
+# how Windows itself starts such a path.
+_NETWORK_PATH = re.compile(r"[\\/](?:[\\/]|\?\?[\\/])[\\/]*[^\\/\s]")
+_OPTION_PREFIX = re.compile(r"--?[\w-]+[=:]?|/\w+:")
+# What separates the paths in one word: a list in PowerShell, and several signs for cmd's own commands.
+_LISTS = {POWERSHELL: ",", CMD: ",;="}
 
 
-def _names_other_location(name: str, arg: str) -> bool:
-    path = _OPTION_PREFIX.sub("", arg)
-    if _NETWORK_PATH.match(path):
-        return True
-    return name in _POWERSHELL_PATH_COMMANDS and _PROVIDER_PATH.search(path) is not None
+def _names_other_location(name: str, arg: Word, shell: str) -> bool:
+    separators = "" if shell == POWERSHELL and arg.quoted else _LISTS.get(shell, "")
+    if name == "findstr":
+        separators += ";"  # In its own list of folders.
+    for piece in re.split(f"[{separators}]", arg) if separators else [arg]:
+        for path in (piece.strip(), _OPTION_PREFIX.sub("", piece.strip(), count=1)):
+            if _NETWORK_PATH.match(path) or (name in _POWERSHELL_PATH_COMMANDS and _PROVIDER_PATH.search(path)):
+                return True
+    return False
 
 
 def _as_the_program_may_get_them(name: str, args: list[Word], shell: str) -> list[list[Word]]:
@@ -644,7 +669,8 @@ def _as_the_program_may_get_them(name: str, args: list[Word], shell: str) -> lis
     pieces = [piece for arg in args if "," in arg for piece in arg.split(",")[1:]]
     if any(not arg or '"' in arg or arg.endswith("\\") for arg in args):
         pieces += [piece for arg in args for piece in re.split(r'[\s"]+', arg)]
-    options = [piece.lstrip("\\") for piece in pieces if piece.lstrip("\\").startswith("-")]
+    options = [piece if _NETWORK_PATH.match(piece) else piece.lstrip("\\") for piece in pieces
+               if _NETWORK_PATH.match(piece) or piece.lstrip("\\").startswith("-")]
     if not options:
         return [args]
     lead = args[:2 if args[0] == "stash" else 1] if name == "git" or name in _SUBCOMMANDS else []
@@ -655,9 +681,10 @@ def _processes(args: list[Word]) -> bool:
     """ps without its "e" (or, on a Mac, "-E") that adds each program's environment, with its secrets."""
     skip = False
     for arg in args:
-        if skip:
+        if skip and not arg.startswith("-"):
             skip = False
             continue
+        skip = False
         if arg.startswith("--"):
             if arg[2:].split("=", 1)[0] not in {"pid", "ppid", "user", "User", "group", "Group", "tty", "sid", "sort",
                                                 "format", "forest", "headers", "no-headers", "cols", "columns", "width",
@@ -668,6 +695,8 @@ def _processes(args: list[Word]) -> bool:
         dashed = arg.startswith("-")
         if re.fullmatch(r"[\d,]+", arg):
             continue
+        if re.match(r"-\w*C.*E", arg):
+            return False  # On a Mac, C has no value and E is another option.
         for index, letter in enumerate(arg.lstrip("-")):
             if letter in ("E" if dashed else "eE") or not (letter.isalnum() or letter == ","):
                 return False
@@ -735,7 +764,7 @@ def _only_reads(words: list[Word], shell: str, folder: Path | None, filters: boo
 
 
 def _command_reads(name: str, args: list[Word], shell: str, folder: Path | None) -> bool:
-    if name in _NAMES_FILES and any(_names_other_location(name, arg) for arg in args):
+    if name not in _NAMES_NO_FILES and any(_names_other_location(name, arg, shell) for arg in args):
         return False
     if name in _COMMANDS:
         return _COMMANDS[name] is _ANY or _COMMANDS[name].allows(args, folder, shell)
