@@ -2,6 +2,14 @@
 
 ---
 
+## v5.6.0-rc.3
+
+### For Hosts
+
+TODO: breaking changes for hosts, a new recommended size or new host settings; or "No changes for hosts."
+
+---
+
 ## v5.6.0 - Projects
 
 Row-Bot 5.6 adds projects: related chats share instructions, the settings new chats start with and memory, and one
