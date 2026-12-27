@@ -591,6 +591,8 @@ def read_item(*, owner_id: str, item_id: str, revision: str = "", intent: str = 
         return {"entry": entry(left[0]), "plan": left[1], "about": about}, None
     if row["id"] != item_id:  # A catalog entry already set up here: its saved connection's plan.
         current = plans.open_plan(context, row["id"])
+    if current is None and (current := plans.open_plan_of(context, row)) is not None:
+        row, reference = _resolve(owner_id, item_id, revision, validate)  # Reading it may have settled something.
     if current is not None:
         return {"entry": entry(row), "plan": current, "about": _about(row, validate, current, reference.get("cfg"))}, None
     subject, wanted, replaces = _switch(row, reference, intent)
