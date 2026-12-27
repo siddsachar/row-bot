@@ -177,7 +177,7 @@ it('retains the exact uncertain command across remount and performs receipt-only
 });
 
 it.each(['resolve', 'reject'] as const)(
-  'auth loss purges a late %s without another controller effect',
+  'another Row-Bot purges a late %s without another controller effect',
   async (mode) => {
     const f = fixture(),
       blocked = deferred<DocumentControlReceipt>();
@@ -189,7 +189,7 @@ it.each(['resolve', 'reject'] as const)(
     const work = f.owner.session.confirm();
     await Promise.resolve();
     const original = f.controller.executeDocumentControl.mock.calls[0][0];
-    f.state.handshake.client_session_id = 'new-session';
+    f.state.handshake.instance_id = 'another';
     f.notify();
     if (mode === 'resolve') blocked.resolve(receipt(original.command_id));
     else blocked.reject(Error('late rejection'));

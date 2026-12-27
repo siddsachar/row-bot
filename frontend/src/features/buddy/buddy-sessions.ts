@@ -1,3 +1,4 @@
+import { personBehind } from '../../api/behind-page';
 import type { ClientController } from '../../api/controller';
 import { besideChatOr, readWantedChanged } from '../../api/read-place';
 import type { BuddyReceipt as WireReceipt } from '../../api/types';
@@ -32,12 +33,7 @@ export function createBuddySessions(controller: ClientController) {
     reads.get(conversation)?.abort();
     reads.delete(conversation);
   };
-  const identity = () => {
-    const h = controller.getSnapshot().handshake;
-    return h
-      ? JSON.stringify([h.instance_id, h.server_epoch, h.client_session_id])
-      : '';
-  };
+  const identity = () => personBehind(controller.getSnapshot());
   const authentication = identity();
   let disposed = false;
   const guard = () => {

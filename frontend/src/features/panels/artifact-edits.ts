@@ -22,6 +22,9 @@ export function artifactEdits(
     resourceRevision: string,
   ): Promise<CommandReceipt> => {
     const state = controller.getSnapshot();
+    // The line is down or its chat opens again: nothing about the design changed.
+    if (!state.handshake || state.loadingConversation)
+      throw clientError({ code: 'network_unavailable' });
     const workspace = state.workspace;
     const resource = workspace?.resources.find(
       (item) => item.binding.binding_id === bindingId,
@@ -30,8 +33,7 @@ export function artifactEdits(
       state.selectedConversationId !== conversation ||
       workspace?.conversation_id !== conversation ||
       !resource?.available ||
-      resource.binding.kind !== 'artifact' ||
-      !state.handshake
+      resource.binding.kind !== 'artifact'
     )
       throw clientError({ code: 'resource_binding_revoked' });
     const signature = JSON.stringify([

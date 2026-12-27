@@ -55,13 +55,13 @@ it('retains one reviewed editor across unrelated route updates', () => {
   expect(f.create).toHaveBeenCalledOnce();
 });
 
-it.each(['instance_id', 'server_epoch', 'client_session_id'])(
+it.each(['instance_id', 'authentication_kind'])(
   'purges private draft and fences late completion when %s changes',
   (field) => {
     const f = fixture(),
       old = f.owner.get()!;
     old.settle('synthetic-pending-original-command');
-    f.change({ [field]: 'replacement' });
+    f.change({ client_session_id: 'next', [field]: 'replacement' });
     old.settle('synthetic-late-private-result');
     expect(old.read()).toBe('');
     expect(old.dispose).toHaveBeenCalledOnce();
@@ -70,13 +70,35 @@ it.each(['instance_id', 'server_epoch', 'client_session_id'])(
   },
 );
 
+it.each(['server_epoch', 'client_session_id'])(
+  'keeps a draft when only %s changes, and starts an untouched editor afresh',
+  (field) => {
+    const f = fixture(),
+      old = f.owner.get()!;
+    old.settle('synthetic-unsaved');
+    f.change();
+    f.change({
+      instance_id: 'installation',
+      server_epoch: 'epoch',
+      client_session_id: 'session',
+      [field]: 'replacement',
+    });
+    expect(f.owner.get()).toBe(old);
+    expect(old.read()).toBe('synthetic-unsaved');
+    old.settle('');
+    f.change({ [field]: 'again' });
+    expect(f.owner.get()).not.toBe(old);
+    expect(old.dispose).toHaveBeenCalledOnce();
+  },
+);
+
 it('synchronously fences a missed authentication notification and disposes once', () => {
   const f = fixture(),
     old = f.owner.get()!;
   old.settle('synthetic-private');
-  f.change(undefined, false);
+  f.change({ instance_id: 'another' }, false);
   expect(f.owner.hasRetained()).toBe(false);
-  expect(f.owner.get()).toBeUndefined();
+  expect(f.owner.get()).not.toBe(old);
   expect(old.read()).toBe('');
   f.owner.dispose();
   f.owner.dispose();

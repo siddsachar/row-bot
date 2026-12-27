@@ -7,6 +7,11 @@ import type {
 import { absoluteTime, humanizeToken, relativeTime } from '../../ui/format';
 import { Button, ErrorState, Input, Skeleton } from '../../ui/primitives';
 import { DesignGroup, DesignRow } from './ArtifactDesignStyles';
+import {
+  unsavedPage as dirty,
+  type DesignFormSession,
+  type PageDraft as Draft,
+} from './artifact-design-sessions';
 
 export type ArtifactEditingOptions = {
   pageId?: string;
@@ -48,12 +53,8 @@ export type ArtifactEditorProps = {
     status?: 'saved' | 'unchanged' | 'partial';
   }>;
   onEdited?: () => void;
-};
-type Draft = {
-  revision: string;
-  title?: string;
-  notes?: string;
-  texts: Record<string, string>;
+  /** Keeps what is written here when the panel closes for a new sign-in. */
+  form?: Pick<DesignFormSession, 'readPages' | 'keepPages'>;
 };
 type ListKind = 'page' | 'element' | 'history';
 
@@ -121,6 +122,11 @@ function failure(error: unknown) {
       denied: false,
       text: 'This design changed. Your draft is kept; reload the saved values to continue.',
     };
+  if (code === 'network_unavailable')
+    return {
+      denied: false,
+      text: 'Row-Bot can’t be reached, so this wasn’t saved. Your draft is kept: once Row-Bot is back, click in the field and out of it to save.',
+    };
   if (code === 'history_unavailable')
     return {
       denied: false,
@@ -147,15 +153,6 @@ function failure(error: unknown) {
   };
 }
 
-function dirty(draft?: Draft) {
-  return (
-    !!draft &&
-    (draft.title !== undefined ||
-      draft.notes !== undefined ||
-      Object.keys(draft.texts).length > 0)
-  );
-}
-
 /**
  * Page, text and history editing for the Design inspector. Fields save when
  * they lose focus (or on Enter); a conflict keeps the draft and asks for the
@@ -166,7 +163,11 @@ export default function ArtifactEditor(props: ArtifactEditorProps) {
     props;
   const view = props.view ?? 'page';
   const [state, setState] = useState<ArtifactEditingState | null>(null);
-  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const { form } = props;
+  const [drafts, setDrafts] = useState<Record<string, Draft>>(
+    () => form?.readPages(view) ?? {},
+  );
+  useEffect(() => form?.keepPages(view, drafts), [form, view, drafts]);
   const [selection, setSelection] = useState({
     resourceId,
     pageId: '',

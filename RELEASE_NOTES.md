@@ -226,6 +226,10 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **A new chat leaves you where you are** - over a slow connection, a new chat could move you to its message box after
   you had already pressed something else, which on a phone brought up the keyboard. It now goes there only if you haven't,
   and what you type while the chat still opens is all in the box.
+- **A lost connection no longer throws away what you were writing** - when the connection dropped for a moment, or you had
+  to sign in again, unsaved text in a file, a design, a workflow, Knowledge, Skills, Settings and other editors was gone.
+  It now stays until you save or discard it. If you press save while Row-Bot can't be reached, a file or design editor
+  says that nothing was saved and keeps your text. If the file or design changed meanwhile, you are asked first, as before.
 - **What you put in a field stays there** - on rare occasions, text pasted, dictated or typed at the very moment the page
   redrew itself, such as just after a chat opened, disappeared. It now stays, in every text field.
 - **A draft stays in its own chat** - after a reload, opening **New chat** could move the unsent text of the chat you

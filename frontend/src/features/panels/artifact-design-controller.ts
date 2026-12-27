@@ -1,3 +1,4 @@
+import { personBehind } from '../../api/behind-page';
 import type { ClientController } from '../../api/controller';
 import type { CommandReceipt } from '../../api/types';
 import {
@@ -53,19 +54,12 @@ export function createControllerDesignSessions(controller: ClientController) {
   }
   const owner: DesignSessionOwner = {
     getSnapshot: () => {
-      const state = controller.getSnapshot(),
-        auth = state.handshake;
+      const state = controller.getSnapshot();
       return {
-        identity: auth
-          ? JSON.stringify([
-              auth.instance_id,
-              auth.server_epoch,
-              auth.client_session_id,
-            ])
-          : '',
+        identity: personBehind(state),
         conversationId: state.selectedConversationId,
         conversationRevision: state.conversation?.revision ?? '0',
-        loading: state.loadingConversation,
+        loading: state.loadingConversation || !state.handshake,
         resources: state.workspace?.resources ?? [],
       };
     },

@@ -1,32 +1,39 @@
+import { followPerson, lastKnown } from '../../api/behind-page';
 import type { ClientController } from '../../api/controller';
 
-/** Retain one private editor across routes, replacing it on any auth change. */
+/**
+ * Retain one private editor across routes. A new connection starts it afresh,
+ * unless it holds something unsaved: that goes only when another person or
+ * another Row-Bot is behind the page.
+ */
 export function createAuthenticatedEditorOwner<
   T extends { dispose(): void; hasRetained(): boolean },
 >(
   controller: Pick<ClientController, 'getSnapshot' | 'subscribe'>,
   create: () => T,
 ) {
-  const identity = () => {
-    const h = controller.getSnapshot().handshake;
-    return h
-      ? JSON.stringify([h.instance_id, h.server_epoch, h.client_session_id])
-      : '';
-  };
-  let auth = identity(),
-    current = create(),
+  let current = create(),
     disposed = false;
-  const sync = () => {
-    if (disposed || identity() === auth) return;
-    auth = identity();
+  const replace = () => {
     current.dispose();
     current = create();
+  };
+  const follow = followPerson(controller.getSnapshot, {
+    again: () => {
+      if (!current.hasRetained()) replace();
+    },
+    other: replace,
+  });
+  const sync = () => {
+    if (!disposed) follow();
   };
   const unsubscribe = controller.subscribe(sync);
   return {
     get() {
       sync();
-      return !disposed && auth ? current : undefined;
+      return !disposed && lastKnown(controller.getSnapshot())
+        ? current
+        : undefined;
     },
     hasRetained() {
       sync();

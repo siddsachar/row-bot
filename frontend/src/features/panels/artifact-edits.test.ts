@@ -5,7 +5,10 @@ import { artifactEdits } from './artifact-edits';
 function fixture() {
   const state = {
     selectedConversationId: 'chat',
-    handshake: { client_session_id: 'session' },
+    loadingConversation: false,
+    handshake: { client_session_id: 'session' } as {
+      client_session_id: string;
+    } | null,
     workspace: {
       conversation_id: 'chat',
       revision: '3',
@@ -64,6 +67,19 @@ it('captures the bound resource and revision without selecting another conversat
   );
   expect(controller.refreshWorkspace).toHaveBeenCalledOnce();
 });
+
+it.each(['down', 'opening'])(
+  'says the line is %s instead of that the design left the chat',
+  async (line) => {
+    const { state, controller, edit } = fixture();
+    if (line === 'down') state.handshake = null;
+    else state.loadingConversation = true;
+    await expect(edit(payload, 'resource-version')).rejects.toMatchObject({
+      code: 'network_unavailable',
+    });
+    expect(controller.command).not.toHaveBeenCalled();
+  },
+);
 
 it('reconciles a lost response from its original receipt without resending', async () => {
   const { controller, edit } = fixture();

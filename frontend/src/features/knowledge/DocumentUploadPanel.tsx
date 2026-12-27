@@ -1,4 +1,5 @@
 import { useEffect, useSyncExternalStore, type ComponentProps } from 'react';
+import { personBehind, someoneElse } from '../../api/behind-page';
 import type { ClientController } from '../../api/controller';
 import {
   createDocumentUploadsSession,
@@ -27,22 +28,13 @@ export type DocumentUploadController = Pick<
 export function createDocumentUploadSession(
   controller: DocumentUploadController,
 ) {
-  const identity = () => {
-    const handshake = controller.getSnapshot().handshake;
-    return handshake
-      ? JSON.stringify([
-          handshake.instance_id,
-          handshake.server_epoch,
-          handshake.client_session_id,
-        ])
-      : '';
-  };
+  const identity = () => personBehind(controller.getSnapshot());
   const authentication = identity();
   let disposed = false;
   let notifiedCommand = '';
   const guard = () => {
-    if (disposed || !authentication || identity() !== authentication) {
-      purge();
+    drop();
+    if (disposed || identity() !== authentication) {
       throw new Error('authentication_required');
     }
   };
@@ -60,9 +52,15 @@ export function createDocumentUploadSession(
     notifiedCommand = '';
     session.purge();
   }
-  const unsubscribe = controller.subscribe(() => {
-    if (!authentication || identity() !== authentication) purge();
-  });
+  /** The chosen files stay while Row-Bot refuses this page; nobody else gets them. */
+  function drop() {
+    if (
+      !authentication ||
+      someoneElse(controller.getSnapshot(), authentication)
+    )
+      purge();
+  }
+  const unsubscribe = controller.subscribe(drop);
   if (!authentication) purge();
   return {
     session,
@@ -80,7 +78,7 @@ export function createDocumentUploadSession(
     notifyStaged(callback?: (batchId: string) => void) {
       if (!callback || disposed) return;
       if (!authentication || identity() !== authentication) {
-        purge();
+        drop();
         return;
       }
       const receipt = session.getSnapshot().receipt;

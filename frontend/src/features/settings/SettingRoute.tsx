@@ -12,7 +12,6 @@ import {
   useEffect,
   useEffectEvent,
   useMemo,
-  useRef,
   useState,
 } from 'react';
 import {
@@ -25,6 +24,7 @@ import {
 } from 'react-router-dom';
 import { useClientState, useOnThisComputer, useRuntime } from '../../runtime';
 import type { SettingsSnapshot } from '../../api/types';
+import { lastKnown } from '../../api/behind-page';
 import { clientError } from '../../api/errors';
 import { Button, ErrorState, Skeleton } from '../../ui/primitives';
 import { ModalTask } from '../../ui/overlays';
@@ -95,7 +95,7 @@ import {
   voiceCanSpeak,
   type SettingsMutationIO,
   type SettingsPage,
-  SettingsDraftOwner,
+  useSettingsDrafts,
 } from './SettingsSnapshotPanels';
 
 /** Saved defaults for one page, when the server reports them. */
@@ -153,6 +153,7 @@ export default function SettingRoute() {
   } = useRuntime();
   const state = useClientState(
     'handshake',
+    'lastHandshake',
     'conversations',
     'conversation',
     'selectedConversationId',
@@ -163,16 +164,11 @@ export default function SettingRoute() {
   const importIO = useMemo(() => memoryImportIO(controller), [controller]);
   // Data's Import memories (audit #9): the same dialog as Knowledge's.
   const [importingMemories, setImportingMemories] = useState(false);
-  const session = state.handshake?.client_session_id ?? '';
-  const settingsDrafts = useRef({
-    session,
-    owner: new SettingsDraftOwner(),
-  });
-  if (settingsDrafts.current.session !== session)
-    settingsDrafts.current = {
-      session,
-      owner: new SettingsDraftOwner(),
-    };
+  // A page stays as it is while the line is down.
+  const known = lastKnown(state);
+  const session = known?.client_session_id ?? '';
+  const lineDown = known !== null && !state.handshake;
+  const settingsDrafts = useSettingsDrafts(state);
   const [selectedSubscription, setSelectedSubscription] = useState<{
     provider: string;
     action: 'connect' | 'manage' | 'disconnect';
@@ -223,6 +219,7 @@ export default function SettingRoute() {
   );
 
   useEffect(() => {
+    if (lineDown) return;
     const abort = new AbortController();
     setSettingsSnapshotLoading(true);
     setSettingsSnapshotError('');
@@ -245,7 +242,8 @@ export default function SettingRoute() {
     controller,
     session,
     settingsSnapshotReload,
-    state.handshake?.server_epoch,
+    lineDown,
+    known?.server_epoch,
   ]);
   const visionInputOpened = useCallback(
     () =>
@@ -328,7 +326,7 @@ export default function SettingRoute() {
           receipt: controller.settingsMutationReceipt,
           refreshSnapshot: () => controller.settingsSnapshot(),
           downloads: controller.settingsDownloads,
-          drafts: settingsDrafts.current.owner,
+          drafts: settingsDrafts,
           onSnapshot: (snapshot) =>
             setLoadedSettingsSnapshot({ session, snapshot }),
           defaults: settingsDefaults(settingsSnapshot, page),
@@ -901,7 +899,7 @@ export default function SettingRoute() {
             }
             documents={settingsSnapshot?.documents}
             documentsMutation={mutationFor('documents')}
-            models={state.handshake?.models ?? []}
+            models={known?.models ?? []}
             wikiSession={wikiOwner?.get()}
             wikiSnapshot={settingsSnapshot?.wiki}
             onMutation={() => {

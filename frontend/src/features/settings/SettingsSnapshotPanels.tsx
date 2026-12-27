@@ -67,6 +67,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
+import { personBehind } from '../../api/behind-page';
 import { clientError, cutShort } from '../../api/errors';
 import { useWakeWordAvailable } from '../voice/WakeWord';
 import { announceWakeWord } from '../voice/wake-word';
@@ -174,6 +175,27 @@ export class SettingsDraftOwner {
   clear() {
     this.values.clear();
   }
+}
+/**
+ * What is typed on a settings page and not saved: it stays for the person who
+ * typed it, over a lost line and a new sign-in, and is nobody else's.
+ */
+export function useSettingsDrafts(
+  state: Parameters<typeof personBehind>[0],
+): SettingsDraftOwner {
+  const now = personBehind(state);
+  const [kept, setKept] = useState(() => ({
+    person: now,
+    owner: new SettingsDraftOwner(),
+  }));
+  // While Row-Bot refuses this page nobody is behind it, and its fields are hidden.
+  if (!now || kept.person === now) return kept.owner;
+  const next = {
+    person: now,
+    owner: kept.person ? new SettingsDraftOwner() : kept.owner,
+  };
+  setKept(next);
+  return next.owner;
 }
 export type SettingsMutationIO = {
   revision: string;

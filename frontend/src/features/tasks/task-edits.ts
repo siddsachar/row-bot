@@ -1,3 +1,4 @@
+import { personBehind } from '../../api/behind-page';
 import type { ClientController } from '../../api/controller';
 import { clientError } from '../../api/errors';
 import type {
@@ -63,20 +64,16 @@ export function taskMutation<T>(
   controller: ClientController,
   owner: TaskCommandOwner<T>,
 ) {
-  const identity = (state = controller.getSnapshot()) =>
-    state.handshake
-      ? JSON.stringify([
-          state.handshake.instance_id,
-          state.handshake.server_epoch,
-          state.handshake.client_session_id,
-        ])
-      : '';
-  const authentication = identity();
+  const authentication = personBehind(controller.getSnapshot());
   const authorize = () => {
     const state = controller.getSnapshot();
-    if (!authentication || identity(state) !== authentication)
+    if (
+      !authentication ||
+      !state.handshake ||
+      personBehind(state) !== authentication
+    )
       throw clientError({ code: 'authentication_required' });
-    return state.handshake!;
+    return state.handshake;
   };
   return (
     type: Command['type'],
@@ -119,7 +116,8 @@ export function taskMutation<T>(
           if (clientError(cause).code !== 'not_found') throw cause;
         }
       }
-      authorize();
+      // A new connection can have a session of its own; it is still the same save.
+      attempt.command.client_session_id = authorize().client_session_id;
       if (receipt?.status !== 'completed' && receipt?.status !== 'rejected') {
         try {
           receipt = replay

@@ -185,8 +185,8 @@ function fixture(capacity = 2) {
   return {
     owner,
     callbacks,
-    changeAuth() {
-      handshake = { ...handshake, client_session_id: 'other' };
+    changeAuth(field: keyof typeof handshake = 'instance_id') {
+      handshake = { ...handshake, [field]: 'other' };
       subscribers.forEach((fn) => fn());
     },
   };
@@ -213,7 +213,21 @@ it('retains exact secret/review state without evicting dirty or uncertain entrie
   expect(owner.open('openai')).not.toBeNull();
 });
 
-it('purges secret and pending state on auth changes and masks late retrieval', async () => {
+it('keeps a typed secret through a new sign-in to the same Row-Bot', () => {
+  const { owner, changeAuth } = fixture();
+  const entry = owner.open('openai')!;
+  entry.session.get('secret', '');
+  entry.session.set('secret', 'synthetic-private');
+  const untouched = owner.open('anthropic')!;
+  changeAuth('client_session_id');
+  expect(owner.open('openai')).toBe(entry);
+  expect(entry.session.get('secret', '')).toBe('synthetic-private');
+  // One with nothing typed is read again.
+  expect(owner.open('anthropic')).not.toBe(untouched);
+  owner.dispose();
+});
+
+it('purges secret and pending state for another Row-Bot and masks late retrieval', async () => {
   const { owner, callbacks, changeAuth } = fixture();
   const entry = owner.open('openai')!;
   entry.session.get('secret', '');

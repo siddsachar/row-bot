@@ -198,17 +198,16 @@ function intentVerifier(
   target: string | null,
   command: Command,
 ): Promise<string> {
-  const canonical = JSON.stringify(
-    [target, command],
-    (_key, value: unknown) => {
-      if (value && typeof value === 'object' && !Array.isArray(value)) {
-        return Object.fromEntries(
-          Object.entries(value).sort(([a], [b]) => a.localeCompare(b)),
-        );
-      }
-      return value;
-    },
-  );
+  // As the server reads it: the session that sends a request is no part of what it asks for.
+  const asked = { ...command, client_session_id: undefined };
+  const canonical = JSON.stringify([target, asked], (_key, value: unknown) => {
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      return Object.fromEntries(
+        Object.entries(value).sort(([a], [b]) => a.localeCompare(b)),
+      );
+    }
+    return value;
+  });
   return sha256Hex(new TextEncoder().encode(canonical));
 }
 
@@ -819,6 +818,7 @@ export class ClientController {
       this.draftRevisions.clear();
       this.update({
         handshake: null,
+        lastHandshake: null,
         conversations: [],
         typedConversations: this.state.typedConversations && {
           ...this.state.typedConversations,
@@ -1111,7 +1111,7 @@ export class ClientController {
       }
       this.unsavedDrafts.clear();
       const onTheirWay = this.readDeviceDrafts(handshake.instance_id);
-      this.update({ handshake, status: 'ready' });
+      this.update({ handshake, lastHandshake: handshake, status: 'ready' });
       this.firstScreenIn(FIRST_SCREEN_LONGEST_MS);
       this.startLive();
       await this.drainRetiredSubscriptions(authentication, signal);
