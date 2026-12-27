@@ -950,7 +950,7 @@ export default function ModelsPanel({
             bind={false}
             help={
               contextKind === 'local'
-                ? `For cloud models only. ${brainName || 'Your main model'} runs ${place.on}: how much it reads is in its own settings.`
+                ? `For cloud models only. How much ${brainName || 'your main model'} reads is in its own settings.`
                 : state.context.native_max
                   ? `${brainName} can read about ${state.context.native_max.toLocaleString()} tokens at once, roughly ${pages(state.context.native_max)} pages. ${
                       state.context.selected_cap == null

@@ -50,7 +50,7 @@ function sources(over: Partial<MemoryImportSources> = {}): MemoryImportSources {
     file_max_bytes: 8 * 1024 ** 3,
     conversation_limit: 200,
     character_limit: 400000,
-    model: { name: 'qwen3:8b', provider: 'Local', on_this_computer: true },
+    model: { name: 'qwen3:8b', provider: 'Local', execution_location: 'local' },
     recent: [],
     waiting: [],
     ...over,
@@ -81,7 +81,7 @@ function batch(over: Partial<MemoryImportBatch> = {}): MemoryImportBatch {
       characters: 0,
       found: 0,
     },
-    model: { name: 'qwen3:8b', provider: 'Local', on_this_computer: true },
+    model: { name: 'qwen3:8b', provider: 'Local', execution_location: 'local' },
     ...over,
   };
 }

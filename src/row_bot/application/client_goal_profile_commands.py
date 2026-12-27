@@ -169,6 +169,8 @@ def _spend(goal: Mapping[str, Any]) -> dict[str, Any] | None:
     from datetime import datetime
 
     from row_bot.providers.catalog import provider_billing
+    from row_bot.providers.resolution import where_a_model_runs
+    from row_bot.providers.selection import model_ref
     from row_bot.providers.usage_ledger import usage_summary
 
     try:
@@ -176,9 +178,11 @@ def _spend(goal: Mapping[str, Any]) -> dict[str, Any] | None:
         usage = usage_summary(since=since, thread_id=str(goal.get("thread_id") or ""))
     except (ValueError, OSError, sqlite3.Error):
         return None
-    kinds = {provider_billing(row["provider"], row["model"]) for row in usage["by_model"] if row.get("calls")}
+    used = [(row["provider"], row["model"]) for row in usage["by_model"] if row.get("calls")]
+    kinds = {provider_billing(*model) for model in used}
     if kinds == {"local"}:
-        return {"billing": "local", "cost_usd": None}
+        here = all(where_a_model_runs(model_ref(*model))[0] == "local" for model in used)
+        return {"billing": "local", "cost_usd": None, "on_this_computer": here}
     if kinds <= {"local", None}:
         return None
     if "subscription" in kinds:

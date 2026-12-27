@@ -153,20 +153,25 @@ def _next_month(today: date) -> date:
     return date(today.year + (today.month == 12), today.month % 12 + 1, 1)
 
 
-def _default_model_local() -> bool:
-    """Whether the default chat model runs on this computer (Learning's calls on it count against no limit)."""
+def _default_model_local() -> tuple[bool, str]:
+    """Whether Learning's calls on the default chat model count against no limit, and where such a model runs
+    when that isn't this computer: a server of the person's, by its name, or Ollama's cloud."""
 
     try:
         from row_bot.application.client_first_run import saved_default_model
         from row_bot.learning.spending import is_local_provider
+        from row_bot.providers.resolution import where_a_model_runs
         from row_bot.providers.selection import parse_model_ref
 
         ref = saved_default_model()
         parsed = parse_model_ref(ref) if ref else None
-        return bool(parsed) and is_local_provider(parsed[0])
+        where, server = where_a_model_runs(ref) if parsed else ("unknown", "")
+        if where == "cloud":
+            server = "Ollama’s cloud"  # The one cloud whose tokens Learning doesn't count.
+        return bool(parsed) and is_local_provider(parsed[0]), server
     except Exception:
         logger.debug("Learning could not tell where the default model runs", exc_info=True)
-        return False
+        return False, ""
 
 
 def _default_model_name() -> str:
@@ -212,13 +217,15 @@ def _spending(settings: learning.LearningSettings) -> dict[str, Any]:
         kept = spending.kept_for_trials(limit)
     except Exception:
         logger.debug("Learning could not read this month's tokens", exc_info=True)
+    model_local, model_server = _default_model_local()
     return {
         # Shown whatever the limit is, no limit included.
         "used_tokens": max(0, int(used)),
         "limit_tokens": limit,
         "resets_on": _next_month(date.today()).isoformat(),
         "model_name": _default_model_name(),
-        "model_local": _default_model_local(),
+        "model_local": model_local,
+        "model_server": model_server if model_local else "",
         # What comparing methods still has of its share: the rest of Learning's work stops before it (O178).
         "kept_for_comparing": max(0, int(kept)),
         "limit_reached": settings.enabled and limit is not None and (limit == 0 or used >= limit - kept),

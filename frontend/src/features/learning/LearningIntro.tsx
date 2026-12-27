@@ -14,10 +14,11 @@ function costWords(
   limit: number | null,
   local: boolean | undefined,
   on: string,
+  server: string | undefined,
 ): string {
   const uses = model ? `${model} (your default model)` : 'your default model';
-  // A model that runs there counts against no limit (D25).
-  if (local) return `${uses}, ${on}`;
+  // A model that runs there, or where the server says, counts against no limit (D25).
+  if (local) return `${uses}, ${server ? `on ${server}` : on}`;
   if (limit === null) return `${uses}, with no monthly limit`;
   if (limit <= 0) return '';
   return `${uses}, up to ${tokenWords(limit)} tokens a month`;
@@ -45,6 +46,7 @@ export function LearningIntro({ io }: { io: LearningIO | null }) {
     snapshot.spending.limit_tokens,
     snapshot.spending.model_local,
     place.onAgain,
+    snapshot.spending.model_server,
   );
   return (
     <div

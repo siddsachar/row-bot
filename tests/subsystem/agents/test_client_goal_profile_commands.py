@@ -311,7 +311,7 @@ def test_a_finished_goal_cannot_be_edited():
 
 @pytest.mark.parametrize(("calls", "spend"), [
     ([], None),
-    ([("ollama", None), ("ollama", None)], {"billing": "local", "cost_usd": None}),
+    ([("ollama", None), ("ollama", None)], {"billing": "local", "cost_usd": None, "on_this_computer": True}),
     ([("ollama", None), ("codex", None)], {"billing": "plan", "cost_usd": None}),
     ([("openai", 0.25), ("openai", 0.5), ("ollama", None)], {"billing": "paid", "cost_usd": 0.75}),
     ([("openai", None)], {"billing": "paid", "cost_usd": None}),

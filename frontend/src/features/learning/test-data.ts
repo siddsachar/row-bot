@@ -383,7 +383,7 @@ export function comparisonState(
     verdict: 'better',
     line: 'Better at document lookups than the starting model: 10 of 12 passed, against 6.',
     recommend: 'document_lookups',
-    note: 'Testing used 590K tokens (and 1.1M on this computer); GPT-6.1 Sol’s results were reused.',
+    note: 'Testing used 590K tokens (and 1.1M on local models); GPT-6.1 Sol’s results were reused.',
     coding_left_out: true,
     baseline_unavailable: false,
     main_unavailable: null,
@@ -463,7 +463,7 @@ export function tradeOffComparison(
       main_local: true,
       gains: ['faster'],
     },
-    note: 'Testing used 0 tokens (and 3.4M on this computer).',
+    note: 'Testing used 0 tokens (and 3.4M on local models).',
     ...overrides,
   });
 }

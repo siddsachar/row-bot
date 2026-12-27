@@ -103,7 +103,8 @@ function notConnectedDetail(card: ProviderLiveCard) {
 // Another app's sign-in on this computer (Codex's) is never offered: Row-Bot's
 // chats can't use it, so ChatGPT is signed in to here (V3).
 function sourceLabel(card: ProviderLiveCard, place: PlaceWords) {
-  if (card.source === 'local_daemon') return `Running on ${place.name}`;
+  if (card.source === 'local_daemon')
+    return `Running on ${card.server_name || place.name}`;
   return sourceLabels[card.source];
 }
 /** One mark style for every provider: its initial on a tile. */
