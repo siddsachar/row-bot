@@ -269,7 +269,9 @@ jobs with `ROW_BOT_TEST_SHARD=k/N`.
 ## Subsystem Cautions
 
 - Providers: keep provider IDs and provider-qualified model refs explicit; live
-  catalogs and provider calls must be faked or opt-in.
+  catalogs and provider calls must be faked or opt-in. A built-in provider's key
+  goes only to its own catalog address, never one from the environment
+  (`providers/own_address.py`).
 - Channels: do not send real messages in deterministic tests; preserve `None`
   versus `[]` delivery semantics.
 - Memory/knowledge: never read or mutate real user memory in tests; cover

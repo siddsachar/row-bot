@@ -16,7 +16,7 @@ from langchain_core.tools import StructuredTool
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.prebuilt import create_react_agent
 
-from tests.helpers.fake_provider_http import HOLD, Reply, fake_provider_http
+from tests.helpers.fake_provider_http import HOLD, Reply, fake_provider_http, provider_at
 from tests.subsystem.client_protocol.test_protocol_application import (
     _client,
     _command,
@@ -45,7 +45,7 @@ def test_stop_ends_a_turn_whose_cloud_model_has_not_answered(service, monkeypatc
     monkeypatch.setattr("row_bot.notifications.notify", lambda *args, **kwargs: notices.append(args))
     monkeypatch.setattr(runtime, "get_provider_secret", lambda *_args, **_kwargs: "test-key")
     with fake_provider_http([reply]) as server:
-        monkeypatch.setenv("ANTHROPIC_API_URL", server.url)
+        provider_at(monkeypatch, "anthropic", server.url)
         model = runtime.create_chat_model(MODEL, provider_id="anthropic")
         tool = StructuredTool.from_function(_calculate, name="calculate", description="Calculate.")
         graph = create_react_agent(model=model, tools=[tool], checkpointer=InMemorySaver())
