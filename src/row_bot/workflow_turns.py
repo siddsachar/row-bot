@@ -109,7 +109,11 @@ def notes(task_id: str) -> str:
 
 def save_notes(task_id: str, text: str) -> str:
     """Replace a workflow's notes ("" clears them); the notes kept, cut to NOTES_LIMIT."""
+    from row_bot import tasks, workflow_levels
+
     kept = str(text or "").strip()[:NOTES_LIMIT]
+    if (task := tasks.get_task(task_id)) is not None:
+        workflow_levels.check({**task, "notes": kept}, "change", {"notes": kept})
     conn = _notes_conn()
     try:
         with conn:

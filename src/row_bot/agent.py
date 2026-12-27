@@ -6186,6 +6186,11 @@ def get_approval_mode() -> str:
                                    _current_thread_id_var.get(""), _dispatch_profile_snapshot())
 
 
+def current_action_level() -> str:
+    """The approval level of the tool call running now; "" outside one (the person's own press, a schedule)."""
+    return _approval_action_var.get()
+
+
 def get_safety_mode() -> str:
     """Compatibility alias for the active shared approval mode."""
     return get_approval_mode()
