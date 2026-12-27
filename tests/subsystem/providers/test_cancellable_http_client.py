@@ -127,7 +127,10 @@ def test_stop_doesnt_wait_for_a_server_too_busy_to_notice(mid_stream: bool) -> N
             worker.join(PROMPTLY)
 
             assert not worker.is_alive()
-            assert isinstance(outcome.get("error"), RequestStopped if not mid_stream else httpx.TransportError)
+            if mid_stream:  # An error on Windows; elsewhere a stream without a length just ends.
+                assert outcome.get("result") == [b"data: first\n\n"] or isinstance(outcome.get("error"), httpx.TransportError)
+            else:
+                assert isinstance(outcome.get("error"), RequestStopped)
 
 
 def test_a_request_stopped_before_it_is_sent_raises_the_clients_own_error() -> None:
