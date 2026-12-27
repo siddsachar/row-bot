@@ -12429,5 +12429,19 @@ def l31_downloads(state: str, x_fixture_token: str = Header(default="")) -> dict
     return {"state": state, "python_download": python_runtime.size_words()}
 
 
+@app.post("/__notices_fixture/post")
+def notices_post(body: dict, x_fixture_token: str = Header(default="")) -> dict:
+    """The one background notice, as a finished workflow raises one: every open page shows it. No title: none."""
+    predecessor._authorize(x_fixture_token)
+    from row_bot.application.app_notices import app_notices
+
+    app_notices._notices.clear()  # A page opened later would show the ones before it too.
+    if not body.get("title"):
+        return {}
+    notice = app_notices.post(title=str(body["title"]), message=str(body["message"]), source="workflow",
+                              requested=True)
+    return {"id": notice.id}
+
+
 if __name__ == "__main__":
     main()

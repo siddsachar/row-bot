@@ -1,6 +1,7 @@
 import { LayoutList, X } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { Button, IconButton } from '../../ui/primitives';
+import { noticesAbove } from '../../ui/notice-clearance';
 import { useMedia } from '../../ui/use-media';
 import { FOR_YOU_PATH, useMomentActions } from './moment-actions';
 import { bubbleLine, useBuddyMoment } from './BuddyMoment';
@@ -35,6 +36,7 @@ export function MomentStrip({ hidden = false }: { hidden?: boolean }) {
   return (
     <>
       <div
+        ref={noticesAbove}
         className="proactive-strip"
         role="dialog"
         aria-modal="false"

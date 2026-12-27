@@ -9,6 +9,7 @@ import {
 import { clientError } from '../../api/errors';
 import type { PageDecisionView, PageView } from '../../api/types';
 import { useClientSelector, useRuntime } from '../../runtime';
+import { noticesAbove } from '../../ui/notice-clearance';
 import { Button, ErrorState, IconButton, Skeleton } from '../../ui/primitives';
 import { shortTime } from '../shell/conversation-groups';
 import { saveProblem, useSaveFile } from '../shell/save-file';
@@ -278,7 +279,11 @@ export default function PagePanel({
         )}
       </div>
       {(pending.length > 0 || notice || error) && (
-        <section className="page-footer" aria-label="Decisions">
+        <section
+          ref={noticesAbove}
+          className="page-footer"
+          aria-label="Decisions"
+        >
           {listOpen && pending.length > 0 && (
             <ul className="page-decisions" id={`${pageId}-decisions`}>
               {pending.map((item) => (

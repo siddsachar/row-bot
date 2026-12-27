@@ -17,13 +17,14 @@ import * as Toast from '@radix-ui/react-toast';
 import { PanelLeftClose, X } from 'lucide-react';
 import { Button, Hint, IconButton } from './primitives';
 import { DialogFooterContext, type FooterSlot } from './dialog-footer';
+import { noticesHeld } from './notice-clearance';
 import {
   installSheetBack,
   installSheetSwipe,
   phoneSheets,
 } from './sheet-swipe';
 import { useBackLayer, useBackLevels } from './back-stack';
-import { PHONE_LAYOUT } from './use-media';
+import { PHONE_LAYOUT, useMedia } from './use-media';
 import './styles/phone-overlays.css';
 
 type Overlay = {
@@ -115,6 +116,15 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
     phoneSheets.open,
     phoneSheets.open,
   );
+  // So does a question or approval waiting on a phone's screen: a notice would
+  // cover the words the person approves by.
+  const phone = useMedia(PHONE_LAYOUT);
+  const cardWaits =
+    useSyncExternalStore(
+      noticesHeld.subscribe,
+      noticesHeld.now,
+      noticesHeld.now,
+    ) && phone;
   // Content that put its own actions in the footer (useDialogFooter): they
   // render into footerHost, and the footer's Close steps aside meanwhile.
   const [footerHost, setFooterHost] = useState<HTMLElement | null>(null);
@@ -134,6 +144,7 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
   const resumeFocus = useRef<HTMLElement | null>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const current = confirmation ?? task;
+  const noticesWait = Boolean(current) || sheetOpen || cardWaits;
   // Phone sheets close with a swipe down too (menus, popovers, sheet tasks).
   useEffect(() => installSheetSwipe(), []);
   // Back closes a phone's menus, popovers and other dialogs too.
@@ -412,7 +423,7 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
           <div
             ref={layer}
             className="notification-layer"
-            hidden={Boolean(current) || sheetOpen || notices.length === 0}
+            hidden={noticesWait || notices.length === 0}
             onFocus={(event) => {
               const from = event.relatedTarget;
               if (from instanceof HTMLElement && !layer.current?.contains(from))
@@ -421,8 +432,7 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
           >
             <Toast.Viewport className="toast-viewport" label="Notifications" />
           </div>
-          {!current &&
-            !sheetOpen &&
+          {!noticesWait &&
             notices.map((notice) => (
               <Toast.Root
                 className="toast"

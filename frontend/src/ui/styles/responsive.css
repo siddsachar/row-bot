@@ -761,8 +761,13 @@
   text-align: center;
 }
 html[data-phone-tabs] .notification-layer {
+  /* The keyboard covers the tab bar. */
   --notice-floor: calc(
-    var(--phone-tab-bar) + env(safe-area-inset-bottom) + 8px
+    max(
+        var(--phone-tab-bar) + env(safe-area-inset-bottom),
+        var(--virtual-keyboard-inset, 0px)
+      ) +
+      8px
   );
 }
 html[data-phone-tabs] .pwa-status {
