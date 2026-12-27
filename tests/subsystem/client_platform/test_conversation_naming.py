@@ -281,3 +281,32 @@ def test_the_first_words_name_leaves_out_markdown(platform, naming, text, expect
     naming.error = RuntimeError("Synthetic provider failure")  # the first-words name stays
     settle(platform, submit(platform, ScriptedAgentStream(reply("An answer.")), "first", text))
     assert title(platform) == expected
+
+
+@pytest.mark.parametrize("answer", ["Cornwall Coast Walking Trip", "I sorted the first notes."])
+def test_keep_going_is_titled_from_the_persons_message_not_the_reply(platform, naming, answer):
+    """U19: its first reply tells of a step, so the title is asked from the message alone, and a model that
+    answers the task again instead of naming it leaves the message's first words."""
+    from row_bot import goals
+    from row_bot.application import conversation_followups
+
+    naming.answer = answer
+    barrier = StreamBarrier()
+    fake = ScriptedAgentStream(reply("I sorted the first notes.", barrier))
+    platform.stream_factory = fake.stream
+    platform.resume_factory = fake.resume
+    goal = goals.start_goal(CONVERSATION, FIRST)
+    platform_model = conversation_followups._conversation_model
+    conversation_followups._conversation_model = lambda *_: "fixture/model"
+    try:
+        conversation_followups.after_goal_change(platform, CONVERSATION, "start", goal)
+    finally:
+        conversation_followups._conversation_model = platform_model
+    assert barrier.entered.wait(10)
+    assert title(platform) == FIRST_WORDS
+    goals.pause_goal(CONVERSATION)
+    barrier.release.set()
+    settle()
+    [asked] = naming.requests
+    assert FIRST in asked["messages"][1].content and "I sorted" not in asked["messages"][1].content
+    assert title(platform) == (answer if answer.startswith("Cornwall") else FIRST_WORDS)

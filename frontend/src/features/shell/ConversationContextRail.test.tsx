@@ -479,3 +479,60 @@ it('shows the chat’s outputs as its Outputs section, with working files behind
   // The list itself is read by the conversation: the rail reads none.
   expect(runtime.outputs).not.toHaveBeenCalled();
 });
+
+it('lists the files the person added, each with its menu, and says when there is nothing (U20)', async () => {
+  const onEmptyChange = vi.fn();
+  const props = {
+    conversationId: 'conversation-a',
+    conversationRevision: '1',
+    resources: [],
+    suggestions: [],
+    ready: true,
+    connectionStatus: 'ready' as const,
+    agents: <p>Delegated run list</p>,
+    agentsEmpty: true,
+    onAddResource: vi.fn(),
+    onOpenResource: vi.fn(),
+    onUnbindResource: vi.fn(),
+    onManageConversation: vi.fn(),
+    onManageBrowser: vi.fn(),
+    onDeleteConversation: vi.fn(),
+    onOpenSuggestion: vi.fn(),
+    onDismissSuggestion: vi.fn(),
+    onEmptyChange,
+  };
+  const file = {
+    id: 'a'.repeat(24),
+    ref: 'conversation-a:0b0e7d5e-0000-4000-8000-000000000001',
+    conversation_id: 'conversation-a',
+    conversation_title: 'Notes',
+    name: 'notes',
+    file_name: 'notes.txt',
+    kind: 'document' as const,
+    role: 'upload' as const,
+    mime_type: 'text/plain',
+    size: 12,
+    version: 1,
+    version_count: 1,
+    versions: [],
+    working_count: 0,
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+  };
+  const view = render(<ConversationContextRail {...props} />, {
+    wrapper: OverlayProvider,
+  });
+  expect(screen.getByText(/^Nothing here yet\./)).toBeVisible();
+
+  view.rerender(<ConversationContextRail {...props} attachedFiles={[file]} />);
+  expect(screen.queryByText(/^Nothing here yet\./)).toBeNull();
+  const files = screen.getByRole('list', { name: 'Files you added' });
+  await userEvent.click(
+    within(files).getByRole('button', { name: 'Actions for notes.txt' }),
+  );
+  expect(
+    await screen.findByRole('menuitem', { name: 'Delete…' }),
+  ).toBeVisible();
+  // They are in the messages already: they don't open the details by themselves.
+  expect(onEmptyChange).toHaveBeenLastCalledWith(true);
+});

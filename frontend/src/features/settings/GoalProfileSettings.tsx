@@ -1402,11 +1402,11 @@ export default function GoalProfileSettings(props: GoalProfileSettingsProps) {
   );
 
   return (
-    <section aria-label="Goals and agents" className="stack">
+    <section aria-label="Agent profiles" className="stack">
       {profiles}
       {state.reviewed && (
         <section
-          aria-label="Goal or profile change review"
+          aria-label="Profile change review"
           className="surface settings-profile-confirm"
         >
           <h3>

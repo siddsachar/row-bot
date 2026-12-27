@@ -114,6 +114,13 @@ it('words a setting change as a change, and an action as the action', () => {
   expect(
     actionWords(
       view({
+        setting_change: { ...change, label: "This chat's approval level" },
+      }),
+    ),
+  ).toBe("Change this chat's approval level?");
+  expect(
+    actionWords(
+      view({
         setting_change: {
           ...change,
           label: 'Dream Cycle',

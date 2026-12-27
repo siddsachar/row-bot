@@ -924,7 +924,7 @@ export default function OverviewHome({
         label: work
           ? `Review agent work in ${title}`
           : goal
-            ? `Answer the goal in ${title}`
+            ? `Answer Keep going in ${title}`
             : `Review approval in ${title}`,
         onOpen: () => onOpenConversation(row.id),
         actions: work && (

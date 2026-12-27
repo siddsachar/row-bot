@@ -181,8 +181,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 
 - **Keep going until it's done** - press **∞** beside Send, or type `/keepgoing` and what to do, and Row-Bot keeps
   working until it's done. One row above the message box shows how long it has run, its tokens and what it costs, with
-  **Stop**. In a chat with a code folder it offers a check, such as **Check with `npm test`**, and asks before it runs
-  it. This replaces goal mode: see **Before You Upgrade**.
+  **Stop**. What you asked shows as your message, with its files. In a chat with a code folder it offers a
+  check, such as **Check with `npm test`**, and asks before it runs it. This replaces goal mode: see **Before You Upgrade**.
 - **Local models say why you're waiting** - before a model on this computer gives its first word, the chat says
   **Loading the model…** or **Reading your message…** instead of Waiting for the model….
 - **Row-Bot links to your other chats** - ask it to find a chat, and its answer has a link that opens it, under the

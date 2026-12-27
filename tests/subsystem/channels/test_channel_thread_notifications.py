@@ -266,7 +266,7 @@ def test_goal_terminal_notification_is_compact_and_deduped(tmp_path, reload_for_
     assert thread_notifications.notify_agent_run_terminal("goal-goal-1") is True
 
     assert [(msg.target, msg.text) for msg in channel.messages] == [
-        ("conversation-1", "Goal completed: ship channel parity")
+        ("conversation-1", "Keep going finished: ship channel parity")
     ]
     notification = tasks.get_channel_thread_notification("goal_terminal:goal-1:completed")
     assert notification and notification["status"] == "delivered"
@@ -275,7 +275,7 @@ def test_goal_terminal_notification_is_compact_and_deduped(tmp_path, reload_for_
         if getattr(msg, "type", "") == "ai"
     ]
     assert [getattr(msg, "content", "") for msg in ai_messages] == [
-        "Goal completed: ship channel parity"
+        "Keep going finished: ship channel parity"
     ]
 
     assert thread_notifications.notify_agent_run_terminal("goal-goal-1") is True

@@ -14,7 +14,9 @@ export const LONG_REASON = 700;
  * the server marks as one, the action itself: "Restart Telegram?".
  */
 export function settingChangeTitle(change: SettingChange): string {
-  return change.action ? `${change.after}?` : `Change ${change.label}?`;
+  if (change.action) return `${change.after}?`;
+  // "This chat's approval level" reads on inside the question.
+  return `Change ${change.label.replace(/^This /, 'this ')}?`;
 }
 
 /** The action in the card's own words: "Commit changes?", "Turn on Web Search?". */

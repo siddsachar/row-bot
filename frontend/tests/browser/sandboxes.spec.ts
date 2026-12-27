@@ -614,7 +614,7 @@ test('Try in a sandbox on a workflow says it opens in a new tab, brings it into 
   await expect(agentSheet).toHaveCount(0);
   await library.getByRole('button', { name: `Delete ${copy}` }).click();
   await library
-    .getByRole('region', { name: 'Goal or profile change review' })
+    .getByRole('region', { name: 'Profile change review' })
     .getByRole('button', { name: 'Confirm removal' })
     .click();
   await expect(

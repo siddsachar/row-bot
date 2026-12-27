@@ -623,7 +623,7 @@ it('names the profile in its delete confirmation and keeps it on Keep profile', 
     screen.getByRole('button', { name: 'Delete Focused Writer' }),
   );
   const review = await screen.findByRole('region', {
-    name: 'Goal or profile change review',
+    name: 'Profile change review',
   });
   expect(
     within(review).getByRole('heading', { name: 'Delete “Focused Writer”?' }),
@@ -636,7 +636,7 @@ it('names the profile in its delete confirmation and keeps it on Keep profile', 
   fireEvent.click(within(review).getByRole('button', { name: 'Keep profile' }));
   await waitFor(() =>
     expect(
-      screen.queryByRole('region', { name: 'Goal or profile change review' }),
+      screen.queryByRole('region', { name: 'Profile change review' }),
     ).not.toBeInTheDocument(),
   );
   expect(props.executeProfile).not.toHaveBeenCalled();

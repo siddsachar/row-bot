@@ -5208,6 +5208,7 @@
                 "agent_guidance",
                 "page",
                 "surface",
+                "keep_going",
                 "personal_model_fallback",
                 "linked",
                 "backup_model",

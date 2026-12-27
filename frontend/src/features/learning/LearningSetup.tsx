@@ -146,7 +146,7 @@ export function LearningSetupSheet({
                       setSource('workflows_and_goals', event.target.checked)
                     }
                   />
-                  <span>Workflows and goals</span>
+                  <span>Workflows and Keep going</span>
                 </label>
                 <label className="check-field learning-check">
                   <input

@@ -4795,6 +4795,8 @@ class GoalCommandPayload(WireModel):
     # A start (B3): what done means, and the command that must exit 0 first. An edit changes one of them.
     done_means: str | None = Field(default=None, max_length=1000)
     check_command: str | None = Field(default=None, max_length=500)
+    # The files sent with a start: they show with the person's message, and the first step reads them.
+    attachment_refs: list[str] = Field(default_factory=list, max_length=32)
 
 
 class GoalReview(GoalCommandPayload):
@@ -8292,6 +8294,8 @@ class ChatFileDeleteResult(WireModel):
 class OutputPage(WireModel):
     """A chat's outputs, or every chat's (Library › Media, the phone's Files): newest first."""
     items: list[OutputView] = Field(max_length=500)
+    # One chat's, with what was made in it: the files the person added, newest first.
+    added: list[OutputView] = Field(default_factory=list, max_length=200)
     # One chat's: what was deleted from it and can still be undone, newest first.
     deleted: list[DeletedChatFile] = Field(default_factory=list, max_length=200)
     counts: OutputCounts | None = None
@@ -12094,7 +12098,7 @@ class TranscriptRow(WireModel):
     # model finished a turn the personal model got stuck on.
     # "backup_model" is the quiet line where the backup model took over a turn (#140).
     # "watch": Row-Bot's own line that a watch ran out (B4), written without a model turn.
-    note: Literal["continuation", "agent_task", "agent_guidance", "page", "surface", "personal_model_fallback",
+    note: Literal["continuation", "agent_task", "agent_guidance", "page", "surface", "keep_going", "personal_model_fallback",
                   "linked", "backup_model", "watch"] | None = None
     # The person sent it while Row-Bot worked, and that turn read it: it began no turn of its own.
     mid_turn: bool = False

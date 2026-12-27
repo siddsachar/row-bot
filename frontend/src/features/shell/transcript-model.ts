@@ -59,6 +59,14 @@ export function tracedAgents(groups: TranscriptTraceGroup[]): TracedAgent[] {
 }
 
 /**
+ * What the person sent themself: a plain message, one sent from a page, or the
+ * one that started Keep going. Any other note is Row-Bot's own line.
+ */
+export function isPersonsMessage(row: { note?: string | null }): boolean {
+  return !row.note || row.note === 'page' || row.note === 'keep_going';
+}
+
+/**
  * Where a speaker's turn begins (B271): a person's message after anything
  * else, the first reply after it. Follow-up rows of the same turn (more
  * activity, the next block of the reply) do not begin one.

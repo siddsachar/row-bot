@@ -236,6 +236,8 @@ OutputKind = Literal["video", "image", "audio", "document", "file"]
 OUTPUT_KINDS: tuple[OutputKind, ...] = ("video", "image", "audio", "document", "file")
 # Outputs in one page across chats (Library › Media, the phone's Files); ``next`` reads the one after.
 PAGE = 100
+# The newest of the person's own files a chat's details list.
+MAX_ADDED = 200
 # The newest versions an output lists (``version_count`` says how many it has).
 MAX_VERSIONS = 50
 # Files kept before roles (W1) carry none: what each one is is told by the name its tool gave it.
@@ -354,7 +356,8 @@ def outputs(*, conversation_id: str = "", show: Show = "made", query: str = "", 
     Media, the phone's Files), newest first, read from the files' stored records.
 
     *show*: what Row-Bot made (finals, else the latest draft; AI-made media is final), the files the person
-    added, or the working files made on the way. One chat's page also counts each. A page holds *limit*
+    added, or the working files made on the way. One chat's page also counts each, and its first page of what was
+    made lists the person's files too (``added``), so the chat's details need one read. A page holds *limit*
     outputs: chats are read newest first and the reading stops once the page is full, and ``next`` (pass it as
     *before*) reads the page after it.
     """
@@ -369,6 +372,8 @@ def outputs(*, conversation_id: str = "", show: Show = "made", query: str = "", 
     words = [word for word in query.casefold().split() if word]
     counts = dict.fromkeys(SHOWS, 0)
     found: list[tuple[float, dict[str, Any]]] = []
+    added: list[tuple[float, dict[str, Any]]] = []
+    lists_added = bool(conversation_id) and show == "made" and not (words or kind or before)
     for changed, folder in folders:
         # One more than a page tells whether another page follows; a folder older than that many outputs
         # holds nothing newer, and neither does any after it.
@@ -388,6 +393,9 @@ def outputs(*, conversation_id: str = "", show: Show = "made", query: str = "", 
             for name, roles in _SHOWN.items():
                 counts[name] += output["role"] in roles
             tags = tagged.get(output["ref"], [])
+            if lists_added and output["role"] in _SHOWN["uploads"]:
+                added.append((at, {**output, "conversation_title": titles[chat] or "Untitled conversation",
+                                   "tags": tags}))
             text = " ".join([output["name"], output["file_name"], titles[chat], *tags]).casefold()
             if (output["role"] not in _SHOWN[show] or (kind and output["kind"] != kind)
                     or (words and not all(word in text for word in words))
@@ -399,7 +407,9 @@ def outputs(*, conversation_id: str = "", show: Show = "made", query: str = "", 
     last = found[limit - 1] if len(found) > limit else None
     from row_bot import chat_file_delete
 
-    return {"items": [item for _, item in found[:limit]], "counts": counts if conversation_id else None,
+    added.sort(key=lambda pair: (pair[0], pair[1]["id"]), reverse=True)
+    return {"items": [item for _, item in found[:limit]], "added": [item for _, item in added[:MAX_ADDED]],
+            "counts": counts if conversation_id else None,
             "deleted": chat_file_delete.held(conversation_id)[:200] if conversation_id else [],
             "next": f"{last[0]:.6f}:{last[1]['id']}" if last else None}
 

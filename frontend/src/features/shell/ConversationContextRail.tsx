@@ -67,6 +67,8 @@ type Props = {
   /** The conversation's outputs list (W3): what it made, newest first, and its working files' count. */
   outputs?: OutputView[];
   workingCount?: number;
+  /** The files the person added to the conversation, newest first. */
+  attachedFiles?: OutputView[];
   /** Files deleted from it that can still be brought back. */
   deletedFiles?: DeletedChatFile[];
   /** Changes when the conversation may have made something: its outputs are read again. */
@@ -117,6 +119,7 @@ export default function ConversationContextRail({
   childConversation = false,
   outputs = [],
   workingCount = 0,
+  attachedFiles = [],
   deletedFiles = [],
   outputsRefresh = '',
   completedDesignId,
@@ -291,7 +294,9 @@ export default function ConversationContextRail({
               workingCount ||
               deletedFiles.length
             ? 'outputs'
-            : 'live';
+            : attachedFiles.length
+              ? 'attached'
+              : 'live';
   const firstMark = (section: typeof first) =>
     first === section ? 'true' : undefined;
   // What waits or runs for this chat shows in the live host's sections, each
@@ -307,8 +312,11 @@ export default function ConversationContextRail({
     observer.observe(host, { childList: true });
     return () => observer.disconnect();
   }, []);
+  // The person's own files don't open the details by themselves: they are in
+  // the messages they were sent with. Opened, the details list them.
+  const nothingElse = agentsEmpty && !contextLine && liveEmpty;
   const empty =
-    !ready || (first === 'live' && agentsEmpty && !contextLine && liveEmpty);
+    !ready || ((first === 'live' || first === 'attached') && nothingElse);
   useEffect(() => onEmptyChange?.(empty), [empty, onEmptyChange]);
   return (
     <aside
@@ -431,7 +439,10 @@ export default function ConversationContextRail({
                       variant="ghost"
                       actions={[
                         {
-                          label: 'Unbind resource',
+                          label:
+                            resource.binding.kind === 'artifact'
+                              ? 'Stop using this design in this chat'
+                              : 'Stop using this folder in this chat',
                           icon: <Unlink size={16} />,
                           onSelect: () => onUnbindResource(resource),
                         },
@@ -520,6 +531,40 @@ export default function ConversationContextRail({
               </div>
             ))}
           </section>
+        )}
+
+        {!!attachedFiles.length && (
+          <section
+            className="context-rail-section"
+            aria-labelledby="context-attached"
+            data-first={firstMark('attached')}
+          >
+            <h3 id="context-attached">
+              Files you added
+              {attachedFiles.length > 1 && (
+                <span className="context-count" aria-hidden>
+                  {attachedFiles.length}
+                </span>
+              )}
+            </h3>
+            <ContextOutputs
+              conversationId={conversationId}
+              conversationRevision={conversationRevision}
+              label="Files you added"
+              outputs={attachedFiles}
+              workingCount={0}
+              refresh={outputsRefresh}
+              resources={resources}
+              onUseOutputInCode={onUseOutputInCode}
+            />
+          </section>
+        )}
+
+        {ready && first === 'live' && nothingElse && (
+          <p className="muted context-rail-status context-rail-nothing">
+            Nothing here yet. Files, designs, code folders and agents of this
+            chat show here.
+          </p>
         )}
 
         {/* What it waits for, what runs for it, its workflow and linked

@@ -1427,6 +1427,11 @@
   font-size: var(--text-12);
   line-height: 28px;
 }
+.context-rail-nothing {
+  margin-inline-end: calc(2 * var(--control-size) + 4px);
+  padding-block: 5px;
+  line-height: 18px;
+}
 .context-rail-body {
   display: flex;
   flex: 1 1 auto;

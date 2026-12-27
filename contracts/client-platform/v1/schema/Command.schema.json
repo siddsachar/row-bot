@@ -4266,6 +4266,14 @@
     "GoalCommandWirePayload": {
       "additionalProperties": false,
       "properties": {
+        "attachment_refs": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 32,
+          "title": "Attachment Refs",
+          "type": "array"
+        },
         "check_command": {
           "anyOf": [
             {

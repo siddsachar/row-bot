@@ -181,3 +181,51 @@ def test_profile_route_keeps_private_instructions_out_of_reads(service):
             headers=headers,
         )
         assert missing.status_code == 404
+
+
+def _start(client, headers, conversation, **fields):
+    """Review and start Keep going, as the message box does; the last answer."""
+    payload = {"conversation_id": conversation, "goal_id": None, "revision": "none", "operation": "start",
+               "reason": None, **fields}
+    review = client.post(f"/api/v1/conversations/{conversation}/goals/review", headers=headers, json=payload)
+    if review.status_code != 200:
+        return review
+    command_id = str(uuid4())
+    return client.post(f"/api/v1/conversations/{conversation}/goals/commands",
+                       headers={**headers, "Idempotency-Key": command_id},
+                       json={"command_id": command_id, "client_session_id": headers["X-Client-Session"],
+                             "type": "goal.control", "expected_revision": "0",
+                             "payload": {**payload, "review_id": review.json()["review_id"]}})
+
+
+def test_keep_going_shows_the_persons_message_with_its_files(service):
+    """U19: the task is in the chat like any message, once, with what was attached to it."""
+    from row_bot import threads
+    from row_bot.application.attachments import register_attachment
+
+    def no_answer(*_args, **_kwargs):
+        raise RuntimeError("no model answers in this test")
+        yield
+
+    service.stream_factory = no_answer  # The message is kept whatever becomes of the reply.
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        conversation, other = _conversation(client, headers), _conversation(client, headers)
+        mine = register_attachment(conversation, "notes.txt", b"Synthetic notes")["attachment_ref"]
+        theirs = register_attachment(other, "other.txt", b"Synthetic other")["attachment_ref"]
+        task = "Sort the notes by day"
+        threads._set_thread_model_override(conversation, "fixture/model")
+
+        refused = _start(client, headers, conversation, objective=task, attachment_refs=[theirs])
+        assert refused.status_code == 403, refused.text
+        started = _start(client, headers, conversation, objective=task, attachment_refs=[mine])
+        assert started.status_code == 200, started.text
+        for handle in service.registry.active(conversation):
+            assert handle.producer_done.wait(10)
+        assert settle_background(10)
+
+        page = client.get(f"/api/v1/conversations/{conversation}/transcript", headers=headers)
+        assert page.status_code == 200, page.text
+        [row] = [row for row in page.json()["rows"] if row["role"] == "user" and row.get("note") == "keep_going"]
+        assert [block["text"] for block in row["blocks"] if block["type"] in {"text", "markdown"}] == [task]
+        assert [block["attachment_ref"] for block in row["blocks"] if block["type"] == "attachment"] == [mine]

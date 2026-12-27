@@ -21,6 +21,7 @@ import {
   Cpu,
   Eye,
   GraduationCap,
+  Infinity as KeepGoingIcon,
   KeyRound,
   Pencil,
   RefreshCw,
@@ -1023,6 +1024,13 @@ export const TranscriptMessage = memo(function TranscriptMessage({
           <small className="message-source">
             <LayoutTemplate size={14} aria-hidden />
             Sent from a page
+          </small>
+        )}
+        {row.note === 'keep_going' && (
+          // The person's message with ∞ on: Row-Bot goes on with it until it's done (5.6 K1).
+          <small className="message-source">
+            <KeepGoingIcon size={14} aria-hidden />
+            Keep going
           </small>
         )}
         {row.note === 'surface' && (

@@ -151,8 +151,9 @@ def _switch(on: bool) -> Value:
 def _change(setting: Setting, before: Value | None, after: Value, apply: Callable[[], str], *,
             title: str = "", description: str = "", cancelled: str = "", action: Action | None = None) -> Change:
     words = f"{before.words} → {after.words}" if before is not None else after.words
+    named = f"t{setting.label[1:]}" if setting.label.startswith("This ") else setting.label
     return Change(setting.id, setting.label, setting.where, setting.href, before, after, setting.tier,
-                  title or f"Change {setting.label}", description or f"{setting.label}: {words}", apply,
+                  title or f"Change {named}", description or f"{setting.label}: {words}", apply,
                   cancelled or f"{setting.label} wasn't changed.", action=action)
 
 

@@ -303,6 +303,14 @@
   "additionalProperties": false,
   "description": "A chat's outputs, or every chat's (Library \u203a Media, the phone's Files): newest first.",
   "properties": {
+    "added": {
+      "items": {
+        "$ref": "#/$defs/OutputView"
+      },
+      "maxItems": 200,
+      "title": "Added",
+      "type": "array"
+    },
     "counts": {
       "anyOf": [
         {

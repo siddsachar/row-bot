@@ -2967,7 +2967,10 @@ const CATALOG: Record<string, Entry> = {
     "Keep going in a channel conversation can't have a check.",
     'none',
   ],
-  goal_library_too_large: ['There are too many saved goals to show.', 'none'],
+  goal_library_too_large: [
+    'Keep going has too many saved runs to show.',
+    'none',
+  ],
   goal_operation_unconfirmed: [
     "Row-Bot couldn't confirm the change. Check Keep going's row before trying again.",
     'review',

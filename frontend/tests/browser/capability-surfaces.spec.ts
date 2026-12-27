@@ -165,7 +165,7 @@ test('Keep going lives in the conversation and Agent Profiles in Settings, both 
     row.getByText('Fixture goal: both steps are done.', { exact: true }),
   ).toBeVisible();
   await expect(
-    page.getByRole('note').filter({ hasText: 'Goal · turn 2' }),
+    page.getByRole('note').filter({ hasText: 'Keep going · turn 2' }),
   ).toHaveCount(1);
   await expect(infinity).toHaveAttribute('aria-pressed', 'false');
   await assertNoOverflow(page);
@@ -214,7 +214,7 @@ test('Keep going lives in the conversation and Agent Profiles in Settings, both 
   await page.keyboard.press('Enter');
   const owner = page
     .getByRole('dialog', { name: 'Agents', exact: true })
-    .getByRole('region', { name: 'Goals and agents', exact: true });
+    .getByRole('region', { name: 'Agent profiles', exact: true });
   const profiles = owner.getByRole('region', {
     name: 'Agents',
     exact: true,

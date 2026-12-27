@@ -159,7 +159,7 @@ class GoalTool(BaseTool):
 
     @property
     def display_name(self) -> str:
-        return "Goal"
+        return "Keep going"
 
     @property
     def description(self) -> str:

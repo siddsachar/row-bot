@@ -153,8 +153,14 @@ test('slash commands run with their argument instead of reaching the model', asy
   await expect(row.getByText('Done', { exact: true })).toBeVisible();
   await screenshot(page, testInfo, 'goal-done');
   await expect(
-    page.getByRole('note').filter({ hasText: /^Goal · turn \d$/ }),
-  ).toHaveCount(2);
+    page.getByRole('note').filter({ hasText: /^Keep going · turn \d$/ }),
+  ).toHaveCount(1);
+  // What the person asked for is in the chat like any other message, once.
+  await expect(
+    page
+      .getByRole('article', { name: 'You message' })
+      .filter({ hasText: 'Two quick fixture steps' }),
+  ).toHaveCount(1);
   await expect(composer(page)).toHaveValue('');
   expect(
     (await conversationState(page, conversation)).conversation

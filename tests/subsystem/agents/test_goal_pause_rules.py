@@ -91,7 +91,8 @@ def test_keep_going_carries_on_after_any_restart_and_a_channel_goal_pauses_with_
     assert goals.get_goal(waiting["id"])["status"] == "waiting_approval"
     assert goals.get_goal(already["id"])["last_reason"] == "Paused by user."
     assert [(notice.title, notice.message, notice.requested) for notice in notices.since(0)] == [
-        ("Goals paused", "1 goal paused when Row-Bot closed. Resume from its conversation to continue.", True),
+        ("Keep going is paused",
+         "One chat was still keeping going when Row-Bot closed. Press Keep going in it to continue.", True),
     ]
     # Once Row-Bot is ready, each chat's run takes its next step, saying so in the chat.
     assert conversation_followups.continue_goals_after_restart(object()) == 2

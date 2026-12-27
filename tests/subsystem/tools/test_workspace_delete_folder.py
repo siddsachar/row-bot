@@ -12,6 +12,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import os
+
 import pytest
 
 pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
@@ -79,6 +81,26 @@ def test_a_link_to_a_folder_is_deleted_as_a_link_and_what_it_leads_to_stays(file
     files.delete.invoke({"file_path": "shortcut"})
 
     assert (files.elsewhere / "theirs" / "c.txt").is_file()
+
+
+def test_what_is_behind_a_link_is_not_counted_and_stays(files):
+    """The link in the folder is one item; the files it leads to are neither counted nor deleted."""
+    theirs, link = files.elsewhere / "theirs", files.workspace / "drafts" / "shared"
+    theirs.mkdir(parents=True)
+    for name in ("c.txt", "d.txt"):
+        (theirs / name).write_text("kept\n")
+    if os.name == "nt":
+        import _winapi
+
+        _winapi.CreateJunction(str(theirs), str(link))
+    else:
+        link.symlink_to(theirs, target_is_directory=True)
+
+    result = files.delete.invoke({"file_path": "drafts"})
+
+    assert result.endswith(", with the 4 items in it.")  # Its own three, and the link.
+    assert not (files.workspace / "drafts").exists()
+    assert sorted(path.name for path in theirs.iterdir()) == ["c.txt", "d.txt"]
 
 
 def test_a_folder_with_things_in_it_outside_the_workspace_is_refused_and_kept(files):

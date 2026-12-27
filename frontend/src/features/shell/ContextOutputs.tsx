@@ -207,6 +207,7 @@ export default function ContextOutputs({
   refresh,
   resources,
   onUseOutputInCode,
+  label = 'Outputs',
 }: {
   conversationId: string;
   conversationRevision: string;
@@ -222,6 +223,8 @@ export default function ContextOutputs({
     mime: string;
     laterParts?: readonly string[];
   }) => void;
+  /** What the tiles are, for a screen reader. */
+  label?: string;
 }) {
   const { controller, artifactDesignSessions } = useRuntime();
   const overlay = useOverlay();
@@ -389,7 +392,7 @@ export default function ContextOutputs({
   return (
     <>
       {outputs.length > 0 && (
-        <Tiles label="Outputs" outputs={shown} busy={busy} actions={actions} />
+        <Tiles label={label} outputs={shown} busy={busy} actions={actions} />
       )}
       {outputs.length > FOLDED && (
         <Button

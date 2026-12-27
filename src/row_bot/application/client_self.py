@@ -132,7 +132,7 @@ def _waiting_conversations(conversations: Iterable[dict], approvals: Iterable[di
         if not asks or (row.get("id") in listed and not interrupted):
             continue
         words = ("agent work was interrupted" if interrupted
-                 else "a goal is waiting for your answer" if phase == "goal_needs_you"
+                 else "Keep going is waiting for your answer" if phase == "goal_needs_you"
                  else "agent work needs your attention" if row.get("activity_state") == "attention"
                  and phase != "waiting_approval"
                  else "waiting for your approval")

@@ -487,8 +487,8 @@ def _goal_review(
     goal_owner: Any,
 ) -> dict[str, Any]:
     validate()
-    # ``done_means`` and ``check_command`` (B3) may be left out.
-    if not isinstance(payload, dict) or set(payload) - {"done_means", "check_command"} != {
+    # ``done_means`` and ``check_command`` (B3) may be left out, and so may the files sent with it.
+    if not isinstance(payload, dict) or set(payload) - {"done_means", "check_command", "attachment_refs"} != {
         "conversation_id",
         "goal_id",
         "revision",
@@ -514,12 +514,16 @@ def _goal_review(
     check_command: str | None = None
     check: dict[str, Any] | None = None
     reason: str | None = None
+    attachment_refs = payload.get("attachment_refs") or []
     if operation == "start":
+        _check_files(conversation_id, attachment_refs)
         done_means = _bounded(payload.get("done_means"), goal_checks.DONE_MEANS_CHARS) or None
         check_command, check = _reviewed_check(conversation_id, payload)
         objective = _text(payload["objective"], 4096, required=True)
         if payload["reason"] is not None:
             raise GoalProfileCommandError("invalid_command")
+    elif attachment_refs:
+        raise GoalProfileCommandError("invalid_command")
     elif operation == "edit":
         # The person's own words for what done means replace Row-Bot's draft (5.6 K1), or the check they add.
         done_means = _bounded(payload.get("done_means"), goal_checks.DONE_MEANS_CHARS) or None
@@ -559,12 +563,13 @@ def _goal_review(
         "reason": reason,
         "done_means": done_means,
         "check_command": check_command,
+        "attachment_refs": list(attachment_refs),
         # Where the check runs, the level and what the command counts as: the person's Confirm approves
         # exactly this, and a change before it lands makes the review stale.
         "check": check,
     }
     disclosures = (
-        ["The current goal will be replaced."]
+        ["This replaces what this chat is keeping going on now."]
         if operation == "start" and current
         else []
     )
@@ -577,6 +582,19 @@ def _goal_review(
         "action_digest": admissions.keyed_digest(intent),
         "disclosures": disclosures,
     }
+
+
+def _check_files(conversation_id: str, references: object) -> None:
+    """The files sent with Keep going are this chat's own and within one upload's size, as with any message."""
+    from row_bot.application.attachments import AttachmentError
+    from row_bot.application.client_platform import ClientPlatformError, ClientPlatformService
+
+    if not isinstance(references, list) or not all(isinstance(item, str) for item in references):
+        raise GoalProfileCommandError("invalid_command")
+    try:
+        ClientPlatformService._sent_files(conversation_id, references)
+    except (AttachmentError, ClientPlatformError) as error:
+        raise GoalProfileCommandError(str(error)) from None
 
 
 def _bounded(value: object, characters: int) -> str:
@@ -828,12 +846,15 @@ def _execute_goal(
     operation = review["operation"]
     conversation_id = review["conversation_id"]
     if operation == "start":
+        from row_bot.pasted_keys import scrub  # A pasted key never reaches the chat or the model (V17).
+
         return goal_owner.start_goal(
             conversation_id,
-            review["objective"],
+            scrub(review["objective"]).text,
             replace=True,
             done_means=review["done_means"] or "",
             check=review["check"],
+            attachment_refs=review["attachment_refs"],
         )
     goal_id = review["goal_id"]
     revision = int(review["revision"])
@@ -848,7 +869,7 @@ def _execute_goal(
             goal_owner.restart_token_window(goal_id)
     status, verdict, default_reason, finish = {
         "pause": ("paused", "paused", "Paused by user.", ""),
-        "resume": ("active", "continue", "Goal resumed.", ""),
+        "resume": ("active", "continue", "Resumed.", ""),
         "complete": ("completed", "complete", "Marked complete.", "completed"),
         "clear": ("cleared", "paused", "Cleared by user.", "stopped"),
     }[operation]

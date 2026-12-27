@@ -83,12 +83,14 @@ it('shows a follow-up as a quiet note, not as the person’s message', () => {
     message_id: 'note-1',
     role: 'user',
     note: 'continuation',
-    blocks: [{ id: 'b', type: 'markdown', text: 'Goal · turn 2 of 10' }],
+    blocks: [{ id: 'b', type: 'markdown', text: 'Keep going · turn 2 of 10' }],
     tool_call_ids: [],
     tool_call_id: '',
   } as unknown as TranscriptRow;
   render(<TranscriptMessage row={row} conversationId="conversation-a" />);
-  expect(screen.getByRole('note')).toHaveTextContent('Goal · turn 2 of 10');
+  expect(screen.getByRole('note')).toHaveTextContent(
+    'Keep going · turn 2 of 10',
+  );
   expect(screen.queryByRole('article')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Copy message' })).toBeNull();
 });

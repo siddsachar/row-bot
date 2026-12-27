@@ -5470,6 +5470,40 @@ it('makes the next message the aim with ∞ on, then turns ∞ off (5.6 K1)', as
   );
 });
 
+it('takes the attached files with Keep going and clears them from the message box (U19)', async () => {
+  withKeepGoing();
+  const file = {
+    attachment_ref: 'conversation-a:0b0e7d5e-0000-4000-8000-000000000001',
+    name: 'notes.txt',
+    mime_type: 'text/plain',
+    size_bytes: 12,
+    revision: '1',
+  } as AttachmentView;
+  mock.drafts.set('conversation-a', {
+    text: '/keepgoing Sort the notes by day',
+    attachments: [file],
+  });
+  conversation();
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  });
+  await waitFor(() =>
+    expect(mock.reviewGoal).toHaveBeenCalledWith(
+      'conversation-a',
+      expect.objectContaining({
+        objective: 'Sort the notes by day',
+        attachment_refs: [file.attachment_ref],
+      }),
+    ),
+  );
+  await waitFor(() =>
+    expect(mock.drafts.get('conversation-a')).toMatchObject({
+      text: '',
+      attachments: [],
+    }),
+  );
+});
+
 it('asks before /goal … check: starts, saying where the check runs (B3)', async () => {
   withCommands();
   mock.goals.mockResolvedValue({
@@ -5644,6 +5678,8 @@ it('keeps empty Conversation details out of a wide chat; its toggle still opens 
   expect(
     within(details).getByRole('button', { name: 'Add resource' }),
   ).toBeVisible();
+  // …and they say what shows here, never an empty pane (U20).
+  expect(within(details).getByText(/^Nothing here yet\./)).toBeVisible();
   // Closed again, nothing is remembered as hidden for chats with content.
   fireEvent.click(toggle);
   expect(details).not.toBeVisible();
@@ -6485,6 +6521,39 @@ it('Edit and resend forks before the message, opens the fork and sends the new t
         target === 'conversation-a' && type === 'conversation.submit',
     ),
   ).toEqual([]);
+});
+
+it('Edit and resend of a message that started Keep going starts it again in the fork (U19)', async () => {
+  withKeepGoing();
+  const composer = mock.state.workspace!.composer!;
+  forkable();
+  mock.state.projection!.rows = mock.state.projection!.rows.map((row) =>
+    row.message_id === 'u2' ? { ...row, note: 'keep_going' as const } : row,
+  );
+  mock.state.workspace!.composer = composer;
+  const rendered = render(<Conversation onPanel={vi.fn()} />);
+  const lisbon = screen
+    .getAllByRole('article', { name: 'You message' })
+    .find((item) => item.textContent?.includes('Lisbon'))!;
+  await userEvent.click(
+    within(lisbon).getByRole('button', { name: 'Edit and resend' }),
+  );
+  const field = within(lisbon).getByRole('textbox', {
+    name: 'Edit your message',
+  });
+  await userEvent.clear(field);
+  await userEvent.type(field, 'Porto{Enter}');
+  mock.state.workspace!.composer = { ...composer, conversation_id: 'fork-1' };
+  await act(async () => rendered.rerender(<Conversation onPanel={vi.fn()} />));
+  await waitFor(() =>
+    expect(mock.reviewGoal).toHaveBeenCalledWith(
+      'fork-1',
+      expect.objectContaining({ operation: 'start', objective: 'Porto' }),
+    ),
+  );
+  expect(
+    mock.intent.mock.calls.some(([, type]) => type === 'conversation.submit'),
+  ).toBe(false);
 });
 
 it('Fork from here opens a new conversation from a reply, and its first line links back (B5)', async () => {

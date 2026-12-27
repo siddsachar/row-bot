@@ -663,10 +663,12 @@ def _is_link(path: Path) -> bool:
 def _folder_items(target: Path) -> int:
     """How many files and folders *target* holds at every depth (links not followed), counted to _COUNT_CAP + 1."""
     count = 0
-    for _root, folders, files in os.walk(target):
+    for root, folders, files in os.walk(target):
         count += len(folders) + len(files)
         if count > _COUNT_CAP:
             break
+        # A junction is a folder to os.walk: what it leads to stays, so it isn't counted.
+        folders[:] = [name for name in folders if not _is_link(Path(root) / name)]
     return count
 
 

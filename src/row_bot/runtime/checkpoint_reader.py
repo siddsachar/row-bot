@@ -22,8 +22,9 @@ from typing import Any
 _PUBLIC_REFERENCE = re.compile(r"^[A-Za-z0-9:_-]{1,256}$")
 # Inputs the server started, shown as a short note instead of the person's
 # bubble: a follow-up step, a delegated agent's task and its parent's messages.
-# "linked": a message from another conversation (5.3.1 C).
-PUBLIC_NOTES = frozenset({"continuation", "agent_task", "agent_guidance", "page", "surface", "linked"})
+# "linked": a message from another conversation (5.3.1 C). "keep_going": the person's own message that started
+# Keep going, their words shown and the prompt around them left to the model.
+PUBLIC_NOTES = frozenset({"continuation", "agent_task", "agent_guidance", "page", "surface", "linked", "keep_going"})
 # A workflow run's line shows at most this many messages left for it, each cut to this many characters.
 MAX_HELD_SHOWN = 10
 # A turn's recalled memories listed under its reply (G2): saved memories' ids, at most this many.
@@ -544,6 +545,7 @@ class BlobReader:
                             break
                     current = self.end(current)
         content_position = fields.get("content")
+        public_text: str | None = None
         attachments: list[dict[str, Any]] = []
         media: list[dict[str, Any]] = []
         media_error = ""
@@ -577,6 +579,7 @@ class BlobReader:
                 self._note_turn_context(metadata["row_bot_turn_context"])
                 return None
             if name == "HumanMessage":
+                stored_position = content_position
                 mid_turn = "mid_turn" in metadata and self._public_scalar(metadata["mid_turn"], 0) is True
                 public_position = metadata.get("platform_public_content")
                 if public_position is not None and self.node(public_position).kind == "str":
@@ -585,6 +588,10 @@ class BlobReader:
                     candidate = self.text(metadata["platform_note"], 32)
                     if candidate in PUBLIC_NOTES:
                         note = candidate
+                if note == "continuation" or (not note and public_position is None):
+                    earlier = self._earlier_keep_going(stored_position, content_position, note)
+                    if earlier is not None:
+                        note, public_text = earlier
                 if "platform_attachments" in metadata:
                     attachments = self.safe_attachments(metadata["platform_attachments"])
                 if "row_bot_ui" in metadata:
@@ -645,6 +652,7 @@ class BlobReader:
         answered_by = ("personal_model" if name == "AIMessage" and not note and not tool_ids and not tool_ids_lazy
                        and "response_metadata" in fields and self.personal_model(fields["response_metadata"]) else "")
         return {"message_id": identity, "role": roles[name], "content_position": content_position,
+                "public_text": public_text,
                 "tool_call_ids": tool_ids, "tool_calls": tool_calls,
                 "tool_calls_position": None if note else fields.get("tool_calls"), "tool_ids_lazy": tool_ids_lazy,
                 "tool_call_id": self.text(fields["tool_call_id"]) if "tool_call_id" in fields else "",
@@ -653,6 +661,32 @@ class BlobReader:
                 "linked_from": linked_from, "from_editor": from_editor, "held": held, "kept_out": kept_out,
                 "approval_id": approval_id, "chart_position": chart_position, "chart_label": chart_label,
                 "cut_short": cut_short, "answered_by": answered_by}
+
+    def _starts(self, position: int | None, text: str) -> bool:
+        """Whether the string stored at *position* starts with *text*, reading no more of it than that."""
+        if position is None:
+            return False
+        node, start = self.node(position), text.encode("utf-8")
+        if node.kind != "str" or node.size < len(start):
+            return False
+        self.blob.seek(node.body)
+        return self._read(len(start)) == start
+
+    def _earlier_keep_going(self, stored: int | None, shown: int | None, note: str) -> tuple[str, str] | None:
+        """(note, words) of a message Keep going saved before 5.6, when a chat kept only the prompt written for
+        the model: the person's message for the first one, and the name its steps' notes have now."""
+        if self._starts(stored, "[Goal mode started]\n"):
+            from row_bot.goals import words_in_first_prompt
+
+            words = words_in_first_prompt(self.text(stored, maximum=256 * 1024))
+            if words:
+                return "keep_going", words
+        elif not note and (self._starts(stored, "[Goal continuation]\nObjective: ")
+                           or self._starts(stored, "[Goal check failed]\nObjective: ")):
+            return "continuation", "Keep going"  # A chat app's, saved as if the person had written it.
+        if note == "continuation" and self._starts(shown, "Goal · turn "):
+            return note, "Keep going" + self.text(shown)[len("Goal"):]
+        return None
 
     def personal_model(self, position: int) -> bool:
         """Whether a reply came from a Learning personal-model version (its model's reserved name),
@@ -732,6 +766,9 @@ class BlobReader:
 
     def content_chunks(self, record: dict) -> Iterator[bytes]:
         position = record.get("content_position")
+        if record.get("public_text") is not None:
+            yield json.dumps([{"type": "text", "text": record["public_text"]}], ensure_ascii=False).encode("utf-8")
+            return
         yield b"["
         if position is not None:
             content = self.node(position)
@@ -755,6 +792,9 @@ class BlobReader:
 
     def public_text_chunks(self, record: dict) -> Iterator[str]:
         """Yield only public text, never JSON structure or nontext metadata."""
+        if record.get("public_text") is not None:
+            yield record["public_text"] + "\n"
+            return
         position = record.get("content_position")
         if position is None:
             return
@@ -785,6 +825,8 @@ class BlobReader:
 
     def text_only(self, record: dict) -> bool:
         """Whether public text blocks represent the complete native content."""
+        if record.get("public_text") is not None:
+            return True
         position = record.get("content_position")
         if position is None:
             return False

@@ -10,7 +10,7 @@ import sqlite3
 import threading
 import uuid
 from dataclasses import dataclass
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Iterable, Mapping
 
 from row_bot.agent_runs import (
     append_agent_event,
@@ -258,7 +258,7 @@ def _goal_from_row(row: sqlite3.Row | Mapping[str, Any] | None) -> dict[str, Any
     if row is None:
         return None
     data = dict(row)
-    for field in ("evidence_json", "subgoals_json", "blockers_json"):
+    for field in ("evidence_json", "subgoals_json", "blockers_json", "attachment_refs_json"):
         data[field] = _parse_json(data.get(field), list_ok=True)
     for field in ("check_approval", "check_result_json"):
         data[field] = _parse_json(data.get(field))
@@ -376,6 +376,7 @@ def start_goal(
     replace: bool = True,
     done_means: str = "",
     check: Mapping[str, Any] | None = None,
+    attachment_refs: Iterable[str] = (),
 ) -> dict[str, Any]:
     """Create or replace the thread's Keep going run (its goal).
 
@@ -383,7 +384,8 @@ def start_goal(
     stops it, or it needs them (5.6 K1). ``done_means`` says what done means;
     without one, Row-Bot drafts it in the first turn. ``check`` is the command
     the person set and approved in the review (``goal_checks.review_check``),
-    which must exit 0 before it counts as done (B3).
+    which must exit 0 before it counts as done (B3). ``attachment_refs``: the
+    files the person sent with it, which go with their message in the chat.
     """
     _ensure_goal_schema()
     thread_id = str(thread_id or "").strip()
@@ -402,7 +404,7 @@ def start_goal(
         try:
             conn.execute(
                 "UPDATE thread_goals SET status = 'cleared', updated_at = ?, "
-                "last_reason = 'Replaced by a new goal.' "
+                "last_reason = 'Replaced by something new to keep going on.' "
                 "WHERE thread_id = ? AND status IN ('active', 'paused', 'waiting_approval', 'blocked')",
                 (now, thread_id),
             )
@@ -415,12 +417,12 @@ def start_goal(
         run_id=run_id,
         kind="goal",
         status="running",
-        status_message="Goal active",
+        status_message="Keeping going",
         parent_thread_id=thread_id,
         thread_id=thread_id,
         goal_id=goal_id,
         profile_id=profile_ref,
-        display_name=f"Goal: {_short_objective(objective)}",
+        display_name=f"Keep going: {_short_objective(objective)}",
         prompt=objective,
         max_turns=0,
         turns_used=0,
@@ -432,22 +434,24 @@ def start_goal(
             "(id, thread_id, objective, status, created_at, updated_at, turns_used, max_turns, "
             "last_verdict, last_reason, last_progress, evidence_json, subgoals_json, blockers_json, "
             "active_run_id, last_turn_id, continuation_key, max_minutes, window_started_at, "
-            "done_means, check_command, check_workspace_id, check_approval, check_state, check_result_json) "
+            "done_means, check_command, check_workspace_id, check_approval, check_state, check_result_json, "
+            "attachment_refs_json) "
             "VALUES (?, ?, ?, 'active', ?, ?, 0, 0, 'continue', ?, '', '[]', '[]', '[]', ?, '', '', 0, ?, "
-            "?, ?, ?, ?, '', '')",
+            "?, ?, ?, ?, '', '', ?)",
             (
                 goal_id,
                 thread_id,
                 objective,
                 now,
                 now,
-                "Goal started.",
+                "Started.",
                 run_id,
                 now,
                 done_means,
                 check_command,
                 str((check or {}).get("workspace_id") or "") if check_command else "",
                 json.dumps(approval, sort_keys=True) if approval else "",
+                json.dumps([str(ref) for ref in attachment_refs]),
             ),
         )
         conn.commit()
@@ -478,7 +482,7 @@ def resume_goal(thread_id: str) -> dict[str, Any] | None:
     goal = _set_current_goal_status(
         thread_id,
         "active",
-        reason="Goal resumed.",
+        reason="Resumed.",
         verdict="continue",
         source_statuses=("paused", "blocked", "waiting_approval"),
     )
@@ -561,7 +565,7 @@ def complete_goal(thread_id: str, *, reason: str = "Marked complete.") -> dict[s
     )
 
 
-def block_goal(thread_id: str, *, reason: str = "Goal blocked.") -> dict[str, Any] | None:
+def block_goal(thread_id: str, *, reason: str = "It needs you.") -> dict[str, Any] | None:
     return _set_current_goal_status(
         thread_id,
         "blocked",
@@ -778,7 +782,7 @@ def request_completion(goal: Mapping[str, Any], *, source: str, reason: str = ""
     """
     revision = int(goal.get("revision") or 0)
     if not has_check(goal):
-        return set_goal_status(str(goal["id"]), "completed", reason=reason or "Goal complete.", verdict="complete",
+        return set_goal_status(str(goal["id"]), "completed", reason=reason or "Done.", verdict="complete",
                                finish_run_status="completed", expected_revision=revision)
     command = str(goal.get("check_command") or "")
     _ensure_goal_schema()
@@ -998,7 +1002,7 @@ def format_goal_status(thread_id: str) -> str:
     if not goal:
         return "Nothing is keeping going here. Use `/keepgoing <what to do>` to start."
     lines = [
-        "**Goal**",
+        "**Keep going**",
         f"Status: `{goal.get('status')}`",
         f"Objective: {goal.get('objective')}",
         f"Turns: {turn_words(goal)}",
@@ -1047,18 +1051,48 @@ def stuck_line(why: str) -> str:
     return f"Stuck: {why.strip()} Tell me what to try, or press Keep going."
 
 
+_FIRST_PROMPT = "[Goal mode started]\nObjective: "
+_FIRST_PROMPT_WORK = "\n\nWork toward this objective now."
+_FIRST_PROMPT_DRAFT = "First call `goal_update` with `done_means`:"
+
+
+def persons_words(goal: Mapping[str, Any]) -> str:
+    """What the person asked Keep going to do, as the chat shows their message: the check they set included."""
+    objective = str(goal.get("objective") or "").strip()
+    return f"{objective} check: {goal.get('check_command')}" if has_check(goal) else objective
+
+
+def words_in_first_prompt(prompt: Any) -> str:
+    """The person's words in a run's stored first prompt; "" for any other text. Chats from before 5.6 kept
+    only the prompt, so this is where their message is read from."""
+    if not isinstance(prompt, str) or not prompt.startswith(_FIRST_PROMPT):
+        return ""
+    head, work, _rest = prompt[len(_FIRST_PROMPT):].partition(_FIRST_PROMPT_WORK)
+    if not work:
+        return ""
+    lines = head.split("\n")
+    drafted = lines[-1].startswith(_FIRST_PROMPT_DRAFT)
+    if drafted:
+        lines.pop()
+    if len(lines) > 1 and lines[-1].startswith("Before the goal counts as done, Row-Bot runs `"):
+        lines.pop()
+    if not drafted and len(lines) > 1 and lines[-1].startswith("Done means: "):
+        lines.pop()
+    return "\n".join(lines).strip()
+
+
 def build_initial_goal_prompt(goal: Mapping[str, Any]) -> str:
     objective = str(goal.get("objective") or "").strip()
     done = "".join(f"{line}\n" for line in _done_lines(goal))
     # Keep going has no form: Row-Bot says in one line what done looks like, and the person sees it (5.6 K1).
     draft = ("" if str(goal.get("done_means") or "").strip() else
-             "First call `goal_update` with `done_means`: one short line saying what finished looks like, "
+             f"{_FIRST_PROMPT_DRAFT} one short line saying what finished looks like, "
              "starting \"Done when\".\n")
     return (
-        "[Goal mode started]\n"
-        f"Objective: {objective}\n"
-        f"{done}{draft}\n"
-        "Work toward this objective now. Use the `goal_update` tool when you make meaningful progress, "
+        f"{_FIRST_PROMPT}{objective}\n"
+        f"{done}{draft}"
+        # A blank line before the work, as ``_FIRST_PROMPT_WORK`` reads it back.
+        "\nWork toward this objective now. Use the `goal_update` tool when you make meaningful progress, "
         "collect evidence, hit a blocker, choose a next step, or believe the goal is complete. "
         "Do not claim completion without evidence.\n"
         f"{_STEP_RULES}"
@@ -1218,15 +1252,15 @@ def drop_goal_limits() -> int:
 
 
 def _post_paused_at_start_notice(count: int) -> None:
-    """One in-app notice for the goals paused at start-up; each goal keeps its own Resume."""
-    goals_word = "1 goal" if count == 1 else f"{count} goals"
-    where = "its conversation" if count == 1 else "their conversations"
+    """One in-app notice for the goals paused at start-up; each goal keeps its own Keep going button."""
+    said = ("One chat was" if count == 1 else f"{count} chats were") + " still keeping going when Row-Bot closed."
+    where = "it" if count == 1 else "each one"
     try:
         from row_bot.application.app_notices import app_notices
 
         app_notices.post(
-            title="Goals paused",
-            message=f"{goals_word} paused when Row-Bot closed. Resume from {where} to continue.",
+            title="Keep going is paused",
+            message=f"{said} Press Keep going in {where} to continue.",
             source="goals",
             requested=True,
         )
@@ -1315,7 +1349,7 @@ def after_turn(
         goal = set_goal_status(
             goal["id"],
             "waiting_approval",
-            reason="Goal paused while approval is pending.",
+            reason="Paused while an approval waits.",
             verdict="paused",
         ) or goal
         return GoalContinuationDecision(goal, False, reason="approval pending", status="waiting_approval")
@@ -1334,7 +1368,7 @@ def after_turn(
     deterministic = _deterministic_goal_decision(goal)
     if deterministic == "completed":
         gated = request_completion(goal, source="deterministic",
-                                   reason=str(goal.get("last_reason") or "Goal completed."))
+                                   reason=str(goal.get("last_reason") or "Done."))
         goal = gated or get_goal(goal["id"]) or goal
         if goal.get("check_state") == "pending":
             return GoalContinuationDecision(goal, False, reason="check pending", status="active")
@@ -1343,7 +1377,7 @@ def after_turn(
         goal = set_goal_status(
             goal["id"],
             "blocked",
-            reason=str(goal.get("last_reason") or "Goal blocked."),
+            reason=str(goal.get("last_reason") or "It needs you."),
             verdict="blocked",
             finish_run_status="blocked",
         ) or goal
@@ -1384,7 +1418,7 @@ def after_turn(
     verdict, progress, reason, failing_step = _judgement(verifier_result)
     if verdict == "complete":
         updated = request_completion(latest_goal, source="verifier",
-                                     reason=reason or "Verifier agreed the goal is complete.")
+                                     reason=reason or "The check on its work agreed it's done.")
         goal = updated or get_goal(goal["id"]) or goal
         if updated and goal.get("check_state") == "pending":
             return GoalContinuationDecision(goal, False, reason="check pending", status="active")
@@ -1393,7 +1427,7 @@ def after_turn(
         updated = set_goal_status(
             goal["id"],
             "blocked",
-            reason=reason or "Verifier found the goal blocked.",
+            reason=reason or "The check on its work found it blocked.",
             verdict="blocked",
             finish_run_status="blocked",
             expected_revision=int(goal.get("revision") or 0),

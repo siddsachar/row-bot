@@ -55,8 +55,9 @@ _INLINE_PAIRED = re.compile(r"(\*\*|__|~~)(?=\S)(.+?)(?<=\S)\1")
 _INLINE_CODE = re.compile(r"`+([^`]+?)`+")
 _INLINE_LINK = re.compile(r"\[([^\]]+)\]\([^()\s]*\)")
 
-# The first message of each conversation still waiting for its first finished reply.
-_AWAITING_REPLY: dict[str, str] = {}
+# The first message of each conversation still waiting for its first finished reply, and whether its title may
+# use that reply.
+_AWAITING_REPLY: dict[str, tuple[str, bool]] = {}
 
 
 def _at_word(text: str) -> str:
@@ -111,12 +112,13 @@ def _write(conversation_id: str, name: str, *, replacing: str | None = None) -> 
         return conn.execute(query, params).rowcount == 1
 
 
-def name_first_message(conversation_id: str, text: str) -> None:
-    """Name a conversation from its first admitted message while it is named automatically."""
+def name_first_message(conversation_id: str, text: str, *, reply_too: bool = True) -> None:
+    """Name a conversation from its first admitted message while it is named automatically. ``reply_too`` False:
+    its title comes from the message alone (Keep going, whose first reply tells of a step, not of the task)."""
     try:
         if not _automatic(conversation_id):
             return
-        _AWAITING_REPLY[conversation_id] = text
+        _AWAITING_REPLY[conversation_id] = (text, reply_too)
         name = _first_words(text)
         if name:
             _write(conversation_id, name)
@@ -129,17 +131,19 @@ def after_turn(service: Any, conversation_id: str, *, status: str, reply: str, m
     try:
         if status != "completed" or service.registry.active(conversation_id):
             return
-        message = _AWAITING_REPLY.pop(conversation_id, None)
-        if message is None:
+        waiting = _AWAITING_REPLY.pop(conversation_id, None)
+        if waiting is None:
             return
+        message, reply_too = waiting
         from row_bot.application.client_platform import run_in_background
-        run_in_background(lambda: _smart_name(service, conversation_id, message, reply, model_ref),
+        run_in_background(lambda: _smart_name(service, conversation_id, message, reply, model_ref, reply_too=reply_too),
                           name="conversation-naming")
     except Exception:
         _LOG.warning("The smart name could not start for %s", conversation_id, exc_info=True)
 
 
-def _smart_name(service: Any, conversation_id: str, message: str, reply: str, model_ref: str) -> None:
+def _smart_name(service: Any, conversation_id: str, message: str, reply: str, model_ref: str, *,
+                reply_too: bool = True) -> None:
     from row_bot import threads
 
     try:
@@ -150,9 +154,11 @@ def _smart_name(service: Any, conversation_id: str, message: str, reply: str, mo
             return
         token = _titled_conversation.set(conversation_id)
         try:
-            title = _clean_title(_ask(model_ref, message, reply))
+            title = _clean_title(_ask(model_ref, message, reply if reply_too else ""))
         finally:
             _titled_conversation.reset(token)
+        if not reply_too and title and title == _clean_title(reply):
+            title = ""  # The model answered the task again instead of naming it.
         if not title:
             _LOG.info("Conversation %s keeps its first-words name: the title was empty", conversation_id)
             return
@@ -170,8 +176,10 @@ def _ask(model_ref: str, message: str, reply: str) -> str:
     from row_bot.cancellation import CancellationScope, use_cancellation_scope
     from row_bot.providers.usage_ledger import with_usage_purpose
 
-    prompt = [SystemMessage(content=_INSTRUCTION), HumanMessage(content=(
-        f"User's message:\n{message[:_MESSAGE_LIMIT]}\n\nStart of the reply:\n{reply[:_REPLY_LIMIT]}"))]
+    asked = f"User's message:\n{message[:_MESSAGE_LIMIT]}"
+    if reply:
+        asked += f"\n\nStart of the reply:\n{reply[:_REPLY_LIMIT]}"
+    prompt = [SystemMessage(content=_INSTRUCTION), HumanMessage(content=asked)]
     scope = CancellationScope()
     outcome: list[Any] = []
     conversation_id = _titled_conversation.get()

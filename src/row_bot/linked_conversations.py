@@ -729,7 +729,7 @@ def _unfinished_goal(conversation_id: str, records: list[dict[str, Any]]) -> str
     if goal is None or goal["status"] in goals.GOAL_ACTIVE_STATUSES | {"completed"}:
         return ""
     began = datetime.fromisoformat(goal["created_at"]).timestamp()
-    return (f"Its goal isn't finished ({goal['status']}): {goal.get('last_reason') or 'no reason given'}"
+    return (f"Keep going isn't finished ({goal['status']}): {goal.get('last_reason') or 'no reason given'}"
             if any(record["created_at"] < began for record in records) else "")
 
 
