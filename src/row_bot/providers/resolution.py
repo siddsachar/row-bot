@@ -124,6 +124,22 @@ def where_it_runs(resolved: Any) -> str:
     return "cloud" if known and location in {"remote", "cloud"} else "unknown"
 
 
+def where_a_model_runs(selection_ref: str) -> tuple[str, str]:
+    """``where_it_runs`` for a chosen model and, for a server the person connected, what to call that server."""
+    try:
+        resolved = resolve_provider_config(selection_ref)
+        where = where_it_runs(resolved)
+    except Exception:  # A saved choice can name anything, and its endpoint may be gone.
+        return "unknown", ""
+    if where != "remote":
+        return where, ""
+    if resolved.provider_id == "ollama":  # Its name says this computer; the person set the address.
+        from row_bot.models import _ollama_endpoint_parts
+
+        return where, _ollama_endpoint_parts()[0][:128]
+    return where, str(resolved.provider_display_name or "")[:128]
+
+
 def _resolve_custom_openai(provider: str, model_id: str, source: str) -> ResolvedProviderConfig:
     from row_bot.providers.custom import endpoint_id_from_provider_id, get_custom_endpoint
 

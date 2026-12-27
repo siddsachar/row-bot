@@ -9,6 +9,7 @@ from row_bot.providers import client_status
 from row_bot.providers.catalog import get_provider_definition, provider_billing
 from row_bot.providers.model_catalog import picker_options
 from row_bot.providers.model_visibility import ModelVisibility, annotate, read_model_visibility
+from row_bot.providers.resolution import where_a_model_runs
 from row_bot.providers.selection import format_model_choice_label, model_choice_value, parse_model_ref
 
 SURFACES = ("chat", "vision", "image", "video")
@@ -65,6 +66,7 @@ def _picker(surface: str, current: str, rows: tuple, *, enabled: bool | None = N
             "source": "configured_default" if available else "included_value",
             "available": available, "unavailable_reason": None if available else "unavailable",
             "context_window": None, "billing": provider_billing(provider_id),
+            "execution_location": where_a_model_runs(current)[0] if parsed else "unknown",
             "reason": "" if available else "This saved model is not available in the local catalog.",
         })
     current_option = next((option for option in options if option["selection_ref"] == current), None)

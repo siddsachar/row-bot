@@ -1274,10 +1274,12 @@ export type ConversationLinkView = {
 };
 export type ConversationModelStatus = {
   "backup_name"?: string;
+  "execution_location"?: "local" | "remote" | "cloud" | "unknown";
   "fix"?: "reconnect" | "choose" | null;
   "local"?: boolean;
   "reason"?: string;
   "sees_images"?: boolean | null;
+  "server_name"?: string;
   "state": "ready" | "unavailable" | "missing";
 };
 export type ConversationPinCommand = {
@@ -4199,6 +4201,7 @@ export type ModelChoice = {
   "available": boolean;
   "billing"?: "subscription" | "pay_per_use" | "credits" | "local" | null;
   "chat_only"?: boolean;
+  "execution_location"?: "local" | "remote" | "cloud" | "unknown";
   "favourite_rank"?: number | null;
   "label": string;
   "model_ref": string;
@@ -4218,6 +4221,7 @@ export type ModelPickerOption = {
   "billing"?: "subscription" | "pay_per_use" | "credits" | "local" | null;
   "chat_only"?: boolean;
   "context_window"?: number | null;
+  "execution_location"?: "local" | "remote" | "cloud" | "unknown";
   "favourite_rank"?: number | null;
   "label": string;
   "provider_id": string;
@@ -13537,10 +13541,12 @@ const wireDefs: Record<string, any> = {
 "description": "What the composer's model pill says about the conversation's model.",
 "properties": {
 "backup_name": {"default":"","maxLength":256,"title":"Backup Name","type":"string"},
+"execution_location": {"default":"unknown","enum":["cloud","local","remote","unknown"],"title":"Execution Location","type":"string"},
 "fix": {"anyOf":[{"enum":["choose","reconnect"],"type":"string"},{"type":"null"}],"default":null,"title":"Fix"},
 "local": {"default":false,"title":"Local","type":"boolean"},
 "reason": {"default":"","maxLength":256,"title":"Reason","type":"string"},
 "sees_images": {"anyOf":[{"type":"boolean"},{"type":"null"}],"default":null,"title":"Sees Images"},
+"server_name": {"default":"","maxLength":128,"title":"Server Name","type":"string"},
 "state": {"enum":["missing","ready","unavailable"],"title":"State","type":"string"},
 },
 "required": ["state"],
@@ -18753,6 +18759,7 @@ const wireDefs: Record<string, any> = {
 "available": {"title":"Available","type":"boolean"},
 "billing": {"anyOf":[{"enum":["credits","local","pay_per_use","subscription"],"type":"string"},{"type":"null"}],"default":null,"title":"Billing"},
 "chat_only": {"default":false,"title":"Chat Only","type":"boolean"},
+"execution_location": {"default":"unknown","enum":["cloud","local","remote","unknown"],"title":"Execution Location","type":"string"},
 "favourite_rank": {"anyOf":[{"maximum":256,"minimum":1,"type":"integer"},{"type":"null"}],"default":null,"title":"Favourite Rank"},
 "label": {"maxLength":256,"title":"Label","type":"string"},
 "model_ref": {"maxLength":256,"minLength":1,"title":"Model Ref","type":"string"},
@@ -18785,6 +18792,7 @@ const wireDefs: Record<string, any> = {
 "billing": {"anyOf":[{"enum":["credits","local","pay_per_use","subscription"],"type":"string"},{"type":"null"}],"default":null,"title":"Billing"},
 "chat_only": {"default":false,"title":"Chat Only","type":"boolean"},
 "context_window": {"anyOf":[{"minimum":1,"type":"integer"},{"type":"null"}],"default":null,"title":"Context Window"},
+"execution_location": {"default":"unknown","enum":["cloud","local","remote","unknown"],"title":"Execution Location","type":"string"},
 "favourite_rank": {"anyOf":[{"maximum":256,"minimum":1,"type":"integer"},{"type":"null"}],"default":null,"title":"Favourite Rank"},
 "label": {"maxLength":256,"title":"Label","type":"string"},
 "provider_id": {"maxLength":128,"title":"Provider Id","type":"string"},

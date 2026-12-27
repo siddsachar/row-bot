@@ -1,11 +1,24 @@
+import { Cloud, HardDrive, Server, type LucideIcon } from 'lucide-react';
 import type { ModelChoice } from '../../api/types';
 import { humanizeToken } from '../../ui/format';
 
-/** Providers whose models run on this machine. */
-const LOCAL_PROVIDERS = new Set(['ollama', 'lmstudio', 'lm_studio', 'local']);
-
-export function isLocalProvider(providerId: string) {
-  return LOCAL_PROVIDERS.has(providerId.toLowerCase());
+/**
+ * The icon for where a model runs, as far as Row-Bot knows: this computer, a
+ * server the person connected, or a provider's cloud. None when it doesn't know.
+ */
+export function modelPlaceIcon(
+  place: ModelChoice['execution_location'],
+): LucideIcon | null {
+  switch (place) {
+    case 'local':
+      return HardDrive;
+    case 'remote':
+      return Server;
+    case 'cloud':
+      return Cloud;
+    default:
+      return null;
+  }
 }
 
 /** "Claude Opus 4.8 - Claude Subscription" → name and provider label. */
@@ -42,6 +55,7 @@ export type ModelGroup = {
   id: string;
   label: string;
   connected: boolean;
+  /** Its models run on this computer. */
   local: boolean;
   models: ModelChoice[];
 };
@@ -65,13 +79,14 @@ export function groupModels(models: readonly ModelChoice[]): ModelGroup[] {
           PROVIDER_NAMES[model.provider_id] ||
           humanizeToken(model.provider_id),
         connected: false,
-        local: model.billing === 'local' || isLocalProvider(model.provider_id),
+        local: false,
         models: [],
       };
       groups.set(model.provider_id, group);
     }
     group.models.push(model);
     if (model.available) group.connected = true;
+    if (model.execution_location === 'local') group.local = true;
   }
   const ordered = [...groups.values()];
   return [
