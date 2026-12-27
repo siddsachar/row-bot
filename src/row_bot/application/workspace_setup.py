@@ -38,6 +38,7 @@ def _empty_workspace(command: dict, target: str, *, owner_id: str, key: str,
     result = {**(previous or {}), "command_id": command["command_id"], "setup_command_id": original,
               "status": "admitting", "resource_kind": "workspace", "setup_intent": "create",
               "draft_workspace": draft,
+              "_named_by_person": bool((previous or {}).get("_named_by_person") or _named_by_person(command["payload"])),
               "association_required": True, "confirmed_stages": (previous or {}).get("confirmed_stages", []),
               **({"conversation_id": target} if target != "resources" else {})}
     result.pop("code", None)
@@ -211,6 +212,13 @@ def _associate(kind: str, identity: str, conversation: str, revision: str,
     return resource_choice(kind, identity)
 
 
+def _named_by_person(payload: dict) -> bool:
+    """Whether the person typed a name for what they are creating (a design, a new or a draft folder)."""
+    typed = [(payload.get("artifact") or payload.get("deck") or {}).get("name"), payload.get("draft_name"),
+             (payload.get("empty_workspace") or {}).get("folder_name")]
+    return any(str(name or "").strip() for name in typed)
+
+
 def setup(service: Any, command: dict, target: str, *, owner_id: str, key: str,
           authorized_folder: Any = None, validate: Any = None) -> dict:
     from row_bot import threads
@@ -231,6 +239,7 @@ def setup(service: Any, command: dict, target: str, *, owner_id: str, key: str,
         if validate:
             validate()
         raw_previous = admissions.receipt(owner_id, str(payload["setup_command_id"])) or {}
+        previous["_named_by_person"] = bool(raw_previous.get("_named_by_person"))
         if raw_previous.get('_clone_workspace'):
             previous['_clone_workspace'] = raw_previous['_clone_workspace']
             previous, registration = _clone_workspace(command, target, owner_id=owner_id, key=key,
@@ -289,6 +298,7 @@ def setup(service: Any, command: dict, target: str, *, owner_id: str, key: str,
                     "command_id": command["command_id"], "setup_command_id": command["command_id"],
                     "status": "admitting", "resource_id": identity, "resource_kind": kind,
                     "setup_intent": intent, "association_required": True, "confirmed_stages": [],
+                    "_named_by_person": _named_by_person(payload),
                     **({"conversation_id": target} if target != "resources" else {}),
                 })
                 if payload.get("duplicate_of") is not None:
@@ -359,7 +369,8 @@ def setup(service: Any, command: dict, target: str, *, owner_id: str, key: str,
         choice = resource_choice(kind, identity, None if intent == "create" else payload.get("expected_resource_revision"))
         result = {"command_id": command["command_id"], "setup_command_id": command["command_id"],
                   "status": "partial", "resource_id": identity, "resource_kind": kind,
-                  "resource_revision": choice["revision"], "confirmed_stages": ["created"] if created else []}
+                  "resource_revision": choice["revision"], "confirmed_stages": ["created"] if created else [],
+                  "_named_by_person": intent == "create" and _named_by_person(payload)}
         if empty_result:
             if '_clone_workspace' in empty_result:
                 result.update(_clone_workspace=empty_result['_clone_workspace'],
@@ -400,7 +411,10 @@ def setup(service: Any, command: dict, target: str, *, owner_id: str, key: str,
             if threads._thread_write_blocked(conversation):
                 raise ClientPlatformError("conversation_deleting")
             if not threads._thread_exists(conversation):
-                threads.create_thread(choice["name"], thread_id=conversation)
+                # A name the person typed stays; any other is automatic, so the first message names the chat (U28).
+                threads.create_thread(choice["name"], thread_id=conversation, name_source=(
+                    threads.THREAD_NAME_SOURCE_MANUAL if result.get("_named_by_person")
+                    else threads.THREAD_NAME_SOURCE_AUTO))
         service._metadata(conversation)
         result["conversation_id"] = conversation
         if "conversation" not in result["confirmed_stages"]:

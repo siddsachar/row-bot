@@ -41,6 +41,8 @@ _COMMAND_LOCK = threading.RLock()
 _MODEL_OUTPUT = frozenset({"thinking", "thinking_token", "token", "tool_call", "tool_start", "tool_writing", "done",
                            "error", "interrupt", "provider_refusal"})
 _SENDING: set[str] = set()  # Messages whose request is still running: only that request may decide them.
+# A setup receipt's own notes, never in an answer (receipt() leaves out every "_..." one).
+_SETUP_PRIVATE = frozenset({"_empty_workspace", "_clone_workspace", "_named_by_person", "draft_workspace"})
 # A chat's approval nobody answered for this long is withdrawn (G2): its turn is long over, and an answer
 # days later would act on what the chat has since moved past.
 STALE_APPROVAL = timedelta(days=1)
@@ -1467,7 +1469,7 @@ class ClientPlatformService:
                 replay = admissions.claim_command(owner_id, idempotency_key, command, target,
                     initial_result={"_submission_id": str(submission)} if sending and submission else None)
                 if replay is not None:
-                    return {key: value for key, value in replay.items() if key not in {"_empty_workspace", "_clone_workspace", "draft_workspace"}}
+                    return {key: value for key, value in replay.items() if key not in _SETUP_PRIVATE}
                 claimed = True
                 if validate:
                     validate()
@@ -1496,7 +1498,7 @@ class ClientPlatformService:
                     )
                 result["command_id"] = command["command_id"]
                 admissions.complete_command(owner_id, idempotency_key, result)
-                return {key: value for key, value in result.items() if key not in {"_empty_workspace", "_clone_workspace", "draft_workspace"}}
+                return {key: value for key, value in result.items() if key not in _SETUP_PRIVATE}
             except admissions.AdmissionError as exc:
                 if str(exc) == "operation_uncertain" and command["type"] == "conversation.create":
                     recovered = self.receipt(owner_id, command["command_id"])

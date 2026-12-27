@@ -69,7 +69,8 @@ def _public(response, parent):
     assert response.status_code == 200, response.text
     assert str(parent) not in response.text
     assert not any(secret in response.text for secret in
-                   ("_empty_workspace", "_clone_workspace", "parent_identity", "directory_identity"))
+                   ("_empty_workspace", "_clone_workspace", "_named_by_person", "parent_identity",
+                    "directory_identity"))
     return response.json()
 
 
