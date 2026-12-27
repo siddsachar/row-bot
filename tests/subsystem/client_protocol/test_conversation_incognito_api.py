@@ -121,3 +121,44 @@ def test_the_save_card_reaches_the_app_with_its_question_and_exact_text(service)
         assert resolved.status_code == 202, resolved.text
         assert service.registry.get(resolved.json()["execution_id"]).producer_done.wait(5)
     assert answers == [True]
+
+
+def test_row_bot_never_keeps_the_unsent_text_of_an_incognito_chat(service, tmp_path, monkeypatch):
+    """It stays in the window it was written in: nothing on disk, nothing for another device."""
+    from row_bot import threads
+
+    monkeypatch.setattr(threads, "_THREAD_UI_DIR", tmp_path / "thread-ui")
+    on_disk = tmp_path / "thread-ui"
+    with _client(service) as client:
+        _, laptop = bootstrap(client)
+        _, phone = bootstrap(client)
+        chat = _command(client, laptop, "conversation.create", {"title": "Chat"}).json()["conversation_id"]
+        draft = f"/api/v1/conversations/{chat}/draft"
+
+        def save(text: str):
+            return client.put(draft, headers=laptop, json={
+                "expected_revision": client.get(draft, headers=laptop).json()["revision"],
+                "text": text, "attachment_refs": []})
+
+        # An everyday chat's goes on to the person's other devices.
+        assert save("For the meeting").status_code == 200
+        assert client.get(draft, headers=phone).json()["text"] == "For the meeting"
+
+        def turn(incognito: bool) -> None:
+            revision = _view(client, laptop, chat)["revision"]
+            assert _command(client, laptop, "conversation.incognito", {"incognito": incognito}, target=chat,
+                            revision=revision).status_code == 200
+
+        turn(True)
+        assert list(on_disk.iterdir()) == []
+        refused = save("Private")
+        assert refused.status_code == 409 and refused.json()["code"] == "draft_incognito"
+        threads.save_thread_draft(chat, "Private")
+        assert list(on_disk.iterdir()) == []
+        for headers in (laptop, phone):
+            assert client.get(draft, headers=headers).json()["text"] == ""
+            assert client.get(f"/api/v1/conversations/{chat}/open", headers=headers).json()["draft"]["text"] == ""
+
+        turn(False)
+        assert client.get(draft, headers=phone).json()["text"] == ""
+        assert save("For everyone").status_code == 200

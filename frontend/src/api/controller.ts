@@ -333,8 +333,12 @@ export class ClientController {
   private keptOver = new Map<string, string | null>();
   /** Messages on their way: their text stays in this browser until they arrive. */
   private sending = new Map<string, NonNullable<KeptDraft['sending']>>();
-  /** Everyday chats made here, which the list may not show yet. */
-  private everyday = new Set<string>();
+  /** What each save on its way to Row-Bot carries: found there later, it is no one else's. */
+  private saving = new Map<string, { text: string; refs: string[] }>();
+  /** Whether a chat made or switched here is incognito, which the list may not show yet. */
+  private madeIncognito = new Map<string, boolean>();
+  /** Chats whose unsent text was written while they were incognito: Row-Bot never gets it as a draft. */
+  private windowDrafts = new Set<string>();
   private seen = new Set<string>();
   private sequences = new Map<string, bigint>();
   private commandClaims = new Map<
@@ -814,6 +818,8 @@ export class ClientController {
       for (const id of this.dirtyDrafts) {
         const draft = this.drafts.get(id);
         if (draft) this.unsavedDrafts.set(id, draft);
+        const over = this.draftRevisions.get(id);
+        if (over) this.keptOver.set(id, over);
       }
       this.drafts.clear();
       this.draftRevisions.clear();
@@ -1572,6 +1578,8 @@ export class ClientController {
     this.draftRevisions.delete(id);
     this.draftStates.delete(id);
     this.dirtyDrafts.delete(id);
+    this.windowDrafts.delete(id);
+    this.madeIncognito.delete(id);
     this.update({
       conversations,
       typedConversations,
@@ -1746,7 +1754,12 @@ export class ClientController {
         (workspace && workspace.conversation_id !== id)
       )
         throw new Error('protocol_incompatible');
-      if (draft && !this.dirtyDrafts.has(id)) {
+      this.madeIncognito.set(id, Boolean(conversation.incognito));
+      if (draft && conversation.incognito) {
+        // Row-Bot has none: what is written here, or was before it turned incognito, stays here.
+        this.draftRevisions.set(id, draft.revision);
+        this.keepInWindow(id);
+      } else if (draft && !this.dirtyDrafts.has(id)) {
         if (this.draftRevisions.get(id) === draftBefore) {
           this.adoptSavedDraft(id, draft);
           this.draftRevisions.set(id, draft.revision);
@@ -1757,8 +1770,8 @@ export class ClientController {
         const local = this.drafts.get(id);
         // Typing while the initial read is pending must not strand an unsaved
         // draft. A pre-existing saved draft needs review before replacement,
-        // unless it already holds exactly what was typed, or is the one this
-        // browser's own text was written over.
+        // unless it already holds exactly what was typed, or is this page's
+        // own: the one the text was written over, or an earlier part of it.
         if (
           local &&
           local.text === draft.text &&
@@ -1769,12 +1782,16 @@ export class ClientController {
           this.draftStates.set(id, 'saved');
         } else if (
           (draft.text || draft.attachments.length) &&
-          this.keptOver.get(id) !== draft.revision
+          this.keptOver.get(id) !== draft.revision &&
+          !this.ownSave(id, draft)
         ) {
           this.draftStates.set(id, 'conflict');
         } else {
           void this.saveDraft(id);
         }
+      } else if (this.draftStates.get(id) === 'failed') {
+        // Row-Bot is back.
+        void this.saveDraft(id);
       }
       this.trimCleanDrafts();
       this.transcriptCursor = page.next_cursor ?? undefined;
@@ -1790,6 +1807,7 @@ export class ClientController {
         status: 'ready',
         error: null,
       });
+      this.madeIncognito.delete(id);
       this.keptOver.delete(id);
       this.keepOnDevice(id);
       if (this.visible) this.beginObservation(id, ticket, true);
@@ -2423,9 +2441,37 @@ export class ClientController {
     this.drafts.set(id, draft);
     this.draftEditCounts.set(id, this.draftEdits(id) + 1);
     this.dirtyDrafts.add(id);
+    if (this.isIncognito(id)) return this.keepInWindow(id);
+    this.windowDrafts.delete(id);
     this.keepOnDevice(id);
     this.setDraftStatus(id, 'saving');
     void this.saveDraft(id);
+  }
+  /** Undefined for a chat this window doesn't know yet. */
+  private isIncognito(id: string): boolean | undefined {
+    const chat =
+      this.state.conversation?.id === id
+        ? this.state.conversation
+        : (this.state.conversations.find((row) => row.id === id) ??
+          this.state.typedConversations?.rows.find((row) => row.id === id));
+    return this.madeIncognito.get(id) ?? chat?.incognito;
+  }
+  /**
+   * An incognito chat's unsent text stays in this window: no draft is saved,
+   * so no other device or window gets it. It stays so after the chat stops
+   * being incognito, until the person writes in it again.
+   */
+  private keepInWindow(id: string): void {
+    const { text, attachments } = this.getDraft(id);
+    if (text || attachments.length) {
+      this.windowDrafts.add(id);
+      this.dirtyDrafts.add(id);
+    } else {
+      this.windowDrafts.delete(id);
+      this.dirtyDrafts.delete(id);
+    }
+    this.keepOnDevice(id);
+    this.setDraftStatus(id, 'saved');
   }
   /**
    * Keeps what the person writes in this browser until Row-Bot has it, so a
@@ -2441,20 +2487,19 @@ export class ClientController {
     const draft = this.dirtyDrafts.has(id) ? this.getDraft(id) : null;
     const sending = this.sending.get(id) ?? null;
     if (!draft && !sending) return this.device.forget(instance, id);
-    const chat =
-      this.state.conversation?.id === id
-        ? this.state.conversation
-        : (this.state.conversations.find((row) => row.id === id) ??
-          this.state.typedConversations?.rows.find((row) => row.id === id));
-    // Never an incognito chat's, nor one's not known to be an everyday chat.
-    if (chat ? chat.incognito : !this.everyday.has(id))
-      return chat && this.forgetOnDevice(id);
-    this.device.keep(instance, id, {
-      text: draft?.text ?? '',
-      attachments: draft?.attachments ?? [],
-      revision: this.draftRevisions.get(id) ?? this.keptOver.get(id) ?? null,
-      sending,
-    });
+    const incognito = this.isIncognito(id) || this.windowDrafts.has(id);
+    this.device.keep(
+      instance,
+      id,
+      {
+        text: draft?.text ?? '',
+        attachments: draft?.attachments ?? [],
+        revision: this.draftRevisions.get(id) ?? this.keptOver.get(id) ?? null,
+        sending,
+      },
+      // Not known to be an everyday chat yet: this window alone, for now.
+      incognito === false ? 'browser' : 'window',
+    );
   }
   private forgetOnDevice(id: string): void {
     this.sending.delete(id);
@@ -2468,11 +2513,12 @@ export class ClientController {
     if (!this.device || this.deviceRead === instance) return [];
     this.deviceRead = instance;
     const onTheirWay: [string, NonNullable<KeptDraft['sending']>][] = [];
-    for (const [id, kept] of this.device.chats(instance)) {
+    for (const [id, kept, place] of this.device.chats(instance)) {
       if ((kept.text || kept.attachments.length) && !this.drafts.has(id)) {
         this.drafts.set(id, { text: kept.text, attachments: kept.attachments });
         this.dirtyDrafts.add(id);
         this.keptOver.set(id, kept.revision);
+        if (place === 'window') this.windowDrafts.add(id);
       }
       if (kept.sending && !this.sending.has(id)) {
         this.sending.set(id, kept.sending);
@@ -2519,8 +2565,30 @@ export class ClientController {
   /** Reads a chat as opening it would, without opening it. */
   readConversation = (id: string, signal?: AbortSignal) =>
     this.query(() => this.transport.openConversation?.(id, signal));
+  /**
+   * Whether the draft Row-Bot has is this page's own: a save whose answer was
+   * lost, or text the draft here still begins with. Then nothing is lost by
+   * saving over it, and nobody else wrote it.
+   */
+  private ownSave(
+    id: string,
+    saved: { text: string; attachments: import('./types').AttachmentView[] },
+  ): boolean {
+    const refs = saved.attachments.map((item) => item.attachment_ref);
+    const sent = this.saving.get(id);
+    if (sent?.text === saved.text && String(sent.refs) === String(refs))
+      return true;
+    const here = this.getDraft(id);
+    return (
+      here.text.startsWith(saved.text) &&
+      refs.every((ref) =>
+        here.attachments.some((item) => item.attachment_ref === ref),
+      )
+    );
+  }
   private async saveDraft(id: string): Promise<void> {
     if (
+      this.windowDrafts.has(id) ||
       !this.transport.saveDraft ||
       !this.draftRevisions.has(id) ||
       this.draftWrites.has(id) ||
@@ -2529,21 +2597,43 @@ export class ClientController {
       return;
     this.draftWrites.add(id);
     const authentication = this.authenticationNumber;
+    let read = false;
     try {
       while (authentication === this.authenticationNumber && !this.disposed) {
         const draft = this.drafts.get(id);
-        if (!draft) break;
+        if (!draft || this.windowDrafts.has(id)) break;
         this.setDraftStatus(id, 'saving');
-        const result = await this.transport.saveDraft(
-          id,
-          {
-            expected_revision: this.draftRevisions.get(id)!,
-            text: draft.text,
-            attachment_refs: draft.attachments.map((a) => a.attachment_ref),
-          },
-          this.lifetime.signal,
-        );
+        const refs = draft.attachments.map((a) => a.attachment_ref);
+        let result: import('./types').DraftView;
+        try {
+          result = await this.transport.saveDraft(
+            id,
+            {
+              expected_revision: this.draftRevisions.get(id)!,
+              text: draft.text,
+              attachment_refs: refs,
+            },
+            this.lifetime.signal,
+          );
+        } catch (error) {
+          if (
+            read ||
+            authentication !== this.authenticationNumber ||
+            (error as { code?: string }).code !== 'draft_revision_conflict'
+          ) {
+            // Whether it arrived isn't known: what Row-Bot has later may be this.
+            this.saving.set(id, { text: draft.text, refs });
+            throw error;
+          }
+          read = true;
+          const saved = await this.savedDraft(id, this.lifetime.signal);
+          if (!this.ownSave(id, saved)) throw error;
+          this.draftRevisions.set(id, saved.revision);
+          continue;
+        }
         if (authentication !== this.authenticationNumber) break;
+        this.saving.delete(id);
+        if (this.windowDrafts.has(id)) break; // It turned incognito meanwhile.
         this.draftRevisions.set(id, result.revision);
         this.announceDraft(id, result.revision);
         if (this.drafts.get(id) === draft) {
@@ -2554,12 +2644,16 @@ export class ClientController {
         }
       }
     } catch (error) {
-      if (authentication === this.authenticationNumber)
+      const { code } = error as { code?: string };
+      if (authentication !== this.authenticationNumber) return;
+      if (code === 'draft_incognito') {
+        // Turned incognito in another window.
+        this.madeIncognito.set(id, true);
+        this.keepInWindow(id);
+      } else
         this.setDraftStatus(
           id,
-          (error as { code?: string }).code === 'draft_revision_conflict'
-            ? 'conflict'
-            : 'failed',
+          code === 'draft_revision_conflict' ? 'conflict' : 'failed',
         );
     } finally {
       this.draftWrites.delete(id);
@@ -2579,6 +2673,7 @@ export class ClientController {
         const replace = (row: import('./types').ConversationView) =>
           row.id === conversation.id ? conversation : row;
         const typed = this.state.typedConversations;
+        this.madeIncognito.delete(id);
         this.update({
           workspace,
           conversation,
@@ -2731,6 +2826,7 @@ export class ClientController {
     if (saved.revision !== revision) throw { code: 'draft_revision_conflict' };
     if (this.draftWrites.has(id)) throw { code: 'operation_uncertain' };
     this.draftRevisions.set(id, saved.revision);
+    this.windowDrafts.delete(id);
     if (keepLocal) {
       await this.saveDraft(id);
       if (this.dirtyDrafts.has(id))
@@ -2867,8 +2963,15 @@ export class ClientController {
       /* A closed channel only costs the other window a focus re-read. */
     }
   }
+  /** Text a reload would lose or that Row-Bot is still to get; what this window keeps across one isn't. */
   hasUnsavedDraft(): boolean {
-    return this.dirtyDrafts.size > 0;
+    const instance = this.state.handshake?.instance_id;
+    return [...this.dirtyDrafts].some(
+      (id) =>
+        !this.windowDrafts.has(id) ||
+        !instance ||
+        !this.device?.read(instance, id),
+    );
   }
   async searchLibrary(
     query: string,
@@ -7098,12 +7201,12 @@ export class ClientController {
     } as Command;
     const receipt = await this.command(target, command, identity);
     onReceipt?.(receipt);
-    const { incognito } = payload as { incognito?: boolean };
-    if (type === 'conversation.create' && !incognito && receipt.conversation_id)
-      this.everyday.add(receipt.conversation_id);
-    if (target && type === 'conversation.incognito' && incognito) {
-      this.everyday.delete(target);
-      this.forgetOnDevice(target);
+    const incognito = Boolean((payload as { incognito?: boolean }).incognito);
+    if (type === 'conversation.create' && receipt.conversation_id)
+      this.madeIncognito.set(receipt.conversation_id, incognito);
+    if (target && type === 'conversation.incognito') {
+      this.madeIncognito.set(target, incognito);
+      if (incognito) this.keepInWindow(target);
     }
     // A fork opens the new conversation; the original's reads follow, as they
     // wait their turn behind the chat's live reads (a fork waited past 10 s).

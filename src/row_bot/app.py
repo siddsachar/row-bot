@@ -753,6 +753,14 @@ async def _run_startup_sequence():
     except Exception:
         logger.exception("Data folder leftover sweep failed")
 
+    # Unsent text of incognito chats that Row-Bot 5.3 to 5.5 kept on this computer.
+    try:
+        from row_bot.thread_cleanup import delete_incognito_drafts
+        with _startup_phase("incognito_drafts"):
+            delete_incognito_drafts()
+    except Exception:
+        logger.exception("Unsent text of incognito chats could not be deleted")
+
     # Deletes still offering Undo when the app stopped are finished (B343).
     try:
         from row_bot.thread_cleanup import resume_held_deletions

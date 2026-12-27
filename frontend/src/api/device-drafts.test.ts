@@ -26,7 +26,11 @@ class Server extends FixtureTransport {
     );
   }
   async saveDraft(id: string, body: DraftSave): Promise<DraftView> {
+    asked.push(body.text);
     if (!this.link.up) throw { code: 'draft_save_failed' };
+    // As Row-Bot does: it has no draft of an incognito chat.
+    if (this.conversations.find((row) => row.id === id)?.incognito)
+      throw { code: 'draft_incognito' };
     const current = this.drafts.get(id)?.revision ?? '0';
     if (body.expected_revision !== current)
       throw { code: 'draft_revision_conflict' };
@@ -49,17 +53,18 @@ class Server extends FixtureTransport {
 const drafts = new Map<string, DraftView>();
 const arrived = new Map<string, CommandReceipt['status']>();
 const link = { up: true };
+/** Every text a page tried to save as a draft with Row-Bot. */
+const asked: string[] = [];
 const pages: ClientController[] = [];
 const settled = async () => {
   for (let i = 0; i < 60; i++) await Promise.resolve();
 };
 /** The app opened anew in this browser: only what the browser and Row-Bot kept is there. */
-async function page(id = CHAT) {
+async function page(id = CHAT, incognito = false) {
   pages.splice(0).forEach((open) => open.dispose());
-  const value = new ClientController(
-    new Server(drafts, link, arrived),
-    () => 1,
-  );
+  const server = new Server(drafts, link, arrived);
+  server.conversations.find((row) => row.id === id)!.incognito = incognito;
+  const value = new ClientController(server, () => 1);
   pages.push(value);
   value.keepDraftsOnDevice(deviceDrafts);
   value.setVisible(false);
@@ -68,6 +73,12 @@ async function page(id = CHAT) {
   await settled();
   return value;
 }
+const KEPT = {
+  text: 'Private',
+  attachments: [],
+  revision: null,
+  sending: null,
+};
 const instance = (value: ClientController) =>
   value.getSnapshot().handshake!.instance_id;
 const write = (value: ClientController, text: string, id = CHAT) =>
@@ -75,6 +86,8 @@ const write = (value: ClientController, text: string, id = CHAT) =>
 
 beforeEach(() => {
   localStorage.clear();
+  sessionStorage.clear();
+  asked.length = 0;
   drafts.clear();
   arrived.clear();
   link.up = true;
@@ -158,21 +171,80 @@ it('keeps a message on its way while nobody can say whether it arrived', async (
   expect(open.getDraft(CHAT).text).toBe('On its way');
 });
 
-it('keeps nothing of an incognito chat, also one that turns incognito', async () => {
-  const open = await page();
-  link.up = false;
-  write(open, 'Before it was private');
-  expect(localStorage).toHaveLength(1);
-  await open.intent(CHAT, 'conversation.incognito', { incognito: true }, '1');
-  expect(localStorage).toHaveLength(0);
-  await open.selectConversation(CHAT);
-  await settled();
+it('keeps an incognito chat’s text in this window alone, through a reload, until it is sent', async () => {
+  let open = await page(CHAT, true);
   write(open, 'Private');
   await settled();
+  expect(open.getSnapshot().draftStatus).toBe('saved');
+  expect(open.hasUnsavedDraft()).toBe(false);
+
+  open = await page(CHAT, true);
+  await settled();
+  expect(open.getDraft(CHAT).text).toBe('Private');
+  expect(open.getSnapshot().draftStatus).toBe('saved');
+
+  open.holdSending(CHAT, 'command-1', { text: 'Private', attachments: [] });
+  write(open, '');
+  expect(sessionStorage).toHaveLength(1);
+  open.releaseSending(CHAT, 'command-1');
+  expect(sessionStorage).toHaveLength(0);
   expect(localStorage).toHaveLength(0);
+  expect(asked).toEqual([]);
 });
 
-it('keeps the first message of a chat made here, before any list shows it, unless it is incognito', async () => {
+it('keeps the text here when the chat turns incognito, and gives it to nobody after it is turned off', async () => {
+  const open = await page();
+  write(open, 'Written before');
+  await settled();
+  const revision = () => open.getSnapshot().conversation!.revision;
+  await open.intent(
+    CHAT,
+    'conversation.incognito',
+    { incognito: true },
+    revision(),
+  );
+  // Row-Bot deletes its copy; the person still sees what they wrote.
+  drafts.delete(CHAT);
+  await open.selectConversation(CHAT);
+  expect(open.getDraft(CHAT).text).toBe('Written before');
+  write(open, 'Written before, and in private');
+  await settled();
+
+  await open.intent(
+    CHAT,
+    'conversation.incognito',
+    { incognito: false },
+    revision(),
+  );
+  await open.selectConversation(CHAT);
+  await settled();
+  expect(open.getDraft(CHAT).text).toBe('Written before, and in private');
+  expect(asked).toEqual(['Written before']);
+  expect(localStorage).toHaveLength(0);
+
+  // An everyday chat again: what they write now goes on to their other devices.
+  write(open, 'For everyone');
+  await settled();
+  expect(drafts.get(CHAT)?.text).toBe('For everyone');
+  expect(sessionStorage).toHaveLength(0);
+});
+
+it('keeps the text here when another device turned the chat incognito', async () => {
+  const open = await page();
+  const transport = (open as unknown as { transport: Server }).transport;
+  transport.conversations.find((row) => row.id === CHAT)!.incognito = true;
+  write(open, 'Not yet known here');
+  await settled();
+  expect(drafts.has(CHAT)).toBe(false);
+  expect(open.getSnapshot().draftStatus).toBe('saved');
+  expect(open.getDraft(CHAT).text).toBe('Not yet known here');
+  expect(localStorage).toHaveLength(0);
+  write(open, 'Not yet known here, going on');
+  await settled();
+  expect(asked).toEqual(['Not yet known here']);
+});
+
+it('keeps the first message of a chat made here, before any list shows it, an incognito one in this window', async () => {
   const open = await page();
   for (const incognito of [false, true]) {
     const { conversation_id: made } = await open.intent(
@@ -184,8 +256,13 @@ it('keeps the first message of a chat made here, before any list shows it, unles
     write(open, 'First words', made!);
   }
   expect(
-    deviceDrafts.chats(instance(open)).map(([, kept]) => kept.text),
-  ).toEqual(['First words']);
+    deviceDrafts
+      .chats(instance(open))
+      .map(([, kept, place]) => [kept.text, place]),
+  ).toEqual([
+    ['First words', 'browser'],
+    ['First words', 'window'],
+  ]);
 });
 
 it('forgets a deleted chat’s text, and all of it when this device signs out', async () => {
@@ -199,9 +276,39 @@ it('forgets a deleted chat’s text, and all of it when this device signs out', 
   expect(localStorage).toHaveLength(4);
   open.forgetConversation(CHAT);
   expect(localStorage).toHaveLength(3);
+  deviceDrafts.keep('some-row-bot', 'private', KEPT, 'window');
   deviceDrafts.clear();
   expect(localStorage).toHaveLength(1);
+  // Only the note for the connect page is left.
+  expect({ ...sessionStorage }).toEqual({ 'row-bot:signed-out:v1': 'cleared' });
+  deviceDrafts.clear();
+  expect(sessionStorage.getItem('row-bot:signed-out:v1')).toBe('signed-out');
 });
+
+it.each([
+  ['typed on', 'Hello wor', 'Hello world'],
+  ['corrected', 'Hello wrold', 'Hello world'],
+])(
+  'takes a save whose answer was lost for its own (%s)',
+  async (_how, sent, text) => {
+    const open = await page();
+    link.up = false;
+    write(open, sent);
+    await settled();
+    // It had arrived all the same.
+    drafts.set(CHAT, {
+      conversation_id: CHAT,
+      revision: '5',
+      text: sent,
+      attachments: [],
+    });
+    link.up = true;
+    write(open, text);
+    await settled();
+    expect(open.getSnapshot().draftStatus).toBe('saved');
+    expect(drafts.get(CHAT)?.text).toBe(text);
+  },
+);
 
 it('keeps the 32 newest', () => {
   const clock = vi.spyOn(Date, 'now');

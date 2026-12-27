@@ -1124,6 +1124,18 @@ _DATA_DIR_LEFTOVERS = (
 )
 
 
+def delete_incognito_drafts() -> int:
+    """Delete the unsent text of incognito conversations that Row-Bot 5.3 to 5.5 kept; nothing keeps it now."""
+    from row_bot import threads
+
+    removed = 0
+    for thread_id in threads.incognito_thread_ids():
+        if threads._thread_ui_draft_path(thread_id).exists():  # noqa: SLF001
+            threads.delete_thread_draft(thread_id)
+            removed += 1
+    return removed
+
+
 def sweep_data_dir_leftovers(
     data_dir: pathlib.Path,
     *,

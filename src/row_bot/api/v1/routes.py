@@ -258,6 +258,7 @@ _STATUS.update(
             "directory_revision_conflict",
             "snapshot_revision_conflict",
             "draft_revision_conflict",
+            "draft_incognito",
             "answer_state_revision_conflict",
             "answer_choice_taken",
             "answer_state_full",

@@ -59,6 +59,9 @@ def save_draft(service: Any, conversation_id: str, value: dict, validate: Any = 
     with _COMMAND_LOCK, threads.checkpoint_mutation(conversation_id):
         if validate:
             validate()
+        if threads.incognito_state(conversation_id).incognito:
+            # Its unsent text stays in the window it was written in, which keeps it on this answer.
+            raise ClientPlatformError("draft_incognito")
         previous = read_draft(service, conversation_id)
         if any(not ref.startswith(conversation_id + ":") for ref in value["attachment_refs"]):
             raise ClientPlatformError("action_denied")

@@ -894,7 +894,7 @@ def set_thread_incognito(thread_id: str, incognito: bool) -> IncognitoState:
     """Turn incognito on or off for a conversation.
 
     On: from now nothing in it is read for memory; memories already saved
-    from it stay. Off: the boundary is recorded at the conversation's last
+    from it stay, and the unsent text kept for it is deleted. Off: the boundary is recorded at the conversation's last
     message, and background extraction starts from there, so the incognito
     part is never read.
     """
@@ -931,6 +931,10 @@ def set_thread_incognito(thread_id: str, incognito: bool) -> IncognitoState:
             from row_bot.memory_extraction import read_to_end
 
             read_to_end(tid)
+    if incognito:
+        # A save under way either finished before this or sees the flag.
+        with checkpoint_mutation(tid):
+            delete_thread_draft(tid)
     if changed:
         logger.info("Incognito turned %s for thread %s", "on" if incognito else "off", tid[:8])
     return incognito_state(tid)
@@ -1129,7 +1133,10 @@ def _thread_ui_draft_path(thread_id: str) -> pathlib.Path:
 
 
 def save_thread_draft(thread_id: str, text: str, *, source: str = "", attachments: list[dict] | None = None) -> None:
-    """Persist a composer draft for a thread until it is sent or replaced."""
+    """Persist a composer draft for a thread until it is sent or replaced.
+
+    Never an incognito conversation's: its unsent text stays in the window it was written in.
+    """
 
     if not thread_id or _thread_write_blocked(thread_id):
         return
@@ -1143,6 +1150,9 @@ def save_thread_draft(thread_id: str, text: str, *, source: str = "", attachment
         if attachments is not None:
             payload["attachments"] = attachments
         with checkpoint_mutation(thread_id):
+            if incognito_state(thread_id).incognito:
+                delete_thread_draft(thread_id)
+                return
             path = _thread_ui_draft_path(thread_id)
             path.parent.mkdir(parents=True, exist_ok=True)
             temporary = path.with_name(path.name + "." + uuid.uuid4().hex + ".tmp")
@@ -1156,9 +1166,9 @@ def save_thread_draft(thread_id: str, text: str, *, source: str = "", attachment
 
 
 def load_thread_draft(thread_id: str) -> dict | None:
-    """Load a persisted composer draft for a thread, if present."""
+    """Load a persisted composer draft for a thread, if present. An incognito conversation has none."""
 
-    if not thread_id:
+    if not thread_id or incognito_state(thread_id).incognito:
         return None
     try:
         path = _thread_ui_draft_path(thread_id)

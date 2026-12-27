@@ -1124,3 +1124,22 @@ def test_compacting_the_chat_database_keeps_each_chats_newest_states_and_the_old
         assert conn.execute("SELECT COUNT(*) FROM thread_meta").fetchone()[0] == 2
     with pytest.raises(RuntimeError, match="still there from the last time"):
         chat_compact.compact(database)
+
+
+def test_start_up_deletes_only_the_unsent_text_kept_for_incognito_chats(tmp_path, reload_for_data_dir) -> None:
+    """Row-Bot 5.3 to 5.5 kept it with the chat."""
+    stack = _fresh_stack(tmp_path, reload_for_data_dir)
+    threads = stack["threads"]
+    everyday, private = threads.create_thread("Everyday"), threads.create_thread("Private", incognito=True)
+    threads.save_thread_draft(everyday, "Kept")
+    threads.save_media_file(private, "photo.bin", b"kept")
+    left = threads._thread_ui_draft_path(private)  # noqa: SLF001 -- as the older versions wrote it
+    left.write_text(json.dumps({"thread_id": private, "text": "Private"}), encoding="utf-8")
+    assert threads.load_thread_draft(private) is None
+
+    assert stack["cleanup"].delete_incognito_drafts() == 1
+
+    assert not left.exists()
+    assert threads.load_thread_draft(everyday)["text"] == "Kept"
+    assert (threads._MEDIA_DIR / private / "photo.bin").exists()
+    assert stack["cleanup"].delete_incognito_drafts() == 0
