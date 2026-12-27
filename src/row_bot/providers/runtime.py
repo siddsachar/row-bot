@@ -13,6 +13,7 @@ from row_bot.providers.capabilities import snapshot_supports_surface
 from row_bot.providers.auth_store import get_provider_secret, provider_secret_status
 from row_bot.providers.catalog import get_provider_definition
 from row_bot.providers.minimax import ANTHROPIC_BASE_URL as MINIMAX_ANTHROPIC_BASE_URL
+from row_bot.providers.own_address import openai_proxy, own_headers, own_openai_model, provider_address
 from row_bot.providers.presets import PRESETS, get_preset, preset_endpoint
 from row_bot.providers.custom import (
     custom_endpoint_auth_missing_message,
@@ -480,6 +481,9 @@ def captured_chat_model(
                 organization=capture.organization, project=capture.project, max_retries=0, http_client=sync)
             async_root = openai.AsyncOpenAI(api_key=capture.credential, base_url=resolved.base_url, default_headers=headers,
                 organization=capture.organization, project=capture.project, max_retries=0, http_client=asynchronous)
+            if not is_custom_openai_provider(provider):
+                own_headers(root)
+                own_headers(async_root)
             kwargs.update(root_client=root, root_async_client=async_root,
                           client=root.chat.completions, async_client=async_root.chat.completions)
             if responses:
@@ -499,19 +503,31 @@ def captured_chat_model(
         elif provider in {"anthropic", "minimax"} or transport == "anthropic_messages":
             import anthropic
             from functools import cached_property
-            from row_bot.providers.transports.anthropic_cancellable import CancellableChatAnthropic
+            from row_bot.providers.transports.anthropic_cancellable import (
+                CancellableChatAnthropic, custom_request_hooks)
+            is_custom = is_custom_openai_provider(provider)
+            own = (lambda client: client) if is_custom else own_headers
+            if is_custom:
+                for client in (sync, asynchronous):
+                    client.event_hooks = {**client.event_hooks, "request": [
+                        *client.event_hooks.get("request", []),
+                        *custom_request_hooks(resolved.endpoint, asynchronous=client is asynchronous)]}
             class CapturedAnthropic(CancellableChatAnthropic):
                 @cached_property
                 def _client(self):
-                    return anthropic.Client(api_key=capture.credential, base_url=resolved.base_url,
-                        max_retries=0, http_client=sync)
+                    return own(anthropic.Client(api_key=capture.credential, base_url=resolved.base_url,
+                        default_headers=self.default_headers, max_retries=0, http_client=sync))
                 @cached_property
                 def _async_client(self):
-                    return anthropic.AsyncClient(api_key=capture.credential, base_url=resolved.base_url,
-                        max_retries=0, http_client=asynchronous)
+                    return own(anthropic.AsyncClient(api_key=capture.credential, base_url=resolved.base_url,
+                        default_headers=self.default_headers, max_retries=0, http_client=asynchronous))
             model = CapturedAnthropic(model=resolved.runtime_model, api_key=capture.credential,
-                base_url=resolved.base_url, anthropic_proxy="", max_retries=0,
-                **_reasoning_constructor_kwargs(capture.reasoning_plan, provider=provider))
+                anthropic_proxy="", max_retries=0,
+                **(_custom_messages_kwargs(resolved.endpoint, capture.reasoning_plan) if is_custom else {
+                    "base_url": resolved.base_url,
+                    **_reasoning_constructor_kwargs(capture.reasoning_plan, provider=provider)}))
+            if is_custom:
+                _with_room_to_reply(model, provider)
         elif provider == "openrouter":
             import openrouter
             from row_bot.providers.transports.openrouter_cancellable import (
@@ -975,10 +991,11 @@ def _create_chat_model(
             from row_bot.providers.transports.openai_direct import OpenAIRequestStopped
 
             kwargs = _reasoning_constructor_kwargs(reasoning_plan, provider=provider, responses=True)
-            return ChatOpenAI(
+            return own_openai_model(ChatOpenAI(
                 model=model_name,
                 api_key=api_key,
                 base_url=opencode_base_url(provider),
+                openai_proxy="",  # OPENAI_PROXY isn't for OpenCode, and LangChain refuses it beside our HTTP client.
                 use_responses_api=True,
                 output_version="responses/v1",
                 # A custom http_client silently turns stream usage off.
@@ -990,7 +1007,7 @@ def _create_chat_model(
                     stopped=OpenAIRequestStopped, event_hooks={"request": [add_opencode_request_headers_async]},
                 ),
                 **kwargs,
-            )
+            ))
         if transport == "anthropic_messages" or transport.value == "anthropic_messages":
             from row_bot.providers.transports.anthropic_cancellable import OpenCodeChatAnthropic
 
@@ -1035,6 +1052,7 @@ def _create_chat_model(
                 "model": model_name,
                 "api_key": api_key,
                 "base_url": endpoint["base_url"],
+                "openai_proxy": "",  # LangChain refuses OPENAI_PROXY beside our HTTP client.
                 "http_client": http_client,
                 # A custom http_client silently turns stream usage off.
                 "stream_usage": True,
@@ -1051,15 +1069,9 @@ def _create_chat_model(
         if endpoint.get("transport") == "anthropic_messages":
             from row_bot.providers.transports.anthropic_cancellable import CustomEndpointChatAnthropic
 
-            headers = endpoint.get("headers")
-            return CustomEndpointChatAnthropic(
-                model=model_name,
-                api_key=api_key,
-                base_url=endpoint["base_url"],
-                endpoint=endpoint,
-                **({"default_headers": dict(headers)} if isinstance(headers, dict) and headers else {}),
-                **_reasoning_constructor_kwargs(reasoning_plan, provider="anthropic"),
-            )
+            return _with_room_to_reply(CustomEndpointChatAnthropic(
+                model=model_name, api_key=api_key, endpoint=endpoint,
+                **_custom_messages_kwargs(endpoint, reasoning_plan)), provider)
         return ChatOpenAICompatible(
             model_name=model_name,
             api_key=api_key,
@@ -1088,7 +1100,10 @@ def _create_chat_model(
         require_signed_in(provider)
         return ChatXAIOAuthResponses(model_name=model_name, reasoning_plan=reasoning_plan)
     if provider == "openai":
-        from row_bot.providers.transports.cancellable_http import cancellable_http_client
+        from row_bot.providers.transports.cancellable_http import (
+            cancellable_async_http_client,
+            cancellable_http_client,
+        )
         from row_bot.providers.transports.openai_direct import (
             DirectChatOpenAI,
             OpenAIRequestStopped,
@@ -1097,11 +1112,16 @@ def _create_chat_model(
         api_key = get_provider_secret("openai")
         if not api_key:
             raise ValueError("OpenAI API key not configured. Set it in Settings › Models.")
+        proxy = openai_proxy()
         # A custom http_client silently turns stream usage off, so ask for it.
         kwargs = {
             "model": model_name,
             "api_key": api_key,
-            "http_client": cancellable_http_client(stopped=OpenAIRequestStopped),
+            "base_url": provider_address("openai"),
+            # LangChain refuses a proxy beside an HTTP client, so the client has it.
+            "openai_proxy": "",
+            "http_client": cancellable_http_client(stopped=OpenAIRequestStopped, **proxy),
+            "http_async_client": cancellable_async_http_client(stopped=OpenAIRequestStopped, **proxy),
             "stream_usage": True,
         }
         if openai_model_uses_responses_api(model_name):
@@ -1116,7 +1136,7 @@ def _create_chat_model(
             )
         )
         # Sends the conversation's prompt_cache_key with every request.
-        return DirectChatOpenAI(**kwargs)
+        return own_openai_model(DirectChatOpenAI(**kwargs))
     if provider == "anthropic":
         from row_bot.providers.transports.anthropic_cancellable import CancellableChatAnthropic
         api_key = get_provider_secret("anthropic")
@@ -1125,6 +1145,7 @@ def _create_chat_model(
         return CancellableChatAnthropic(
             model=model_name,
             api_key=api_key,
+            base_url=provider_address("anthropic"),
             # Preserved-thinking controls and strip-and-retry: direct API only.
             thinking_binding=True,
             # Conversation-tail caching (WP A3): direct API only.
@@ -1140,6 +1161,8 @@ def _create_chat_model(
         return ChatGemini(
             model=model_name,
             google_api_key=api_key,
+            base_url=provider_address("google"),
+            vertexai=False,
             **_reasoning_constructor_kwargs(reasoning_plan, provider="google"),
         )
     if provider == "xai":
@@ -1150,16 +1173,17 @@ def _create_chat_model(
         api_key = get_provider_secret("xai")
         if not api_key:
             raise ValueError("xAI API key not configured. Set it in Settings › Models.")
-        return ChatXAI(
+        return own_openai_model(ChatXAI(
             model=model_name,
             api_key=api_key,
+            xai_api_base=provider_address("xai"),
             # Chat Completions takes the conversation key as a header: one server, and its cache, per conversation.
             http_client=cancellable_http_client(
                 stopped=OpenAIRequestStopped,
                 event_hooks={"request": [conversation_header_hook(XAI_CONVERSATION_HEADER, "xai")]},
             ),
             **_reasoning_constructor_kwargs(reasoning_plan, provider="xai"),
-        )
+        ))
     if provider == "minimax":
         from row_bot.providers.transports.anthropic_cancellable import CancellableChatAnthropic
         api_key = get_provider_secret("minimax")
@@ -1238,6 +1262,7 @@ def _create_chat_model(
     return CancellableChatOpenRouter(
         model_name=model_name,
         openrouter_api_key=api_key,
+        openrouter_api_base=provider_address("openrouter"),
         **_reasoning_constructor_kwargs(reasoning_plan, provider="openrouter"),
     )
 
@@ -1313,6 +1338,29 @@ def _reasoning_constructor_kwargs(
     if selection.kind == "effort":
         return {"reasoning_effort": selection.effort}
     return {}
+
+
+def _custom_messages_kwargs(endpoint: dict[str, Any], reasoning_plan: ReasoningRequestPlan | None) -> dict[str, Any]:
+    """A custom endpoint's address and its own settings, for a LangChain Anthropic model."""
+    headers, extra_body = endpoint.get("headers"), endpoint.get("extra_body")
+    return {
+        "base_url": endpoint["base_url"],
+        **({"default_headers": dict(headers)} if isinstance(headers, dict) and headers else {}),
+        **({"model_kwargs": {"extra_body": dict(extra_body)}} if isinstance(extra_body, dict) and extra_body else {}),
+        **_reasoning_constructor_kwargs(reasoning_plan, provider="anthropic"),
+    }
+
+
+def _with_room_to_reply(model: Any, provider: str) -> Any:
+    """Messages always states a longest reply, and for a model LangChain doesn't know it is 4,096 tokens: too short to
+    write a file. Such a model gets a quarter of its context, up to 16,000."""
+    if not (model.profile or {}).get("max_output_tokens"):
+        from row_bot.models import get_context_policy
+        from row_bot.providers.selection import model_ref
+
+        context = get_context_policy(model_ref(provider, model.model), allow_probe=False).effective_limit_tokens or 0
+        model.max_tokens = max(model.max_tokens, min(16_000, context // 4))
+    return model
 
 
 def _custom_endpoint_responses_baseline(endpoint: dict[str, Any]) -> dict[str, Any]:

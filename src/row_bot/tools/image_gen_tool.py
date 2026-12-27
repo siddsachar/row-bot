@@ -353,8 +353,7 @@ def _get_client() -> tuple:
         return None, meta["label"], provider
 
     from row_bot.providers.transports.openai_direct import openai_media_client
-    address = {} if provider == "openai" else {"base_url": meta["base_url"]}
-    return openai_media_client(api_key, **address), meta["label"], provider
+    return openai_media_client(api_key, base_url=meta["base_url"]), meta["label"], provider
 
 
 def _route(provider_id: str) -> str:

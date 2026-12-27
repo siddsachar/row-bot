@@ -35,7 +35,7 @@ row-bot run --task-file task.txt --workspace /app \
 - `responses`: OpenAI Responses;
 - `anthropic`: Anthropic Messages.
 
-For `chat` and `responses`, give the address that ends in `/v1`. For `anthropic`, give the address before `/v1`.
+For `chat` and `responses`, give the address that ends in `/v1`. For `anthropic`, give it with or without `/v1`.
 
 Row-Bot doesn't test the endpoint first. It takes the endpoint at its word that the model can chat and call tools, and the first call shows whether it can.
 

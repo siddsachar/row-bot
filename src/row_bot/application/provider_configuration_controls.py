@@ -37,6 +37,12 @@ class ProviderEndpointFields:
     extra_body_json: str = "{}"
     # The owner's OK for this address to be private on a hosted server (H16).
     allow_private_address: bool = False
+    # What its API speaks. ``row-bot run --api-style`` sets the same saved field (``transport``).
+    api_format: str = "openai"
+    # The header a gateway with Anthropic's format reads the key from.
+    anthropic_key_header: str = "x-api-key"
+    # Models the person names, for a server that doesn't list its own.
+    model_names: tuple[str, ...] | list[str] = ()
 
 
 @dataclass(frozen=True)
@@ -58,6 +64,13 @@ class ProviderConfigurationPage:
     total: int
     next_cursor: str | None
     profiles: tuple[dict[str, str], ...]
+
+
+ANTHROPIC_KEY_HEADERS = ("x-api-key", "Authorization")
+
+
+def _api_format(endpoint: dict) -> str:
+    return "anthropic" if custom.speaks_anthropic_messages(endpoint) else "openai"
 
 
 def _text(value, maximum, *, empty=False):
@@ -84,6 +97,11 @@ def _fields(value: dict) -> tuple[ProviderEndpointFields, dict]:
         raise ProviderConfigError("invalid_provider_endpoint_url") from None
     if fields.profile not in custom.CUSTOM_ENDPOINT_PROFILES or fields.execution_location not in {"local", "remote"}:
         raise ProviderConfigError("invalid_provider_configuration")
+    if fields.api_format not in {"openai", "anthropic"} or fields.anthropic_key_header not in ANTHROPIC_KEY_HEADERS:
+        raise ProviderConfigError("invalid_provider_configuration")
+    if not isinstance(fields.model_names, (list, tuple)) or len(fields.model_names) > 200:
+        raise ProviderConfigError("invalid_provider_configuration")
+    model_names = list(dict.fromkeys(_text(model, 256) for model in fields.model_names))
     for mode in (fields.vision_mode, fields.tool_mode, fields.reasoning_mode):
         if mode not in {"auto", "on", "off"}:
             raise ProviderConfigError("invalid_provider_configuration")
@@ -111,8 +129,10 @@ def _fields(value: dict) -> tuple[ProviderEndpointFields, dict]:
         "profile": fields.profile, "execution_location": fields.execution_location, "enabled": fields.enabled,
         "auth_required": fields.auth_required, "manual_capabilities": manual, "reasoning_mode": fields.reasoning_mode,
         "supports_reasoning_content": fields.supports_reasoning_content, "supports_reasoning_replay": fields.supports_reasoning_replay,
-        "extra_body": extra, "thinking_budget": fields.thinking_budget,
+        "extra_body": extra, "thinking_budget": fields.thinking_budget, "model_names": model_names,
         endpoint_addresses.ALLOWED_ORIGIN: endpoint_addresses.endpoint_origin(url) if fields.allow_private_address else ""}
+    if fields.api_format == "anthropic":
+        endpoint |= {"transport": "anthropic_messages", "key_as_bearer": fields.anthropic_key_header == "Authorization"}
     return fields, endpoint
 
 
@@ -130,7 +150,9 @@ def _snapshot(raw: dict) -> ProviderEndpointSnapshot:
         "context_window": manual.get("context_window"), "reasoning_mode": endpoint["reasoning_mode"],
         "thinking_budget": endpoint.get("thinking_budget"), "supports_reasoning_content": endpoint["supports_reasoning_content"],
         "supports_reasoning_replay": endpoint["supports_reasoning_replay"], "extra_body_json": json.dumps(extra),
-        "allow_private_address": endpoint_addresses.allowed(endpoint)})
+        "allow_private_address": endpoint_addresses.allowed(endpoint), "api_format": _api_format(endpoint),
+        "anthropic_key_header": "Authorization" if endpoint.get("key_as_bearer") else "x-api-key",
+        "model_names": endpoint.get("model_names", [])})
     probe = endpoint.get("last_probe", {})
     classification = probe.get("classification")
     summary = custom.custom_probe_summary(probe if isinstance(probe, dict) else {})
@@ -192,7 +214,8 @@ def review_provider_configuration(operation: str, expected_revision: str, payloa
             raise ProviderConfigError("not_found")
         if old:
             normalized = custom.normalize_custom_endpoint(old)
-            if fields.profile != normalized["profile"] or fields.execution_location != normalized["execution_location"]:
+            if (fields.profile != normalized["profile"] or fields.execution_location != normalized["execution_location"]
+                    or fields.api_format != _api_format(normalized)):
                 raise ProviderConfigError("provider_endpoint_identity_conflict")
     elif operation in {"provider.endpoint.delete", "provider.endpoint.probe", "provider.endpoint.refresh"}:
         if set(payload) != {"endpoint_id"} or not any(isinstance(item, dict) and item.get("id") == payload["endpoint_id"] for item in cfg["custom_endpoints"]):
@@ -310,6 +333,7 @@ def _execute_probe(owner_id: str, key: str, command: dict, validate: Callable[[]
     except Exception as exc:
         failure = ("endpoint_key_rejected" if custom.key_rejected(exc)
                    else "endpoint_key_missing" if isinstance(exc, custom.EndpointKeyMissing)
+                   else "endpoint_no_model_list" if isinstance(exc, custom.EndpointModelListMissing)
                    else "endpoint_unreachable")
     else:
         failure = ""

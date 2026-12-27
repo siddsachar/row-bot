@@ -327,8 +327,8 @@ def gather(arms: Sequence[WorkerArm]) -> tuple[list[Credential], dict[str, Any],
                 continue
             handed = endpoints.setdefault(provider, {})
             handed.update({key: endpoint[key] for key in (
-                "id", "name", "base_url", "profile", "execution_location", "auth_required", "reasoning_mode",
-                "manual_capabilities", "enabled") if key in endpoint})
+                "id", "name", "base_url", "profile", "transport", "key_as_bearer", "execution_location",
+                "auth_required", "reasoning_mode", "manual_capabilities", "enabled") if key in endpoint})
             # The probe Row-Bot's readiness asks for, for this arm's model (several arms can share an endpoint).
             probe = custom.custom_probe_for_model(endpoint, model_id)
             if probe:

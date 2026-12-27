@@ -43,6 +43,7 @@ from pydantic import model_validator
 from typing_extensions import Self
 
 from row_bot.providers.cache_affinity import shared_prefix_cache_key
+from row_bot.providers.own_address import own_headers
 from row_bot.providers.transports.cancellable_http import (
     BUSY_STATUSES,
     RequestStopped,
@@ -74,12 +75,12 @@ def _only_busy_is_tried_again(response: httpx.Response) -> None:
         response.headers["x-should-retry"] = "false"
 
 
-def openai_media_client(api_key: str, **kwargs: Any) -> openai.OpenAI:
+def openai_media_client(api_key: str, *, base_url: str) -> openai.OpenAI:
     """The SDK client for pictures at OpenAI or a gateway with its API. Each picture may be paid for, so it asks once;
     only a provider too busy to begin (429, 503) is asked again, as the SDK does by itself."""
-    return openai.OpenAI(api_key=api_key, http_client=cancellable_http_client(
+    return own_headers(openai.OpenAI(api_key=api_key, base_url=base_url, http_client=cancellable_http_client(
         stopped=OpenAIRequestStopped, unanswered=OpenAIUnanswered, follow_redirects=True,
-        event_hooks={"response": [_only_busy_is_tried_again]}), **kwargs)
+        event_hooks={"response": [_only_busy_is_tried_again]})))
 
 
 stop_ends_retry_waits(openai_requests, stopped=OpenAIRequestStopped)
