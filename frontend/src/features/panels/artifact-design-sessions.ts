@@ -608,7 +608,8 @@ export function createArtifactDesignSessions(owner: DesignSessionOwner) {
           preset_id: outcome.preset_id ?? options.preset_id ?? '',
         };
       },
-      recover: async () => {
+      /** `byItself`: only finds out; what Row-Bot has begun is finished by a press. */
+      recover: async (byItself = false) => {
         guard();
         const attempt = value.attempt;
         if (
@@ -623,14 +624,16 @@ export function createArtifactDesignSessions(owner: DesignSessionOwner) {
           guard();
           if (receipt && accept(receipt, attempt)) return;
           if (
+            !byItself &&
             receipt?.artifact_design?.status === 'partial' &&
             receipt.artifact_design.code === 'artifact_design_unconfirmed'
           )
             await dispatch(attempt);
           else if (!receipt)
             update({
+              attempt: null,
               notice:
-                "Row-Bot can't find what happened to that change. Nothing was done twice.",
+                'The connection was lost before that change reached Row-Bot, so nothing was changed. Make it again.',
             });
         } catch {
           guard();

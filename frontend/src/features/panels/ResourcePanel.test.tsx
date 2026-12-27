@@ -1,11 +1,15 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import type {
   ArtifactPreview,
   ClientState,
   ResourceView,
 } from '../../api/types';
+import {
+  createArtifactDesignSessions,
+  type DesignSessionOwner,
+} from './artifact-design-sessions';
 import ResourcePanel from './ResourcePanel';
 import { createPanelLayout } from './model';
 import { onResourcePanelRequest } from './panel-requests';
@@ -15,6 +19,7 @@ import { reconcilePanelPresentation } from './presentation';
 const store = vi.hoisted(() => ({
   state: {} as ClientState,
   listeners: new Set<() => void>(),
+  designs: undefined as unknown,
   controller: {
     artifactPreview: vi.fn(),
     getSnapshot: vi.fn(),
@@ -25,7 +30,10 @@ const store = vi.hoisted(() => ({
 vi.mock('../../runtime', async () => {
   const { useSyncExternalStore } = await import('react');
   return {
-    useRuntime: () => ({ controller: store.controller }),
+    useRuntime: () => ({
+      controller: store.controller,
+      artifactDesignSessions: store.designs,
+    }),
     useOptionalRuntime: () => ({ controller: store.controller }),
     useOnThisComputer: () => true,
     useClientSelector: (selector: (state: ClientState) => unknown) =>
@@ -260,4 +268,44 @@ it('says how to finish when the design left its conversations but files stayed',
     close: true,
   });
   stop();
+});
+
+it('finds out by itself about a design change the lost line kept from Row-Bot, once it is back (U37)', async () => {
+  const receipt = vi.fn().mockResolvedValue(null);
+  const never = () => new Promise<never>(() => undefined);
+  const designs = createArtifactDesignSessions({
+    getSnapshot: () => ({
+      identity: 'instance',
+      conversationId: 'chat',
+      conversationRevision: '1',
+      loading: false,
+      resources: [resource()],
+    }),
+    subscribe: () => () => undefined,
+    load: never,
+    review: never,
+    assetThumbnail: never,
+    execute: () => Promise.reject(new Error('lost response')),
+    receipt,
+  } as unknown as DesignSessionOwner);
+  store.designs = designs;
+  onTestFinished(() => {
+    store.designs = undefined;
+    vi.useRealTimers();
+  });
+  store.state = { ...store.state, status: 'reconnecting' };
+  const session = designs.get('chat', resource());
+  await session.apply('brand', {}, '1', 'first').catch(() => undefined);
+  vi.useFakeTimers();
+  await open();
+  await act(async () => vi.advanceTimersByTimeAsync(60_000));
+  expect(receipt).not.toHaveBeenCalled();
+  expect(session.getSnapshot().attempt?.status).toBe('uncertain');
+
+  await publish({ status: 'ready' });
+  await act(async () => vi.advanceTimersByTimeAsync(1_100));
+
+  expect(session.getSnapshot().attempt).toBeNull();
+  await act(async () => vi.advanceTimersByTimeAsync(60_000));
+  expect(receipt).toHaveBeenCalledOnce();
 });

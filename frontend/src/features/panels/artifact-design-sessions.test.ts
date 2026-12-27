@@ -116,6 +116,25 @@ it('reuses exact scope across remount and never dispatches on get, read or draft
   expect(f.owner.stageUpload).not.toHaveBeenCalled();
 });
 
+it('lets go of a change that never reached Row-Bot, so the next one can be made (U37)', async () => {
+  const f = fixture();
+  vi.mocked(f.owner.execute).mockRejectedValueOnce(new Error('lost response'));
+  await expect(f.entry.apply('brand', {}, 'r1', 'page')).rejects.toThrow();
+  const lost = f.entry.getSnapshot().attempt!.commandId;
+  vi.mocked(f.owner.receipt).mockResolvedValue(null);
+
+  await f.entry.recover(true);
+
+  expect(f.entry.getSnapshot().attempt).toBeNull();
+  expect(f.entry.getSnapshot().notice).toContain('nothing was changed');
+  expect(f.owner.execute).toHaveBeenCalledTimes(1);
+  vi.mocked(f.owner.execute).mockImplementation(async (_scope, id) =>
+    f.success(id),
+  );
+  await f.entry.apply('brand', {}, 'r1', 'page');
+  expect(vi.mocked(f.owner.execute).mock.calls[1][1]).not.toBe(lost);
+});
+
 it('retains the original payload and top-level revision through unknown and partial recovery', async () => {
   const f = fixture();
   vi.mocked(f.owner.execute).mockRejectedValueOnce(new Error('lost response'));
@@ -130,6 +149,7 @@ it('retains the original payload and top-level revision through unknown and part
   await expect(
     f.entry.apply('brand', parameters, 'r2', 'page'),
   ).rejects.toThrow('unconfirmed');
+  vi.mocked(f.owner.receipt).mockRejectedValueOnce(new Error('offline'));
   await f.entry.recover();
   expect(f.owner.execute).toHaveBeenCalledTimes(1);
   vi.mocked(f.owner.receipt).mockResolvedValue({
@@ -141,6 +161,9 @@ it('retains the original payload and top-level revision through unknown and part
       code: 'artifact_design_unconfirmed',
     },
   });
+  // By itself it only finds out; finishing it takes the press.
+  await f.entry.recover(true);
+  expect(f.owner.execute).toHaveBeenCalledTimes(1);
   await f.entry.recover();
   expect(f.owner.execute).toHaveBeenCalledTimes(2);
   expect(vi.mocked(f.owner.execute).mock.calls[1]).toEqual(

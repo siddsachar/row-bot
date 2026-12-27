@@ -33,6 +33,7 @@ import DeveloperRepositoryPanel, {
 } from '../developer/DeveloperRepositoryPanel';
 import CustomToolBuilder from '../developer/CustomToolBuilder';
 import { sendPrompt } from '../shell/composer-bridge';
+import { useOnceBack } from '../shell/unanswered';
 import { requestResourcePanel } from './panel-requests';
 import { draftingKey, draftingOf } from './design-drafting';
 import type { AskOutcome } from './DesignSelection';
@@ -45,6 +46,21 @@ const noSnapshot = () => null;
 const noNews = () => false;
 
 type ResourceApi = ReturnType<typeof resourceApi>;
+
+/** A design change lost with the connection: once Row-Bot is back, how it went is found out without a press. */
+function LostDesignChange({ session }: { session: ArtifactDesignSession }) {
+  const ready = useClientSelector((state) => state.status === 'ready');
+  const { attempt, revoked } = useSyncExternalStore(
+    session.subscribe,
+    session.getSnapshot,
+  );
+  useOnceBack(
+    ready && !revoked,
+    attempt?.status === 'uncertain' ? attempt.commandId : '',
+    () => void session.recover(true).catch(() => undefined),
+  );
+  return null;
+}
 
 function resourceApi(
   controller: ClientController,
@@ -597,44 +613,47 @@ function ResourcePanel({
     });
   };
   return (
-    <Preview
-      title={resource.title}
-      drafting={draftingOf(drafting)}
-      onAsk={askDesign}
-      duplicate={duplicateDesign}
-      deleteDesign={deleteDesign}
-      resourceId={resource.binding.resource_id}
-      resourceRevision={resource.resource_revision}
-      visible={visible}
-      load={api.preview}
-      loadEditing={api.editing}
-      loadPalette={api.palette}
-      onDraftText={designSession ? draftDesignText : undefined}
-      edit={api.edit}
-      createExport={api.exports.create}
-      downloadExport={
-        saveFile
-          ? (exportId) =>
-              saveFile({
-                kind: 'design_export',
-                conversation_id: conversation,
-                binding_id: binding,
-                export_id: exportId,
-              })
-          : undefined
-      }
-      sharing={api.sharing}
-      presentation={api.presentation}
-      lifecycle={api.lifecycle}
-      design={
-        designSession
-          ? {
-              session: designSession,
-              onDraftText: draftDesignText,
-            }
-          : undefined
-      }
-    />
+    <>
+      {designSession && <LostDesignChange session={designSession} />}
+      <Preview
+        title={resource.title}
+        drafting={draftingOf(drafting)}
+        onAsk={askDesign}
+        duplicate={duplicateDesign}
+        deleteDesign={deleteDesign}
+        resourceId={resource.binding.resource_id}
+        resourceRevision={resource.resource_revision}
+        visible={visible}
+        load={api.preview}
+        loadEditing={api.editing}
+        loadPalette={api.palette}
+        onDraftText={designSession ? draftDesignText : undefined}
+        edit={api.edit}
+        createExport={api.exports.create}
+        downloadExport={
+          saveFile
+            ? (exportId) =>
+                saveFile({
+                  kind: 'design_export',
+                  conversation_id: conversation,
+                  binding_id: binding,
+                  export_id: exportId,
+                })
+            : undefined
+        }
+        sharing={api.sharing}
+        presentation={api.presentation}
+        lifecycle={api.lifecycle}
+        design={
+          designSession
+            ? {
+                session: designSession,
+                onDraftText: draftDesignText,
+              }
+            : undefined
+        }
+      />
+    </>
   );
 }
 export default memo(ResourcePanel);

@@ -1,5 +1,6 @@
 import type { ClientController } from '../../api/controller';
 import { clientError } from '../../api/errors';
+import { isOver } from './earlier-request';
 import type {
   ArtifactShareReview,
   Command,
@@ -52,7 +53,7 @@ export function artifactSharing(
     reviewed = { options: JSON.stringify(options), value };
     return value;
   };
-  const execute = (
+  const execute = async (
     options: ArtifactShareOptions,
     reviewId: string,
     revision: string,
@@ -64,8 +65,16 @@ export function artifactSharing(
       reviewId,
       revision,
     ]);
-    if (pending && pending.signature !== signature)
-      return Promise.reject(clientError({ code: 'operation_uncertain' }));
+    const earlier = pending;
+    if (earlier && earlier.signature !== signature) {
+      if (
+        earlier.result ||
+        !(await isOver(controller, earlier.command.command_id)) ||
+        pending !== earlier
+      )
+        throw clientError({ code: 'operation_uncertain' });
+      pending = null;
+    }
     if (pending?.result) return pending.result;
     if (
       !pending &&
@@ -74,7 +83,7 @@ export function artifactSharing(
         reviewed.value.review_id !== reviewId ||
         reviewed.value.resource_revision !== revision)
     )
-      return Promise.reject(clientError({ code: 'approval_expired' }));
+      throw clientError({ code: 'approval_expired' });
     const retry = !!pending;
     const attempt = pending ?? {
       signature,
@@ -101,6 +110,8 @@ export function artifactSharing(
         },
       } as Command,
     };
+    // A connection made again can have a session of its own.
+    attempt.command.client_session_id = state.handshake!.client_session_id;
     pending = attempt;
     const perform = async () => {
       let receipt: CommandReceipt | null = null;

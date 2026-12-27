@@ -84,10 +84,49 @@ it('reconciles a lost response from its original receipt without resending', asy
   expect(controller.retryCommand).not.toHaveBeenCalled();
 });
 
+it.each([
+  ['it never arrived', () => Promise.reject({ code: 'not_found' })],
+  ['Row-Bot is done with it', () => Promise.resolve({ status: 'completed' })],
+])(
+  'makes another edit after one whose answer was lost, once %s (U37)',
+  async (_when, answer) => {
+    const { controller, edit } = fixture();
+    controller.command.mockRejectedValueOnce(new TypeError('lost response'));
+    await expect(edit(payload, 'resource-version')).rejects.toThrow();
+    const lost = controller.command.mock.calls[0][2];
+    controller.receipt.mockImplementation(answer);
+    controller.command.mockResolvedValue({ status: 'completed' });
+
+    await edit({ ...payload, name: 'Different' }, 'resource-version');
+
+    expect(controller.receipt).toHaveBeenCalledExactlyOnceWith(lost);
+    expect(controller.command).toHaveBeenCalledTimes(2);
+    expect(controller.command.mock.calls[1][2]).not.toBe(lost);
+    expect(controller.retryCommand).not.toHaveBeenCalled();
+  },
+);
+
+it('sends the same edit again in the session of a connection made again (U37)', async () => {
+  const { controller, edit, state } = fixture();
+  controller.command.mockRejectedValueOnce(new TypeError('lost response'));
+  await expect(edit(payload, 'resource-version')).rejects.toThrow();
+  controller.receipt.mockRejectedValue({ code: 'not_found' });
+  controller.retryCommand.mockResolvedValue({ status: 'completed' });
+  state.handshake.client_session_id = 'next session';
+
+  await edit(payload, 'resource-version');
+
+  expect(controller.retryCommand.mock.calls[0][1]).toMatchObject({
+    client_session_id: 'next session',
+    command_id: controller.command.mock.calls[0][2],
+  });
+});
+
 it('does not replace an uncertain action or edit through a retired binding', async () => {
   const { controller, edit, state } = fixture();
   controller.command.mockRejectedValue(new TypeError('lost response'));
   await expect(edit(payload, 'resource-version')).rejects.toThrow();
+  controller.receipt.mockResolvedValue({ status: 'admitting' });
   await expect(
     edit({ ...payload, name: 'Different' }, 'resource-version'),
   ).rejects.toMatchObject({ code: 'operation_uncertain' });

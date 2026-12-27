@@ -1,6 +1,7 @@
 import type { ClientController } from '../../api/controller';
 import type { ArtifactExport, Command, CommandReceipt } from '../../api/types';
 import { clientError } from '../../api/errors';
+import { isOver } from './earlier-request';
 import type { ArtifactExportOptions } from './ArtifactExports';
 
 export function artifactExports(
@@ -35,8 +36,16 @@ export function artifactExports(
       revision,
       options,
     ]);
-    if (pending && pending.signature !== signature)
-      throw clientError({ code: 'operation_uncertain' });
+    const earlier = pending;
+    if (earlier && earlier.signature !== signature) {
+      if (
+        earlier.result ||
+        !(await isOver(controller, earlier.command.command_id)) ||
+        pending !== earlier
+      )
+        throw clientError({ code: 'operation_uncertain' });
+      pending = null;
+    }
     if (pending?.result) return pending.result;
     const retry = !!pending;
     const attempt = pending ?? {
@@ -58,6 +67,8 @@ export function artifactExports(
         },
       } as Command,
     };
+    // A connection made again can have a session of its own.
+    attempt.command.client_session_id = state.handshake.client_session_id;
     pending = attempt;
     const perform = async () => {
       let receipt: CommandReceipt | null = null;
