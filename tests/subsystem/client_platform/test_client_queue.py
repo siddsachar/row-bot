@@ -609,3 +609,75 @@ def test_a_message_the_turn_read_never_waits_again_after_a_restart(platform):
     client_queue.recover_queue(platform.server_epoch)
     assert waiting() == []
     assert client_queue.dispatch(platform, "conversation-a", automatic=True) is None
+
+
+@pytest.mark.parametrize("changed_stage", [False, True], ids=["ready", "uncertain"])
+def test_restart_before_queued_input_append_never_marks_it_read(platform, monkeypatch, changed_stage):
+    from row_bot import threads
+
+    class ProcessLoss(BaseException):
+        pass
+
+    barrier = StreamBarrier()
+    next_barrier = StreamBarrier()
+    fake = ScriptedAgentStream(completed("parent", barrier), completed("queued-reply", next_barrier))
+    receipt = submit(platform, fake, "reserved-parent")
+    assert barrier.entered.wait(10)
+    try:
+        queued = enqueue(platform, "reserved-followup", "Keep the queued input")
+    finally:
+        # Pause only the automatic handoff, not the completed parent.
+        with monkeypatch.context() as patch:
+            patch.setattr(client_queue, "dispatch", lambda *args, **kwargs: None)
+            barrier.release.set()
+            assert platform.registry.get(receipt["execution_id"]).producer_done.wait(10)
+            settle(platform)
+
+    submission = queued["submission_id"]
+
+    def lose_process(thread, payload, *, queue_record, **kwargs):
+        admissions.reserve(thread, payload["submission_id"], queue_record["generation_id"],
+                           queued_pass_id=queue_record["pass_id"])
+        raise ProcessLoss
+
+    with monkeypatch.context() as patch:
+        patch.setattr(platform, "_start", lose_process)
+        with pytest.raises(ProcessLoss):
+            client_queue.dispatch(platform, "conversation-a", automatic=True)
+    row = client_queue._row("conversation-a", submission)
+    assert (row["state"], row["queue_state"]) == ("admitting", "dispatching")
+    assert all(message.id != submission for message in threads.get_latest_checkpoint_messages("conversation-a"))
+
+    if changed_stage:
+        # A different staging checkpoint must not be re-admitted on a guess.
+        with threads.checkpoint_mutation("conversation-a"):
+            saved, values = client_queue._staged("conversation-a")
+            client_queue._save("conversation-a", saved, values)
+
+    for epoch in ("restart-one", "restart-two", "restart-three"):
+        admissions.recover(epoch)
+        waiting = client_queue.read_queue(platform, "conversation-a", waiting=True)
+        item, = waiting.items
+        assert (item.id, item.text, item.state) == (submission, "Keep the queued input", "paused")
+        assert item.editable is (not changed_stage)
+        assert item.removable is (not changed_stage)
+        assert client_queue.dispatch(platform, "conversation-a", automatic=True) is None
+        assert len(fake.calls) == 1
+        assert all(message.id != submission for message in threads.get_latest_checkpoint_messages("conversation-a"))
+    if changed_stage:
+        return
+
+    result = execute(platform, "conversation.queue.dispatch", "reserved-resume", {
+        "submission_id": submission, "expected_queue_revision": item.revision})
+    try:
+        assert next_barrier.entered.wait(10)
+        assert fake.calls[-1]["submission_id"] == submission
+    finally:
+        next_barrier.release.set()
+        assert platform.registry.get(result["execution_id"]).producer_done.wait(10)
+    assert settle(platform).items[0].state == "consumed"
+    assert sum(message.id == submission for message in threads.get_latest_checkpoint_messages("conversation-a")) == 1
+    assert len(fake.calls) == 2
+    assert client_queue.dispatch(platform, "conversation-a", automatic=True) is None
+    with pytest.raises(admissions.AdmissionError, match="queue_requires_resume"):
+        client_queue.dispatch(platform, "conversation-a", submission_id=submission, expected_revision=item.revision)
