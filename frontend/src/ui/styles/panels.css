@@ -2047,6 +2047,16 @@ button.design-tile-main:focus-visible {
   border-radius: var(--radius-control);
   background: var(--code-background);
 }
+/* A Markdown file as it reads, on the page's own surface. */
+.dev-markdown {
+  max-width: none;
+  max-height: max(320px, calc(100cqh - 120px));
+  padding: 14px 16px;
+  overflow: auto;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+}
 .diff-table {
   width: max-content;
   min-width: 100%;

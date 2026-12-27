@@ -375,6 +375,9 @@ test('the details card names the folder’s project notes, what was cut and what
   const popover = await notesPopover(page);
   await popover.getByRole('button', { name: 'Open AGENTS.md' }).click();
   const file = page.getByRole('region', { name: 'File text' });
+  // Formatted, its source one toggle away.
+  await expect(file).toContainText('Rule 1: run make test before handing off.');
+  await page.getByRole('button', { name: 'Show as text', exact: true }).click();
   await expect(file).toContainText(
     'Rule 1: run `make test` before handing off.',
   );
