@@ -81,3 +81,53 @@ export function useFreshPress(
     },
   };
 }
+
+/** How far a hand may drift within one press; further is a drag, or a change of mind. */
+const PRESS_DRIFT_PX = 8;
+
+/**
+ * Buttons that rows arriving above them push along: a press counts for the
+ * button it began on. Released where that button no longer is, the browser
+ * makes no click of it, or one on nothing; this makes the click it was. Spread
+ * it on the element that scrolls: a list scrolled meanwhile was moved by hand.
+ */
+export function useHeldPress() {
+  return {
+    onMouseDownCapture: (down: MouseEvent<HTMLElement>) => {
+      const button =
+        down.target instanceof Element
+          ? down.target.closest<HTMLElement>('button, a[href]')
+          : null;
+      if (!button || down.button !== 0) return;
+      if (down.ctrlKey || down.metaKey || down.shiftKey || down.altKey) return;
+      const { left, top } = button.getBoundingClientRect();
+      const list = down.currentTarget;
+      const scrolled = list.scrollTop;
+      const press = new AbortController();
+      const done = () => press.abort();
+      const up = (event: globalThis.MouseEvent) => {
+        if (event.button !== 0) return;
+        done();
+        if (list.scrollTop !== scrolled) return;
+        const now = button.getBoundingClientRect();
+        const still =
+          event.target instanceof Node && button.contains(event.target);
+        const moved =
+          Math.abs(now.left - left) >= 1 || Math.abs(now.top - top) >= 1;
+        const drift = Math.hypot(
+          event.clientX - down.clientX,
+          event.clientY - down.clientY,
+        );
+        if (button.isConnected && moved && !still && drift <= PRESS_DRIFT_PX)
+          button.click();
+      };
+      const during = { capture: true, signal: press.signal };
+      window.addEventListener('mouseup', up, during);
+      // A release that never comes here (another window took it) ends too.
+      for (const end of ['mousedown', 'dragstart', 'pointercancel'])
+        window.addEventListener(end, done, during);
+      // The window's own: not captured, or each field losing focus would end it.
+      window.addEventListener('blur', done, { signal: press.signal });
+    },
+  };
+}
