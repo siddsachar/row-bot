@@ -82,14 +82,14 @@ def _shown(moment: dict[str, Any], now: float | None) -> dict[str, Any]:
 
 
 def _push(moment: dict[str, Any]) -> None:
-    """The phone notice: the moment's title and its one line; tapping it opens the chat it came from, if any."""
+    """The phone notice: the moment's title and its one line; tapping it opens the chat it came from, or For you."""
     from row_bot.access.push import notify_soon
 
     line = next((text.strip().removeprefix("- ") for text in str(moment.get("body") or "").splitlines()
                  if text.strip()), "")
     conversation = next((str(item.get("id") or "") for item in moment.get("evidence") or []
                          if item.get("type") in ("conversation", "ask")), "")
-    notify_soon(moment["title"], line, conversation_id=conversation)
+    notify_soon(moment["title"], line, conversation_id=conversation, for_you=True)
 
 
 def send(surface: str, moment: dict[str, Any], settings: dict[str, Any], *, now: float | None = None) -> bool:

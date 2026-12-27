@@ -237,8 +237,8 @@ def test_a_phone_push_says_the_moments_title_and_line_only_when_the_desktop_is_i
     import row_bot.access.push as push
 
     notices: list[tuple[str, str, str]] = []
-    monkeypatch.setattr(push, "notify_soon", lambda title, body="", *, conversation_id="": notices.append(
-        (title, body, conversation_id)))
+    monkeypatch.setattr(push, "notify_soon", lambda title, body="", *, conversation_id="", for_you=False:
+                        notices.append((title, body, conversation_id or ("for you" if for_you else ""))))
     monkeypatch.setattr(proactive.deliver, "send", proactive.real_send)
     monkeypatch.setattr(proactive.deliver, "buddy_on", lambda: False)
     monkeypatch.setattr(proactive.deliver, "push_ready", lambda: True)
@@ -254,7 +254,7 @@ def test_a_phone_push_says_the_moments_title_and_line_only_when_the_desktop_is_i
 
     [moment] = proactive.store.list_moments()
     if pushed:
-        assert notices == [("Design review in 12 minutes", moment["body"].splitlines()[0], "")]
+        assert notices == [("Design review in 12 minutes", moment["body"].splitlines()[0], "for you")]
         assert moment["surface"] == "push"
     else:
         assert notices == [] and moment["surface"] == "desktop", "at the desk it never goes to the phone"

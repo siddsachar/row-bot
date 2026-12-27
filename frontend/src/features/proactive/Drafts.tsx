@@ -352,12 +352,15 @@ export function DraftsList({
   openId,
   onOpen,
   onShown,
+  onOpened,
 }: {
   store: ProactiveStore;
   openId: string | null;
   onOpen(draftId: string | null): void;
   /** What is open now, for the panel's heading: a reply, a brief, or the list (null). */
   onShown?(kind: ProactiveDraftView['kind'] | null): void;
+  /** The draft `openId` names is on screen. */
+  onOpened?(draft: ProactiveDraftView): void;
 }) {
   const { view } = useProactive(store.io);
   const [single, setSingle] = useState<ProactiveDraftView | null>(null);
@@ -385,6 +388,13 @@ export function DraftsList({
   const open = listed ?? single;
   const shown = openId && open ? open.kind : null;
   useEffect(() => onShown?.(shown), [onShown, shown]);
+  const opened = useRef(onOpened);
+  opened.current = onOpened;
+  useEffect(() => {
+    if (openId && open && !error) opened.current?.(open);
+    // Once for each draft opened, not for each edit of it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openId, open?.draft_id, error]);
   if (openId)
     return error ? (
       <p className="proactive-error" role="alert">
@@ -474,12 +484,14 @@ export function DraftsDrawer({
   open,
   draftId,
   onOpenDraft,
+  onOpened,
   onClose,
 }: {
   store: ProactiveStore;
   open: boolean;
   draftId: string | null;
   onOpenDraft(draftId: string | null): void;
+  onOpened?(draft: ProactiveDraftView): void;
   onClose(): void;
 }) {
   const wide = useMedia(WIDE_LAYOUT);
@@ -491,6 +503,7 @@ export function DraftsDrawer({
       openId={draftId}
       onOpen={onOpenDraft}
       onShown={setShown}
+      onOpened={onOpened}
     />
   );
   return wide ? (

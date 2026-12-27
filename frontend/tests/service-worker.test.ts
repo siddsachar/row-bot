@@ -119,6 +119,21 @@ it('keeps text short and never opens a place outside Row-Bot', async () => {
   expect(options.data.path).toBe('/app-v2/');
 });
 
+it('takes a tap to For you when nothing it came from has a chat', async () => {
+  const path = '/app-v2/?tab=overview#for-you';
+  const sw = worker();
+  await sw.fire('push', pushOf({ title: 'No reply from Priya', path }));
+  const [, options] = sw.scope.registration.showNotification.mock.calls[0] as [
+    string,
+    { data: { path: string } },
+  ];
+  expect(options.data.path).toBe(path);
+  await sw.fire('notificationclick', {
+    notification: { close: vi.fn(), data: options.data },
+  });
+  expect(sw.scope.clients.openWindow).toHaveBeenCalledWith(`${ORIGIN}${path}`);
+});
+
 it('opens the place in a new window, or takes an open Row-Bot window there', async () => {
   const notification = (path: string) => ({
     notification: { close: vi.fn(), data: { path } },

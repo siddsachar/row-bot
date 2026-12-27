@@ -262,6 +262,9 @@ def test_a_notice_is_short_plain_text_without_secrets() -> None:
     assert notice.path == "/app-v2/conversations/chat%2F..%2F1"
     assert push.notice("", "").title == push.GENERIC_TITLE
     assert push.notice("Workflow finished", "Morning lines").path == "/app-v2/"
+    # What Buddy brought up opens the chat it came from, or the list it waits in.
+    assert push.notice("No reply from Sam", for_you=True).path == "/app-v2/?tab=overview#for-you"
+    assert push.notice("No reply from Sam", conversation_id="c1", for_you=True).path == "/app-v2/conversations/c1"
 
 
 def test_a_push_service_refusal_reports_its_status(tmp_path, monkeypatch) -> None:

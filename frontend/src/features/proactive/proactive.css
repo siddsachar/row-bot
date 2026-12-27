@@ -849,3 +849,9 @@
     transition: none;
   }
 }
+
+/* "Open For you" scrolls to it: its heading, and a finger's reach over Drafts, stay
+   clear of Home's header. */
+.proactive-for-you {
+  scroll-margin-top: 20px;
+}

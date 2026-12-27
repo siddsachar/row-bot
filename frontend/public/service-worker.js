@@ -111,7 +111,8 @@ async function asset(event, request) {
 // the place in Row-Bot it is about; a push without them shows Row-Bot's own
 // generic words. One notice per place: a newer one replaces it.
 const HOME = '/app-v2/';
-const PLACE = /^\/app-v2\/(?:conversations\/[A-Za-z0-9%._~-]{1,256})?$/;
+const PLACE =
+  /^\/app-v2\/(?:conversations\/[A-Za-z0-9%._~-]{1,256}|\?tab=overview#for-you)?$/;
 
 const noticeOf = (data) => {
   let value = null;
