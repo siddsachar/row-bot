@@ -410,9 +410,9 @@ end;
 
 { Whether the Row-Bot in App is open. An editor's bridge (Row-Bot.exe mcp) and a command in a terminal aren't:
   they run beside the app and keep the version they started with. With Ask, an open Row-Bot is asked to quit, as
-  its icon's Quit does: Row-Bot.exe runs its own version's --quit, on the data folder it was opened with. Asked
-  comes back True once one of them took the question. Nothing is ever ended by force. }
-function RowBotOpen(const App: string; Ask: Boolean; var Asked: Boolean): Boolean;
+  its icon's Quit does: Row-Bot.exe runs its own version's --quit, on the data folder it was opened with. CanAsk
+  comes back True when one of them can be asked (5.5 and later). Nothing is ever ended by force. }
+function RowBotOpen(const App: string; Ask: Boolean; var CanAsk: Boolean): Boolean;
 var
   Running: TArrayOfString;
   I, Space: Integer;
@@ -434,14 +434,15 @@ begin
       if Window <> 0 then
       begin
         Result := True;
-        if Ask then
-          if PostMessage(Window, MESSAGE_CLOSE, 0, 0) then
-          begin
-            Asked := True;
-            Log('Asked Row-Bot to quit: ' + Running[I]);
-          end
-          else
-            Log('Row-Bot could not be asked to quit: ' + Running[I]);
+        if not Ask then
+          CanAsk := True
+        else if PostMessage(Window, MESSAGE_CLOSE, 0, 0) then
+        begin
+          CanAsk := True;
+          Log('Asked Row-Bot to quit: ' + Running[I]);
+        end
+        else
+          Log('Row-Bot could not be asked to quit: ' + Running[I]);
       end
       { 5.2 to 5.4 can't be asked; this name says that one of them is open. }
       else if CheckForMutexes('RowBotLauncher') then
@@ -455,18 +456,18 @@ function CloseRowBot(const App: string): Boolean;
 var
   Page: TOutputMarqueeProgressWizardPage;
   Began, LastAsked, Limit: DWORD;
-  Asked: Boolean;
+  CanAsk: Boolean;
   Left: TArrayOfString;
   I: Integer;
 begin
-  Asked := False;
-  Result := not RowBotOpen(App, True, Asked);
+  CanAsk := False;
+  Result := not RowBotOpen(App, True, CanAsk);
   if Result then
     Exit;
   Limit := CLOSE_LIMIT;
   { One that can't be asked closes only when the person quits it. A silent run waits: whoever started it may be
     on its way out (an updater). }
-  if not Asked and not WizardSilent then
+  if not CanAsk and not WizardSilent then
     Limit := 2000;
   Page := CreateOutputMarqueeProgressPage('Closing Row-Bot', 'Setup closes Row-Bot before it installs this version.');
   Page.SetText('Row-Bot is saving and closing. This can take a minute.', '');
@@ -484,10 +485,10 @@ begin
       if GetTickCount - LastAsked >= ASK_AGAIN then
       begin
         LastAsked := GetTickCount;
-        Result := not RowBotOpen(App, True, Asked);
+        Result := not RowBotOpen(App, True, CanAsk);
       end
       else
-        Result := not RowBotOpen(App, False, Asked);
+        Result := not RowBotOpen(App, False, CanAsk);
     end;
   finally
     Page.Hide;
@@ -721,14 +722,21 @@ end;
   the page says that Row-Bot is closed on purpose and comes back by itself (B358); by then it has closed. }
 procedure CurPageChanged(CurPageID: Integer);
 var
-  Asked: Boolean;
+  CanAsk: Boolean;
+  First: string;
 begin
   if CurPageID = wpReady then
   begin
-    if RowBotOpen(ExpandConstant('{app}'), False, Asked) then
-      WizardForm.ReadyLabel.Caption := 'Row-Bot is open. When you click Install, Setup closes it first.' + #13#10#13#10 +
-        'That stops a reply, workflow or other work it is doing now, so let it finish, and send what you are typing. ' +
-        'Your chats, memories and settings stay.';
+    CanAsk := False;
+    if not RowBotOpen(ExpandConstant('{app}'), False, CanAsk) then
+      Exit;
+    First := 'Row-Bot is open. Quit it from its icon in the notification area, by the clock, then click Install.';
+    if CanAsk then
+      First := 'Row-Bot is open. When you click Install, Setup closes it first.';
+    WizardForm.ReadyLabel.Caption := First + #13#10#13#10 + 'Closing it stops a reply, workflow or other work it is ' +
+      'doing now, so let that finish, and send what you are typing. Your chats, memories and settings stay.';
+    { Its own height is one line. }
+    WizardForm.ReadyLabel.AdjustHeight;
     Exit;
   end;
   if CurPageID <> wpInstalling then
