@@ -1,0 +1,177 @@
+import type { Page, TestInfo } from '@playwright/test';
+import { expect, screenshot, test } from './evidence';
+import { asPairedPhone, onPhone, onPhoneWidth, PHONES } from './phone-helpers';
+import { fixtureHeaders } from './surface-helpers';
+import { composer, newConversation } from './unified-helpers';
+
+// The line drops around a press (U37): before its request leaves, while it is
+// on its way, or once Row-Bot did it and only the answer is lost. Each time
+// the press is finished once the line is back, without a reload, and once.
+
+const MESSAGE = 'Answer this instant reply fixture';
+const MOMENTS = ['before the request', 'on its way', 'before the answer'];
+/** Where commands go: a new chat's, or one chat's own. */
+const commands = (url: URL) =>
+  /^\/api\/v1\/conversations\/(?:[^/]+\/)?commands$/.test(url.pathname);
+
+const ask = (page: Page) => page.getByRole('textbox', { name: 'Ask Row-Bot' });
+const said = (page: Page) =>
+  page.getByRole('article', { name: 'You message' }).filter({
+    hasText: MESSAGE,
+  });
+
+type Asked = { command_id: string; type: string };
+
+/** Drops the line at this moment of the next command of this type; `asked` has every one the page sent. */
+async function dropLine(
+  page: Page,
+  info: TestInfo,
+  type: string,
+  moment: string,
+) {
+  for (const signature of ['ERR_INTERNET_DISCONNECTED', 'ERR_FAILED'])
+    info.annotations.push({
+      type: 'expected-console-error',
+      description: JSON.stringify({
+        owner: 'lost-line',
+        fixture: `the line dropped ${moment}`,
+        signature: `Failed to load resource: net::${signature}`,
+        count: 60,
+        upTo: true,
+      }),
+    });
+  const asked: Asked[] = [];
+  let dropped = moment === MOMENTS[0];
+  await page.route(commands, async (route) => {
+    const command = route.request().postDataJSON() as Asked;
+    if (command.type !== type) return route.fallback();
+    asked.push(command);
+    if (dropped) return route.fallback();
+    dropped = true;
+    if (moment === MOMENTS[2])
+      expect((await route.fetch()).ok(), 'it reached Row-Bot').toBe(true);
+    await page.context().setOffline(true);
+    await route.abort();
+  });
+  if (dropped) await page.context().setOffline(true);
+  return {
+    asked,
+    back: async () => {
+      // Longer than the 1.5 s that were enough (tester D).
+      await page.waitForTimeout(2_000);
+      await page.context().setOffline(false);
+    },
+  };
+}
+/** However often it was sent, it was one command: Row-Bot runs an id once. */
+const once = (asked: Asked[]) =>
+  expect(new Set(asked.map((item) => item.command_id)).size).toBe(1);
+
+async function openHome(page: Page) {
+  await page.goto('/app-v2/');
+  await expect(page.locator('.connection-status.connected')).toHaveText(
+    'Connected',
+  );
+  await expect(ask(page)).toBeInViewport();
+}
+async function askFromHome(page: Page) {
+  await ask(page).fill(MESSAGE);
+  if (onPhoneWidth(page))
+    await page.getByRole('button', { name: 'Start chat', exact: true }).tap();
+  else await ask(page).press('Enter');
+}
+
+test.afterEach(async ({ page }) => {
+  await page.context().setOffline(false);
+  await page.request.post('/__phone_c1_fixture/release', {
+    headers: fixtureHeaders(),
+  });
+});
+
+for (const phone of [undefined, PHONES[1]])
+  test.describe(phone?.name ?? 'desktop', () => {
+    if (phone) onPhone(phone);
+    else test.use({ viewport: { width: 1280, height: 800 } });
+    test.beforeEach(async ({ page }) => {
+      if (phone) await asPairedPhone(page);
+    });
+
+    for (const moment of MOMENTS) {
+      test(`a message from Home gets its one chat by itself, the line dropped ${moment}`, async ({
+        page,
+      }, info) => {
+        await openHome(page);
+        const line = await dropLine(page, info, 'conversation.create', moment);
+        await askFromHome(page);
+
+        await expect(
+          page
+            .getByRole('alert')
+            .filter({ hasText: 'Your message is kept on Home.' }),
+        ).toBeVisible();
+        await expect(ask(page)).toHaveValue(MESSAGE);
+        if (moment === MOMENTS[0])
+          await screenshot(
+            page,
+            info,
+            `lost-line-home-${phone ? 'phone' : 'desktop'}`,
+          );
+        await line.back();
+
+        await expect(page).toHaveURL(/\/conversations\/[^/?]+$/, {
+          timeout: 30_000,
+        });
+        await expect(said(page)).toHaveCount(1);
+        await expect(composer(page)).toHaveValue('');
+        once(line.asked);
+        await openHome(page);
+        await expect(ask(page)).toHaveValue('');
+      });
+
+      test(`a message in a chat is sent once by itself, the line dropped ${moment}`, async ({
+        page,
+      }, info) => {
+        await newConversation(page);
+        const line = await dropLine(page, info, 'conversation.submit', moment);
+        await composer(page).fill(MESSAGE);
+        await page.getByRole('button', { name: 'Send', exact: true }).click();
+        await expect(composer(page)).toHaveValue(MESSAGE);
+        await line.back();
+
+        await expect(composer(page)).toHaveValue('', { timeout: 30_000 });
+        await expect(said(page)).toHaveCount(1);
+        once(line.asked);
+        await page.reload();
+        await expect(said(page)).toHaveCount(1);
+      });
+    }
+
+    test('Try again starts the chat without a reload, and a message changed meanwhile is left alone', async ({
+      page,
+    }, info) => {
+      await openHome(page);
+      const line = await dropLine(
+        page,
+        info,
+        'conversation.create',
+        MOMENTS[1],
+      );
+      await askFromHome(page);
+      const again = page.getByRole('button', {
+        name: 'Try again',
+        exact: true,
+      });
+      await expect(again).toBeVisible();
+      await ask(page).fill(`${MESSAGE} now`);
+      await line.back();
+      // Nothing goes by itself any more: these are other words than the press had.
+      await page.waitForTimeout(6_000);
+      await expect(ask(page)).toHaveValue(`${MESSAGE} now`);
+
+      await again.click();
+
+      await expect(page).toHaveURL(/\/conversations\/[^/?]+$/);
+      await expect(said(page)).toHaveText(new RegExp(`${MESSAGE} now`));
+      once(line.asked);
+    });
+  });

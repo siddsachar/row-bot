@@ -924,6 +924,35 @@ it('reopens a lost setup response through its saved receipt without recreating t
   ).toBeInTheDocument();
 });
 
+it('makes a design lost before it reached Row-Bot once it is asked again, under the same id (U37)', async () => {
+  mock.controller.intent.mockRejectedValueOnce(new TypeError('Failed'));
+  let rendered!: ReturnType<typeof view>;
+  await act(async () => {
+    rendered = view();
+  });
+  fireEvent.change(screen.getByLabelText('Name (optional)'), {
+    target: { value: 'Garden' },
+  });
+  const create = () =>
+    act(async () =>
+      fireEvent.click(screen.getByRole('button', { name: 'Create Deck' })),
+    );
+  await create();
+  rendered.unmount();
+  mock.controller.receipt.mockRejectedValue({ code: 'not_found' });
+  await act(async () => view());
+  expect(screen.getByLabelText('Name (optional)')).toHaveValue('Garden');
+
+  mock.controller.intent.mockImplementation(async (...args: unknown[]) =>
+    result(args[4] as string),
+  );
+  await create();
+
+  const [lost, again] = mock.controller.intent.mock.calls;
+  expect(again).toEqual(lost);
+  expect(screen.getByText('Design ready')).toBeInTheDocument();
+});
+
 it('creates a design and starts its first draft in one step (U35)', async () => {
   let rendered!: ReturnType<typeof view>;
   await act(async () => {

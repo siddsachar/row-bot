@@ -198,8 +198,9 @@ function intentVerifier(
   target: string | null,
   command: Command,
 ): Promise<string> {
+  // As Row-Bot compares them: not by the session, which can change while the line is down.
   const canonical = JSON.stringify(
-    [target, command],
+    [target, { ...command, client_session_id: '' }],
     (_key, value: unknown) => {
       if (value && typeof value === 'object' && !Array.isArray(value)) {
         return Object.fromEntries(
@@ -7253,7 +7254,11 @@ export class ClientController {
     }
   }
 
-  /** Caller supplies stable command/key identities. No queued or automatic mutation replay. */
+  /**
+   * Caller supplies stable command/key identities. No queued or automatic mutation replay: the same call
+   * while one is on its way shares its answer. After one that failed it goes to Row-Bot again, which runs an
+   * identity once; the page's own memory of the failure kept every later press from arriving (U37).
+   */
   command(
     target: string | null,
     command: Command,
@@ -7279,7 +7284,10 @@ export class ClientController {
         ([expected, actual]) => {
           if (expected !== actual)
             throw clientError({ code: 'idempotency_mismatch' });
-          return previous.result;
+          if (!previous.failed) return previous.result;
+          if (this.commandClaims.get(key) === previous)
+            this.commandClaims.delete(key);
+          return this.command(target, command, key);
         },
       );
     if (this.commandClaims.size >= 256) {

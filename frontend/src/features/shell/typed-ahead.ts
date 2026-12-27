@@ -16,6 +16,7 @@ type Catch = {
   /** They pressed something else, or moved on with Tab: nothing more is taken from the page. */
   away: boolean;
   chat: { id: string; keep(text: string): void } | null;
+  focus(): void;
   stop(): void;
 };
 let current: Catch | null = null;
@@ -65,7 +66,13 @@ function start(pressed: Element | null, chat: Catch['chat'] = null): Catch {
   field.className = 'visually-hidden';
   field.style.cssText = 'position:fixed;top:0;left:0';
   field.tabIndex = -1;
+  // Read out as it takes the focus, once: coming back to it is only a message field.
   field.setAttribute('aria-label', 'The chat is opening');
+  field.addEventListener(
+    'blur',
+    () => field.setAttribute('aria-label', 'Message'),
+    { once: true },
+  );
   const active = document.activeElement;
   const caught: Catch = {
     field,
@@ -73,13 +80,20 @@ function start(pressed: Element | null, chat: Catch['chat'] = null): Catch {
       active instanceof HTMLElement && active !== document.body ? active : null,
     away: false,
     chat,
+    // On the page only while it is of use: a screen reader never comes across it otherwise.
+    focus() {
+      if (!field.isConnected) document.body.append(field);
+      field.focus({ preventScroll: true });
+    },
     stop() {
+      window.removeEventListener('popstate', leave);
       document.removeEventListener('keydown', keydown, true);
       document.removeEventListener('pointerdown', pointerdown, true);
     },
   };
   const leave = () => {
     caught.away = true;
+    field.remove();
     // Its chat is there and they went on: nothing waits for the field any more.
     if (caught.chat) finish();
   };
@@ -88,6 +102,21 @@ function start(pressed: Element | null, chat: Catch['chat'] = null): Catch {
     if (event.key === 'Tab') {
       if (at === field) caught.origin?.focus({ preventScroll: true });
       leave();
+    } else if (
+      event.target === field &&
+      event.key === 'Escape' &&
+      !event.isComposing
+    ) {
+      // It does what it would have done where the focus was.
+      const was = caught.origin?.isConnected ? caught.origin : document.body;
+      event.stopPropagation();
+      const { key, code, altKey, ctrlKey, metaKey, shiftKey } = event;
+      const copy = new KeyboardEvent('keydown', {
+        ...{ key, code, altKey, ctrlKey, metaKey, shiftKey },
+        bubbles: true,
+        cancelable: true,
+      });
+      if (!was.dispatchEvent(copy)) event.preventDefault();
     } else if (at === field) {
       // As in the open chat while a new one is on its way: Enter waits (F17).
       if (event.key === 'Enter' && !event.shiftKey && !event.isComposing)
@@ -97,9 +126,11 @@ function start(pressed: Element | null, chat: Catch['chat'] = null): Catch {
       (writes(event) || (event.key === ' ' && !at?.closest(PRESSABLE))) &&
       !at?.closest(EDITABLE) &&
       !document.querySelector(LAYER)
-    )
+    ) {
       // A closing menu gave the focus back to its button. Focused now, the field gets this very key.
-      field.focus({ preventScroll: true });
+      if (at instanceof HTMLElement && at !== document.body) caught.origin = at;
+      caught.focus();
+    }
   };
   const pointerdown = (event: Event) => {
     // The second click of a double click on New chat isn't moving on.
@@ -107,7 +138,8 @@ function start(pressed: Element | null, chat: Catch['chat'] = null): Catch {
   };
   document.addEventListener('keydown', keydown, true);
   document.addEventListener('pointerdown', pointerdown, true);
-  document.body.append(field);
+  // The browser's Back.
+  window.addEventListener('popstate', leave);
   current = caught;
   return caught;
 }
@@ -115,18 +147,19 @@ function start(pressed: Element | null, chat: Catch['chat'] = null): Catch {
 /**
  * From this press on New chat on, what is typed waits for the chat it makes.
  * True while Home's box has the focus: it keeps it, and what comes after it is the same text.
+ * Not for an incognito chat: Home's box is stored, and can go out in an ordinary one.
  */
-export function catchTyping(): boolean {
+export function catchTyping(incognito = false): boolean {
   const inHome = Boolean(document.activeElement?.closest(HOME_BOX));
-  const { field } = start(
+  const caught = start(
     (window.event?.target as Element | null)?.closest?.('button, a[href]') ??
       null,
   );
   // A phone would bring its keyboard up over the page before there is anything to write in.
   const touch =
     typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
-  if (!touch && !inHome) field.focus({ preventScroll: true });
-  return inHome;
+  if (inHome ? incognito : !touch) caught.focus();
+  return inHome && !incognito;
 }
 
 /** The chat it was for is made and opens now. */
@@ -203,7 +236,7 @@ export function useTypedAhead(
           const draft = controller.getDraft(target);
           controller.setDraft(target, { ...draft, text: draft.text + typed });
         },
-      }).field.focus({ preventScroll: true });
+      }).focus();
     };
     document.addEventListener('click', click, true);
     document.addEventListener('pointerdown', pointerdown, true);

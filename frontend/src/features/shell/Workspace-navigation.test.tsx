@@ -29,6 +29,7 @@ import { createFakePlatform } from '../../platform/fake';
 import { RuntimeContext } from '../../runtime';
 import { OverlayProvider, useOverlay } from '../../ui/overlays';
 import { deleteWithUndo } from './delete-with-undo';
+import { homeDraft, setHomeDraft } from './new-chat';
 import Workspace from './Workspace';
 import { appPwaClient } from '../../pwa/client';
 import { settingsReturnPath } from '../settings/return-path';
@@ -572,11 +573,14 @@ it('keeps what was typed on Home while a slow New chat opens (M12)', async () =>
 
 describe('typing from the press on New chat on, over a slow line (U23)', () => {
   /** Row-Bot whose next new chat is made once `arrive` is called. */
-  async function slowNewChat(entry: string, refused = false) {
+  async function slowNewChat(entry: string, refusals = 0) {
     // A press in the list is followed by the window's own address.
     const before = window.location.href;
     window.history.replaceState(null, '', entry);
-    onTestFinished(() => window.history.replaceState(null, '', before));
+    onTestFinished(() => {
+      window.history.replaceState(null, '', before);
+      setHomeDraft('');
+    });
     vi.stubGlobal('innerWidth', 1440);
     vi.stubGlobal('innerHeight', 900);
     const transport = new FixtureTransport({ conversationCount: 2 });
@@ -586,7 +590,7 @@ describe('typing from the press on New chat on, over a slow line (U23)', () => {
     vi.spyOn(transport, 'command').mockImplementation(async (...args) => {
       if (args[1].type === 'conversation.create') {
         await slow;
-        if (refused) throw { code: 'request_limit', status: 429 };
+        if (refusals-- > 0) throw { code: 'request_limit', status: 429 };
       }
       return command(...args);
     });
@@ -606,7 +610,7 @@ describe('typing from the press on New chat on, over a slow line (U23)', () => {
       </BrowserRouter>,
     );
     const newChat = await screen.findByRole('button', { name: 'New chat' });
-    return { controller, arrive, newChat, user: userEvent.setup() };
+    return { controller, transport, arrive, newChat, user: userEvent.setup() };
   }
   const made = () =>
     waitFor(
@@ -688,7 +692,7 @@ describe('typing from the press on New chat on, over a slow line (U23)', () => {
   });
 
   it('keeps it on Home when no chat could be made', async () => {
-    const { arrive, newChat, user } = await slowNewChat('/', true);
+    const { arrive, newChat, user } = await slowNewChat('/', 1);
     await user.click(newChat);
     await user.keyboard('Plan a garden');
     await act(async () => arrive());
@@ -698,6 +702,138 @@ describe('typing from the press on New chat on, over a slow line (U23)', () => {
     expect(screen.getByRole('textbox', { name: 'Ask Row-Bot' })).toHaveValue(
       'Plan a garden',
     );
+  });
+
+  const startIncognito = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(screen.getByRole('button', { name: 'New chat options' }));
+    await user.click(
+      await screen.findByRole('menuitem', { name: /^New incognito chat/ }),
+    );
+  };
+  /** Everything this browser stores, as text. */
+  const stored = () =>
+    JSON.stringify([{ ...localStorage }, { ...sessionStorage }]);
+
+  it('keeps what was typed for an incognito chat out of Home and storage when it can’t be made, and Try again puts it in it', async () => {
+    const { controller, arrive, user } = await slowNewChat('/', 2);
+    await screen.findByRole('textbox', { name: 'Ask Row-Bot' });
+    await startIncognito(user);
+    await user.keyboard('A secret plan');
+    await act(async () => arrive());
+
+    expect(
+      await screen.findByText(/What you typed stays in this window only/),
+    ).toBeVisible();
+    const home = screen.getByRole('textbox', { name: 'Ask Row-Bot' });
+    expect(home).toHaveValue('');
+    expect(stored()).not.toContain('secret');
+
+    // Refused once more: still there.
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await screen.findByText(/in this window only/);
+    expect(home).toHaveValue('');
+    expect(stored()).not.toContain('secret');
+
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await made();
+    const box = screen.getByRole('textbox', { name: 'Message' });
+    await waitFor(() => expect(box).toHaveValue('A secret plan'));
+    expect(controller.getSnapshot().conversation?.incognito).toBe(true);
+  });
+
+  it('never puts what an incognito chat left behind into an ordinary one', async () => {
+    const { controller, arrive, newChat, user } = await slowNewChat('/', 1);
+    await startIncognito(user);
+    await user.keyboard('A secret plan');
+    await act(async () => arrive());
+    await screen.findByText(/in this window only/);
+
+    await user.click(newChat);
+    await made();
+
+    const box = screen.getByRole('textbox', { name: 'Message' });
+    await waitFor(() => expect(box).toHaveFocus());
+    expect(box).toHaveValue('');
+    expect(stored()).not.toContain('secret');
+    const ordinary = controller.getSnapshot().selectedConversationId!;
+    expect(controller.getDraft(ordinary).text).toBe('');
+  });
+
+  it('leaves an incognito chat’s words in that chat alone when the person went elsewhere meanwhile', async () => {
+    const { controller, transport, arrive, user } = await slowNewChat('/');
+    const saves = vi.spyOn(transport, 'saveDraft');
+    await startIncognito(user);
+    await user.keyboard('A secret plan');
+    await user.click(screen.getAllByRole('link', { name: 'Settings' })[0]);
+    await act(async () => arrive());
+    await screen.findByText('Your message is waiting in a new chat');
+
+    const chat = controller
+      .getSnapshot()
+      .conversations.find((row) => row.id.startsWith('fixture-'))!;
+    expect(controller.getDraft(chat.id).text).toBe('A secret plan');
+    expect(homeDraft()).toBe('');
+    expect(JSON.stringify({ ...localStorage })).not.toContain('secret');
+    expect(saves).not.toHaveBeenCalled();
+  });
+
+  it('has the first letters in an incognito chat also with the focus in Home’s box', async () => {
+    const { arrive, user } = await slowNewChat('/');
+    const home = await screen.findByRole('textbox', { name: 'Ask Row-Bot' });
+    await user.click(screen.getByRole('button', { name: 'New chat options' }));
+    const item = await screen.findByRole('menuitem', {
+      name: /^New incognito chat/,
+    });
+    act(() => home.focus());
+    fireEvent.click(item);
+    await user.keyboard('A secret plan');
+    expect(home).toHaveValue('');
+    await act(async () => arrive());
+    await made();
+    await waitFor(() =>
+      expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue(
+        'A secret plan',
+      ),
+    );
+  });
+
+  it('says once that the chat is opening, and leaves nothing behind to come across', async () => {
+    const opening = () => screen.queryByLabelText('The chat is opening');
+    const { arrive, newChat, user } = await slowNewChat('/', 1);
+    await user.click(newChat);
+    expect(opening()).toHaveFocus();
+    // The focus went back to a button, as after a closing menu, and letters follow.
+    const button = screen.getByRole('button', { name: 'New chat options' });
+    act(() => button.focus());
+    await user.keyboard('Plan');
+    expect(opening()).toBeNull();
+    expect(document.activeElement).toHaveValue('Plan');
+
+    await act(async () => arrive());
+    await screen.findByText(/What you typed is kept on Home/);
+    expect(button).toHaveFocus();
+
+    await user.click(newChat);
+    await user.tab();
+    expect(opening()).toBeNull();
+    expect(document.body.querySelector(':scope > textarea')).toBeNull();
+  });
+
+  it('leaves Escape to what it closed before', async () => {
+    const { newChat, user } = await slowNewChat('/');
+    const heard: [EventTarget | null, boolean][] = [];
+    const page = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      heard.push([event.target, event.defaultPrevented]);
+      event.preventDefault();
+    };
+    document.addEventListener('keydown', page);
+    onTestFinished(() => document.removeEventListener('keydown', page));
+    await user.click(newChat);
+    await user.keyboard('Plan{Escape} a garden');
+
+    expect(heard).toEqual([[newChat, false]]);
+    expect(document.activeElement).toHaveValue('Plan a garden');
   });
 
   it('leaves it in the new chat, and says so, when the person went elsewhere meanwhile', async () => {
