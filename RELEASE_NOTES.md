@@ -631,6 +631,18 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   browser if a site needs it.
 - **Telegram's user ID is optional.** An existing set-up keeps working.
 
+### For Hosts
+
+- **No breaking changes or new host settings.** Existing setups, data volumes, ports and environment variables for
+  hosting work as before. The recommended size is unchanged.
+- **Provider addresses set as environment variables:** Row-Bot no longer follows `OPENAI_BASE_URL`,
+  `ANTHROPIC_BASE_URL`, `OPENAI_ORG_ID`, `OPENAI_PROJECT_ID` or similar. If you or an owner set one on the container,
+  the owner adds the gateway in Settings › Models as a custom endpoint instead.
+- **Signing in to Google on a hosted Row-Bot:** the owner pastes the address of the last page back into Row-Bot, so a
+  Google client no longer has to list the server's address.
+- **ChatGPT on a known host:** the sign-in stays the one with a code. OpenAI's official sign-in is offered only on the
+  owner's own computer or server.
+
 ---
 
 ## v5.5.2 - Buddy Shows Where Row-Bot Works, Computer Use That Really Types, And Easier Connections

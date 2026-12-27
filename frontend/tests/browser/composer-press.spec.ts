@@ -194,3 +194,48 @@ test.describe('on the phone', () => {
     await expect(keepGoing(page)).toHaveAttribute('aria-pressed', 'false');
   });
 });
+
+test('a press in the sidebar counts though a row arrives above it meanwhile', async ({
+  page,
+}) => {
+  test.skip(onPhoneWidth(page), 'A phone has no sidebar.');
+  // What needs the person is read after the first screen; here, in the middle of a press.
+  let arrive = () => {};
+  const pressed = new Promise<void>((resolve) => {
+    arrive = resolve;
+  });
+  await page.route('**/api/v1/monitor/attention', async (route) => {
+    await pressed;
+    await route.fulfill({
+      json: {
+        schema_version: 1,
+        update: null,
+        problems: [
+          {
+            id: 'press-fixture',
+            title: 'A check needs you',
+            detail: '',
+            place: 'health',
+            fix: null,
+            links: [],
+          },
+        ],
+      },
+    });
+  });
+  await page.goto('/app-v2/');
+  const sidebar = page.getByRole('navigation', {
+    name: 'Workspace navigation',
+  });
+  // Its favourites are there, so only the held row still moves it.
+  const agents = sidebar.getByRole('button', { name: /^All agents \(/ });
+  await expect(sidebar.getByText(/needs? you$/)).toHaveCount(0);
+  const [x, y] = await centre(agents);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  arrive();
+  await expect(sidebar.getByText(/needs? you$/)).toBeVisible();
+  expect((await agents.boundingBox())!.y).toBeGreaterThan(y);
+  await page.mouse.up();
+  await expect(page.getByRole('dialog', { name: 'Agents' })).toBeVisible();
+});
