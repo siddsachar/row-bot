@@ -110,7 +110,8 @@ async function tellMany(page: Page, count: number): Promise<void> {
 
 /**
  * Of the notices up, three at most: the newest is whole on the screen with its Dismiss under a finger; the
- * others are whole too, or a scroll or Tab away; none has its words cut while there is room for them.
+ * others are whole too, or a scroll or Tab away; none has its words cut while there is room for them, and none
+ * covers *clear*.
  */
 async function severalStay(
   page: Page,
@@ -118,6 +119,7 @@ async function severalStay(
   name: string,
   count: number,
   foot = page.viewportSize()!.height,
+  clear?: Locator,
 ): Promise<void> {
   await tellMany(page, count);
   const up = Math.min(3, count);
@@ -129,8 +131,11 @@ async function severalStay(
     return y >= 0 && y + height <= foot;
   };
   await expect.poll(() => whole(newest)).toBe(true);
-  // Held while one has the focus.
-  await newest.focus();
+  // Held under the pointer.
+  await newest.hover();
+  if (clear)
+    for (const one of await notice(page).all())
+      await expect.poll(() => covered(page, clear, one)).toBe(0);
   // Words scroll inside a notice only where that notice alone fills the room.
   const squeezed = () =>
     page.evaluate(() => {
@@ -152,7 +157,9 @@ async function severalStay(
   await accessibility(page, info, name);
   for (let at = 0; at < up; at += 1) {
     const one = notice(page).nth(at);
-    await one.focus();
+    // Over the keyboard a finger scrolls: the focus stays in the field, or the keyboard would close.
+    if (foot < page.viewportSize()!.height) await one.scrollIntoViewIfNeeded();
+    else await one.focus();
     await expect.poll(() => whole(one)).toBe(true);
   }
   await newest.getByRole('button', { name: 'Dismiss notification' }).click();
@@ -216,27 +223,47 @@ for (const phone of PHONES)
       await installVisualViewportFixture(page);
       await page.goto('/app-v2/');
       const field = page.getByRole('textbox', { name: 'Ask Row-Bot' });
+      const box = page.locator('.phone-ask');
       await expect(field).toBeInViewport();
       for (const count of [2, 3, 5])
-        await severalStay(page, info, `several-${count}-${width}`, count);
+        await severalStay(
+          page,
+          info,
+          `several-${count}-${width}`,
+          count,
+          height,
+          box,
+        );
       await field.fill('Plan the launch');
       await field.focus();
       await setVisualViewportHeight(page, height - KEYBOARD);
       const foot = height - KEYBOARD;
-      for (const count of [2, 3]) {
-        await field.focus();
+      const overKeyboard = async (text: string) => {
+        for (const count of [2, 3]) {
+          await field.focus();
+          await severalStay(
+            page,
+            info,
+            `several-${count}-keyboard${text}-${width}`,
+            count,
+            foot,
+            box,
+          );
+        }
+      };
+      await overKeyboard('');
+      await largeText(page);
+      await overKeyboard('-large');
+      await setVisualViewportHeight(page, height);
+      for (const count of [2, 3, 5])
         await severalStay(
           page,
           info,
-          `several-${count}-keyboard-${width}`,
+          `several-${count}-large-${width}`,
           count,
-          foot,
+          height,
+          box,
         );
-      }
-      await setVisualViewportHeight(page, height);
-      await largeText(page);
-      for (const count of [2, 3, 5])
-        await severalStay(page, info, `several-${count}-large-${width}`, count);
     });
 
     test('a notice taller than its room scrolls, and says so to a keyboard', async ({
