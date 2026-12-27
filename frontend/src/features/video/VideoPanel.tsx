@@ -40,12 +40,14 @@ import {
   StatusDot,
   Toggle,
 } from '../../ui/primitives';
+import { useNoticeClearance } from '../../ui/notice-clearance';
 import { useNotify, useOverlay } from '../../ui/overlays';
 import { shortTime } from '../shell/conversation-groups';
 import { announceSaved } from '../shell/save-file';
 import { editLive } from '../shell/video-edits';
 import { LivePreview } from './LivePreview';
 import { acquire, readAhead, release, resumed } from './media-urls';
+import { keepPlace, type PanelPlace } from './panel-place';
 import { PublishKit } from './PublishKit';
 import { StoryboardCard } from './StoryboardCard';
 import { useVoiceChoices, VideoBrandEditor } from './VideoBrandEditor';
@@ -93,6 +95,19 @@ function beingMade(view: VideoProjectView): boolean {
 type Draft = VideoDraft;
 /** Unsaved edits per project and version, so they outlive the panel moving between side and full screen. */
 const drafts = new Map<string, Draft>();
+/**
+ * Each project's open panel, so one made anew at once in its place (from
+ * beside the chat to full screen) goes on where it was. Closed, it goes.
+ */
+type Open = {
+  view: VideoProjectView;
+  shown: number | undefined;
+  mode: 'scenes' | 'timeline';
+  brandOpen: boolean;
+  history: Draft[];
+  place: PanelPlace | null;
+};
+const open = new Map<string, Open>();
 const WIDE = '(min-width: 768px)';
 
 /** True on a desktop-sized window: the timeline is one click away there; a phone edits by scenes. */
@@ -133,9 +148,14 @@ export default function VideoPanel({
   const { controller, platform } = useRuntime();
   const notify = useNotify();
   const overlay = useOverlay();
-  const [view, setView] = useState<VideoProjectView | null>(null);
-  const [shown, setShown] = useState<number | undefined>();
-  const [draft, setStoredDraft] = useState<Draft | null>(null);
+  const [before] = useState(() => open.get(projectId));
+  const [view, setView] = useState<VideoProjectView | null>(
+    before?.view ?? null,
+  );
+  const [shown, setShown] = useState<number | undefined>(before?.shown);
+  const [draft, setStoredDraft] = useState<Draft | null>(
+    () => (before && drafts.get(`${projectId}:${before.view.number}`)) ?? null,
+  );
   const [failed, setFailed] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -143,12 +163,14 @@ export default function VideoPanel({
   const [attempt, setAttempt] = useState(0);
   const [url, setUrl] = useState('');
   const [loop, setLoop] = useState(false);
-  const [mode, setMode] = useState<'scenes' | 'timeline'>('scenes');
+  const [mode, setMode] = useState<'scenes' | 'timeline'>(
+    before?.mode ?? 'scenes',
+  );
   // The brand kit loads the first time its section opens.
-  const [brandOpen, setBrandOpen] = useState(false);
+  const [brandOpen, setBrandOpen] = useState(before?.brandOpen ?? false);
   const voices = useVoiceChoices();
   const [time, setTime] = useState(0);
-  const history = useRef<Draft[]>([]);
+  const history = useRef<Draft[]>(before?.history ?? []);
   const wide = useWide();
   const player = useRef<HTMLVideoElement>(null);
 
@@ -239,6 +261,35 @@ export default function VideoPanel({
       field.getBoundingClientRect().bottom - bar.getBoundingClientRect().top;
     if (under > 0) panel.scrollTop += under + 8;
   }, [dirty]);
+  useNoticeClearance(() => saveBar.current, [dirty]);
+  const root = useRef<HTMLElement>(null);
+  const place = useRef<PanelPlace | null>(null);
+  const loaded = view?.project_id === projectId;
+  useLayoutEffect(() => {
+    const panel = root.current;
+    if (!loaded || !panel) return;
+    place.current = before?.view.project_id === projectId ? before.place : null;
+    return keepPlace(panel, place.current, (next) => {
+      place.current = next;
+      const own = open.get(projectId);
+      if (own) own.place = next;
+    });
+  }, [before, loaded, projectId]);
+  useLayoutEffect(() => {
+    if (!view || !loaded) return;
+    const own: Open = {
+      view,
+      shown,
+      mode,
+      brandOpen,
+      history: history.current,
+      place: place.current,
+    };
+    open.set(projectId, own);
+    return () => {
+      if (open.get(projectId) === own) open.delete(projectId);
+    };
+  }, [view, loaded, shown, mode, brandOpen, projectId, draft]);
   // Its video's shape; before it's made, the shape it will have, else the one the version before had.
   const known = view ? shapeOf(view) : null;
   const [seen, setSeen] = useState({ projectId, shape: known });
@@ -501,7 +552,11 @@ export default function VideoPanel({
     return item ? versionWords(item) : `Version ${number}`;
   };
   return (
-    <section className="video-panel" aria-label={`${view.title} video`}>
+    <section
+      ref={root}
+      className="video-panel"
+      aria-label={`${view.title} video`}
+    >
       <header className="video-panel-header">
         <div className="video-panel-heading">
           <h2>{view.title}</h2>

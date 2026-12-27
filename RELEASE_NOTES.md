@@ -159,7 +159,8 @@ one chat can run a whole project.
   its caption, so neither could be read. The title now moves up to make room, and the check of a finished video says so
   if the two ever meet.
 - **A storyboard stays put as you type** - the first letter you typed in a storyboard opened the preview and pushed the
-  field you were in down the page. The preview is now there from the start.
+  field you were in down the page. The preview is now there from the start. Turn your phone or resize the window
+  while you type, and your place and cursor stay. On a phone, notices no longer cover **Save** and **Discard**.
 - **Old app sign-ins leave your keychain** - signing in to an app again replaces its earlier sign-in. The earlier one
   could stay in your system keychain if Row-Bot closed at that moment. Row-Bot now deletes it the next time it starts,
   and **Remove…** with **Also delete saved keys and data** deletes every earlier sign-in and key of that app. A

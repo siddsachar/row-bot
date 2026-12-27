@@ -10,6 +10,8 @@ import { composer, dismissNotices, newConversation } from './unified-helpers';
 
 const PHONE = { width: 390, height: 844 };
 const DESKTOP = { width: 1280, height: 900 };
+/** How far, in pixels, a field may be from where it was once its panel is made anew. */
+const PLACE_KEPT = 40;
 
 async function views(page: Page, info: TestInfo, name: string, focus: Locator) {
   await expect(page.getByText('Buddy is loading…')).toHaveCount(0);
@@ -309,9 +311,29 @@ test('a title card scene needs no video: it says how long it shows, with no spee
   await views(page, info, 'video-panel-title-card-phone', scenes);
 });
 
-test('a storyboard’s field stays where it is while it is typed in, and when its changes are discarded', async ({
-  page,
-}) => {
+/** Once the panel, made anew at another size, has its whole width. */
+async function slidOpen(panel: Locator) {
+  await expect
+    .poll(() =>
+      panel.evaluate(async (it) => {
+        const width = it.clientWidth;
+        const moving = document
+          .getAnimations()
+          .filter(
+            ({ effect }) =>
+              (effect as KeyframeEffect).target?.contains(it) &&
+              effect!.getComputedTiming().endTime !== Infinity,
+          );
+        await Promise.all(moving.map((motion) => motion.finished));
+        await new Promise((next) => requestAnimationFrame(next));
+        return it.clientWidth === width;
+      }),
+    )
+    .toBe(true);
+}
+
+/** The storyboard of a new conversation, open beside its chat. */
+async function openStoryboard(page: Page) {
   await page.setViewportSize(DESKTOP);
   await newConversation(page);
   await composer(page).fill('c1 storyboard fixture');
@@ -322,30 +344,27 @@ test('a storyboard’s field stays where it is while it is typed in, and when it
     .last()
     .getByRole('button', { name: 'Open' })
     .click();
-  const panel = page.getByRole('region', { name: 'First snow video' });
+  return page.getByRole('region', { name: 'First snow video' });
+}
+
+test('a storyboard’s field stays where it is while it is typed in, and when its changes are discarded', async ({
+  page,
+}) => {
+  const panel = await openStoryboard(page);
   await panel.getByRole('button', { name: 'Approve scene 1' }).click();
   await expect(
     panel.getByRole('button', { name: 'Scene 1 approved' }),
   ).toBeEnabled();
   for (const size of [DESKTOP, PHONE]) {
     await page.setViewportSize(size);
-    // Between the side and a phone's full screen the panel is drawn anew.
-    await expect
-      .poll(async () => {
-        const at = await panel.boundingBox({ timeout: 1000 }).catch(() => null);
-        if (!at || at.width < 300) return 'on its way';
-        return at.x < 100 ? 'full screen' : 'side';
-      })
-      .toBe(size === PHONE ? 'full screen' : 'side');
+    await expect(page.getByLabel('Compact panel')).toHaveCount(
+      size === PHONE ? 1 : 0,
+    );
+    await slidOpen(panel);
     for (const name of ['Scene 1 line', 'Scene 4 line']) {
       const field = panel.getByLabel(name, { exact: true });
-      // Well clear of the panel's foot, also when the panel was drawn anew just now: Save comes there.
-      await expect(async () => {
-        await field.evaluate((it) => it.scrollIntoView({ block: 'center' }));
-        await field.click();
-        const at = (await field.boundingBox())!;
-        expect(at.y + at.height).toBeLessThan(size.height - 160);
-      }).toPass();
+      await field.evaluate((it) => it.scrollIntoView({ block: 'center' }));
+      await field.click();
       const top = async () => (await field.boundingBox())!.y;
       const before = await top();
       await field.pressSequentially('S');
@@ -370,6 +389,100 @@ test('a storyboard’s field stays where it is while it is typed in, and when it
       .toBeGreaterThanOrEqual(0);
     await panel.getByRole('button', { name: 'Discard' }).click();
   }
+});
+
+test('a phone turned, or a window made narrower, while a line is typed keeps the text, the cursor and the place', async ({
+  page,
+}) => {
+  const panel = await openStoryboard(page);
+  const full = page.getByLabel('Compact panel');
+  const field = panel.getByLabel('Scene 3 line', { exact: true });
+  await field.evaluate((it) => it.scrollIntoView({ block: 'center' }));
+  await field.fill('The harbour');
+  const at = () =>
+    field.evaluate(
+      (it) =>
+        it.getBoundingClientRect().top -
+        it.closest('.video-panel')!.getBoundingClientRect().top,
+    );
+  let words = 'The harbour';
+  // Beside the chat, full screen, and back: each time the panel is made anew.
+  for (const size of [PHONE, DESKTOP, PHONE]) {
+    const before = await at();
+    await page.setViewportSize(size);
+    // Typed on at once, not once it has settled.
+    await page.keyboard.type(' went');
+    words += ' went';
+    await expect(full).toHaveCount(size === PHONE ? 1 : 0);
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue(words);
+    // Once it has slid open.
+    await expect
+      .poll(async () => Math.abs((await at()) - before))
+      .toBeLessThan(PLACE_KEPT);
+    await expect(
+      panel.getByRole('group', { name: 'Unsaved changes' }),
+    ).toBeVisible();
+  }
+  await panel.getByRole('button', { name: 'Discard' }).click();
+  // Nothing typed in: what was at the top of the panel still is.
+  const card = panel
+    .getByRole('list', { name: 'Storyboard' })
+    .getByRole('listitem')
+    .nth(1);
+  const under = () =>
+    card.evaluate(
+      (it) =>
+        it.getBoundingClientRect().top -
+        it.closest('.video-panel')!.getBoundingClientRect().top,
+    );
+  await field.blur();
+  for (const size of [DESKTOP, PHONE]) {
+    await slidOpen(panel);
+    // Scrolled, and seen so, before the window changes.
+    await card.evaluate(async (it) => {
+      it.scrollIntoView({ block: 'start' });
+      for (let frame = 0; frame < 2; frame += 1)
+        await new Promise((next) => requestAnimationFrame(next));
+    });
+    await expect.poll(async () => Math.abs(await under())).toBeLessThan(80);
+    await page.setViewportSize(size);
+    await expect(full).toHaveCount(size === PHONE ? 1 : 0);
+    await expect.poll(async () => Math.abs(await under())).toBeLessThan(80);
+  }
+});
+
+test('a notice never covers Save and Discard: it sits above them', async ({
+  page,
+}) => {
+  await page.setViewportSize(DESKTOP);
+  await newConversation(page);
+  await composer(page).fill('b3 video fixture');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await page
+    .getByRole('log', { name: 'Conversation' })
+    .getByRole('group', { name: 'Launch demo · video' })
+    .getByRole('button', { name: 'Open' })
+    .click();
+  const panel = page.getByRole('region', { name: 'Launch demo video' });
+  await page.setViewportSize(PHONE);
+  await expect(page.getByLabel('Compact panel')).toBeVisible();
+  await panel.getByRole('button', { name: 'Download', exact: true }).click();
+  const notice = page.locator('.toast').first();
+  await expect(notice).toBeVisible();
+  await panel.getByLabel('Scene 1 line', { exact: true }).fill('Sign up.');
+  const save = panel.getByRole('group', { name: 'Unsaved changes' });
+  await expect(save).toBeVisible();
+  const between = async () => {
+    const above = (await notice.boundingBox())!;
+    return (await save.boundingBox())!.y - above.y - above.height;
+  };
+  await expect.poll(between).toBeGreaterThanOrEqual(0);
+  // Also at the panel's very end.
+  await panel.evaluate((it) => it.scrollTo(0, it.scrollHeight));
+  await expect.poll(between).toBeGreaterThanOrEqual(0);
+  await panel.getByRole('button', { name: 'Discard' }).click();
+  await expect(save).toHaveCount(0);
 });
 
 test('a new video is a storyboard first: cards to approve and comment on, made on approval, then made again only where it changed', async ({
