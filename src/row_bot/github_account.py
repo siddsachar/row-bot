@@ -380,9 +380,9 @@ def check_github_token_access(token: GitHubToken | str, source: str = "", timeou
         body = _safe_error_body(exc)
         rate = rate_limit_from_headers(exc.headers, status_code=exc.code, body=body)
         if exc.code == 401:
-            message = "GitHub token is invalid or expired. Reconnect GitHub."
+            message = "GitHub token is invalid or expired. Sign in again to GitHub."
             state = GITHUB_STATE_INVALID_TOKEN
-            action = "Reconnect GitHub"
+            action = "Sign in again to GitHub"
             token_valid = False
             token_limited = False
         elif rate.limited:

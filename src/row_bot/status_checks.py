@@ -403,7 +403,7 @@ def check_github_oauth() -> CheckResult:
                 detail += f" - {anon.remaining}/{anon.limit}"
             return CheckResult("GitHub", "inactive", detail, settings_tab="Apps")
         if status.state == github_account.GITHUB_STATE_INVALID_TOKEN:
-            return CheckResult("GitHub", "error", status.settings_message or "Reconnect GitHub", settings_tab="Apps")
+            return CheckResult("GitHub", "error", status.settings_message or "Sign in again to GitHub", settings_tab="Apps")
         if not status.authenticated and status.state in {
             github_account.GITHUB_STATE_RATE_LIMITED,
             github_account.GITHUB_STATE_SECONDARY_LIMITED,

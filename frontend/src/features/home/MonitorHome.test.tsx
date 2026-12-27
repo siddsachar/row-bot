@@ -1768,7 +1768,7 @@ it('renews an expired sign-in from its tile with the Accounts row action', async
     ),
   });
   const reconnect = await screen.findByRole('button', {
-    name: 'Reconnect Google',
+    name: 'Sign in again to Google',
   });
   await waitFor(() => expect(reconnect).toBeEnabled());
   expect(runtime.controller.accountAuth).toHaveBeenCalledWith('google');
@@ -1826,7 +1826,7 @@ it('renews a sign-in from another device in its own browser through Row-Bot’s 
   );
   renderMonitor({ loadHealth: googleExpired() });
   const reconnect = await screen.findByRole('button', {
-    name: 'Reconnect Google',
+    name: 'Sign in again to Google',
   });
   await waitFor(() => expect(reconnect).toBeEnabled());
   fireEvent.click(reconnect);
@@ -1852,7 +1852,9 @@ it('opens the account’s settings where this device can’t sign in', async () 
   expect(
     await screen.findByRole('link', { name: 'Open Google settings' }),
   ).toHaveAttribute('href', '/settings/accounts#google');
-  expect(screen.queryByRole('button', { name: 'Reconnect Google' })).toBeNull();
+  expect(
+    screen.queryByRole('button', { name: 'Sign in again to Google' }),
+  ).toBeNull();
   expect(runtime.controller.accountAuthCommand).not.toHaveBeenCalled();
 });
 

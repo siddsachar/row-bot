@@ -25,7 +25,10 @@ export function fixLabel(fix: ProblemFix): string {
     case 'restart_channel':
       return `Restart ${fix.name}`;
     case 'reconnect_account':
-      return `Reconnect ${fix.name}`;
+      // An account signs in again, as its row says; a model provider reconnects, as Models says.
+      return fix.href?.startsWith('/settings/models')
+        ? `Reconnect ${fix.name}`
+        : `Sign in again to ${fix.name}`;
     case 'check_key':
       return `Check the ${fix.name} key`;
     case 'choose_model':

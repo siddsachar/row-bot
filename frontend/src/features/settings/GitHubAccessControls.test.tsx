@@ -255,7 +255,7 @@ it('reconnects a GitHub CLI sign-in that stopped working', async () => {
   expect(within(githubRow()).getByText('Sign-in expired')).toBeVisible();
   fireEvent.click(
     await within(githubRow()).findByRole('button', {
-      name: 'Reconnect GitHub',
+      name: 'Sign in again to GitHub',
     }),
   );
   expect(controller.githubAccessCommand).toHaveBeenCalledWith(
@@ -294,7 +294,9 @@ it('another device checks GitHub and uses a token, not the CLI sign-in', async (
     expect.objectContaining({ action: 'check' }),
   );
   expect(
-    within(githubRow()).queryByRole('button', { name: 'Reconnect GitHub' }),
+    within(githubRow()).queryByRole('button', {
+      name: 'Sign in again to GitHub',
+    }),
   ).toBeNull();
   expect(
     screen.queryByRole('button', { name: 'Sign in with the GitHub CLI' }),
