@@ -152,7 +152,7 @@ test('the bar says how long the moment is', () => {
 /** A list whose rows move `by` pixels down between press and release. */
 function List({ onPress }: { onPress: (name: string) => void }) {
   return (
-    <nav {...useHeldPress()}>
+    <nav data-testid="list" {...useHeldPress()}>
       <button onClick={() => onPress('New chat')}>New chat</button>
       <button onClick={() => onPress('All agents')}>All agents</button>
     </nav>
@@ -188,6 +188,59 @@ test('a press counts for the button it began on, though rows above moved it', ()
   // A little, still under the hand: the browser's click is the only one.
   pressAndMove(4, { over: 'All agents' });
   expect(pressed).toHaveBeenCalledTimes(2);
+});
+
+test('a press that never ended presses nothing later', () => {
+  const pressed = vi.fn();
+  render(<List onPress={pressed} />);
+  const old = screen.getByRole('button', { name: 'All agents' });
+  const next = screen.getByRole('button', { name: 'New chat' });
+  const place = vi.spyOn(old, 'getBoundingClientRect');
+  const at = { clientX: 40, clientY: 110 };
+  const begin = () => {
+    place.mockReturnValue(new DOMRect(0, 100, 80, 28));
+    fireEvent.mouseDown(old, at);
+    place.mockReturnValue(new DOMRect(0, 136, 80, 28));
+  };
+
+  // Its release went to another window; then a press where the button was.
+  begin();
+  fireEvent.mouseDown(next, at);
+  fireEvent.mouseUp(next, at);
+  fireEvent.click(next, { detail: 1 });
+  expect(pressed).toHaveBeenCalledExactlyOnceWith('New chat');
+
+  for (const end of [
+    () => fireEvent.blur(window),
+    () => fireEvent(old, new Event('pointercancel', { bubbles: true })),
+  ]) {
+    begin();
+    end();
+    fireEvent.mouseUp(next, at);
+  }
+  expect(pressed).toHaveBeenCalledOnce();
+
+  // A field losing focus to the press is not the window's.
+  begin();
+  fireEvent.blur(next);
+  fireEvent.mouseUp(next, at);
+  expect(pressed).toHaveBeenLastCalledWith('All agents');
+});
+
+test('a list scrolled during the press was moved by hand', () => {
+  const pressed = vi.fn();
+  render(<List onPress={pressed} />);
+  const button = screen.getByRole('button', { name: 'All agents' });
+  const place = vi.spyOn(button, 'getBoundingClientRect');
+  place.mockReturnValue(new DOMRect(0, 100, 80, 28));
+  fireEvent.mouseDown(button, { clientX: 40, clientY: 110 });
+  place.mockReturnValue(new DOMRect(0, 40, 80, 28));
+  screen.getByTestId('list').scrollTop = 60;
+  fireEvent.mouseUp(screen.getByRole('button', { name: 'New chat' }), {
+    clientX: 40,
+    clientY: 110,
+  });
+  expect(pressed).not.toHaveBeenCalled();
 });
 
 test('a hand that slides off, drags or holds a key presses nothing', () => {
