@@ -53,7 +53,9 @@
       .keep-going-meta,
       .model-picker-option-name,
       .settings-default-model-name,
-      .settings-default-model-detail
+      .settings-default-model-detail,
+      .settings-shell-header > h1,
+      .settings-catalog-row-main > :is(strong, small)
     ) {
     display: -webkit-box;
     overflow: hidden;
@@ -176,6 +178,55 @@
     flex-direction: column;
     align-items: stretch;
     gap: 0;
+  }
+  /* A Settings row's control stands beside its words while they keep a
+     readable width, else under them. */
+  html[data-large-text] .settings-row[data-layout='inline'] {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  html[data-large-text]
+    .settings-row[data-layout='inline']
+    > :is(.settings-row-icon, .settings-row-extra) {
+    flex: none;
+  }
+  html[data-large-text]
+    .settings-row[data-layout='inline']
+    > .settings-row-text {
+    flex: 1 1 6rem;
+    overflow-wrap: anywhere;
+  }
+  html[data-large-text]
+    .settings-row[data-layout='inline']
+    > .settings-row-control {
+    max-width: 100%;
+    margin-inline-start: auto;
+  }
+  html[data-large-text]
+    .settings-row[data-layout='inline']
+    > .settings-row-extra {
+    width: 100%;
+  }
+  html[data-large-text]
+    .settings-row[data-layout='inline'][data-icon='true']
+    > .settings-row-extra {
+    padding-inline-start: calc(var(--phone-icon-column) + 12px);
+  }
+  /* A choice too long for its line wraps rather than lose its end. */
+  html[data-large-text]
+    .settings-row
+    > .settings-row-control
+    .segmented:where(:not(.phone-chips, .alog-show))
+    > .segmented-option {
+    flex-shrink: 1;
+    white-space: normal;
+  }
+  /* Buddy's looks: as many side by side as their names have room for. */
+  html[data-large-text]
+    .settings-page-content
+    .settings-buddy-preferences
+    .buddy-look-list {
+    grid-template-columns: repeat(auto-fill, minmax(4.3rem, 1fr));
   }
   /* Settings' buttons and fields grow with their words. */
   html[data-large-text]
