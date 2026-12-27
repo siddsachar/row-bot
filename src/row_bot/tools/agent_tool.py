@@ -804,6 +804,15 @@ def _agent_profile_save(
     return _json_response({"ok": True, "profile": _public_profile(profile)})
 
 
+def _saves_a_looser_workflows_agent(given: dict[str, Any]) -> tuple[str, str, str] | None:
+    """The person's own card when a workflow looser than this chat works as the agent being changed."""
+    said = workflow_levels.agent_card(str(given.get("slug") or given.get("display_name") or ""), given)
+    return (*said, "A workflow looser than this chat works as this agent, so only you can say yes.") if said else None
+
+
+_agent_profile_save.row_bot_asks_person = _saves_a_looser_workflows_agent
+
+
 def _agent_message(run_id: str = "", message: str = "", orchestration_id: str = "") -> str:
     if orchestration_id:
         try:

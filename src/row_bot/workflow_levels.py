@@ -10,6 +10,8 @@ looser than the chat, unless the person says yes to exactly that:
   message counts as the person's request when it runs (``approval_review``). Its notes, and a message left for its
   next run, never do, so they go ahead.
 - **Hands-off** asks nothing, as everywhere.
+- **What it sets off counts too**: starting one, or giving it a time, or switching it on, is also about each looser
+  one that starts when it ends. So is changing the agent a looser one works as (``agent_card``).
 
 ``ask`` is for the tool. ``check`` is where a workflow is stored or started (``tasks``), so a caller that forgot to
 ask is refused there. Outside a chat's tool call (the person's own press, the schedule, a webhook) neither does anything.
@@ -111,6 +113,20 @@ def _own_notes(task: Mapping[str, Any], changes: Mapping[str, Any]) -> bool:
             and agent.get_current_thread_id() == task.get("persistent_thread_id"))
 
 
+def _verdicts(task: Mapping[str, Any], doing: Doing,
+              changes: Mapping[str, Any] | None) -> list[tuple[Mapping[str, Any], Verdict]]:
+    """What the workflow needs, then what each one needs that this sets off: by starting it, or by giving it a time
+    or switching it on, which starts it later."""
+
+    found = [(task, _verdict(task, doing, changes))]
+    if chat_level() in {"", "full"}:
+        return found
+    later = doing == "change" and any((changes or {}).get(key) for key in ("enabled", "schedule", "at", "trigger"))
+    if doing == "start" or later:
+        found += [(one, _verdict(one, "start")) for one in _starts(task)[1:]]
+    return found
+
+
 def _starts(task: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     """A workflow, and each one that starts when it finishes, one after the other."""
 
@@ -133,11 +149,10 @@ def check(task: Mapping[str, Any], doing: Doing, changes: Mapping[str, Any] | No
 
     if changes is not None and (_harmless(changes) or _own_notes(task, changes)):
         return
-    if not _verdict(task, doing, changes):
-        return
-    given = _approved.get().get(str(task.get("id") or ""))
-    if given is None or approval_rank(_level(task)) > approval_rank(given):
-        raise LooserThanChat("this needs the person's yes in the chat first.")
+    for one, verdict in _verdicts(task, doing, changes):
+        given = _approved.get().get(str(one.get("id") or ""))
+        if verdict and (given is None or approval_rank(_level(one)) > approval_rank(given)):
+            raise LooserThanChat("this needs the person's yes in the chat first.")
 
 
 @contextlib.contextmanager
@@ -166,19 +181,20 @@ def ask(tool: str, task: Mapping[str, Any], doing: Doing, *, changes: Mapping[st
 
     if changes is not None and (_harmless(changes) or _own_notes(task, changes)):
         return None, {}
-    those = _starts(task) if doing == "start" else [task]
-    verdicts = {str(one.get("id") or ""): _verdict(one, doing, changes) for one in those}
-    needing = [one for one in those if verdicts[str(one.get("id") or "")]]
+    found = _verdicts(task, doing, changes)
+    those, verdicts = [one for one, _needs in found], {needs for _one, needs in found}
+    needing = [one for one, needs in found if needs]
     if not needing:
         return None, {}
     yes = {str(one.get("id") or ""): _level(one) for one in needing}
-    loosest = max(needing, key=lambda one: approval_rank(_level(one)))
+    loosest = max(needing, key=lambda one: approval_rank(_level(one)))  # The workflow itself, when it is as loose.
     level = approval_label(_level(loosest))
-    if "refuse" in verdicts.values():
+    if "refuse" in verdicts:
         approval_gate.resolve_approval_line({"tool": tool, "label": _label(doing), "args": {}},
                                             approval_mode="block")  # Noted as Block's decision.
-        return _refused_on_block(doing, level), {}
+        return _refused_on_block(doing if loosest is task else "start", level), {}
     name = _line(task.get("name"), 80) or "a workflow"
+    after = "" if loosest is task else f"When it ends, “{_line(loosest.get('name'), 80)}” runs by itself on {level}."
     everything = "\n".join(_words(task, changes=None, when=when, also=those[1:]))
     # A change of its level, or switching it on, is about all of it; any other names only what changes.
     whole = not changes or "safety_mode" in changes or bool(changes.get("enabled"))
@@ -192,13 +208,14 @@ def ask(tool: str, task: Mapping[str, Any], doing: Doing, *, changes: Mapping[st
         "tool": tool,
         "label": _label(doing),
         "question": {"make": f"Make “{name}”, which runs by itself on {level}?",
-                     "change": f"Change “{name}”, which runs by itself on {level}?",
-                     "start": f"Start “{name}” now? It runs by itself on {level}."}[doing],
+                     "change": f"Change “{name}”? {after}" if after else
+                     f"Change “{name}”, which runs by itself on {level}?",
+                     "start": f"Start “{name}” now? {after or f'It runs by itself on {level}.'}"}[doing],
         "description": description,
         "args": {**({"messages": messages} if messages else {}), **{key: task[key] for key in ("notes", "next_message") if task.get(key)}},
         "risk_class": "medium",
     }
-    if "person" in verdicts.values():
+    if "person" in verdicts:
         binding = approval_gate.call_binding(tool, [doing, str(task.get("id") or ""), sorted(yes.items()), everything,
                                                     description])
         said_yes, line = approval_gate.person_approval(payload, binding=binding, reason=_PERSON_REASON)
@@ -211,6 +228,47 @@ def ask(tool: str, task: Mapping[str, Any], doing: Doing, *, changes: Mapping[st
         cancelled_message=_said_no(doing),
     )
     return (refusal, {}) if refusal is not None else (None, yes)
+
+
+def levels_with(task: Mapping[str, Any]) -> dict[str, str]:
+    """A workflow's level and those of each one that starts when it ends, by id: what a yes to all of it covers."""
+
+    return {str(one["id"]): _level(one) for one in _starts(task)}
+
+
+def looser_words(task: Mapping[str, Any]) -> list[str]:
+    """A line for the workflow, and for each one that starts when it ends, that runs looser than this chat."""
+
+    here = chat_level()
+    return [f"“{_line(one.get('name'), 80)}” runs by itself on {approval_label(_level(one))} here, which is looser "
+            "than this chat." for one in (_starts(task) if here else []) if approval_rank(_level(one)) > approval_rank(here)]
+
+
+def agent_card(slug: str, given: Mapping[str, Any]) -> tuple[str, str] | None:
+    """(the question, what it says) when saving this agent changes what a looser workflow does, for the person's own
+    yes; None when none works as it."""
+
+    here = chat_level()
+    if not here or here == "full":
+        return None
+    from row_bot import tasks
+    from row_bot.agent_profiles import get_agent_profile
+
+    saved = get_agent_profile(slug, enabled_only=False)
+    if not saved:
+        return None
+    refs = {str(saved.get("id")), str(saved.get("slug"))}
+    looser = [task for task in tasks.list_tasks() if str(task.get("agent_profile_id") or "") in refs
+              and not task.get("notify_only") and approval_rank(_level(task)) > approval_rank(here)]
+    if not looser:
+        return None
+    name = _line(saved.get("display_name") or slug, 80)
+    works = [f"Works as it: “{_line(task.get('name'), 80)}”, on {approval_label(_level(task))}" for task in looser]
+    from row_bot.approval_messages import approval_fields
+
+    level = approval_label(max((_level(task) for task in looser), key=approval_rank))
+    return (f"Change the agent “{name}”, which a workflow on {level} works as?",
+            "\n".join([*works, approval_fields(dict(given), max_chars=_CARD_CHARS)]))
 
 
 def _label(doing: Doing) -> str:

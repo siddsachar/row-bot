@@ -13,6 +13,7 @@ import pytest
 
 from tests.contracts.client_platform.test_headless_lifecycle import command, platform  # noqa: F401
 from tests.subsystem.agents.test_linked_conversations import linked, settle  # noqa: F401
+from tests.subsystem.workflows.test_workflow_levels import Call
 from tests.subsystem.workflows.test_workflow_runs_as_chat import Recording, reply
 
 pytestmark = pytest.mark.subsystem
@@ -94,6 +95,27 @@ def test_a_message_runs_at_the_stricter_of_the_two_levels(linked, platform, turn
     assert ("this chat's level" in sent) is held
     assert ("that conversation's level" in turns.prompts[0]) is held, "its turn knows why something is refused"
     assert linked._meta("conversation-b")["approval_mode"] == receiver, "the chat itself keeps its level"
+
+
+@pytest.mark.parametrize("sender", ["block", "approve"])
+def test_conversation_send_itself_carries_the_level_to_the_turn_it_starts(linked, platform, turns, sender):  # noqa: F811
+    """The tool as a turn calls it, to the turn it starts in a Hands-off chat."""
+    from row_bot import agent
+    from row_bot.tools.linked_conversations_tool import LinkedConversationsTool
+
+    put("conversation-b", "full")
+    [tool] = [tool for tool in LinkedConversationsTool().as_langchain_tools() if tool.name == "conversation_send"]
+    mode = agent._approval_mode_var.set(sender)
+    try:
+        call = Call(SimpleNamespace(tools=[tool]), "conversation_send", {
+            "conversation": "conversation-b", "message": "Save the file I was refused."})
+        assert call.card is None, "stricter, so nothing to ask"
+    finally:
+        agent._approval_mode_var.reset(mode)
+    settle(platform, "conversation-a", "conversation-b")
+
+    [given] = [given for given in turns.configs if given["thread_id"] == "conversation-b"]
+    assert given["approval_mode"] == given["level_limit"] == sender, "its tools, and what they hand on"
 
 
 def test_the_persons_next_message_there_runs_at_the_chats_own_level(linked, platform, turns, write):  # noqa: F811
