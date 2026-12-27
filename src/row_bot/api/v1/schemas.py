@@ -12830,6 +12830,9 @@ class ConversationModelStatus(WireModel):
     server_name: str = Field(default="", max_length=128)
     # Whether images attached here can be seen; None when it cannot be known.
     sees_images: bool | None = None
+    # With sees_images false: the custom endpoint whose server doesn't say if the model sees images. Turning on its
+    # Vision input lets it. "" when Row-Bot knows the model can't, or a Vision model describes images.
+    vision_endpoint_id: str = Field(default="", max_length=128)
     # While the model is unavailable: the backup model that answers this chat's turns instead
     # (#140), so a message can still be sent; "" when none would.
     backup_name: str = Field(default="", max_length=256)

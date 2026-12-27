@@ -1281,6 +1281,7 @@ export type ConversationModelStatus = {
   "sees_images"?: boolean | null;
   "server_name"?: string;
   "state": "ready" | "unavailable" | "missing";
+  "vision_endpoint_id"?: string;
 };
 export type ConversationPinCommand = {
   "client_session_id": string;
@@ -13553,6 +13554,7 @@ const wireDefs: Record<string, any> = {
 "sees_images": {"anyOf":[{"type":"boolean"},{"type":"null"}],"default":null,"title":"Sees Images"},
 "server_name": {"default":"","maxLength":128,"title":"Server Name","type":"string"},
 "state": {"enum":["missing","ready","unavailable"],"title":"State","type":"string"},
+"vision_endpoint_id": {"default":"","maxLength":128,"title":"Vision Endpoint Id","type":"string"},
 },
 "required": ["state"],
 "title": "ConversationModelStatus",

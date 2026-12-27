@@ -681,6 +681,12 @@
           ],
           "title": "State",
           "type": "string"
+        },
+        "vision_endpoint_id": {
+          "default": "",
+          "maxLength": 128,
+          "title": "Vision Endpoint Id",
+          "type": "string"
         }
       },
       "required": [

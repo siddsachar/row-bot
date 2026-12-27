@@ -8,6 +8,7 @@ import sqlite3
 import time
 import asyncio
 import uuid
+from dataclasses import replace
 from contextlib import contextmanager
 from collections.abc import Callable
 from typing import Any
@@ -1576,6 +1577,8 @@ def _publish_custom_endpoint_models(endpoint_id: str, infos: list[ModelInfo], va
             "display_name": info.display_name,
             "context_window": info.context_window,
         })
+        if info.image_input_stated:
+            entry["image_input_stated"] = True
         stored_models.append(entry)
     for item in endpoints:
         if normalize_custom_endpoint(item).get("id") == endpoint_id:
@@ -1637,6 +1640,7 @@ def model_infos_from_openai_compatible_catalog(
             continue
         metadata = dict(item)
         metadata.update(native_metadata_by_model.get(model_id) or {})
+        stated = bool(normalized.get("managed")) or _states_image_input(metadata)
         _apply_native_capability_fields(metadata)
         if _managed_model_sees_images(normalized, model_id):
             metadata["vision"] = True
@@ -1654,7 +1658,7 @@ def model_infos_from_openai_compatible_catalog(
         ) or _managed_model_context(normalized, model_id) or _metadata_context_window(metadata)
         if context_window:
             metadata["context_window"] = context_window
-        results.append(model_info_from_metadata(
+        info = model_info_from_metadata(
             str(normalized["provider_id"]),
             model_id,
             metadata,
@@ -1663,7 +1667,8 @@ def model_infos_from_openai_compatible_catalog(
             transport=transport,
             risk_label=str(normalized.get("risk_label") or "custom_endpoint"),
             source="custom_openai_catalog",
-        ))
+        )
+        results.append(replace(info, image_input_stated=stated))
     return results
 
 
@@ -1793,6 +1798,36 @@ def _apply_native_capability_fields(metadata: dict[str, Any]) -> None:
             _merge_input_modalities(metadata, {"image", "text"})
         if normalized.intersection({"reasoning", "thinking"}):
             metadata["reasoning"] = True
+
+
+_IMAGE_INPUT_FIELDS = ("supports_vision", "vision", "image_input", "supports_image_input", "multimodal",
+                       "has_image_understanding")
+
+
+def _states_image_input(metadata: dict[str, Any]) -> bool:
+    """Whether a server's answer about a model says if it reads images, yes or no. Many model lists give only ids
+    (Ollama's does), and a null says nothing."""
+    containers = _capability_containers(metadata)
+    for container in containers:
+        capabilities = container.get("capabilities")
+        if isinstance(capabilities, dict):
+            containers.append(capabilities)
+        elif isinstance(capabilities, list) and capabilities:
+            return True
+    for container in containers:
+        if any(isinstance(container.get(key), bool) or str(container.get(key) or "").strip().lower() in {"true", "false"}
+               for key in _IMAGE_INPUT_FIELDS):
+            return True
+        for key in ("input_modalities", "input", "modalities"):
+            modalities = container.get(key)
+            if isinstance(modalities, dict) and {"vision", "image"}.intersection(modalities):
+                return True
+            if not isinstance(modalities, dict) and "text" in _normalize_modalities(modalities):
+                return True
+        # LM Studio names a model that reads images "vlm" and one that doesn't "llm".
+        if str(container.get("type") or "").strip().lower() in {"llm", "vlm", "mlx-vlm"}:
+            return True
+    return False
 
 
 def _capability_containers(metadata: dict[str, Any]) -> list[dict[str, Any]]:

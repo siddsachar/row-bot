@@ -1126,7 +1126,10 @@ def _query_vision() -> str:
             incompat_reason = str(compatibility.get("reason") or "capability metadata says this model is not compatible with vision")
         if vision_ok is False and _vision_probe_error_is_inconclusive(vision_error):
             vision_ok = None
-        if incompat_reason:
+        if compatibility.get("unstated_endpoint_id"):
+            readiness = ("not known: its server doesn't say whether the model sees images; if it does, turn on Vision "
+                         "input for its endpoint in Settings › Models")
+        elif incompat_reason:
             readiness = "vision disabled for endpoint" if "manual" in incompat_reason.lower() else "vision incompatible"
         elif vision_ok is True:
             readiness = "vision verified"

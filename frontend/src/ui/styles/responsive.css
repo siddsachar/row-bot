@@ -52,7 +52,14 @@
   white-space: nowrap;
 }
 /* A note (the backup model answers, the model can't see images) is read in
-   full: the row wraps around it instead of scrolling it out of sight. */
+   full: its row is as wide as the composer and wraps instead of scrolling it
+   out of sight. */
+.composer[data-single-line] .composer-field:has(.composer-vision-note) {
+  grid-template-areas:
+    'text text text'
+    'chips chips chips'
+    'plus . actions';
+}
 .composer[data-single-line] .composer-chips:has(.composer-vision-note) {
   flex-wrap: wrap;
   overflow-x: visible;
@@ -60,7 +67,22 @@
 .composer[data-single-line] .composer-chips .composer-vision-note {
   flex: 1 1 100%;
   min-width: 0;
+  padding-inline: 6px;
   white-space: normal;
+}
+/* What it says has lines of its own, and its links are a finger tall. */
+.composer[data-single-line] .composer-vision-note > span {
+  flex: 1 1 calc(100% - 24px);
+  min-width: 0;
+}
+.composer[data-single-line] .composer-vision-note > svg {
+  align-self: flex-start;
+  margin-top: 3px;
+}
+.composer[data-single-line] .composer-vision-choose {
+  min-height: 44px;
+  margin-inline-end: 10px;
+  text-align: start;
 }
 .composer[data-single-line] .composer-control-cluster {
   grid-area: plus;

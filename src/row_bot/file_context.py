@@ -239,6 +239,7 @@ def _vision_analysis_failed(text: str) -> bool:
         "ollama is not installed",
         "no model is chosen yet",
         "the chat model can't see images",
+        "row-bot can't tell if the chat model sees images",
         "the selected vision model is no longer",
     )
     return lowered.startswith(failure_prefixes)
