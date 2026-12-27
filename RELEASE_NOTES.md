@@ -261,7 +261,7 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **The Video panel holds still** - when a video arrived, or as you typed the first letter in a scene or a storyboard,
   what was below could move, and a press on **Make** could land beside it, mostly in Safari. The preview is now there
   from the start, and the panel stays in place. Turn your phone or resize the window while you type, and your place
-  and cursor stay. On a phone, notices no longer cover **Save** and **Discard**.
+  and cursor stay.
 - **Stop ends a picture or video being made** - Stop waited until the provider had finished, for up to minutes, with
   every provider except ChatGPT. It now ends the request, the wait for a video and its download at once, and the watching
   of a video too. A video the provider has already started may still be finished, and charged, there.
@@ -505,6 +505,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   it, delete the chat or the device is signed out, and the page for connecting again then says so.
 - **A small Waiting strip** - with more than one wait in a chat, each is one line with its state, and a tap opens its
   card. With more than two, one line says how many, with **Show**.
+- **Nothing covers the buttons at the foot of the screen** - on a phone, notices, Buddy's strip and the offer to
+  install no longer lie over buttons such as Home's Ask box, and they stay clear of the keyboard and readable with
+  large text. A notice waits while an approval or a question is on the screen.
 
 ### On The Computer
 
