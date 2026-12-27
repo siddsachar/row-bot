@@ -125,6 +125,7 @@ def test_the_github_cli_gives_a_sandbox_the_persons_token_only_while_it_is_lent(
         fake_process, github, lender, inside, home, monkeypatch):  # noqa: F811
     from row_bot.api_keys import child_environment
     from row_bot.developer.runtime import command_environment
+    from row_bot.plugins.worker import _worker_environment
 
     box = sandboxes.create("Trial")
     sandboxes.start(box.sandbox_id)
@@ -135,6 +136,7 @@ def test_the_github_cli_gives_a_sandbox_the_persons_token_only_while_it_is_lent(
 
     assert _run_gh(home, command_environment()) == sandbox_places.NOT_LENT, "never the keychain's"
     assert _run_gh(home, child_environment()) == sandbox_places.NOT_LENT
+    assert _run_gh(home, _worker_environment(home)) == sandbox_places.NOT_LENT, "nor a plugin's"
 
     assert sandboxes.lend_github(box.sandbox_id, True).sign_ins == ("github",)
     assert _run_gh(home, command_environment()) == TOKEN, "the switch works while it runs"
