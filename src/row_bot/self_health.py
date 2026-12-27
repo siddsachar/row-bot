@@ -47,15 +47,16 @@ def fix_words(fix: dict | None) -> str:
     if not fix:
         return ""
     name = str(fix.get("name") or "it")
+    href = str(fix.get("href") or "")
     verb = {
         "restart_channel": f"Restart {name}",
-        "reconnect_account": f"Reconnect {name}",
+        # An account signs in again, as its row says; a model provider reconnects, as Models says.
+        "reconnect_account": f"Reconnect {name}" if href.startswith("/settings/models") else f"Sign in again to {name}",
         "check_key": f"Check the {name} key",
         "choose_model": "Choose a model",
         "choose_folder": "Choose a folder",
         "check_again": f"Check {name} again",
     }.get(str(fix.get("kind")), f"Open {name}")
-    href = str(fix.get("href") or "")
     return f"[{verb}]({href})" if href else verb
 
 

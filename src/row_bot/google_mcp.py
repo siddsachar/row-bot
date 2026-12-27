@@ -150,7 +150,7 @@ def _words(code: str, product: Product) -> str:
         return (f"Google refused Row-Bot's access to {product.name}. Since Row-Bot 5.6 it goes through Google's own "
                 f"{product.name} server, which needs three things in your Google project: its services turned on "
                 f"({enable_link([product.key])}), a client made for an AI agent (Quick setup, in Settings › Apps › "
-                f"Google), and a sign-in that allowed {product.name}. Reconnect Google there to fix it.")
+                f"Google), and a sign-in that allowed {product.name}. Sign in again to Google there to fix it.")
     if code == "off":
         return (f"Google's {product.name} server is off in your Google project. Turn it on ({enable_link([product.key])}"
                 "), then try again: nothing was changed.")

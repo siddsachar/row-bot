@@ -148,7 +148,7 @@ def test_googles_refusal_reaches_the_model_as_words(gmail) -> None:
     said = json.loads(gmail.tools["get_gmail_thread"].invoke({"thread_id": "t1"}))
 
     assert (said["ok"], said["error"]) == (False, "refused")
-    assert "Reconnect Google" in said["detail"]
+    assert "Sign in again to Google" in said["detail"]
 
 
 def test_no_gmail_tools_without_googles_gmail_access(tmp_path, monkeypatch) -> None:

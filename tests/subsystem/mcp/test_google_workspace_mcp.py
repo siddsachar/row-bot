@@ -123,7 +123,7 @@ def test_refused_access_says_what_google_needs_with_the_link_that_turns_it_on(go
     assert raised.value.code == "refused"
     assert "https://console.cloud.google.com/flows/enableapi?apiid=docsmcp.googleapis.com,docs.googleapis.com" in (
         raised.value.words)
-    assert "Reconnect Google" in raised.value.words
+    assert "Sign in again to Google" in raised.value.words
     assert google.checks == [], "a refusal of one product is not a lapsed sign-in"
 
 
