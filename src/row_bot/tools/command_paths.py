@@ -80,7 +80,8 @@ def command_words(command: str, *, powershell: bool) -> list[tuple[str, list[str
         char = text[i]
         if char == escape and i + 1 < end:
             if text[i + 1] != "\n":
-                word = [*(word or []), text[i + 1] if powershell else text[i + 1].translate(_PLAIN)]
+                word = word or []
+                word.append(text[i + 1] if powershell else text[i + 1].translate(_PLAIN))
             i += 2
             continue
         if char in "'\"":
@@ -102,7 +103,8 @@ def command_words(command: str, *, powershell: bool) -> list[tuple[str, list[str
             piped = char == "|" and text[i:i + 1] != "|" and text[max(i - 2, 0):i - 1] != "|"
             parts.append(("|" if piped else "{" if char in "{}" else "", []))
         else:
-            word = [*(word or []), char]
+            word = word or []
+            word.append(char)
     end_word()
     return [part for part in (*parts, *inner) if part[1]]
 

@@ -19,7 +19,8 @@ from pydantic import BaseModel, Field
 
 from row_bot.approval_policy import DEFAULT_APPROVAL_MODE
 from row_bot.data_paths import is_private_data_path
-from row_bot.developer.runtime import CommandResult, reviewed_command_action, run_workspace_command, split_command
+from row_bot.developer.runtime import (CommandResult, local_argv, reviewed_command_action, run_workspace_command,
+                                       split_command)
 from row_bot.developer.sandbox import ApprovalDecision, decide_action
 from row_bot.developer.sandbox_runtime import detect_container_runtime, run_docker_sandbox_command
 from row_bot.developer.state import ApprovalMode
@@ -370,6 +371,13 @@ def _command_uses_row_bot_python_for_install(command: str, root: Path) -> bool:
 
 
 def _row_bot_env_guard_result(command: str, root: Path) -> CommandResult | None:
+    from row_bot.tools.workspace_delete import split_delete_check
+
+    # Before its card, and wherever it is meant to run: without a container it runs on this computer.
+    refused, _unread = split_delete_check(command, root)
+    if refused:
+        return CommandResult(command=command, cwd=str(root), returncode=None, stderr=refused,
+                             decision=ApprovalDecision("block", refused))
     if not _command_uses_row_bot_python_for_install(command, root):
         return None
     decision = ApprovalDecision("block", "Blocked Custom Tool dependency install in Row-Bot's Python environment.")
@@ -1660,7 +1668,7 @@ def _custom_tool_workspace(tool: ToolCapsule, *, network: bool = False) -> Devel
 def _run_custom_tool_local_direct(tool: ToolCapsule, command: str, decision) -> CommandResult:
     root = Path(tool.installed_path).expanduser().resolve()
     completed = subprocess.run(
-        split_command(command),
+        local_argv(command, root),
         cwd=str(root),
         shell=False,
         capture_output=True,
@@ -1998,6 +2006,14 @@ class CapsulePluginTool:
             def _run(query: str = "", *, _command=command) -> str:
                 return _run_promoted_capsule_command(self.capsule, _command, query)
 
+            def _refuses_first(kwargs: dict, *, _command=command) -> str:
+                from row_bot.tools.workspace_delete import split_delete_check
+
+                text = substitute_custom_tool_query(str(_command.get("command", "")), str(kwargs.get("query") or ""))
+                return split_delete_check(text, self.capsule.installed_path)[0]
+
+            # Read by the approval gate before it asks.
+            _run.row_bot_refuses_first = _refuses_first  # type: ignore[attr-defined]
             tools.append(
                 StructuredTool.from_function(
                     func=_run,

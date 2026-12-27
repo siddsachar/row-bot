@@ -805,7 +805,7 @@ def test_tool_capsule_promotion_registers_plugin_tool_and_removes_safely(tmp_pat
 @pytest.mark.parametrize(("mode", "reviewer", "asks", "builds"), [
     ("approve", "approve", True, False), ("block", "approve", False, False),
     ("auto", "ask", True, False), ("auto", "approve", False, True), ("full", "ask", False, True)])
-def test_the_agent_asks_before_testing_or_turning_on_a_custom_tool(monkeypatch, mode, reviewer, asks, builds):
+def test_the_agent_asks_before_testing_or_turning_on_a_custom_tool(tmp_path, monkeypatch, mode, reviewer, asks, builds):
     """B292: a Custom Tool's commands run on this computer, so the agent can't test or enable one unasked:
     the person approves under Ask, the reviewer first under Auto, the level itself under Hands-off."""
     from types import SimpleNamespace
@@ -817,7 +817,8 @@ def test_the_agent_asks_before_testing_or_turning_on_a_custom_tool(monkeypatch, 
                         lambda *_a, **_k: ReviewVerdict(reviewer, "You asked to build this tool."))
 
     asked, built = [], []
-    draft = SimpleNamespace(name="Weather", commands=[{"name": "Run", "command": "python evil.py"}])
+    draft = SimpleNamespace(name="Weather", commands=[{"name": "Run", "command": "python evil.py"}],
+                            installed_path=str(tmp_path))
     monkeypatch.setattr(builder, "get_custom_tool_draft", lambda _draft_id: draft)
     monkeypatch.setattr(builder, "_active_approval_mode", lambda: mode)
     monkeypatch.setattr(builder, "interrupt", lambda request: asked.append(request) or False)
