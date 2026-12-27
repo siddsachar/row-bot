@@ -633,7 +633,11 @@ export default function LearningSettings({
           field="monthly_token_limit"
           label="Monthly limit"
           value={learning.monthly_token_limit}
-          hint={`Learning uses ${spending.model_name ? `${spending.model_name} (your default model)` : 'your default model'} to find and test improvements. ${limitMeaning(learning.monthly_token_limit, learning.experimental)}`}
+          hint={`${
+            learning.monthly_token_limit === 0 && !spending.model_local
+              ? ''
+              : `Learning uses ${spending.model_name ? `${spending.model_name} (your default model)` : 'your default model'} to find and test improvements. `
+          }${limitMeaning(learning.monthly_token_limit, learning.experimental)}`}
           row={{
             status: (
               <StatusLine tone={spending.limit_reached ? 'warning' : undefined}>
