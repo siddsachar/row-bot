@@ -40,7 +40,8 @@ NOTES: a run reads its workflow's notes first and keeps them current with task_u
 checked and when, ids it needs again, what's left. That saves re-checking everything every run.
 
 HANDING WORK ON: conversation_send reaches a workflow by its name or id. reply=false for an update that needs
-no answer; when="next_run" leaves it for the workflow's next run instead of starting a turn now. Don't answer
+no answer; when="next_run" leaves it for the workflow's next run instead of starting a turn now (a looser
+workflow's asks the person). What you send runs at the stricter of the two levels. Don't answer
 a reply just to acknowledge it.
 
 WAITING: to carry on when something happens (a build, CI, a deploy, a time, another workflow's run), use

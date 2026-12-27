@@ -7,7 +7,8 @@ looser than the chat, unless the person says yes to exactly that:
 - **Looser than the chat**: on Ask and Auto the person is asked, on a card with the whole workflow; on Block it is
   refused. No standing rule or "Allow in this chat" covers it, and the answer holds for exactly what was shown.
 - **Auto from a chat on Auto**: a new or changed one goes to the reviewer, by the person's words in this chat: its
-  message counts as the person's request when it runs (``approval_review``).
+  message counts as the person's request when it runs (``approval_review``). Its notes, and a message left for its
+  next run, never do, so they go ahead.
 - **Hands-off** asks nothing, as everywhere.
 
 ``ask`` is for the tool. ``check`` is where a workflow is stored or started (``tasks``), so a caller that forgot to
@@ -46,6 +47,8 @@ _LEVEL_WORDS = {
 }
 # What one card can show whole (``approval_projection.REASON_CHARS``), with room to spare.
 _CARD_CHARS = 15_000
+# What a run reads as information, never as the person's request.
+_INFORMATION = frozenset({"notes", "next_message"})
 _PERSON_REASON = "It is looser than this chat, so only you can say yes."
 
 # What the person or the reviewer just said yes to, while it is done: each workflow's id and its level.
@@ -80,14 +83,15 @@ def _level(task: Mapping[str, Any]) -> str:
     return get_task_approval_mode(dict(task))
 
 
-def _verdict(task: Mapping[str, Any], doing: Doing) -> Verdict:
+def _verdict(task: Mapping[str, Any], doing: Doing, changes: Mapping[str, Any] | None = None) -> Verdict:
     here = chat_level()
     if not here or here == "full" or task.get("notify_only"):
         return ""
     level = _level(task)
     if approval_rank(level) > approval_rank(here):
         return "refuse" if here == "block" else "person"
-    return "review" if level == here == "auto" and doing != "start" else ""
+    told = bool(changes) and _INFORMATION.issuperset(changes or ())
+    return "review" if level == here == "auto" and doing != "start" and not told else ""
 
 
 def _harmless(changes: Mapping[str, Any]) -> bool:
@@ -98,10 +102,11 @@ def _harmless(changes: Mapping[str, Any]) -> bool:
 
 
 def _own_notes(task: Mapping[str, Any], changes: Mapping[str, Any]) -> bool:
-    """A workflow's run keeping its own notes for its next one."""
+    """A workflow's run keeping its own notes for its next one; not a turn a stricter conversation asked for there."""
 
     agent = sys.modules.get("row_bot.agent")
     return (set(changes) == {"notes"} and agent is not None and agent.current_turn_kind() == "workflow"
+            and not agent.current_level_limit()
             and bool(task.get("persistent_thread_id"))
             and agent.get_current_thread_id() == task.get("persistent_thread_id"))
 
@@ -128,7 +133,7 @@ def check(task: Mapping[str, Any], doing: Doing, changes: Mapping[str, Any] | No
 
     if changes is not None and (_harmless(changes) or _own_notes(task, changes)):
         return
-    if not _verdict(task, doing):
+    if not _verdict(task, doing, changes):
         return
     given = _approved.get().get(str(task.get("id") or ""))
     if given is None or approval_rank(_level(task)) > approval_rank(given):
@@ -162,7 +167,7 @@ def ask(tool: str, task: Mapping[str, Any], doing: Doing, *, changes: Mapping[st
     if changes is not None and (_harmless(changes) or _own_notes(task, changes)):
         return None, {}
     those = _starts(task) if doing == "start" else [task]
-    verdicts = {str(one.get("id") or ""): _verdict(one, doing) for one in those}
+    verdicts = {str(one.get("id") or ""): _verdict(one, doing, changes) for one in those}
     needing = [one for one in those if verdicts[str(one.get("id") or "")]]
     if not needing:
         return None, {}
@@ -174,11 +179,15 @@ def ask(tool: str, task: Mapping[str, Any], doing: Doing, *, changes: Mapping[st
                                             approval_mode="block")  # Noted as Block's decision.
         return _refused_on_block(doing, level), {}
     name = _line(task.get("name"), 80) or "a workflow"
-    description = "\n".join(_words(task, changes=changes, when=when, also=those[1:]))
+    everything = "\n".join(_words(task, changes=None, when=when, also=those[1:]))
+    # A change of its level, or switching it on, is about all of it; any other names only what changes.
+    whole = not changes or "safety_mode" in changes or bool(changes.get("enabled"))
+    description = "\n".join(_words(task, changes=changes, when=when, also=those[1:], whole=whole))
     if len(description) > _CARD_CHARS:
-        return (f"Not done: this workflow is too long for the person to read whole on a card ({len(description):,} "
-                f"characters, at most {_CARD_CHARS:,}). Shorten its message, or put the details in a file it reads."), {}
-    messages = [str(text) for text in task.get("prompts") or []]
+        return (f"Not done: this is too long for the person to read whole on a card ({len(description):,} characters, "
+                f"at most {_CARD_CHARS:,}). Tell them: they can do it themselves in Workflows, or ask for a shorter "
+                "one."), {}
+    messages = [str(text) for text in task.get("prompts") or []] if whole or "prompts" in (changes or ()) else []
     payload = {
         "tool": tool,
         "label": _label(doing),
@@ -186,11 +195,12 @@ def ask(tool: str, task: Mapping[str, Any], doing: Doing, *, changes: Mapping[st
                      "change": f"Change “{name}”, which runs by itself on {level}?",
                      "start": f"Start “{name}” now? It runs by itself on {level}."}[doing],
         "description": description,
-        "args": {"messages": messages, **{key: task[key] for key in ("notes", "next_message") if task.get(key)}},
+        "args": {**({"messages": messages} if messages else {}), **{key: task[key] for key in ("notes", "next_message") if task.get(key)}},
         "risk_class": "medium",
     }
     if "person" in verdicts.values():
-        binding = approval_gate.call_binding(tool, [doing, str(task.get("id") or ""), sorted(yes.items()), description])
+        binding = approval_gate.call_binding(tool, [doing, str(task.get("id") or ""), sorted(yes.items()), everything,
+                                                    description])
         said_yes, line = approval_gate.person_approval(payload, binding=binding, reason=_PERSON_REASON)
         if said_yes:
             return None, yes
@@ -209,8 +219,8 @@ def _label(doing: Doing) -> str:
 
 def _said_no(doing: Doing) -> str:
     done = {"make": "no workflow was made", "change": "the workflow stays as it was", "start": "it wasn't started"}[doing]
-    return (f"The person said no: {done}. Don't look for another way to do it. Tell them, and ask what they want "
-            "instead.")
+    return (f"The person said no: {done}. That's their decision and nothing went wrong, so don't try for it again or "
+            "in another way until they write that they want it. Say in a line that it wasn't done.")
 
 
 def _refused_on_block(doing: Doing, level: str) -> str:
@@ -219,10 +229,13 @@ def _refused_on_block(doing: Doing, level: str) -> str:
     what = {"make": f"can't make a workflow that runs on {level}",
             "change": f"can't change a workflow that runs on {level}, or make one looser",
             "start": f"can't start a workflow that runs on {level}"}[doing]
-    instead = ("Leave approval_mode out for one on Block, which only reads and reports. " if doing == "make" else "")
-    return (f"{BLOCKED_PREFIX}this chat is on Block, so it {what}. Don't look for another way to do it. {instead}"
-            "Tell the person: they can do it themselves in Workflows, or choose Ask as this chat's approval level "
-            "and ask again.")
+    agent = sys.modules.get("row_bot.agent")
+    if agent is not None and agent.current_level_limit():  # The chat itself may be on another level.
+        return (f"{BLOCKED_PREFIX}the chat that sent this message is on Block, so this turn {what}. Don't try for it "
+                "in another way. Say in your reply that it wasn't done, and that the person can do it themselves in "
+                "Workflows.")
+    return (f"{BLOCKED_PREFIX}this chat is on Block, so it {what}. Don't try for it in another way. Tell the person: "
+            "they can do it themselves in Workflows, or choose Ask as this chat's approval level and ask again.")
 
 
 # ── The workflow in words ────────────────────────────────────────────────────
@@ -234,8 +247,12 @@ def _line(value: object, limit: int) -> str:
 
 
 def _words(task: Mapping[str, Any], *, changes: Mapping[str, Any] | None, when: str,
-           also: Sequence[Mapping[str, Any]]) -> list[str]:
-    """Everything a run of it does, its message last: that is the chat's own text and can hold any line."""
+           also: Sequence[Mapping[str, Any]], whole: bool = True) -> list[str]:
+    """Everything a run of it does, its message last: that is the chat's own text and can hold any line. Not
+    *whole*: its level and only what *changes*."""
+
+    def shown(*keys: str) -> bool:
+        return whole or any(key in (changes or ()) for key in keys)
 
     level = _level(task)
     lines = [f"Level: {approval_label(level)}. {_LEVEL_WORDS[level]}"]
@@ -245,23 +262,29 @@ def _words(task: Mapping[str, Any], *, changes: Mapping[str, Any] | None, when: 
             changed["switched on"] = None
         if changed:
             lines.append(f"Changes: {', '.join(changed)}")
-    lines.append(f"Runs: {when or schedule_words(task)}"
-                 + ("" if task.get("enabled", True) else " (switched off now)"))
-    if task.get("workspace_id"):
-        lines.append(f"Code folder: {_line(task.get('workspace_name') or task['workspace_id'], 120)}")
-    lines.append(f"Sends its result to: {_delivery(task)}")
-    if agent := _agent_name(task):
-        lines.append(f"Agent: {agent}")
-    if task.get("model_override"):
-        lines.append(f"Model: {_line(task['model_override'], 200)}")
-    if about := " ".join(str(task.get("description") or "").split()):
-        lines.append(f"About: {about}")
+    if shown("schedule", "at", "timezone"):
+        lines.append(f"Runs: {when or schedule_words(task)}"
+                     + ("" if task.get("enabled", True) else " (switched off now)"))
+    if shown("workspace_id") and (task.get("workspace_id") or not whole):
+        folder = task.get("workspace_name") or task.get("workspace_id") or "none"
+        lines.append(f"Code folder: {_line(folder, 120)}")
+    if shown("channels", "delivery_channel", "delivery_target"):
+        lines.append(f"Sends its result to: {_delivery(task)}")
+    if shown("agent_profile_id") and ((agent := _agent_name(task)) or not whole):
+        lines.append(f"Agent: {agent or 'the usual one'}")
+    if shown("model_override") and (task.get("model_override") or not whole):
+        lines.append(f"Model: {_line(task.get('model_override') or 'the usual one', 200)}")
+    about = " ".join(str(task.get("description") or "").split())
+    if shown("description") and (about or not whole):
+        lines.append(f"About: {about or 'nothing'}")
     for other in also:
         lines.append(f"When it ends, it starts “{_line(other.get('name'), 80)}”, on {approval_label(_level(other))}")
     if "notes" in task:
         lines.append(f"Notes for its next run: {task['notes'] or 'cleared'}")
     if task.get("next_message"):
         lines.append(f"Its next run also reads: {task['next_message']}")
+    if not shown("prompts"):
+        return lines
     messages = [str(text).strip() for text in task.get("prompts") or [] if str(text or "").strip()]
     lines += [f"Message{f' {number}' if len(messages) > 1 else ''}: {text}"
               for number, text in enumerate(messages, 1)] or ["Message: none"]

@@ -61,8 +61,7 @@ class _TaskCreateInput(NullMeansUnset):
     agent_profile: str = ""
     approval_mode: ApprovalModeChoice | None = Field(
         default=None,
-        description="block (reads only), approve (asks the person) or auto (a reviewer approves). Left out: this "
-                    "chat's own. A looser one than this chat's asks the person first.",
+        description="block (reads only), approve (asks) or auto (reviewed). Default: this chat's level.",
     )
     timezone: str = Field(default="", description="IANA zone.")
 

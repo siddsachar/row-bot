@@ -161,8 +161,9 @@ def _take_held(task: Mapping[str, Any]) -> list[dict[str, str]]:
     if not conversation:
         return []
     from row_bot.linked_conversations import take_held
+    from row_bot.tasks import get_task_approval_mode
 
-    return take_held(conversation)
+    return take_held(conversation, get_task_approval_mode(dict(task)))
 
 
 def surface(task: Mapping[str, Any]) -> str:
