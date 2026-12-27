@@ -3022,6 +3022,18 @@ it('puts a refused send back in the composer, ahead of what was typed since', as
   expect(screen.getByRole('alert')).toBeVisible();
 });
 
+it('keeps a message refused because the chat changed elsewhere, and says to send it again (U21)', async () => {
+  idleConversation();
+  mock.intent.mockRejectedValue({ code: 'revision_conflict', status: 409 });
+  await act(async () => conversation());
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  });
+  expect(mock.drafts.get('conversation-a')?.text).toBe('Original queued draft');
+  expect(screen.getByRole('alert')).toHaveTextContent('send it again');
+  expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled();
+});
+
 it('sends a message Entered while the chat is still opening once it has opened, never dropping it (R2)', async () => {
   idleConversation();
   const opened = mock.state.workspace;

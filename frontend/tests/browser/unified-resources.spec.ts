@@ -374,6 +374,7 @@ test(
   { tag: '@phone' },
   async ({ page }, info) => {
     const conversation = await newConversation(page);
+    // The window closes on each design and opens fresh for the next (U22).
     for (const [index, name] of [
       'First target Deck',
       'Second target Deck',
@@ -383,10 +384,6 @@ test(
         name: 'Add resource',
         exact: true,
       });
-      if (index)
-        await setup
-          .getByRole('button', { name: 'Create another', exact: true })
-          .click();
       await setup
         .getByRole('textbox', { name: 'Name (optional)', exact: true })
         .fill(name);
@@ -400,10 +397,7 @@ test(
               .resource_bindings.length,
         )
         .toBe(index + 1);
-      await expect(
-        setup.getByText(/^(Design ready|Code folder ready)$/),
-      ).toBeVisible();
-      await page.keyboard.press('Escape');
+      await expect(setup).toBeHidden();
       await leavePanels(page);
     }
     const targets = (await conversationState(page, conversation)).conversation
@@ -584,11 +578,8 @@ test('Context creates and reuses a Deck in ordinary conversations', async ({
   await dialog
     .getByRole('button', { name: 'Create Deck', exact: true })
     .click();
-  await expect(
-    dialog.getByText(/^(Design ready|Code folder ready)$/),
-  ).toBeVisible();
+  await expect(dialog).toBeHidden();
   await expect(page).toHaveURL(new RegExp(`/conversations/${original}$`));
-  await page.keyboard.press('Escape');
   await leavePanels(page);
   const created = await conversationState(page, original);
   expect(created.conversation.resource_bindings).toHaveLength(1);
@@ -609,11 +600,8 @@ test('Context creates and reuses a Deck in ordinary conversations', async ({
     await dialog
       .getByRole('button', { name: 'Add to this conversation', exact: true })
       .click();
-    await expect(
-      dialog.getByText(/^(Design ready|Code folder ready)$/),
-    ).toBeVisible();
+    await expect(dialog).toBeHidden();
     await expect(page).toHaveURL(new RegExp(`/conversations/${fresh}$`));
-    await page.keyboard.press('Escape');
     await leavePanels(page);
     expect(
       (await conversationState(page, fresh)).conversation.resource_bindings[0]
@@ -834,10 +822,7 @@ test(
               .resource_bindings.length,
         )
         .toBe(1);
-      await expect(
-        dialog.getByText(/^(Design ready|Code folder ready)$/),
-      ).toBeVisible();
-      await page.keyboard.press('Escape');
+      await expect(dialog).toBeHidden();
       if (page.viewportSize()!.width < 1024)
         await page
           .getByRole('button', { name: 'Back to conversation', exact: true })
@@ -847,9 +832,6 @@ test(
 
       await openAddResource(page);
       dialog = page.getByRole('dialog', { name: 'Add resource', exact: true });
-      await dialog
-        .getByRole('button', { name: 'Create another', exact: true })
-        .click();
       await dialog
         .getByRole('radio', { name: 'Code folder', exact: true })
         .click();
@@ -872,10 +854,7 @@ test(
               .resource_bindings.length,
         )
         .toBe(2);
-      await expect(
-        dialog.getByText(/^(Design ready|Code folder ready)$/),
-      ).toBeVisible();
-      await page.keyboard.press('Escape');
+      await expect(dialog).toBeHidden();
       if (page.viewportSize()!.width < 1024)
         await page
           .getByRole('button', { name: 'Back to conversation', exact: true })

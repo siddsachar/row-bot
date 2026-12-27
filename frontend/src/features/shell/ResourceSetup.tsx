@@ -268,6 +268,13 @@ export default function ResourceSetup({
   useEffect(() => {
     if (!initialEntry || appliedEntry.current) return;
     appliedEntry.current = true;
+    // One that is done holds nothing back: its chat has it (U22).
+    try {
+      if (setupSessions.read(scope).receipt?.status === 'completed')
+        setupSessions.reset(scope);
+    } catch {
+      // Its first draft may still be starting: said below.
+    }
     const current = setupSessions.read(scope);
     if (current.commandId || current.generationId) {
       setError(
@@ -572,16 +579,26 @@ export default function ResourceSetup({
       if (alive.current) setError(clientError(cause).message);
     }
   }
+  /** Done, and shown: the window closes and the next one starts fresh (U22). */
+  function finish() {
+    overlay.close();
+    try {
+      setupSessions.reset(scope);
+    } catch {
+      // Not settled after all: opened again, it still says how it went.
+    }
+  }
+  /** Opens what was set up; true when the person sees it now. */
   function present(
     result: CommandReceipt,
     initiating: ReturnType<typeof capturePresentation>,
-  ) {
+  ): boolean {
     if (
       result.status !== 'completed' ||
       !result.conversation_id ||
       !result.binding_id
     )
-      return;
+      return false;
     const focused = controller.getSnapshot().selectedConversationId;
     if (
       !alive.current ||
@@ -595,7 +612,7 @@ export default function ResourceSetup({
       overlay.notify(
         'Resource setup completed. Open its conversation when ready.',
       );
-      return;
+      return false;
     }
     if (!conversationId) openConversation(result.conversation_id);
     // A design that was just made opens wide (U36).
@@ -619,6 +636,7 @@ export default function ResourceSetup({
       },
       made ? { wide: true } : undefined,
     );
+    return true;
   }
   async function reviewGeneration() {
     if (!receipt?.conversation_id || !confirmed || operation.current) return;
@@ -812,7 +830,7 @@ export default function ResourceSetup({
             'The resource was retained, but setup is incomplete. Review the confirmed stages before continuing.',
           );
       }
-      present(result, initiating);
+      const shown = present(result, initiating);
       draftNow =
         mode === 'create' &&
         kind === 'artifact' &&
@@ -822,6 +840,7 @@ export default function ResourceSetup({
         !!result.conversation_id
           ? result
           : null;
+      if (shown && !draftNow) finish();
     } catch (cause) {
       if (alive.current) setError(clientError(cause).message);
     } finally {
@@ -835,7 +854,7 @@ export default function ResourceSetup({
       try {
         const ready = await controller.workspaceFor(draftNow.conversation_id);
         if (alive.current) setReview(ready);
-        if (await firstDraft(ready, draftNow)) overlay.close();
+        if (await firstDraft(ready, draftNow)) finish();
       } catch (cause) {
         if (alive.current) setError(clientError(cause).message);
       }
@@ -889,7 +908,7 @@ export default function ResourceSetup({
             'Setup is still incomplete. Review the current resource and confirmed stages.',
           );
       }
-      present(result, initiating);
+      if (present(result, initiating)) finish();
     } catch (cause) {
       if (alive.current) setError(clientError(cause).message);
     } finally {

@@ -244,6 +244,11 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   sign-in also shows at once, and no longer holds up the rest of the window.
 - **No false alarm as you leave a page in Safari** - when you left a page that was still opening, "This page couldn't
   load" could show until the next page came. It now shows only when the page really can't load, about 2 seconds later.
+- **Pin a chat and keep writing** - after you pinned, unpinned or moved the chat you had open, its next message was
+  refused with "This changed somewhere else" until a reload. It now sends. If another window really changed the chat
+  first, your message stays in the box to send again.
+- **New design and New code folder close when they're done** - the window no longer stays on top of the chat it opened,
+  and the next one starts fresh.
 
 ### Video And Pictures
 
