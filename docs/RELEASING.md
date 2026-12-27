@@ -44,7 +44,7 @@ Row-Bot uses semantic versioning:
   checks that the requested version matches `src/row_bot/version.py` and
   `installer/row_bot_setup.iss`, refuses a run that is not from the tag
   `vX.Y.Z`, refuses release notes for the version that still say `TODO:`,
-  refuses an app catalog that isn't signed for the version, refuses docs
+  refuses an app catalog that is incomplete or more than 30 days old, refuses docs
   reference pages that don't match the code (a dry run only warns), and refuses a
   commit without a green `CI / ci-ok`. It runs the
   nightly suite once only if that commit has no green nightly run. Nothing else
@@ -135,12 +135,11 @@ Node 24.15.0, `npm ci --ignore-scripts`), and the build scripts stage it into
    signed: `uv run python scripts/catalog_pack.py fix-line-endings` once fixes
    them all.
 
-   Then the owner [signs the app catalog](#sign-the-app-catalog) on the signing
-   machine and commits `src/row_bot/integrations/catalog_pack.json`. One
-   signature covers the version and all its release candidates: cutting the next
-   one keeps a catalog that is signed for the version, and refreshes nothing.
-   Only a change to a catalog file needs it signed again. To refresh it anyway,
-   run `uv run python scripts/catalog_pack.py develop` before the cut.
+   Look at what changed in the catalog files. The catalog ships unsigned while
+   the app has no catalog key (see [Sign the app catalog](#sign-the-app-catalog)).
+   To release the catalog a candidate was tested with, bring its
+   `registry_snapshot.jsonl.xz` and `registry_signals.json.xz` to the branch and
+   cut with `--no-catalog`; the release takes one up to 30 days old.
 
    Then sweep the human-facing text: `RELEASE_NOTES.md` and `README.md`
    (`cut_release.py` has already set the version sentence on
@@ -220,6 +219,15 @@ Node 24.15.0, `npm ci --ignore-scripts`), and the build scripts stage it into
 
 ### Sign the app catalog
 
+**Not in use: no step here is needed for a release today.** The catalog ships
+inside the app, which is signed or checked as a whole, and Row-Bot never fetches
+one by itself, so a signature of its own would add little. `PUBLIC_KEYS` in
+`src/row_bot/integrations/pack.py` is empty, and the release checks only that the
+catalog loads, belongs together and is at most 30 days old
+(`scripts/catalog_pack.py verify`). Decide again before Row-Bot fetches catalogs
+between releases. Adding a public key to `PUBLIC_KEYS` turns on everything below,
+and from then on the release refuses an unsigned catalog.
+
 The catalog files (`row_bot.integrations.pack.PARTS`: the app directory, the
 recipes, the Registry snapshot and its signals, icons, skills and broker apps)
 ship as one versioned pack. `src/row_bot/integrations/catalog_pack.json` holds
@@ -233,8 +241,7 @@ the repository: `scripts/catalog_pack.py` refuses to make or use it there.
 
 Every step below is the owner's own, in their own terminal on the signing
 machine, from a Row-Bot checkout. The passphrase is typed at a prompt and never
-goes into a chat, a script or an agent's session. Until the key exists,
-`release.yml` refuses a real release; dry runs, nightlies and branch builds work.
+goes into a chat, a script or an agent's session.
 
 **Once: make the key**, from an up-to-date `main`.
 
@@ -294,7 +301,7 @@ request is opened:
 
 `release.yml` runs `verify` in its `release-gate` before anything builds, and
 refuses a catalog that is not signed for the version it releases, or whose
-Registry snapshot is more than 30 days old (a dry run skips it). A pack is signed
+Registry snapshot is more than 30 days old (a dry run only warns). A pack is signed
 for the base version, so one signature for 5.6.0 covers 5.6.0-rc.1, every later
 candidate and 5.6.0 itself, but not 5.6.1. If the candidates outlast the 30 days,
 refresh the catalog and sign it again.
