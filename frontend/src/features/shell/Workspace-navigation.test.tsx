@@ -761,7 +761,8 @@ describe('typing from the press on New chat on, over a slow line (U23)', () => {
 
   it('leaves an incognito chat’s words in that chat alone when the person went elsewhere meanwhile', async () => {
     const { controller, transport, arrive, user } = await slowNewChat('/');
-    const saves = vi.spyOn(transport, 'saveDraft');
+    const saves = vi.fn();
+    Object.assign(transport, { saveDraft: saves });
     await startIncognito(user);
     await user.keyboard('A secret plan');
     await user.click(screen.getAllByRole('link', { name: 'Settings' })[0]);
