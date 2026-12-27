@@ -255,6 +255,8 @@ function GetWindowThreadProcessId(Window: HWND; var ProcessID: DWORD): DWORD;
 
 var
   FirstInstall: Boolean;
+  { A silent Setup stops before it copies anything, without a window. }
+  StopQuietly: Boolean;
   LegacyInstallPending: Boolean;
   { The person chose, when uninstalling, to delete Row-Bot's data folder too (S10). }
   DeleteDataFolder: Boolean;
@@ -547,7 +549,7 @@ begin
 end;
 
 { Nothing is installed over a Row-Bot that is open: the new version would only bring the old one's window forward.
-  '' once every Row-Bot has closed, else why Setup stops here (it has changed nothing yet, and exits with code 7). }
+  '' once every Row-Bot has closed, else why Setup stops here (it has changed nothing yet). }
 function CloseEveryRowBot: string;
 var
   App, Legacy: string;
@@ -636,7 +638,11 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := CloseEveryRowBot;
-  if Result <> '' then
+  StopQuietly := (Result <> '') and WizardSilent;
+  { Inno shows this text in a window even with /SILENT, which nobody may be there to close. }
+  if StopQuietly then
+    Result := '';
+  if StopQuietly or (Result <> '') then
     Exit;
   FirstInstall := not FileExists(ExpandConstant('{app}\state.json')) and
     not FileExists(ExpandConstant('{app}\Row-Bot.exe'));
@@ -758,6 +764,9 @@ end;
   version before it. }
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
+  { Before anything is copied: a silent Setup ends here with exit code 3; the reason is in its log. }
+  if (CurStep = ssInstall) and StopQuietly then
+    Abort;
   if CurStep <> ssPostInstall then
     Exit;
   WizardForm.StatusLabel.Caption := 'Getting Row-Bot ready...';

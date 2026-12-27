@@ -9,7 +9,7 @@ afterwards, never only at state.json:
 2. server: Row-Bot runs as a server, on another data folder and port. The same.
 3. closed: nothing runs. Setup opens the new version.
 4. unaskable: a Row-Bot from before 5.5, which can't be asked to quit. A silent Setup stops with
-   exit code 7 instead of waiting for an answer, and the old version still runs, unchanged.
+   exit code 3 instead of waiting for an answer, and the old version still runs, unchanged.
 5. locked: another program holds state.json. Setup says so with exit code 20 and starts nothing.
 6. nolaunch: with /NOLAUNCH nothing starts, and the next start opens the new version.
 7. uninstalling: an uninstall is still going. Setup waits for it, so it deletes nothing of the new install.
@@ -41,7 +41,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from row_bot.install_layout import compare_versions  # noqa: E402
 
 #: Setup's exit codes: Inno Setup's own for "PrepareToInstall said no", and installer/row_bot_setup.iss's.
-STILL_OPEN, NOT_RECORDED = 7, 20
+STILL_OPEN, NOT_RECORDED = 3, 20
 SERVER_PORT = 8123
 CASES = ("open", "server", "closed", "unaskable", "locked", "nolaunch", "uninstalling")
 
