@@ -16,6 +16,7 @@ import {
   newConversation,
   releaseProducer,
   revealContextControl,
+  settledCanvas,
 } from './unified-helpers';
 import type { Locator, Page } from '@playwright/test';
 import { captureBrowserDownload } from './download-helpers';
@@ -592,25 +593,6 @@ async function designAction(
     .click();
 }
 
-/** The canvas has shown the saved design and stopped reloading. */
-async function settledCanvas(region: Locator, frame: Locator) {
-  let seen: string | null = null;
-  await expect
-    .poll(
-      async () => {
-        const now = await frame.getAttribute('srcdoc');
-        const updating = await region
-          .getByText('Updating preview…', { exact: true })
-          .count();
-        const settled = now !== null && now === seen && updating === 0;
-        seen = now;
-        return settled;
-      },
-      { intervals: [300] },
-    )
-    .toBe(true);
-}
-
 test('a chat and the person change one design in turn, also while text is being typed', async ({
   page,
 }, info) => {
@@ -684,7 +666,25 @@ test('a chat and the person change one design in turn, also while text is being 
   await expect(frame).toHaveAttribute('srcdoc', /Typed while Row-Bot worked/);
   await expect(frame).toHaveAttribute('srcdoc', /Added while typing/);
   await expect(region.getByRole('alert')).toHaveCount(0);
+
+  // Row-Bot changes the very text being typed: it isn't overwritten, and the
+  // person's words are offered back.
+  await ask('design heading fixture hold: Written by Row-Bot');
+  await expect.poll(async () => !!(await working())).toBe(true);
+  const same = await type('Typed at the same moment');
+  await releaseProducer(page, (await working())!);
+  await expect(page.getByText('Added “Written by Row-Bot”.')).toBeVisible();
+  await same.press('Enter');
+  await expect(
+    region.getByText(/This text was changed while you were typing/),
+  ).toBeVisible();
+  await expect(frame).toHaveAttribute('srcdoc', /Written by Row-Bot/);
+  await expect(
+    region.getByRole('button', { name: 'Copy my text' }),
+  ).toBeVisible();
   await screenshot(page, info, 'design-chat-and-hand-edits');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await screenshot(page, info, 'design-chat-and-hand-edits-dark');
 });
 
 // A 1×1 PNG, the logo uploaded below.

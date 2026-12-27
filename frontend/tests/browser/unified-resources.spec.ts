@@ -25,6 +25,7 @@ import {
   leavePanels,
   openAddResource,
   revealContext,
+  settledCanvas,
 } from './unified-helpers';
 
 // Playwright's built-in blocker reads a forbidden getter in opaque srcdoc.
@@ -1218,3 +1219,91 @@ test(
     }
   },
 );
+
+test.describe('text in a design', () => {
+  test.use({ hasTouch: true });
+
+  test('a double-click or double-tap edits it, one click offers to ask about it', async ({
+    page,
+  }, testInfo) => {
+    testInfo.annotations.push({
+      type: 'expected-console-error',
+      description: JSON.stringify({
+        signature:
+          'Failed to load resource: the server responded with a status of 409 (Conflict)',
+        count: 4,
+        upTo: true,
+        owner: 'Design panel reads',
+        fixture:
+          'A panel read for the version before a save answers 409 and the panel reads the new one',
+      }),
+    });
+    await newConversation(page);
+    await openAddResource(page);
+    const setup = page.getByRole('dialog', {
+      name: 'Add resource',
+      exact: true,
+    });
+    await setup
+      .getByRole('combobox', { name: 'Design type', exact: true })
+      .selectOption('deck');
+    await setup
+      .getByRole('button', { name: 'Create Deck', exact: true })
+      .click();
+    await expect(
+      setup.getByText('Design ready', { exact: true }),
+    ).toBeVisible();
+    await page.keyboard.press('Escape');
+    const region = page.getByRole('region', {
+      name: 'Design preview',
+      exact: true,
+    });
+    const frame = region.locator('iframe[title*=" preview: "]');
+    const text = frame.contentFrame().locator('[data-row-bot-text]').first();
+    const prompt = region.getByRole('textbox', {
+      name: 'Ask Row-Bot to change this',
+    });
+    await region.getByRole('radio', { name: 'Edit', exact: true }).click();
+    await expect(frame).toHaveAttribute('sandbox', 'allow-scripts');
+
+    // Real presses at the pace of a person's double-click, on text that isn't
+    // selected: every save shows a new page, with nothing selected in it.
+    const press = {
+      mouse: async (x: number, y: number) => page.mouse.click(x, y),
+      touch: async (x: number, y: number) => page.touchscreen.tap(x, y),
+    };
+    for (const [by, pause] of [
+      ['mouse', 100],
+      ['mouse', 250],
+      ['mouse', 450],
+      ['touch', 200],
+    ] as const) {
+      await settledCanvas(region, frame);
+      const box = (await text.boundingBox())!;
+      const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+      await press[by](x, y);
+      await page.waitForTimeout(pause);
+      await press[by](x, y);
+      await expect(text).toHaveAttribute('contenteditable', 'true');
+      // Past the moment the prompt would have taken the keyboard.
+      await page.waitForTimeout(700);
+      await expect(prompt).toHaveCount(0);
+      await page.keyboard.press('ControlOrMeta+a');
+      const words = `By ${by} after ${pause}`;
+      await page.keyboard.type(words);
+      await expect(text).toHaveText(words);
+      await page.keyboard.press('Enter');
+      await expect(frame).toHaveAttribute('srcdoc', new RegExp(words));
+    }
+
+    // One click: the prompt is there, and typing goes to it straight away.
+    await settledCanvas(region, frame);
+    const box = (await text.boundingBox())!;
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await page.keyboard.type('Shorter', { delay: 60 });
+    await expect(prompt).toHaveValue('Shorter');
+    await expect(prompt).toBeFocused();
+    await expect(text).toHaveText('By touch after 200');
+    await screenshot(page, testInfo, 'design-ask-prompt');
+  });
+});

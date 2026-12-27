@@ -80,6 +80,7 @@ import { registerDesignCommands } from './design-commands';
 import DesignSelection, {
   askText,
   type AskOutcome,
+  type DesignAskHandle,
   type DesignSelectionState,
 } from './DesignSelection';
 import {
@@ -353,6 +354,7 @@ export default function ArtifactPreview({
     if (renamed) setRenamed(null);
   }
   const frame = useRef<HTMLIFrameElement>(null);
+  const askPrompt = useRef<DesignAskHandle>(null);
   const inlineSaves = useRef<Promise<unknown>>(Promise.resolve());
   // While text is typed in the page, a newer version waits here: showing it
   // would take the page, and what is typed, away.
@@ -594,6 +596,11 @@ export default function ArtifactPreview({
       if (!message) return;
       if (message.type === 'typing') {
         typing.current = message.active;
+        if (message.active) {
+          // The keyboard belongs to the text now, never to the ask prompt.
+          setPicked(null);
+          if (document.activeElement !== frame.current) frame.current?.focus();
+        }
         const next = waiting.current;
         if (message.active || !next) return;
         waiting.current = null;
@@ -611,6 +618,10 @@ export default function ArtifactPreview({
         setNotice(
           'This inline edit is too large. Use the text field in Properties.',
         );
+        return;
+      }
+      if (message.type === 'ask') {
+        if (!typing.current) askPrompt.current?.take(message.text);
         return;
       }
       if (message.type === 'select') {
@@ -1761,6 +1772,7 @@ export default function ArtifactPreview({
                     </div>
                     {pickedCurrent && (
                       <DesignSelection
+                        ref={askPrompt}
                         selection={pickedCurrent}
                         scale={scale}
                         offset={offset}
@@ -1808,7 +1820,9 @@ export default function ArtifactPreview({
                   {current.font_notice}
                 </p>
               )}
-              {(notice || (authoring && !pickedCurrent && current)) && (
+              {/* It stays while something is selected: without its line the page
+                  would move under the second click of a double-click. */}
+              {(notice || (authoring && current)) && (
                 <p className="design-hint" role="status">
                   {notice ||
                     'Click an element to ask Row-Bot about it. Double-click text to edit it.'}

@@ -14,6 +14,8 @@ export type ArtifactBridgeMessage =
       /** How it looks now, for the inspector's controls to start from. */
       look: DesignLook;
     }
+  /** The person is done pressing: Ask takes the keyboard, and what was typed. */
+  | { type: 'ask'; text: string }
   | { type: 'edit'; elementId: string; text: string; before?: string }
   /** The person is typing over text in the page, or stopped without a change. */
   | { type: 'typing'; active: boolean }
@@ -119,6 +121,10 @@ export function artifactBridgeMessage(
   if (!detail || typeof detail !== 'object' || Array.isArray(detail))
     return null;
   const fields = detail as Record<string, unknown>;
+  if (value.type === 'element-ask')
+    return typeof fields.text === 'string' && fields.text.length <= 8
+      ? { type: 'ask', text: fields.text }
+      : null;
   if (value.type === 'edit-unavailable' && fields.code === 'text_too_large')
     return { type: 'unavailable' };
   const info = value.type === 'text-edit' ? fields.elementInfo : fields;

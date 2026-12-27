@@ -378,6 +378,56 @@ def test_unrepresentable_saved_state_has_explicit_error_without_source_mutation(
     assert path.read_bytes() == before
 
 
+def test_two_presses_edit_text_and_one_asks_about_it(project):
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('Node is required for the deterministic Designer bridge behavior test')
+    preview = service.read_preview(project.id, authoring=True, preview_id='editor-frame-123456',
+                                   capability='capability-123456789')
+    script = r'''
+const { JSDOM } = require('./frontend/node_modules/jsdom');
+const html = JSON.parse(require('node:fs').readFileSync(0, 'utf8')).html;
+// Time and timers are the test's own.
+function page() {
+  const said = []; let now = 0, timers = [];
+  const dom = new JSDOM(html, { runScripts: 'dangerously', beforeParse(window) {
+    window.TextEncoder = TextEncoder;
+    Object.defineProperty(window, 'parent', {value: {postMessage(m) {said.push([m.type, m.detail && m.detail.text]);}}});
+    window.setTimeout = (run, wait) => { timers.push({run, at: now + wait, id: timers.length + 1}); return timers.length; };
+    window.clearTimeout = (id) => { timers = timers.map((t) => t.id === id ? {...t, run: null} : t); };
+  }});
+  const el = dom.window.document.querySelector('[data-row-bot-text]');
+  const send = (event) => {
+    Object.defineProperty(event, 'timeStamp', {value: now}); el.dispatchEvent(event);
+  };
+  return { said, el,
+    after(ms) { now += ms; timers.forEach((t) => { if (t.run && t.at <= now) { const run = t.run; t.run = null; run(); } }); },
+    press() { send(new dom.window.Event('pointerdown', {bubbles: true}));
+              send(new dom.window.MouseEvent('click', {bubbles: true, cancelable: true})); },
+    key(key) { send(new dom.window.KeyboardEvent('keydown', {bubbles: true, cancelable: true, key})); } };
+}
+const out = {};
+for (const gap of [100, 250, 450, 800, 1500]) {
+  const p = page(); p.press(); p.after(gap); p.press(); p.after(2000);
+  out[gap] = {said: p.said.map(([type]) => type), editing: p.el.hasAttribute('contenteditable')};
+}
+const one = page(); one.press(); one.after(100); one.key('M'); one.after(2000); out.typed = one.said;
+process.stdout.write(JSON.stringify(out));
+'''
+    result = subprocess.run([node, '-e', script], input=json.dumps({'html': preview.html}),
+                            cwd=Path(__file__).resolve().parents[3], capture_output=True, text=True,
+                            encoding='utf-8', timeout=60, check=False)
+    assert result.returncode == 0, result.stdout + result.stderr
+    out = json.loads(result.stdout)
+    # A second press edits, also without a dblclick event from the browser; the ask box is offered only once
+    # it is late, and never after the edit began.
+    for gap in ('100', '250', '450'):
+        assert out[gap] == {'said': ['element-click', 'edit-start'], 'editing': True}
+    assert out['800'] == {'said': ['element-click', 'element-ask', 'edit-start'], 'editing': True}
+    assert out['1500'] == {'said': ['element-click', 'element-ask'] * 2, 'editing': False}
+    assert out['typed'] == [['element-click', 'Original title'], ['element-ask', 'M']]
+
+
 @pytest.mark.parametrize('oversized', [False, True])
 def test_authoring_bridge_emits_complete_plain_text_or_preserves_oversized_edit(project, oversized):
     node = shutil.which('node')

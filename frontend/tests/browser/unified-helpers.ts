@@ -963,3 +963,22 @@ export function drawsBuddy(page: Page): Promise<boolean> {
     () => document.createElement('canvas').getContext('webgl2') !== null,
   );
 }
+
+/** The canvas has shown the saved design and stopped reloading. */
+export async function settledCanvas(region: Locator, frame: Locator) {
+  let seen: string | null = null;
+  await expect
+    .poll(
+      async () => {
+        const now = await frame.getAttribute('srcdoc');
+        const updating = await region
+          .getByText('Updating preview…', { exact: true })
+          .count();
+        const settled = now !== null && now === seen && updating === 0;
+        seen = now;
+        return settled;
+      },
+      { intervals: [300] },
+    )
+    .toBe(true);
+}

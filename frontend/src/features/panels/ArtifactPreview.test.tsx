@@ -1119,6 +1119,55 @@ it('selects an element on the canvas and hands a request about it to the chat', 
   ).toBeInTheDocument();
 });
 
+it('gives the ask prompt the keyboard only when the click was not the first of two', async () => {
+  const load = vi.fn<ArtifactPreviewProps['load']>(async () => snapshot());
+  render(
+    <ArtifactPreview
+      resourceId="deck-a"
+      resourceRevision="resource-1"
+      visible
+      load={load}
+      loadEditing={vi.fn(async () => editing())}
+      edit={vi.fn()}
+      onAsk={vi.fn()}
+    />,
+  );
+  await act(async () => undefined);
+  await act(async () =>
+    fireEvent.click(screen.getByRole('radio', { name: 'Edit' })),
+  );
+  const identity = load.mock.calls.at(-1)![3]!;
+  const frame = screen.getByTitle<HTMLIFrameElement>('Slide preview: Opening');
+  const says = (type: string, detail: Record<string, unknown>) =>
+    act(async () =>
+      window.dispatchEvent(bridgeEvent(frame, identity, { type, detail })),
+    );
+  const prompt = () =>
+    screen.queryByRole('textbox', { name: 'Ask Row-Bot to change this' });
+  const hint = 'Double-click text to edit it.';
+  const heading = { tag: 'h1', text: 'Launch day', elementId: 'a'.repeat(64) };
+
+  // The prompt shows at once; the page doesn't move and keeps the keyboard.
+  await says('element-click', heading);
+  expect(prompt()).toBeInTheDocument();
+  expect(prompt()).not.toHaveFocus();
+  expect(screen.getByText(hint, { exact: false })).toBeInTheDocument();
+  // The second click: the text has the keyboard, and a late word from the
+  // page can't take it back.
+  await says('edit-start', heading);
+  expect(prompt()).toBeNull();
+  expect(frame).toHaveFocus();
+  await says('element-ask', { text: '' });
+  expect(prompt()).toBeNull();
+  await says('edit-cancel', {});
+
+  // No second click: the prompt takes over, with what was typed meanwhile.
+  await says('element-click', heading);
+  await says('element-ask', { text: 'M' });
+  expect(prompt()).toHaveFocus();
+  expect(prompt()).toHaveValue('M');
+});
+
 it('puts the request in the draft when the chat cannot take it', async () => {
   const load = vi.fn<ArtifactPreviewProps['load']>(async () => snapshot());
   const draft = vi.fn();

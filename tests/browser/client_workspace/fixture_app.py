@@ -1508,9 +1508,10 @@ def natural_result(conversation_id: str, x_fixture_token: str = Header(default="
 def _design_section_stream(text: str, config: dict):
     """A turn that adds a section to the first page with the real Designer tool: "design section fixture: words".
 
-    With "design section fixture hold: words" it waits to be released first, so the person edits meanwhile."""
+    "design heading fixture: words" reads the page and rewrites its first heading instead. With "hold" before
+    the colon it waits to be released first, so the person edits meanwhile."""
     from row_bot import agent
-    from row_bot.designer.tool import _update_page
+    from row_bot.designer.tool import _get_page_html, _update_page
     from row_bot.threads import append_checkpoint_messages
 
     call = predecessor._record("submit", config, "design-section")
@@ -1526,6 +1527,12 @@ def _design_section_stream(text: str, config: dict):
         yield "thinking", None
         if head.endswith("hold") and not predecessor._barriers[call["barrier_id"]].wait(180):
             raise RuntimeError("design section fixture was not released")
+        if head.startswith("design heading"):
+            import re
+
+            html = json.loads(_get_page_html(0))["html"]
+            args = {"index": 0, "html": re.sub(r"(<h1[^>]*>).*?(</h1>)", rf"\g<1>{words.strip()}\g<2>", html,
+                                               count=1, flags=re.S)}
         append_checkpoint_messages(thread, [AIMessage(id=fixture_id(identity + ":tool-call"), content="",
             tool_calls=[{"id": tool_id, "name": "designer_update_page", "args": args}])])
         yield "tool_call", {"tool_call_id": tool_id, "message_id": tool_message, "name": "designer_update_page",
@@ -4700,7 +4707,7 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         finally:
             call["quiesced"] = True
         return
-    if text.startswith("design section fixture"):
+    if text.startswith(("design section fixture", "design heading fixture")):
         yield from _design_section_stream(text, config)
         return
     if "sandbox keep fixture" in text:
