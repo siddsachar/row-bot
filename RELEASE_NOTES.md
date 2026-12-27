@@ -374,6 +374,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   failed.
 - **Search with an OpenAI model contacts only OpenAI** - it no longer downloads a word list from another server before
   the first search, so it also works where that server is blocked.
+- **The model button shows where a model runs** - this computer, a server of yours, or a provider's cloud, in a chat
+  and in Settings › Models. A server on another computer has its own icon, and the model list no longer calls it
+  local.
 
 ### Accounts And Chat Apps
 
