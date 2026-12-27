@@ -61,7 +61,7 @@ it('opens llama.cpp on another port when Row-Bot is on 8080, and says why', asyn
     />,
   );
   expect(await screen.findByLabelText('Server type')).toHaveValue('llama_cpp');
-  expect(screen.getByLabelText(/^Base URL/)).toHaveValue(
+  expect(screen.getByLabelText(/^Server address/)).toHaveValue(
     'http://localhost:8081/v1',
   );
   expect(

@@ -403,6 +403,11 @@ export default function SettingRoute() {
       return (
         <SkillsSettings
           integrationId={id === 'new' ? 'create' : id.replace(/^skill:/, '')}
+          onMade={(skillId) =>
+            navigate(`/settings/skills/${encodeURIComponent(skillId)}`, {
+              replace: true,
+            })
+          }
           session={skillsOwner.get()!}
           io={{
             list: controller.skills,

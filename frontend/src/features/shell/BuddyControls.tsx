@@ -409,8 +409,7 @@ export default function BuddyControls(props: BuddyControlsProps) {
           <SettingsStatus
             tone={draft.visible ? 'success' : 'neutral'}
             more={[
-              selectedPack ? displayPackName(selectedPack.name) : draft.pack_id,
-              selectedPack?.available ? 'alive' : 'look unavailable',
+              `${selectedPack ? displayPackName(selectedPack.name) : draft.pack_id} look${selectedPack?.available ? '' : ' (missing)'}`,
             ]}
           >
             {draft.visible ? 'Shown' : 'Hidden'}

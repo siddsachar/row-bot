@@ -145,10 +145,10 @@ it('opens the credential dialog after creating an endpoint that needs a key', as
   fireEvent.change(screen.getByLabelText('Endpoint id'), {
     target: { value: 'keyed' },
   });
-  fireEvent.change(screen.getByLabelText('Display name'), {
+  fireEvent.change(screen.getByLabelText('Name'), {
     target: { value: 'Keyed endpoint' },
   });
-  fireEvent.change(screen.getByLabelText('Base URL'), {
+  fireEvent.change(screen.getByLabelText('Server address'), {
     target: { value: 'https://example.invalid/v1' },
   });
   fireEvent.click(screen.getByLabelText('API key required'));
@@ -279,16 +279,19 @@ it('creates through the distinct collision-safe action with editable endpoint fi
 });
 
 it.each([false, true])(
-  "a new endpoint's Execution location follows its address until it is chosen (compact: %s)",
+  'where a new endpoint runs follows its address until it is chosen (compact: %s)',
   async (compact) => {
     render(<ProviderConfiguration {...options()} compact={compact} />);
     const add = compact ? 'Add custom endpoint' : 'New endpoint';
     fireEvent.click(await screen.findByRole('button', { name: add }));
     const at = (base_url: string) =>
-      fireEvent.change(screen.getByLabelText('Base URL'), {
-        target: { value: base_url },
-      });
-    const place = screen.getByLabelText('Execution location');
+      fireEvent.change(
+        screen.getByLabelText(compact ? 'Server address' : 'Base URL'),
+        { target: { value: base_url } },
+      );
+    const place = screen.getByLabelText(
+      compact ? 'Where it runs' : 'Execution location',
+    );
     expect(place).toHaveValue('local');
     at('https://gateway.example.com/v1');
     expect(place).toHaveValue('remote');
@@ -501,10 +504,10 @@ it('says what is wrong inside the endpoint dialog and keeps the list after a ref
   fireEvent.change(screen.getByLabelText('Endpoint id'), {
     target: { value: 'Bad id!' },
   });
-  fireEvent.change(screen.getByLabelText('Display name'), {
+  fireEvent.change(screen.getByLabelText('Name'), {
     target: { value: 'Unreachable endpoint' },
   });
-  fireEvent.change(screen.getByLabelText('Base URL'), {
+  fireEvent.change(screen.getByLabelText('Server address'), {
     target: { value: 'http://127.0.0.1:1299/v1' },
   });
   props.review.mockRejectedValueOnce({ code: 'invalid_fields' });
@@ -535,6 +538,35 @@ it('says what is wrong inside the endpoint dialog and keeps the list after a ref
   ).toBeEnabled();
 });
 
+it("makes a new endpoint's id from its name, the next free one, until one is typed", async () => {
+  const props = options();
+  render(<ProviderConfiguration {...props} compact />);
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Add custom endpoint' }),
+  );
+  const name = screen.getByLabelText('Name');
+  const id = screen.getByLabelText(/^Endpoint id/);
+  fireEvent.change(name, { target: { value: 'Home GPU (büro)' } });
+  expect(id).toHaveValue('home-gpu-buro');
+  fireEvent.change(name, { target: { value: '家' } });
+  expect(id).toHaveValue('server');
+  // "synthetic" is taken here.
+  fireEvent.change(name, { target: { value: 'Synthetic' } });
+  expect(id).toHaveValue('synthetic-2');
+  fireEvent.change(id, { target: { value: 'mine' } });
+  fireEvent.change(name, { target: { value: 'Office' } });
+  expect(id).toHaveValue('mine');
+  fireEvent.change(screen.getByLabelText('Server address'), {
+    target: { value: 'http://192.168.1.20:8000/v1' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(props.apply).toHaveBeenCalled());
+  expect(props.apply.mock.calls[0]![2]).toMatchObject({
+    endpoint_id: 'mine',
+    display_name: 'Office',
+  });
+});
+
 async function addEndpoint(baseUrl: string) {
   fireEvent.click(
     await screen.findByRole('button', { name: 'Add custom endpoint' }),
@@ -542,10 +574,10 @@ async function addEndpoint(baseUrl: string) {
   fireEvent.change(screen.getByLabelText('Endpoint id'), {
     target: { value: 'office' },
   });
-  fireEvent.change(screen.getByLabelText('Display name'), {
+  fireEvent.change(screen.getByLabelText('Name'), {
     target: { value: 'Office GPU' },
   });
-  fireEvent.change(screen.getByLabelText('Base URL'), {
+  fireEvent.change(screen.getByLabelText('Server address'), {
     target: { value: baseUrl },
   });
 }
@@ -702,7 +734,7 @@ it('says a name leads to a private address, and asks again for a changed address
   );
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
   expect(screen.queryByRole('alertdialog')).toBeNull();
-  fireEvent.change(screen.getByLabelText('Base URL'), {
+  fireEvent.change(screen.getByLabelText('Server address'), {
     target: { value: 'http://10.0.0.9/v1' },
   });
   fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -736,7 +768,7 @@ it('shows an allowed private address and keeps the OK while other fields change'
       "Allowed to use a private address inside PikaPods' network.",
     ),
   ).toBeVisible();
-  fireEvent.change(screen.getByLabelText('Display name'), {
+  fireEvent.change(screen.getByLabelText('Name'), {
     target: { value: 'Office GPU' },
   });
   fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -909,8 +941,8 @@ it('opens a server on this computer with its name and usual address, but not on 
     <ProviderConfiguration {...props} compact autoAdd addProfile="vllm" />,
   );
   expect(await screen.findByLabelText('Server type')).toHaveValue('vllm');
-  expect(screen.getByLabelText('Display name')).toHaveValue('vLLM');
-  expect(screen.getByLabelText('Base URL')).toHaveValue(
+  expect(screen.getByLabelText('Name')).toHaveValue('vLLM');
+  expect(screen.getByLabelText('Server address')).toHaveValue(
     'http://localhost:8000/v1',
   );
   unmount();
@@ -924,7 +956,7 @@ it('opens a server on this computer with its name and usual address, but not on 
     />,
   );
   expect(await screen.findByLabelText('Server type')).toHaveValue('vllm');
-  expect(screen.getByLabelText('Base URL')).toHaveValue('');
+  expect(screen.getByLabelText('Server address')).toHaveValue('');
 });
 
 it('saves a server on this computer under its own free id and checks it at once', async () => {
@@ -1069,7 +1101,7 @@ describe('Vision input from a chat', () => {
       />,
     );
     const vision = await screen.findByLabelText('Vision input');
-    expect(screen.getByLabelText('Display name')).toHaveValue('Far server');
+    expect(screen.getByLabelText('Name')).toHaveValue('Far server');
     expect(vision.closest('details')).toHaveAttribute('open');
     await waitFor(() => expect(vision).toHaveFocus());
     expect(vision).toHaveAccessibleDescription(

@@ -518,7 +518,7 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   after your phone closed the app. It's kept only in that browser, never for an incognito chat, and goes when you send
   it, delete the chat or the device is signed out, and the page for connecting again then says so.
 - **A small Waiting strip** - with more than one wait in a chat, each is one line with its state, and a tap opens its
-  card. With more than two, one line says how many, with **Show**.
+  card. The ones with a time come first, soonest on top. With more than two, one line says how many, with **Show**.
 - **Nothing covers the buttons at the foot of the screen** - on a phone, notices, Buddy's strip and the offer to
   install no longer lie over buttons such as Home's Ask box, and they stay clear of the keyboard and readable with
   large text. A notice waits while an approval or a question is on the screen, and **Close** stays in reach in
@@ -526,6 +526,11 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Buddy's suggestions open on a phone** - **Review draft** opens the draft, and **Open For you** takes you to a list
   on Home, there while something waits. A suggestion is ticked off only once its draft has opened. In 5.5.2 the draft
   didn't open and the suggestion disappeared.
+- **Small things put right** - a picture you open can be zoomed: press it, or **Zoom in**. A model that can't use tools
+  offers **Switch to Chat only** where it says so. A custom endpoint asks for a name and the server's address, with the
+  rest under **Advanced**. In Settings › Skills, a new skill opens once it is saved, **Say to run** is on the skill's
+  page and saves with Enter, and the filters are there before you search. A video or picture no model could look at no
+  longer shows as watched.
 
 ### On The Computer
 

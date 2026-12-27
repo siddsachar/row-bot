@@ -394,8 +394,7 @@ test('Phase 4 generated image and video use the shared authenticated preview wit
       .getByRole('log', { name: 'Conversation', exact: true })
       .getByLabel('Generated video result', { exact: true });
     const fallback = page.getByRole('alert').filter({
-      hasText:
-        'This generated result could not be previewed. Download it or retry.',
+      hasText: 'This file could not be previewed. Download it or retry.',
     });
     await expect
       .poll(
@@ -586,3 +585,35 @@ test('Phase 4 generated image and video use the shared authenticated preview wit
   }
   if (primaryFailure) throw primaryFailure.error;
 });
+
+for (const width of [1280, 390])
+  test(`a picture in the viewer zooms where it is pressed, scrolls, and goes back (${width} wide)`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width, height: 844 });
+    await newConversation(page);
+    await composer(page).fill('rich fixture video');
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    const open = page.getByRole('button', { name: /^View .* full size$/ });
+    await open.first().click();
+    const viewer = page.getByRole('dialog');
+    const picture = viewer.locator('.picture-zoom img:not([hidden])');
+    await expect(picture).toBeVisible();
+    const fits = (await picture.boundingBox())!;
+    const room = (await viewer.locator('.picture-zoom').boundingBox())!;
+    expect(fits.width).toBeLessThanOrEqual(room.width + 1);
+    expect(fits.height).toBeLessThanOrEqual(room.height + 1);
+    await screenshot(page, info, `picture-fits-${width}`);
+
+    await viewer.getByRole('button', { name: 'Zoom in' }).click();
+    await expect
+      .poll(async () => (await picture.boundingBox())!.width)
+      .toBeGreaterThan(fits.width * 1.2);
+    await assertNoOverflow(page);
+    await screenshot(page, info, `picture-zoomed-${width}`);
+    // The picture itself, pressed, does the same.
+    await picture.click({ position: { x: 5, y: 5 } });
+    await expect
+      .poll(async () => (await picture.boundingBox())!.width)
+      .toBeCloseTo(fits.width, 0);
+  });

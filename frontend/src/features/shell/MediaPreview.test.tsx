@@ -685,6 +685,35 @@ it('in the media viewer shows the picture itself with its download, never anothe
   ).toHaveAttribute('download', 'chart.png');
 });
 
+it('brings a picture in the viewer to its own size and back, from the button or the picture', async () => {
+  mock.download.mockResolvedValue(
+    new Blob(['fake pixels'], { type: 'image/png' }),
+  );
+  render(
+    <MediaPreview
+      reference="opaque-reference"
+      mime="image/png"
+      label="chart.png"
+      downloadName="chart.png"
+      fill
+    />,
+  );
+  const picture = await screen.findByAltText('chart.png');
+  Object.defineProperty(picture, 'naturalWidth', { value: 2400 });
+  const view = picture.closest('.picture-zoom')!;
+  fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
+  expect(view).toHaveAttribute('data-zoomed', 'true');
+  expect(
+    (picture.parentElement as HTMLElement).style.getPropertyValue(
+      '--picture-width',
+    ),
+  ).toBe('2400px');
+  fireEvent.click(screen.getByRole('button', { name: 'Zoom out' }));
+  expect(view).not.toHaveAttribute('data-zoomed');
+  fireEvent.click(picture);
+  expect(view).toHaveAttribute('data-zoomed', 'true');
+});
+
 it('plays a video its browser cannot decode from the WebM copy, once (G1)', async () => {
   const copy = pending<string>();
   mock.mediaAddress

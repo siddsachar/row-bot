@@ -154,7 +154,7 @@ describe('Buddy shared companion and preferences', () => {
     expect(advanced).not.toHaveAttribute('open');
     // The page status line names the look; each tile says whether it's ready.
     expect(screen.getByText('Shown')).toBeVisible();
-    expect(screen.getByText('alive')).toBeVisible();
+    expect(screen.getByText(/ look$/)).toBeVisible();
     const looks = screen.getByRole('group', { name: 'Buddy looks' });
     const glyph = within(looks).getByRole('button', {
       name: 'Glyph · Ready',
