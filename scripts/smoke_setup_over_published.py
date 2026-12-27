@@ -117,8 +117,10 @@ class Check:
         self.case = ""
 
     def environment(self, data: str = "data") -> dict[str, str]:
-        """A data folder of the case's own, for Row-Bot and for the Setup that opens it."""
-        return {**os.environ, "ROW_BOT_DATA_DIR": str(self.logs.with_name("over-published") / self.case / data)}
+        """A data folder of the case's own, for Row-Bot and for the Setup that opens it; and no updates, which an
+        older release would find by itself."""
+        return {**os.environ, "ROW_BOT_DATA_DIR": str(self.logs.with_name("over-published") / self.case / data),
+                "ROW_BOT_UPDATE_FEED": "http://127.0.0.1:9/", "ROW_BOT_UPDATE_FEED_TESTING": "1"}
 
     # -- Steps -------------------------------------------------------------------------------------------------
 
