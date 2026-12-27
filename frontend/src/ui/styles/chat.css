@@ -3290,6 +3290,18 @@ button.conversation-waiting-chip:hover {
   border-radius: 12px;
   background: var(--surface);
 }
+/* A text file's card opens it. */
+button.media-file-card {
+  width: 100%;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+button.media-file-card:hover {
+  border-color: var(--border-control);
+  background: var(--surface-hover);
+}
 .media-file-icon {
   display: grid;
   place-items: center;
@@ -3475,6 +3487,19 @@ button.conversation-waiting-chip:hover {
   :is(.code-sample, .code-block-rendered) {
   flex: 1;
   max-height: none;
+}
+/* A file opened from a list of files: the way to its conversation comes under it. */
+.media-from-chat {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  min-height: 0;
+}
+.media-from-chat > .button {
+  flex: none;
+  align-self: center;
 }
 /* The header's close is the only one: no second Close in a footer. */
 .media-lightbox > .dialog-footer {
