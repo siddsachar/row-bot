@@ -161,7 +161,7 @@ def test_the_model_card_says_what_it_was_trained_on_in_plain_words(maker_for):
     assert "120 examples of your own work with Row-Bot, from 2 conversations" in card
     assert "12 examples were held back to check it." in card
     assert "Left out: 3 kept back as hidden tests, 2 a tool failed." in card
-    assert "Answers from: Ollama (on this computer), OpenAI." in card
+    assert "Answers from: Ollama, OpenAI." in card
     assert "may be limited by their terms" in card  # D7
     assert "Starting model: Qwen/Qwen3.5-2B" in card and "LoRA rank 16, 16,384-token examples, 3 passes" in card
     assert "Training engine: torch 2.10.0, unsloth 2026.4.1." in card

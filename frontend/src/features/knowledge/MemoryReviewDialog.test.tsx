@@ -33,7 +33,7 @@ function overview(over: Partial<MemoryReviewOverview> = {}) {
     memories: 6,
     model_calls: 1,
     many: false,
-    model: { name: 'qwen3:8b', provider: 'Local', on_this_computer: true },
+    model: { name: 'qwen3:8b', provider: 'Local', execution_location: 'local' },
     recent: [],
     ...over,
   } satisfies MemoryReviewOverview;

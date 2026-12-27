@@ -295,7 +295,7 @@ def _forget_where(gone: Callable[[set[str]], set[str]]) -> None:
 
 @dataclass(frozen=True)
 class _Reader:
-    """The chat's model: where it runs (``where_it_runs``), the person's name for a server of theirs, and how much
+    """The chat's model: where it runs (``server_it_runs_on``), the person's name for a server of theirs, and how much
     it takes in."""
 
     model_ref: str
@@ -307,13 +307,13 @@ class _Reader:
 def _reader() -> _Reader:
     from row_bot.models import get_context_policy
     from row_bot.providers.background import background_model_ref
-    from row_bot.providers.resolution import resolve_provider_config, where_it_runs
+    from row_bot.providers.resolution import resolve_provider_config, server_it_runs_on
 
     model_ref = background_model_ref(PURPOSE)
     where, connection = "unknown", ""
     try:
-        resolved = resolve_provider_config(model_ref, allow_legacy_local=True)
-        where, connection = where_it_runs(resolved), str(resolved.provider_display_name or "")[:128]
+        where, connection = server_it_runs_on(
+            resolve_provider_config(model_ref, allow_legacy_local=True), address=False)
     except Exception:
         logger.debug("Couldn't tell where the reading model runs; the person is asked", exc_info=True)
     try:

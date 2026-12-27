@@ -3178,6 +3178,12 @@
           "title": "Model Name",
           "type": "string"
         },
+        "model_server": {
+          "default": "",
+          "maxLength": 128,
+          "title": "Model Server",
+          "type": "string"
+        },
         "resets_on": {
           "maxLength": 16,
           "title": "Resets On",

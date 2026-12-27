@@ -158,7 +158,7 @@ def test_a_limit_of_zero_makes_no_model_calls_and_local_models_never_count(learn
     assert ran.stopped == "" and ran.arms[0].passed == 2 and meter.spent == 0 and meter.local_tokens == 9_000
     assert ran.tokens == 0 and ran.local_tokens == 9_000
     assert ran.arms[0].run.cost.tokens == 0
-    assert ran.note.startswith("Testing used 0 tokens (and 9K on this computer)")
+    assert ran.note.startswith("Testing used 0 tokens (and 9K on local models)")
 
 
 def test_with_no_limit_nothing_is_refused_and_every_token_still_counts(learning_on):

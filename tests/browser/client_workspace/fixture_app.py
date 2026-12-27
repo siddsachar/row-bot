@@ -10896,7 +10896,7 @@ def _l2c2_comparison(verdict: str) -> dict:
         {"key": "main", "label": main, "role": "main", "ran": 40, "cached": 40,
          "seconds_per_task": 21.5, "cloud_tokens_per_task": 18_400},
     ]
-    note = f"Testing used 590K tokens (and 1.1M on this computer); {main}\u2019s results were reused."
+    note = f"Testing used 590K tokens (and 1.1M on local models); {main}\u2019s results were reused."
     if verdict == "no_difference":
         passed["document_lookups"]["v1"] = 7
     if verdict == "trade_off":
@@ -10907,7 +10907,7 @@ def _l2c2_comparison(verdict: str) -> dict:
         totals = {"document_lookups": 24, "structured_transforms": 10, "tool_workflows": 24, "own_work": 10}
         for arm, seconds in zip(arms, (7.0, 7.7, 26.0)):
             arm.update({"seconds_per_task": seconds, "cloud_tokens_per_task": 0, "cached": 0, "local": True})
-        note = "Testing used 0 tokens (and 3.4M on this computer)."
+        note = "Testing used 0 tokens (and 3.4M on local models)."
         tables = {key: {kind: [passed[kind][key], total] for kind, total in totals.items()}
                   for key in ("base", "v1", "main")}
         rows, overall = model_compare.summarize(arms, tables, new="v1", baseline="base",
@@ -11773,7 +11773,7 @@ def mi_seed(x_fixture_token: str = Header(default="")) -> dict:
 
     kg.semantic_search = semantic_search
     background.invoke_background = invoke_background
-    memory_import._model = lambda: {"name": "qwen3:8b", "provider": "Local", "on_this_computer": True}
+    memory_import._model = lambda: {"name": "qwen3:8b", "provider": "Local", "execution_location": "local"}
     return {"ok": True}
 
 
@@ -11890,7 +11890,7 @@ def mr_seed(x_fixture_token: str = Header(default="")) -> dict:
 
     kg.semantic_search = semantic_search
     background.invoke_background = invoke_background
-    memory_review._model = lambda: {"name": "qwen3:8b", "provider": "Local", "on_this_computer": True}
+    memory_review._model = lambda: {"name": "qwen3:8b", "provider": "Local", "execution_location": "local"}
     return {"ok": True}
 
 

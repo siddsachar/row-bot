@@ -50,7 +50,7 @@ def test_a_review_runs_from_overview_to_apply_and_undo(stack) -> None:
         _handshake, headers = bootstrap(client)
         overview = client.get(f"{API}/overview", headers=headers).json()
         assert (overview["memories"], overview["model_calls"], overview["recent"]) == (3, 1, [])
-        assert overview["model"] == {"name": "fixture-model", "provider": "Local", "on_this_computer": True}
+        assert overview["model"] == {"name": "fixture-model", "provider": "Local", "execution_location": "local"}
         assert client.get(f"{API}/overview", params={"import_batch": "nope"}, headers=headers).status_code == 422
 
         run = _post(client, headers, "/runs").json()["run_id"]

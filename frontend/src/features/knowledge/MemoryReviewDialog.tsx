@@ -56,6 +56,7 @@ import {
   type MemoryReviewIO,
   type ReviewAction,
 } from './memory-review-io';
+import { usesModelWords } from './reading-place';
 import './memory-import.css';
 import './memory-review.css';
 
@@ -536,7 +537,7 @@ function ReviewFlow({
 
 function modelWords(model: MemoryReviewOverview['model']) {
   if (!model) return '';
-  return `Uses ${model.name} ${model.on_this_computer ? 'on this computer' : `through ${model.provider}`}.`;
+  return usesModelWords(model, 'Your memories are');
 }
 
 function IntroStep({

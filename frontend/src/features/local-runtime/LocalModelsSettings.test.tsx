@@ -436,6 +436,31 @@ it('Add shows a server that is already running, as setup does, and connects it',
   expect(screen.queryByText('Running on port 1234 · 2 models')).toBeNull();
 });
 
+it('says which models run on a server elsewhere, not on this computer', async () => {
+  mock.controller.localModelRuntime.mockResolvedValue(view([]));
+  mock.controller.liveProviderStatus.mockResolvedValue({
+    schema_version: 1,
+    providers: [
+      { ...card('ollama', 'Ollama', 3), server_name: '192.168.1.30' },
+      {
+        ...card('custom_openai_rack', 'Home rack', 2),
+        server_name: 'Home rack',
+      },
+      card('custom_openai_lmstudio-1234', 'LM Studio', 1),
+    ],
+  });
+  show();
+  const group = await screen.findByRole('region', { name: 'Local' });
+  await waitFor(() =>
+    expect(group).toHaveTextContent(
+      'Models that run on this computer or on a server of yours: private and free.',
+    ),
+  );
+  expect(group).toHaveTextContent('On 192.168.1.30 · 3 installed');
+  expect(group).toHaveTextContent('On another computer · 2 installed');
+  expect(screen.getByText('1 installed')).toBeVisible();
+});
+
 it('names the server Row-Bot runs on, not this computer', async () => {
   setPlace({ kind: 'hosted' });
   try {

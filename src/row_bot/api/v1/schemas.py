@@ -4756,11 +4756,13 @@ class GoalSummary(WireModel):
 
 
 class GoalSpend(WireModel):
-    """What a Keep going run has cost since it started: free on this computer, a plan's allowance, or an
+    """What a Keep going run has cost since it started: free on the person's own server, a plan's allowance, or an
     approximate price where the provider or catalog gives one (``None`` when unknown)."""
 
     billing: Literal["local", "plan", "paid"]
     cost_usd: float | None = Field(default=None, ge=0)
+    # "local" only: every call ran on this computer, none on the person's server elsewhere.
+    on_this_computer: bool = False
 
 
 class GoalPage(WireModel):
@@ -5355,8 +5357,9 @@ MemoryImportLine = Annotated[str, StringConstraints(max_length=300)]
 class MemoryImportModel(WireModel):
     """The default chat model that finding memories in conversations and the preview use."""
     name: str = Field(max_length=200)
+    # Who gets what it is sent: a provider, or a server of the person's by its name ("remote").
     provider: str = Field(max_length=120)
-    on_this_computer: bool
+    execution_location: Literal["local", "remote", "cloud", "unknown"]
 
 
 class MemoryImportSource(WireModel):
@@ -5773,8 +5776,10 @@ class LearningSpending(WireModel):
     resets_on: str = Field(max_length=16)
     # The default chat model's name; Learning's own model calls use it. "" when none is chosen.
     model_name: str = Field(max_length=256)
-    # The default chat model runs on this computer: its calls count against no limit (D25).
+    # Learning's calls on the default chat model count against no limit (D25).
     model_local: bool = False
+    # Where such a model runs when it isn't here: the person's server by its name, or Ollama's cloud; else "".
+    model_server: str = Field(default="", max_length=128)
     # Tokens of the limit kept for comparing methods (the strategy trials' unused 20% share, O178); 0 with no limit.
     kept_for_comparing: int = Field(default=0, ge=0, le=1_000_000_000)
     # Learning's other work has used all it may: the limit, less what is kept for comparing methods.
@@ -8642,6 +8647,8 @@ class ProviderLiveCard(WireModel):
     risk_label: str = Field(max_length=80)
     last_runtime_probe_ok: bool | None = None
     billing: Literal["subscription", "pay_per_use", "credits", "local"] | None = None
+    # A server of the person's own on another computer, by its name; "" for one on this computer.
+    server_name: str = Field(default="", max_length=128)
     # Claude (your Claude plan) only: what the person's Claude Code says.
     claude_plan: ClaudePlanStatus | None = None
 
@@ -8886,6 +8893,9 @@ class LocalModelSettingsView(WireModel):
     name: str = Field(max_length=256)
     engine: Literal["ollama", "built_in", "server"]
     engine_name: str = Field(max_length=256)
+    # Where it runs: "remote" is the person's server on another computer, called ``server_name``.
+    execution_location: Literal["local", "remote", "cloud", "unknown"] = "unknown"
+    server_name: str = Field(default="", max_length=128)
     profile: str = Field(max_length=64)
     context: LocalModelContextSettings
     thinking: LocalModelThinkingSettings

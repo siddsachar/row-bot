@@ -197,8 +197,20 @@ it('shows time, tokens and what it costs: free here, a plan, or about a price', 
     keepGoingUsage(running, { billing: 'paid', cost_usd: 1.2 }, now),
   ).toEqual(['42 min', '180K tokens', 'about $1.20']);
   expect(
-    keepGoingUsage(running, { billing: 'local', cost_usd: null }, now),
+    keepGoingUsage(
+      running,
+      { billing: 'local', cost_usd: null, on_this_computer: true },
+      now,
+    ),
   ).toEqual(['42 min', '180K tokens', 'On this computer · free']);
+  // The person's own server on another computer: free, and not here.
+  expect(
+    keepGoingUsage(
+      running,
+      { billing: 'local', cost_usd: null, on_this_computer: false },
+      now,
+    ),
+  ).toEqual(['42 min', '180K tokens', 'free']);
   expect(
     keepGoingUsage(running, { billing: 'plan', cost_usd: null }, now),
   ).toEqual(['42 min', '180K tokens', "uses your plan's allowance"]);
@@ -266,9 +278,16 @@ it('shows a finished run as Done with why, until the person closes it', async ()
     last_reason: 'All 12 tests pass.',
     finished_at: new Date(Date.now() - 60 * 60_000).toISOString(),
   };
-  const first = show(io(page([done], { billing: 'local', cost_usd: null })), {
-    onLive,
-  });
+  const first = show(
+    io(
+      page([done], {
+        billing: 'local',
+        cost_usd: null,
+        on_this_computer: true,
+      }),
+    ),
+    { onLive },
+  );
   const row = await screen.findByRole('region', { name: 'Keep going' });
   expect(row).toHaveTextContent('Done');
   expect(row).toHaveTextContent('On this computer · free');

@@ -217,7 +217,7 @@ _REASONS = {
 }
 
 
-_LOCAL_PROVIDERS = {"ollama": "Ollama (on this computer)"}
+_LOCAL_PROVIDERS = {"ollama": "Ollama"}
 
 
 def _provider_name(provider: str, terms: Mapping[str, str]) -> str:

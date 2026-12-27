@@ -41,6 +41,24 @@ export function whoMakesItSearchable(embedding: {
     : humanizeToken(embedding.provider);
 }
 
+/** Who reads the person's own words for a job of Row-Bot's, and where. */
+export type WordsModel = {
+  name: string;
+  /** A provider, or a server of the person's by its name. */
+  provider: string;
+  execution_location: string;
+};
+
+/**
+ * "Uses qwen3.8:27b on this computer.", or who gets the words: "Uses GPT-6.1
+ * Sol through OpenAI API. Your memories are sent there."
+ */
+export function usesModelWords(model: WordsModel, words: string) {
+  return model.execution_location === 'local'
+    ? `Uses ${model.name} ${currentPlace().on}.`
+    : `Uses ${model.name} through ${model.provider}. ${words} sent there.`;
+}
+
 /** Who gets the document when it is read, or nothing when it stays here. */
 export function whoGetsIt(reader: ReadingModel) {
   if (reader.execution_location === 'local') return '';

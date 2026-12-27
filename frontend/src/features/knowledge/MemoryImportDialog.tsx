@@ -55,6 +55,7 @@ import {
   shortDate,
   type MemoryImportIO,
 } from './memory-import-io';
+import { usesModelWords } from './reading-place';
 import './memory-import.css';
 
 type Step = 'source' | 'working' | 'review' | 'preview' | 'done';
@@ -964,7 +965,7 @@ function ReviewStep({
             </strong>
             <small>
               {model
-                ? `Reads only what you wrote, newest first: up to ${conversations.limit.toLocaleString()} conversations or ${conversations.character_limit.toLocaleString()} characters. Uses ${model.name} ${model.on_this_computer ? 'on this computer' : `through ${model.provider}`}.`
+                ? `Reads only what you wrote, newest first: up to ${conversations.limit.toLocaleString()} conversations or ${conversations.character_limit.toLocaleString()} characters. ${usesModelWords(model, 'What you wrote is')}`
                 : 'Choose a chat model in Settings › Models to use this.'}
             </small>
             {running?.kind === 'conversations' && (
