@@ -11,7 +11,8 @@ What holds whatever anyone chose:
   this Row-Bot's own activity, never in the sandbox's folder, so a sandbox can't give itself one.
 - The sandbox is known by its record and the port of the process this Row-Bot started (``sandboxes.at``), never by what
   a page says.
-- A new connection there (an MCP server, a channel, a sign-in) asks once more, naming it.
+- A new connection there (an MCP server, a channel, a sign-in) asks once more, naming it. So does a sandbox where
+  something may run at a looser approval level than this chat, before Row-Bot presses or answers anything there.
 - Real payments stay the person's (``Standing.payment``).
 - Neither asked for nor used under Block, in a chat app, or in a conversation other people share.
 
@@ -56,6 +57,8 @@ class Standing:
     waiting: Mapping[str, str] = field(default_factory=dict)
     # One of those is a real payment: the person's alone.
     payment: bool = False
+    # The loosest approval level anything there may run at.
+    level: str = "full"
 
 
 # ── In the sandbox: what it tells the Row-Bot that made it ────────────────────
@@ -125,6 +128,17 @@ def connections_here() -> list[dict[str, str]]:
     return [{"id": key, "name": name} for key, name in sorted(named.items())][:_MAX_CONNECTIONS]
 
 
+def _loosest_here() -> str:
+    """The loosest approval level anything here may run at: a new chat, a chat there is, or a workflow."""
+    from row_bot.approval_policy import approval_rank, normalize_approval_mode
+    from row_bot.full_autonomy import new_level
+    from row_bot.tasks import get_task_approval_mode, list_tasks
+    from row_bot.threads import approval_levels_in_use
+
+    levels = [new_level(), *approval_levels_in_use(), *(get_task_approval_mode(task) for task in list_tasks())]
+    return normalize_approval_mode(max(levels, key=approval_rank))
+
+
 def standing_here() -> dict[str, Any]:
     """This sandbox's connections, and what it waits on: the answer to ``GET /api/v1/sandbox-standing``."""
     from row_bot.application.client_monitor import read_pending_approvals
@@ -137,7 +151,8 @@ def standing_here() -> dict[str, Any]:
             "waiting": [{"id": item["id"], "what": _clean(item.get("what") or item.get("title"), 160) or "Something"}
                         for item in page["items"]][:50],
             "payment": any(app_only_card(row.get("approval_payload_json")) for row in get_pending_approvals()
-                           if not row.get("timeout_at") or row["timeout_at"] >= now)}
+                           if not row.get("timeout_at") or row["timeout_at"] >= now),
+            "level": _loosest_here()}
 
 
 # ── Here: the person's answers ────────────────────────────────────────────────
@@ -221,10 +236,41 @@ def in_use(sandbox_id: str) -> bool:
 def standing(sandbox_id: str) -> Standing:
     """What the running sandbox is connected to and waits on; a ``SandboxChatError`` when it doesn't say."""
     from row_bot import sandbox_chat
+    from row_bot.approval_policy import known_approval_mode
 
     found = sandbox_chat.signed_in(sandbox_id, lambda client: client.standing())
-    return Standing({str(item["id"]): _clean(item["name"]) for item in found["connections"]},
-                    {str(item["id"]): _clean(item["what"], 160) for item in found["waiting"]}, found["payment"] is True)
+    # Never one of this Row-Bot's own marks for a level the person said yes to (``_LEVEL``).
+    connections = {f"other:{item['id']}" if str(item["id"]).startswith(_LEVEL) else str(item["id"]):
+                   _clean(item["name"]) for item in found["connections"]}
+    return Standing(connections, {str(item["id"]): _clean(item["what"], 160) for item in found["waiting"]},
+                    found["payment"] is True, known_approval_mode(found.get("level")) or "full")
+
+
+_LEVEL = "approval-level:"  # Kept with the connections a yes covers: the loosest level it covers there.
+
+
+def on_block() -> bool:
+    """Whether this chat is on Block: it changes nothing in a sandbox either. Fails closed."""
+    from row_bot.approval_policy import decision_for_action, normalize_approval_mode
+    from row_bot.tools import approval_gate
+
+    return decision_for_action(normalize_approval_mode(approval_gate.current_approval_mode())) == "block"
+
+
+def looser(now: Standing) -> str:
+    """The level something there may run at when it's looser than this chat's, else ""."""
+    from row_bot.approval_policy import approval_rank
+    from row_bot.tools import approval_gate
+
+    return now.level if approval_rank(now.level) > approval_rank(approval_gate.current_approval_mode()) else ""
+
+
+def _covers(said: Answer, level: str) -> bool:
+    """Whether the person's yes was given for a sandbox that ran things at *level*."""
+    from row_bot.approval_policy import approval_rank
+
+    return not level or any(approval_rank(key.removeprefix(_LEVEL)) >= approval_rank(level)
+                            for key in said.connections if key.startswith(_LEVEL))
 
 
 def answered(sandbox_id: str, before: Mapping[str, str]) -> list[str]:
@@ -276,18 +322,24 @@ def _listed(names: list[str]) -> str:
     return shown[0] if len(shown) == 1 else ", ".join(shown[:-1]) + " and " + shown[-1]
 
 
-def card(item: Any, now: Standing, new: list[str]) -> dict[str, Any]:
-    """The one question, as the person's card: what it would do there, and what the sandbox is connected to."""
+def card(item: Any, now: Standing, new: list[str], *, level: str = "", again: bool = False) -> dict[str, Any]:
+    """The one question, as the person's card: what it would do there, and what the sandbox is connected to. *level*:
+    the looser approval level it has to name; *again*: the person said yes before, to less."""
+    from row_bot.approval_policy import approval_label
     from row_bot.sandboxes import called
+    from row_bot.tools.approval_gate import current_approval_mode
 
     where = f"the “{_clean(item.name, 60)}” sandbox"
-    if new:
+    if again:
         question = f"Let Row-Bot go on using {where} for you?"
         lines = [f"It's now also connected to {_listed([now.connections[key] for key in new])}, and Row-Bot would use "
-                 "that there too."]
+                 "that there too."] if new else []
     else:
         question = f"Let Row-Bot use {where} for you?"
         lines = []
+    if level:
+        lines.append(f"Things there can run on {approval_label(level)}, which is looser than this chat "
+                     f"({approval_label(current_approval_mode())}).")
     lines.append("In this chat, Row-Bot will click and approve things there by itself. Commands it approves there run "
                  "on this computer.")
     if not new:
@@ -302,9 +354,9 @@ def card(item: Any, now: Standing, new: list[str]) -> dict[str, Any]:
 def allowed(item: Any, now: Standing, *, needed: bool) -> bool:
     """Whether Row-Bot may use this sandbox by itself in this conversation.
 
-    *needed*: this step can't go ahead without it, so the person is asked when they haven't been. A yes whose sandbox
-    gained a connection is always asked about again, and a no may be once the person wrote again. Anything that can't
-    be read is a no that isn't kept.
+    *needed*: this step can't go ahead without it, so the person is asked when they haven't been, or when their yes was
+    for a sandbox no looser than the chat and this one is. A yes whose sandbox gained a connection is always asked
+    about again, and a no may be once the person wrote again. Anything that can't be read is a no that isn't kept.
     """
     from row_bot.approval_rules import conversations_here
     from row_bot.tools import approval_gate
@@ -315,6 +367,7 @@ def allowed(item: Any, now: Standing, *, needed: bool) -> bool:
         conversations = conversations_here()
         said = answer_for(conversations, item.sandbox_id)
         request = _request(conversations) if said is None or not said.allowed else ""
+        level = looser(now) if needed else ""
     except Exception:
         logger.warning("Whether Row-Bot may use a sandbox couldn't be read; it asks as usual", exc_info=True)
         return False
@@ -323,16 +376,20 @@ def allowed(item: Any, now: Standing, *, needed: bool) -> bool:
     if not conversations or (said is not None and not said.allowed) or (said is None and not needed):
         return False
     new = [key for key in now.connections if key not in said.connections] if said is not None else []
-    if said is not None and not new:
-        return True
+    if said is not None and _covers(said, level):
+        level = ""
+        if not new:
+            return True
     binding = approval_gate.call_binding("sandbox_use", {
         "sandbox": item.sandbox_id, "conversation": conversations[0], "connections": sorted(now.connections),
-        "new": sorted(new)})
-    yes, line = approval_gate.person_approval(card(item, now, new), binding=binding, reason=PERSON_ONLY_REASON)
+        "new": sorted(new), "level": level})
+    yes, line = approval_gate.person_approval(card(item, now, new, level=level, again=said is not None),
+                                              binding=binding, reason=PERSON_ONLY_REASON)
     if line == approval_gate.APPROVAL_CHANGED or approval_gate.asks_nobody():
         return False  # Nobody answered this very question: asked again when it's next needed.
     _keep(conversations[0], item.sandbox_id, yes,
-          {**dict.fromkeys(said.connections if said else (), ""), **now.connections}, request)
+          {**dict.fromkeys(said.connections if said else (), ""), **now.connections,
+           **({f"{_LEVEL}{level}": ""} if level else {})}, request)
     return yes
 
 

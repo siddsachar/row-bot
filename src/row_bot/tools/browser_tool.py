@@ -567,7 +567,8 @@ def _in_sandbox(session: BrowserSession, thread_id: str, info: dict[str, Any], c
                 verb: str, *, acts: bool) -> str | None:
     """What an action on a sandbox's page needs: a refusal, "" when it just goes ahead (the person lets Row-Bot use
     that sandbox), or None when it asks like any page. *acts*: it can press something, so while the sandbox waits on
-    an approval, or at a choice of approval level, it needs the person's yes for that sandbox too."""
+    an approval, at a choice of approval level, or where something there may run at a looser level than this chat, it
+    needs the person's yes for that sandbox too."""
     from row_bot import sandbox_chat, sandbox_use, sandboxes
 
     item = sandboxes.at(_page_url(info))
@@ -575,13 +576,16 @@ def _in_sandbox(session: BrowserSession, thread_id: str, info: dict[str, Any], c
         return None
     if info.get("surface") in _SANDBOX_ONLY_PERSON:
         return _SANDBOX_ONLY_PERSON[str(info["surface"])]
+    if acts and sandbox_use.on_block():
+        return _SANDBOX_ON_BLOCK
     try:
         now = sandbox_use.standing(item.sandbox_id)
     except (sandbox_chat.SandboxChatError, sandboxes.SandboxError):
         return "The sandbox didn't say what it waits on, so nothing was done on its page: try again in a moment."
     if now.payment:
         return _SANDBOX_PAYMENT
-    answers = acts and bool(now.waiting or info.get("levels"))
+    level = sandbox_use.looser(now) if acts else ""
+    answers = acts and bool(now.waiting or info.get("levels") or level)
     needed = answers or consequence is not None
     if needed:
         session.set_waiting(thread_id, "Waiting for your OK in the chat")
@@ -601,8 +605,13 @@ def _in_sandbox(session: BrowserSession, thread_id: str, info: dict[str, Any], c
     if answers and now.waiting:
         return (f"Nothing was done: {where} waits on the person ({'; '.join([*now.waiting.values()][:3])}), and they "
                 "haven't let Row-Bot use it for them. The sandbox tool's answer asks them here; don't look for another way.")
-    if answers:
+    if answers and info.get("levels"):
         return f"Nothing was done: only the person chooses the approval level in {where}."
+    if answers:
+        from row_bot.approval_policy import approval_label
+
+        return (f"Nothing was done: {where} can run things on {approval_label(level)}, which is looser than this chat, "
+                "and the person hasn't let Row-Bot use it for them. Tell them, and stop there.")
     return None
 
 
@@ -1647,6 +1656,19 @@ def _exchange_text(item: Any, exchange: Any, *, went_on: bool) -> str:
     return "\n".join(lines)
 
 
+# A chat on Block has nothing changed in a sandbox either; the person can still do it there themselves.
+_SANDBOX_ON_BLOCK = ("Nothing was done: this chat is on Block, so it changes nothing in a sandbox. Tell the person they "
+                     "can do it in the sandbox themselves, or choose another approval level here, and stop there.")
+
+
+def _chat_level() -> str:
+    """The most what this chat sends to a sandbox may run at there."""
+    from row_bot.approval_policy import normalize_approval_mode
+    from row_bot.tools.approval_gate import current_approval_mode
+
+    return normalize_approval_mode(current_approval_mode())
+
+
 def _sandbox_send(item: Any, message: str, chat: str) -> str:
     from row_bot import sandbox_chat, sandboxes
 
@@ -1669,12 +1691,14 @@ def _sandbox_send(item: Any, message: str, chat: str) -> str:
         if sandbox_use.may(item.sandbox_id):  # A connection it gained since is asked about before it's used.
             sandbox_use.allowed(item, sandbox_use.standing(item.sandbox_id), needed=False)
         try:
-            exchange = sandbox_chat.signed_in(item.sandbox_id, lambda client: client.send(message, model, use))
+            exchange = sandbox_chat.signed_in(item.sandbox_id, lambda client: client.send(
+                message, model, use, level=_chat_level()))
         except sandbox_chat.NoSuchChat:
             if asked:
                 raise
             use = ""  # The chat it last used is gone (a reset clears its chats): a new one.
-            exchange = sandbox_chat.signed_in(item.sandbox_id, lambda client: client.send(message, model, ""))
+            exchange = sandbox_chat.signed_in(item.sandbox_id, lambda client: client.send(
+                message, model, "", level=_chat_level()))
     else:
         exchange = sandbox_chat.signed_in(item.sandbox_id, lambda client: client.follow(use))
     _LAST_CHATS[key] = exchange.chat
@@ -1875,7 +1899,6 @@ _SANDBOX_STILL_NO = _SANDBOX_TOLD_NO.replace("the person was asked and didn't ap
 
 def _sandbox_ask_and_answer(item: Any, approval_id: str, decision: str = "") -> str:
     from row_bot import questions, sandbox_chat, sandbox_use
-    from row_bot.approval_policy import decision_for_action, normalize_approval_mode
     from row_bot.sandboxes import called
     from row_bot.tools import approval_gate
 
@@ -1898,8 +1921,7 @@ def _sandbox_ask_and_answer(item: Any, approval_id: str, decision: str = "") -> 
         done = ""
     elif view.get("app_only") or view.get("payment"):
         # A real payment there is the person's here too: under every level, and only in the app.
-        mode = normalize_approval_mode(approval_gate.current_approval_mode())
-        if approval_gate.in_chat_app() or decision_for_action(mode) == "block":
+        if approval_gate.in_chat_app() or sandbox_use.on_block():
             return (f"Not answered, so it still waits: {approval_id} is a real payment. Tell the person to open Row-Bot "
                     "to answer it; don't look for another way to pay.")
         card = {**_sandbox_approval(item, view), **({"payment": view["payment"]} if view.get("payment") else {})}
@@ -1927,6 +1949,9 @@ def _sandbox_ask_and_answer(item: Any, approval_id: str, decision: str = "") -> 
             answers = None
         approve = answers is not None
         done = "The person answered it." if approve else "The person skipped it."
+    elif sandbox_use.on_block():
+        return (f"Not answered, so it still waits: {approval_id}. This chat is on Block, so nothing is approved from "
+                "it. Tell the person they can answer it in the sandbox themselves, and stop there.")
     else:
         # Only the person answers it, bound to exactly this card: no level, reviewer or allowance does.
         card = _sandbox_approval(item, view)
@@ -1943,7 +1968,7 @@ def _sandbox_ask_and_answer(item: Any, approval_id: str, decision: str = "") -> 
                 else _SANDBOX_STILL_NO if held else _SANDBOX_TOLD_NO)
     try:
         sandbox_chat.signed_in(item.sandbox_id, lambda client: client.resolve(approval_id, view, approve=approve,
-                                                                               answers=answers))
+                                                                               answers=answers, level=_chat_level()))
     except sandbox_chat.SandboxUnreachable:  # It may have got the answer.
         raise
     except sandbox_chat.SandboxChatError:
@@ -1986,7 +2011,7 @@ def sandbox(action: str = "list", sandbox: str = "", name: str = "", pack: str =
             message: str = "", chat: str = "", approval: str = "", bring: list[str] | None = None,
             item: str = "", model: str = "", decision: str = "") -> str:
     """A sandbox: a separate Row-Bot, to try things safely or film a demo in this chat's browser."""
-    from row_bot import sandbox_chat, sandboxes
+    from row_bot import sandbox_chat, sandbox_use, sandboxes
     from row_bot.providers.selection import parse_model_ref
     from row_bot.tools.approval_gate import current_approval_mode
 
@@ -1999,6 +2024,8 @@ def sandbox(action: str = "list", sandbox: str = "", name: str = "", pack: str =
         found = sandboxes.list_sandboxes()
         return "\n".join(f"{_sandbox_line(item)}\n{_files_line(item)}" for item in found) if found else \
             "There are no sandboxes yet."
+    if (action in {"bring", "keep", "save", "reset"} or brought) and sandbox_use.on_block():
+        return _SANDBOX_ON_BLOCK
     if action in {"create", "start"} and kept and not brought:
         # Keep's field: it would start without what it was meant to try, and say nothing of it (flow 4).
         return f"Nothing was done. {_SAY_WHAT_TO_BRING} item is only for keep."
@@ -2079,7 +2106,8 @@ _SANDBOX_HELP = (
     "decision: approve, deny, or your answer to its question, one line each). The first time, the person is asked "
     "whether you may use this sandbox for them. If they say yes, you decide there by what they asked for, and can "
     "click anything on its pages in this chat's browser, approvals included (open signs in; browser_mouse drags). If "
-    "they say no, answer asks them each time. When what they asked for doesn't settle a question or a decision there, "
+    "they say no, answer asks them each time. What you send or answer runs there at this chat's approval level at "
+    "most. When what they asked for doesn't settle a question or a decision there, "
     "ask them. Real payments always ask them, and the sandbox's own browser and "
     "terminal are theirs: ask its Row-Bot instead. "
     "bring (or create with bring) copies this Row-Bot's workflows, skills, agents, MCP servers or workspace files "

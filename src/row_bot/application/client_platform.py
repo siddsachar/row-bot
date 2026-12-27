@@ -2030,8 +2030,11 @@ class ClientPlatformService:
             level_since = level_since if since is None else since
         # A turn that works on a stricter conversation's message is held to that one's level, and stays so after a card.
         level_limit = (followup.level_limit if followup is not None
-                       else str(_accepted_config(conversation_id).get("level_limit") or "") if resume and started_by != ""
+                       else str(_accepted_config(conversation_id).get("level_limit") or "") if resume
                        else str(frozen_config.get("level_limit") or "") if queue_record is None else "")
+        # In a sandbox: the level of the chat that sent this message or answer, beside the one the turn had.
+        if sent_for := str((approval_context or {} if resume else payload).get("level_limit") or ""):
+            level_limit = stricter_approval_mode(level_limit, sent_for) if level_limit else sent_for
         if level_limit:
             row = {**row, "approval_mode": stricter_approval_mode(row.get("approval_mode"), level_limit)}
         runtime_mode = row.get("client_runtime_mode") or "agent"
@@ -2877,7 +2880,8 @@ class ClientPlatformService:
             return {"approval_id": approval_id, "conversation_id": str(row["source_thread_id"]),
                     "status": "accepted"}
         if row["resume_kind"] == "conversation" and asked is not None:
-            return self._answer_question_locked(approval_id, row, asked, answer, runtime_surface=runtime_surface)
+            return self._answer_question_locked(approval_id, row, asked, answer, runtime_surface=runtime_surface,
+                                                level_limit=payload.get("level_limit"))
         if row["resume_kind"] == "conversation":
             conversation_id = str(row["source_thread_id"])
             approved = payload.get("decision") == "approve"
@@ -2914,6 +2918,7 @@ class ClientPlatformService:
                         else {"interrupt_ids": context["interrupt_ids"]})
             result = self._go_on(approval_id, conversation_id, context,
                                  approval_context={"approved": approved, **answered,
+                                                   "level_limit": payload.get("level_limit"),
                                                    "pass_id": context.get("pass_id"),
                                                    "paused_generation_id": context.get("generation_id"),
                                                    "generation_id": lease_generation,
@@ -2962,7 +2967,7 @@ class ClientPlatformService:
                      if pass_id and handle.pass_id == pass_id), None)
 
     def _answer_question_locked(self, approval_id: str, row: Any, asked: dict, answer: dict, *,
-                                runtime_surface: str) -> dict:
+                                runtime_surface: str, level_limit: str | None = None) -> dict:
         """The person answered (or skipped) Row-Bot's question in a conversation: only the question goes on (N4).
 
         Never an approval: the turn resumes the question's own interrupt with the answer, and any action asked
@@ -2988,6 +2993,7 @@ class ClientPlatformService:
                "Answered" if answered else "Skipped", approval_id=approval_id)
         result = self._go_on(approval_id, conversation_id, context,
                              approval_context={"approved": True, "interrupt_ids": context["interrupt_ids"],
+                                               "level_limit": level_limit,
                                                "resume_values": resume_values,
                                                "pass_id": context.get("pass_id"),
                                                "paused_generation_id": context.get("generation_id"),

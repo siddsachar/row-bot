@@ -219,6 +219,18 @@ def _there_workflow(client: SandboxClient, name: str) -> dict[str, Any] | None:
                      _WORKFLOW_FIELDS) if task_id else None
 
 
+def _runs_looser(client: SandboxClient, task_id: str) -> bool:
+    """Whether the sandbox's workflow runs at a looser level than the chat that brings a change to it."""
+    from row_bot.approval_policy import approval_rank, known_approval_mode
+    from row_bot.workflow_levels import chat_level
+
+    here = chat_level()
+    if not here:
+        return False  # The person's own press.
+    there = client.get(f"/api/v1/tasks/{quote(task_id)}/settings")["fields"].get("approval_mode")
+    return approval_rank(known_approval_mode(there) or "full") > approval_rank(here)
+
+
 def _bring_workflow(client: SandboxClient, sandbox_id: str, name: str) -> str:
     snapshot = _host_workflow(name)
     if snapshot is None:
@@ -235,6 +247,9 @@ def _bring_workflow(client: SandboxClient, sandbox_id: str, name: str) -> str:
                          _compared(_workflow_fields(current["fields"]), _WORKFLOW_FIELDS),
                          _compared(fields, _WORKFLOW_FIELDS))
         fields.update(enabled=current["fields"]["enabled"], channels=current["fields"]["channels"])
+        if fields["enabled"] and _runs_looser(client, there):
+            fields["enabled"] = False  # Its schedule would run what this chat brought at a looser level.
+            said += " It's paused there now, as it runs at a looser approval level than this chat."
         if "chat_project_id" in current["fields"]:
             fields["chat_project_id"] = current["fields"]["chat_project_id"]
         client.command("/api/v1/tasks/commands", "task.update",
