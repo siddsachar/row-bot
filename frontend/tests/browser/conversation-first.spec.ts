@@ -392,8 +392,9 @@ for (const delay of [0, 300, 1_000]) {
       await slowLine(page, delay);
       await page.getByRole('button', { name: 'New chat', exact: true }).click();
       await page.keyboard.type(PLAN, { delay: 110 });
+      // The address of the chat it started from fits the pattern too.
+      await expect(page).not.toHaveURL(before);
       await expect(page).toHaveURL(/\/app-v2\/conversations\/[^/?]+/);
-      expect(page.url()).not.toBe(before);
       await expect(opening(page)).toHaveCount(0);
       await expect(composer(page)).toBeFocused();
       await expect(composer(page)).toHaveValue(PLAN);
@@ -403,16 +404,19 @@ for (const delay of [0, 300, 1_000]) {
     page,
   }) => {
     const first = await newConversation(page);
-    await send(page, 'Say hello');
+    // Its own words name it in the list, among the other tests' chats.
+    const words = first.slice(0, 8);
+    // Answered before its chat is left, which reloads the page.
+    await send(page, `${words} instant reply fixture`);
     await expect(
-      page.getByRole('button', { name: 'Stop', exact: true }),
-    ).toHaveCount(0);
+      page.getByText('Here it is, straight away.', { exact: true }),
+    ).toBeVisible();
     await newConversation(page);
     await slowLine(page, delay);
     await page
       .getByRole('navigation')
-      .locator('.nav-conversation-link:not([aria-current])')
-      .first()
+      .locator('.nav-conversation-link')
+      .filter({ hasText: words })
       .click();
     await page.keyboard.type(PLAN, { delay: 110 });
     await expect(page).toHaveURL(new RegExp(`/conversations/${first}$`));
