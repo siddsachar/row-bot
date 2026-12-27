@@ -59,9 +59,9 @@ Learning uses your default model to find and test improvements. **Monthly limit*
 | **500K tokens** to **50M tokens** | A fixed limit: 500K, 1M, 2M (the default), 5M, 10M, 20M or 50M tokens a month. |
 | **Custom amount…** | Type any amount from 0.1 to 1,000 million tokens, such as 75 or 2.5. It's saved when you press Enter or leave the field. |
 | **No limit** | Nothing caps what Learning spends each month, comparing methods included. It asks first ("Change it" or "Cancel"). What it spends still shows each month. |
-| **No model calls** | Learning makes no model calls. Local models still work. |
+| **No model calls** | Learning calls no cloud models, Ollama's included. Models on your own computers still work. |
 
-- Tokens from local models don't count: Ollama or a custom endpoint, on this computer or your own network. A model that Ollama runs in its cloud does count, so **No model calls** stops it too.
+- Tokens from local models don't count: Ollama or a custom endpoint, on this computer or your own network. Everything else counts, so **No model calls** stops it: a provider's models, a model that Ollama runs in its cloud, a server at a public address and an endpoint you marked **Remote**.
 - When the limit is reached, testing waits for the next month and local training continues. Overview shows the date, with **Raise limit**, which opens this setting.
 - With experimental learning on, comparing learning methods uses at most a fifth of the limit, kept for it, and the hint says so. With **No limit**, each method in a comparison still gets the same budget.
 

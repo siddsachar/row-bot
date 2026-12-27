@@ -588,7 +588,7 @@ def _method_view(store: Any, now: float | None = None) -> dict[str, Any]:
                                 "against": parent.version if parent else None, "can_undo": False})
     # Newest first; the first method is always the oldest line.
     history.sort(key=lambda row: (row["event"] != "first", row["at"], row["version"]), reverse=True)
-    plan = meta.plan(store, quick=True)
+    plan = meta.plan(store, local=_default_model_local()[0], quick=True)
     fresh = evaluation.fresh_count(store=store)
     state = {"resume": "running", "ready": "ready", "limit": "limit"}.get(plan.state, "waiting")
     if not learning.experimental_enabled():

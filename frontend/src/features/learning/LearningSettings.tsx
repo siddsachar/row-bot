@@ -650,7 +650,7 @@ export default function LearningSettings({
             value === null
               ? 'Learning has no monthly limit now'
               : Number(value) === 0
-                ? 'Learning makes no model calls now'
+                ? 'Learning calls no cloud models now'
                 : `Monthly limit set to ${tokenWords(Number(value))} tokens`
           }
         >

@@ -3,7 +3,6 @@ connected (by its name), a provider's cloud, or not known."""
 
 from __future__ import annotations
 
-import contextvars
 import time
 from datetime import datetime
 
@@ -159,8 +158,6 @@ def test_the_status_tool_says_where_the_words_go(place, monkeypatch):
     else:
         said = f"in the cloud; what it is sent goes to {'Ollama' if 'ollama' in model else 'OpenAI'}"
     monkeypatch.setattr(models, "get_current_model", lambda: model)
-    # No chat's own model, also when an earlier test's turn left one.
-    monkeypatch.setattr(models, "_active_model_override", contextvars.ContextVar("no_chat_model", default=""))
     monkeypatch.setattr(models, "_ollama_reachable", lambda *_args, **_kwargs: False)  # Its server isn't asked.
     monkeypatch.setattr(models, "_ollama_http_json", lambda *_args, **_kwargs: {})
     assert f"- Runs: {said}" in row_bot_status_tool._query_model()

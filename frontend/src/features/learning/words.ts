@@ -117,7 +117,7 @@ export function limitMeaning(limit: number | null, comparing = false): string {
   if (limit === null)
     return `No monthly cap: nothing limits Learning's spending${comparing ? ', comparing methods included' : ''}. What it spends still shows each month. Local models don't count.`;
   if (limit <= 0)
-    return 'Learning makes no model calls. Local models still work.';
+    return 'Learning calls no cloud models, Ollama’s included. Models on your own computers still work.';
   const tests = Math.floor((comparing ? limit * 0.8 : limit) / 1_000_000);
   const buys =
     tests < 1

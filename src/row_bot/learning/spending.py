@@ -4,7 +4,7 @@ Learning's own model calls (testing a change, judging, diagnosis, teacher and st
 trials) are tagged ``learning_*`` in the usage ledger (``usage.db``) and run on the
 default chat model at the lowest effort (``providers.background``, the cost plan's D1
 rule). What they used this calendar month, in local time, counts against the person's
-``monthly_token_limit`` (2M by default; 0 means no Learning model calls, O5; ``None`` means no limit, the
+``monthly_token_limit`` (2M by default; 0 means no cloud model calls, O5; ``None`` means no limit, the
 person's choice: nothing is refused, and what is used still counts and shows).
 
 - **Tokens** are what the ledger counts per call: input (cache reads and writes
@@ -159,7 +159,7 @@ def limit_note(limit: int | None, kept_back: int = 0) -> str:
     if limit is None:
         return "Stopped: this run used the tokens it was given."
     if limit <= 0:
-        return "Stopped: Learning's monthly token limit is 0, so it makes no model calls."
+        return "Stopped: Learning's monthly token limit is 0, so it calls no cloud models."
     if kept_back > 0:
         return (f"Stopped: Learning reached this month's token limit ({limit:,} tokens), apart from the "
                 f"{kept_back:,} kept for comparing methods.")
