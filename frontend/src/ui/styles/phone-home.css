@@ -52,6 +52,22 @@
   font-size: var(--phone-meta);
   line-height: var(--phone-meta-line);
 }
+/* "1 thing for you" goes to the list: words in their own line, a finger's 44px
+   reaching up over the greeting. */
+.phone-home-for-you {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  box-sizing: border-box;
+  min-height: var(--phone-tap);
+  margin-top: calc(var(--phone-meta-line) - var(--phone-tap));
+  padding-top: calc(var(--phone-tap) - var(--phone-meta-line));
+  color: inherit;
+  text-decoration: none;
+}
+.phone-home-for-you > svg {
+  flex: none;
+}
 
 /* Buddy, beside the greeting, opens Buddy's settings (the sidebar's card has
    no other place on a phone). */

@@ -1,5 +1,11 @@
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Check, ChevronRight, MoreHorizontal } from 'lucide-react';
 import type { ProactiveMomentView } from '../../api/types';
 import { relativeTime } from '../../ui/format';
@@ -10,7 +16,8 @@ import {
   Skeleton,
   type MenuAction,
 } from '../../ui/primitives';
-import { useMomentActions } from './moment-actions';
+import { useNotify } from '../../ui/overlays';
+import { actionProblem, useMomentActions } from './moment-actions';
 import { introduced, ProactiveIntro } from './ProactiveIntro';
 import { useMinute, useProactive, type ProactiveIO } from './proactive-state';
 import {
@@ -132,6 +139,13 @@ export function MomentRow({
  * next workflow) join Later today, or their own day's heading ("Tomorrow")
  * when they happen on a later day; its memories line is the footer. Expired
  * moments leave quietly; with nothing at all, it doesn't render.
+ *
+ * On a phone (`waitingOnly`) it is only what waits: the brief and the moments
+ * in one list, with Drafts beside the heading; no introduction, fact rows or
+ * closing line, and nothing at all while nothing waits.
+ *
+ * Its sheets (Why this?, Drafts) stay open when the list leaves Home: opening
+ * the last moment's draft settles it.
  */
 export default function ForYou({
   io,
@@ -141,6 +155,8 @@ export default function ForYou({
   ahead = [],
   footer,
   introWaits = false,
+  waitingOnly = false,
+  settled = true,
 }: {
   io?: ProactiveIO | null;
   now?: Date;
@@ -154,12 +170,19 @@ export default function ForYou({
   footer?: string;
   /** Another first-run note is on Home: the introduction waits until it is closed. */
   introWaits?: boolean;
+  /** A phone's short Home: only what waits. */
+  waitingOnly?: boolean;
+  /** What stands above it on Home is read: scrolled to now, it stays in view. */
+  settled?: boolean;
 }) {
   const { store, view } = useProactive(io);
   const now = useMinute(fixedNow);
   const navigate = useNavigate();
   const [search, setSearch] = useSearchParams();
   const [dismissedIntro, setDismissedIntro] = useState(false);
+  const notify = useNotify();
+  const section = useRef<HTMLElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   const actions = useMomentActions(store, {
     navigate: (to) => navigate(to),
   });
@@ -172,7 +195,9 @@ export default function ForYou({
   const openWhy = actions.why;
   useEffect(() => {
     if ((!draftParam && !whyParam) || !store) return;
-    if (draftParam) openDrafts(draftParam === 'all' ? null : draftParam);
+    if (draftParam === 'all') openDrafts(null);
+    // From a moment's own action: the moment is settled once the draft shows.
+    else if (draftParam) openDrafts(draftParam, true);
     if (whyParam) {
       const listed = store
         .getView()
@@ -182,7 +207,7 @@ export default function ForYou({
         void store.io
           .moment(whyParam)
           .then((detail) => openWhy(detail.moment))
-          .catch(() => undefined);
+          .catch((cause) => notify(actionProblem(cause), 'warning'));
     }
     const next = new URLSearchParams(search);
     next.delete('draft');
@@ -191,6 +216,45 @@ export default function ForYou({
     // Only a new ?draft= or ?why= opens a sheet.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draftParam, whyParam, store]);
+  // "Open For you" (`#for-you`): read what waits now, then bring the list into view,
+  // or say that nothing waits any more.
+  const { hash, key: arrival } = useLocation();
+  const [fresh, setFresh] = useState('');
+  const asked = hash === '#for-you' && Boolean(store);
+  const moves = useRef(false);
+  useEffect(() => {
+    if (!asked || !store) return;
+    let left = false;
+    void store.reload().then(() => {
+      if (!left) setFresh(arrival);
+    });
+    return () => {
+      left = true;
+    };
+  }, [asked, arrival, store]);
+  useEffect(() => {
+    if (!asked || fresh !== arrival) return;
+    if (section.current) {
+      section.current.scrollIntoView?.({ block: 'start' });
+      moves.current = !settled;
+      heading.current?.focus({ preventScroll: true });
+    } else
+      notify(
+        store?.getView().error
+          ? 'Couldn’t read For you just now.'
+          : 'Nothing is waiting for you now.',
+      );
+    // Used up: the same link brings it into view again.
+    setSearch(search, { replace: true, preventScrollReset: true });
+    // Only a new arrival moves the page.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [asked, fresh, arrival]);
+  useEffect(() => {
+    // Just opened, and Needs you came in above the list: bring it back into view.
+    if (!settled || !moves.current) return;
+    moves.current = false;
+    section.current?.scrollIntoView?.({ block: 'start' });
+  }, [settled]);
   const serverIntroduced = view.settings?.introduced;
   useEffect(() => {
     // Answered on this device before the server kept it: tell the server once.
@@ -200,32 +264,47 @@ export default function ForYou({
         .catch(() => undefined);
   }, [store, serverIntroduced]);
   const style = { '--overview-order': order } as CSSProperties;
-  if (!store || view.unavailable) return <>{actions.sheets}</>;
-  if (!view.settings || !view.moments)
-    return view.error ? (
-      <section className="overview-section overview-cell" style={style}>
-        <p className="overview-error" role="status">
-          Couldn’t read For you just now. Monitor may say more.
-        </p>
-      </section>
-    ) : (
-      <section
-        className="overview-section overview-cell"
-        style={style}
-        aria-labelledby="overview-for-you"
-        aria-busy="true"
-      >
-        <header className="overview-section-title">
-          <h3 id="overview-for-you">For you</h3>
-        </header>
-        <Skeleton label="Reading For you" />
-      </section>
+  // One place for the sheets whatever the list shows, so one that is open stays.
+  const page = (list: ReactNode) => (
+    <>
+      {list}
+      {actions.sheets}
+    </>
+  );
+  if (!store || view.unavailable) return page(null);
+  if (!view.settings || !view.moments) {
+    if (waitingOnly) return page(null);
+    return page(
+      view.error ? (
+        <section className="overview-section overview-cell" style={style}>
+          <p className="overview-error" role="status">
+            Couldn’t read For you just now. Monitor may say more.
+          </p>
+        </section>
+      ) : (
+        <section
+          className="overview-section overview-cell"
+          style={style}
+          aria-labelledby="overview-for-you"
+          aria-busy="true"
+        >
+          <header className="overview-section-title">
+            <h3 id="overview-for-you">For you</h3>
+          </header>
+          <Skeleton label="Reading For you" />
+        </section>
+      ),
     );
+  }
   const settings = view.settings;
   // Once per person: the server keeps whether it was answered (any device).
   const intro =
-    !introWaits && !dismissedIntro && !settings.introduced && !introduced();
-  if (settings.level === 'off' && !intro) return <>{actions.sheets}</>;
+    !waitingOnly &&
+    !introWaits &&
+    !dismissedIntro &&
+    !settings.introduced &&
+    !introduced();
+  if (settings.level === 'off' && !intro) return page(null);
   const brief = currentBrief(view.moments, now);
   const groups = groupMoments(view.moments, now).map((group) => ({
     ...group,
@@ -235,15 +314,16 @@ export default function ForYou({
         ? group.moments.filter((moment) => moment.surface !== 'brief')
         : group.moments,
   }));
+  const facts = waitingOnly ? [] : today;
   const later = groups.find((group) => group.id === 'later');
   const shown = groups.filter(
-    (group) => group.moments.length || (group.id === 'later' && today.length),
+    (group) => group.moments.length || (group.id === 'later' && facts.length),
   );
-  if (!later && today.length)
+  if (!later && facts.length)
     shown.push({ id: 'later', title: 'Later today', moments: [] });
   // A later day's fact rows under that day's own heading, soonest first.
   const days: { id: string; title: string; rows: ReactNode[] }[] = [];
-  for (const { at, row } of [...ahead].sort(
+  for (const { at, row } of [...(waitingOnly ? [] : ahead)].sort(
     (left, right) => left.at.getTime() - right.at.getTime(),
   )) {
     const id = `day-${daysAhead(at, now)}`;
@@ -253,7 +333,7 @@ export default function ForYou({
   }
   const drafts = view.drafts?.length ?? 0;
   const empty = !brief && !shown.length && !days.length;
-  if (empty && !intro) return <>{actions.sheets}</>;
+  if (empty && !intro) return page(null);
   const lines = brief ? briefLines(brief.body) : [];
   const ordered = [
     ...['now', 'later']
@@ -267,15 +347,30 @@ export default function ForYou({
     })),
     ...shown.filter((group) => group.id === 'ready'),
   ];
-  return (
+  const rows = (moments: readonly ProactiveMomentView[]) =>
+    moments.map((moment) => (
+      <MomentRow
+        key={moment.moment_id}
+        moment={moment}
+        now={now}
+        onAction={(action) => actions.perform(moment, action)}
+        onWhy={() => actions.why(moment)}
+        menu={actions.menu(moment)}
+      />
+    ));
+  const waiting = ordered.flatMap((group) => group.moments);
+  return page(
     <section
+      ref={section}
       id="for-you"
       className="overview-section overview-cell proactive-for-you"
       style={style}
       aria-labelledby="overview-for-you"
     >
       <header className="overview-section-title">
-        <h3 id="overview-for-you">For you</h3>
+        <h3 id="overview-for-you" ref={heading} tabIndex={-1}>
+          For you
+        </h3>
         {drafts > 0 && (
           <button
             type="button"
@@ -327,45 +422,41 @@ export default function ForYou({
           )}
         </div>
       )}
-      {ordered.map((group) => (
-        <div
-          key={group.id}
-          className="proactive-group"
-          data-group={group.id}
-          role="group"
-          aria-labelledby={`for-you-${group.id}`}
-        >
-          <h4 id={`for-you-${group.id}`} className="proactive-group-title">
-            {group.title}
-          </h4>
-          <ul className="overview-rows">
-            {group.moments.map((moment) => (
-              <MomentRow
-                key={moment.moment_id}
-                moment={moment}
-                now={now}
-                onAction={(action) => actions.perform(moment, action)}
-                onWhy={() => actions.why(moment)}
-                menu={actions.menu(moment)}
-              />
-            ))}
-            {group.id === 'later' && today}
-            {'rows' in group && group.rows}
-          </ul>
-        </div>
-      ))}
-      {!empty && (
+      {waitingOnly && waiting.length > 0 && (
+        <ul className="overview-rows" aria-labelledby="overview-for-you">
+          {rows(waiting)}
+        </ul>
+      )}
+      {!waitingOnly &&
+        ordered.map((group) => (
+          <div
+            key={group.id}
+            className="proactive-group"
+            data-group={group.id}
+            role="group"
+            aria-labelledby={`for-you-${group.id}`}
+          >
+            <h4 id={`for-you-${group.id}`} className="proactive-group-title">
+              {group.title}
+            </h4>
+            <ul className="overview-rows">
+              {rows(group.moments)}
+              {group.id === 'later' && facts}
+              {'rows' in group && group.rows}
+            </ul>
+          </div>
+        ))}
+      {!empty && !waitingOnly && (
         <p className="proactive-closing">
           <Check size={14} aria-hidden /> That’s everything for today.
         </p>
       )}
-      {footer && <p className="proactive-footer">{footer}</p>}
+      {footer && !waitingOnly && <p className="proactive-footer">{footer}</p>}
       {view.error && (
         <p className="overview-error" role="status">
           Couldn’t read For you just now. Monitor may say more.
         </p>
       )}
-      {actions.sheets}
-    </section>
+    </section>,
   );
 }

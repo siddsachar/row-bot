@@ -98,6 +98,7 @@ import { usePhoneNow, working } from './PhoneNow';
 import '../../ui/styles/phone-home.css';
 import { useWaits, waitHow } from '../shell/Waits';
 import { When, greeting, plural } from './home-format';
+import { FOR_YOU_PATH } from '../proactive/moment-actions';
 import { useProactive, useProactiveOn } from '../proactive/proactive-state';
 import { daysAhead, forYouLead } from '../proactive/words';
 import { voiceReasons } from '../shell/voice-reasons';
@@ -155,9 +156,11 @@ export type OverviewHomeProps = {
    * Proactive's For you, in place of Today while Proactive is on: it gets
    * Today's fact rows (for Later today), those on a later day (`ahead`, under
    * that day's heading) and its memories line (its footer), and renders its
-   * own section. Off, Today shows as it always has.
+   * own section. Off, Today shows as it always has. `settled` once what stands
+   * above it (Needs you) is read.
    */
   forYou?: (today: {
+    settled: boolean;
     rows: ReactNode[];
     ahead: { at: Date; row: ReactNode }[];
     footer?: string;
@@ -1289,7 +1292,18 @@ export default function OverviewHome({
             ))}
           <div className="overview-greet-text">
             <h2 id="overview-title">{greeting(now)}</h2>
-            {!needsModel && lead && <p className="overview-summary">{lead}</p>}
+            {!needsModel && lead && (
+              <p className="overview-summary">
+                {phone && lead === forYouLine ? (
+                  <Link className="phone-home-for-you" to={FOR_YOU_PATH}>
+                    {lead}
+                    <ChevronRight size={13} aria-hidden />
+                  </Link>
+                ) : (
+                  lead
+                )}
+              </p>
+            )}
           </div>
         </div>
         {needsModel ? (
@@ -1596,10 +1610,12 @@ export default function OverviewHome({
         </Section>
       )}
 
+      {/* A phone's lists only what waits, and opens a draft or Why this? its address names
+          whether anything still waits or not. */}
       {!needsModel &&
-        !phone &&
-        proactiveOn &&
+        (proactiveOn || phone) &&
         forYou?.({
+          settled: !readingNeeds,
           rows: today
             .filter(
               (item) =>

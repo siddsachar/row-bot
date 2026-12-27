@@ -235,6 +235,9 @@ BROWSER_SMOKE_SPECS = (
     # What appears by itself on a phone (a notice, Buddy's strip, the offer to install) covers no button at the
     # foot, over the keyboard and with large text too; a notice waits while a card does. Appended likewise.
     "phone-notices",
+    # For you on a phone: Buddy's strip, the greeting and a notice lead to what waits, and a draft opens before its
+    # moment is done. Appended likewise.
+    "phone-for-you",
 )
 # Nightly at desktop width, in four fixture runs (each run starts a fresh backend).
 BROWSER_NIGHTLY_SPECS = (

@@ -3,7 +3,8 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it } from 'vitest';
 import ForYou from './ForYou';
-import { fakeIO, moment, settings } from './test-data';
+import { OverlayProvider } from '../../ui/overlays';
+import { detail, draft, fakeIO, moment, settings } from './test-data';
 
 const now = new Date(2026, 10, 16, 9, 30);
 const at = (hour: number, minute = 0) =>
@@ -179,6 +180,133 @@ describe('Home › For you', () => {
       action: 'act',
       action_id: 'open_fix',
     });
+  });
+
+  it('settles a moment once its draft shows, and the draft stays when the list goes', async () => {
+    const io = fakeIO({ moments: [moment()] });
+    let show!: () => void;
+    io.draft.mockReturnValueOnce(
+      new Promise((resolve) => {
+        show = () => resolve(draft());
+      }),
+    );
+    // As the server does: a settled moment is gone from the list.
+    io.feedback.mockImplementation(async (id: string) => {
+      io.moments.mockResolvedValue({ schema_version: 1, items: [] });
+      return detail(moment({ moment_id: id, state: 'acted' }));
+    });
+    const { container } = render(
+      <MemoryRouter>
+        <ForYou io={io} now={now} waitingOnly />
+      </MemoryRouter>,
+    );
+    await userEvent.click(
+      await screen.findByRole('button', { name: /^No reply from Priya Shah/ }),
+    );
+    expect(await screen.findByText('Opening the draft')).toBeInTheDocument();
+    expect(io.feedback).not.toHaveBeenCalled();
+
+    show();
+    const text = await screen.findByLabelText('Reply text');
+    await waitFor(() =>
+      expect(io.feedback).toHaveBeenCalledExactlyOnceWith('0123456789abcdef', {
+        action: 'act',
+        action_id: 'open_draft',
+      }),
+    );
+    await waitFor(() =>
+      expect(container.querySelector('#for-you')).not.toBeInTheDocument(),
+    );
+    expect(text).toBeInTheDocument();
+  });
+
+  it('keeps the moment of a draft that can’t open, and says why', async () => {
+    const io = fakeIO({ moments: [moment()] });
+    io.draft.mockRejectedValue({ code: 'not_found' });
+    show(io);
+    await userEvent.click(
+      await screen.findByRole('button', { name: /^No reply from Priya Shah/ }),
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'That is no longer available.',
+    );
+    expect(io.feedback).not.toHaveBeenCalled();
+  });
+
+  it('is only what waits on a phone, and nothing at all when nothing does', async () => {
+    window.localStorage.removeItem('row-bot:proactive-introduced:v1');
+    const phone = (io: ReturnType<typeof fakeIO>) =>
+      render(
+        <MemoryRouter>
+          <ForYou
+            io={io}
+            now={now}
+            waitingOnly
+            today={[<li key="run">Weekly report runs at 17:00</li>]}
+            footer="12 memories saved this week"
+          />
+        </MemoryRouter>,
+      );
+    const { unmount } = phone(
+      fakeIO({
+        moments: [
+          moment({ moment_id: '0000000000000001', group: 'later_today' }),
+          moment({
+            moment_id: '0000000000000002',
+            title: 'Design review with Tom',
+            group: 'now',
+          }),
+        ],
+        drafts: [draft()],
+      }),
+    );
+    const list = await screen.findByRole('region', { name: 'For you' });
+    // One list, soonest first.
+    expect(
+      within(list)
+        .getAllByRole('listitem')
+        .map((row) => row.getAttribute('data-moment')),
+    ).toEqual(['0000000000000002', '0000000000000001']);
+    expect(
+      await within(list).findByRole('button', { name: /^Drafts/ }),
+    ).toBeVisible();
+    expect(within(list).queryByRole('group')).toBeNull();
+    for (const words of [
+      /Later today/,
+      /Weekly report/,
+      /That’s everything/,
+      /12 memories/,
+      /Row-Bot can speak first/,
+    ])
+      expect(screen.queryByText(words)).toBeNull();
+    unmount();
+
+    const quiet = fakeIO({ moments: [] });
+    const { container } = phone(quiet);
+    await waitFor(() => expect(quiet.settings).toHaveBeenCalled());
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it('goes to the list from its address, or says that nothing waits', async () => {
+    const at = (io: ReturnType<typeof fakeIO>) =>
+      render(
+        <OverlayProvider>
+          <MemoryRouter initialEntries={['/?tab=overview#for-you']}>
+            <ForYou io={io} now={now} waitingOnly />
+          </MemoryRouter>
+        </OverlayProvider>,
+      );
+    const { unmount } = at(fakeIO({ moments: [moment()] }));
+    await waitFor(() =>
+      expect(screen.getByRole('heading', { name: 'For you' })).toHaveFocus(),
+    );
+    expect(screen.queryByText('Nothing is waiting for you now.')).toBeNull();
+    unmount();
+
+    at(fakeIO({ moments: [] }));
+    expect(
+      (await screen.findAllByText('Nothing is waiting for you now.'))[0],
+    ).toBeInTheDocument();
   });
 
   it('stays away while Proactive is off (Home keeps Today)', async () => {

@@ -811,8 +811,10 @@ export default function Home({
                   processes={identity ? processes : undefined}
                   voice={voice}
                   learningIntro={<LearningIntro io={learning} />}
-                  forYou={({ rows, ahead, footer }) => (
+                  forYou={({ rows, ahead, footer, settled }) => (
                     <ForYou
+                      waitingOnly={phone}
+                      settled={settled}
                       today={rows}
                       ahead={ahead}
                       footer={footer}

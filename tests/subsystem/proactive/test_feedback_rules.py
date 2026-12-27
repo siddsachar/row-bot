@@ -71,6 +71,21 @@ def test_acting_on_one_ends_a_streak_of_ignores(proactive):
     assert proactive.store.get_moment(first["id"])["state"] == "ignored"
 
 
+def test_a_brief_opened_in_for_you_stays_to_be_read_and_never_counts_as_left_alone(proactive):
+    balanced(proactive)
+    start_day(proactive)
+    [brief] = _shown(proactive, candidate("brief:a", kind="brief"))
+
+    proactive.feedback.act(brief["id"], now=at("2026-11-16 09:01"), action_id="open_for_you")
+    opened = proactive.store.get_moment(brief["id"])
+    assert (opened["state"], opened["shown_at"]) == ("shown", brief["shown_at"]), "still in the list"
+
+    proactive.feedback.sweep(at("2026-11-16 23:00"))
+    assert proactive.store.get_moment(brief["id"])["state"] == "acted"
+    stats = proactive.store.kind_stats("brief")
+    assert (stats["acted"], stats["ignored"], stats["ignored_streak"]) == (1, 0, 0)
+
+
 def test_not_now_brings_it_back_at_a_later_break_not_the_current_one(proactive):
     balanced(proactive)
     start_day(proactive)

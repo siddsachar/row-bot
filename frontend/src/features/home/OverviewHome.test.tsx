@@ -2169,8 +2169,13 @@ it('a phone shows Needs you with Approve and Deny, then Now and Recent, over the
   expect(screen.getByLabelText('Notifications offer')).toHaveTextContent(
     '1 waiting',
   );
-  // The Proactive explainer, Later today, Today, Explore and quick starts stay off the phone.
-  expect(forYou).not.toHaveBeenCalled();
+  // What waits For you comes before Recent; Today, Explore and quick starts stay off the phone.
+  expect(
+    screen
+      .getByRole('region', { name: 'For you' })
+      .compareDocumentPosition(screen.getByRole('region', { name: 'Recent' })) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
   expect(screen.queryByRole('region', { name: 'Today' })).toBeNull();
   expect(screen.queryByRole('region', { name: 'Explore' })).toBeNull();
   expect(screen.queryByRole('group', { name: 'Quick starts' })).toBeNull();
