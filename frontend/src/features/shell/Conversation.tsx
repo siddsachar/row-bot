@@ -30,7 +30,14 @@ import type {
 import { clientError, rejectedBeforeRunning } from '../../api/errors';
 import { usePlace } from '../../api/place';
 import { unbindWithUndo } from './resource-unbind';
-import { isKept, sendKept, settleKept, useOnceBack } from './unanswered';
+import {
+  isKept,
+  NeverSentError,
+  sendKept,
+  settleKept,
+  stillGoes,
+  useOnceBack,
+} from './unanswered';
 import { deleteWithUndo } from './delete-with-undo';
 import { useClientState, useRuntime } from '../../runtime';
 import type { FilePickerOptions } from '../../platform/types';
@@ -460,7 +467,7 @@ export default function Conversation({
   newChatOpening?: boolean;
   focusConversationId?: string | null;
   onComposerFocused?: () => void;
-  firstPrompt?: { conversationId: string; text: string } | null;
+  firstPrompt?: { conversationId: string; text: string; at: number } | null;
   onFirstPromptConsumed?: (conversationId: string) => void;
   /** Legacy alias for contextPlacement="compact". */
   compactContext?: boolean;
@@ -687,6 +694,7 @@ export default function Conversation({
   const [openingPrompt, setOpeningPrompt] = useState<{
     conversationId: string;
     text: string;
+    at: number;
     /** An approval just answered: the message goes once the turn has moved on from it. */
     answered?: string;
   } | null>(null);
@@ -694,6 +702,7 @@ export default function Conversation({
   const [forkPrompt, setForkPrompt] = useState<{
     conversationId: string;
     text: string;
+    at: number;
   } | null>(null);
   useEffect(() => {
     receiptAlive.current = true;
@@ -2010,6 +2019,7 @@ export default function Conversation({
     receiptOperation.current = true;
     setBusy(true);
     setError('');
+    const pressedAt = Date.now();
     let claim: PendingCommand | null = null;
     let checking = false;
     let sendControls = controls;
@@ -2023,7 +2033,7 @@ export default function Conversation({
         // A model or mode change that is still saving goes first, so this
         // message carries it and the revision it made (B109).
         await controller.controlsSettled?.(target);
-        if (!current()) return;
+        if (!current() || !stillGoes(pressedAt)) return;
         const latest = controller.getSnapshot();
         if (latest.workspace?.conversation_id === target)
           sendControls = latest.workspace.controls;
@@ -2177,7 +2187,10 @@ export default function Conversation({
       if (current()) {
         const safe = clientError(cause);
         if (cause instanceof ReceiptStorageError) setError(cause.message);
-        else if (claim && neverRan(safe, checking)) {
+        else if (claim && cause instanceof NeverSentError) {
+          dropClaim(scope, claim.commandId);
+          setError(cause.message);
+        } else if (claim && neverRan(safe, checking)) {
           // The server refused before anything ran (a message waiting, a
           // run in progress, no model...): nothing can be duplicated, so
           // the request is dropped instead of blocking the composer (B107).
@@ -2253,7 +2266,11 @@ export default function Conversation({
       outgoing.text.trim() &&
       (!historyReady || state.workspace?.conversation_id !== id)
     ) {
-      setOpeningPrompt({ conversationId: id, text: outgoing.text });
+      setOpeningPrompt({
+        conversationId: id,
+        text: outgoing.text,
+        at: Date.now(),
+      });
       return;
     }
     // "/goal Ship the docs", "/reasoning high", "/profile writer",
@@ -2401,6 +2418,7 @@ export default function Conversation({
         setOpeningPrompt({
           conversationId: target,
           text: controller.getDraft(target).text,
+          at: Date.now(),
           answered: approvalId,
         });
       else setError(problem.message);
@@ -2430,6 +2448,11 @@ export default function Conversation({
       return;
     }
     if (!historyReady || !workspaceOpen) return;
+    // Pressed too long ago: it stays in the box.
+    if (!stillGoes(openingPrompt.at)) {
+      setOpeningPrompt(null);
+      return;
+    }
     if (openingPrompt.answered && openingPrompt.answered === waitingId) {
       // A card that ran out of time leaves its turn waiting: the message takes its place.
       const late = setTimeout(() => sendOpeningPrompt(true), 3000);
@@ -2458,7 +2481,7 @@ export default function Conversation({
       return;
     firstPromptSent.current = id;
     onFirstPromptConsumed?.(id);
-    sendFirstPrompt();
+    if (stillGoes(firstPrompt.at)) sendFirstPrompt();
   }, [
     firstPrompt,
     id,
@@ -2494,7 +2517,7 @@ export default function Conversation({
     )
       return;
     setForkPrompt(null);
-    sendForkPrompt();
+    if (stillGoes(forkPrompt.at)) sendForkPrompt();
   }, [
     forkPrompt,
     id,
@@ -2631,7 +2654,10 @@ export default function Conversation({
       if (current()) {
         const safe = clientError(cause);
         if (cause instanceof ReceiptStorageError) setError(cause.message);
-        else if (claim && neverRan(safe, checking)) {
+        else if (claim && cause instanceof NeverSentError) {
+          dropClaim(scope, claim.commandId);
+          setError(cause.message);
+        } else if (claim && neverRan(safe, checking)) {
           dropClaim(scope, claim.commandId);
           setError(safe);
         } else setError(claim ? '' : safe);
@@ -2750,7 +2776,10 @@ export default function Conversation({
       if (current()) {
         const safe = clientError(cause);
         if (cause instanceof ReceiptStorageError) setError(cause.message);
-        else if (claim && neverRan(safe, checking)) {
+        else if (claim && cause instanceof NeverSentError) {
+          dropClaim(scope, claim.commandId);
+          setError(cause.message);
+        } else if (claim && neverRan(safe, checking)) {
           dropClaim(scope, claim.commandId);
           setError(safe);
         } else setError(claim ? '' : safe);
@@ -3867,7 +3896,7 @@ export default function Conversation({
           text,
           attachments: receipt.draft_attachments ?? [],
         });
-        setForkPrompt({ conversationId: fork, text });
+        setForkPrompt({ conversationId: fork, text, at: Date.now() });
       }
       if (controller.getSnapshot().selectedConversationId !== fork)
         void controller.selectConversation(fork);

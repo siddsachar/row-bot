@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { clientError, rejectedBeforeRunning } from '../../api/errors';
 import type { CommandReceipt } from '../../api/types';
@@ -15,7 +15,12 @@ import {
   unusedChat,
   type HomeVoice,
 } from './new-chat';
-import { sendKept, useOnceBack } from './unanswered';
+import {
+  GOES_BY_ITSELF_MS,
+  sendKept,
+  stillGoes,
+  useOnceBack,
+} from './unanswered';
 import { pointChatAt } from '../knowledge/ChatDocuments';
 import { primeVoicePlayback } from '../voice/voice-audio';
 
@@ -41,6 +46,9 @@ type Press = [
  */
 const place = () => `${window.location.pathname}${window.location.search}`;
 
+const GOES_WORDS =
+  'It goes by itself once Row-Bot can be reached again, unless you change it.';
+
 /** Mount once in the persistent shell. Every New chat entry shares this owner. */
 export default function useNewChat() {
   const handshake = useClientSelector((value) => value.handshake);
@@ -58,8 +66,11 @@ export default function useNewChat() {
   const [firstPrompt, setFirstPrompt] = useState<{
     conversationId: string;
     text: string;
+    at: number;
   } | null>(null);
   const operation = useRef(false);
+  /** When the message that goes by itself now was asked. */
+  const goesSince = useRef<number | null>(null);
   const lastInstance = useRef(instance);
   /** What the press whose answer never came asked for: the same again goes under its id. */
   const asked = useRef<{ commandId: string; payload: string } | null>(null);
@@ -69,6 +80,7 @@ export default function useNewChat() {
   const [waiting, setWaiting] = useState<{
     message: string;
     place: string;
+    at: number;
   } | null>(null);
   // The chats New chat made here; one never used opens again (one server).
   const started = useRef(new Set<string>());
@@ -251,6 +263,9 @@ export default function useNewChat() {
     ] = press;
     if (operation.current) return;
     lastPress.current = press;
+    // By itself, it is still the press of then; otherwise it is one now.
+    const at = goesSince.current ?? Date.now();
+    goesSince.current = null;
     const message = firstMessage.trim();
     const pressedAt = place();
     const goesByItself = home && send && Boolean(message);
@@ -259,9 +274,7 @@ export default function useNewChat() {
         [
           problem,
           home && message && 'Your message is kept on Home.',
-          line &&
-            goesByItself &&
-            'It goes by itself once Row-Bot can be reached again, unless you change it.',
+          line && goesByItself && GOES_WORDS,
         ]
           .filter(Boolean)
           .join(' '),
@@ -271,7 +284,7 @@ export default function useNewChat() {
           ? null
           : now?.message === message && now.place === pressedAt
             ? now
-            : { message, place: pressedAt },
+            : { message, place: pressedAt, at },
       );
     };
     if (!key || controller.getSnapshot().status !== 'ready')
@@ -296,7 +309,9 @@ export default function useNewChat() {
     const goesOn = () => {
       if (!alive.current) return false;
       const now = controller.getSnapshot().handshake;
-      if (!now) throw { code: 'operation_uncertain' };
+      // Not one that waited so long on the way (a laptop that slept) either.
+      if (!now || (message && !stillGoes(at)))
+        throw { code: 'operation_uncertain' };
       return now.instance_id === instance;
     };
     /** Still where New chat was pressed: the chat may open over it. */
@@ -343,7 +358,7 @@ export default function useNewChat() {
           text: send ? message : firstMessage,
           attachments: [],
         });
-        if (send) setFirstPrompt({ conversationId, text: message });
+        if (send) setFirstPrompt({ conversationId, text: message, at });
         if (home) leaveHome(message);
       }
       if (controller.getSnapshot().selectedConversationId !== conversationId)
@@ -417,6 +432,7 @@ export default function useNewChat() {
         const mayAct = snapshot.handshake?.may_act !== false;
         if (mayAct && !commandReceipts.read(key))
           commandReceipts.reserve(key, { commandId, steeringId: null });
+        if (!goesOn()) return;
         creating = true;
         asked.current = { commandId, payload: kind };
         const result = await controller.intent(
@@ -487,6 +503,20 @@ export default function useNewChat() {
       if (alive.current) setCreatingChat(false);
     }
   }
+  /** Its press is too long ago: it stays on Home for the person, and nothing is promised any more. */
+  const giveUp = () => {
+    setWaiting(null);
+    setError((now) => now.replace(` ${GOES_WORDS}`, ''));
+  };
+  const lapse = useEffectEvent(giveUp);
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(
+      lapse,
+      waiting.at + GOES_BY_ITSELF_MS - Date.now(),
+    );
+    return () => clearTimeout(timer);
+  }, [waiting]);
   useOnceBack(
     ready,
     waiting ? `${waiting.place} ${waiting.message}` : '',
@@ -495,6 +525,9 @@ export default function useNewChat() {
       // Changed, cleared or left since: it is the person's again.
       if (place() !== waiting.place || homeDraft().trim() !== waiting.message)
         return setWaiting(null);
+      // The clock, not the timer: a laptop that slept can wake with the line back first.
+      if (!stillGoes(waiting.at)) return giveUp();
+      goesSince.current = waiting.at;
       void newChat(...lastPress.current);
     },
   );

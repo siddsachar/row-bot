@@ -4771,6 +4771,127 @@ it('sends a chat’s message again by itself under the same ids once the line is
   expect(mock.drafts.get('conversation-a')?.text).toBe('');
 });
 
+it.each([
+  [
+    'with Row-Bot open all the time',
+    (ms: number) => vi.advanceTimersByTime(ms),
+  ],
+  [
+    'on a laptop that slept, its timers with it',
+    (ms: number) => vi.setSystemTime(Date.now() + ms),
+  ],
+])(
+  'leaves a message from Home there when the line is back over ten minutes later, %s (U37)',
+  async (_how, passes) => {
+    answersCommands('own-chat');
+    const rendered = await lineDrops(asksFromHome);
+    await act(async () => passes(10 * 60_000 + 1_000));
+
+    await comesBack(rendered);
+    await act(async () => vi.advanceTimersByTimeAsync(60_000));
+
+    expect(created()).toHaveLength(1);
+    expect(homeDraft()).toBe('Plan my week');
+    const said = screen.getByRole('alert');
+    expect(said).toHaveTextContent('Your message is kept on Home.');
+    expect(said).not.toHaveTextContent('by itself');
+
+    await press('Try again');
+
+    expect(created()).toHaveLength(2);
+    expect(created()[1]).toEqual(created()[0]);
+    expect(mock.navigate).toHaveBeenCalledExactlyOnceWith(
+      '/conversations/own-chat',
+    );
+    expect(homeDraft()).toBe('');
+  },
+);
+
+it('stops promising that a message from Home goes by itself after ten minutes without a line (U37)', async () => {
+  answersCommands('own-chat');
+  await lineDrops(asksFromHome);
+  await act(async () => vi.advanceTimersByTimeAsync(9 * 60_000));
+  expect(screen.getByRole('alert')).toHaveTextContent('It goes by itself');
+
+  await act(async () => vi.advanceTimersByTimeAsync(61_000));
+
+  expect(screen.getByRole('alert')).not.toHaveTextContent('by itself');
+  expect(screen.getByRole('button', { name: 'Try again' })).toBeVisible();
+});
+
+it('counts the ten minutes from the press, not from the last try (U37)', async () => {
+  answersCommands('own-chat');
+  const rendered = await lineDrops(asksFromHome);
+  await act(async () => vi.advanceTimersByTimeAsync(9 * 60_000));
+  mock.intent.mockImplementationOnce(async () => {
+    throw new TypeError('Failed to fetch');
+  });
+  await comesBack(rendered);
+  expect(created()).toHaveLength(2);
+  await act(async () => {
+    mock.state.status = 'reconnecting';
+    rendered.rerender(<Conversation onPanel={vi.fn()} />);
+  });
+  await act(async () => vi.advanceTimersByTimeAsync(2 * 60_000));
+
+  await comesBack(rendered);
+
+  expect(created()).toHaveLength(2);
+  expect(homeDraft()).toBe('Plan my week');
+});
+
+it('keeps a chat’s message in the box when the line is back over ten minutes later, and Send sends it once (U37)', async () => {
+  const key = idleConversation();
+  const text = mock.drafts.get('conversation-a')!.text;
+  answersCommands('unused');
+  const rendered = await lineDrops(() => press('Send'));
+  await act(async () => vi.advanceTimersByTimeAsync(11 * 60_000));
+
+  await comesBack(rendered);
+  await act(async () => vi.advanceTimersByTimeAsync(60_000));
+
+  expect(mock.intent).toHaveBeenCalledTimes(1);
+  expect(mock.drafts.get('conversation-a')?.text).toBe(text);
+  expect(commandReceipts.read(key)).toBeNull();
+  expect(screen.getByRole('alert')).toHaveTextContent('nothing was sent');
+
+  await press('Send');
+
+  expect(mock.intent).toHaveBeenCalledTimes(2);
+  expect(mock.drafts.get('conversation-a')?.text).toBe('');
+});
+
+it.each([
+  ['a reply button’s tap', { message_id: 'reply-1', label: 'Yes' }],
+  ['a card’s Buy', { buy: true as const }],
+])(
+  'sends %s again by itself within ten minutes, and never later (U37)',
+  async (_what, tapped) => {
+    for (const [wait, sends] of [
+      [9 * 60_000, 2],
+      [11 * 60_000, 1],
+    ]) {
+      mock.intent.mockReset();
+      idleConversation();
+      answersCommands('unused');
+      const rendered = await lineDrops(async () => {
+        await act(async () => {
+          expect(sendPrompt('conversation-a', 'Yes please', tapped)).toBe(true);
+        });
+      });
+      await act(async () => vi.advanceTimersByTimeAsync(wait));
+
+      await comesBack(rendered);
+      await act(async () => vi.advanceTimersByTimeAsync(60_000));
+
+      expect(mock.intent).toHaveBeenCalledTimes(sends);
+      rendered.unmount();
+      vi.useRealTimers();
+      mock.state.status = 'ready';
+    }
+  },
+);
+
 it('never sends a chat’s message again once its text was changed (U37)', async () => {
   const key = idleConversation();
   answersCommands('unused');

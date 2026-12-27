@@ -11,9 +11,29 @@ import { commandReceipts } from './command-receipts';
  * nothing is ever made or sent twice (U37). Only in memory: after a reload
  * nobody is waiting for them any more.
  */
-const sent = new Map<string, () => Promise<CommandReceipt>>();
+const sent = new Map<
+  string,
+  { at: number; again: () => Promise<CommandReceipt> }
+>();
 // Its answer came, or the person gave it up.
 commandReceipts.onClear((_key, commandId) => sent.delete(commandId));
+
+/**
+ * How long after its press something still goes by itself. Later (a laptop
+ * that slept) the person has long taken it for not sent.
+ */
+export const GOES_BY_ITSELF_MS = 10 * 60_000;
+export const stillGoes = (pressedAt: number): boolean =>
+  Date.now() - pressedAt <= GOES_BY_ITSELF_MS;
+
+/** It never reached Row-Bot, and its press is too long ago to send it now. */
+export class NeverSentError extends Error {
+  constructor() {
+    super(
+      'The connection was lost before this reached Row-Bot, so nothing was sent. Send it again if you still want to.',
+    );
+  }
+}
 
 /** Sends a command that can be sent again; what it answers, or fails with. */
 export async function sendKept(
@@ -22,9 +42,10 @@ export async function sendKept(
   /** Whether it may still go by the time it goes again: the person can have changed what it said. */
   still: () => boolean = () => true,
 ): Promise<CommandReceipt> {
-  sent.set(commandId, () =>
-    still() ? send() : Promise.reject({ code: 'not_found' }),
-  );
+  sent.set(commandId, {
+    at: Date.now(),
+    again: () => (still() ? send() : Promise.reject({ code: 'not_found' })),
+  });
   return answered(commandId, send());
 }
 async function answered(commandId: string, answer: Promise<CommandReceipt>) {
@@ -36,7 +57,11 @@ async function answered(commandId: string, answer: Promise<CommandReceipt>) {
 /** Whether this page can send it again. */
 export const isKept = (commandId: string): boolean => sent.has(commandId);
 
-/** What became of a command: Row-Bot's record of it, else it goes again. Refused with `not_found` when it can't. */
+/**
+ * What became of a command: Row-Bot's record of it, else it goes again while
+ * its press is recent (`NeverSentError` once it isn't). Refused with
+ * `not_found` when it can't.
+ */
 export async function settleKept(
   controller: Pick<ClientController, 'receipt'>,
   commandId: string,
@@ -44,9 +69,10 @@ export async function settleKept(
   try {
     return await controller.receipt(commandId);
   } catch (cause) {
-    const again = sent.get(commandId);
-    if (clientError(cause).code !== 'not_found' || !again) throw cause;
-    return answered(commandId, again());
+    const kept = sent.get(commandId);
+    if (clientError(cause).code !== 'not_found' || !kept) throw cause;
+    if (!stillGoes(kept.at)) throw new NeverSentError();
+    return answered(commandId, kept.again());
   }
 }
 
