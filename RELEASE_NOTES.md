@@ -464,6 +464,10 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   like it.
 - **Hugging Face stays signed in** - when Hugging Face is busy or failing, Learning keeps your sign-in, and the
   training run can be tried again.
+- **Learning's monthly limit counts every cloud model** - including the ones Ollama runs in its own cloud. With **No
+  model calls**, or once the limit is reached, Learning sends nothing to a cloud model. In 5.5.2, Ollama's cloud
+  models were treated as local, so the limit didn't stop them. Calls made to one earlier this month now count, so the
+  month's figure can be higher after updating.
 - **Certificates for the training engine** - the Learning training engine's lock carries a current certifi. Thanks to
   @anu-agent.
 
@@ -495,8 +499,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   row until you type, and a new chat's suggestions are names: a tap puts the whole message in the field to read first.
 - **Your phone's text size** - on an Android phone, Row-Bot now follows the text size set on the phone, larger and
   smaller, in browsers that offer it. At the normal size nothing changes. With large text, names take a second line,
-  times go under names and search hints are short, so nothing is cut or printed over something else. With small text,
-  everything stays as easy to hit.
+  times go under names and search hints are short, so nothing is cut or printed over something else. Lines grow with
+  the text, so they don't run into the next in chat titles, steps, question cards or the help under settings. With
+  small text, everything stays as easy to hit.
 - **A tap does what you saw** - when an answer ends just as you press **Stop**, your unfinished message is no longer
   sent, on the computer too. On a phone, a tap on **Keep going** as you type the first letter doesn't send it, and a
   second tap on **Send** doesn't turn **Keep going** on.
