@@ -13614,6 +13614,7 @@ class IntegrationEntry(WireModel):
     enabled: bool
     required: bool = True
     account_label: str = Field(max_length=128)
+    account_unchecked: bool = False
     compatibility: Literal["supported", "partial", "unsupported", "not_inspected"]
     evidence: Literal["listed", "inspected"]
     tested_with_row_bot: bool
