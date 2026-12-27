@@ -31,7 +31,6 @@ import { clientError, rejectedBeforeRunning } from '../../api/errors';
 import { usePlace } from '../../api/place';
 import { unbindWithUndo } from './resource-unbind';
 import {
-  isKept,
   NeverSentError,
   sendKept,
   settleKept,
@@ -1099,10 +1098,11 @@ export default function Conversation({
           }
         : null;
   const stillUnknown = toCheck?.claim.commandId === checked;
-  // Sent from this page and lost on its way: found out, or sent again, once Row-Bot can be reached.
+  // Lost on its way: found out once Row-Bot can be reached. One this page sent goes again; one from before a
+  // reload is only asked about.
   useOnceBack(
     state.status === 'ready',
-    toCheck && isKept(toCheck.claim.commandId) ? toCheck.claim.commandId : '',
+    toCheck ? toCheck.claim.commandId : '',
     () => {
       if (toCheck && !busy && !receiptOperation.current) void check(toCheck);
     },
@@ -2034,6 +2034,7 @@ export default function Conversation({
         // message carries it and the revision it made (B109).
         await controller.controlsSettled?.(target);
         if (!current() || !stillGoes(pressedAt)) return;
+        if (!tapped && (await saysArrived(target))) return;
         const latest = controller.getSnapshot();
         if (latest.workspace?.conversation_id === target)
           sendControls = latest.workspace.controls;
@@ -2097,6 +2098,7 @@ export default function Conversation({
           return;
         left = true;
         cleared = false;
+        controller.messageArrived?.(target, sent.commandId);
         const captured = submittedDraft.current;
         if (
           captured?.commandId === sent.commandId &&
@@ -2667,6 +2669,14 @@ export default function Conversation({
       if (receiptAlive.current) setBusy(false);
     }
   }
+  /** The text in the box is a message that arrived after all: it isn't sent again. */
+  async function saysArrived(target: string) {
+    if (!(await controller.arrivedMeanwhile?.(target))) return false;
+    overlay.notify(
+      'Your message had already arrived, so it wasn’t sent again.',
+    );
+    return true;
+  }
   async function queueMessage() {
     if (!id || !steeringKey || busy || receiptOperation.current) return;
     receiptOperation.current = true;
@@ -2697,6 +2707,7 @@ export default function Conversation({
           setUnknown({ key: submitKey, claim: submission });
           return;
         }
+        if (await saysArrived(target)) return;
         const captured = controller.getDraft(target);
         if (!captured.text.trim() || captured.text.length > 16000) {
           if (current())

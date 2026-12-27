@@ -146,6 +146,38 @@ for (const phone of [undefined, PHONES[1]])
       });
     }
 
+    test('a message still on its way when the page closes is in the chat once, and leaves the box', async ({
+      page,
+    }) => {
+      await newConversation(page);
+      const chat = page.url();
+      // Row-Bot gets it only once the page is gone and has asked about it.
+      let late: Parameters<typeof page.request.post>[1];
+      let url = '';
+      await page.route(commands, async (route) => {
+        const request = route.request();
+        url = request.url();
+        late = {
+          headers: await request.allHeaders(),
+          data: request.postDataBuffer()!,
+        };
+      });
+      await composer(page).fill(MESSAGE);
+      await page.getByRole('button', { name: 'Send', exact: true }).click();
+      await expect.poll(() => url).not.toBe('');
+      await page.goto('/app-v2/');
+      await page.unroute(commands);
+      await page.goto(chat);
+      await expect(composer(page)).toHaveValue(MESSAGE);
+      expect((await page.request.post(url, late)).ok()).toBe(true);
+
+      await expect(composer(page)).toHaveValue('', { timeout: 30_000 });
+      await expect(said(page)).toHaveCount(1);
+      await expect(
+        page.getByRole('button', { name: 'Check if it was sent' }),
+      ).toHaveCount(0, { timeout: 30_000 });
+    });
+
     test('Try again starts the chat without a reload, and a message changed meanwhile is left alone', async ({
       page,
     }, info) => {

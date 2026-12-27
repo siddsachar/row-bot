@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { ClientController } from './controller';
 import { deviceDrafts } from './device-drafts';
 import { FixtureTransport } from './fixtures';
@@ -141,9 +141,76 @@ it.each([
 
     expect(open.getDraft(CHAT).text).toBe(text);
     await settled();
-    expect(localStorage).toHaveLength(0);
+    // One Row-Bot doesn't know is asked about a little longer: it can still arrive.
+    expect(localStorage).toHaveLength(status ? 0 : 1);
   },
 );
+
+/** The page closes right after Send; opened again, Row-Bot doesn't know the message yet. */
+async function closedWhileSending() {
+  let open = await page();
+  open.holdSending(CHAT, 'command-1', { text: 'On its way', attachments: [] });
+  write(open, '');
+  await settled();
+  vi.useFakeTimers();
+  onTestFinished(() => void vi.useRealTimers());
+  open = await page();
+  expect(open.getDraft(CHAT).text).toBe('On its way');
+  return open;
+}
+
+it.each([
+  ['', ''],
+  [' and what was typed after it', 'and what was typed after it'],
+])(
+  'takes a message that arrives late out of the composer again, with “%s” after it',
+  async (after, left) => {
+    const open = await closedWhileSending();
+    write(open, `On its way${after}`);
+    arrived.set('command-1', 'accepted');
+
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(open.getDraft(CHAT).text).toBe(left);
+    expect(await open.arrivedMeanwhile(CHAT)).toBe(false);
+  },
+);
+
+it('takes it out also when the page was opened once more meanwhile', async () => {
+  await closedWhileSending();
+  const open = await page();
+  expect(open.getDraft(CHAT).text).toBe('On its way');
+  arrived.set('command-1', 'accepted');
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(open.getDraft(CHAT).text).toBe('');
+  expect((await page()).getDraft(CHAT).text).toBe('');
+});
+
+it('says before a second Send that the message arrived meanwhile', async () => {
+  const open = await closedWhileSending();
+  arrived.set('command-1', 'accepted');
+
+  expect(await open.arrivedMeanwhile(CHAT)).toBe(true);
+
+  expect(open.getDraft(CHAT).text).toBe('');
+});
+
+it('leaves a message that never arrived in the composer, for the person to send', async () => {
+  const open = await closedWhileSending();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(open.getDraft(CHAT).text).toBe('On its way');
+  expect(await open.arrivedMeanwhile(CHAT)).toBe(false);
+  // Saved by Row-Bot again: this browser keeps no copy.
+  expect(localStorage).toHaveLength(0);
+});
+
+it('leaves words that were changed meanwhile alone', async () => {
+  const open = await closedWhileSending();
+  write(open, 'Something else');
+  arrived.set('command-1', 'accepted');
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(open.getDraft(CHAT).text).toBe('Something else');
+});
 
 it('keeps a message on its way while nobody can say whether it arrived', async () => {
   let open = await page();

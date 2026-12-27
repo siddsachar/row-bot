@@ -75,6 +75,7 @@ const mock = vi.hoisted(() => ({
   version: 0,
   navigate: vi.fn(),
   intent: vi.fn(),
+  arrivedMeanwhile: vi.fn(),
   controlsSettled: vi.fn(),
   workspaceFor: vi.fn(),
   waitingMessages: vi.fn(),
@@ -168,6 +169,7 @@ vi.mock('../../runtime', () => {
       computerUseCommand: mock.computerUseCommand,
       videoProject: mock.videoProject,
       intent: mock.intent,
+      arrivedMeanwhile: mock.arrivedMeanwhile,
       controlsSettled: mock.controlsSettled,
       workspaceFor: mock.workspaceFor,
       waitingMessages: mock.waitingMessages,
@@ -4908,6 +4910,45 @@ it('never sends a chat’s message again once its text was changed (U37)', async
   expect(commandReceipts.read(key)).not.toBeNull();
   expect(mock.drafts.get('conversation-a')?.text).toBe('Something else');
   expect(screen.getByRole('button', { name: 'Stop checking' })).toBeVisible();
+});
+
+it('finds out without a press about a message from before a reload, which Row-Bot was still taking in (U37)', async () => {
+  const key = idleConversation();
+  const claim = {
+    commandId: crypto.randomUUID(),
+    steeringId: crypto.randomUUID(),
+  };
+  commandReceipts.reserve(key, claim);
+  mock.receipt.mockRejectedValueOnce({ code: 'not_found' });
+  mock.receipt.mockResolvedValue({
+    command_id: claim.commandId,
+    conversation_id: 'conversation-a',
+    status: 'accepted',
+  });
+  vi.useFakeTimers();
+  onTestFinished(() => void vi.useRealTimers());
+  await act(async () => conversation());
+  expect(
+    screen.getByRole('button', { name: 'Check if it was sent' }),
+  ).toBeVisible();
+
+  await act(async () => vi.advanceTimersByTimeAsync(20_100));
+
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(commandReceipts.read(key)).toBeNull();
+  expect(mock.intent).not.toHaveBeenCalled();
+});
+
+it('doesn’t send the box’s text when it is a message that arrived after all (U37)', async () => {
+  idleConversation();
+  mock.arrivedMeanwhile.mockResolvedValueOnce(true);
+  await act(async () => conversation());
+
+  await press('Send');
+
+  expect(mock.arrivedMeanwhile).toHaveBeenCalledWith('conversation-a');
+  expect(mock.intent).not.toHaveBeenCalled();
+  expect(mock.notify.mock.calls[0][0]).toContain('already arrived');
 });
 
 it('finds a message that did arrive by its receipt, never sending it again (U37)', async () => {

@@ -56,6 +56,9 @@ import type {
   ContextUsageView,
 } from './types';
 
+/** When Row-Bot is asked again about a message a page closed on. */
+const SENDING_CHECKS_MS = [1_000, 4_000, 15_000];
+
 const INITIAL: ClientState = {
   status: 'loading',
   error: null,
@@ -2482,25 +2485,67 @@ export class ClientController {
     }
     return onTheirWay;
   }
-  /** A message this page closed on: Row-Bot has it, or its text goes back in the chat's composer. */
+  /**
+   * A message this page closed on: Row-Bot has it, or its text goes back in the
+   * chat's composer. Closed right after Send, Row-Bot can still be taking it in
+   * and not know it yet: it is asked again, and the text leaves the composer
+   * once the message is there after all, not to be sent a second time.
+   */
   private async settleSending(
     id: string,
     message: NonNullable<KeptDraft['sending']>,
+    tried = 0,
   ): Promise<void> {
-    const status = await this.receipt(message.commandId).then(
-      (receipt) => receipt.status,
-      (error) =>
-        clientError(error).code === 'not_found' ? 'rejected' : 'uncertain',
-    );
-    if (this.sending.get(id)?.commandId !== message.commandId) return;
-    if (status === 'rejected') {
+    const status = await this.messageStatus(message);
+    if (this.disposed || this.sending.get(id) !== message) return;
+    if (status === 'accepted' || status === 'completed')
+      return this.messageArrived(id, message.commandId);
+    const again = status !== 'rejected' && tried < SENDING_CHECKS_MS.length;
+    if (!message.back && (status === 'rejected' || status === 'not_found')) {
       const now = this.getDraft(id);
+      message.back = true;
       this.setDraft(id, {
         text: [message.text, now.text].filter(Boolean).join('\n\n'),
         attachments: [...message.attachments, ...now.attachments],
       });
-    } else if (status !== 'accepted' && status !== 'completed') return; // Not known yet: the text stays kept.
-    this.releaseSending(id, message.commandId);
+    }
+    if (again)
+      setTimeout(
+        () => void this.settleSending(id, message, tried + 1),
+        SENDING_CHECKS_MS[tried],
+      );
+    // Not known yet: the text stays kept.
+    else if (message.back) this.releaseSending(id, message.commandId);
+  }
+  private messageStatus = (message: { commandId: string }): Promise<string> =>
+    this.receipt(message.commandId).then(
+      (receipt) => receipt.status,
+      (error) =>
+        clientError(error).code === 'not_found' ? 'not_found' : 'uncertain',
+    );
+  /** Row-Bot has this message after all: its text, back in the composer meanwhile, leaves it. */
+  messageArrived(id: string, commandId: string): void {
+    const message = this.sending.get(id);
+    if (message?.commandId !== commandId) return;
+    const now = this.getDraft(id);
+    if (message.back && now.text.startsWith(message.text)) {
+      const sent = new Set(message.attachments.map((a) => a.attachment_ref));
+      this.setDraft(id, {
+        text: now.text.slice(message.text.length).trimStart(),
+        attachments: now.attachments.filter((a) => !sent.has(a.attachment_ref)),
+      });
+    }
+    this.releaseSending(id, commandId);
+  }
+  /** Before the composer's text is sent: whether it is a message back from a closed page that has arrived meanwhile. */
+  async arrivedMeanwhile(id: string): Promise<boolean> {
+    const message = this.sending.get(id);
+    if (!message?.back || !this.getDraft(id).text.startsWith(message.text))
+      return false;
+    const status = await this.messageStatus(message);
+    if (status !== 'accepted' && status !== 'completed') return false;
+    this.messageArrived(id, message.commandId);
+    return true;
   }
   /** This text is leaving the composer: this browser keeps it until Row-Bot has the message. */
   holdSending(

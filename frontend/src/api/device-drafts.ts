@@ -16,7 +16,8 @@ export type KeptDraft = DraftText & {
   /** The saved draft it was written over, so it can be saved without a conflict. */
   revision: string | null;
   /** A message on its way, by its command: the text comes back only if that never arrived. */
-  sending: (DraftText & { commandId: string }) | null;
+  /** `back`: its text is in the composer again, as Row-Bot didn't know it yet. */
+  sending: (DraftText & { commandId: string; back?: boolean }) | null;
   at: number;
 };
 
