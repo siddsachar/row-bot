@@ -18,6 +18,7 @@
 // Linux row-bot wrapper (shared cases: contracts/install-layout/launch-cases.json).
 // Run from a download or a disk image, it first offers to move itself to
 // Applications; already in an Applications folder (even translocated), never.
+// A Row-Bot open from there is quit first: it would go on, on the new files.
 #import <Cocoa/Cocoa.h>
 #import <Foundation/Foundation.h>
 #import <Security/Security.h>
@@ -25,6 +26,7 @@
 #import <dlfcn.h>
 #import <errno.h>
 #import <glob.h>
+#import <libproc.h>
 #import <signal.h>
 #import <stdio.h>
 #import <string.h>
@@ -415,6 +417,37 @@ static NSString *RowBotMoveFailed(NSString *step, NSString *reason, NSString **p
     return nil;
 }
 
+// The program a process runs, where its file is now; nil when it is gone or isn't this person's.
+static NSString *RowBotProgramOf(pid_t pid) {
+    char path[PROC_PIDPATHINFO_MAXSIZE];
+    int length = pid > 0 ? proc_pidpath(pid, path, sizeof(path)) : 0;
+    return length > 0 ? [[NSFileManager defaultManager] stringWithFileSystemRepresentation:path length:(NSUInteger)length] : nil;
+}
+
+static BOOL RowBotIsUnder(NSString *path, NSString *folder) {
+    char real[PATH_MAX];
+    NSString *resolved = realpath(folder.fileSystemRepresentation, real) ? @(real) : folder;
+    return [path hasPrefix:[resolved stringByAppendingString:@"/"]];
+}
+
+// Whether any program runs from folder.
+static BOOL RowBotRunsFrom(NSString *folder) {
+    int count = proc_listallpids(NULL, 0);
+    if (count <= 0) {
+        return YES;  // Not known: folder is kept.
+    }
+    // Room for the ones started meanwhile.
+    NSMutableData *pids = [NSMutableData dataWithLength:(NSUInteger)(count + 256) * sizeof(pid_t)];
+    count = proc_listallpids(pids.mutableBytes, (int)pids.length);
+    const pid_t *found = pids.bytes;
+    for (int index = 0; index < count; index++) {
+        if (RowBotIsUnder(RowBotProgramOf(found[index]), folder)) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
 // Puts a copy of source in folder as Row-Bot.app: copied under a hidden name in
 // folder, verified, then swapped in with one rename (renamex_np RENAME_SWAP, or
 // RENAME_EXCL when there is none yet), so Row-Bot.app is at every moment either
@@ -568,7 +601,13 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
         NSFileManager *fm = [NSFileManager defaultManager];
         for (NSString *name in [fm contentsOfDirectoryAtPath:versions error:nil] ?: @[]) {
             if (RowBotIsVersionName(name) && RowBotCompareVersions(name, version) != NSOrderedDescending) {
-                [fm removeItemAtPath:[versions stringByAppendingPathComponent:name] error:nil];
+                NSString *folder = [versions stringByAppendingPathComponent:name];
+                if (RowBotRunsFrom(folder)) {
+                    // An earlier Row-Bot is still open; a later start deletes it (prepareLaunch).
+                    RowBotLog(nil, @"kept_staged_version version=%@ reason=running", name);
+                    continue;
+                }
+                [fm removeItemAtPath:folder error:nil];
                 RowBotLog(nil, @"removed_staged_version version=%@", name);
             }
         }
@@ -593,6 +632,9 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
         state = RowBotNewState(self.seedVersion);
         RowBotWriteState(state);
         active = self.seedVersion;
+    } else if ([active isEqualToString:self.seedVersion] && !RowBotVersionOrNil(state[@"previous"])) {
+        // What an earlier start kept because it still ran.
+        [self removeStagedVersionsUpTo:self.seedVersion];
     }
 
     NSInteger launches = MAX(0, RowBotIntegerValue(state[@"unverified_launches"]));
@@ -764,6 +806,39 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
     return plan == RowBotMovePlanOffer;
 }
 
+// Whether the app at path is open: an app started from it, or this data folder's launcher running its files.
+- (BOOL)isOpenFrom:(NSString *)path {
+    for (NSRunningApplication *app in [NSRunningApplication runningApplicationsWithBundleIdentifier:RowBotBundleIdentifier]) {
+        if (app.processIdentifier != getpid() && !app.terminated &&
+            RowBotIsUnder(RowBotProgramOf(app.processIdentifier), path)) {
+            return YES;
+        }
+    }
+    pid_t launcher = (pid_t)RowBotIntegerValue([self launcherState][@"pid"]);
+    return launcher > 1 && launcher != getpid() && RowBotIsUnder(RowBotProgramOf(launcher), path);
+}
+
+// Quits the Row-Bot open from path, as its own Quit does (this version's launcher asks it), and waits until its
+// programs have ended. NO when it is still open then: nothing is ended by force, and a copy on another data folder
+// isn't asked.
+- (BOOL)closeRowBotAt:(NSString *)path {
+    if (![self isOpenFrom:path]) {
+        return YES;
+    }
+    RowBotLog(self.dataDir, @"closing_open_app path=%@", path);
+    self.versionDir = self.seedDir;
+    NSTask *quit = [self startPythonLauncherWithArguments:@[@"--quit"]];
+    [quit waitUntilExit];
+    int code = quit ? quit.terminationStatus : -1;
+    // Its app ends a moment after its launcher.
+    for (int waited = 0; code == 0 && waited < 60 && [self isOpenFrom:path]; waited++) {
+        [NSThread sleepForTimeInterval:0.25];
+    }
+    BOOL open = [self isOpenFrom:path];
+    RowBotLog(self.dataDir, @"open_app_%@ quit_code=%d", open ? @"still_open" : @"closed", code);
+    return !open;
+}
+
 - (void)showError:(NSString *)message {
     NSAlert *alert = [[NSAlert alloc] init];
     alert.messageText = RowBotAppName;
@@ -778,12 +853,22 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
     }
     NSString *source = [[NSBundle mainBundle] bundlePath];
     NSString *original = RowBotOriginalBundlePath(source);
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *applications = @"/Applications";
+    if (![fm isWritableFileAtPath:applications]) {
+        applications = [NSHomeDirectory() stringByAppendingPathComponent:@"Applications"];
+    }
+    NSString *installed = [applications stringByAppendingPathComponent:@"Row-Bot.app"];
     RowBotLog(self.dataDir, @"move_offered bundle=%@ original=%@", source, original);
     [NSApp activateIgnoringOtherApps:YES];
     NSAlert *alert = [[NSAlert alloc] init];
     alert.messageText = @"Move Row-Bot to your Applications folder?";
     alert.informativeText = @"Row-Bot is running from a download or a disk image. From Applications it starts "
                             @"from the same place every time and can keep itself up to date.";
+    if ([self isOpenFrom:installed]) {
+        alert.informativeText = @"Row-Bot is open from there. It closes first, which stops a reply, workflow or other "
+                                @"work it is doing now. Your chats, memories and settings stay.";
+    }
     [alert addButtonWithTitle:@"Move to Applications"];
     [alert addButtonWithTitle:@"Not Now"];
     alert.showsSuppressionButton = YES;
@@ -796,11 +881,17 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
         return NO;
     }
 
-    NSFileManager *fm = [NSFileManager defaultManager];
-    NSString *applications = @"/Applications";
-    if (![fm isWritableFileAtPath:applications]) {
-        applications = [NSHomeDirectory() stringByAppendingPathComponent:@"Applications"];
-        RowBotEnsureDirectory(applications);
+    RowBotEnsureDirectory(applications);
+    while (![self closeRowBotAt:installed]) {
+        NSAlert *open = [[NSAlert alloc] init];
+        open.messageText = @"Row-Bot is still open";
+        open.informativeText = @"Quit it from its icon in the menu bar, then choose Try Again. Nothing has changed yet.";
+        [open addButtonWithTitle:@"Try Again"];
+        [open addButtonWithTitle:@"Cancel"];
+        if ([open runModal] != NSAlertFirstButtonReturn) {
+            RowBotLog(self.dataDir, @"move_cancelled reason=still_open");
+            return NO;
+        }
     }
     // The app already in Applications is replaced only by a verified copy, and
     // trashed only once that copy is in its place.
@@ -1650,6 +1741,11 @@ static int RowBotInstallCopyCommand(int argc, const char *argv[]) {
     }
     NSString *displaced = nil;
     NSString *problem = nil;
+    RowBotHost *host = [[RowBotHost alloc] init];
+    if (![host closeRowBotAt:[@(argv[3]) stringByAppendingPathComponent:@"Row-Bot.app"]]) {
+        fprintf(stderr, "row-bot: Row-Bot is still open. Quit it, then try again. Nothing was changed.\n");
+        return 1;
+    }
     NSString *installed = RowBotInstallCopy([NSString stringWithUTF8String:argv[2]], [NSString stringWithUTF8String:argv[3]],
                                             [NSString stringWithUTF8String:argv[4]], &displaced, &problem);
     if (!installed) {
