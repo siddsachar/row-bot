@@ -38,9 +38,14 @@ export function noticesAbove(element: Element | null) {
   // Its own size, and that of what holds it (a bottom panel or the keyboard
   // moves it). Its border box: the install notice raises a composer with
   // padding alone.
+  // The notices move a frame later, as they watch their own size too.
+  let frame = 0;
   const observer =
     typeof ResizeObserver === 'function'
-      ? new ResizeObserver(publish)
+      ? new ResizeObserver(() => {
+          cancelAnimationFrame(frame);
+          frame = requestAnimationFrame(publish);
+        })
       : undefined;
   observer?.observe(element, { box: 'border-box' });
   // A bar that sticks to the foot of what scrolls rises a little at its end.
@@ -59,6 +64,7 @@ export function noticesAbove(element: Element | null) {
   window.addEventListener('resize', publish);
   return () => {
     observer?.disconnect();
+    cancelAnimationFrame(frame);
     for (const scroller of scrollers)
       scroller.removeEventListener('scroll', publish);
     window.removeEventListener('resize', publish);

@@ -1341,7 +1341,7 @@ small {
   position: fixed;
   z-index: 66;
   /* Between the top of the screen and what they clear, however little that
-     leaves: a long one, or large text, scrolls inside its notice. */
+     leaves. Each keeps its height: where not all fit, the list scrolls. */
   top: max(8px, env(safe-area-inset-top));
   bottom: min(
     max(var(--notice-floor), calc(var(--composer-clearance, 0px) + 8px)),
@@ -1350,6 +1350,7 @@ small {
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
+  container-type: size;
   inset-inline: 0;
   width: min(420px, calc(100vw - 32px));
   margin-inline: auto;
@@ -1409,14 +1410,24 @@ html[data-pwa-status] .composer {
     var(--pwa-status-height, 0px) + 12px + 8px + env(safe-area-inset-bottom)
   );
 }
-/* The region the toast library wraps the list in shrinks with it. */
-.notification-layer > [role='region'],
+/* The region the toast library wraps the list in: scrolled to its end, where
+   the newest is. Only where not all fit, as scrolling cuts their shadows. */
+.notification-layer > [role='region'] {
+  display: flex;
+  flex-direction: column-reverse;
+  min-height: 0;
+}
+.notification-layer[data-crowded] > [role='region'] {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  pointer-events: auto;
+}
 .toast-viewport {
   display: flex;
+  flex: none;
   flex-direction: column;
   gap: 8px;
   width: 100%;
-  min-height: 0;
   padding: 0;
   margin: 0;
   list-style: none;
@@ -1428,7 +1439,9 @@ html[data-pwa-status] .composer {
   /* It may be narrower than its longest word (a path, a link), which wraps,
      so a notice never runs off a zoomed phone screen. */
   min-width: 0;
-  min-height: 0;
+  flex: none;
+  /* Taller than all the room there is, its words scroll beside its buttons. */
+  max-height: 100cqh;
   align-items: center;
   justify-content: space-between;
   gap: 12px;

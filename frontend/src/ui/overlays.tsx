@@ -70,6 +70,40 @@ export type NoticeAction = {
    */
   onEnd?: () => void;
 };
+/** Whether what is in an element (*inside* it, where that grows by itself) is taller than the element. */
+function useOverflowing(
+  element: HTMLElement | null,
+  inside?: HTMLElement | null,
+): boolean {
+  const [overflowing, setOverflowing] = useState(false);
+  useLayoutEffect(() => {
+    if (!element || typeof ResizeObserver === 'undefined') return;
+    const read = () =>
+      setOverflowing(element.scrollHeight > element.clientHeight + 1);
+    const observer = new ResizeObserver(read);
+    observer.observe(element);
+    if (inside) observer.observe(inside);
+    read();
+    return () => observer.disconnect();
+  }, [element, inside]);
+  return Boolean(element) && overflowing;
+}
+
+/** A notice's words. Where they scroll, a keyboard reaches them. */
+function NoticeMessage({ children }: { children: string }) {
+  const [element, setElement] = useState<HTMLElement | null>(null);
+  const scrolls = useOverflowing(element);
+  return (
+    <Toast.Description
+      ref={setElement}
+      className="toast-message"
+      {...(scrolls && { tabIndex: 0, role: 'group', 'aria-label': 'Notice' })}
+    >
+      {children}
+    </Toast.Description>
+  );
+}
+
 type Notice = {
   id: number;
   message: string;
@@ -268,6 +302,12 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
   // waiting to delete would never end. So before a notice's own button closes
   // it, focus goes back where it was before it entered the notices.
   const layer = useRef<HTMLDivElement>(null);
+  // Not all fit: their list scrolls.
+  const [list, setList] = useState<HTMLElement | null>(null);
+  const crowded = useOverflowing(
+    notices.length > 0 && list ? list.parentElement : null,
+    list,
+  );
   const focusBefore = useRef<HTMLElement | null>(null);
   const releaseFocus = () => {
     const active = document.activeElement;
@@ -424,13 +464,18 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
             ref={layer}
             className="notification-layer"
             hidden={noticesWait || notices.length === 0}
+            data-crowded={crowded || undefined}
             onFocus={(event) => {
               const from = event.relatedTarget;
               if (from instanceof HTMLElement && !layer.current?.contains(from))
                 focusBefore.current = from;
             }}
           >
-            <Toast.Viewport className="toast-viewport" label="Notifications" />
+            <Toast.Viewport
+              ref={setList}
+              className="toast-viewport"
+              label="Notifications"
+            />
           </div>
           {!noticesWait &&
             notices.map((notice) => (
@@ -452,9 +497,7 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
                   if (!value) finish(notice.id, false);
                 }}
               >
-                <Toast.Description className="toast-message">
-                  {notice.message}
-                </Toast.Description>
+                <NoticeMessage>{notice.message}</NoticeMessage>
                 {notice.action &&
                   (() => {
                     const { label, title } = notice.action;
