@@ -17,6 +17,7 @@ import type {
   ProviderEndpointFields,
 } from '../../api/types';
 import { clientError } from '../../api/errors';
+import { readFirst } from '../../api/read-place';
 import {
   Button,
   CompactAction,
@@ -384,15 +385,20 @@ export default function ProviderConfiguration(
     }
     if (!page || locked || visionAsked.current === openVisionInput) return;
     visionAsked.current = openVisionInput;
+    const named = (row: ProviderConfigurationPage['items'][number]) =>
+      row.fields.endpoint_id === openVisionInput;
     const abort = session.read();
-    // Asked for by its id: the list shows only its first endpoints.
-    void loadEndpoints(openVisionInput, undefined, abort.signal)
+    // The list shows only its first endpoints: another is asked for by its id.
+    // It is what the person pressed for, so neither read waits behind the page's.
+    void Promise.resolve(
+      page.items.some(named)
+        ? page
+        : loadEndpoints(openVisionInput, undefined, readFirst(abort.signal)),
+    )
       .then((found) => {
         const now = session.getSnapshot();
         if (abort.signal.aborted || !now.active) return;
-        const item = found.items.find(
-          (row) => row.fields.endpoint_id === openVisionInput,
-        );
+        const item = found.items.find(named);
         // Unsaved changes in the form stay as they are.
         if (item && !(now.editing && now.dirty)) {
           setAtVision(openVisionInput);
@@ -448,7 +454,7 @@ export default function ProviderConfiguration(
       const result = await props.load(
         session.getSnapshot().query,
         cursor,
-        abort.signal,
+        openVisionInput ? readFirst(abort.signal) : abort.signal,
       );
       if (abort.signal.aborted || !session.getSnapshot().active) return;
       if (cursor && result.revision !== session.getSnapshot().page?.revision)

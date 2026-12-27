@@ -1117,6 +1117,9 @@ describe('Vision input from a chat', () => {
     view.rerender(
       <ProviderConfiguration {...props} compact openVisionInput="synthetic" />,
     );
+    expect(await screen.findByLabelText('Vision input')).toBeVisible();
+    // It is in the list already: only the list and the removed one were read.
+    expect(props.load).toHaveBeenCalledTimes(2);
     fireEvent.change(await screen.findByLabelText('Vision input'), {
       target: { value: 'on' },
     });
