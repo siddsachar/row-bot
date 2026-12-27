@@ -317,6 +317,29 @@ test.describe('at 360, text twice the size', () => {
     }
   });
 
+  test('a new Buddy look: its description and every body stay on the screen', async ({
+    page,
+  }, info) => {
+    await page.goto('/app-v2/settings/buddy');
+    await page.getByRole('button', { name: /New look/ }).click();
+    const sheet = page.getByRole('dialog', { name: 'New look', exact: true });
+    const bodies = sheet
+      .getByRole('radiogroup', { name: 'Body' })
+      .getByRole('radio');
+    await expect(bodies).toHaveCount(4);
+    await largeText(page);
+    await screenshot(page, info, 'phone-large-text-new-look');
+    const { width } = page.viewportSize()!;
+    for (const part of [
+      sheet.getByRole('textbox', { name: 'Describe your Buddy' }),
+      ...(await bodies.all()),
+    ]) {
+      const { x, width: wide } = await box(part);
+      expect(x).toBeGreaterThanOrEqual(0);
+      expect(x + wide).toBeLessThanOrEqual(width);
+    }
+  });
+
   test('Recent, on Home and in a new chat: the time goes under the name', async ({
     page,
   }, info) => {

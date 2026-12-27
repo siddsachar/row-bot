@@ -221,6 +221,16 @@
     flex-shrink: 1;
     white-space: normal;
   }
+  /* A new look's description and bodies stay inside the form. */
+  html[data-large-text] .buddy-hatch > .field {
+    min-width: 0;
+  }
+  html[data-large-text] .buddy-hatch textarea {
+    max-width: 100%;
+  }
+  html[data-large-text] .buddy-hatch .segmented {
+    flex-wrap: wrap;
+  }
   /* Buddy's looks: as many side by side as their names have room for. */
   html[data-large-text]
     .settings-page-content
