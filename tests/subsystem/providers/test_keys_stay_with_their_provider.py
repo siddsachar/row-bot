@@ -104,9 +104,15 @@ def _document_chat(provider: str, model: str) -> Callable:
 
 
 def _search(model: str) -> Callable:
-    def call(_monkeypatch: pytest.MonkeyPatch, _asked: Asked) -> None:
+    def call(monkeypatch: pytest.MonkeyPatch, _asked: Asked) -> None:
+        import tiktoken
+
         from row_bot.embedding_providers import _build_cloud_provider
 
+        # LangChain counts tokens before it asks; the real word list is a download the first time.
+        words = tiktoken.Encoding("bytes", pat_str=r"(?s).", mergeable_ranks={bytes([n]): n for n in range(256)},
+                                  special_tokens={})
+        monkeypatch.setattr(tiktoken, "encoding_for_model", lambda _model: words)
         provider = _build_cloud_provider({"provider": "cloud", "cloud_model": model, "dimension": None})
         for ask in (lambda: provider.embed_query("hi"), lambda: asyncio.run(provider.aembed_query("hi"))):
             with contextlib.suppress(Exception):
