@@ -417,7 +417,10 @@
 /* Export: the formats are the presets; one click exports. */
 .export-formats {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  grid-template-columns: repeat(
+    auto-fit,
+    minmax(calc(96 * var(--text-px)), 1fr)
+  );
   gap: 6px;
 }
 .export-result {

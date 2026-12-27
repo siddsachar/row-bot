@@ -8,7 +8,12 @@ import {
 } from './evidence';
 import { onPhone, PHONES, smallControls } from './phone-helpers';
 import { fixtureHeaders } from './surface-helpers';
-import { composer, newConversation, openAddResource } from './unified-helpers';
+import {
+  composer,
+  newConversation,
+  openAddResource,
+  openConversation,
+} from './unified-helpers';
 
 // A phone whose person chose another text size. Smaller: everything stays 44px
 // for a finger. Twice the size: names take a second line,
@@ -347,6 +352,32 @@ test.describe('at 360, text twice the size', () => {
     ).toBeGreaterThanOrEqual(await bottom(name));
     await name.fill('Allotment plan');
     await screenshot(page, info, 'phone-large-text-add-resource');
+  });
+
+  test('exporting a design: each format’s name stays on its own button', async ({
+    page,
+  }, info) => {
+    const seeded = await page.request.post('/__a2_fixture/seed', {
+      headers: fixtureHeaders(),
+    });
+    expect(seeded.ok()).toBe(true);
+    await openConversation(page, 'a2-design-chat');
+    await page.getByRole('button', { name: /^Working on / }).tap();
+    await page.getByRole('button', { name: 'Share or export' }).tap();
+    await page.getByRole('menuitem', { name: 'Export…' }).tap();
+    const formats = page
+      .getByRole('group', { name: 'Export format' })
+      .getByRole('button');
+    await expect(formats.first()).toBeVisible();
+    await largeText(page);
+    await screenshot(page, info, 'phone-large-text-export');
+    expect(
+      await formats.evaluateAll((buttons) =>
+        buttons
+          .filter((button) => button.scrollWidth > button.clientWidth)
+          .map((button) => button.textContent),
+      ),
+    ).toEqual([]);
   });
 
   test('in Settings, a control never lies on words: it goes under them', async ({

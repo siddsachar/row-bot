@@ -229,9 +229,10 @@
     > .input {
     flex: 1 1 10rem;
   }
-  /* Its button comes after the form: held at the foot, it lies on the field
-     the person types in. */
-  html[data-large-text] .resource-setup .setup-submit {
+  /* A form's button comes after it: held at the foot, it lies on the words or
+     the field above. */
+  html[data-large-text]
+    :is(.resource-setup .setup-submit, .try-in-sandbox .app-dialog-actions) {
     position: static;
   }
   /* A choice too long for its line wraps rather than lose its end. */
