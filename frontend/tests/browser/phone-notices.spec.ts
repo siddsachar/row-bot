@@ -44,9 +44,13 @@ async function tell(page: Page, said = true): Promise<number> {
   return ((await posted.json()) as { id?: number }).id ?? 0;
 }
 
-/** How much of *target* a notice covers, up and down. */
-async function covered(page: Page, target: Locator): Promise<number> {
-  const over = await notice(page).last().boundingBox();
+/** How much of *target* the notice, or what else is *above* it, covers, up and down. */
+async function covered(
+  page: Page,
+  target: Locator,
+  above = notice(page).last(),
+): Promise<number> {
+  const over = await above.boundingBox();
   const under = await target.boundingBox();
   if (!over || !under) return NaN;
   return Math.max(
@@ -179,9 +183,10 @@ for (const phone of PHONES)
       await staysClear(page, info, `notice-design-large-${width}`, [dock]);
     });
 
-    test('what Buddy brings up keeps its buttons in reach', async ({
+    test('what Buddy brings up covers nothing at the foot of a page, and keeps its buttons in reach', async ({
       page,
     }, info) => {
+      await installVisualViewportFixture(page);
       await page.route('**/api/v1/proactive/settings', async (route) => {
         const response = await route.fetch();
         await route.fulfill({
@@ -216,14 +221,81 @@ for (const phone of PHONES)
           },
         });
       });
+      await page.route('**/api/v1/proactive/moments/*/feedback', (route) =>
+        route.fulfill({ json: {} }),
+      );
       await page.goto('/app-v2/');
       const strip = page.getByRole('dialog', { name: /Priya Shah/ });
+      const act = strip.getByRole('button', { name: 'Review draft' });
+      const notNow = strip.getByRole('button', { name: 'Not now' });
       await expect(strip).toBeVisible({ timeout: 20_000 });
       // Read, so it stays.
-      await strip.getByRole('button', { name: 'Review draft' }).focus();
-      await staysClear(page, info, `notice-buddy-${width}`, [strip]);
-      await largeText(page);
-      await staysClear(page, info, `notice-buddy-large-${width}`, [strip]);
+      await act.focus();
+      const box = page.locator('.phone-ask');
+      const field = page.getByRole('textbox', { name: 'Ask Row-Bot' });
+      // A finger lands on each of them, not on what lies over it.
+      const inReach = async (name: string, more: Locator[]) => {
+        await expect.poll(() => covered(page, box, strip)).toBe(0);
+        for (const button of [act, notNow, ...more]) {
+          await expect(button).toBeInViewport({ ratio: 1 });
+          await button.tap({ trial: true });
+        }
+        await assertNoOverflow(page);
+        await screenshot(page, info, name);
+      };
+      const add = box.getByRole('button', { name: /^Add / });
+      const start = box.getByRole('button', { name: 'Start chat' });
+      await inReach(`buddy-home-${width}`, [field, add]);
+      await staysClear(page, info, `notice-buddy-${width}`, [strip, box]);
+      await field.fill('Plan the launch');
+      await field.focus();
+      await setVisualViewportHeight(page, height - KEYBOARD);
+      await expect(page.locator('html')).toHaveAttribute(
+        'data-virtual-keyboard',
+      );
+      await inReach(`buddy-keyboard-${width}`, [field, add, start]);
+      const large = await largeText(page);
+      await inReach(`buddy-keyboard-large-${width}`, [field, add, start]);
+      await staysClear(
+        page,
+        info,
+        `notice-buddy-keyboard-large-${width}`,
+        [strip, box],
+        height - KEYBOARD,
+      );
+      await act.focus();
+      await setVisualViewportHeight(page, height);
+      await inReach(`buddy-home-large-${width}`, [field, add, start]);
+      await staysClear(page, info, `notice-buddy-large-${width}`, [strip, box]);
+      await large.evaluate((style) => (style as Element).remove());
+      // On its side, the strip gives way to the box while the keyboard is up.
+      await page.setViewportSize({ width: 667, height: 375 });
+      await setVisualViewportHeight(page, 375);
+      await inReach(`buddy-side-${width}`, [field, add, start]);
+      await field.focus();
+      await setVisualViewportHeight(page, 175);
+      await expect(strip).toBeHidden();
+      for (const button of [add, start]) {
+        await expect(button).toBeInViewport({ ratio: 1 });
+        await button.tap({ trial: true });
+      }
+      await setVisualViewportHeight(page, height);
+      await page.setViewportSize({ width, height });
+      await expect(strip).toBeVisible();
+      // The other places of the tab bar end above it too.
+      for (const tab of ['Chats', 'Workflows', 'Settings']) {
+        await page
+          .getByRole('navigation', { name: 'Main' })
+          .getByRole('link', { name: tab })
+          .tap();
+        await expect(strip).toBeVisible();
+        await expect
+          .poll(() => covered(page, page.locator('.workspace-columns'), strip))
+          .toBe(0);
+        await screenshot(page, info, `buddy-${tab.toLowerCase()}-${width}`);
+      }
+      await notNow.tap();
+      await expect(strip).toHaveCount(0);
     });
 
     for (const [name, text, answer] of [

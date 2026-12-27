@@ -13,9 +13,9 @@ const NARROW = '(max-width: 1023px)';
 
 /**
  * Phones and narrow windows: the sidebar's Buddy is in a drawer, so a
- * moment Buddy delivers shows as a strip above the tab bar instead. Never
- * inside a conversation (it would cover the composer); one action and Not
- * now; it fades like the bubble.
+ * moment Buddy delivers shows as a strip above the tab bar instead. On a
+ * phone the page ends above it and it covers nothing. Never inside a
+ * conversation; one action and Not now; it fades like the bubble.
  */
 export function MomentStrip({ hidden = false }: { hidden?: boolean }) {
   const narrow = useMedia(NARROW);
