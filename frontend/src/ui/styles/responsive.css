@@ -242,7 +242,7 @@
 }
 .dialog.drawer .dialog-title {
   font-size: var(--text-15);
-  line-height: 22px;
+  line-height: calc(22 * var(--text-px));
 }
 /* The header's Back closes the drawer; no second Close in a footer. */
 .dialog.drawer > .dialog-footer {

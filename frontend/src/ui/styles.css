@@ -967,14 +967,15 @@ h1 {
   line-height: 32px;
   font-weight: 600;
 }
+/* A phone's large text raises many a heading's size but not this line. */
 h2 {
   font-size: 20px;
-  line-height: 28px;
+  line-height: max(28px, 1.2em);
   font-weight: 600;
 }
 h3 {
   font-size: 16px;
-  line-height: 24px;
+  line-height: max(24px, 1.2em);
   font-weight: 600;
 }
 small {

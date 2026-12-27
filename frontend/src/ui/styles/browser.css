@@ -378,7 +378,7 @@
   color: var(--text-primary);
   font-size: var(--text-14);
   font-weight: var(--weight-semibold);
-  line-height: 20px;
+  line-height: calc(20 * var(--text-px));
 }
 .browser-step-site {
   overflow: hidden;
@@ -393,7 +393,7 @@
   max-width: 100%;
   color: var(--text-secondary);
   font-size: var(--text-13);
-  line-height: 20px;
+  line-height: calc(20 * var(--text-px));
   text-overflow: ellipsis;
   white-space: nowrap;
 }

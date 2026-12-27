@@ -680,7 +680,7 @@
   background: var(--accent-subtle);
   color: var(--text-secondary);
   font-size: var(--text-14);
-  line-height: 20px;
+  line-height: calc(20 * var(--text-px));
 }
 .first-run-view-only > svg {
   flex: none;
@@ -697,7 +697,7 @@
   margin: 0;
   color: var(--text-muted);
   font-size: var(--text-13);
-  line-height: 20px;
+  line-height: calc(20 * var(--text-px));
 }
 .host-trial-note > svg {
   flex: none;
