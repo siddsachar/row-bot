@@ -496,7 +496,7 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **A calmer, tighter look** - text, icons and buttons on a phone are smaller and the same size everywhere, on one
   background, with a box only around what needs you. The filters in Chats, Files, Workflows, Knowledge, Apps and Skills
   are icons, and the chosen one says its name. Sheets and menus follow the same sizes. Everything is as easy to hit as
-  before. In **Apps**, the other filters are inside the search box and **Advanced** is in the header's **⋯**. Who made
+  before. In **Apps**, the other filters are inside the search box once you type, and **Advanced** is in the header's **⋯**. Who made
   an app, whether it is out of date and what it may do still show without a tap. In a chat, the message field is one
   row until you type, and a new chat's suggestions are names: a tap puts the whole message in the field to read first.
 - **Your phone's text size** - on an Android phone, Row-Bot now follows the text size set on the phone, larger and

@@ -499,12 +499,17 @@ it('says nothing about updates when this Row-Bot does not download them itself',
 });
 
 it('never traps the person: Set up later and the custom endpoint link', () => {
+  mock.controller.getSnapshot.mockReturnValue({
+    handshake: { instance_id: 'server-a' },
+  });
   show();
   expect(
     screen.getByRole('link', { name: 'Other (custom endpoint)' }),
   ).toHaveAttribute('href', '/settings/models?add=custom-endpoint');
   fireEvent.click(screen.getByRole('button', { name: 'Set up later' }));
   expect(sessionStorage.getItem(SETUP_LATER_KEY)).toBe('1');
+  // A new window of this browser doesn't start at Setup again.
+  expect(localStorage.getItem(SETUP_LATER_KEY)).toBe('server-a');
   expect(location()).toBe('/');
 });
 
