@@ -28,6 +28,25 @@ _FULL_AUTONOMY_REFUSAL = (
 )
 
 
+# The messages each chat last saw a workflow send, by (chat, workflow): new ones written from an older read
+# would put back what the person changed in the editor since.
+_messages_seen: dict[tuple[str, str], list[str]] = {}
+
+
+def _saw_messages(task: dict) -> None:
+    from row_bot.tool_outputs import current_thread_id
+
+    _messages_seen[(str(current_thread_id() or ""), str(task["id"]))] = list(task.get("prompts") or [])
+
+
+def _messages_changed(task: dict) -> bool:
+    """Whether the workflow sends something this chat hasn't seen."""
+    from row_bot.tool_outputs import current_thread_id
+
+    now = list(task.get("prompts") or [])
+    return bool(now) and _messages_seen.get((str(current_thread_id() or ""), str(task["id"]))) != now
+
+
 # ── Pydantic schemas ─────────────────────────────────────────────────────────
 
 # An agent never chooses Hands-off for a workflow: only the person does, in the app.
@@ -192,6 +211,7 @@ def _task_create(
         task = tasks_db.get_task(task_id)
         if not task:
             return f"Task created with ID: {task_id}"
+        _saw_messages(task)
 
         parts = ["Task created successfully."]
         parts.append(f"  ID: {task_id}")
@@ -284,6 +304,7 @@ def _task_detail(task_id: str) -> str:
     t = tasks_db.get_task(task_id)
     if not t:
         return f"Task '{task_id}' not found. Use task_list to see available tasks."
+    _saw_messages(t)
     conversation = str(t.get("persistent_thread_id") or "")
     detail = {
         "id": t["id"],
@@ -356,6 +377,11 @@ def _task_update(
     task = tasks_db.get_task(task_id)
     if not task:
         return f"Task '{task_id}' not found. Use task_list to see available tasks."
+    if prompts is not None and list(prompts) != list(task.get("prompts") or []) and _messages_changed(task):
+        _saw_messages(task)
+        return ("Nothing was changed: you haven't seen this workflow's messages as they are now; the person may have "
+                f"edited them. They are: {json.dumps(task['prompts'], ensure_ascii=False)}. Make your change to "
+                "these, keep what the person wrote, then call again.")
 
     noted = ""
     if notes is not None:
@@ -409,6 +435,8 @@ def _task_update(
     try:
         tasks_db.update_task(task_id, **updates)
         task = tasks_db.get_task(task_id)
+        if "prompts" in updates:
+            _saw_messages(task)
         parts = [f"Updated task '{task['icon']} {task['name']}'."]
         if "name" in updates:
             parts.append(f"  Name: {updates['name']}")

@@ -9,7 +9,7 @@ import {
 import { Profiler } from 'react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
-import { afterEach, expect, it, vi } from 'vitest';
+import { describe, afterEach, expect, it, vi } from 'vitest';
 import type {
   ArtifactAuthoring,
   ArtifactEditingState,
@@ -2317,4 +2317,110 @@ it('ends Edit chosen at tablet width when the window narrows to a phone, and its
   } finally {
     screenWidth.restore();
   }
+});
+
+describe('text typed in the page while Row-Bot changes the design', () => {
+  const heading = 'a'.repeat(64);
+  const typed = {
+    type: 'text-edit',
+    detail: {
+      oldText: 'Launch day',
+      newText: 'Launch week',
+      elementInfo: { tag: 'h1', elementId: heading },
+    },
+  };
+
+  async function typing(edit: NonNullable<ArtifactPreviewProps['edit']>) {
+    let version = 1;
+    const load = vi.fn<ArtifactPreviewProps['load']>(async () => ({
+      ...snapshot(),
+      resource_revision: `resource-${version}`,
+      preview_revision: String(version).repeat(64),
+      html: `<html><body>Version ${version}</body></html>`,
+    }));
+    const panel = () => (
+      <ArtifactPreview
+        resourceId="deck-a"
+        resourceRevision={`resource-${version}`}
+        visible
+        load={load}
+        loadEditing={vi.fn(async () => editing())}
+        edit={edit}
+      />
+    );
+    const view = render(panel());
+    await act(async () => undefined);
+    await act(async () =>
+      fireEvent.click(screen.getByRole('radio', { name: 'Edit' })),
+    );
+    const identity = load.mock.calls.at(-1)![3]!;
+    const frame = () =>
+      screen.getByTitle<HTMLIFrameElement>('Slide preview: Opening');
+    const says = (message: Record<string, unknown>) =>
+      act(async () => {
+        const event = bridgeEvent(frame(), identity, message);
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            source: event.source,
+            origin: event.origin,
+            data: { ...(event.data as object), revision: '1'.repeat(64) },
+          }),
+        );
+      });
+    await says({ type: 'edit-start', detail: { tag: 'h1' } });
+    // Row-Bot saves a change while the person types.
+    version = 2;
+    await act(async () => view.rerender(panel()));
+    return { frame, says };
+  }
+
+  it('keeps the page being typed in, then saves the text on the newer design', async () => {
+    const edit = vi.fn(async () => receipt('resource-3'));
+    const { frame, says } = await typing(edit);
+    expect(frame().srcdoc).toContain('Version 1');
+
+    await says(typed);
+
+    expect(edit).toHaveBeenCalledWith(
+      {
+        operation: 'text',
+        page_id: 'slide-0',
+        element_id: heading,
+        text: 'Launch week',
+        expected_text: 'Launch day',
+      },
+      'resource-1',
+    );
+    await waitFor(() => expect(frame().srcdoc).toContain('Version 2'));
+  });
+
+  it('shows the newer design once the person stops without a change', async () => {
+    const edit = vi.fn();
+    const { frame, says } = await typing(edit);
+    await says({ type: 'edit-cancel' });
+    expect(frame().srcdoc).toContain('Version 2');
+    expect(edit).not.toHaveBeenCalled();
+  });
+
+  it('gives the text back when Row-Bot changed the same text', async () => {
+    const writeText = vi.fn(async () => undefined);
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    const { says } = await typing(
+      vi.fn(async () => {
+        throw { code: 'resource_revision_conflict' };
+      }),
+    );
+    await says(typed);
+    expect(
+      screen.getByText(
+        /This text was changed while you were typing, so yours wasn’t saved/,
+      ),
+    ).toBeInTheDocument();
+    await act(async () =>
+      fireEvent.click(screen.getByRole('button', { name: 'Copy my text' })),
+    );
+    expect(writeText).toHaveBeenCalledWith('Launch week');
+    expect(screen.getByText('Copied.')).toBeInTheDocument();
+    vi.unstubAllGlobals();
+  });
 });

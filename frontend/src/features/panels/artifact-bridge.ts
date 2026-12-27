@@ -14,7 +14,9 @@ export type ArtifactBridgeMessage =
       /** How it looks now, for the inspector's controls to start from. */
       look: DesignLook;
     }
-  | { type: 'edit'; elementId: string; text: string }
+  | { type: 'edit'; elementId: string; text: string; before?: string }
+  /** The person is typing over text in the page, or stopped without a change. */
+  | { type: 'typing'; active: boolean }
   | { type: 'unavailable' }
   | { type: 'undo' }
   | { type: 'redo' };
@@ -112,6 +114,8 @@ export function artifactBridgeMessage(
       ? { type: value.type === 'designer-undo-shortcut' ? 'undo' : 'redo' }
       : null;
   const detail = value.detail;
+  if (value.type === 'edit-start') return { type: 'typing', active: true };
+  if (value.type === 'edit-cancel') return { type: 'typing', active: false };
   if (!detail || typeof detail !== 'object' || Array.isArray(detail))
     return null;
   const fields = detail as Record<string, unknown>;
@@ -155,6 +159,9 @@ export function artifactBridgeMessage(
       type: 'edit',
       elementId: elementId as string,
       text: fields.newText,
+      ...(typeof fields.oldText === 'string' && fields.oldText.length <= 20000
+        ? { before: fields.oldText }
+        : {}),
     };
   return null;
 }

@@ -408,6 +408,12 @@ def _matches_old_content(tag: Tag, tag_name: str, old_text: str) -> bool:
     old_plain_text = BeautifulSoup(old_text, "html.parser").get_text(" ", strip=True)
     return bool(old_plain_text) and _normalized_html_text(tag.get_text(" ", strip=True)) == _normalized_html_text(old_plain_text)
 
+def has_text_element(html: str, tag: str, text: str) -> bool:
+    """Whether a page still has a *tag* element that reads exactly *text*."""
+    soup = BeautifulSoup(html, "html.parser")
+    return any(_matches_old_content(candidate, tag, text) for candidate in soup.find_all(tag))
+
+
 def patch_html_text(html: str, xpath: str, tag: str,
                     old_text: str, new_text: str) -> str:
     """Apply a text edit from the inline editor to the page HTML.

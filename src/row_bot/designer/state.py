@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 import uuid
 
@@ -410,6 +410,14 @@ class DesignerInteraction:
         )
 
 
+def _page_changes(value: object) -> dict[str, dict[str, str]]:
+    """A saved design's page changes; anything malformed is left out."""
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): {"by": str(item["by"]), "at": str(item["at"])} for key, item in value.items()
+            if isinstance(item, dict) and item.get("by") and item.get("at")}
+
+
 @dataclass
 class DesignerProject:
     """A multi-page design project with brand configuration."""
@@ -439,6 +447,10 @@ class DesignerProject:
     interactions: list[DesignerInteraction] = field(default_factory=list)
     # Bumped when runtime_bridge.js schema breaks back-compat.
     runtime_version: str = "0"
+    # Who last changed each page's text, title or notes, and when: {route_id: {"by", "at"}}. ``by`` is
+    # "person" for the panel or a conversation id. A chat reads a page someone else changed before it
+    # writes the page as a whole (``session.unread_pages``). ``storage.save_project`` keeps it.
+    page_changes: dict[str, dict[str, str]] = field(default_factory=dict)
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     updated_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
@@ -460,23 +472,35 @@ class DesignerProject:
         # "Untitled" or "Old" that would collide or carry no meaning, and
         # interactive templates can declare explicit route_ids on their
         # pages when they need them.
+        self.ensure_page_ids()
+        for page in self.pages:
+            if not page.kind:
+                page.kind = page_kind
+
+    def ensure_page_ids(self) -> None:
+        """Give every page an id of its own; a page that has one keeps it, wherever it stands."""
+        taken = {page.route_id for page in self.pages if page.route_id}
         seen: set[str] = set()
         for idx, page in enumerate(self.pages):
-            if not page.route_id:
-                slug = f"page-{idx + 1}"
-                base = slug
+            if not page.route_id or page.route_id in seen:
+                base = slug = page.route_id or f"page-{idx + 1}"
                 dedup = 2
-                while slug in seen:
+                while slug in seen or slug in taken:
                     slug = f"{base}-{dedup}"
                     dedup += 1
                 page.route_id = slug
             seen.add(page.route_id)
-            if not page.kind:
-                page.kind = page_kind
 
     def touch(self) -> None:
-        """Update the ``updated_at`` timestamp."""
-        self.updated_at = datetime.now(timezone.utc).isoformat()
+        """Update the ``updated_at`` timestamp; it always moves on, so two saves never share one."""
+        now = datetime.now(timezone.utc)
+        try:
+            before = datetime.fromisoformat(self.updated_at)
+            if before.tzinfo is not None and now <= before:
+                now = before + timedelta(microseconds=1)
+        except (TypeError, ValueError):
+            pass
+        self.updated_at = now.isoformat()
 
     def to_dict(self) -> dict:
         return {
@@ -500,6 +524,8 @@ class DesignerProject:
             "mode": self.mode,
             "interactions": [i.to_dict() for i in self.interactions],
             "runtime_version": self.runtime_version,
+            **({"page_changes": {key: dict(value) for key, value in self.page_changes.items()}}
+               if self.page_changes else {}),
             "created_at": self.created_at,
             "updated_at": self.updated_at,
         }
@@ -538,6 +564,7 @@ class DesignerProject:
             mode=normalize_designer_mode(d.get("mode")),
             interactions=interactions,
             runtime_version=d.get("runtime_version", "0") or "0",
+            page_changes=_page_changes(d.get("page_changes")),
             created_at=d.get("created_at", datetime.now(timezone.utc).isoformat()),
             updated_at=d.get("updated_at", datetime.now(timezone.utc).isoformat()),
         )

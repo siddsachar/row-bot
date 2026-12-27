@@ -1505,6 +1505,42 @@ def natural_result(conversation_id: str, x_fixture_token: str = Header(default="
     return result
 
 
+def _design_section_stream(text: str, config: dict):
+    """A turn that adds a section to the first page with the real Designer tool: "design section fixture: words".
+
+    With "design section fixture hold: words" it waits to be released first, so the person edits meanwhile."""
+    from row_bot import agent
+    from row_bot.designer.tool import _update_page
+    from row_bot.threads import append_checkpoint_messages
+
+    call = predecessor._record("submit", config, "design-section")
+    thread = call["conversation_id"]
+    agent._set_active_runtime_context(thread_id=thread, runtime_surface="normal_chat",
+        approval_mode=config["configurable"]["approval_mode"],
+        agent_run_id=config["configurable"].get("agent_run_id", ""))
+    head, words = text.split(":", 1)
+    args = {"index": 0, "append_html": f"<p>{words.strip()}</p>"}
+    identity = f"design-section:{call['generation_id']}"
+    tool_id, tool_message = fixture_id(identity + ":tool"), fixture_id(identity + ":result")
+    try:
+        yield "thinking", None
+        if head.endswith("hold") and not predecessor._barriers[call["barrier_id"]].wait(180):
+            raise RuntimeError("design section fixture was not released")
+        append_checkpoint_messages(thread, [AIMessage(id=fixture_id(identity + ":tool-call"), content="",
+            tool_calls=[{"id": tool_id, "name": "designer_update_page", "args": args}])])
+        yield "tool_call", {"tool_call_id": tool_id, "message_id": tool_message, "name": "designer_update_page",
+                            "args": args}
+        result = _update_page(**args)
+        append_checkpoint_messages(thread, [ToolMessage(id=tool_message, tool_call_id=tool_id,
+                                                        name="designer_update_page", content=result)])
+        yield "tool_done", {"tool_call_id": tool_id, "message_id": tool_message, "name": "designer_update_page",
+                            "args": args, "content": result}
+        done = "Added" if result.startswith("Updated page 1") else f"Not added: {result}"
+        yield from _natural_final(call, thread, f"{done} “{words.strip()}”.", "design-section")
+    finally:
+        call["quiesced"] = True
+
+
 def _natural_final(call: dict, thread: str, final: str, key: str):
     from row_bot.threads import append_checkpoint_messages, get_latest_checkpoint_revision
     native_id = fixture_id(f"natural:{key}:" + call["generation_id"])
@@ -4663,6 +4699,9 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
             yield from _natural_final(call, thread, final, "followup")
         finally:
             call["quiesced"] = True
+        return
+    if text.startswith("design section fixture"):
+        yield from _design_section_stream(text, config)
         return
     if "sandbox keep fixture" in text:
         yield from _x2_stream(config)

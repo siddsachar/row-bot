@@ -9234,6 +9234,9 @@ class ArtifactEditPayload(WireModel):
     notes: str | None = Field(default=None, max_length=32768)
     element_id: str | None = Field(default=None, min_length=1, max_length=256)
     text: str | None = Field(default=None, max_length=32768)
+    # The text when the person began typing over it. While it still reads that, their edit is saved
+    # even if something else in the design was changed meanwhile.
+    expected_text: str | None = Field(default=None, max_length=32768)
     snapshot_id: str | None = Field(
         default=None,
         min_length=1,

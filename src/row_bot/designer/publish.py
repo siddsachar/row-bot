@@ -19,7 +19,7 @@ from row_bot.designer.preview import (
     render_multi_route_html,
 )
 from row_bot.designer.state import DesignerProject
-from row_bot.designer.storage import DESIGNER_DIR, save_project
+from row_bot.designer.storage import DESIGNER_DIR, _project_save_lock, load_project, save_project
 from row_bot.app_port import get_app_port
 from row_bot.tunnel import tunnel_manager
 
@@ -174,6 +174,20 @@ def _wrap_in_phone_bezel(html: str, chrome: dict, project: DesignerProject, *, i
     )
 
 
+def _save_link(project: DesignerProject, url: str) -> None:
+    """Keep the link on the design as it is saved now: it may have been edited while the page went up."""
+    with _project_save_lock(project.id):
+        newest = load_project(project.id)
+        if newest is None:
+            delete_published_project(project.id)
+            raise ValueError("The design was removed while it was being published, so nothing was published.")
+        kept = project if newest.updated_at == project.updated_at else newest
+        kept.publish_url = url
+        kept.published_at = datetime.now(timezone.utc).isoformat()
+        save_project(kept, by="")
+        project.publish_url, project.published_at = kept.publish_url, kept.published_at
+
+
 def publish_project(
     project: DesignerProject,
     pages: str | None = None,
@@ -218,9 +232,7 @@ def publish_project(
 
     if validate:
         validate()
-    project.publish_url = url
-    project.published_at = datetime.now(timezone.utc).isoformat()
-    save_project(project)
+    _save_link(project, url)
     if checkpoint:
         checkpoint('publish_metadata_completed', 0, 1)
 

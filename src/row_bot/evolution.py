@@ -1263,6 +1263,10 @@ def build_create_skill_proposal(
     )
 
 
+def _instructions_digest(skill: Any) -> str:
+    return hashlib.sha256(str(skill.instructions or "").encode("utf-8")).hexdigest()
+
+
 def build_patch_skill_proposal(
     *,
     target_skill: str,
@@ -1278,6 +1282,8 @@ def build_patch_skill_proposal(
         "target_skill": target_skill,
         "updated_instructions": str(updated_instructions or ""),
         "reason": str(reason or ""),
+        # The skill as it was when this was written: applied later, it must not undo an edit made since.
+        "written_for": _instructions_digest(skill) if skill else "",
     }
     return create_proposal(
         insight_ids=insight_ids or [],
@@ -1831,6 +1837,9 @@ def _apply_patch_skill(proposal: dict[str, Any], action_id: str) -> dict[str, An
         raise ValueError("Skills module not available") from exc
     if is_tool_guide(skill):
         raise ValueError("Tool guides cannot be patched through skill proposals.")
+    if payload.get("written_for") and payload["written_for"] != _instructions_digest(skill):
+        raise ValueError(f"{skill.display_name} was edited after this change was written, so nothing was changed. "
+                         "Suggest the change again for the skill as it is now.")
     updated = _updated_instructions_for_patch(skill, payload)
     reason = str(payload.get("reason") or proposal.get("rationale") or "")
     rollback_ref = _backup_skill_content(skill, action_id, reason)
