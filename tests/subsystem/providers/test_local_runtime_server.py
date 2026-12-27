@@ -817,7 +817,7 @@ def test_row_bots_own_model_with_no_kept_check_can_chat_and_home_names_it(tmp_pa
         "model_selection": {"provider_id": "custom_openai_my-llama",
                             "model_ref": "model:custom_openai_my-llama:qwen3.8-27b-q4"}, "runtime_mode": "agent"})
     assert (theirs["state"], theirs["reason"]) == (
-        "unavailable", "Row-Bot hasn't checked this server yet. Probe it in Settings › Models")
+        "checking", "Row-Bot checks this model when you first use it")
 
     # A check that was kept and failed still says so, by the model's name.
     custom._store_custom_endpoint_probe(local_runtime.ENDPOINT_ID, {

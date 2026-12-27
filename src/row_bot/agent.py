@@ -1290,6 +1290,25 @@ def _readiness_refusal(provider_id: str) -> list[tuple] | None:
     return None
 
 
+def _checked_before_first_use(model_label: str, runtime_mode: str, stop_event: threading.Event | None) -> str:
+    """A server's model not checked yet is checked before its first turn, which waits for it. Why the turn can't
+    go on after that check, in the chat's words; "" when it can, and for a model already checked."""
+    from row_bot.providers.custom import check_before_first_use
+
+    if not check_before_first_use(model_label, stop_event):
+        return ""
+    from row_bot.application.workspace_setup import unavailable_reason
+    from row_bot.providers.readiness import evaluate_runtime_readiness
+    from row_bot.providers.selection import provider_id_from_choice_value
+
+    found = evaluate_runtime_readiness(model_label, probe_ollama_tools=False, refresh_provider_status=False)
+    if found.agent.ready or (runtime_mode in {"chat_only", "auto"} and found.chat.ready):
+        return ""
+    reason, _fix = unavailable_reason(model_label, provider_id_from_choice_value(model_label), found,
+                                      "chat_only" if runtime_mode == "chat_only" else "agent")
+    return f"{backup_model.model_name(model_label)} can't answer: {reason}."
+
+
 def _notify_api_error(friendly_msg: str) -> None:
     """Fire a persistent desktop notification for an API error."""
     if backup_model.hold_notice(friendly_msg):
@@ -8032,6 +8051,11 @@ def _invoke_agent_graph(user_input: str, enabled_tool_names: list[str], config: 
     runtime_surface = str(configurable.get("runtime_surface") or "agent")
     runtime_mode = str(configurable.get("runtime_mode") or "agent")
     model_label, _ = _selected_model_label_from_config(config)
+    refusal = _checked_before_first_use(model_label, runtime_mode, stop_event)
+    if stop_event is not None and stop_event.is_set():
+        raise TaskStoppedError("Task stopped by user")
+    if refusal:
+        raise ValueError(refusal)
     _set_active_runtime_context(
         thread_id=_thread_id,
         runtime_surface=runtime_surface,
@@ -9616,6 +9640,14 @@ def stream_agent_without_backup(user_input: str, enabled_tool_names: list[str], 
         "generation.runtime_surface": runtime_surface,
         "generation.model_ref": model_label,
     }
+    refusal = _checked_before_first_use(model_label, runtime_mode, stop_event)
+    if stop_event is not None and stop_event.is_set():
+        yield ("done", "")
+        return
+    if refusal:
+        backup_model.note_failure(backup_model.MainModelNotReady(refusal))
+        yield ("error", refusal)
+        return
     _set_active_runtime_context(
         thread_id=str(configurable.get("thread_id") or ""),
         runtime_surface=runtime_surface,

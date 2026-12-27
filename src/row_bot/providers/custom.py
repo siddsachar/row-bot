@@ -5,10 +5,11 @@ import json
 import re
 import hashlib
 import sqlite3
+import threading
 import time
 import asyncio
 import uuid
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from contextlib import contextmanager
 from collections.abc import Callable
 from typing import Any
@@ -310,8 +311,8 @@ def normalize_custom_endpoint(endpoint: dict[str, Any]) -> dict[str, Any]:
 # port with a key it is given at each start, so requests and probes ask its owner for the address and key
 # each time (the owner starts it then).
 MANAGED_SERVERS = {"learning": "row_bot.learning.training.llama_server", "local": "row_bot.local_runtime.server"}
-# A managed server runs several models (a version, the starting model, older versions), so each model keeps
-# its own probe evidence (``model_probes``) beside the endpoint's last probe; the newest few are kept.
+# A server runs several models, so each keeps its own probe evidence (``model_probes``) beside the endpoint's
+# last probe (checking one doesn't forget the others); the newest few are kept.
 MODEL_PROBES_KEPT = 16
 
 
@@ -443,8 +444,9 @@ def save_custom_endpoint(endpoint: dict, *, expected_revision: str | None = None
                 if record_commit is not None:
                     record_commit(staged)
             replace_provider_api_key(str(normalized["provider_id"]), secret or None, validate=validate, prepare_config=prepare)
-            return
-        save_provider_config(cfg, expected_revision=revision)
+        else:
+            save_provider_config(cfg, expected_revision=revision)
+    _models_changed()
 
 
 def endpoint_configuration_revision(endpoint: dict) -> str:
@@ -616,6 +618,7 @@ def delete_custom_endpoint_configuration(endpoint_id: str, *, expected_revision:
         validate()
         record_commit(cfg)
         save_provider_config(cfg, expected_revision=expected_revision)
+    _models_changed()
 
 
 def _extra_body_contains_credentials(value: Any) -> bool:
@@ -854,12 +857,125 @@ def reload_lmstudio_model(endpoint_or_provider_id: str, model_id: str, context: 
     return window or int(context)
 
 
+def _models_changed() -> None:
+    """Every open page reads which models there are again (an endpoint or its models changed)."""
+    from row_bot.application.live_updates import publish
+
+    publish("models")
+
+
+@dataclass(eq=False)
+class _RunningCheck:
+    """A check of an endpoint's model that is running now."""
+
+    provider_id: str
+    model_id: str
+    done: threading.Event = field(default_factory=threading.Event)
+
+
+_running_checks: list[_RunningCheck] = []
+_running_checks_lock = threading.Lock()
+# A check that ran out of time says nothing of the model (it may still be loading), so a first message asks again.
+FIRST_CHECK_TRIES = 3
+
+
+def _begin_check(provider_id: str, model_id: str) -> _RunningCheck:
+    check = _RunningCheck(provider_id, model_id)
+    with _running_checks_lock:
+        _running_checks.append(check)
+    return check
+
+
+def _end_check(check: _RunningCheck) -> None:
+    """The check is over, whatever came of it: open pages read the model again, and so does Needs you."""
+    with _running_checks_lock:
+        _running_checks.remove(check)
+    check.done.set()
+    from row_bot.application.client_diagnosis import recheck_default_model
+
+    recheck_default_model()
+
+
+def _running_check(provider_id: str, model_id: str) -> _RunningCheck | None:
+    with _running_checks_lock:
+        return next((check for check in _running_checks
+                     if (check.provider_id, check.model_id) == (provider_id, model_id)), None)
+
+
+def is_being_checked(provider_id: str, model_id: str) -> bool:
+    return _running_check(provider_id, model_id) is not None
+
+
+def awaits_check(provider_id: str, model_id: str) -> bool:
+    """A server's model that Row-Bot has not checked yet: the first message to it waits for its check.
+
+    Never one whose check failed, nor a model of a server Row-Bot runs itself: what those can do is known (R9)."""
+    if not model_id or not is_custom_openai_provider(provider_id):
+        return False
+    endpoint = get_custom_endpoint(provider_id)
+    if not endpoint or not endpoint.get("enabled", True) or endpoint.get("managed") in MANAGED_SERVERS:
+        return False
+    return not custom_probe_for_model(endpoint, model_id)
+
+
+def _join_check(provider_id: str, model_id: str) -> _RunningCheck:
+    """The check of this model that is running, or one started now (one for two first messages at once)."""
+    with _running_checks_lock:
+        for running in _running_checks:
+            if (running.provider_id, running.model_id) == (provider_id, model_id):
+                return running
+        check = _RunningCheck(provider_id, model_id)
+        _running_checks.append(check)
+
+    def run() -> None:
+        try:
+            _probe_custom_endpoint(provider_id, model_id, keep_timed_out=False)
+        except Exception:  # noqa: BLE001 - what the model can do stays unknown; the turn says so
+            logger.warning("The check of a model before its first use didn't finish", exc_info=True)
+        finally:
+            _end_check(check)
+
+    threading.Thread(target=run, name="row-bot-first-use-check", daemon=True).start()
+    return check
+
+
+def check_before_first_use(model_ref: str, stop_event: threading.Event | None = None) -> bool:
+    """Wait for the check of a model not checked yet, starting it when none runs. True when there was one to
+    wait for. The person sent a message to this model, so asking its server is what they want; ``stop_event``
+    (their Stop) ends the wait, and the check goes on by itself."""
+    from row_bot.providers.selection import parse_model_ref
+
+    parsed = parse_model_ref(str(model_ref or ""))
+    if not parsed or not awaits_check(*parsed):
+        return False
+    for _attempt in range(FIRST_CHECK_TRIES):
+        check = _join_check(*parsed)
+        while not check.done.wait(0.2):
+            if stop_event is not None and stop_event.is_set():
+                return True
+        if not awaits_check(*parsed):
+            break
+    return True
+
+
 def probe_custom_endpoint(endpoint_or_provider_id: str, model_id: str | None = None, *,
                           validate: Callable[[], None] = lambda: None,
                           record_commit: Callable[[dict], None] | None = None, strict: bool = False,
                           keep_timed_out: bool = True) -> dict[str, Any]:
     """Check an endpoint's model and save what it can do. ``keep_timed_out=False``: a check that failed only
     because a step ran out of time (a busy card) is not saved, as it says nothing of the model (R9)."""
+    check = _begin_check(custom_provider_id(endpoint_id_from_provider_id(endpoint_or_provider_id)), str(model_id or ""))
+    try:
+        return _probe_custom_endpoint(endpoint_or_provider_id, model_id, validate=validate,
+                                      record_commit=record_commit, strict=strict, keep_timed_out=keep_timed_out)
+    finally:
+        _end_check(check)
+
+
+def _probe_custom_endpoint(endpoint_or_provider_id: str, model_id: str | None = None, *,
+                           validate: Callable[[], None] = lambda: None,
+                           record_commit: Callable[[dict], None] | None = None, strict: bool = False,
+                           keep_timed_out: bool = True) -> dict[str, Any]:
     import httpx
 
     endpoint = get_custom_endpoint(endpoint_or_provider_id)
@@ -1551,7 +1667,8 @@ def remove_managed_endpoint(endpoint_id: str) -> bool:
             return False
         cfg["custom_endpoints"] = kept
         save_provider_config(cfg, expected_revision=revision)
-        return True
+    _models_changed()
+    return True
 
 
 def _store_custom_endpoint_models(endpoint_or_provider_id: str, infos: list[ModelInfo], *,
@@ -1580,8 +1697,10 @@ def _publish_custom_endpoint_models(endpoint_id: str, infos: list[ModelInfo], va
         if info.image_input_stated:
             entry["image_input_stated"] = True
         stored_models.append(entry)
+    changed = False
     for item in endpoints:
         if normalize_custom_endpoint(item).get("id") == endpoint_id:
+            changed = item.get("models") != stored_models
             item["models"] = stored_models
             break
     cfg["custom_endpoints"] = endpoints
@@ -1589,6 +1708,8 @@ def _publish_custom_endpoint_models(endpoint_id: str, infos: list[ModelInfo], va
     if record_commit is not None:
         record_commit(cfg)
     save_provider_config(cfg, expected_revision=revision)
+    if changed:
+        _models_changed()
 
 
 @provider_config_transaction()
@@ -1602,12 +1723,18 @@ def _store_custom_endpoint_probe(endpoint_or_provider_id: str, probe: dict[str, 
     endpoints = [item for item in cfg.get("custom_endpoints", []) if isinstance(item, dict)]
     for item in endpoints:
         if normalize_custom_endpoint(item).get("id") == endpoint_id:
+            before = item.get("last_probe") if isinstance(item.get("last_probe"), dict) else {}
             item["last_probe"] = dict(probe)
             model = str(probe.get("model_id") or "")
-            if model and item.get("managed") in MANAGED_SERVERS:
-                probes = {key: value for key, value in dict(item.get("model_probes") or {}).items() if key != model}
+            if model:
+                kept = dict(item.get("model_probes") or {})
+                if before.get("model_id"):  # A check from before each model kept its own.
+                    kept.setdefault(str(before["model_id"]), dict(before))
+                probes = {key: value for key, value in kept.items() if key != model}
                 probes[model] = dict(probe)
                 item["model_probes"] = dict(list(probes.items())[-MODEL_PROBES_KEPT:])
+            elif item.get("managed") not in MANAGED_SERVERS:
+                item.pop("model_probes", None)  # The server didn't answer at all: none of its models counts as checked.
             break
     cfg["custom_endpoints"] = endpoints
     validate()

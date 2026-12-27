@@ -118,6 +118,8 @@ const NOTICE_READ_MS = 30000;
  * one read a second, and never more than a second late.
  */
 export const LIST_SIGNAL_WINDOW_MS = 1000;
+/** One check, or one provider connected, tells of itself more than once: read once. */
+export const MODELS_SIGNAL_WINDOW_MS = 300;
 /**
  * Reads the first screen doesn't show (Monitor's counts, Buddy, Proactive,
  * voice, profiles) start this long after it is up: the list is read and the
@@ -388,6 +390,9 @@ export class ClientController {
     // A run started in the background, a conversation named, pinned or
     // deleted elsewhere: the sidebar shows it within a second.
     this.live.subscribe('conversations', () => this.conversationsChanged());
+    // A model's check ended, or a provider or server was added: the pickers
+    // and the open chat know its model can answer without a reload.
+    this.live.subscribe('models', () => this.modelsChanged());
     // "Row-Bot sent you …" shows at once where no conversation stream carries it.
     this.live.subscribe('notices', () => void this.readNotices());
   }
@@ -1230,6 +1235,19 @@ export class ClientController {
       this.listSignal = null;
       void this.refreshConversationList();
     }, LIST_SIGNAL_WINDOW_MS);
+  }
+  private modelsSignal: ReturnType<typeof setTimeout> | null = null;
+  private modelsAt = '';
+  private modelsChanged(): void {
+    // A reconnect tells every topic: read again only when the models moved on.
+    const at = this.live.at('models');
+    if (at === this.modelsAt || this.modelsSignal || this.disposed) return;
+    this.modelsSignal = setTimeout(() => {
+      this.modelsSignal = null;
+      this.modelsAt = this.live.at('models');
+      void this.refreshChoices().catch(() => undefined);
+      void this.refreshWorkspace();
+    }, MODELS_SIGNAL_WINDOW_MS);
   }
   private listRefresh: Promise<void> | null = null;
   private listRefreshAgain = false;
@@ -7513,6 +7531,8 @@ export class ClientController {
     this.noticeTimer = null;
     if (this.listSignal) clearTimeout(this.listSignal);
     this.listSignal = null;
+    if (this.modelsSignal) clearTimeout(this.modelsSignal);
+    this.modelsSignal = null;
     if (this.firstScreenTimer) clearTimeout(this.firstScreenTimer);
     this.firstScreenTimer = null;
     this.noticeListeners.clear();

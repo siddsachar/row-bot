@@ -36,7 +36,8 @@ Topics (add one here, then publish it where its state changes):
   start-up warning, a channel, an app or a plugin that stopped or started
   needing them), and Row-Bot's own update (checked, found, moving, ready).
 - ``models``: the saved model catalog: refreshed (at start-up, every six hours,
-  on Refresh, after a provider sign-in), or a provider disconnected (B411).
+  on Refresh, after a provider sign-in), a provider disconnected (B411), a server
+  added, changed or removed, a model's check ended, or another main model chosen.
 - ``notices``: a new background notice ("Row-Bot sent you report.pdf", a
   workflow finished), for windows with no conversation stream to carry it.
 - ``learning``: Row-Bot Learning (preview): a setting or command, a job or

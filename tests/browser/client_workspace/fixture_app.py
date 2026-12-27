@@ -7613,6 +7613,8 @@ def _e1_install_fakes() -> None:
     from row_bot.application import client_local_runtime as local
     from row_bot.application import client_local_servers as servers
 
+    _first_check["connect"] = servers.connect
+
     def install_model(model_id: str, download_bytes: int) -> dict:
         _e1_state.update(state="downloading", done=int(4.2 * _E1_GB), failure=None)
         return _e1_view()
@@ -7705,6 +7707,82 @@ def e1_local_runtime(state: str, done: float = 0.0, failure: str = "", found: st
     elif state != "found":
         raise HTTPException(status_code=422, detail="Unknown local-runtime state")
     return _e1_view()
+
+
+# ── A new person's first message while their model is checked ───────────────
+# "held": a loopback model server is found on this computer; Use connects it for real and Row-Bot's real check
+# asks it, but no chat of its answers until "answers". The chat reads the model's real readiness, and its turn
+# waits for the check as a real one does, then a scripted reply comes. "restore" puts the fakes back.
+_first_check: dict = {}
+
+
+@app.post("/__check_fixture/{state}")
+def first_check(state: str, x_fixture_token: str = Header(default="")) -> dict:
+    predecessor._authorize(x_fixture_token)
+    from http.server import ThreadingHTTPServer
+
+    from row_bot.application import client_local_servers as servers
+    from row_bot.application.client_platform import client_platform_service
+    from row_bot.providers import custom, readiness
+    from scripts.dummy_openai_endpoint import DummyOpenAIHandler
+
+    if state == "held":
+        go = threading.Event()
+
+        class Handler(DummyOpenAIHandler):
+            def log_message(self, *args: object) -> None:
+                return
+
+            def do_GET(self) -> None:  # noqa: N802
+                self._send_json({"object": "list", "data": [
+                    {"id": "qwen3.8-27b", "object": "model", "context_length": 131072}]})
+
+            def do_POST(self) -> None:  # noqa: N802
+                go.wait(60)
+                super().do_POST()
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        port = int(server.server_address[1])
+        _first_check.update(
+            server=server, go=go, port=port, fakes=(servers.connect, servers.known, readiness.evaluate_agent_readiness,
+                                                    readiness.evaluate_chat_readiness))
+        _e1_state["found"] = [{"kind": "lmstudio", "label": "LM Studio", "port": port,
+                               "base_url": f"http://127.0.0.1:{port}/v1", "models": ["qwen3.8-27b"]}]
+        servers.connect = _first_check["connect"]
+        servers.known = lambda: (servers.Known("lmstudio", "LM Studio", port, "/v1/models"),)
+        readiness.evaluate_agent_readiness, readiness.evaluate_chat_readiness = _first_check["readiness"]
+        client_platform_service.readiness_factory = None
+
+        def checked(text: str, enabled_tools: list[str], config: dict, *, stop_event=None):
+            from row_bot.models import get_current_model
+
+            reference = str(config["configurable"].get("model_override") or get_current_model())
+            custom.check_before_first_use(reference, stop_event)
+            call = predecessor._record("submit", config, "first-check")
+            try:
+                yield "thinking", None
+                yield from _natural_final(call, call["conversation_id"],
+                                          "I can plan, write, research and look after your files.", "first-check")
+            finally:
+                call["quiesced"] = True
+
+        client_platform_service.stream_factory = checked
+    elif state == "answers":
+        _first_check["go"].set()
+    elif state == "restore":
+        if "server" in _first_check:
+            (servers.connect, servers.known, readiness.evaluate_agent_readiness,
+             readiness.evaluate_chat_readiness) = _first_check.pop("fakes")
+            client_platform_service.readiness_factory = lambda _: True
+            client_platform_service.stream_factory = stream
+            _first_check.pop("go").set()
+            server = _first_check.pop("server")
+            server.shutdown()
+            server.server_close()
+    else:
+        raise HTTPException(status_code=422, detail="Unknown check state")
+    return {"state": state}
 
 
 # ── U1 (local-models uplift): a local model's settings sheet ───────────────
@@ -8719,6 +8797,7 @@ def main() -> None:
 
     agent.stream_agent = stream
     agent.resume_stream_agent = _n11_resume
+    _first_check["readiness"] = (readiness.evaluate_agent_readiness, readiness.evaluate_chat_readiness)
     readiness.evaluate_agent_readiness = fake_agent_readiness
     readiness.evaluate_chat_readiness = fake_chat_readiness
     from row_bot.api.v1 import routes

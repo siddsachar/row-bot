@@ -215,8 +215,10 @@ def check_active_model() -> CheckResult:
         if readiness.selected_mode == "chat_only":
             return CheckResult("Model", "warn", f"{name} can chat, but tools and actions are off.",
                                settings_tab="Models")
-        from row_bot.application.workspace_setup import unavailable_reason
+        from row_bot.application.workspace_setup import checking_words, unavailable_reason, waits_for_check
 
+        if waits_for_check(model, readiness):
+            return CheckResult("Model", "ok", f"{name}: {checking_words(model)}.", settings_tab="Models")
         reason, _fix = unavailable_reason(model, resolved.provider_id, readiness, "agent")
         return CheckResult("Model", "error", f"{name} can't run: {reason}.", settings_tab="Models")
     except Exception as exc:

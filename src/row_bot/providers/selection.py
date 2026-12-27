@@ -788,6 +788,7 @@ def _star_options(surface: str, *, include_inactive: bool) -> list[dict[str, Any
     model is gone from the saved catalog is not listed.
     """
     from row_bot.providers.client_status import _read
+    from row_bot.providers.model_catalog import waits_for_first_check
     from row_bot.providers.model_visibility import read_model_visibility
 
     job = _job(surface)
@@ -804,7 +805,8 @@ def _star_options(surface: str, *, include_inactive: bool) -> list[dict[str, Any
         reason = ""
         if not row.categories:
             reason = "No saved details for this model yet. Refresh the catalog."
-        elif not (row.configured and row.runtime_ready and row.installed):
+        elif not (row.configured and row.runtime_ready and row.installed) and not (
+                job == "chat" and waits_for_first_check(row)):
             reason = row.status_reason or "This model isn't available right now."
         if reason and not include_inactive:
             continue

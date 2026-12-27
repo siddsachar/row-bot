@@ -63,6 +63,7 @@ import { RECOMMENDED_KEY_PROVIDERS } from '../settings/provider-keys';
 import { BillingTag } from './ModelList';
 import { useWorkspaceActions } from './workspace-actions';
 import { markFirstChat } from './first-chat';
+import { modelUsable } from './model-choices';
 import { DESKTOP_APP_URL, OWN_MODEL_SERVER_GUIDE } from './hosted-links';
 import HostTrialNote from './HostTrialNote';
 import TryFreePanel, { freeFirst } from './TryFree';
@@ -850,11 +851,7 @@ function ProviderModels({
         );
         if (stopped) return;
         const usable = (page?.items ?? []).filter(
-          (row) =>
-            row.categories.includes('chat') &&
-            row.configured &&
-            row.runtime_ready &&
-            row.installed !== false,
+          (row) => row.categories.includes('chat') && modelUsable(row),
         );
         setRows(free ? freeFirst(usable) : usable);
       } catch (cause) {
