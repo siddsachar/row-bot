@@ -306,6 +306,7 @@ def captured_embedding_provider(capture: CapturedEmbeddingRuntime, *, validate: 
         validate()
         yield _CapturedEmbeddings(provider, validate)
         return
+    from row_bot.providers.own_address import own_headers
     from row_bot.providers.runtime import captured_http_clients, captured_google_client
     dimension = int(active_embedding_metadata(capture.config)["dimension"])
     definition = CLOUD_MODELS[capture.config["cloud_model"]]
@@ -317,8 +318,11 @@ def captured_embedding_provider(capture: CapturedEmbeddingRuntime, *, validate: 
                 organization="", project="", max_retries=0, http_client=sync)
             async_root = openai.AsyncOpenAI(api_key=capture.credential, base_url=capture.base_url,
                 organization="", project="", max_retries=0, http_client=asynchronous)
+            own_headers(root)
+            own_headers(async_root)
             provider = OpenAIEmbeddings(model=definition["model"], dimensions=dimension,
                 api_key=capture.credential, base_url=capture.base_url, openai_organization="", openai_proxy="",
+                openai_api_type="",
                 check_embedding_ctx_length=False,
                 max_retries=0, client=root.embeddings, async_client=async_root.embeddings,
                 http_client=sync, http_async_client=asynchronous)
@@ -836,6 +840,8 @@ def _build_local_provider(cfg: dict[str, Any]) -> Any:
 
 
 def _build_cloud_provider(cfg: dict[str, Any]) -> Any:
+    from row_bot.providers.own_address import own_openai_model, provider_address
+
     model_key = str(cfg.get("cloud_model") or "openai:text-embedding-3-small")
     model_def = CLOUD_MODELS[model_key]
     dimension = int(active_embedding_metadata(cfg)["dimension"])
@@ -848,11 +854,16 @@ def _build_cloud_provider(cfg: dict[str, Any]) -> Any:
     if provider_name == "openai":
         from langchain_openai import OpenAIEmbeddings
 
-        return OpenAIEmbeddings(model=model, dimensions=dimension, api_key=api_key)
+        return own_openai_model(OpenAIEmbeddings(
+            model=model, dimensions=dimension, api_key=api_key, base_url=provider_address("openai"), openai_api_type=""))
     if provider_name == "google":
         from langchain_google_genai import GoogleGenerativeAIEmbeddings
 
-        provider = GoogleGenerativeAIEmbeddings(model=model, google_api_key=api_key)
+        from row_bot.providers.transports.google_gemini import with_the_gemini_api
+
+        provider = GoogleGenerativeAIEmbeddings(
+            model=model, google_api_key=api_key, base_url=provider_address("google"), vertexai=False)
+        provider.client = with_the_gemini_api(provider.client, provider.google_api_key)
         default_dim = int(model_def["dimension"])
         if dimension == default_dim:
             return provider

@@ -32,8 +32,6 @@ def auth(provider="openai", key="synthetic-captured-key"):
         key,
         "private-identity",
         base,
-        "captured-org",
-        "captured-project",
     )
 
 
@@ -41,7 +39,7 @@ def test_image_sdk_uses_captured_key_endpoint_account_and_zero_retries(monkeypat
     from row_bot.tools import image_gen_tool
     from row_bot import api_keys
 
-    recorded, closed = [], []
+    recorded, closed, made = [], [], []
     monkeypatch.setenv("OPENAI_API_KEY", "synthetic-replacement-key")
     monkeypatch.setenv("OPENAI_BASE_URL", "https://foreign.invalid/v1")
     monkeypatch.setenv("OPENAI_ORG_ID", "foreign-org")
@@ -52,7 +50,9 @@ def test_image_sdk_uses_captured_key_endpoint_account_and_zero_retries(monkeypat
 
     def sdk(**kwargs):
         recorded.append(kwargs)
-        return SimpleNamespace(close=lambda: closed.append("sdk"))
+        made.append(SimpleNamespace(close=lambda: closed.append("sdk"), organization="foreign-org",
+                                    project="foreign-project"))
+        return made[0]
 
     monkeypatch.setattr("openai.OpenAI", sdk)
     captured = auth()
@@ -70,10 +70,7 @@ def test_image_sdk_uses_captured_key_endpoint_account_and_zero_retries(monkeypat
     assert (
         recorded[0]["base_url"] == captured.base_url and recorded[0]["max_retries"] == 0
     )
-    assert (
-        recorded[0]["organization"] == "captured-org"
-        and recorded[0]["project"] == "captured-project"
-    )
+    assert made[0].organization is None and made[0].project is None
     assert closed == ["sdk"] and transport.is_closed and current_media_auth() is None
 
 
@@ -285,7 +282,7 @@ def test_actual_image_request_keeps_captured_auth_through_account_aba(monkeypatc
     assert outputs == [b"synthetic-image"]
 
 
-def test_legacy_sdk_default_behavior_remains_without_captured_auth(monkeypatch):
+def test_a_picture_with_the_saved_key_goes_to_openais_own_address(monkeypatch):
     from row_bot.tools import image_gen_tool
     from row_bot import api_keys
 
@@ -294,7 +291,7 @@ def test_legacy_sdk_default_behavior_remains_without_captured_auth(monkeypatch):
         image_gen_tool.registry, "get_tool_config", lambda *a: "openai/gpt-image-1"
     )
     monkeypatch.setattr(api_keys, "get_key", lambda key: "synthetic-legacy-key")
-    monkeypatch.setattr("openai.OpenAI", lambda **kwargs: recorded.append(kwargs))
+    monkeypatch.setattr("openai.OpenAI", lambda **kwargs: recorded.append(kwargs) or SimpleNamespace())
     image_gen_tool._get_client()
     assert [client["api_key"] for client in recorded] == ["synthetic-legacy-key"]
-    assert not {"base_url", "organization", "project"} & set(recorded[0])
+    assert recorded[0]["base_url"] == "https://api.openai.com/v1"

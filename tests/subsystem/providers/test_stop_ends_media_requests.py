@@ -19,7 +19,7 @@ import httpx
 import pytest
 
 from row_bot.cancellation import CancellationScope, use_cancellation_scope
-from tests.helpers.fake_provider_http import HOLD, HangUp, Hold, Reply, fake_provider_http
+from tests.helpers.fake_provider_http import HOLD, HangUp, Hold, Reply, fake_provider_http, provider_at
 
 pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
 
@@ -52,8 +52,7 @@ def make(monkeypatch) -> Callable[[str, str, str], Callable[[], Any]]:
         access_token="t", account_id="a", refresh_token="", plan_type="plus"))
 
     def point(url: str, what: str, name: str) -> Callable[[], Any]:
-        monkeypatch.setenv("GOOGLE_GEMINI_BASE_URL", url)
-        monkeypatch.setenv("OPENAI_BASE_URL", url)
+        provider_at(monkeypatch, "google", url)
         monkeypatch.setattr(xai_media, "XAI_API_BASE_URL", url)
         monkeypatch.setattr(codex_media, "CODEX_RESPONSES_BASE_URL", url)
         for owner in (media.IMAGE_PROVIDER_META, media.VIDEO_PROVIDER_META):
