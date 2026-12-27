@@ -86,7 +86,7 @@ Row-Bot 5.6 adds projects, so related chats share instructions, defaults and mem
 - OrcaRouter and MartLLM join the API-key providers. Thanks to @al-global-tech for MartLLM. See [Models and providers](/docs/configuration/models-and-providers).
 - Stop ends a Gemini reply at once, and slow OpenRouter models are asked once, not again and again.
 - A custom endpoint has an **API format**, OpenAI or Anthropic, for company gateways that speak Anthropic's API, and you can type the model names of a server that doesn't list them. See [Use your own model server](/docs/guides/own-model-server).
-- A provider's saved key goes only to that provider's own address, whatever other address is set on your computer. OpenAI chats still work through a proxy set in `OPENAI_PROXY`.
+- A provider's saved key goes only to that provider's own address, whatever other address is set on your computer. OpenAI chats now work through a proxy set in `OPENAI_PROXY`; before, they failed.
 
 ### Accounts and chat apps
 
@@ -147,7 +147,8 @@ Row-Bot 5.6 adds projects, so related chats share instructions, defaults and mem
 - **Disconnecting Google deletes more.** It deletes the Google results Row-Bot kept, and Google-only memories unless you untick that box.
 - **Some things cost more on paid models.** A model that sees images gets a picture after each browser or computer step, watching a video sends it frames, the finished-video check makes one more vision call, and ElevenLabs narration spends your ElevenLabs characters.
 - **Computer use needs Cua Driver once more.** Install Cua Driver 0.64.4 from Settings; it is a download.
-- **Gateways set on your computer.** Row-Bot no longer follows `OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL` or similar settings with a provider's saved key. To chat through a company gateway, add it in Settings › Models as a custom endpoint. The cloud search model and pictures with an OpenAI key go straight to OpenAI. `OPENAI_ORG_ID` and `OPENAI_PROJECT_ID` are no longer used either.
+- **Gateways set on your computer.** Row-Bot no longer follows `OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL` or similar settings with a provider's saved key. To chat through a company gateway, add it in Settings › Models as a custom endpoint. The cloud search model and pictures with an OpenAI key go straight to OpenAI.
+- **Who pays for OpenAI.** Row-Bot no longer sends `OPENAI_ORG_ID` or `OPENAI_PROJECT_ID`. If you set them to choose who pays, an older key that works in several organizations now bills your default one. To bill another, create a key in the project that should pay, and save it in Settings › Models.
 - **Imagen is gone.** Google shut it down. If you chose an Imagen model for pictures, choose another.
 - **Some Learning changes wait again.** A change marked Ready on a test too small to tell goes back to waiting until it is tested again.
 - **Copies Row-Bot deletes.** Second copies of documents, 30 days after you set them aside in Settings › Storage; copies of documents you removed, 30 days after you update; packages of apps you remove, and unused ones a day later; earlier app sign-ins in your system keychain; the backups Row-Bot made of your memory before a clean-up review or the first Dream Cycle, 30 days after they were made, or 30 days after you update for an older Dream Cycle copy; a damaged list of documents and an earlier search index it set aside, 30 days after you update, unless that index has the last text of a document you didn't remove; and what Learning kept from chats with Google results.
