@@ -176,6 +176,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **A no to a sandbox holds for a workflow** - when a workflow's run asks to use one of your sandboxes and you say no,
   its later runs don't ask again. If you write in its chat and your own message needs the sandbox, Row-Bot asks you
   then. A no to one request inside the sandbox is asked again on the next run.
+- **Each answer has its own line in Activity** - when one step asked you two things, Settings › System › Activity kept
+  one line for both, and could say **Not answered** after you had said no. Now each question keeps its own answer.
 
 ### Chats, Tools And Answers
 

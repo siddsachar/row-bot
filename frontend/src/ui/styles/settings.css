@@ -632,12 +632,39 @@
       inset 0 0 0 2px transparent;
   }
 }
+/* A section on the page itself starts its words at its very edge, so there the
+   ring goes around it, clear of them. */
+.settings-page-content [data-search-hit='true']:not(.settings-group-surface *) {
+  outline: 2px solid transparent;
+  outline-offset: 6px;
+  animation-name: settings-hit-section;
+}
+@keyframes settings-hit-section {
+  0%,
+  55% {
+    background: color-mix(in srgb, var(--accent-solid) 18%, transparent);
+    box-shadow: 0 0 0 6px
+      color-mix(in srgb, var(--accent-solid) 18%, transparent);
+    outline-color: color-mix(in srgb, var(--accent-solid) 60%, transparent);
+  }
+  100% {
+    background: transparent;
+    box-shadow: 0 0 0 6px transparent;
+    outline-color: transparent;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .settings-page-content [data-search-hit='true'] {
     animation: none;
     /* Inside, as the glow's ring: a clipped surface cuts off one outside. */
     outline: 2px solid var(--accent-solid);
     outline-offset: -2px;
+  }
+  .settings-page-content
+    [data-search-hit='true']:not(.settings-group-surface *) {
+    outline-color: var(--accent-solid);
+    outline-offset: 6px;
+    animation: none;
   }
 }
 
