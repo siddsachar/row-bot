@@ -5050,7 +5050,7 @@ function signedIn(state: AccountState) {
 }
 
 /**
- * Check (or Reconnect when a sign-in expired) and a quiet Disconnect. With
+ * Check (or Sign in again when a sign-in expired) and a quiet Disconnect. With
  * `nextInGuide` the open guide holds the one next step, so neither shows.
  */
 function AccountActions({
@@ -5059,7 +5059,6 @@ function AccountActions({
   locked,
   onCheck,
   onReconnect,
-  reconnectLabel = 'Sign in again',
   onDisconnect,
   nextInGuide = false,
 }: {
@@ -5068,7 +5067,6 @@ function AccountActions({
   locked: boolean;
   onCheck: () => void;
   onReconnect?: () => void;
-  reconnectLabel?: string;
   onDisconnect?: () => void;
   nextInGuide?: boolean;
 }) {
@@ -5077,12 +5075,12 @@ function AccountActions({
     <>
       {nextInGuide ? null : state === 'reconnect' && onReconnect ? (
         <Button
-          aria-label={`${reconnectLabel}${reconnectLabel === 'Reconnect' ? '' : ' to'} ${name}`}
+          aria-label={`Sign in again to ${name}`}
           disabled={locked}
           onClick={onReconnect}
         >
           <RotateCw size={14} aria-hidden />
-          {reconnectLabel}
+          Sign in again
         </Button>
       ) : (
         <Button
@@ -5463,8 +5461,6 @@ function GitHubAccount({
                   ? () => access.send('cli_refresh')
                   : undefined
             }
-            // The GitHub CLI's refresh isn't a sign-in.
-            reconnectLabel={signedInHere && withCode ? undefined : 'Reconnect'}
             onDisconnect={signedInHere && auth ? auth.disconnect : undefined}
           />
         )

@@ -260,7 +260,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   0.4%.
 - **The Video panel holds still** - when a video arrived, or as you typed the first letter in a scene or a storyboard,
   what was below could move, and a press on **Make** could land beside it, mostly in Safari. The preview is now there
-  from the start, and the panel stays in place.
+  from the start, and the panel stays in place. Turn your phone or resize the window while you type, and your place
+  and cursor stay. On a phone, notices no longer cover **Save** and **Discard**.
 - **Stop ends a picture or video being made** - Stop waited until the provider had finished, for up to minutes, with
   every provider except ChatGPT. It now ends the request, the wait for a video and its download at once, and the watching
   of a video too. A video the provider has already started may still be finished, and charged, there.
@@ -371,6 +372,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **A provider's saved key goes only to that provider** - Row-Bot sends it to the provider's own address, whatever
   other address is set on your computer. OpenAI chats now work through a proxy set in `OPENAI_PROXY`; before, they
   failed.
+- **Search with an OpenAI model contacts only OpenAI** - it no longer downloads a word list from another server before
+  the first search, so it also works where that server is blocked.
 
 ### Accounts And Chat Apps
 

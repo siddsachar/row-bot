@@ -112,10 +112,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function setup(
-  shown: VideoProjectView = view(),
-  platform = {} as ClientPlatform,
-) {
+function controllerFor(shown: VideoProjectView) {
   const current = { value: shown };
   const controller = {
     subscribe: () => () => {},
@@ -187,6 +184,14 @@ function setup(
       },
     })),
   } as unknown as ClientController & Record<string, ReturnType<typeof vi.fn>>;
+  return { controller };
+}
+
+function setup(
+  shown: VideoProjectView = view(),
+  platform = {} as ClientPlatform,
+) {
+  const { controller } = controllerFor(shown);
   render(
     <RuntimeContext.Provider value={{ controller, platform }}>
       <OverlayProvider>
@@ -1049,14 +1054,83 @@ it('a storyboard says what music it has, where it changes and that it cuts on th
   );
 });
 
-it('an edit to a storyboard is saved without making it', async () => {
+it('an edit to a storyboard is saved without making it, and nothing above it opens or goes', async () => {
   const { controller } = setup(storyboard({ number: 7, latest: 7 }));
-  await userEvent.type(await screen.findByLabelText('Scene 1 card'), '!');
+  const card = await screen.findByLabelText('Scene 1 card');
+  const preview = screen.getByLabelText('Preview of the storyboard');
+  expect(preview).toHaveTextContent('Winter');
+  expect(preview).toHaveTextContent('Scene 1 of 3 · lines aren’t said yet');
+  const make = screen.getByRole('button', { name: 'Make video' });
+  const approve = screen.getByRole('button', { name: 'Scene 1 approved' });
+  expect(approve).toBeEnabled();
+  await userEvent.type(card, '!');
+  // The preview was there all along, and shows the letter; what waits for Save is off, not gone.
+  expect(screen.getByLabelText('Preview of the storyboard')).toBe(preview);
+  expect(preview).toHaveTextContent('Winter!');
+  expect(make).toBeDisabled();
+  expect(approve).toBeDisabled();
+  expect(screen.getByText('Approved')).toBeInTheDocument();
   await userEvent.click(screen.getByRole('button', { name: 'Save' }));
   expect(controller.changeVideoProject).toHaveBeenCalledWith(
     'vid-1a2b3c4d',
     expect.objectContaining({ base: 7 }),
   );
+});
+
+it('a panel made anew while a line is typed goes on at once: its text, its cursor and the way back', async () => {
+  const { controller } = controllerFor(storyboard({ number: 8, latest: 8 }));
+  const at = (full: boolean) => (
+    <RuntimeContext.Provider
+      value={{ controller, platform: {} as ClientPlatform }}
+    >
+      <OverlayProvider>
+        {full ? (
+          <main key="full">
+            <VideoPanel
+              conversationId="conversation-a"
+              projectId="vid-1a2b3c4d"
+              visible
+            />
+          </main>
+        ) : (
+          <aside key="side">
+            <VideoPanel
+              conversationId="conversation-a"
+              projectId="vid-1a2b3c4d"
+              visible
+            />
+          </aside>
+        )}
+      </OverlayProvider>
+    </RuntimeContext.Provider>
+  );
+  const page = render(at(false));
+  const beside = await screen.findByLabelText<HTMLInputElement>('Scene 1 card');
+  await userEvent.type(beside, 'First ', {
+    initialSelectionStart: 0,
+    initialSelectionEnd: 0,
+  });
+  // The next read never answers: what was there is enough to go on.
+  vi.mocked(controller.videoProject).mockImplementation(
+    () => new Promise(() => undefined),
+  );
+  page.rerender(at(true));
+  const full = screen.getByLabelText<HTMLInputElement>('Scene 1 card');
+  expect(full).not.toBe(beside);
+  expect(full).toHaveFocus();
+  expect(full).toHaveValue('First Winter');
+  expect(full.selectionStart).toBe('First '.length);
+  await userEvent.keyboard('cold ');
+  expect(full).toHaveValue('First cold Winter');
+  expect(
+    screen.getByRole('group', { name: 'Unsaved changes' }),
+  ).toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: 'Discard' }));
+  // Closed and opened again later, it starts at the beginning.
+  page.unmount();
+  render(at(false));
+  expect(screen.getByText('Opening the video')).toBeInTheDocument();
+  expect(document.body).toHaveFocus();
 });
 
 it('after a make that reused unchanged scenes, the panel says which were drawn again', async () => {

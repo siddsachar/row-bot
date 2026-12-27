@@ -87,6 +87,7 @@ function card(shown: VideoScene, patch: { approvable?: boolean } = {}) {
             total={3}
             editable
             approvable={patch.approvable ?? true}
+            unsaved={false}
             planning={patch.approvable ?? true}
             changed={false}
             partial={false}
