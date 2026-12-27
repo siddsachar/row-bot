@@ -307,11 +307,29 @@ def restore_replaced_key(target_root: Path, name: str, kept_as: str) -> None:
 
     old = get_key_for_data_dir(target_root, kept_as)
     if not old:
+        if replaced_key_is_kept(target_root, name, kept_as):
+            raise RuntimeError("the key store can't be read just now")
         raise LookupError("the backup is not in the key store")
     set_key_for_data_dir(target_root, name, old)
     if get_key_for_data_dir(target_root, name) != old:
         raise RuntimeError(f"could not restore {name}")
     _reload_live_keys(target_root)
+
+
+def replaced_key_is_kept(target_root: Path, name: str, kept_as: str) -> bool:
+    """Whether an import's backup of a key can still be put back. A key store that can't be read just now
+    says nothing about it, so it counts as kept."""
+    if not name or not kept_as.startswith(f"{name}{_KEPT_AS_INFIX}"):
+        return False
+    from row_bot import secret_store
+    from row_bot.api_keys import get_key_for_data_dir
+
+    if get_key_for_data_dir(target_root, kept_as):
+        return True
+    try:
+        return bool(secret_store.get_secret(kept_as, service=secret_store.service_name_for(target_root)))
+    except secret_store.SecretStoreError:
+        return True
 
 
 def _reload_live_keys(target_root: Path) -> None:

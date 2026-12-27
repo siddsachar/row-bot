@@ -1,4 +1,10 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type {
   MigrationApplyCommand,
@@ -612,6 +618,89 @@ it('brings back the Restore my old key row when the person returns to Settings â
     await screen.findByRole('button', { name: 'Restore my old key' }),
   ).toBeVisible();
   expect(owner.receipt).toHaveBeenCalledWith(commandId);
+});
+
+/** An import that replaced a key, as a page opened later reads it. */
+function earlier(
+  key: Partial<{ restored: boolean; available: boolean }> = {},
+): MigrationApplyReceipt {
+  return {
+    schema_version: 1,
+    command_id: '11111111-1111-4111-8111-111111111111',
+    status: 'completed',
+    summary: { ...summary, total: 1, migrated: 1, archive_only: 0 },
+    report: 'migration-reports/fixture',
+    warnings: [],
+    failed_items: [],
+    replaced_keys: [
+      {
+        id: 'api_keys:openai_api_key',
+        name: 'OPENAI_API_KEY',
+        restored: false,
+        available: true,
+        ...key,
+      },
+    ],
+  };
+}
+const REPLACED = 'row-bot:migration:replaced:v1';
+
+it('a backup that is gone takes the Restore button with it, in plain words', async () => {
+  const owner = owners();
+  localStorage.setItem(REPLACED, earlier().command_id);
+  owner.receipt.mockResolvedValue(earlier());
+  const restoreKey = vi
+    .fn()
+    .mockRejectedValue({ code: 'migration_key_backup_missing', status: 409 });
+  render(<MigrationControls owner={{ ...owner, restoreKey }} />);
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Restore my old key' }),
+  );
+  expect(await screen.findByText(/it can't be put back/)).toBeVisible();
+  expect(
+    screen.queryByRole('button', { name: 'Restore my old key' }),
+  ).toBeNull();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('says a backup is already gone when the page opens, with no button to fail', async () => {
+  const owner = owners();
+  localStorage.setItem(REPLACED, earlier().command_id);
+  owner.receipt.mockResolvedValue(earlier({ available: false }));
+  render(<MigrationControls owner={{ ...owner, restoreKey: vi.fn() }} />);
+  expect(await screen.findByText(/it can't be put back/)).toBeVisible();
+  expect(
+    screen.queryByRole('button', { name: 'Restore my old key' }),
+  ).toBeNull();
+  expect(localStorage.getItem(REPLACED)).toBeNull();
+});
+
+it('keeps the Restore button for next time when Row-Bot did not answer just now', async () => {
+  const owner = owners();
+  localStorage.setItem(REPLACED, earlier().command_id);
+  owner.receipt.mockRejectedValue({
+    code: 'migration_apply_busy',
+    status: 429,
+  });
+  render(<MigrationControls owner={{ ...owner, restoreKey: vi.fn() }} />);
+  await waitFor(() => expect(owner.receipt).toHaveBeenCalled());
+  await act(async () => undefined);
+  expect(localStorage.getItem(REPLACED)).toBe(earlier().command_id);
+});
+
+it('remembers a replaced key when the page was reloaded while the import ran', async () => {
+  const owner = owners();
+  const done = earlier();
+  sessionStorage.setItem(
+    'row-bot:migration:pending:v1',
+    JSON.stringify({ command_id: done.command_id, review_digest: 'digest' }),
+  );
+  owner.receipt.mockResolvedValue(done);
+  render(<MigrationControls owner={{ ...owner, restoreKey: vi.fn() }} />);
+  expect(
+    await screen.findByRole('button', { name: 'Restore my old key' }),
+  ).toBeVisible();
+  expect(localStorage.getItem(REPLACED)).toBe(done.command_id);
 });
 
 it('an archive row ticked is sent to be copied into the report, and the confirm step says so', async () => {

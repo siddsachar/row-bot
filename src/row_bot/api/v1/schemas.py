@@ -2990,6 +2990,8 @@ class MigrationReplacedKey(WireModel):
     id: str = Field(max_length=128)
     name: str = Field(max_length=128)
     restored: bool = False
+    # Its backup is still in the key store. When it isn't, the old key can't be put back.
+    available: bool = True
 
 
 class MigrationKeyRestoreRequest(WireModel):

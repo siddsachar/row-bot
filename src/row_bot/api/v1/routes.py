@@ -7964,23 +7964,21 @@ def create_router(
 
     @router.post("/system/migration/apply/{command_id}/restore-key")
     async def migration_restore_key(command_id: UUID, request: Request) -> JSONResponse:
-        current = await session(request, lane="mutation")
+        await session(request, lane="mutation")
         body = await _body(request, dto.MigrationKeyRestoreRequest, 4096)
         from row_bot.application.client_migration import restore_migration_key
 
         result = await call(
-            restore_migration_key, owner_id=current.id, command_id=str(command_id), item_id=body.item_id
+            restore_migration_key, command_id=str(command_id), item_id=body.item_id
         )
         return await respond(request, dto.MigrationApplyReceipt, result)
 
     @router.get("/system/migration/apply/{command_id}")
     async def migration_receipt(command_id: UUID, request: Request) -> JSONResponse:
-        current = await session(request)
+        await session(request)
         from row_bot.application.client_migration import read_migration_receipt
 
-        result = await call(
-            read_migration_receipt, owner_id=current.id, command_id=str(command_id)
-        )
+        result = await call(read_migration_receipt, command_id=str(command_id))
         return await respond(request, dto.MigrationApplyReceipt, result)
 
     @router.get("/setup/onboarding")

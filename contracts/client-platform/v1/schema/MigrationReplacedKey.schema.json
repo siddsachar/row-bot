@@ -2,6 +2,11 @@
   "additionalProperties": false,
   "description": "A key of the person's the import replaced; its old value is kept as a backup it can be put back from.",
   "properties": {
+    "available": {
+      "default": true,
+      "title": "Available",
+      "type": "boolean"
+    },
     "id": {
       "maxLength": 128,
       "title": "Id",

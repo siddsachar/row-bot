@@ -4179,6 +4179,7 @@ export type MigrationPreviewSummary = {
   "total": number;
 };
 export type MigrationReplacedKey = {
+  "available"?: boolean;
   "id": string;
   "name": string;
   "restored"?: boolean;
@@ -18719,6 +18720,7 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "description": "A key of the person's the import replaced; its old value is kept as a backup it can be put back from.",
 "properties": {
+"available": {"default":true,"title":"Available","type":"boolean"},
 "id": {"maxLength":128,"title":"Id","type":"string"},
 "name": {"maxLength":128,"title":"Name","type":"string"},
 "restored": {"default":false,"title":"Restored","type":"boolean"},

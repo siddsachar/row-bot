@@ -28,6 +28,10 @@ import {
   type MemoryImportIO,
 } from '../knowledge/memory-import-io';
 
+type MigrationReplacedKey = NonNullable<
+  MigrationApplyReceipt['replaced_keys']
+>[number];
+
 type Owner = {
   scan: (body: MigrationScanRequest) => Promise<MigrationPreview>;
   review: (body: MigrationApplyReviewRequest) => Promise<MigrationApplyReview>;
@@ -69,6 +73,16 @@ function savedCommand(): MigrationApplyCommand | null {
   } catch {
     return null;
   }
+}
+
+/** Kept while a key of the person's can still be put back, so its button is here after a reload too. */
+function rememberReplaced(result: MigrationApplyReceipt) {
+  if (result.replaced_keys?.some(canRestore))
+    localStorage.setItem(replacedKey, result.command_id);
+}
+
+function canRestore(key: MigrationReplacedKey): boolean {
+  return !key.restored && key.available !== false;
 }
 
 /** What waits in Import memories: the memories found, and past chats to look in if the person chooses. */
@@ -148,10 +162,18 @@ export function MigrationControls({
     let cancelled = false;
     void owner.receipt(replaced).then(
       (result) => {
-        if (!cancelled && result.replaced_keys?.some((key) => !key.restored))
+        if (cancelled) return;
+        if (result.replaced_keys?.some((key) => !key.restored))
           setReceipt(result);
+        // Said once: a key whose backup is gone has nothing left to do here.
+        if (!result.replaced_keys?.some(canRestore))
+          localStorage.removeItem(replacedKey);
       },
-      () => localStorage.removeItem(replacedKey),
+      (cause) => {
+        // Only an import that is gone; not a server that didn't answer just now.
+        if (clientError(cause).code === 'migration_receipt_missing')
+          localStorage.removeItem(replacedKey);
+      },
     );
     return () => {
       cancelled = true;
@@ -166,6 +188,7 @@ export function MigrationControls({
       (result) => {
         if (cancelled) return;
         setReceipt(result);
+        rememberReplaced(result);
         sessionStorage.removeItem(pendingKey);
         setPending(null);
         setError('');
@@ -327,8 +350,7 @@ export function MigrationControls({
       sessionStorage.removeItem(pendingKey);
       setPending(null);
       setReceipt(result);
-      if (result.replaced_keys?.length)
-        localStorage.setItem(replacedKey, result.command_id);
+      rememberReplaced(result);
     } catch (cause) {
       const issue = clientError(cause);
       if (
@@ -359,10 +381,19 @@ export function MigrationControls({
     try {
       const result = await owner.restoreKey(receipt.command_id, itemId);
       setReceipt(result);
-      if (result.replaced_keys?.every((key) => key.restored))
+      if (!result.replaced_keys?.some(canRestore))
         localStorage.removeItem(replacedKey);
     } catch (cause) {
-      setError(clientError(cause).message);
+      const issue = clientError(cause);
+      if (issue.code === 'migration_key_backup_missing')
+        // The key's own line says so, in place of its button.
+        setReceipt({
+          ...receipt,
+          replaced_keys: receipt.replaced_keys?.map((key) =>
+            key.id === itemId ? { ...key, available: false } : key,
+          ),
+        });
+      else setError(issue.message);
     } finally {
       setBusy(false);
     }
@@ -374,6 +405,7 @@ export function MigrationControls({
     try {
       const result = await owner.receipt(pending.command_id);
       setReceipt(result);
+      rememberReplaced(result);
       sessionStorage.removeItem(pendingKey);
       setPending(null);
       setMissingReceipt(false);
@@ -693,9 +725,11 @@ export function MigrationControls({
                 <strong>{key.name}</strong>:{' '}
                 {key.restored
                   ? 'your old key is back. Its backup is kept too.'
-                  : 'replaced by the imported key. Yours is kept as a backup.'}
+                  : canRestore(key)
+                    ? 'replaced by the imported key. Yours is kept as a backup.'
+                    : "replaced by the imported key. The backup of yours isn't in Row-Bot's key store any more, so it can't be put back. If you still have it, enter it again in Settings."}
               </p>
-              {!key.restored && owner.restoreKey && (
+              {canRestore(key) && owner.restoreKey && (
                 <Button disabled={busy} onClick={() => void restoreKey(key.id)}>
                   <Undo2 size={16} aria-hidden /> Restore my old key
                 </Button>

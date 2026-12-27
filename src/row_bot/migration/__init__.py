@@ -20,7 +20,8 @@ from row_bot.migration.core import (
     normalize_provider,
 )
 from row_bot.migration.apply import (
-    MigrationApplyOptions, MigrationApplyResult, apply_migration_plan, restore_replaced_key,
+    MigrationApplyOptions, MigrationApplyResult, apply_migration_plan, replaced_key_is_kept,
+    restore_replaced_key,
 )
 from row_bot.migration.detection import (
     HERMES_ARCHIVE_DIRS,
@@ -62,6 +63,7 @@ __all__ = [
     "REDACTED",
     "SOURCE_DEFAULTS",
     "apply_migration_plan",
+    "replaced_key_is_kept",
     "restore_replaced_key",
     "build_hermes_plan",
     "build_migration_plan",

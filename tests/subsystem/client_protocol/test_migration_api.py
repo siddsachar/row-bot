@@ -184,7 +184,7 @@ def test_migration_interruption_keeps_durable_original_command(tmp_path, monkeyp
     monkeypatch.setattr(client_migration, "apply_migration_plan", interrupted)
     with pytest.raises(RuntimeError, match="synthetic interruption"):
         client_migration.apply_selected_migration(**command)
-    receipt = client_migration.read_migration_receipt(owner_id="local", command_id=command_id)
+    receipt = client_migration.read_migration_receipt(command_id=command_id)
     assert receipt["status"] == "interrupted"
     assert client_migration.apply_selected_migration(**command) == receipt
     assert calls == ["attempt"]
@@ -407,14 +407,14 @@ def test_restore_my_old_key_puts_back_the_key_the_import_replaced_and_never_show
             receipt = _replace_a_saved_key(client, headers, source, target)
             assert get_key_for_data_dir(target, "OPENAI_API_KEY") == "sk-hermes-three-month-user"
             assert receipt["replaced_keys"] == [
-                {"id": "api_keys:openai_api_key", "name": "OPENAI_API_KEY", "restored": False}
+                {"id": "api_keys:openai_api_key", "name": "OPENAI_API_KEY", "restored": False, "available": True}
             ]
             command_id = receipt["command_id"]
             restored = client.post(f"/api/v1/system/migration/apply/{command_id}/restore-key", headers=headers,
                                    json={"item_id": "api_keys:openai_api_key"})
             assert restored.status_code == 200, restored.text
             assert restored.json()["replaced_keys"] == [
-                {"id": "api_keys:openai_api_key", "name": "OPENAI_API_KEY", "restored": True}
+                {"id": "api_keys:openai_api_key", "name": "OPENAI_API_KEY", "restored": True, "available": True}
             ]
             # The row reads the same when the person comes back to Settings later.
             again = client.get(f"/api/v1/system/migration/apply/{command_id}", headers=headers)
@@ -503,12 +503,138 @@ def test_restore_my_old_key_acts_only_on_a_backup_this_import_wrote(tmp_path, mo
             assert refused.status_code == 422, refused.text
             assert get_key_for_data_dir(target, "OPENAI_API_KEY") == "sk-hermes-three-month-user"
         assert get_key_for_data_dir(target, "ANTHROPIC_API_KEY") == "sk-ant-own"
-        # Another owner can't restore this import's key.
-        with pytest.raises(Exception, match="migration_receipt_missing"):
-            client_migration.restore_migration_key(owner_id="someone-else", command_id=command_id,
-                                                   item_id="api_keys:openai_api_key")
     finally:
         secret_store._set_backend_for_tests(None)
+
+
+@pytest.fixture
+def replaced_key(tmp_path, monkeypatch):
+    """The person's own key, replaced by an import; its restore address and the folder it went to."""
+    from row_bot import secret_store
+    from row_bot.api_keys import set_key_for_data_dir
+
+    store = secret_store.MemoryBackend()
+    secret_store._set_backend_for_tests(store)
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "row-bot-profile"))
+    target = tmp_path / "target"
+    set_key_for_data_dir(target, "OPENAI_API_KEY", "sk-own-row-bot-key")
+    source = create_realistic_hermes_home(tmp_path / "source")
+    client, _, _ = client_app()
+    with client:
+        _, headers = bootstrap(client)
+        command_id = _replace_a_saved_key(client, headers, source, target)["command_id"]
+        yield client, f"/api/v1/system/migration/apply/{command_id}", target
+    secret_store._set_backend_for_tests(None)
+
+
+ROW = {"item_id": "api_keys:openai_api_key"}
+
+
+@pytest.mark.parametrize("restarted", [False, True])
+def test_restore_my_old_key_works_after_a_reload_in_any_window_and_after_a_restart(replaced_key, restarted):
+    from row_bot.api_keys import get_key_for_data_dir
+
+    client, address, target = replaced_key
+    if restarted:
+        client_migration._RECEIPTS.clear()
+        client_migration._PLANS.clear()
+        client, _, _ = client_app()
+    with client:
+        _, headers = bootstrap(client)  # a reload, or another window: a new session
+        shown = client.get(address, headers=headers).json()["replaced_keys"][0]
+        assert (shown["restored"], shown["available"]) == (False, True)
+        restored = client.post(f"{address}/restore-key", headers=headers, json=ROW)
+        assert restored.status_code == 200, restored.text
+        assert "sk-own-row-bot-key" not in restored.text
+        _, headers = bootstrap(client)
+        assert client.get(address, headers=headers).json()["replaced_keys"][0]["restored"] is True
+    assert get_key_for_data_dir(target, "OPENAI_API_KEY") == "sk-own-row-bot-key"
+
+
+def test_a_backup_that_is_gone_takes_its_restore_button_with_it(replaced_key):
+    from row_bot import secret_store
+    from row_bot.api_keys import get_key_for_data_dir
+
+    client, address, target = replaced_key
+    manifest = json.loads(next(target.glob("migration-reports/*/backup_manifest.json")).read_text(encoding="utf-8"))
+    kept_as = next(entry["kept_as"] for entry in manifest["entries"] if "kept_as" in entry)
+    secret_store.delete_secret(kept_as, service=secret_store.service_name_for(target))
+
+    _, headers = bootstrap(client)
+    assert client.get(address, headers=headers).json()["replaced_keys"][0]["available"] is False
+    refused = client.post(f"{address}/restore-key", headers=headers, json=ROW)
+    assert refused.json()["code"] == "migration_key_backup_missing"
+    assert get_key_for_data_dir(target, "OPENAI_API_KEY") == "sk-hermes-three-month-user"
+
+
+def test_a_key_store_that_cannot_be_read_just_now_does_not_say_the_backup_is_gone(replaced_key, monkeypatch):
+    from row_bot import secret_store
+
+    client, address, _target = replaced_key
+
+    def locked(*_args, **_kwargs):
+        raise secret_store.SecretStoreError("locked")
+
+    _, headers = bootstrap(client)
+    with monkeypatch.context() as patch:
+        patch.setattr(secret_store, "get_secret", locked)
+        assert client.get(address, headers=headers).json()["replaced_keys"][0]["available"] is True
+        failed = client.post(f"{address}/restore-key", headers=headers, json=ROW)
+        assert failed.json()["code"] == "migration_key_restore_failed"
+    assert client.post(f"{address}/restore-key", headers=headers, json=ROW).status_code == 200
+
+
+def test_a_deleted_import_report_does_not_take_the_old_key_with_it(replaced_key):
+    from row_bot.api_keys import get_key_for_data_dir
+
+    client, address, target = replaced_key
+    shutil.rmtree(target / "migration-reports")
+
+    _, headers = bootstrap(client)
+    assert client.get(address, headers=headers).json()["replaced_keys"][0]["available"] is True
+    assert client.post(f"{address}/restore-key", headers=headers, json=ROW).status_code == 200
+    assert get_key_for_data_dir(target, "OPENAI_API_KEY") == "sk-own-row-bot-key"
+
+
+def _apply_one(tmp_path, pick, owner_id="window-1"):
+    """What applying the picked rows of Hermes's import into this Row-Bot takes, for one window."""
+    preview = client_migration.scan_migration(
+        owner_id=owner_id, provider="hermes", source=str(create_realistic_hermes_home(tmp_path / "source")))
+    request = dict(owner_id=owner_id, plan_id=preview["plan_id"], revision=preview["revision"], overwrite=False,
+                   selected_ids=[item["id"] for item in preview["items"] if pick(item)])
+    review = client_migration.review_migration_apply(**request)
+    return dict(**request, command_id=str(uuid4()), review_digest=review["review_digest"], confirmed=True)
+
+
+def test_an_import_still_running_is_not_called_interrupted_after_a_reload(tmp_path, monkeypatch):
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "row-bot-profile"))
+    command = _apply_one(tmp_path, lambda item: item["category"] == "identity" and item["status"] == "planned")
+    apply, read = client_migration.apply_migration_plan, []
+
+    def while_it_runs(*args, **kwargs):
+        with pytest.raises(Exception, match="migration_apply_busy"):
+            read.append(client_migration.read_migration_receipt(command_id=command["command_id"]))
+        return apply(*args, **kwargs)
+
+    monkeypatch.setattr(client_migration, "apply_migration_plan", while_it_runs)
+    receipt = client_migration.apply_selected_migration(**command)
+    assert read == []
+    assert client_migration.read_migration_receipt(command_id=command["command_id"]) == receipt
+
+
+def test_review_memories_goes_once_the_memories_no_longer_wait(tmp_path, monkeypatch):
+    from row_bot.application import memory_import
+
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "row-bot-profile"))
+    command = _apply_one(tmp_path, lambda item: item["category"] == "memories" and item["status"] == "planned")
+    receipt = client_migration.apply_selected_migration(**command)
+    batch = receipt["memory_review"]["batch_id"]
+    client_migration._RECEIPTS.clear()
+    memory_import.close_batches()  # Row-Bot restarts: they still wait
+    assert client_migration.read_migration_receipt(command_id=command["command_id"])["memory_review"]["batch_id"] == batch
+
+    memory_import.discard("window-2", batch)
+    assert client_migration.read_migration_receipt(command_id=command["command_id"])["memory_review"] is None
 
 
 def test_an_archive_row_ticked_in_the_import_lands_in_its_report(tmp_path, monkeypatch):
