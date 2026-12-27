@@ -14,7 +14,7 @@ import { MonthlyLimitPicker } from './MonthlyLimit';
 import {
   ENGINE_SOURCES,
   ENGINE_TELEMETRY,
-  limitMeaning,
+  limitHint,
   quietHoursWords,
   sizeWords,
 } from './words';
@@ -41,12 +41,15 @@ export function LearningSetupSheet({
   open,
   onOpenChange,
   io,
+  comparing = false,
   onTurnedOn,
   onLeave,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   io: LearningIO;
+  /** Experimental learning is on: a fifth of the limit is kept for comparing methods. */
+  comparing?: boolean;
   /** Learning is on. */
   onTurnedOn: (receipt: LearningReceipt) => void;
   /** A link inside the sheet was followed: close it without turning on. */
@@ -88,7 +91,6 @@ export function LearningSetupSheet({
     }
   }
 
-  const model = snapshot?.spending.model_name;
   return (
     <ModalTask
       open={open}
@@ -200,11 +202,6 @@ export function LearningSetupSheet({
               aria-labelledby={`${limitId}-spend`}
             >
               <h3 id={`${limitId}-spend`}>Spending</h3>
-              <p>
-                Learning uses{' '}
-                {model ? `${model} (your default model)` : 'your default model'}{' '}
-                to find and test improvements.
-              </p>
               <div className="learning-field">
                 <label className="learning-label" htmlFor={limitId}>
                   Monthly limit
@@ -216,7 +213,11 @@ export function LearningSetupSheet({
                 />
               </div>
               <p className="learning-muted">
-                {limitMeaning(choices.monthly_token_limit)}
+                {limitHint(
+                  snapshot.spending,
+                  choices.monthly_token_limit,
+                  comparing,
+                )}
               </p>
             </section>
             <section

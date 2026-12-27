@@ -113,7 +113,7 @@ export function spendingWords(
  * 32K, `spending.RUN_TOKENS`; a test sizes itself to what the month has left, FL1). With
  * experimental learning on, a fifth is kept for comparing methods (O178, O195).
  */
-export function limitMeaning(limit: number | null, comparing = false): string {
+function limitMeaning(limit: number | null, comparing = false): string {
   if (limit === null)
     return `No monthly cap: nothing limits Learning's spending${comparing ? ', comparing methods included' : ''}. What it spends still shows each month. Local models don't count.`;
   if (limit <= 0)
@@ -124,6 +124,21 @@ export function limitMeaning(limit: number | null, comparing = false): string {
       ? 'Enough for a small test of a change.'
       : `About ${tests} ${tests === 1 ? 'test' : 'tests'} of a change.`;
   return `${buys}${comparing ? ' A fifth of it is kept for comparing methods.' : ''} Local models don't count.`;
+}
+
+/** What Learning calls and what a limit buys, in one hint: Settings › Learning and the setup sheet both say this. */
+export function limitHint(
+  spending: Pick<LearningSnapshot['spending'], 'model_name' | 'model_local'>,
+  limit: number | null,
+  comparing = false,
+): string {
+  const meaning = limitMeaning(limit, comparing);
+  // At 0 a default model that counts isn't used at all.
+  if (limit !== null && limit <= 0 && !spending.model_local) return meaning;
+  const model = spending.model_name
+    ? `${spending.model_name} (your default model)`
+    : 'your default model';
+  return `Learning uses ${model} to find and test improvements. ${meaning}`;
 }
 
 /**

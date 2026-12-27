@@ -38,7 +38,7 @@ import { StartingModelSheet } from './StartingModelSheet';
 import { MonthlyLimitPicker } from './MonthlyLimit';
 import {
   HF_ACCESS,
-  limitMeaning,
+  limitHint,
   moneyWords,
   percentWords,
   pictureWords,
@@ -371,6 +371,7 @@ export default function LearningSettings({
         open={setupOpen}
         onOpenChange={setSetupOpen}
         io={io}
+        comparing={learning.experimental}
         onTurnedOn={turnedOn}
         onLeave={() => setSetupOpen(false)}
       />
@@ -633,11 +634,11 @@ export default function LearningSettings({
           field="monthly_token_limit"
           label="Monthly limit"
           value={learning.monthly_token_limit}
-          hint={`${
-            learning.monthly_token_limit === 0 && !spending.model_local
-              ? ''
-              : `Learning uses ${spending.model_name ? `${spending.model_name} (your default model)` : 'your default model'} to find and test improvements. `
-          }${limitMeaning(learning.monthly_token_limit, learning.experimental)}`}
+          hint={limitHint(
+            spending,
+            learning.monthly_token_limit,
+            learning.experimental,
+          )}
           row={{
             status: (
               <StatusLine tone={spending.limit_reached ? 'warning' : undefined}>
