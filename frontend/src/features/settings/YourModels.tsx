@@ -122,7 +122,10 @@ export default function YourModels({
                     )}
                   </small>
                 </div>
-                <BillingTag billing={option.billing ?? null} />
+                <BillingTag
+                  billing={option.billing ?? null}
+                  where={option.execution_location}
+                />
                 <div className="settings-model-row-actions">
                   {jobs.includes('chat') && (
                     <IconButton

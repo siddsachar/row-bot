@@ -9,6 +9,8 @@ from typing import Any, Collection, Iterable
 from row_bot.providers.capabilities import normalize_snapshot, snapshot_supports_surface
 from row_bot.providers.catalog import get_provider_definition, provider_billing
 from row_bot.providers.models import TransportMode
+from row_bot.providers.ollama import is_ollama_cloud_offload_model
+from row_bot.providers.resolution import where_a_model_runs
 from row_bot.providers.selection import format_model_choice_label, model_ref, provider_display_label
 
 CATALOG_SURFACES = ("chat", "vision", "image", "video", "voice")
@@ -355,6 +357,8 @@ def picker_options(
     choosing = {row.provider_id for row in rows if starred_for_job(row)}
     # Each provider is named once for the whole list, not once per model.
     names: dict[str, str] = {}
+    # Where each runs and how it is paid for, too: only Ollama has models in more than one place (its own cloud's).
+    places: dict[tuple[str, bool], tuple[str, str | None]] = {}
     options = []
     for row in rows:
         known = bool(row.categories)
@@ -374,13 +378,18 @@ def picker_options(
             unavailable, reason = "unavailable", row.status_reason
         if row.provider_id not in names:
             names[row.provider_id] = provider_display_label(row.provider_id)
+        place = (row.provider_id, row.provider_id == "ollama" and is_ollama_cloud_offload_model(row.model_id))
+        if place not in places:
+            places[place] = (where_a_model_runs(row.selection_ref)[0],
+                             provider_billing(row.provider_id, row.model_id))
         options.append({
             "selection_ref": row.selection_ref, "provider_id": row.provider_id,
             "label": format_model_choice_label(row.provider_id, row.model_id, row.display_name, include_icon=False,
                                                provider_label=names[row.provider_id])[:256],
             "source": row.source[:80], "available": unavailable is None,
             "unavailable_reason": unavailable, "reason": reason[:256],
-            "context_window": row.context_window or None, "billing": provider_billing(row.provider_id),
+            "context_window": row.context_window or None, "billing": places[place][1],
+            "execution_location": places[place][0],
             # It can't use tools: chat only (I15).
             "chat_only": row.runtime_mode == "chat_only",
         })

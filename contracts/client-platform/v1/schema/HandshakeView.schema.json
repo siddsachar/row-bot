@@ -191,6 +191,17 @@
           "title": "Chat Only",
           "type": "boolean"
         },
+        "execution_location": {
+          "default": "unknown",
+          "enum": [
+            "local",
+            "remote",
+            "cloud",
+            "unknown"
+          ],
+          "title": "Execution Location",
+          "type": "string"
+        },
         "favourite_rank": {
           "anyOf": [
             {

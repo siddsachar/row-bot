@@ -31,7 +31,7 @@ A [company gateway](#a-company-gateway) is a custom endpoint too, whether it spe
    | **Base URL** | The server's address, ending in `/v1`. Each server's address is below. |
    | **API format** | **OpenAI** for every server on this page. **Anthropic** for a [gateway](#a-company-gateway) that speaks the Anthropic Messages API. |
    | **Server type** | **Ollama**, **llama.cpp**, **vLLM**, **LM Studio** or **LiteLLM** for those servers; **OpenAI-compatible** for anything else. |
-   | **Execution location** | **Local/private** when the model server is on your own network next to Row-Bot; **Remote/proxy** when Row-Bot reaches it over the internet. |
+   | **Execution location** | **Local/private** when the model server is on your own network next to Row-Bot; **Remote/proxy** when Row-Bot reaches it over the internet. Row-Bot picks it from the address, and you can change it. |
    | **API key required** | On whenever the server checks a key, and always for a server the internet can reach. |
 
    **Endpoint id**, **API format**, **Server type** and **Execution location** can't be changed later: remove the endpoint and add it again.
@@ -98,7 +98,7 @@ A gateway is one address your company gives you for models from several provider
 - **API format:** **OpenAI** when the gateway's address is meant for OpenAI's API (its setup page may call it the OpenAI base URL), **Anthropic** when it is meant for Claude or the Anthropic Messages API. If it offers both, use **Anthropic** for Claude models.
 - **Base URL:** for **Anthropic**, the address with or without `/v1`: Row-Bot sends messages to `/v1/messages` there.
 - **API key required:** on. For **Anthropic**, **Send the key as** is the header the gateway reads: `x-api-key`, or `Authorization: Bearer` when its setup page talks of an auth token.
-- **Execution location:** **Remote/proxy**.
+- **Execution location:** **Remote/proxy**. Row-Bot picks it for a public address; choose it yourself for a gateway on your own network that passes your chats on to a cloud provider.
 - **Native context limit**, under **Advanced**: the model's context size, when you know it. Few gateways report it.
 
 A key you save for a provider, such as OpenAI or Anthropic, goes only to that provider's own address. Row-Bot doesn't use `OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL` or similar settings on your computer to send it anywhere else, so a gateway needs its own endpoint here. A proxy set on your computer still works.

@@ -203,7 +203,10 @@ def _query_model(*, compact_pinned: bool = False) -> str:
         if resolved.provider_id == "ollama":
             type_label = "Local (Ollama)"
         elif str(resolved.provider_id).startswith("custom_openai_"):
-            type_label = "Local custom endpoint" if local else "Custom endpoint"
+            from row_bot.browser.addresses import url_host_kind
+
+            public = url_host_kind(getattr(resolved, "base_url", "")) == "public"
+            type_label = "Local custom endpoint" if local and not public else "Custom endpoint"
         else:
             type_label = f"Provider ({provider_label})"
         emoji = get_provider_emoji(model)

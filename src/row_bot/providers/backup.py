@@ -211,12 +211,13 @@ def note(main_name: str, backup_name: str, why: str) -> str:
 
 
 def is_local(ref: str) -> bool:
-    """Whether a model runs on this computer (Ollama, or a custom endpoint marked local)."""
+    """Whether a model runs on this computer or the person's own network: never at a public address, whatever
+    it is marked, nor in Ollama's cloud."""
     from row_bot.providers.catalog import provider_billing
     from row_bot.providers.selection import parse_model_ref
 
     parsed = parse_model_ref(ref)
-    return bool(parsed) and provider_billing(parsed[0]) == "local"
+    return bool(parsed) and provider_billing(*parsed) == "local"
 
 
 @dataclass(frozen=True)

@@ -8731,6 +8731,7 @@ class ModelPickerOption(WireModel):
     context_window: int | None = Field(default=None, ge=1)
     reason: str = Field(default="", max_length=256)
     billing: Literal["subscription", "pay_per_use", "credits", "local"] | None = None
+    execution_location: Literal["local", "remote", "cloud", "unknown"] = "unknown"
     favourite_rank: int | None = Field(default=None, ge=1, le=256)
     # It can't use tools, so it chats only (Chat only mode).
     chat_only: bool = False
@@ -12248,6 +12249,7 @@ class ModelChoice(WireModel):
     available: bool
     unavailable_reason: Literal["configuration_required", "metadata_missing", "unavailable"] | None = None
     billing: ProviderBilling | None = None
+    execution_location: Literal["local", "remote", "cloud", "unknown"] = "unknown"
     # A star's place (from 1): starred models are your models.
     favourite_rank: int | None = Field(default=None, ge=1, le=256)
     # Learning (preview, D11): one of the person's personal-model versions ("Personal model v1").
@@ -12810,7 +12812,12 @@ class ConversationModelStatus(WireModel):
     state: Literal["ready", "unavailable", "missing"]
     reason: str = Field(default="", max_length=256)
     fix: Literal["reconnect", "choose"] | None = None
+    # A server the person runs (Ollama, or an endpoint they marked Local/private): its models load on demand
+    # and have their own settings. It says nothing about where it is or what it costs.
     local: bool = False
+    # Where it runs: "remote" is a server the person connected, called ``server_name``; "cloud" a provider's.
+    execution_location: Literal["local", "remote", "cloud", "unknown"] = "unknown"
+    server_name: str = Field(default="", max_length=128)
     # Whether images attached here can be seen; None when it cannot be known.
     sees_images: bool | None = None
     # While the model is unavailable: the backup model that answers this chat's turns instead

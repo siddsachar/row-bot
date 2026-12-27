@@ -32,6 +32,7 @@ import {
 import { apiKeyLabel, humanizeToken } from '../../ui/format';
 import { ModalTask } from '../../ui/overlays';
 import { OWN_MODEL_SERVER_GUIDE } from '../shell/hosted-links';
+import { isPublicAddress } from './endpoint-address';
 import { localServer } from './local-servers';
 import { useInDocker } from '../local-runtime/useInDocker';
 
@@ -177,6 +178,8 @@ type State = {
   reviewed: Review | null;
   pending: Pending | null;
   active: boolean;
+  /** The person chose a new endpoint's Execution location: it no longer follows the address. */
+  placeChosen: boolean;
   /** The address the owner is asked about (H16), while asking. */
   ask: string;
   /** The endpoint whose key was refused or is missing, for "Enter API key". */
@@ -197,6 +200,7 @@ const initial = (): State => ({
   reviewed: null,
   pending: null,
   active: true,
+  placeChosen: false,
   ask: '',
   keyFor: '',
 });
@@ -344,6 +348,7 @@ export default function ProviderConfiguration(
         : blank(),
       revision: page.revision,
       existing: false,
+      placeChosen: false,
       editing: true,
       operation: 'provider.endpoint.create',
       reviewed: null,
@@ -421,13 +426,19 @@ export default function ProviderConfiguration(
     name: K,
     value: ProviderEndpointFields[K],
   ) {
-    // An OK for a private address is for that address only (H16).
+    const next = { ...fields, [name]: value };
+    if (name === 'base_url') {
+      // An OK for a private address is for that address only (H16).
+      next.allow_private_address = false;
+      // A saved endpoint keeps its mark.
+      if (!state.existing && !state.placeChosen)
+        next.execution_location = isPublicAddress(next.base_url)
+          ? 'remote'
+          : 'local';
+    }
     changed({
-      fields: {
-        ...fields,
-        [name]: value,
-        ...(name === 'base_url' ? { allow_private_address: false } : {}),
-      },
+      fields: next,
+      ...(name === 'execution_location' ? { placeChosen: true } : {}),
     });
   }
   const hostName = props.hostName ?? null;
@@ -1117,6 +1128,7 @@ export default function ProviderConfiguration(
                 fields: blank(),
                 revision: page!.revision,
                 existing: false,
+                placeChosen: false,
                 editing: true,
                 operation: 'provider.endpoint.create',
                 reviewed: null,
@@ -1553,6 +1565,7 @@ export default function ProviderConfiguration(
               fields: blank(),
               revision: page!.revision,
               existing: false,
+              placeChosen: false,
               editing: true,
               operation: 'provider.endpoint.create',
               reviewed: null,

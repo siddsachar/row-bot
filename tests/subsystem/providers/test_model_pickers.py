@@ -315,6 +315,23 @@ def _vllm_endpoint(tmp_path, probe: dict | None) -> None:
     providers.write_text(json.dumps(saved), encoding="utf-8")
 
 
+def test_a_pickers_models_say_where_they_run(saved_state, tmp_path):
+    from row_bot.api.v1.routes import cached_choices
+
+    providers = tmp_path / "providers.json"
+    for address, runs, billing in (("http://127.0.0.1:9/v1", "local", "local"),
+                                   ("http://192.168.1.20:8000/v1", "remote", "local"),
+                                   ("https://gateway.example.com/v1", "remote", None)):
+        _vllm_endpoint(tmp_path, PROVEN)
+        providers.write_text(providers.read_text(encoding="utf-8").replace("http://127.0.0.1:9/v1", address),
+                             encoding="utf-8")
+        shown = _options("brain")[VLLM]
+        assert (shown["execution_location"], shown["billing"]) == (runs, billing)
+        [choice] = [model for model in cached_choices()["models"] if model["model_ref"] == VLLM]
+        assert (choice["execution_location"], choice["billing"]) == (runs, billing)
+    assert _options("brain")[SONNET]["execution_location"] == "cloud"
+
+
 @pytest.mark.parametrize("probe", [None, {**PROVEN, "ok": False, "chat_ok": False}, PROVEN],
                          ids=["not checked", "check failed", "checked"])
 def test_a_custom_endpoints_model_counts_ready_only_when_it_can_be_used(saved_state, tmp_path, probe):

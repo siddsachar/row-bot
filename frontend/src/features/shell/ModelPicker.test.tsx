@@ -36,6 +36,7 @@ const models: ModelChoice[] = [
     label: 'qwen3.8:27b - Ollama Local',
     available: true,
     billing: 'local',
+    execution_location: 'local',
   },
 ];
 
@@ -70,10 +71,39 @@ function show(
 
 const pill = () => screen.getByRole('button', { name: 'Model' });
 
+it.each([
+  ['local', '', 'Runs on this computer'],
+  ['remote', 'Rack server', 'Runs through Rack server'],
+  ['remote', '', 'Runs through your server'],
+  ['cloud', '', 'Cloud model'],
+] as const)(
+  'says where the model runs, never the cloud for a server of yours (%s %s)',
+  (execution_location, server_name, words) => {
+    show('model:custom_openai_rack:qwen3.8', {
+      state: 'ready',
+      // Free to use, wherever it runs.
+      local: true,
+      execution_location,
+      server_name,
+    });
+    expect(within(pill()).getByRole('img', { name: words })).toBeVisible();
+    expect(within(pill()).getAllByRole('img')).toHaveLength(1);
+  },
+);
+
+it('shows no place when Row-Bot does not know it', () => {
+  show('model:plugin:qwen3.8', {
+    state: 'ready',
+    execution_location: 'unknown',
+  });
+  expect(within(pill()).queryByRole('img')).toBeNull();
+});
+
 it('carries a cloud or local glyph and never says Ready for an unavailable model (B115)', () => {
   const { rerender } = show('model:codex:gpt-5.6-sol', {
     state: 'ready',
     local: false,
+    execution_location: 'cloud',
   });
   expect(
     within(pill()).getByRole('img', { name: 'Cloud model' }),
@@ -83,7 +113,7 @@ it('carries a cloud or local glyph and never says Ready for an unavailable model
     <ModelPicker
       models={models}
       current="model:ollama:qwen3.8:27b"
-      status={{ state: 'ready', local: true }}
+      status={{ state: 'ready', local: true, execution_location: 'local' }}
       disabled={false}
       open={false}
       onOpenChange={vi.fn()}
@@ -222,6 +252,7 @@ const local = (
   label: `${name} - Ollama Local`,
   available: true,
   billing: 'local',
+  execution_location: 'local',
   ...extra,
 });
 const shelf: ModelChoice[] = [

@@ -257,20 +257,47 @@ PROVIDER_BILLING: dict[str, str] = {
 }
 
 
-def provider_billing(provider_id: str) -> str | None:
-    """"subscription", "pay_per_use", "credits", "local", or None when unknown."""
+def is_own_model_server(provider_id: str) -> bool:
+    """Whether the person runs this provider's server themselves, as far as they told Row-Bot: Ollama, or a
+    custom endpoint they marked Local/private, wherever its address is."""
     provider_id = str(provider_id or "")
-    if provider_id in PROVIDER_BILLING:
-        return PROVIDER_BILLING[provider_id]
-    if provider_id.startswith("custom_openai_"):
-        try:
+    if not provider_id.startswith("custom_openai_"):
+        return PROVIDER_BILLING.get(provider_id) == "local"
+    try:
+        from row_bot.providers.custom import get_custom_endpoint
+
+        endpoint = get_custom_endpoint(provider_id) or {}
+    except Exception:
+        return False
+    location = str(endpoint.get("execution_location") or endpoint.get("privacy") or "")
+    return location == "local" or endpoint.get("risk_label") == "local_private"
+
+
+def provider_billing(provider_id: str, model_id: str = "") -> str | None:
+    """"subscription", "pay_per_use", "credits", "local", or None when unknown.
+
+    "local" (free, and its chats stay with the person) only for a server of theirs on this computer or a
+    private network. A public address says nothing about cost, whatever it is marked, and neither does a
+    model that Ollama runs in its own cloud (``model_id``).
+    """
+    provider_id = str(provider_id or "")
+    if is_own_model_server(provider_id):
+        from row_bot.browser.addresses import url_host_kind
+
+        if provider_id == "ollama":
+            from row_bot.models import _ollama_base_url
+            from row_bot.providers.ollama import is_ollama_cloud_offload_model
+
+            if is_ollama_cloud_offload_model(model_id):
+                return None
+            address = _ollama_base_url()
+        else:
             from row_bot.providers.custom import get_custom_endpoint
 
-            endpoint = get_custom_endpoint(provider_id) or {}
-        except Exception:
-            return None
-        location = str(endpoint.get("execution_location") or endpoint.get("privacy") or "")
-        return "local" if location == "local" or endpoint.get("risk_label") == "local_private" else None
+            address = str((get_custom_endpoint(provider_id) or {}).get("base_url") or "")
+        return None if url_host_kind(address) == "public" else "local"
+    if provider_id in PROVIDER_BILLING:
+        return PROVIDER_BILLING[provider_id]
     return None
 
 
