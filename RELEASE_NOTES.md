@@ -366,6 +366,10 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   Before, a workflow could wait on a dead connection until someone stopped it.
 - **Slow OpenRouter models are asked once** - when OpenRouter sent nothing for 5 seconds, Row-Bot sent the request again,
   and each one may be paid for. It now waits up to 10 minutes for the answer.
+- **Company gateways that speak Anthropic's API** - a custom endpoint in Settings › Models has an **API format**,
+  OpenAI or Anthropic. If a server doesn't list its models, type their names under **Advanced › Model names**.
+- **A provider's saved key goes only to that provider** - Row-Bot sends it to the provider's own address, whatever
+  other address is set on your computer. OpenAI chats still work through a proxy set in `OPENAI_PROXY`.
 
 ### Accounts And Chat Apps
 
@@ -564,6 +568,10 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Computer use needs Cua Driver once more** - if you used computer use, install Cua Driver 0.64.4 from Settings, a
   download.
 - **Imagen is gone** - Google shut it down. If you chose an Imagen model for pictures, choose another.
+- **Gateways set on your computer** - Row-Bot no longer follows `OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL` or similar
+  settings with a provider's saved key. To chat through a company gateway, add it in Settings › Models as a custom
+  endpoint. The cloud search model and pictures with an OpenAI key go straight to OpenAI. `OPENAI_ORG_ID` and
+  `OPENAI_PROJECT_ID` are no longer used either.
 - **Some Learning changes wait again** - a change marked Ready on a test too small to tell goes back to waiting until
   it is tested again.
 - **Copies Row-Bot deletes** - the second copies of documents, 30 days after you set them aside in Settings › Storage;
