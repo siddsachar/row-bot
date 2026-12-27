@@ -835,6 +835,11 @@ def _apply_repairs(page_index: int = -1, categories: Optional[list[str]] = None)
     )
 
 
+# What an export is, as its approval card says it (``filesystem_tool.ask_to_save``).
+_EXPORTED = {".html": "a web page of the design", ".pdf": "a new PDF", ".png": "a new picture",
+             ".zip": "a new ZIP of pictures", ".pptx": "a new presentation"}
+
+
 def _export(format: str, pages: Optional[str] = None, mode: Optional[str] = None) -> str:
     """Export the project. Supports pdf, html, png, pptx."""
     project = _require_project()
@@ -842,24 +847,35 @@ def _export(format: str, pages: Optional[str] = None, mode: Optional[str] = None
     supported = ("pdf", "html", "png", "pptx")
     if fmt not in supported:
         return f"Error: unsupported format '{format}'. Supported: {', '.join(supported)}."
+    from row_bot.data_paths import workspace_folder
+    from row_bot.designer.export import (
+        describe_export_destination,
+        export_pdf, export_html, export_png,
+        export_pptx_screenshot, export_pptx_structured,
+    )
+    from row_bot.tools.filesystem_tool import ask_to_save
+
+    folder = workspace_folder()
     try:
-        from row_bot.designer.export import (
-            describe_export_destination,
-            export_pdf, export_html, export_png,
-            export_pptx_screenshot, export_pptx_structured,
-        )
-        out_path = describe_export_destination(project, fmt, pages, mode if fmt == "pptx" else None)
+        out_path = describe_export_destination(project, fmt, pages, mode if fmt == "pptx" else None, folder)
+    except ValueError:
+        return _PAGES_ERROR
+    # Asked by the level like every tool that saves a file, before anything is made; its question is not an error.
+    _path, refusal = ask_to_save(str(out_path), str(folder), tool="designer_export", what=_EXPORTED[out_path.suffix])
+    if refusal:
+        return refusal
+    try:
         if fmt == "pdf":
-            data = export_pdf(project, pages)
+            data = export_pdf(project, pages, folder)
         elif fmt == "html":
-            data = export_html(project, pages)
+            data = export_html(project, pages, folder)
         elif fmt == "png":
-            data = export_png(project, pages)
+            data = export_png(project, pages, folder)
         elif fmt == "pptx":
             if mode and mode.lower() == "structured":
-                data = export_pptx_structured(project, pages)
+                data = export_pptx_structured(project, pages, folder)
             else:
-                data = export_pptx_screenshot(project, pages)
+                data = export_pptx_screenshot(project, pages, folder)
         actual_path = pathlib.Path(getattr(data, "saved_path", out_path))
         size_kb = len(data) / 1024
         if actual_path != out_path:
@@ -873,13 +889,47 @@ def _export(format: str, pages: Optional[str] = None, mode: Optional[str] = None
         return f"Export failed: {e}"
 
 
+_PAGES_ERROR = "Error: pages must be 'all' or page numbers, such as '1-3' or '1,3,5'."
+PUBLISH_RISK = "publishes a design at a link other people may open"
+
+
+def _publish_card(project: DesignerProject, count: int) -> dict:
+    """The approval card of publishing *count* pages: who can open the link, and what it takes the place of."""
+    from row_bot.designer.publish import opens_publicly, resolve_publish_path
+
+    total = len(project.pages)
+    which = ("its one page" if total == 1 else f"all {total} pages" if count == total else f"{count} of {total} pages")
+    who = ("Anyone who has the link can open it while Row-Bot is running." if opens_publicly()
+           else "Only this computer can open the link.")
+    before = " It replaces what is published at its link now." if resolve_publish_path(project).exists() else ""
+    return {"tool": "designer_publish_link", "label": "Publish a design", "risk_class": "medium",
+            "question": f"Publish “{project.name}” as a link?",
+            "description": f"Row-Bot will publish {which} of “{project.name}” as a web page. {who}{before}",
+            "args": {"design": project.name, "pages": which}}
+
+
 def _publish_link(pages: Optional[str] = None) -> str:
     """Publish the project as a self-contained HTML link."""
+    from row_bot.designer.export import _parse_page_range
+    from row_bot.designer.publish import publish_project
+    from row_bot.tools.approval_gate import BLOCKED_PREFIX, approval_check
+
     project = _require_project()
     published = [page.to_dict() for page in project.pages]
     try:
-        from row_bot.designer.publish import publish_project
-
+        count = len(_parse_page_range(pages, len(project.pages)))
+    except ValueError:
+        return _PAGES_ERROR
+    refusal, _line = approval_check(
+        _publish_card(project, count), risks=(PUBLISH_RISK,),
+        blocked_message=(f"{BLOCKED_PREFIX}Publishing a design needs approval, and this chat is on Block; nothing was "
+                         "published. Don't look for another way to do this: the person can allow it by choosing "
+                         "another approval level for this chat."),
+        cancelled_message=("The person didn't allow publishing the design; nothing was published. Don't look for "
+                           "another way to do this unless they ask."))
+    if refusal:
+        return refusal
+    try:
         info = publish_project(project, pages, ensure_public=True)
     except Exception as e:
         logger.exception("Designer publish failed")

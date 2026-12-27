@@ -356,7 +356,9 @@ def test_notes_are_not_saved_over_notes_typed_meanwhile(design, made):
 
 def test_publishing_keeps_an_edit_made_while_it_ran(design, monkeypatch, tmp_path):
     from row_bot.designer import publish
+    from row_bot.tools import approval_gate
 
+    monkeypatch.setattr(approval_gate, "current_approval_mode", lambda: "full")
     monkeypatch.setattr(publish, "PUBLISHED_DIR", tmp_path / "published")
 
     def base_url(**_kwargs):
