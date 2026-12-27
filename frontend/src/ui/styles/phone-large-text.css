@@ -221,6 +221,15 @@
     flex-shrink: 1;
     white-space: normal;
   }
+  /* A long title and description scroll, so what the dialog is for and its
+     buttons keep their room. */
+  html[data-large-text]
+    .dialog:not(.drawer, .palette, .media-lightbox)
+    > .dialog-header
+    > div {
+    max-height: 40dvh;
+    overflow-y: auto;
+  }
   /* A new look's description and bodies stay inside the form. */
   html[data-large-text] .buddy-hatch > .field {
     min-width: 0;

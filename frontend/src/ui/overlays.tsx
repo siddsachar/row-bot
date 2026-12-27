@@ -104,6 +104,34 @@ function NoticeMessage({ children }: { children: string }) {
   );
 }
 
+/**
+ * A dialog's title and description. Large text on a phone holds them to part of
+ * the screen; where that makes them scroll, a keyboard reaches them.
+ */
+export function DialogHeading({
+  title,
+  description,
+  descriptionId,
+}: {
+  title: ReactNode;
+  description: ReactNode;
+  descriptionId?: string;
+}) {
+  const [element, setElement] = useState<HTMLElement | null>(null);
+  const scrolls = useOverflowing(element);
+  return (
+    <div ref={setElement} tabIndex={scrolls ? 0 : undefined}>
+      <Dialog.Title className="dialog-title">{title}</Dialog.Title>
+      <Dialog.Description
+        className="dialog-description"
+        {...(descriptionId && { id: descriptionId })}
+      >
+        {description}
+      </Dialog.Description>
+    </div>
+  );
+}
+
 type Notice = {
   id: number;
   message: string;
@@ -382,14 +410,10 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
                 <header
                   className={`dialog-header ${palette ? 'visually-hidden' : ''}`}
                 >
-                  <div>
-                    <Dialog.Title className="dialog-title">
-                      {current?.title}
-                    </Dialog.Title>
-                    <Dialog.Description className="dialog-description">
-                      {current?.description}
-                    </Dialog.Description>
-                  </div>
+                  <DialogHeading
+                    title={current?.title}
+                    description={current?.description}
+                  />
                   {!confirmation && !palette && (
                     <Button
                       iconOnly
@@ -633,12 +657,7 @@ export function ModalTask({
           }}
         >
           <header className="dialog-header">
-            <div>
-              <Dialog.Title className="dialog-title">{title}</Dialog.Title>
-              <Dialog.Description className="dialog-description">
-                {description}
-              </Dialog.Description>
-            </div>
+            <DialogHeading title={title} description={description} />
             <Button
               iconOnly
               variant="ghost"

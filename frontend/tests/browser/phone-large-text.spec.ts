@@ -317,6 +317,48 @@ test.describe('at 360, text twice the size', () => {
     }
   });
 
+  test('a dialog’s title and description grow too, and long ones scroll', async ({
+    page,
+  }, info) => {
+    const size = (target: Locator) =>
+      target.evaluate((node) => {
+        const { fontSize, lineHeight } = getComputedStyle(node);
+        return [parseFloat(fontSize), parseFloat(lineHeight)];
+      });
+    await page.goto('/app-v2/settings/data');
+    await page.getByRole('button', { name: 'Open Sandboxes' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Sandboxes', exact: true });
+    const title = dialog.getByRole('heading', { name: 'Sandboxes' });
+    const words = dialog.getByText(/^A second Row-Bot that starts empty/);
+    const [titled, worded] = [await size(title), await size(words)];
+    // Also where the phone is short.
+    await page.setViewportSize({ ...page.viewportSize()!, height: 667 });
+    await largeText(page);
+    await expect
+      .poll(async () => [await size(title), await size(words)])
+      .toEqual([titled.map((px) => px * 2), worded.map((px) => px * 2)]);
+    await screenshot(page, info, 'phone-large-text-dialog');
+    // What the dialog is for keeps its place on the screen.
+    await expect(
+      dialog.getByRole('button', { name: 'New sandbox' }),
+    ).toBeInViewport({ ratio: 1 });
+    // To its last word, by keyboard.
+    const heading = dialog.locator('.dialog-header > div');
+    await heading.focus();
+    await expect(heading).toBeFocused();
+    await page.keyboard.press('End');
+    await expect
+      .poll(() =>
+        heading.evaluate(
+          ({ scrollTop, clientHeight, scrollHeight }) =>
+            scrollHeight - clientHeight - scrollTop,
+        ),
+      )
+      .toBeLessThan(2);
+    await assertNoOverflow(page);
+    await accessibility(page, info, 'phone-large-text-dialog');
+  });
+
   test('a new Buddy look: its description and every body stay on the screen', async ({
     page,
   }, info) => {
