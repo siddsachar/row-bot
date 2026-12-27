@@ -12,7 +12,7 @@ import { composer, newConversation } from './unified-helpers';
 
 // A phone whose person chose another text size. Smaller: everything stays 44px
 // for a finger. Twice the size: names take a second line,
-// what stood beside a name goes under it, and no line covers another.
+// what stood beside a name goes under it, and nothing covers a line of text.
 const box = async (target: Locator) => (await target.boundingBox())!;
 const bottom = async (target: Locator) => {
   const { y, height } = await box(target);
@@ -65,6 +65,62 @@ const linesOnLines = (page: Page) =>
         found.push(text.data.trim().slice(0, 60));
     }
     return found;
+  });
+
+/** Words of a Settings page with a control or other words on them, or past the screen's edge. */
+const wordsCovered = (page: Page) =>
+  page.locator('.settings-page-content').evaluate((content) => {
+    const found = new Set<string>();
+    const words: { holder: Element; text: string; at: DOMRect }[] = [];
+    const texts = document.createTreeWalker(content, 4);
+    while (texts.nextNode()) {
+      const text = texts.currentNode as Text;
+      const holder = text.parentElement!;
+      if (
+        !text.data.trim() ||
+        !holder.checkVisibility({ visibilityProperty: true }) ||
+        holder.closest('option, .visually-hidden, .alog-show')
+      )
+        continue;
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      for (const { x, y, width, height } of range.getClientRects()) {
+        if (width < 3 || height < 3) continue;
+        // The letters, less the room above and below them.
+        const at = new DOMRect(x, y + height / 5, width, (height * 3) / 5);
+        words.push({ holder, text: text.data.trim().slice(0, 60), at });
+      }
+    }
+    const meet = (a: DOMRect, b: DOMRect) =>
+      Math.min(a.right, b.right) - Math.max(a.left, b.left) > 2 &&
+      Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 2;
+    const controls = [
+      ...content.querySelectorAll('button, a.button, select, input'),
+    ].filter(
+      (node) =>
+        node.checkVisibility({
+          opacityProperty: true,
+          visibilityProperty: true,
+        }) && node.getBoundingClientRect().width > 3,
+    );
+    for (const { holder, text, at } of words) {
+      if (at.right > innerWidth + 1 || at.left < -1)
+        found.add(`${text}: past the edge`);
+      for (const control of controls)
+        if (
+          !control.contains(holder) &&
+          meet(at, control.getBoundingClientRect())
+        )
+          found.add(`${text}: under a control`);
+      for (const other of words)
+        if (
+          !other.holder.contains(holder) &&
+          !holder.contains(other.holder) &&
+          meet(at, other.at)
+        )
+          found.add(`${text}: with "${other.text}" on it`);
+    }
+    return [...found];
   });
 
 /** The width a field's hint needs, less the width it has. */
@@ -219,6 +275,45 @@ test.describe('at 360, text twice the size', () => {
         .poll(() => linesOnLines(page), { message: pane })
         .toEqual([]);
       await screenshot(page, info, `phone-large-text-${pane}`);
+    }
+  });
+
+  test('in Settings, a control never lies on words: it goes under them', async ({
+    page,
+  }, info) => {
+    for (const [pane, row] of [
+      ['proactive', 'End-of-day wrap'],
+      ['storage', 'Chats and files'],
+      ['tools', 'No custom tools yet'],
+      ['voice', 'Try it'],
+      ['learning', 'Using changes'],
+    ] as const) {
+      await page.goto(`/app-v2/settings/${pane}`);
+      const name = page
+        .locator('.settings-row-label')
+        .getByText(row, { exact: true });
+      await expect(name).toBeAttached();
+      await page
+        .locator('.settings-page-content details')
+        .evaluateAll((all: HTMLDetailsElement[]) => {
+          for (const details of all) details.open = true;
+        });
+      await largeText(page);
+      await expect
+        .poll(() => wordsCovered(page), { message: pane })
+        .toEqual([]);
+      await assertNoOverflow(page);
+      await name.scrollIntoViewIfNeeded();
+      await screenshot(page, info, `phone-large-text-row-${pane}`);
+      if (pane !== 'proactive') continue;
+      // A switch is small: it stays beside its words.
+      const small = page
+        .locator('.settings-row')
+        .filter({ hasText: 'Make it a workflow' });
+      const beside = await box(small.getByRole('switch'));
+      const words = await box(small.locator('.settings-row-text'));
+      expect(beside.x).toBeGreaterThanOrEqual(words.x + words.width);
+      expect(beside.y).toBeLessThan(words.y + words.height);
     }
   });
 
