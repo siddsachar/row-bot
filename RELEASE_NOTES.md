@@ -6,8 +6,8 @@
 
 Row-Bot 5.6 adds projects: related chats share instructions, the settings new chats start with and memory, and one
 chat can run a whole project. It also brings Keep going, Google Drive, Docs, Sheets and Tasks, Row-Bot watching
-videos, many more apps, and computer use on a newer Cua Driver. If you update from 5.5.2, read **Before You
-Upgrade** at the end.
+videos, many more apps, Row-Bot on a phone quicker and with a calmer look, and computer use on a newer Cua Driver. If
+you update from 5.5.2, read **Before You Upgrade** at the end.
 
 ### Projects
 
@@ -159,6 +159,23 @@ Upgrade** at the end.
 - **Payments from an app's view always ask** - when an app's view in a chat calls a tool that moves money, Row-Bot
   asks you at Ask, Auto and Hands-off, an app's Full access included, and Block refuses it. Only you can answer, in
   Row-Bot itself, not from a chat app.
+- **Changing a file in the workspace asks at Ask** - at Ask, Row-Bot asks before it saves, replaces, edits, adds to or
+  copies over a file in the workspace, and Block refuses it. On Auto, new files are saved and the reviewer looks at
+  changes to files that are there; Hands-off runs them. A code folder is different: Ask and Auto still let Row-Bot
+  edit files there without asking.
+- **Read-only commands outside the workspace ask** - at Ask, a command that only reads, such as listing a folder, runs
+  at once inside the workspace and asks when it reaches outside it, such as the folder above or your home folder. On
+  Auto the reviewer decides, Hands-off runs it and Block refuses it.
+- **A folder is deleted on one card** - asked to delete a folder in the workspace, Row-Bot asks once, naming it and
+  counting what is in it, such as "Delete folder drafts and the 12 items in it?", and deletes it with everything in
+  it. On Hands-off it goes without a card, as a file does. A folder with things in it outside the workspace isn't
+  deleted whole.
+- **Row-Bot never deletes your workspace or home folder** - a command or file tool that would delete or empty the
+  workspace, a code folder, your home folder or a folder that holds one of them is refused before any card, at every
+  approval level, Hands-off included.
+- **A no to a sandbox holds for a workflow** - when a workflow's run asks to use one of your sandboxes and you say no,
+  its later runs don't ask again. If you write in its chat and your own message needs the sandbox, Row-Bot asks you
+  then. A no to one request inside the sandbox is asked again on the next run.
 
 ### Chats, Tools And Answers
 
@@ -187,6 +204,7 @@ Upgrade** at the end.
   as Settings › Data, in your workspace's Backups folder on this computer and nowhere else.
 - **Delete a chat's file** - a file's **⋯** menu, in a chat's details and in Library › Media, has **Delete…**. It says
   what goes and how much space it frees, and **Undo** works for 10 minutes. A file still in use says what uses it.
+  Row-Bot can delete one too when you ask, as the chat's approval level allows, with the same Undo.
 - **File edits leave Git's own files alone** - Row-Bot's file edits don't change `.git`, in a code folder or anywhere
   else. Branches and commits go through Git, as before, and files like `.gitignore` and `.github` are edited as usual.
   In a code folder inside a bigger repository, a patch now lands in that folder.
@@ -289,7 +307,13 @@ Upgrade** at the end.
 - **Changing one app leaves the others connected** - connecting another app, or allowing one more, no longer ends an
   online app's connection at its next request.
 - **All of an app's tools** - Row-Bot reads every page of an app's tools, not only the first, so an app such as
-  ElevenLabs offers all of them.
+  ElevenLabs offers all of them. After you update, such an app says "Its tools changed since you set it up" once:
+  press **Fix** and look over the added tools to keep using it.
+- **Reading GitLab's merge requests doesn't ask** - Row-Bot no longer takes "merge request" in a tool's name for a
+  merge, so listing and reading merge requests works with **Look things up** and doesn't ask each time. A tool that
+  merges still asks every time. If you set up GitLab before, choose its access again once.
+- **Apps see Row-Bot's name** - Row-Bot names itself "Row-Bot" to the online apps it connects to, with no version or
+  ID, so a service that refuses unnamed programs, such as Algolia, now connects.
 - **Large apps install and start** - DBHub and Firebase now install, big apps install in about half the time, and
   setup shows progress with **Stop** while an app installs or checks its files before it starts.
 - **Removing an app frees its space** - **Remove** deletes the package downloaded for the app, and folders no app uses
@@ -368,6 +392,13 @@ Upgrade** at the end.
 - **Every picture goes with the reply** - when a turn makes several pictures or clips, a chat app gets them all with
   the reply, up to 10 of each, and says how many more were made. Before, only the last one went. In SMS, the text
   before and after a tool no longer runs together.
+- **Pictures in plugin chat apps reach the right chat** - when two pictures were made at the same moment, a chat app
+  added by a plugin could send one person's picture to another chat. Each picture now goes only to its own chat, and
+  one that can't be saved no longer holds back the others.
+- **A chat app's card says how it really ended** - in Telegram, Slack and Discord, an approval card changes to
+  approved or denied only once Row-Bot has taken your answer, and the reply under it agrees, in WhatsApp and SMS too:
+  "Already answered in Row-Bot: approved.", "⌛ No answer in time, so it wasn't run." or "↩️ Withdrawn, so it wasn't
+  run."
 - **Restart a chat app from a chat** - ask Row-Bot to restart Telegram, for example, and once the chat's approval
   level allows it, it restarts it with its settings and pairing kept.
 
@@ -475,22 +506,33 @@ Upgrade** at the end.
   first, with keys, emails and your home folder hidden, and sends it nowhere.
 - **The connection holds** - on Windows, a tab closed or reloaded at the wrong moment no longer stops Row-Bot taking
   connections. Home says **Reconnecting…** with **Try now** when Row-Bot stops answering, and if part of the window
-  fails to load at start, it says so with **Try again**.
+  fails to load at start, Row-Bot reloads once by itself and then says so with **Try again**, in Safari and on an
+  iPhone too.
 - **Deep data folders on Windows** - with Row-Bot's data folder deep in other folders, plugins, apps, containers,
-  Row-Bot's browser and Run on this computer now start. Where a path is still too long, Row-Bot says which folder to
-  move before anything is downloaded.
+  Row-Bot's browser and Run on this computer now start, and a chat's own copy of a code folder can be made from deeper
+  folders than before. Where a path is still too long, Row-Bot says which folder to move before anything is
+  downloaded.
 - **Links that land where they say** - in the command palette, "Toggle Context" is now **Conversation details**, and
   the **End-of-day wrap** has a time picker for the end of your day.
 - **Fewer "isn't responding" errors** - on a very busy computer, Row-Bot waits longer before an action gives up.
   `row-bot --quit` with no Row-Bot running does nothing, and copies Row-Bot keeps of your files are no longer
   overwritten by another made in the same second.
 - **An invitation on its own** - `row-bot access invite` prints only the invitation.
+- **File edits on Fedora and other SELinux systems** - on Linux with SELinux, Row-Bot refused every file edit, and
+  some of its own settings, because of the label SELinux puts on each file. Edits now save; a file whose label was set
+  by hand is still left as it was.
+- **`row-bot run` keeps its recordings, and a Stop is final** - a recording still running when a `row-bot run` task
+  ends is saved before the command exits; it waits up to 15 seconds, and Ctrl+C skips the wait. After a Stop or the
+  run's time limit, Row-Bot no longer asks the model again or sends an answer that came after it.
 
 ### Privacy
 
 - **Model downloads no longer report usage.** From 4.7.1 to 5.5.2, some downloads, and Learning, told Hugging Face your
   PyTorch version and which AI coding agent had started Row-Bot, if any. ModelScope got an ID that stayed the same on
   your computer. None of this included your chats, files or memories.
+- **Another computer reading your documents is named** - Row-Bot now tells you when a model on another computer will
+  read your document. Versions 5.1 to 5.5.2 waited for you to start, but could wrongly say everything stayed on this
+  device.
 - **Row-Bot's browser stays out of your Microsoft account** - where Edge is the browser on your computer, Row-Bot's
   own browser no longer signs itself in to the Microsoft account Windows or Edge uses.
 - **Cua sends no usage data** - computer use always runs the Cua Driver with its own usage reporting and update check
@@ -503,6 +545,12 @@ Upgrade** at the end.
 - **Goal mode is now Keep going** - the goal card, its turn and time limits and **Most rounds for a goal** in Settings
   › Models are gone. An unfinished goal carries on with no limit. With a paid model, watch the cost in the Keep going
   row, and press **Stop** when you have what you need.
+- **Ask now asks before Row-Bot changes a file** - at Ask, saving, replacing, editing or copying over a file in the
+  workspace shows a card, and Block refuses it. In a code folder, Ask still lets Row-Bot edit files without asking. On
+  Auto, the reviewer decides on changes to files that are there.
+- **Deleting folders** - Row-Bot never deletes the workspace, your home folder or a folder that holds them, at any
+  approval level. A folder in the workspace is deleted with what is in it, on one card that names it and counts the
+  items, and on Hands-off without a card.
 - **Account words changed** - Connected is now **Signed in**, Not connected **Not signed in**, Needs reconnecting
   **Sign-in expired**, and Reconnect **Sign in again**.
 - **Google goes through Google's own servers** - Gmail and Calendar keep working without signing in again. Each
@@ -519,14 +567,18 @@ Upgrade** at the end.
   it is tested again.
 - **Copies Row-Bot deletes** - the second copies of documents, 30 days after you set them aside in Settings › Storage;
   copies of documents you removed, 30 days after you update; packages of apps you remove, and unused ones a day later;
-  and earlier app sign-ins in your system keychain.
+  earlier app sign-ins in your system keychain; the backups Row-Bot made of your memory before a clean-up review or
+  the first Dream Cycle, 30 days after they were made, or 30 days after you update for an older Dream Cycle copy; a
+  damaged list of documents and an earlier search index it set aside, 30 days after you update, unless that index has
+  the last text of a document you didn't remove; and what Learning kept from chats with Google results.
 - **Words that moved** - XHigh is **Extra high**; a code folder's sandbox is its container; ChatGPT's existing sign-in
   is **ChatGPT (Codex)**; **Search online catalogs** on Apps is **Refresh catalogs**; Settings › Memory and Settings ›
   Documents are **Memory & documents**; the search model is in Settings › Models; wiki rebuild is in Settings › Memory
   & documents.
 - **Defaults that changed** - an imported key no longer replaces yours unless you choose; payments from an app's view
-  ask on Hands-off; app tools that spend credits ask once per chat; a browser recording Row-Bot starts stops after an
-  hour, or after 10 minutes with no change; Row-Bot checks for a newer Claude Code every six hours.
+  ask on Hands-off; at Ask, a read-only command that reaches outside the workspace asks, and on Auto the reviewer
+  decides; app tools that spend credits ask once per chat; a browser recording Row-Bot starts stops after an hour, or
+  after 10 minutes with no change; Row-Bot checks for a newer Claude Code every six hours.
 - **Going back to 5.5.2** - sandbox workflows that moved to the new outboxes don't deliver in 5.5.2.
 - **Row-Bot's browser on Edge no longer signs in to your Microsoft account by itself.** Sign in once in Row-Bot's
   browser if a site needs it.

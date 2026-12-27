@@ -5,7 +5,7 @@ description: "What you notice first in Row-Bot 5.6, what changed in each area wi
 
 # What's new in 5.6
 
-Row-Bot 5.6 adds projects, so related chats share instructions, defaults and memory, and one chat can run a whole project. It also brings Keep going, Google Drive, Docs, Sheets and Tasks, Row-Bot watching videos, many more apps, and computer use on a newer Cua Driver. If you update from 5.5.2, read [Before you upgrade](#before-you-upgrade-from-552) first.
+Row-Bot 5.6 adds projects, so related chats share instructions, defaults and memory, and one chat can run a whole project. It also brings Keep going, Google Drive, Docs, Sheets and Tasks, Row-Bot watching videos, many more apps, Row-Bot on a phone quicker and with a calmer look, and computer use on a newer Cua Driver. If you update from 5.5.2, read [Before you upgrade](#before-you-upgrade-from-552) first.
 
 ## What you notice first
 
@@ -16,6 +16,8 @@ Row-Bot 5.6 adds projects, so related chats share instructions, defaults and mem
 - **More of Google.** **Drive**, **Docs**, **Sheets** and **Tasks** join Gmail and Calendar, through Google's own servers. Google now has **Add another account** too. See [Accounts](/docs/integrations/accounts).
 - **Row-Bot watches videos.** Ask about a moment in a video, in a chat, your workspace or a recording, and a model that sees images watches that stretch, with what is said then.
 - **Many more apps.** The Apps directory lists 265 apps, up from 107, and an **Add to Row-Bot** link on an app's website opens it in Settings › Apps for you to review. See [Settings › Apps](/docs/settings/apps).
+- **A quicker, calmer phone.** Chats and Home open at once, with a calmer, tighter look, and a message sent from Home always starts its own chat. See [On your phone](#on-your-phone).
+- **Ask asks before files change.** At Ask, Row-Bot now asks before it saves, replaces or edits a file in the workspace; in a code folder it still edits without asking. See [Before you upgrade](#before-you-upgrade-from-552).
 - **Computer use, steadier.** It runs on a newer Cua Driver, picks buttons and fields by their place in the window, works in the dialog an app waits for, and lets go of your computer between jobs. See [Computer use](/docs/computer-use/).
 
 ## What changed, by area
@@ -47,6 +49,10 @@ Row-Bot 5.6 adds projects, so related chats share instructions, defaults and mem
 - You approve only what you can read: on a phone, in Buddy's window and in chat apps, **Approve** shows when the whole request is on screen. See [Approvals](/docs/chat/tools-approvals-and-terminal#approvals).
 - **See what changes in a code folder** - the card to apply container changes lists each file and shows the change itself, and Row-Bot asks again if a file changed before you answered. Cards for commits, pushes, merges and pull requests list what goes in them. Ask and Auto now say that Row-Bot edits files in a code folder without asking.
 - A payment from an app's view in a chat asks at Ask, Auto and Hands-off, and Block refuses it.
+- At Ask, Row-Bot asks before it saves, replaces, edits, adds to or copies over a file in the workspace, and Block refuses it. On Auto, new files are saved and the reviewer looks at changes to files that are there. A code folder is different: Ask and Auto still let Row-Bot edit files there without asking.
+- At Ask, a read-only command that reaches outside the workspace, such as listing the folder above, asks. On Auto the reviewer decides.
+- A folder in the workspace is deleted with what is in it, on one card that names it and counts the items; on Hands-off without a card. Row-Bot never deletes the workspace, a code folder, your home folder or a folder that holds one of them, at any approval level.
+- When you say no to a workflow using one of your sandboxes, its later runs don't ask again.
 
 ### Chats, tools and answers
 
@@ -70,6 +76,8 @@ Row-Bot 5.6 adds projects, so related chats share instructions, defaults and mem
 - Apps also searches a newer MCP Registry, about 98,800 servers. Servers no longer kept up say so and are never suggested. See [Settings › Apps](/docs/settings/apps).
 - An app tool that spends your account's credits asks the first time in each chat, and an app's page lists what its sign-in allowed.
 - Removing an app deletes its downloaded package, and app connections go through your proxy.
+- Row-Bot reads every page of an app's tools. After you update, such an app asks you once to look over the added tools, with **Fix**.
+- Reading GitLab's merge requests no longer asks each time (if you set up GitLab before, choose its access again once), and Row-Bot names itself "Row-Bot" to online apps, so services such as Algolia connect.
 
 ### Models and providers
 
@@ -83,7 +91,8 @@ Row-Bot 5.6 adds projects, so related chats share instructions, defaults and mem
 - **Sign in with GitHub** with a short code, on any device; no token to make or paste. See [Accounts](/docs/integrations/accounts#github).
 - Sign in to Google from another device by pasting back the address Google lands on. See [Sign in from another device](/docs/integrations/accounts#sign-in-from-another-device).
 - Slack and Discord ask Row-Bot's questions with buttons, Telegram pairs with **Get pairing code for Telegram**, and **Find my Twilio numbers** lists the numbers you can text from. See [Chat apps](/docs/integrations/channels).
-- A chat app gets every picture and clip a turn made with the reply.
+- A chat app gets every picture and clip a turn made with the reply, and a chat app added by a plugin sends each picture only to its own chat.
+- In Telegram, Slack and Discord, an approval card says approved or denied only once Row-Bot has taken your answer, and the reply under it agrees.
 
 ### Computer use
 
@@ -116,10 +125,13 @@ Row-Bot 5.6 adds projects, so related chats share instructions, defaults and mem
 - Claude Code, Cursor, Codex and Zed can ask Row-Bot, in Settings › Devices & remote access › **Editors**.
 - **Copy diagnostics** in Settings › System › Logs shows the whole text first and sends it nowhere.
 - Row-Bot now starts with its data folder deep in other folders on Windows, or says which folder to move.
+- File edits work on Linux with SELinux, such as Fedora.
+- `row-bot run` saves a recording still running when its task ends, and after a Stop it no longer asks the model again.
 
 ### Privacy
 
 - Model downloads no longer report usage to Hugging Face or ModelScope.
+- Row-Bot now tells you when a model on another computer will read your document. Versions 5.1 to 5.5.2 waited for you to start, but could wrongly say everything stayed on this device.
 - Row-Bot's browser on Edge no longer signs itself in to your Microsoft account.
 - Once Google results come into a chat, nothing more from that chat goes to Learning.
 
@@ -127,15 +139,17 @@ Row-Bot 5.6 adds projects, so related chats share instructions, defaults and mem
 
 - **Goal mode is now Keep going.** The goal card, its turn and time limits and **Most rounds for a goal** in Settings › Models are gone. An unfinished goal carries on with no limit. With a paid model, watch the cost in the Keep going row, and press **Stop** when you have what you need.
 - **Account words changed.** Connected is now **Signed in**, Not connected **Not signed in**, Needs reconnecting **Sign-in expired**, and Reconnect **Sign in again**.
+- **Ask now asks before Row-Bot changes a file.** At Ask, saving, replacing, editing or copying over a file in the workspace shows a card, and Block refuses it. In a code folder, Ask still lets Row-Bot edit files without asking. On Auto, the reviewer decides on changes to files that are there.
+- **Deleting folders.** Row-Bot never deletes the workspace, your home folder or a folder that holds them, at any approval level. A folder in the workspace is deleted with what is in it, on one card that names it and counts the items, and on Hands-off without a card.
 - **Google goes through Google's own servers.** Gmail and Calendar keep working without signing in again. Each product's server must be on in your Google Cloud project: if one isn't, its row says so, with **Turn on**.
 - **Disconnecting Google deletes more.** It deletes the Google results Row-Bot kept, and Google-only memories unless you untick that box.
 - **Some things cost more on paid models.** A model that sees images gets a picture after each browser or computer step, watching a video sends it frames, the finished-video check makes one more vision call, and ElevenLabs narration spends your ElevenLabs characters.
 - **Computer use needs Cua Driver once more.** Install Cua Driver 0.64.4 from Settings; it is a download.
 - **Imagen is gone.** Google shut it down. If you chose an Imagen model for pictures, choose another.
 - **Some Learning changes wait again.** A change marked Ready on a test too small to tell goes back to waiting until it is tested again.
-- **Copies Row-Bot deletes.** Second copies of documents, 30 days after you set them aside in Settings › Storage; copies of documents you removed, 30 days after you update; packages of apps you remove, and unused ones a day later; and earlier app sign-ins in your system keychain.
+- **Copies Row-Bot deletes.** Second copies of documents, 30 days after you set them aside in Settings › Storage; copies of documents you removed, 30 days after you update; packages of apps you remove, and unused ones a day later; earlier app sign-ins in your system keychain; the backups Row-Bot made of your memory before a clean-up review or the first Dream Cycle, 30 days after they were made, or 30 days after you update for an older Dream Cycle copy; a damaged list of documents and an earlier search index it set aside, 30 days after you update, unless that index has the last text of a document you didn't remove; and what Learning kept from chats with Google results.
 - **Words that moved.** XHigh is **Extra high**; a code folder's sandbox is its container; ChatGPT's existing sign-in is **ChatGPT (Codex)**; **Search online catalogs** on Apps is **Refresh catalogs**; Settings › Memory and Settings › Documents are **Memory & documents**; the search model is in Settings › Models; wiki rebuild is in Settings › Memory & documents.
-- **Defaults that changed.** An imported key no longer replaces yours unless you choose; payments from an app's view ask on Hands-off; app tools that spend credits ask once per chat; a browser recording Row-Bot starts stops after an hour, or after 10 minutes with no change; Row-Bot checks for a newer Claude Code every six hours.
+- **Defaults that changed.** An imported key no longer replaces yours unless you choose; payments from an app's view ask on Hands-off; at Ask, a read-only command that reaches outside the workspace asks, and on Auto the reviewer decides; app tools that spend credits ask once per chat; a browser recording Row-Bot starts stops after an hour, or after 10 minutes with no change; Row-Bot checks for a newer Claude Code every six hours.
 - **Going back to 5.5.2.** Every chat, memory, document and workflow stays, but project memories are then recalled in every chat, and sandbox workflows that moved to the new outboxes don't deliver.
 - **Row-Bot's browser on Edge no longer signs in to your Microsoft account by itself.** Sign in once in Row-Bot's browser if a site needs it.
 - **Telegram's user ID is optional.** An existing set-up keeps working.
