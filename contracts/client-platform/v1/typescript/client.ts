@@ -5697,8 +5697,9 @@ export type SettingsCredentialState = {
   "source": string;
 };
 export type SettingsDownload = {
+  "about"?: boolean;
   "done_bytes": number;
-  "field": "tts.install" | "whisper.install" | "sensevoice.install" | "computer_use.install" | "local_model.download" | "local_model.repair";
+  "field": "tts.install" | "whisper.install" | "sensevoice.install" | "computer_use.install" | "browser.install" | "local_model.download" | "local_model.repair";
   "running": boolean;
   "total_bytes": number;
 };
@@ -21469,8 +21470,9 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "description": "A download one Settings button starts: its size, and how far it is while it runs.",
 "properties": {
+"about": {"default":false,"title":"About","type":"boolean"},
 "done_bytes": {"minimum":0,"title":"Done Bytes","type":"integer"},
-"field": {"enum":["computer_use.install","local_model.download","local_model.repair","sensevoice.install","tts.install","whisper.install"],"title":"Field","type":"string"},
+"field": {"enum":["browser.install","computer_use.install","local_model.download","local_model.repair","sensevoice.install","tts.install","whisper.install"],"title":"Field","type":"string"},
 "running": {"title":"Running","type":"boolean"},
 "total_bytes": {"minimum":1,"title":"Total Bytes","type":"integer"},
 },

@@ -918,12 +918,13 @@ def _prepare_voice_setup(setting: Setting, value: str) -> Change:
 
 
 def _prepare_browser_runtime(setting: Setting, value: str) -> Change:
-    from row_bot.browser.runtime import check_managed_browser_runtime
-    from row_bot.tools.browser_tool import OWN_BROWSER_DISK, OWN_BROWSER_HOST, OWN_BROWSER_SIZE
+    from row_bot.browser.runtime import (DISK_WORDS, DOWNLOAD_HOST, browser_download,
+                                         check_managed_browser_runtime)
 
     _now_only(value, "Row-Bot's browser")
     if check_managed_browser_runtime().ready:
         raise SettingRefused("Row-Bot's own browser is already installed.")
+    size = browser_download().words
 
     def apply() -> str:
         from row_bot.browser.runtime import install_managed_browser_runtime
@@ -938,9 +939,9 @@ def _prepare_browser_runtime(setting: Setting, value: str) -> Change:
         return "Row-Bot's browser is installed: websites work in the next step."
 
     return _download(setting, apply, title="Download Row-Bot's browser",
-                     question=f"To use its own browser, Row-Bot needs {_once(OWN_BROWSER_SIZE)} download.",
+                     question=f"To use its own browser, Row-Bot needs a one-time download ({size}).",
                      description=(f"Row-Bot will download Chromium, the open-source browser Chrome is built on: "
-                                  f"{OWN_BROWSER_SIZE} from {OWN_BROWSER_HOST}, {OWN_BROWSER_DISK} once unpacked in "
+                                  f"{size} from {DOWNLOAD_HOST}, {DISK_WORDS} once unpacked in "
                                   "Row-Bot's data folder. Row-Bot uses it when this computer has no Chrome or "
                                   "Edge, or when you choose it."))
 

@@ -391,30 +391,24 @@ def _history(thread_id: str, action: str, **values: Any) -> None:
         pass
 
 
-OWN_BROWSER_HOST = "cdn.playwright.dev"
-OWN_BROWSER_SIZE = "about 300 MB"
-# Unpacked it takes about this much (554 MB on an Apple-silicon Mac, Chromium 151).
-OWN_BROWSER_DISK = "about 550 MB"
-
-
 def _own_browser_consent() -> tuple[str, str]:
     """(refusal, approval line): with no Chrome or Edge, Row-Bot's own browser downloads the first time it's needed,
     after the person agrees (by the approval level), as ffmpeg does."""
-    from row_bot.browser.runtime import install_managed_browser_runtime
+    from row_bot.browser.runtime import DISK_WORDS, DOWNLOAD_HOST, browser_download, install_managed_browser_runtime
     from row_bot.tools.approval_gate import approval_check
 
+    size = browser_download().words
     refusal, line = approval_check(
         {"tool": "browser", "label": "Download Row-Bot's browser",
          "question": (f"To use websites, Row-Bot needs a browser, and this computer has no Chrome or Edge: "
-                      f"a one-time {OWN_BROWSER_SIZE.removeprefix('about ')} download of Row-Bot's own."),
+                      f"a one-time download of Row-Bot's own ({size})."),
          "approve_verb": "Download",
          "description": (f"Row-Bot will download Chromium, the open-source browser Chrome is built on: "
-                         f"{OWN_BROWSER_SIZE} from {OWN_BROWSER_HOST}, {OWN_BROWSER_DISK} once unpacked in "
+                         f"{size} from {DOWNLOAD_HOST}, {DISK_WORDS} once unpacked in "
                          "Row-Bot's data folder. This happens once."),
          "risk_class": "medium",
-         "args": {"download": f"Chromium ({OWN_BROWSER_SIZE})", "from": OWN_BROWSER_HOST}},
-        risks=(f"downloads a browser ({OWN_BROWSER_SIZE}) and keeps it in Row-Bot's data folder "
-               f"({OWN_BROWSER_DISK})",),
+         "args": {"download": f"Chromium ({size})", "from": DOWNLOAD_HOST}},
+        risks=(f"downloads a browser ({size}) and keeps it in Row-Bot's data folder ({DISK_WORDS})",),
         blocked_message=(f"{BLOCKED_PREFIX}using websites needs a browser, and downloading Row-Bot's own needs approval, "
                          "but this chat is on Block. Install Chrome or Edge, or Row-Bot's browser in Settings › "
                          "System › Browser and computer use."),

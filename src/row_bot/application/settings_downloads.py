@@ -62,15 +62,18 @@ def _folder_bytes(folder: Path) -> int:
 
 def snapshot() -> dict[str, object]:
     from row_bot import tts, voice
+    from row_bot.browser.runtime import browser_download
     from row_bot.computer_use.readiness import selected_asset
     from row_bot.embedding_config import LOCAL_MODELS, get_embedding_config
     from row_bot.voice.local_provider import SENSEVOICE_DOWNLOAD_BYTES, sensevoice_cache_dir
     from row_bot.voice.setup import whisper_size
 
     size = whisper_size()
+    browser = browser_download()
     totals = {
         "tts.install": tts.VOICE_DOWNLOAD_BYTES,
         "sensevoice.install": SENSEVOICE_DOWNLOAD_BYTES,
+        "browser.install": browser.size_bytes,
     }
     if size in voice.WHISPER_DOWNLOAD_BYTES:
         totals["whisper.install"] = voice.WHISPER_DOWNLOAD_BYTES[size]
@@ -83,6 +86,7 @@ def snapshot() -> dict[str, object]:
     if "sensevoice.install" in now:
         now["sensevoice.install"] = _folder_bytes(sensevoice_cache_dir())
     return {"schema_version": 1, "downloads": [
-        {"field": field, "total_bytes": total, "done_bytes": min(now.get(field, 0), total), "running": field in now}
+        {"field": field, "total_bytes": total, "done_bytes": min(now.get(field, 0), total), "running": field in now,
+         **({"about": True} if field == "browser.install" and browser.about else {})}
         for field, total in totals.items()
     ]}
