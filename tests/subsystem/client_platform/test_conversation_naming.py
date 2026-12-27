@@ -275,11 +275,34 @@ def test_the_title_call_is_counted_as_a_title_for_its_conversation(platform, nam
     # Inside a line too (A10): the words stay, the markers go.
     ("**Plan** my trip to ~~Paris~~ Rome", "Plan my trip to Paris Rome"),
     ("Fix `app.py` so the [tests](https://example.test/ci) pass", "Fix app.py so the tests pass"),
+    # The marks go before the cut, single ones too (U24)…
+    ("**Bold plan** for `May` with the family and all of the neighbours who come",
+     "Bold plan for May with the family and all of the neighbours"),
+    ("Please plan a relaxed walking trip along the coast of **Cornwall in May**",
+     "Please plan a relaxed walking trip along the coast of"),
+    ("**Plan** my *garden* with `beans`", "Plan my garden with beans"),
+    ("***Very*** _important_: a *plan with **beds** inside*", "Very important: a plan with beds inside"),
+    # …but a mark that is part of a name, a sum or a pattern stays.
+    ("Rename snake_case and other_name_ in __init__.py", "Rename snake_case and other_name_ in __init__.py"),
+    ("What is 2*3 and 4*5, or 2**3 and 4**5?", "What is 2*3 and 4*5, or 2**3 and 4**5?"),
+    ("Delete *.tmp,*.log in src/*/old/*", "Delete *.tmp,*.log in src/*/old/*"),
+    ("Why does `a*b*c` call `__init__`?", "Why does a*b*c call __init__?"),
     ("Rename my_file_name and work out 2*3*4", "Rename my_file_name and work out 2*3*4"),
 ])
 def test_the_first_words_name_leaves_out_markdown(platform, naming, text, expected):
     naming.error = RuntimeError("Synthetic provider failure")  # the first-words name stays
     settle(platform, submit(platform, ScriptedAgentStream(reply("An answer.")), "first", text))
+    assert title(platform) == expected
+
+
+@pytest.mark.parametrize(("answer", "expected"), [
+    ("**Bold plan** for `May`", "Bold plan for May"),  # It lost only its outer marks: "Bold plan** for `May" (U24).
+    ('**Title:** "A *quiet* garden plan."', "A quiet garden plan"),
+    ("Rename snake_case in 2*3 files", "Rename snake_case in 2*3 files"),
+])
+def test_the_smart_name_leaves_out_markdown(platform, naming, answer, expected):
+    naming.answer = answer
+    settle(platform, submit(platform, ScriptedAgentStream(reply("An answer.")), "first"))
     assert title(platform) == expected
 
 
