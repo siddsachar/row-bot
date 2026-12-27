@@ -10,6 +10,7 @@ looser than the chat, unless the person says yes to exactly that:
   message counts as the person's request when it runs (``approval_review``). Its notes, and a message left for its
   next run, never do, so they go ahead.
 - **Hands-off** asks nothing, as everywhere.
+- **A switched-off one** is never started from a chat, whatever the level: switching it on is a change like any other.
 - **What it sets off counts too**: starting one, or giving it a time, or switching it on, is also about each looser
   one that starts when it ends. So is changing the agent a looser one works as (``agent_card``).
 
@@ -127,6 +128,10 @@ def _verdicts(task: Mapping[str, Any], doing: Doing,
     return found
 
 
+def _is_off(task: Mapping[str, Any]) -> bool:
+    return not task.get("enabled", True)
+
+
 def _starts(task: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     """A workflow, and each one that starts when it finishes, one after the other."""
 
@@ -149,6 +154,8 @@ def check(task: Mapping[str, Any], doing: Doing, changes: Mapping[str, Any] | No
 
     if changes is not None and (_harmless(changes) or _own_notes(task, changes)):
         return
+    if doing == "start" and chat_level() and _is_off(task):
+        raise LooserThanChat("a chat doesn't start a workflow that is switched off.")
     for one, verdict in _verdicts(task, doing, changes):
         given = _approved.get().get(str(one.get("id") or ""))
         if verdict and (given is None or approval_rank(_level(one)) > approval_rank(given)):
@@ -181,6 +188,10 @@ def ask(tool: str, task: Mapping[str, Any], doing: Doing, *, changes: Mapping[st
 
     if changes is not None and (_harmless(changes) or _own_notes(task, changes)):
         return None, {}
+    if doing == "start" and _is_off(task):
+        return (f"Nothing was started: “{_line(task.get('name'), 80)}” is switched off, and a chat only starts "
+                "workflows that are switched on. Tell the person: they can switch it on or run it themselves in "
+                "Workflows. Don't switch it on, or do its work in another way, unless they ask you to."), {}
     found = _verdicts(task, doing, changes)
     those, verdicts = [one for one, _needs in found], {needs for _one, needs in found}
     needing = [one for one, needs in found if needs]

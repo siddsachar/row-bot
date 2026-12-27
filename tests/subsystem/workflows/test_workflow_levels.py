@@ -247,6 +247,22 @@ def test_what_was_refused_is_not_done_through_a_workflow_there_is_already(chat, 
             assert chat.tasks.get_task(task_id) == before and chat.started == []
 
 
+@pytest.mark.parametrize("level", ["block", "approve"])
+def test_a_time_a_minute_ahead_on_a_looser_workflow_is_not_set_after_a_no(chat, loose, level):
+    """What a chat was refused must not run by itself a minute later."""
+    from datetime import datetime, timedelta
+
+    before = chat.tasks.get_task(loose)
+    soon = (datetime.now() + timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%S")
+    for _again in range(2):
+        call = chat.on(level).call("task_update", task_id=loose, run_at=soon)
+        if level == "block":
+            assert call.card is None and call.result.startswith("BLOCKED")
+        else:
+            assert call.card["person_only"] is True and "said no" in call.answer(False).result
+        assert chat.tasks.get_task(loose) == before and before["at"] is None
+
+
 @pytest.mark.parametrize("change", [{"schedule": "daily:09:00"}, {"run_at": "2099-01-01T09:00"}, {"enabled": True}],
                          ids=lambda change: next(iter(change)))
 def test_giving_a_time_to_one_whose_end_starts_a_looser_one_asks_too(chat, loose, change):
@@ -354,6 +370,36 @@ def test_starting_a_looser_workflow_is_refused_on_block_and_asked_on_ask(chat, l
     assert chat.started == ["Tidy up"]
 
 
+@pytest.mark.parametrize("level", ["block", "approve", "auto", "full"])
+@pytest.mark.parametrize("own_level", ["block", "auto"])
+def test_a_chat_never_starts_a_workflow_that_is_switched_off(chat, level, own_level):
+    task_id = chat.tasks.create_task(name="Old one", prompts=["Save the file."], safety_mode=own_level, enabled=False)
+
+    for _again in range(2):
+        call = chat.on(level).call("task_run_now", task_id=task_id)
+        assert call.card is None and "“Old one” is switched off" in call.result
+        assert "Don't switch it on" in call.result and chat.started == []
+    assert chat.tasks.get_task(task_id)["enabled"] is False
+
+
+def test_switching_it_on_first_is_a_change_like_any_other(chat, loose):
+    chat.tasks.update_task(loose, enabled=False)
+
+    assert chat.on("block").call("task_update", task_id=loose, enabled=True).result.startswith("BLOCKED")
+    asked = chat.on("approve").call("task_update", task_id=loose, enabled=True)
+    assert "Tidy my downloads." in asked.card["description"] and "said no" in asked.answer(False).result
+    assert chat.tasks.get_task(loose)["enabled"] is False
+    assert chat.on("auto").call("task_update", task_id=loose, enabled=True).card is None
+    assert len(chat.reviewed) == 1 and chat.tasks.get_task(loose)["enabled"] is True
+
+
+def test_one_switched_off_while_its_card_waits_does_not_start(chat, loose):
+    asked = chat.on("approve").call("task_run_now", task_id=loose)
+    chat.tasks.update_task(loose, enabled=False)
+
+    assert "is switched off" in asked.answer(True).result and chat.started == []
+
+
 def test_a_yes_to_start_it_covers_only_the_workflow_the_card_showed(chat, loose):
     asked = chat.on("approve").call("task_run_now", task_id=loose)
     chat.tasks.update_task(loose, prompts=["Something else entirely."])  # Changed in the app while the card waited.
@@ -393,6 +439,7 @@ def test_a_tool_that_forgets_to_ask_is_refused_where_the_workflow_is_stored_or_s
     first = chat.tasks.create_task(name="First", prompts=["Read."], safety_mode="block")
     chat.tasks.create_task(name="After", prompts=["Go."], safety_mode="auto", trigger={
         "type": "task_complete", "target_task": first})
+    off = chat.tasks.create_task(name="Off", prompts=["Read."], safety_mode="block", enabled=False)
     before = chat.saved()
     tasks, running = chat.tasks, agent._approval_action_var.set("approve")
     try:
@@ -404,6 +451,7 @@ def test_a_tool_that_forgets_to_ask_is_refused_where_the_workflow_is_stored_or_s
             lambda: tasks.duplicate_task(loose),
             lambda: tasks.run_task_background(loose, "its-chat", []),
             lambda: tasks.run_task_background(first, "its-chat", []),
+            lambda: tasks.run_task_background(off, "its-chat", []),
             lambda: tasks.update_task(first, schedule="daily:09:00"),
         ):
             with pytest.raises(LooserThanChat):
@@ -416,7 +464,7 @@ def test_a_tool_that_forgets_to_ask_is_refused_where_the_workflow_is_stored_or_s
 
 def test_the_persons_own_actions_and_the_schedule_are_never_held_back(chat, loose):
     chat.on("block")  # What a chat is on says nothing about the app.
-    chat.tasks.update_task(loose, prompts=["Tidy the desktop."])
+    chat.tasks.update_task(loose, prompts=["Tidy the desktop."], enabled=False)  # Run works on one switched off.
     chat.tasks.run_task_background(loose, chat.tasks._prepare_task_thread(chat.tasks.get_task(loose)), [])
 
     assert chat.started == ["Tidy up"]
