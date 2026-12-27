@@ -522,6 +522,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Nothing covers the buttons at the foot of the screen** - on a phone, notices, Buddy's strip and the offer to
   install no longer lie over buttons such as Home's Ask box, and they stay clear of the keyboard and readable with
   large text. A notice waits while an approval or a question is on the screen.
+- **Buddy's suggestions open on a phone** - **Review draft** opens the draft, and **Open For you** takes you to a list
+  on Home, there while something waits. A suggestion is ticked off only once its draft has opened. In 5.5.2 the draft
+  didn't open and the suggestion disappeared.
 
 ### On The Computer
 
