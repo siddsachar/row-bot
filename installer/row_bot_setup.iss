@@ -199,6 +199,8 @@ Type: filesandordirs; Name: "{app}\versions"
 Type: filesandordirs; Name: "{app}\.updates"
 Type: files; Name: "{app}\state.json"
 Type: files; Name: "{app}\.state.*.tmp"
+; Left by Setup (5.5 and earlier) when it couldn't replace state.json.
+Type: files; Name: "{app}\state.json.setup.tmp"
 Type: files; Name: "{app}\Row-Bot.exe.*.old"
 Type: dirifempty; Name: "{app}"
 
@@ -698,6 +700,7 @@ begin
       Exit;
     Sleep(250);
   end;
+  DeleteFile(State + '.setup.tmp');
   Log('Could not record the install: state.json does not name {#MyAppVersion}');
 end;
 

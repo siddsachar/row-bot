@@ -178,7 +178,11 @@ class Check:
         if uninstaller is None:
             return
         subprocess.run([str(uninstaller), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], timeout=600, check=True)
-        wait("the uninstaller to finish", lambda: not root().exists(), 180)
+        try:
+            wait("the uninstaller to finish", lambda: not root().exists(), 180)
+        except AssertionError as error:
+            left = sorted(str(path.relative_to(root())) for path in root().rglob("*"))
+            raise AssertionError(f"{error}; it left {left[:20]}") from None
 
     # -- Cases -------------------------------------------------------------------------------------------------
 
