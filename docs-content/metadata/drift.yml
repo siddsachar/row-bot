@@ -30,8 +30,8 @@ allowed:
   # A label the app goes on to fill in: "Past chats from state.db: 12 conversations" (migration/planner.py).
   - {check: ui-labels, page: getting-started/coming-from-hermes.mdx, text: Past chats from state.db, why: "the label goes on with the count"}
   # Where a page used to be: what's new, and the pages its old links open.
-  - {check: settings-paths, page: getting-started/whats-new.mdx, text: Settings › Documents to Knowledge, why: "5.6 moved it"}
-  - {check: settings-paths, page: getting-started/whats-new.mdx, text: Settings › Documents to Settings, why: "5.6 moved it"}
+  - {check: settings-paths, page: getting-started/whats-new.mdx, text: Settings › Memory and Settings, why: "the pages 5.6 joined"}
+  - {check: settings-paths, page: getting-started/whats-new.mdx, text: Settings › Documents are Memory &, why: "the pages 5.6 joined"}
   - {check: settings-paths, page: faq/index.mdx, text: Settings › Documents, why: "where it was before 5.6"}
   - {check: settings-paths, page: settings/documents.mdx, text: Settings › Documents is part of, why: "the old page's stub"}
   - {check: settings-paths, page: settings/models.mdx, text: Settings › Documents open it here, why: "old links"}
