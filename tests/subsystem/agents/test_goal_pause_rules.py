@@ -189,7 +189,7 @@ def test_a_goal_pauses_when_its_token_budget_is_used_and_resume_gives_it_another
     assert (current["status"], current["last_reason"]) == (
         "paused", "Used its budget of 1,000 tokens. Resume to keep going.")
     assert [item["title"] for item in notified] == ["Handed back"]
-    assert notified[0]["message"] == "Summarise the inbox · Used its budget of 1,000 tokens. Resume it to keep going."
+    assert notified[0]["message"] == "Summarise the inbox · Used its budget of 1,000 tokens. Press Keep going to go on."
 
     goals.resume_goal("thread")
     assert judge(goals, "thread", 3, progress="progress").should_continue

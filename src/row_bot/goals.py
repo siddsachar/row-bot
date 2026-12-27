@@ -1552,7 +1552,7 @@ def _pause_at_limit(goal: Mapping[str, Any]) -> GoalContinuationDecision | None:
             verdict="paused",
         )
         if paused:
-            _notify_goal_paused(paused, f"Used its budget of {budget:,} tokens. Resume it to keep going.")
+            _notify_goal_paused(paused, f"Used its budget of {budget:,} tokens. Press Keep going to go on.")
         return GoalContinuationDecision(paused or goal, False, reason="token budget reached", status="paused")
     return None
 
