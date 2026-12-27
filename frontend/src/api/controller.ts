@@ -10,7 +10,7 @@ import { aborted, clientError, failureStatus } from './errors';
 import { LiveUpdates } from './live-updates';
 import { networkFailure, reportNetworkFailures } from './network-failure';
 import { Acknowledgements } from './acknowledgements';
-import type { DeviceDrafts, KeptDraft } from './device-drafts';
+import type { DeviceDrafts, Handover, KeptDraft } from './device-drafts';
 import { projectionBytes } from './projection-size';
 import { noChatShown } from './read-place';
 import {
@@ -339,6 +339,9 @@ export class ClientController {
   private madeIncognito = new Map<string, boolean>();
   /** Chats whose unsent text was written while they were incognito: Row-Bot never gets it as a draft. */
   private windowDrafts = new Set<string>();
+  /** Text Row-Bot gave this window, kept here but not shown until Row-Bot has deleted its own copy. */
+  private handovers = new Map<string, Handover>();
+  private handingOver = new Set<string>();
   private seen = new Set<string>();
   private sequences = new Map<string, bigint>();
   private commandClaims = new Map<
@@ -1580,6 +1583,7 @@ export class ClientController {
     this.dirtyDrafts.delete(id);
     this.windowDrafts.delete(id);
     this.madeIncognito.delete(id);
+    this.handovers.delete(id);
     this.update({
       conversations,
       typedConversations,
@@ -1756,8 +1760,9 @@ export class ClientController {
         throw new Error('protocol_incompatible');
       this.madeIncognito.set(id, Boolean(conversation.incognito));
       if (draft && conversation.incognito) {
-        // Row-Bot has none: what is written here, or was before it turned incognito, stays here.
+        // What was written here stays here. Text Row-Bot had saved goes to one window only: below.
         this.draftRevisions.set(id, draft.revision);
+        if (!this.dirtyDrafts.has(id)) this.drafts.delete(id);
         this.keepInWindow(id);
       } else if (draft && !this.dirtyDrafts.has(id)) {
         if (this.draftRevisions.get(id) === draftBefore) {
@@ -1810,6 +1815,7 @@ export class ClientController {
       this.madeIncognito.delete(id);
       this.keptOver.delete(id);
       this.keepOnDevice(id);
+      if (draft?.waiting || this.handovers.has(id)) void this.takeWaiting(id);
       if (this.visible) this.beginObservation(id, ticket, true);
     } catch (error) {
       if (ticket === this.selectionNumber) this.conversationFailed(id, error);
@@ -2474,6 +2480,62 @@ export class ClientController {
     this.setDraftStatus(id, 'saved');
   }
   /**
+   * Takes over the unsent text Row-Bot still has of an incognito chat: from
+   * before 5.6, or from before the chat turned incognito. This window keeps it
+   * first, then Row-Bot deletes its copy, and only then does it show: cut short
+   * anywhere, the text is still in one of the two, and no other device gets it.
+   * `over`: the saved draft that what is written here already replaces.
+   */
+  private async takeWaiting(id: string, over?: string): Promise<void> {
+    const ask = this.transport.handOverDraft?.bind(this.transport);
+    const instance = this.state.handshake?.instance_id;
+    if (!ask || !this.device || !instance || this.handingOver.has(id)) return;
+    this.handingOver.add(id);
+    const authentication = this.authenticationNumber;
+    const gone = () =>
+      this.disposed || authentication !== this.authenticationNumber;
+    try {
+      let given = this.handovers.get(id);
+      if (!given) {
+        const claim = crypto.randomUUID();
+        const answer = await ask(id, { claim }, this.lifetime.signal);
+        if (gone() || answer.status !== 'yours') return;
+        const { revision, text, attachments } = answer;
+        given = { claim, revision, text, attachments };
+        this.handovers.set(id, given);
+        this.keepOnDevice(id);
+        if (this.device.read(instance, id)?.handover?.claim !== claim) {
+          this.handovers.delete(id); // This browser can't hold it: it waits on for one that can.
+          return;
+        }
+      }
+      const { claim, revision } = given;
+      const { status } = await ask(
+        id,
+        { claim, kept: revision },
+        this.lifetime.signal,
+      );
+      if (gone() || this.handovers.get(id) !== given) return;
+      this.handovers.delete(id);
+      const here = this.getDraft(id);
+      if (
+        status !== 'taken' ||
+        revision === over ||
+        ((here.text || here.attachments.length) && this.ownSave(id, given))
+      )
+        return this.keepOnDevice(id);
+      this.drafts.set(id, {
+        text: [given.text, here.text].filter(Boolean).join('\n\n'),
+        attachments: [...given.attachments, ...here.attachments],
+      });
+      this.keepInWindow(id);
+    } catch {
+      /* What this window holds is confirmed when the chat opens again. */
+    } finally {
+      this.handingOver.delete(id);
+    }
+  }
+  /**
    * Keeps what the person writes in this browser until Row-Bot has it, so a
    * reload, or a phone closing the app, loses nothing. Call it before `start`.
    */
@@ -2486,8 +2548,11 @@ export class ClientController {
     if (!this.device || !instance) return;
     const draft = this.dirtyDrafts.has(id) ? this.getDraft(id) : null;
     const sending = this.sending.get(id) ?? null;
-    if (!draft && !sending) return this.device.forget(instance, id);
-    const incognito = this.isIncognito(id) || this.windowDrafts.has(id);
+    const handover = this.handovers.get(id) ?? null;
+    if (!draft && !sending && !handover)
+      return this.device.forget(instance, id);
+    const incognito =
+      handover || this.windowDrafts.has(id) || this.isIncognito(id);
     this.device.keep(
       instance,
       id,
@@ -2496,6 +2561,7 @@ export class ClientController {
         attachments: draft?.attachments ?? [],
         revision: this.draftRevisions.get(id) ?? this.keptOver.get(id) ?? null,
         sending,
+        ...(handover && { handover }),
       },
       // Not known to be an everyday chat yet: this window alone, for now.
       incognito === false ? 'browser' : 'window',
@@ -2520,6 +2586,7 @@ export class ClientController {
         this.keptOver.set(id, kept.revision);
         if (place === 'window') this.windowDrafts.add(id);
       }
+      if (kept.handover) this.handovers.set(id, kept.handover);
       if (kept.sending && !this.sending.has(id)) {
         this.sending.set(id, kept.sending);
         onTheirWay.push([id, kept.sending]);
@@ -7206,7 +7273,11 @@ export class ClientController {
       this.madeIncognito.set(receipt.conversation_id, incognito);
     if (target && type === 'conversation.incognito') {
       this.madeIncognito.set(target, incognito);
-      if (incognito) this.keepInWindow(target);
+      if (incognito) {
+        const over = this.draftRevisions.get(target);
+        this.keepInWindow(target);
+        void this.takeWaiting(target, over);
+      }
     }
     // A fork opens the new conversation; the original's reads follow, as they
     // wait their turn behind the chat's live reads (a fork waited past 10 s).

@@ -2849,6 +2849,19 @@ export class HttpTransport implements ClientTransport {
       signal,
     );
   }
+  handOverDraft(
+    conversation: string,
+    body: wire.DraftHandoverRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.handOverDraft(
+      this.base,
+      this.session(),
+      conversation,
+      body,
+      signal,
+    );
+  }
   library(
     kind: 'artifact' | 'workspace',
     cursor?: string,

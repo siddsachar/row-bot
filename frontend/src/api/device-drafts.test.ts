@@ -2,7 +2,13 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ClientController } from './controller';
 import { deviceDrafts } from './device-drafts';
 import { FixtureTransport } from './fixtures';
-import type { CommandReceipt, DraftSave, DraftView } from './types';
+import type {
+  CommandReceipt,
+  DraftHandover,
+  DraftHandoverRequest,
+  DraftSave,
+  DraftView,
+} from './types';
 
 const CHAT = 'conversation-a';
 
@@ -16,6 +22,15 @@ class Server extends FixtureTransport {
     super({ conversationCount: 4 });
   }
   draft(id: string): Promise<DraftView> {
+    // As Row-Bot does: it says that something waits, never what.
+    if (waiting.has(id))
+      return Promise.resolve({
+        conversation_id: id,
+        revision: '0',
+        text: '',
+        attachments: [],
+        waiting: true,
+      });
     return Promise.resolve(
       this.drafts.get(id) ?? {
         conversation_id: id,
@@ -43,6 +58,32 @@ class Server extends FixtureTransport {
     this.drafts.set(id, saved);
     return saved;
   }
+  async handOverDraft(
+    id: string,
+    { claim, kept }: DraftHandoverRequest,
+  ): Promise<DraftHandover> {
+    if (cut.at === (kept ? 'confirm' : 'ask')) throw { code: 'disconnected' };
+    const text = waiting.get(id);
+    const answer = (
+      status: DraftHandover['status'],
+      given = '',
+    ): DraftHandover => ({
+      conversation_id: id,
+      status,
+      revision: given && over.revision,
+      text: given,
+      attachments: [],
+    });
+    if (text === undefined)
+      return answer(
+        !kept ? 'none' : takenBy.has(claim) ? 'taken' : 'elsewhere',
+      );
+    if (!kept) return answer('yours', text);
+    waiting.delete(id);
+    takenBy.add(claim);
+    if (cut.at === 'answer') throw { code: 'disconnected' };
+    return answer('taken');
+  }
   async receipt(id: string): Promise<CommandReceipt> {
     const status = this.arrived.get(id);
     if (!status) throw { code: 'not_found' };
@@ -53,6 +94,12 @@ class Server extends FixtureTransport {
 const drafts = new Map<string, DraftView>();
 const arrived = new Map<string, CommandReceipt['status']>();
 const link = { up: true };
+/** Unsent text of incognito chats that Row-Bot still has, and the windows that took one. */
+const waiting = new Map<string, string>();
+const takenBy = new Set<string>();
+/** Where the link breaks while a window takes it over. */
+const over = { revision: 'waiting-1' };
+const cut: { at: '' | 'ask' | 'confirm' | 'answer' } = { at: '' };
 /** Every text a page tried to save as a draft with Row-Bot. */
 const asked: string[] = [];
 const pages: ClientController[] = [];
@@ -84,6 +131,14 @@ const instance = (value: ClientController) =>
 const write = (value: ClientController, text: string, id = CHAT) =>
   value.setDraft(id, { text, attachments: [] });
 
+/** The waiting text is the draft saved at *revision*. */
+async function handOverAs(revision: string, work: () => Promise<unknown>) {
+  over.revision = revision;
+  await work();
+  await settled();
+  over.revision = 'waiting-1';
+}
+
 beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
@@ -91,6 +146,9 @@ beforeEach(() => {
   drafts.clear();
   arrived.clear();
   link.up = true;
+  waiting.clear();
+  takenBy.clear();
+  cut.at = '';
 });
 afterEach(() => {
   pages.splice(0).forEach((open) => open.dispose());
@@ -203,7 +261,7 @@ it('keeps the text here when the chat turns incognito, and gives it to nobody af
     { incognito: true },
     revision(),
   );
-  // Row-Bot deletes its copy; the person still sees what they wrote.
+  // Row-Bot gives its copy to nobody else; the person still sees what they wrote.
   drafts.delete(CHAT);
   await open.selectConversation(CHAT);
   expect(open.getDraft(CHAT).text).toBe('Written before');
@@ -242,6 +300,114 @@ it('keeps the text here when another device turned the chat incognito', async ()
   write(open, 'Not yet known here, going on');
   await settled();
   expect(asked).toEqual(['Not yet known here']);
+});
+
+it('takes the text an older version saved, once, and shows it only when Row-Bot has deleted its own', async () => {
+  waiting.set(CHAT, 'Written in 5.5');
+  const open = await page(CHAT, true);
+  expect(open.getDraft(CHAT).text).toBe('Written in 5.5');
+  expect(waiting.size).toBe(0);
+  expect(localStorage).toHaveLength(0);
+  // The person's other window finds nothing, and this one keeps it through a reload.
+  const mine = { ...sessionStorage };
+  sessionStorage.clear();
+  expect((await page(CHAT, true)).getDraft(CHAT).text).toBe('');
+  Object.entries(mine).forEach(([key, value]) =>
+    sessionStorage.setItem(key, value),
+  );
+  expect((await page(CHAT, true)).getDraft(CHAT).text).toBe('Written in 5.5');
+  expect(asked).toEqual([]);
+});
+
+it.each(['ask', 'confirm', 'answer'] as const)(
+  'loses nothing when taking it over is cut short (%s)',
+  async (at) => {
+    waiting.set(CHAT, 'Written in 5.5');
+    cut.at = at;
+    let open = await page(CHAT, true);
+    expect(open.getDraft(CHAT).text).toBe('');
+    expect(waiting.has(CHAT)).toBe(at !== 'answer');
+    cut.at = '';
+    open = await page(CHAT, true);
+    expect(open.getDraft(CHAT).text).toBe('Written in 5.5');
+    expect(waiting.size).toBe(0);
+  },
+);
+
+it('leaves it with Row-Bot when another window has taken it, or this one cannot keep it', async () => {
+  waiting.set(CHAT, 'Written in 5.5');
+  cut.at = 'confirm';
+  await page(CHAT, true);
+  waiting.delete(CHAT); // Another window came first.
+  cut.at = '';
+  expect((await page(CHAT, true)).getDraft(CHAT).text).toBe('');
+  expect(sessionStorage).toHaveLength(0);
+
+  waiting.set(CHAT, 'Written in 5.5');
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new DOMException('full', 'QuotaExceededError');
+  });
+  expect((await page(CHAT, true)).getDraft(CHAT).text).toBe('');
+  expect(waiting.get(CHAT)).toBe('Written in 5.5');
+});
+
+it('leaves it with Row-Bot when this device is signed out before it was handed over', async () => {
+  waiting.set(CHAT, 'Written in 5.5');
+  cut.at = 'confirm';
+  await page(CHAT, true);
+  expect(sessionStorage).toHaveLength(1);
+  deviceDrafts.clear();
+  expect({ ...sessionStorage }).toEqual({ 'row-bot:signed-out:v1': 'cleared' });
+  expect(waiting.get(CHAT)).toBe('Written in 5.5');
+});
+
+it('puts the text it takes above what was written here meanwhile, but not above its own newer words', async () => {
+  cut.at = 'ask';
+  waiting.set(CHAT, 'Written in 5.5');
+  let open = await page(CHAT, true);
+  write(open, 'Written since');
+  cut.at = '';
+  await open.selectConversation(CHAT);
+  await settled();
+  expect(open.getDraft(CHAT).text).toBe('Written in 5.5\n\nWritten since');
+
+  // Turned incognito here: the saved text is this window's own, also when it was changed since.
+  open = await page('conversation-2');
+  write(open, 'Saved words', 'conversation-2');
+  await settled();
+  link.up = false;
+  write(open, 'Other words', 'conversation-2');
+  await settled();
+  waiting.set('conversation-2', 'Saved words');
+  await handOverAs('1', () =>
+    open.intent(
+      'conversation-2',
+      'conversation.incognito',
+      { incognito: true },
+      open.getSnapshot().conversation!.revision,
+    ),
+  );
+  expect(open.getDraft('conversation-2').text).toBe('Other words');
+  expect(waiting.size).toBe(0);
+});
+
+it('lets go of text it only read when another device turned the chat incognito', async () => {
+  drafts.set(CHAT, {
+    conversation_id: CHAT,
+    revision: '3',
+    text: 'From the other device',
+    attachments: [],
+  });
+  const open = await page();
+  expect(open.getDraft(CHAT).text).toBe('From the other device');
+  // The other device has it now; Row-Bot has nothing left.
+  drafts.delete(CHAT);
+  const transport = (open as unknown as { transport: Server }).transport;
+  transport.conversations.find((row) => row.id === CHAT)!.incognito = true;
+  await open.selectConversation(CHAT);
+  await settled();
+  expect(open.getDraft(CHAT).text).toBe('');
+  expect(sessionStorage).toHaveLength(0);
 });
 
 it('keeps the first message of a chat made here, before any list shows it, an incognito one in this window', async () => {

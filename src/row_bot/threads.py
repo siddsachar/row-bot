@@ -894,14 +894,16 @@ def set_thread_incognito(thread_id: str, incognito: bool) -> IncognitoState:
     """Turn incognito on or off for a conversation.
 
     On: from now nothing in it is read for memory; memories already saved
-    from it stay, and the unsent text kept for it is deleted. Off: the boundary is recorded at the conversation's last
-    message, and background extraction starts from there, so the incognito
+    from it stay, and unsent text saved before waits for one window (``waiting_draft``). Off: the boundary is
+    recorded at the conversation's last message, and background extraction starts from there, so the incognito
     part is never read.
     """
     tid = str(thread_id or "").strip()
     if not tid:
         raise ValueError("Thread id cannot be empty.")
     _ensure_thread_db()
+    if not incognito and incognito_state(tid).incognito:
+        hold_draft_for_window(tid)  # Whatever still waits stays between Row-Bot and one window.
     # Off reads the end under the checkpoint lock, so no message lands between it and the flag going off.
     with checkpoint_mutation(tid) if not incognito else nullcontext():
         boundary = ""
@@ -932,9 +934,12 @@ def set_thread_incognito(thread_id: str, incognito: bool) -> IncognitoState:
 
             read_to_end(tid)
     if incognito:
-        # A save under way either finished before this or sees the flag.
-        with checkpoint_mutation(tid):
-            delete_thread_draft(tid)
+        # A save under way either finished before this or sees the flag. Nobody reads the draft now; should this
+        # fail, the next start begins its days.
+        try:
+            hold_draft_for_window(tid)
+        except OSError:
+            logger.warning("The saved draft of %s could not be marked", tid[:8], exc_info=True)
     if changed:
         logger.info("Incognito turned %s for thread %s", "on" if incognito else "off", tid[:8])
     return incognito_state(tid)
@@ -1150,25 +1155,86 @@ def save_thread_draft(thread_id: str, text: str, *, source: str = "", attachment
         if attachments is not None:
             payload["attachments"] = attachments
         with checkpoint_mutation(thread_id):
-            if incognito_state(thread_id).incognito:
-                delete_thread_draft(thread_id)
+            if incognito_state(thread_id).incognito or waiting_draft(thread_id) is not None:
                 return
-            path = _thread_ui_draft_path(thread_id)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            temporary = path.with_name(path.name + "." + uuid.uuid4().hex + ".tmp")
-            try:
-                temporary.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-                file_replace.replace(temporary, path)
-            finally:
-                temporary.unlink(missing_ok=True)
+            _write_draft_file(thread_id, payload)
     except Exception:
         logger.warning("Failed to save thread draft for %s", thread_id, exc_info=True)
 
 
 def load_thread_draft(thread_id: str) -> dict | None:
-    """Load a persisted composer draft for a thread, if present. An incognito conversation has none."""
+    """Load a persisted composer draft for a thread, if present.
+
+    Never an incognito conversation's, nor one written while it was: that waits for one window (``waiting_draft``).
+    """
 
     if not thread_id or incognito_state(thread_id).incognito:
+        return None
+    payload = _read_draft_file(thread_id)
+    return None if payload is None or _HELD_SINCE in payload else payload
+
+
+# In a draft file: since when it waits for one window of the person's to take it. Row-Bot 5.5 ignores it.
+_HELD_SINCE = "held_for_window_since"
+HELD_DRAFT_DAYS = 30
+
+
+def waiting_draft(thread_id: str, *, now: datetime | None = None) -> dict | None:
+    """An incognito conversation's unsent text that Row-Bot still has, for the first window that opens it.
+
+    Row-Bot 5.3 to 5.5 saved it, or it was saved before the conversation turned incognito. No reader but
+    ``conversation_drafts.hand_over`` gives it out. Not taken in ``HELD_DRAFT_DAYS`` days, it is deleted.
+    """
+    payload = _read_draft_file(thread_id)
+    if payload is None or not (_HELD_SINCE in payload or incognito_state(thread_id).incognito):
+        return None
+    try:
+        since = datetime.fromisoformat(str(payload[_HELD_SINCE]))
+    except (KeyError, ValueError):
+        since = None
+    over = since is not None and (now or datetime.now()) - since > timedelta(days=HELD_DRAFT_DAYS)
+    if over or not (str(payload.get("text") or "").strip() or payload.get("attachments")):
+        delete_thread_draft(thread_id)
+        return None
+    return payload
+
+
+def hold_draft_for_window(thread_id: str, *, now: datetime | None = None) -> bool:
+    """Start the days an incognito conversation's saved draft waits; whether one waits (still)."""
+    with checkpoint_mutation(thread_id):
+        payload = waiting_draft(thread_id, now=now)
+        if payload is None:
+            return False
+        try:
+            datetime.fromisoformat(str(payload.get(_HELD_SINCE)))
+        except ValueError:
+            _write_draft_file(thread_id, {**payload, _HELD_SINCE: (now or datetime.now()).isoformat()})
+        return True
+
+
+def held_draft_ids() -> list[str]:
+    """Every conversation with a draft file that only one window may have."""
+    if not _THREAD_UI_DIR.exists():
+        return []
+    ids = [path.name.removesuffix(".draft.json") for path in _THREAD_UI_DIR.glob("*.draft.json")]
+    incognito = incognito_thread_ids()
+    return [thread_id for thread_id in ids
+            if thread_id in incognito or _HELD_SINCE in (_read_draft_file(thread_id) or {})]
+
+
+def _write_draft_file(thread_id: str, payload: dict) -> None:
+    path = _thread_ui_draft_path(thread_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + "." + uuid.uuid4().hex + ".tmp")
+    try:
+        temporary.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        file_replace.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _read_draft_file(thread_id: str) -> dict | None:
+    if not thread_id:
         return None
     try:
         path = _thread_ui_draft_path(thread_id)

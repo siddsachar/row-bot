@@ -4051,6 +4051,20 @@ def create_router(
             ),
         )
 
+    @router.post("/conversations/{conversation_id}/draft/handover")
+    async def draft_handover(conversation_id: str, request: Request) -> JSONResponse:
+        """An incognito chat's text from before it stayed in its window, for the first window that opens it."""
+        current = await session(request, lane="mutation")
+        body = await _body(request, dto.DraftHandoverRequest)
+        from row_bot.application.conversation_drafts import hand_over
+
+        return await respond(
+            request,
+            dto.DraftHandover,
+            await call(hand_over, service, conversation_id, str(body.claim), body.kept,
+                       dispatch_validation(request, current)),
+        )
+
     async def command(
         target: str,
         request: Request,

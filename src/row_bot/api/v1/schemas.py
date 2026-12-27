@@ -12907,6 +12907,23 @@ class DraftView(WireModel):
     revision: str = Field(max_length=128)
     text: str = Field(max_length=200000)
     attachments: list[AttachmentView] = Field(max_length=32)
+    # An incognito chat's text from before it stayed in its window: one window may take it (``DraftHandover``).
+    waiting: bool = False
+
+
+class DraftHandoverRequest(WireModel):
+    claim: UUID
+    # The revision this window now holds; empty asks for the text.
+    kept: str = Field(default="", max_length=128)
+
+
+class DraftHandover(WireModel):
+    """``yours``: the text, to keep and confirm; ``taken``: it is this window's alone; ``elsewhere``: another's."""
+    conversation_id: OpaqueId
+    status: Literal["yours", "taken", "elsewhere", "none"]
+    revision: str = Field(max_length=128)
+    text: str = Field(max_length=200000)
+    attachments: list[AttachmentView] = Field(max_length=32)
 
 
 class ConversationOpenView(WireModel):

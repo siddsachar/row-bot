@@ -518,9 +518,11 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   after your phone closed the app. As before, Row-Bot saves a chat's unsent text and shows it on your other devices.
   Home's box stays in that browser. Signing a device out clears what was only there, and the page after it says so.
 - **An incognito chat's unsent text stays with you** - it now stays in the window you wrote it in, also after a reload,
-  and goes when you send it, close the window or delete the chat. Versions 5.3 to 5.5 saved it with the chat and showed
-  it on your other signed-in devices. This version deletes what they saved the first time it starts, so send or copy
-  any you still need before you update. Turning incognito on deletes the saved text of that chat too.
+  and goes when you send it, close the window or delete the chat. In versions 5.3 to 5.5.2 this text was saved on
+  Row-Bot's computer and shown on your other signed-in devices. From 5.6 it isn't. Text saved that way isn't lost: the
+  first window that opens the chat takes it, and then Row-Bot deletes its copy. What nobody opens within 30 days of the
+  update is deleted. The same goes for the text of a chat you turn incognito. Backups made earlier still have their
+  copies.
 - **No false warning after a restart** - a chat no longer says another client changed your text when nobody did. When
   you did change it somewhere else, Row-Bot asks in plain words which text to keep.
 - **A small Waiting strip** - with more than one wait in a chat, each is one line with its state, and a tap opens its

@@ -16,11 +16,14 @@ const HOME = 'home';
 const MOST = 32;
 
 export type DraftText = { text: string; attachments: AttachmentView[] };
+export type Handover = DraftText & { claim: string; revision: string };
 export type KeptDraft = DraftText & {
   /** The saved draft it was written over, so it can be saved without a conflict. */
   revision: string | null;
   /** A message on its way, by its command: the text comes back only if that never arrived. */
   sending: (DraftText & { commandId: string }) | null;
+  /** Text Row-Bot gave this window and still has too, by the claim that asked for it. */
+  handover?: Handover | null;
   at: number;
 };
 
@@ -59,6 +62,7 @@ function parse(raw: string | null): KeptDraft | null {
     const value = JSON.parse(raw ?? 'null') as KeptDraft | null;
     if (!isDraft(value) || !(value.sending === null || isDraft(value.sending)))
       return null;
+    if (value.handover && !isDraft(value.handover)) return null;
     return value;
   } catch {
     return null;
@@ -84,7 +88,12 @@ export const deviceDrafts = {
     draft: Omit<KeptDraft, 'at'>,
     place: DraftPlace = 'browser',
   ): void {
-    if (!draft.text && !draft.attachments.length && !draft.sending)
+    if (
+      !draft.text &&
+      !draft.attachments.length &&
+      !draft.sending &&
+      !draft.handover
+    )
       return this.forget(instance, id);
     stored(
       place === 'browser' ? 'window' : 'browser',

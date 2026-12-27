@@ -3,12 +3,20 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 from typing import Any
 
 from row_bot.application.client_platform import ClientPlatformError, _COMMAND_LOCK
 
 # conversation -> (draft revision the server consumed, digest of what was sent)
 _CONSUMED: dict[str, tuple[str, str]] = {}
+
+# How long the window that asked for an incognito chat's waiting text may take to say it has it.
+HAND_OVER_SECONDS = 60.0
+# conversation -> (the claim of the window it was given to, until when no other gets it)
+_GIVEN: dict[str, tuple[str, float]] = {}
+# conversation -> the claims of the windows that have it: an answer that was lost is given again
+_TAKEN: dict[str, set[str]] = {}
 
 
 def _digest(text: str, attachment_refs: list[str]) -> str:
@@ -48,9 +56,58 @@ def read_draft(service: Any, conversation_id: str) -> dict:
     value = threads.load_thread_draft(conversation_id) or {}
     text = str(value.get("text") or "")
     attachments = value.get("attachments") or []
-    revision = hashlib.sha256(json.dumps([text, attachments], sort_keys=True).encode()).hexdigest()
+    revision = _revision(text, attachments)
+    waiting = threads.waiting_draft(conversation_id) is not None
     _require_readable(service, conversation_id)
-    return {"conversation_id": conversation_id, "revision": revision, "text": text, "attachments": attachments}
+    return {"conversation_id": conversation_id, "revision": revision, "text": text, "attachments": attachments,
+            "waiting": waiting}
+
+
+def _revision(text: str, attachments: list) -> str:
+    return hashlib.sha256(json.dumps([text, attachments], sort_keys=True).encode()).hexdigest()
+
+
+def hand_over(service: Any, conversation_id: str, claim: str, kept: str = "", validate: Any = None) -> dict:
+    """Give an incognito chat's waiting text to one window, once.
+
+    The first window to ask gets the text; Row-Bot deletes its copy only when that window says, with the text's
+    revision in ``kept``, that it holds it. A window that doesn't within ``HAND_OVER_SECONDS`` loses its turn and
+    the text waits on, so a page that fails half-way loses nothing. A window shows the text once it is ``taken``.
+    """
+    from row_bot import threads
+    from row_bot.application.conversation_search import _require_readable
+    with _COMMAND_LOCK, threads.checkpoint_mutation(conversation_id):
+        if validate:
+            validate()
+        _require_readable(service, conversation_id)
+        if threads._thread_write_blocked(conversation_id):
+            raise ClientPlatformError("conversation_deleting")
+        answer = {"conversation_id": conversation_id, "status": "none", "revision": "", "text": "",
+                  "attachments": []}
+        waiting = threads.waiting_draft(conversation_id)
+        if waiting is None:
+            _GIVEN.pop(conversation_id, None)
+            if kept:
+                # Deleted already. After a restart nobody knows for whom: better there twice than lost.
+                taken = _TAKEN.get(conversation_id)
+                answer["status"] = "taken" if not taken or claim in taken else "elsewhere"
+            return answer
+        text, attachments = str(waiting.get("text") or ""), waiting.get("attachments") or []
+        revision = _revision(text, attachments)
+        given = _GIVEN.get(conversation_id)
+        if given and given[0] != claim and time.monotonic() < given[1]:
+            return {**answer, "status": "elsewhere"}
+        if kept:
+            if kept != revision:
+                return {**answer, "status": "elsewhere"}
+            threads.delete_thread_draft(conversation_id)
+            if threads.waiting_draft(conversation_id) is not None:
+                raise ClientPlatformError("draft_save_failed")
+            _GIVEN.pop(conversation_id, None)
+            _TAKEN.setdefault(conversation_id, set()).add(claim)
+            return {**answer, "status": "taken"}
+        _GIVEN[conversation_id] = (claim, time.monotonic() + HAND_OVER_SECONDS)
+        return {**answer, "status": "yours", "revision": revision, "text": text, "attachments": attachments}
 
 
 def save_draft(service: Any, conversation_id: str, value: dict, validate: Any = None) -> dict:
@@ -59,7 +116,8 @@ def save_draft(service: Any, conversation_id: str, value: dict, validate: Any = 
     with _COMMAND_LOCK, threads.checkpoint_mutation(conversation_id):
         if validate:
             validate()
-        if threads.incognito_state(conversation_id).incognito:
+        if (threads.incognito_state(conversation_id).incognito
+                or threads.waiting_draft(conversation_id) is not None):
             # Its unsent text stays in the window it was written in, which keeps it on this answer.
             raise ClientPlatformError("draft_incognito")
         previous = read_draft(service, conversation_id)

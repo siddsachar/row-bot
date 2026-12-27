@@ -1126,20 +1126,22 @@ def test_compacting_the_chat_database_keeps_each_chats_newest_states_and_the_old
         chat_compact.compact(database)
 
 
-def test_start_up_deletes_only_the_unsent_text_kept_for_incognito_chats(tmp_path, reload_for_data_dir) -> None:
-    """Row-Bot 5.3 to 5.5 kept it with the chat."""
+def test_an_incognito_chats_waiting_text_is_held_alone_and_goes_with_its_chat(tmp_path, reload_for_data_dir) -> None:
+    """Row-Bot 5.3 to 5.5 saved it with the chat; one that is empty has nothing to wait for."""
     stack = _fresh_stack(tmp_path, reload_for_data_dir)
     threads = stack["threads"]
-    everyday, private = threads.create_thread("Everyday"), threads.create_thread("Private", incognito=True)
+    everyday = threads.create_thread("Everyday")
+    private, empty = threads.create_thread("Private", incognito=True), threads.create_thread("Empty", incognito=True)
     threads.save_thread_draft(everyday, "Kept")
-    threads.save_media_file(private, "photo.bin", b"kept")
-    left = threads._thread_ui_draft_path(private)  # noqa: SLF001 -- as the older versions wrote it
-    left.write_text(json.dumps({"thread_id": private, "text": "Private"}), encoding="utf-8")
+    for thread_id, text in ((private, "Private"), (empty, "")):  # As the older versions wrote it.
+        threads._thread_ui_draft_path(thread_id).write_text(  # noqa: SLF001
+            json.dumps({"thread_id": thread_id, "text": text}), encoding="utf-8")
+
+    assert stack["cleanup"].hold_incognito_drafts() == 1
+
     assert threads.load_thread_draft(private) is None
-
-    assert stack["cleanup"].delete_incognito_drafts() == 1
-
-    assert not left.exists()
-    assert threads.load_thread_draft(everyday)["text"] == "Kept"
-    assert (threads._MEDIA_DIR / private / "photo.bin").exists()
-    assert stack["cleanup"].delete_incognito_drafts() == 0
+    assert threads.waiting_draft(private)["text"] == "Private"
+    assert not threads._thread_ui_draft_path(empty).exists()  # noqa: SLF001
+    assert threads.load_thread_draft(everyday)["text"] == "Kept" and threads.waiting_draft(everyday) is None
+    stack["cleanup"].delete_thread(private)
+    assert not threads._thread_ui_draft_path(private).exists()  # noqa: SLF001
