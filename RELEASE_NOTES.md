@@ -551,6 +551,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Another computer reading your documents is named** - Row-Bot now tells you when a model on another computer will
   read your document. Versions 5.1 to 5.5.2 waited for you to start, but could wrongly say everything stayed on this
   device.
+- **Row-Bot says where your words go** - memory clean-up, memory import, Keep going, Learning and Settings › Models
+  say "on this computer" only for a model that runs there. For your own server or a provider, clean-up and import name
+  it and say your words are sent there.
 - **Row-Bot's browser stays out of your Microsoft account** - where Edge is the browser on your computer, Row-Bot's
   own browser no longer signs itself in to the Microsoft account Windows or Edge uses.
 - **Cua sends no usage data** - computer use always runs the Cua Driver with its own usage reporting and update check
