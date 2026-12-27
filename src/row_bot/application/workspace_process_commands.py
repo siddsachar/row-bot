@@ -129,7 +129,7 @@ def get_workspace_process_review(resource_id: str, conversation_id: str, command
     try:
         if (type(command) is not str or not command.strip() or "\0" in command or len(command.encode("utf-8")) > 4096):
             raise ValueError
-        if not runtime.split_command(command) or runtime.has_shell_control_operator(command):
+        if not runtime.split_command(command) or runtime.has_shell_control_operator(command, ("sh",)):
             raise ValueError
     except (ValueError, UnicodeError):
         raise ClientPlatformError("process_command_invalid") from None

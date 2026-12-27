@@ -1492,6 +1492,7 @@ class ComputerUseService:
         """
 
         from row_bot.tools import registry
+        from row_bot.tools.reading_commands import terminal_shells
         from row_bot.tools.shell_tool import (GIT_UNKNOWN_FOLDER_LINE, GIT_UNKNOWN_FOLDER_RISK, PRIVATE_DATA_REFUSAL,
                                              classify_command, runs_git)
 
@@ -1499,14 +1500,16 @@ class ComputerUseService:
         command = text.strip()
         if policy.searches_user_folder(command):
             raise ComputerError(policy.USER_FOLDER_SEARCH_REFUSAL, code="not_allowed")
-        kind = classify_command(command, shell._get_extra_blocked() if shell is not None else None)
+        shells = terminal_shells(window.app)
+        kind = classify_command(command, shell._get_extra_blocked() if shell is not None else None, shells=shells,
+                                typed=True)
         if kind == "blocked":
             raise ComputerError(f"BLOCKED: that command matches a blocked pattern, in a terminal as with the "
                                 f"shell tool: {command[:200]}", code="not_allowed")
         if kind == "private_data":
             raise ComputerError(PRIVATE_DATA_REFUSAL, code="not_allowed")
         unknown = ""
-        if kind == "safe" and runs_git(command):  # Which folder Git would read isn't known, nor can its settings be set.
+        if kind == "safe" and runs_git(command, shells):  # Which folder Git would read isn't known, nor can its settings be set.
             kind, unknown = "needs_approval", GIT_UNKNOWN_FOLDER_LINE
         if kind == "needs_approval":
             self._approve(

@@ -262,7 +262,7 @@ def _check_command(conversation_id: str, spec: dict[str, Any]) -> Outcome:
     folder = str(spec.get("folder") or "") or str(workspace_folder())
     env = None
     # Set without a card because it only reads: that is checked again, since the folder's files may have changed.
-    if spec.get("reads", classify_command(command) == "safe"):
+    if spec.get("reads", classify_command(command, files_in=folder) == "safe"):
         if classify_command(command, cwd=folder) != "safe":
             return Outcome(True, "The check stopped: its command no longer only reads here. Set it again.")
         env = {**os.environ, **only_named_repositories()}
