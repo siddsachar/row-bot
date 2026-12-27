@@ -61,7 +61,7 @@ Learning uses your default model to find and test improvements. **Monthly limit*
 | **No limit** | Nothing caps what Learning spends each month, comparing methods included. It asks first ("Change it" or "Cancel"). What it spends still shows each month. |
 | **No model calls** | Learning makes no model calls. Local models still work. |
 
-- Tokens from local models, such as Ollama or a custom endpoint on this computer, don't count.
+- Tokens from local models don't count: Ollama or a custom endpoint, on this computer or your own network. A model that Ollama runs in its cloud does count, so **No model calls** stops it too.
 - When the limit is reached, testing waits for the next month and local training continues. Overview shows the date, with **Raise limit**, which opens this setting.
 - With experimental learning on, comparing learning methods uses at most a fifth of the limit, kept for it, and the hint says so. With **No limit**, each method in a comparison still gets the same budget.
 

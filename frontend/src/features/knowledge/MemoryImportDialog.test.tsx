@@ -345,6 +345,21 @@ describe('Import memories', () => {
     expect(onImported).toHaveBeenCalledTimes(2);
   });
 
+  it('says one conversation when there is one', async () => {
+    const io = fakeIO();
+    const read = io.batch;
+    io.batch = vi.fn(async (...args: Parameters<typeof read>) => {
+      const found = await read(...args);
+      return {
+        ...found,
+        conversations: { ...found.conversations, available: 1, limit: 1 },
+      };
+    });
+    show(io);
+    await pasteAndFind();
+    expect(await screen.findByText(/up to 1 conversation or/)).toBeVisible();
+  });
+
   it('looks in past conversations only when turned on, naming the model first', async () => {
     const io = fakeIO();
     show(io);

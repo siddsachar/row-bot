@@ -133,7 +133,7 @@ def test_a_settings_card_names_the_persons_server_elsewhere(tmp_path, monkeypatc
 @pytest.mark.parametrize("model, host, local, server", [
     ("model:ollama:qwen3.8:27b", "", True, ""),
     ("model:ollama:qwen3.8:27b", "192.168.1.30", True, "192.168.1.30"),
-    ("model:ollama:gpt-oss:120b-cloud", "", True, "Ollama’s cloud"),
+    ("model:ollama:gpt-oss:120b-cloud", "", False, ""),  # Its tokens count: the limit is shown.
     ("model:openai:gpt-5", "", False, ""),
 ])
 def test_learnings_introduction_names_a_server_elsewhere(tmp_path, monkeypatch, model, host, local, server):

@@ -5778,7 +5778,7 @@ class LearningSpending(WireModel):
     model_name: str = Field(max_length=256)
     # Learning's calls on the default chat model count against no limit (D25).
     model_local: bool = False
-    # Where such a model runs when it isn't here: the person's server by its name, or Ollama's cloud; else "".
+    # The person's server such a model runs on, by its name, when it is another computer; else "".
     model_server: str = Field(default="", max_length=128)
     # Tokens of the limit kept for comparing methods (the strategy trials' unused 20% share, O178); 0 with no limit.
     kept_for_comparing: int = Field(default=0, ge=0, le=1_000_000_000)
