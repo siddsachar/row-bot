@@ -78,6 +78,7 @@ import { DEFAULT_PROFILE_ID, openAgentProfiles } from './agent-profiles';
 import { useAgentFavourites } from './agent-favourites';
 import { agentWorkLabel } from './agent-activity';
 import { ConversationGlyph } from './ConversationGlyph';
+import { useHeldPress } from './fresh-press';
 import { incognitoAction, useIncognitoSwitch } from './incognito';
 import {
   CONVERSATION_TYPES,
@@ -909,8 +910,15 @@ export default function Navigation({
       },
     });
   }
+  // What needs the person, projects and favourite agents arrive after the
+  // first screen, above rows a hand may already be pressing.
+  const heldPress = useHeldPress();
   return (
-    <nav className="navigation" aria-label="Workspace navigation">
+    <nav
+      className="navigation"
+      aria-label="Workspace navigation"
+      {...heldPress}
+    >
       <header className="nav-header">
         {/* The logo is a pointer shortcut to Home; keyboard and assistive
             technology reach Home through its button beside it. */}

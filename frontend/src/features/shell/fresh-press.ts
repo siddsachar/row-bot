@@ -81,3 +81,46 @@ export function useFreshPress(
     },
   };
 }
+
+/** How far a hand may drift within one press; further is a drag, or a change of mind. */
+const PRESS_DRIFT_PX = 8;
+
+/**
+ * Buttons that rows arriving above them push along: a press counts for the
+ * button it began on. Released where that button no longer is, the browser
+ * makes no click of it, or one on nothing; this makes the click it was.
+ */
+export function useHeldPress() {
+  return {
+    onMouseDownCapture: (down: MouseEvent) => {
+      const button =
+        down.target instanceof Element
+          ? down.target.closest<HTMLElement>('button, a[href]')
+          : null;
+      if (!button || down.button !== 0) return;
+      if (down.ctrlKey || down.metaKey || down.shiftKey || down.altKey) return;
+      const { left, top } = button.getBoundingClientRect();
+      const done = () => {
+        window.removeEventListener('mouseup', up, true);
+        window.removeEventListener('dragstart', done, true);
+      };
+      const up = (event: globalThis.MouseEvent) => {
+        if (event.button !== 0) return;
+        done();
+        const now = button.getBoundingClientRect();
+        const still =
+          event.target instanceof Node && button.contains(event.target);
+        const moved =
+          Math.abs(now.left - left) >= 1 || Math.abs(now.top - top) >= 1;
+        const drift = Math.hypot(
+          event.clientX - down.clientX,
+          event.clientY - down.clientY,
+        );
+        if (button.isConnected && moved && !still && drift <= PRESS_DRIFT_PX)
+          button.click();
+      };
+      window.addEventListener('mouseup', up, true);
+      window.addEventListener('dragstart', done, true);
+    },
+  };
+}
