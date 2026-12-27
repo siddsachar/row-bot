@@ -666,7 +666,13 @@ it('opens a message’s actions on a long-press, and Select text makes its text 
       .getAllByRole('menuitem')
       .map((item) => item.textContent),
   ).toEqual(['Copy message', 'Select text', 'Edit and resend']);
-  fireEvent.click(within(menu).getByRole('menuitem', { name: 'Select text' }));
+  const select = within(menu).getByRole('menuitem', { name: 'Select text' });
+  // The finger lifts over the menu, then taps.
+  fireEvent.touchEnd(article);
+  fireEvent.click(select);
+  expect(menu).toBeVisible();
+  fireEvent.pointerDown(select);
+  fireEvent.click(select);
   await waitFor(() =>
     expect(article).toHaveAttribute('data-selecting', 'true'),
   );

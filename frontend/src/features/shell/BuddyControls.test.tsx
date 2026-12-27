@@ -152,15 +152,15 @@ describe('Buddy shared companion and preferences', () => {
 
     const advanced = screen.getByText('Advanced').closest('details');
     expect(advanced).not.toHaveAttribute('open');
-    // The page status line names the look; each tile says whether it's ready.
+    // The page status line names the look; a tile says only when a look can't be used.
     expect(screen.getByText('Shown')).toBeVisible();
     expect(screen.getByText('alive')).toBeVisible();
     const looks = screen.getByRole('group', { name: 'Buddy looks' });
     const glyph = within(looks).getByRole('button', {
-      name: 'Glyph · Ready',
+      name: 'Glyph',
     });
     expect(glyph).toHaveAttribute('aria-pressed', 'true');
-    expect(glyph).toHaveTextContent('GlyphReady');
+    expect(glyph).toHaveTextContent(/^Glyph$/);
     expect(screen.queryByText('Buddy Glyph')).not.toBeInTheDocument();
     expect(
       within(screen.getByRole('radiogroup', { name: 'Motion' })).getByRole(
@@ -206,12 +206,7 @@ describe('Buddy shared companion and preferences', () => {
       within(looks)
         .getAllByRole('button')
         .map((tile) => tile.getAttribute('aria-label')),
-    ).toEqual([
-      'cheerful heron · Ready',
-      'Glyph · Ready',
-      'Small mystical fox · Ready',
-      'Woolly · Ready',
-    ]);
+    ).toEqual(['cheerful heron', 'Glyph', 'Small mystical fox', 'Woolly']);
   });
 
   it('ends the looks with a New look tile that opens the generation flow (B258)', () => {
