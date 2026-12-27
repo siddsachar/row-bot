@@ -1,6 +1,7 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
+import { DialogHeading } from '../../ui/overlays';
 import { Button } from '../../ui/primitives';
 import KnowledgeEditor, {
   type KnowledgeEditorSession,
@@ -106,19 +107,15 @@ export default function KnowledgeEditorDialog({
           }}
         >
           <header className="dialog-header">
-            <div>
-              <Dialog.Title className="dialog-title">
-                {creating ? 'Add memory' : 'Edit knowledge'}
-              </Dialog.Title>
-              <Dialog.Description
-                className="dialog-description"
-                id="knowledge-editor-description"
-              >
-                {creating
+            <DialogHeading
+              title={creating ? 'Add memory' : 'Edit knowledge'}
+              description={
+                creating
                   ? 'Something Row-Bot should remember. A draft stays available if this dialog closes.'
-                  : 'Update fields, lifecycle, provenance, and reviewed relations. Drafts and unconfirmed changes stay available if this dialog closes.'}
-              </Dialog.Description>
-            </div>
+                  : 'Update fields, lifecycle, provenance, and reviewed relations. Drafts and unconfirmed changes stay available if this dialog closes.'
+              }
+              descriptionId="knowledge-editor-description"
+            />
             <Dialog.Close asChild>
               <Button
                 iconOnly

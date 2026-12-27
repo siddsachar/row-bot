@@ -212,6 +212,29 @@
     > .settings-row-extra {
     padding-inline-start: calc(var(--phone-icon-column) + 12px);
   }
+  /* In a dialog, a row's field goes under its name, as on a narrow Settings page. */
+  html[data-large-text] .dialog .settings-row[data-layout='row'] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  html[data-large-text]
+    .dialog
+    .settings-row[data-layout='row']
+    > .settings-row-control {
+    justify-content: flex-start;
+  }
+  html[data-large-text]
+    .dialog
+    .settings-row[data-layout='row']
+    > .settings-row-control
+    > .input {
+    flex: 1 1 10rem;
+  }
+  /* A form's button comes after it: held at the foot, it lies on the words or
+     the field above. */
+  html[data-large-text]
+    :is(.resource-setup .setup-submit, .try-in-sandbox .app-dialog-actions) {
+    position: static;
+  }
   /* A choice too long for its line wraps rather than lose its end. */
   html[data-large-text]
     .settings-row
@@ -220,6 +243,25 @@
     > .segmented-option {
     flex-shrink: 1;
     white-space: normal;
+  }
+  /* A long title and description scroll, so what the dialog is for and its
+     buttons keep their room. */
+  html[data-large-text]
+    .dialog:not(.drawer, .palette, .media-lightbox)
+    > .dialog-header
+    > div {
+    max-height: 40dvh;
+    overflow-y: auto;
+  }
+  /* A new look's description and bodies stay inside the form. */
+  html[data-large-text] .buddy-hatch > .field {
+    min-width: 0;
+  }
+  html[data-large-text] .buddy-hatch textarea {
+    max-width: 100%;
+  }
+  html[data-large-text] .buddy-hatch .segmented {
+    flex-wrap: wrap;
   }
   /* Buddy's looks: as many side by side as their names have room for. */
   html[data-large-text]

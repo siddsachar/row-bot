@@ -675,7 +675,7 @@ a.app-way:hover {
   border-radius: var(--radius-control, 4px);
   font-size: var(--text-12);
   font-weight: 600;
-  line-height: 18px;
+  line-height: calc(18 * var(--text-px));
   white-space: nowrap;
 }
 .app-label[data-label='official'] {

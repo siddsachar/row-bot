@@ -1271,8 +1271,8 @@ small {
   flex-shrink: 0;
 }
 .dialog-title {
-  font-size: 20px;
-  line-height: 28px;
+  font-size: var(--text-20);
+  line-height: var(--leading-20);
   font-weight: 600;
 }
 .dialog-header > div {
@@ -1283,11 +1283,14 @@ small {
   flex-shrink: 0;
 }
 .dialog-description {
-  font-size: 14px;
+  font-size: var(--text-14);
   color: var(--text-secondary);
   margin-top: 8px;
 }
+/* What is placed in it (a label only a screen reader hears) scrolls with it:
+   outside it, the whole dialog could scroll and take its Close away. */
 .dialog-body {
+  position: relative;
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 8px 24px 24px;

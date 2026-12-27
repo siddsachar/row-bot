@@ -1,6 +1,18 @@
 import type { Locator, Page, TestInfo } from '@playwright/test';
-import { accessibility, assertNoOverflow, expect, test } from './evidence';
-import { fixtureHeaders, trainWithoutDownload } from './surface-helpers';
+import {
+  accessibility,
+  assertNoOverflow,
+  expect,
+  screenshot,
+  test,
+} from './evidence';
+import { onPhone, PHONES } from './phone-helpers';
+import {
+  fixtureHeaders,
+  installVisualViewportFixture,
+  setVisualViewportHeight,
+  trainWithoutDownload,
+} from './surface-helpers';
 
 // Learning (preview), C1 Part 4 (O138): any open model. Settings › Starting model has Recommended (the certified
 // models), then Other models: any chat model on Hugging Face, offered only after an automatic check on this
@@ -364,4 +376,109 @@ test('training on Hugging Face: a checked model too big to train here trains the
     'Checked on this computer. Its time and price are estimates.',
   );
   await shoot(page, info, 'models-hf-card');
+});
+
+const KEYBOARD = 320;
+
+/**
+ * Through the sheet to its end, by every stop on the way: its controls and what
+ * only a screen reader hears. Says at which of them Close was not all in view,
+ * inside the sheet and above `foot`, where a finger presses it.
+ */
+const closeLostAt = (sheet: Locator, foot: number) =>
+  sheet.evaluate((dialog, end) => {
+    const close = dialog.querySelector('[aria-label="Close dialog"]')!;
+    const body = dialog.querySelector('.dialog-body')!;
+    const lost: string[] = [];
+    const look = (stop: string) => {
+      const { top, bottom, left, right } = close.getBoundingClientRect();
+      const hit = document.elementFromPoint(
+        (left + right) / 2,
+        (top + bottom) / 2,
+      );
+      const edge = Math.max(0, dialog.getBoundingClientRect().top);
+      if (top < edge || bottom > end || !hit || !close.contains(hit))
+        lost.push(stop);
+    };
+    for (const stop of body.querySelectorAll<HTMLElement>(
+      'a, button, input, .visually-hidden',
+    )) {
+      stop.scrollIntoView({ block: 'center' });
+      stop.focus();
+      look(stop.textContent || stop.tagName);
+    }
+    body.scrollTop = body.scrollHeight;
+    look('the end');
+    return lost;
+  }, foot);
+
+test.describe('on a phone', () => {
+  // A short one: the sheet is longer than it at normal text too.
+  const height = 667;
+  onPhone({
+    name: 'phone 375, short',
+    use: { ...PHONES[0].use, viewport: { width: 375, height } },
+  });
+
+  for (const [size, scale] of [
+    ['normal text', 1],
+    ['twice the text size', 2],
+  ] as const)
+    test(`the model sheets keep Close in reach at their end and over the keyboard, at ${size}`, async ({
+      page,
+    }, info) => {
+      await installVisualViewportFixture(page);
+      await onLearning(page);
+      for (const [name, opener] of [
+        ['Starting model', 'Change the starting model'],
+        ['Other models', 'Other models on Hugging Face'],
+      ]) {
+        // Signed in, training runs there and this computer's own model has no Change.
+        if (name === 'Other models')
+          await c1(page, 'hugging-face', 'signed_in');
+        await page.goto('/app-v2/settings/learning');
+        if (scale > 1)
+          await page.addStyleTag({
+            content: `:root { font-size: calc(87.5% * ${scale}) !important }`,
+          });
+        await page.getByRole('button', { name: opener }).click();
+        const sheet = page.getByRole('dialog', { name, exact: true });
+        // A checked model says each step's outcome to a screen reader only.
+        if (name === 'Starting model') {
+          await (
+            await search(sheet, 'qwen')
+          )
+            .getByRole('listitem', { name: 'Qwen3-14B' })
+            .getByRole('button', { name: 'Check…' })
+            .click();
+          await sheet
+            .getByRole('group', { name: 'Check Qwen3-14B?' })
+            .getByRole('button', { name: 'Check', exact: true })
+            .click();
+          await expect(
+            notice(page, /^Checking Qwen3-14B on this computer/),
+          ).toBeVisible();
+          await models(page, 'check', 'too-big');
+        }
+        await expect(checkedModel(sheet, 'Qwen3-14B')).toContainText(
+          'Trains on Hugging Face',
+        );
+        await search(sheet, 'llama');
+        const shot = `${name.replace(' ', '-').toLowerCase()}-${scale}x`;
+        expect(await closeLostAt(sheet, height)).toEqual([]);
+        await screenshot(page, info, `${shot}-end`);
+
+        await sheet.getByRole('searchbox').focus();
+        await setVisualViewportHeight(page, height - KEYBOARD);
+        await expect(page.locator('html')).toHaveAttribute(
+          'data-virtual-keyboard',
+        );
+        expect(await closeLostAt(sheet, height - KEYBOARD)).toEqual([]);
+        await sheet.getByRole('searchbox').focus();
+        await screenshot(page, info, `${shot}-keyboard`);
+        await sheet.getByRole('button', { name: 'Close dialog' }).click();
+        await expect(sheet).toHaveCount(0);
+        await setVisualViewportHeight(page, height);
+      }
+    });
 });

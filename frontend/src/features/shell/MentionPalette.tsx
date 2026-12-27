@@ -9,6 +9,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
+import { noticesWait } from '../../ui/notice-clearance';
 import type { SlashPaletteHandle } from './SlashPalette';
 
 export type MentionItem = {
@@ -138,6 +139,8 @@ const MentionPalette = forwardRef<
       ?.querySelector<HTMLElement>('[aria-selected="true"]')
       ?.scrollIntoView?.({ block: 'nearest' });
   }, [open, selected]);
+  // On a phone the list fills the room above the composer, where notices show.
+  useEffect(() => (open ? noticesWait(listRef.current) : undefined), [open]);
   const choose = (item: MentionItem) => {
     if (!token) return;
     if (item.replacement) onConsume(token, item.replacement);

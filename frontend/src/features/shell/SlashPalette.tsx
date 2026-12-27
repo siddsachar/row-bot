@@ -29,6 +29,7 @@ import {
   Brain,
   type LucideIcon,
 } from 'lucide-react';
+import { noticesWait } from '../../ui/notice-clearance';
 
 const commandIcons: Record<string, LucideIcon> = {
   auto_fix_high: Sparkles,
@@ -203,6 +204,8 @@ const SlashPalette = forwardRef<
     );
     active?.scrollIntoView?.({ block: 'nearest' });
   }, [open, selected]);
+  // On a phone the list fills the room above the composer, where notices show.
+  useEffect(() => (open ? noticesWait(listRef.current) : undefined), [open]);
   useImperativeHandle(
     ref,
     () => ({

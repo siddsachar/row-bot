@@ -486,6 +486,7 @@ test('Try in a sandbox on a workflow says it opens in a new tab, brings it into 
   page,
   context,
 }, info) => {
+  await fixture(page, '/__p4_fixture/provider-credentials');
   await fixture(page, '/__p4_fixture/tasks/populated');
   await fixture(page, '/__l34_fixture/sandbox-row');
   // The sandbox's own address answers here; nothing leaves this machine.
@@ -583,6 +584,22 @@ test('Try in a sandbox on a workflow says it opens in a new tab, brings it into 
     .getByRole('combobox', { name: 'Sandbox' })
     .selectOption('new');
   await views(page, info, 'try-in-sandbox-new-phone', agentSheet);
+  // At twice the text size on a short phone, Try it comes after the last words, never on them.
+  await page.setViewportSize({ ...PHONE, height: 568 });
+  const large = await page.addStyleTag({
+    content: ':root { font-size: calc(87.5% * 2) !important }',
+  });
+  await expect(page.locator('html')).toHaveAttribute('data-large-text', '');
+  const last = await agentSheet
+    .getByText('It opens in a new browser tab, signed in.')
+    .boundingBox();
+  const tryIt = await agentSheet
+    .getByRole('button', { name: 'Try it' })
+    .boundingBox();
+  expect(tryIt!.y).toBeGreaterThanOrEqual(last!.y + last!.height);
+  await large.evaluate((style) => (style as Element).remove());
+  await expect(page.locator('html')).not.toHaveAttribute('data-large-text');
+  await page.setViewportSize(PHONE);
   await agentSheet
     .getByRole('combobox', { name: 'Sandbox' })
     .selectOption({ label: 'Café demo (running)' });
