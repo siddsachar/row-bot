@@ -553,8 +553,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   items, and on Hands-off without a card.
 - **Account words changed** - Connected is now **Signed in**, Not connected **Not signed in**, Needs reconnecting
   **Sign-in expired**, and Reconnect **Sign in again**.
-- **Google goes through Google's own servers** - Gmail and Calendar keep working without signing in again. Each
-  product's server must be on in your Google Cloud project: if one isn't, its row says so, with **Turn on**.
+- **Google goes through Google's own servers** - Gmail and Calendar keep working without signing in again, unless
+  Google refuses an older client: then Row-Bot says what is missing, a client from **Quick setup** and a new sign-in.
+  Each product's server must be on in your Google Cloud project: if one isn't, its row says so, with **Turn on**.
 - **Disconnecting Google deletes more** - it deletes the Google results Row-Bot kept, and Google-only memories unless
   you untick that box.
 - **Some things cost more on paid models** - a model that sees images gets a picture after each browser or computer
