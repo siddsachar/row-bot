@@ -417,9 +417,15 @@ it('the setup sheet turns Learning on with no monthly limit and says what that m
   );
   expect(
     within(sheet).getByText(
-      "No monthly cap: nothing limits Learning's spending. What it spends still shows each month. Local models don't count.",
+      /^Learning uses .* to find and test improvements\. No monthly cap: nothing limits Learning's spending\. What it spends still shows each month\. Local models don't count\.$/,
     ),
   ).toBeVisible();
+  // At 0 the default model isn't used, so the sheet doesn't say it is.
+  const limit = within(sheet).getByRole('combobox', { name: 'Monthly limit' });
+  fireEvent.change(limit, { target: { value: '0' } });
+  expect(within(sheet).getByText(/^Learning calls no cloud/)).toBeVisible();
+  expect(within(sheet).queryByText(/^Learning uses/)).toBeNull();
+  fireEvent.change(limit, { target: { value: 'none' } });
   fireEvent.click(
     within(sheet).getByRole('button', { name: 'Turn on Learning' }),
   );
