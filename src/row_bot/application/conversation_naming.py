@@ -91,12 +91,16 @@ def _plain(line: str) -> str:
     return _CODE_KEPT.sub(lambda match: code[int(match[1])], line)
 
 
-def _first_words(text: str) -> str:
-    """The instant name: the message's first words, at most 60 characters, without the
-    Markdown that starts its lines ("1. Plan" names it "Plan") or marks words inside them
-    ("**Plan** my *trip*" names it "Plan my trip"), taken out before the cut."""
+def words_for_a_name(text: str) -> str:
+    """The start of a message on one line, not cut yet, without the Markdown that starts its lines ("1. Plan" is
+    "Plan") or marks words inside them ("**Plan** my *trip*" is "Plan my trip"). Chat apps name chats from it too."""
     lines = (_LINE_MARKUP.sub("", line) for line in str(text or "").splitlines() if not _FENCE.match(line))
-    return _at_word(_plain(" ".join(lines))).rstrip(" ,;:-")
+    return " ".join(_plain(" ".join(lines)).split())
+
+
+def _first_words(text: str) -> str:
+    """The instant name: the message's first words, at most 60 characters, without Markdown."""
+    return _at_word(words_for_a_name(text)).rstrip(" ,;:-")
 
 
 def _clean_title(raw: str) -> str:

@@ -51,10 +51,12 @@ class ChannelConversation:
 
 
 def first_words(text: str, limit: int = _NAME_WORDS_LIMIT) -> str:
-    """The start of a message for a conversation name, cut after a whole word; a pasted key never names one."""
+    """The start of a message for a conversation name, without Markdown and cut after a whole word; a pasted key
+    never names one."""
+    from row_bot.application.conversation_naming import words_for_a_name
     from row_bot.channels.runtime import inbound
 
-    collapsed = " ".join(inbound(str(text or "")).split())
+    collapsed = words_for_a_name(inbound(str(text or "")))
     if len(collapsed) <= limit:
         return collapsed
     head = collapsed[: limit + 1]
