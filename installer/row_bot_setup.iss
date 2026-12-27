@@ -157,6 +157,8 @@ StatusCreateRegistryEntries=Finishing up...
 StatusRegisterFiles=Finishing up...
 StatusSavingUninstall=Finishing up...
 StatusRollback=Undoing the changes...
+; Asked by the uninstaller itself after [Code] AskAboutData, whichever answer that got.
+ConfirmUninstall=Remove the %1 app from this computer now?%n%nYour data stays, unless you just chose to delete it.
 
 [InstallDelete]
 ; Reinstalling a version replaces its folder whole, so nothing a build no
@@ -507,13 +509,51 @@ begin
     Result := RemoveBackslash(ExtractFilePath(LegacyUninstaller));
 end;
 
+{ An uninstall that is still going would delete what Setup copies. The mutex is 5.6's; the title is every version's. }
+function Uninstalling: Boolean;
+begin
+  Result := CheckForMutexes('RowBotUninstaller') or (FindWindowByWindowName('Row-Bot Uninstall') <> 0);
+end;
+
+{ '' once no uninstall of Row-Bot is running, else why Setup stops here. }
+function WaitForUninstall: string;
+var
+  Waited: Integer;
+begin
+  Result := '';
+  Waited := 0;
+  while Uninstalling do
+  begin
+    if WizardSilent and (Waited < CLOSE_LIMIT) then
+    begin
+      Sleep(500);
+      Waited := Waited + 500;
+    end
+    else if WizardSilent then
+    begin
+      Result := 'Row-Bot is still being uninstalled, so nothing was installed. Run Setup again when that has finished.';
+      Log(Result);
+      Exit;
+    end
+    else if MsgBox('Row-Bot is being uninstalled.' + #13#10#13#10 + 'Let that finish, and close its last message. ' +
+      'Then choose Retry.', mbInformation, MB_RETRYCANCEL) = IDCANCEL then
+    begin
+      Log('The person stopped Setup because an uninstall is still going; nothing was installed.');
+      Result := 'Nothing was installed. Run Setup again when Row-Bot has been uninstalled.';
+      Exit;
+    end;
+  end;
+end;
+
 { Nothing is installed over a Row-Bot that is open: the new version would only bring the old one's window forward.
   '' once every Row-Bot has closed, else why Setup stops here (it has changed nothing yet, and exits with code 7). }
 function CloseEveryRowBot: string;
 var
   App, Legacy: string;
 begin
-  Result := '';
+  Result := WaitForUninstall;
+  if Result <> '' then
+    Exit;
   App := ExpandConstant('{app}');
   while not CloseRowBot(App) do
   begin
@@ -594,13 +634,12 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
-  Result := '';
-  FirstInstall := not FileExists(ExpandConstant('{app}\state.json')) and
-    not FileExists(ExpandConstant('{app}\Row-Bot.exe'));
-  Updating := not FirstInstall or LegacyInstallPresent;
   Result := CloseEveryRowBot;
   if Result <> '' then
     Exit;
+  FirstInstall := not FileExists(ExpandConstant('{app}\state.json')) and
+    not FileExists(ExpandConstant('{app}\Row-Bot.exe'));
+  Updating := not FirstInstall or LegacyInstallPresent;
   LegacyInstallPending := not RemoveLegacyInstall;
   MoveLauncherAside;
 end;
@@ -850,6 +889,8 @@ begin
       Result := False;
       Exit;
     end;
+  { Setup waits while this uninstall runs. }
+  CreateMutex('RowBotUninstaller');
   { A silent uninstall (the updater, CI) never asks and never deletes the data. }
   if not UninstallSilent then
     Result := AskAboutData;

@@ -12,6 +12,7 @@ afterwards, never only at state.json:
    exit code 7 instead of waiting for an answer, and the old version still runs, unchanged.
 5. locked: another program holds state.json. Setup says so with exit code 20 and starts nothing.
 6. nolaunch: with /NOLAUNCH nothing starts, and the next start opens the new version.
+7. uninstalling: an uninstall is still going. Setup waits for it, so it deletes nothing of the new install.
 
     python scripts/smoke_setup_over_published.py previous --version 5.6.0
     python scripts/smoke_setup_over_published.py run --setup dist/Row-Bot-5.6.0-Windows-x64.exe \\
@@ -42,7 +43,7 @@ from row_bot.install_layout import compare_versions  # noqa: E402
 #: Setup's exit codes: Inno Setup's own for "PrepareToInstall said no", and installer/row_bot_setup.iss's.
 STILL_OPEN, NOT_RECORDED = 7, 20
 SERVER_PORT = 8123
-CASES = ("open", "server", "closed", "unaskable", "locked", "nolaunch")
+CASES = ("open", "server", "closed", "unaskable", "locked", "nolaunch", "uninstalling")
 
 
 def previous_release(published: Iterable[str], version: str) -> str:
@@ -239,6 +240,20 @@ class Check:
         if code or programs():
             raise AssertionError(f"/NOLAUNCH: exit code {code}, running {programs()}")
         self.start(self.new)
+
+    def uninstalling(self) -> None:
+        self.install_old(self.previous)
+        subprocess.Popen([str(next(root().glob("unins*.exe"))), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"])
+        time.sleep(2)
+        if not (root() / "state.json").exists():
+            raise AssertionError("the uninstall was over before Setup began: this case tested nothing")
+        code = self.install(self.setup, "/VERYSILENT")
+        if code:
+            raise AssertionError(f"Setup exited with {code}")
+        self.opened(self.new)
+        missing = [name for name in ("Row-Bot.exe", "state.json", "unins000.exe") if not (root() / name).exists()]
+        if missing or state()["active"] != self.new:
+            raise AssertionError(f"the uninstall took {missing} of the new install; state.json: {state()}")
 
     def run(self, cases: Iterable[str]) -> int:
         failed = []
