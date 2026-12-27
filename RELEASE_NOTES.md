@@ -368,7 +368,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Slow OpenRouter models are asked once** - when OpenRouter sent nothing for 5 seconds, Row-Bot sent the request again,
   and each one may be paid for. It now waits up to 10 minutes for the answer.
 - **Company gateways that speak Anthropic's API** - a custom endpoint in Settings › Models has an **API format**,
-  OpenAI or Anthropic. If a server doesn't list its models, type their names under **Advanced › Model names**.
+  OpenAI or Anthropic. If a server doesn't list its models, type their names under **Advanced › Model names**. A new
+  endpoint's **Execution location** follows its address until you choose it.
 - **A provider's saved key goes only to that provider** - Row-Bot sends it to the provider's own address, whatever
   other address is set on your computer. OpenAI chats now work through a proxy set in `OPENAI_PROXY`; before, they
   failed.
@@ -377,6 +378,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **The model button shows where a model runs** - this computer, a server of yours, or a provider's cloud, in a chat
   and in Settings › Models. A server on another computer has its own icon, and the model list no longer calls it
   local.
+- **Free means your own server** - Row-Bot calls a model free only when its server is on this computer or your own
+  network. An incognito chat's backup model follows the same rule, so such a chat never moves to a public address or
+  to one of Ollama's cloud models.
 
 ### Accounts And Chat Apps
 
