@@ -94,8 +94,11 @@ import ConnectedAccountAuth, {
 } from './AccountAuthControls';
 import { ConnectSheet, type ConnectStep } from './ConnectSheet';
 import ComposioOffer from './ComposioOffer';
-import { DownloadProgress, useSettingsDownload } from './SettingsDownload';
-import { sizeWords } from '../local-runtime/words';
+import {
+  DownloadProgress,
+  downloadSize,
+  useSettingsDownload,
+} from './SettingsDownload';
 import { ACCOUNT_LINKS, OUTLOOK_PERMISSIONS } from './connect-guides';
 import type {
   AccountAuthSnapshot,
@@ -1135,7 +1138,7 @@ export function ReviewedSettingsAction({
         ))}
       {showSize && download && !busy && !download.running && (
         <small className="settings-help">
-          {sizeWords(download.total_bytes)} download
+          {downloadSize(download)} download
         </small>
       )}
       {sending && !download && field.endsWith('.install') && (
@@ -2481,6 +2484,7 @@ export function VoiceSnapshotPanel({
                   text="Install"
                   variant="primary"
                   busyText={`Downloading Whisper ${size}…`}
+                  showSize
                   description={`Downloads the speech recognition model from Hugging Face (Systran) once and keeps it ${place.onAgain}; Talk and Dictate then ${here ? 'work offline' : 'need no speech service'}. This action uses network access.`}
                   presentation="button"
                 />
@@ -3565,7 +3569,7 @@ function BrowserComputerSetup({
                 />
                 <SettingsItem
                   label="Browser runtime"
-                  help="Downloads Row-Bot's managed Playwright Chromium. Installed Chrome or Edge remains preferred."
+                  help="Row-Bot's own copy of Chromium: for exports, and for websites when there's no Chrome or Edge."
                   bind={false}
                   status={
                     snapshot.browser.runtime_state === 'installed' ? (
@@ -3582,7 +3586,8 @@ function BrowserComputerSetup({
                         label="Install browser runtime"
                         text="Install"
                         busyText="Downloading the browser…"
-                        description="Downloads Row-Bot's managed Playwright Chromium. Installed Chrome or Edge remains preferred."
+                        description="Downloads Row-Bot's own copy of Chromium. An installed Chrome or Edge is still used first for websites."
+                        showSize
                         presentation="button"
                       />
                     )
