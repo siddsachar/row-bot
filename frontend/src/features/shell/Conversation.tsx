@@ -29,6 +29,7 @@ import type {
 } from '../../api/types';
 import { clientError, rejectedBeforeRunning } from '../../api/errors';
 import { usePlace } from '../../api/place';
+import { typingAheadFor, useTypedAhead } from './typed-ahead';
 import { unbindWithUndo } from './resource-unbind';
 import { deleteWithUndo } from './delete-with-undo';
 import { useClientState, useRuntime } from '../../runtime';
@@ -1915,11 +1916,20 @@ export default function Conversation({
   }, [id, hasLiveTranscript]);
   useEffect(() => {
     // At once, not when the chat has opened: what somebody types meanwhile has nowhere else to go.
-    if (focusConversationId && focusConversationId === id) {
+    if (
+      focusConversationId &&
+      focusConversationId === id &&
+      !typingAheadFor(id)
+    ) {
       // Not again when the field already has it: typed before the chat finished opening, a second focus()
       // lands under the cursor, and WebKit restores the field's old selection late (the text went astray).
-      if (document.activeElement !== composerRef.current)
-        composerRef.current?.focus();
+      const field = composerRef.current;
+      if (field && document.activeElement !== field) {
+        field.focus();
+        // After what came along from Home or the open chat: a field given its text has its cursor before it.
+        if (document.activeElement === field)
+          field.setSelectionRange(field.value.length, field.value.length);
+      }
       // Not on screen yet, so it couldn't: once more when the chat has opened.
       if (
         document.activeElement === composerRef.current ||
@@ -1928,6 +1938,7 @@ export default function Conversation({
         onComposerFocused?.();
     }
   }, [id, state.loadingConversation, focusConversationId, onComposerFocused]);
+  useTypedAhead(id, composerRef, controller, onComposerFocused);
   useEffect(() => {
     if (!state.historyFocus || !state.history) return;
     const row = Array.from(

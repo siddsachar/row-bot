@@ -131,7 +131,7 @@
   .composer-voice:not(:has([aria-busy='true'])) {
   display: none;
 }
-/* Model, approvals and context usage live in the + menu. */
+/* Model and context usage live in the + menu, and on a phone the approvals too. */
 /* Before the first measurement a quiet label; after it, a row that opens the details. */
 .composer-plus-context:not(.menu-item) {
   display: flex;

@@ -1,0 +1,217 @@
+import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
+import type { ClientController } from '../../api/controller';
+
+/**
+ * What somebody types after opening a chat and before its message field is
+ * there: a slow line takes a second or more over a new one, and the first
+ * letters went to the button they had pressed (U23). A field of its own takes
+ * them meanwhile, so an input method, a paste and the system's dictation work
+ * in it too. The chat's own field then takes over, text and focus. One at a
+ * time: a later chat's takes the place of an earlier one's.
+ */
+type Catch = {
+  field: HTMLTextAreaElement;
+  /** Where the focus was: it goes back there when no chat comes. */
+  origin: HTMLElement | null;
+  /** They pressed something else, or moved on with Tab: nothing more is taken from the page. */
+  away: boolean;
+  chat: { id: string; keep(text: string): void } | null;
+  stop(): void;
+};
+let current: Catch | null = null;
+
+const EDITABLE =
+  'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
+const PRESSABLE = 'button, a[href], summary, [role]';
+const LAYER =
+  '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]';
+/** Home's box: what is in it goes to the new chat anyway, so its text stays in one piece there. */
+const HOME_BOX = '.overview-ask-input, .phone-ask-input';
+const CHAT_IN_LIST = '.nav-conversation-link';
+
+/** A key that writes, or pastes. Not Space: that presses the button in focus. */
+function writes(event: KeyboardEvent): boolean {
+  if (event.defaultPrevented || event.isComposing) return false;
+  if (event.getModifierState('AltGraph')) return event.key.length === 1;
+  if (event.altKey) return false;
+  if (event.ctrlKey || event.metaKey)
+    return !event.shiftKey && event.key.toLowerCase() === 'v';
+  return (
+    (event.key.length === 1 && event.key !== ' ') ||
+    event.key === 'Dead' ||
+    event.key === 'Process'
+  );
+}
+
+/** Ends it; the text goes to its chat, and what no chat has is returned. */
+function finish(): string {
+  const caught = current;
+  if (!caught) return '';
+  current = null;
+  caught.stop();
+  if (document.activeElement === caught.field && !caught.chat)
+    caught.origin?.focus({ preventScroll: true });
+  // Removed first: that ends a composition, whose letters are then in the value.
+  caught.field.remove();
+  const text = caught.field.value;
+  if (!caught.chat) return text;
+  if (text) caught.chat.keep(text);
+  return '';
+}
+
+function start(pressed: Element | null, chat: Catch['chat'] = null): Catch {
+  finish();
+  const field = document.createElement('textarea');
+  field.className = 'visually-hidden';
+  field.style.cssText = 'position:fixed;top:0;left:0';
+  field.tabIndex = -1;
+  field.setAttribute('aria-label', 'The chat is opening');
+  const active = document.activeElement;
+  const caught: Catch = {
+    field,
+    origin:
+      active instanceof HTMLElement && active !== document.body ? active : null,
+    away: false,
+    chat,
+    stop() {
+      document.removeEventListener('keydown', keydown, true);
+      document.removeEventListener('pointerdown', pointerdown, true);
+    },
+  };
+  const leave = () => {
+    caught.away = true;
+    // Its chat is there and they went on: nothing waits for the field any more.
+    if (caught.chat) finish();
+  };
+  const keydown = (event: KeyboardEvent) => {
+    const at = document.activeElement;
+    if (event.key === 'Tab') {
+      if (at === field) caught.origin?.focus({ preventScroll: true });
+      leave();
+    } else if (at === field) {
+      // As in the open chat while a new one is on its way: Enter waits (F17).
+      if (event.key === 'Enter' && !event.shiftKey && !event.isComposing)
+        event.preventDefault();
+    } else if (
+      !caught.away &&
+      (writes(event) || (event.key === ' ' && !at?.closest(PRESSABLE))) &&
+      !at?.closest(EDITABLE) &&
+      !document.querySelector(LAYER)
+    )
+      // A closing menu gave the focus back to its button. Focused now, the field gets this very key.
+      field.focus({ preventScroll: true });
+  };
+  const pointerdown = (event: Event) => {
+    // The second click of a double click on New chat isn't moving on.
+    if (!pressed?.contains(event.target as Node)) leave();
+  };
+  document.addEventListener('keydown', keydown, true);
+  document.addEventListener('pointerdown', pointerdown, true);
+  document.body.append(field);
+  current = caught;
+  return caught;
+}
+
+/**
+ * From this press on New chat on, what is typed waits for the chat it makes.
+ * True while Home's box has the focus: it keeps it, and what comes after it is the same text.
+ */
+export function catchTyping(): boolean {
+  const inHome = Boolean(document.activeElement?.closest(HOME_BOX));
+  const { field } = start(
+    (window.event?.target as Element | null)?.closest?.('button, a[href]') ??
+      null,
+  );
+  // A phone would bring its keyboard up over the page before there is anything to write in.
+  const touch =
+    typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+  if (!touch && !inHome) field.focus({ preventScroll: true });
+  return inHome;
+}
+
+/** The chat it was for is made and opens now. */
+export function typedAheadFor(id: string, keep: (text: string) => void): void {
+  if (!current) return;
+  current.chat = { id, keep };
+  if (current.away) finish();
+}
+
+/** No chat opens for it here: what was typed, for the caller to keep. */
+export const typedAhead = (): string => (current?.chat ? '' : finish());
+
+/** Whether what is typed now waits for this chat's field, which then takes the focus itself. */
+export const typingAheadFor = (id: string | null): boolean =>
+  Boolean(current) &&
+  current!.chat?.id === id &&
+  document.activeElement === current!.field;
+
+/**
+ * The open chat's message field takes over what was typed ahead as soon as it
+ * shows. A press on a chat in the list leaves the focus on that list: what is
+ * typed right after it goes to that chat's field too.
+ */
+export function useTypedAhead(
+  id: string | null,
+  composer: RefObject<HTMLTextAreaElement | null>,
+  controller: ClientController,
+  onFocused?: () => void,
+): void {
+  // Every drawing: the field may show later than its chat is chosen, as when Home still covers it.
+  useLayoutEffect(() => {
+    const field = composer.current;
+    if (!id || current?.chat?.id !== id) return;
+    if (!field || field.closest('[hidden]')) return;
+    const takes = typingAheadFor(id);
+    // The focus first: leaving the old field ends a composition in it.
+    if (takes) field.focus({ preventScroll: true });
+    if (takes && document.activeElement !== field) return;
+    finish();
+    if (!takes) return;
+    const { text } = controller.getDraft(id);
+    field.value = text;
+    field.setSelectionRange(text.length, text.length);
+    onFocused?.();
+  });
+  // The chat pressed last, while nothing else was: it stays through the change of chats.
+  const pressed = useRef<Element | null>(null);
+  useEffect(() => {
+    const click = (event: Event) => {
+      pressed.current = (event.target as Element).closest(CHAT_IN_LIST);
+    };
+    const pointerdown = () => (pressed.current = null);
+    const keydown = (event: KeyboardEvent) => {
+      if (event.key === 'Tab') pressed.current = null;
+      if (!pressed.current || current || !writes(event)) return;
+      const at = document.activeElement;
+      // Safari gives a pressed button no focus.
+      if (at && at !== document.body && at !== pressed.current) return;
+      if (document.querySelector(LAYER)) return;
+      // The address follows a press at once, the page once the chat is drawn.
+      const target = /\/conversations\/([^/]+)$/.exec(
+        window.location.pathname,
+      )?.[1];
+      if (!target) return;
+      pressed.current = null;
+      const field = composer.current;
+      if (target === id && field && !field.closest('[hidden]')) {
+        field.focus({ preventScroll: true });
+        return;
+      }
+      start(null, {
+        id: target,
+        keep: (typed) => {
+          const draft = controller.getDraft(target);
+          controller.setDraft(target, { ...draft, text: draft.text + typed });
+        },
+      }).field.focus({ preventScroll: true });
+    };
+    document.addEventListener('click', click, true);
+    document.addEventListener('pointerdown', pointerdown, true);
+    window.addEventListener('keydown', keydown);
+    return () => {
+      document.removeEventListener('click', click, true);
+      document.removeEventListener('pointerdown', pointerdown, true);
+      window.removeEventListener('keydown', keydown);
+    };
+  }, [id, composer, controller]);
+}

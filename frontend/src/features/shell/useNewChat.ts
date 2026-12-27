@@ -10,11 +10,13 @@ import {
   leaveHome,
   neverUsed,
   openHomeDraft,
+  setHomeDraft,
   startVoiceOnOpen,
   takeHomeDraft,
   unusedChat,
   type HomeVoice,
 } from './new-chat';
+import { catchTyping, typedAhead, typedAheadFor } from './typed-ahead';
 import { pointChatAt } from '../knowledge/ChatDocuments';
 import { primeVoicePlayback } from '../voice/voice-audio';
 
@@ -224,6 +226,10 @@ export default function useNewChat() {
     if (!key || controller.getSnapshot().status !== 'ready')
       return say("Row-Bot isn't connected right now.");
     operation.current = true;
+    const asks = Boolean(message) && send;
+    // What is typed from this press on is for the new chat (U23). After a message sent from Home, Home's box
+    // has the focus and keeps what is written next.
+    const goesOn = !asks && !voice && catchTyping();
     // Talk from Home: its playback starts in this tap (Safari and iPhone need one).
     if (voice === 'talk') primeVoicePlayback();
     setFirstPrompt(null);
@@ -274,19 +280,26 @@ export default function useNewChat() {
         if (send) setFirstPrompt({ conversationId, text: message });
         if (home) leaveHome(message);
       }
+      typedAheadFor(conversationId, (typed) => {
+        const draft = controller.getDraft(conversationId);
+        const apart = !message && !goesOn && draft.text.trim() ? '\n' : '';
+        controller.setDraft(conversationId, {
+          ...draft,
+          text: `${draft.text}${apart}${typed}`,
+        });
+      });
       if (controller.getSnapshot().selectedConversationId !== conversationId)
         void controller.selectConversation(conversationId);
       navigate(`/conversations/${conversationId}`);
     };
     /** The person went elsewhere meanwhile: they stay there, and their message still goes. */
     const madeFromAfar = async (conversationId: string) => {
-      if (!message) return;
-      const outcome = send
-        ? await sendFromAfar(conversationId, message)
-        : 'waits';
+      const text = asks ? message : `${firstMessage}${typedAhead()}`;
+      if (!text.trim()) return;
+      const outcome = asks ? await sendFromAfar(conversationId, text) : 'waits';
       // Not sent, or not confirmed: in its chat's composer, as after any send that didn't go through.
       if (outcome !== 'sent')
-        controller.setDraft(conversationId, { text: message, attachments: [] });
+        controller.setDraft(conversationId, { text, attachments: [] });
       if (home) leaveHome(message);
       if (connected())
         notify(
@@ -301,6 +314,13 @@ export default function useNewChat() {
             onAction: () => navigate(`/conversations/${conversationId}`),
           },
         );
+    };
+    /** No chat has what was typed meanwhile: Home's box does. */
+    const keepOnHome = () => {
+      const typed = typedAhead();
+      if (typed.trim())
+        setHomeDraft([homeDraft(), typed].filter(Boolean).join('\n'));
+      return Boolean(typed.trim());
     };
     let creating = false;
     try {
@@ -395,16 +415,20 @@ export default function useNewChat() {
           // Storage refused the clear: the next press checks it.
         }
       if (!connected()) return;
+      const kept = keepOnHome();
       const problem = clientError(cause);
       say(
-        cause instanceof ReceiptStorageError
-          ? cause.message
-          : rejectedBeforeRunning(problem) ||
-              problem.recovery === 'authenticate'
-            ? problem.message
-            : "Row-Bot couldn't confirm the new chat was made.",
+        `${
+          cause instanceof ReceiptStorageError
+            ? cause.message
+            : rejectedBeforeRunning(problem) ||
+                problem.recovery === 'authenticate'
+              ? problem.message
+              : "Row-Bot couldn't confirm the new chat was made."
+        }${kept ? ' What you typed is kept on Home.' : ''}`,
       );
     } finally {
+      keepOnHome();
       operation.current = false;
       if (alive.current) setCreatingChat(false);
     }

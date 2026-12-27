@@ -225,7 +225,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   matching words marked.
 - **A new chat leaves you where you are** - over a slow connection, a new chat could move you to its message box after
   you had already pressed something else, which on a phone brought up the keyboard. It now goes there only if you haven't,
-  and what you type while the chat still opens is all in the box.
+  and what you type from the press on is all in the box, also right after you open a chat from the list.
+- **The approval level stays in sight** - in a narrow chat, such as beside an open design, the shield stays next to **+**.
 - **What you put in a field stays there** - on rare occasions, text pasted, dictated or typed at the very moment the page
   redrew itself, such as just after a chat opened, disappeared. It now stays, in every text field.
 - **A draft stays in its own chat** - after a reload, opening **New chat** could move the unsent text of the chat you

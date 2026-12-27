@@ -363,6 +363,99 @@ test('what somebody types right after the New chat shortcut is all in the new ch
   await expect(composer(page)).toHaveValue('Book a table for two at eight');
 });
 
+/** Every request takes this much longer, as over remote access. */
+async function slowLine(page: Page, delay: number) {
+  await page.route('**/api/v1/**', async (route) => {
+    if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+    // The page can be gone, or its read given up, by then.
+    await route.fallback().catch(() => undefined);
+  });
+}
+const PLAN = 'Plan a small garden for me';
+
+for (const delay of [0, 300, 1_000]) {
+  for (const from of ['Home', 'a chat'] as const)
+    test(`every letter typed right after New chat from ${from} is in its field, on a line ${delay} ms slow (U23)`, async ({
+      page,
+    }) => {
+      if (from === 'Home') {
+        await page.goto('/app-v2/');
+        await expect(page.locator('.connection-status.connected')).toHaveText(
+          'Connected',
+        );
+      } else {
+        await newConversation(page);
+        // Used, so that New chat makes another.
+        await composer(page).fill('Waits in the first chat');
+      }
+      const before = page.url();
+      await slowLine(page, delay);
+      await page.getByRole('button', { name: 'New chat', exact: true }).click();
+      await page.keyboard.type(PLAN, { delay: 110 });
+      await expect(page).toHaveURL(/\/app-v2\/conversations\/[^/?]+/);
+      expect(page.url()).not.toBe(before);
+      await expect(opening(page)).toHaveCount(0);
+      await expect(composer(page)).toBeFocused();
+      await expect(composer(page)).toHaveValue(PLAN);
+    });
+
+  test(`what is typed right after pressing a chat in the list is in its field, on a line ${delay} ms slow (U23)`, async ({
+    page,
+  }) => {
+    const first = await newConversation(page);
+    await send(page, 'Say hello');
+    await expect(
+      page.getByRole('button', { name: 'Stop', exact: true }),
+    ).toHaveCount(0);
+    await newConversation(page);
+    await slowLine(page, delay);
+    await page
+      .getByRole('navigation')
+      .locator('.nav-conversation-link:not([aria-current])')
+      .first()
+      .click();
+    await page.keyboard.type(PLAN, { delay: 110 });
+    await expect(page).toHaveURL(new RegExp(`/conversations/${first}$`));
+    await expect(composer(page)).toHaveValue(PLAN);
+    await expect(composer(page)).toBeFocused();
+  });
+}
+
+test('a paste and dictated words right after New chat are in its field once, on a slow line (U23)', async ({
+  page,
+}) => {
+  await page.goto('/app-v2/');
+  await expect(page.locator('.connection-status.connected')).toHaveText(
+    'Connected',
+  );
+  await slowLine(page, 1_000);
+  await page.getByRole('button', { name: 'New chat', exact: true }).click();
+  // The system's dictation writes whole words into the field in focus.
+  await page.keyboard.insertText('Plan a garden');
+  await page.evaluate(() => {
+    const data = new DataTransfer();
+    data.setData('text/plain', ' with roses');
+    const field = document.activeElement as HTMLTextAreaElement;
+    // A page can't read the clipboard for itself: what a paste does, done here.
+    if (
+      field.dispatchEvent(
+        new ClipboardEvent('paste', {
+          clipboardData: data,
+          bubbles: true,
+          cancelable: true,
+        }),
+      )
+    )
+      document.execCommand('insertText', false, data.getData('text/plain'));
+  });
+  await expect(page).toHaveURL(/\/app-v2\/conversations\/[^/?]+/);
+  await expect(opening(page)).toHaveCount(0);
+  await page.keyboard.insertText(' and herbs');
+  await expect(composer(page)).toHaveValue(
+    'Plan a garden with roses and herbs',
+  );
+});
+
 test('Enter while a new chat is still opening sends the message once (R2)', async ({
   page,
 }) => {
