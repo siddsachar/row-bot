@@ -442,6 +442,70 @@ def acknowledge_consumed(handle: Any, message_ids: Sequence[str] | None = None) 
     _publish(handle.conversation_id, rows[0]["queue_source_generation_id"], consumed_ids)
 
 
+def _recover_reserved_input(row: dict, epoch: str) -> None:
+    """Only the first dispatch of one still-staged input after a proven parent reply.
+
+    The caller holds the conversation checkpoint lock. A cancelled admission
+    never proves the message was read. Ambiguity keeps it paused and locked.
+    """
+    from row_bot import threads
+    thread, submission = row["conversation_id"], row["submission_id"]
+    parent_message = None
+    try:
+        staged, values = _staged(thread)
+        saved = threads.checkpointer.get_tuple({"configurable": {"thread_id": thread, "checkpoint_ns": ""}})
+        prior = saved.checkpoint["channel_values"]["messages"]
+        message, = values["messages"]
+        entry = message.additional_kwargs["client_queue"]
+        if (row["queue_revision"] == 1 and row["queue_epoch"] and row["command_id"]
+                and row["queue_checkpoint_revision"] and row["checkpoint_revision"]
+                and staged.config["configurable"]["checkpoint_id"] == row["queue_checkpoint_revision"]
+                and saved.config["configurable"]["checkpoint_id"] == row["checkpoint_revision"]
+                and message.id == submission and message.type == "human"
+                and type(entry["revision"]) is int and entry["revision"] == 0
+                and type(message.content) is str and message.content.strip()
+                and entry["context"]["generation_id"] == row["queue_source_generation_id"]
+                and type(prior) is list and prior[-1].type == "ai"
+                and all(type(item.id) is str and item.id and item.id != submission for item in prior)
+                and sum(item.id == prior[-1].id for item in prior) == 1):
+            parent_message = prior[-1].id
+    except Exception:
+        pass  # An unreadable checkpoint must never release a message for dispatch.
+    with admissions.transaction() as conn:
+        current = conn.execute("SELECT * FROM generation_passes WHERE pass_id=?", (row["pass_id"],)).fetchone()
+        if current is None or dict(current) != row:
+            return
+        parent = conn.execute(
+            "SELECT 1 FROM generation_passes p JOIN generation_segments s USING(pass_id) "
+            "JOIN conversation_lifecycle l USING(conversation_id) "
+            "WHERE p.conversation_id=? AND p.generation_id=? AND p.admission_sequence=? "
+            "AND p.state='terminal' AND p.terminal_status='completed' AND p.lease_epoch=? "
+            "AND s.state='committed' AND s.checkpoint_revision=? AND s.native_message_id=? "
+            "AND l.state='active' AND l.next_sequence=? LIMIT 2",
+            (thread, row["queue_source_generation_id"], row["admission_sequence"] - 1, row["queue_epoch"],
+             row["checkpoint_revision"], parent_message, row["admission_sequence"])).fetchall()
+        receipt = conn.execute(
+            "SELECT target,type,status,CASE WHEN typeof(result_json)='text' AND "
+            "length(CAST(result_json AS BLOB))<=4096 THEN result_json END "
+            "FROM client_commands WHERE command_id=? LIMIT 2",
+            (row["command_id"],)).fetchall()
+        # Exact native enqueue serialization, including field order. No duplicate or missing fields.
+        expected = {k: row[k] for k in ("conversation_id", "submission_id", "generation_id", "pass_id")}
+        expected.update(status="accepted", command_id=row["command_id"])
+        accepted = (len(receipt) == 1 and tuple(receipt[0]) == (thread, "conversation.steer", "completed",
+                    json.dumps(expected, separators=(",", ":"))))
+        ready = (parent_message and len(parent) == 1 and accepted and not row["lease_epoch"]
+                 and not row["execution_id"] and not row["owner_pid"] and not row["owner_birth"]
+                 and not conn.execute("SELECT 1 FROM conversation_deletion_receipts WHERE conversation_id=?", (thread,)).fetchone()
+                 and not conn.execute("SELECT 1 FROM generation_segments WHERE pass_id=?", (row["pass_id"],)).fetchone()
+                 and not conn.execute("SELECT 1 FROM generation_passes WHERE conversation_id=? AND state IN "
+                                      "('started','admitting','admitted','queued','queue_preparing')", (thread,)).fetchone())
+        conn.execute("UPDATE generation_passes SET queue_state='paused',queue_revision=queue_revision+1,"
+                     "queue_epoch=?,state=?,terminal_status=?,checkpoint_revision=? WHERE pass_id=?",
+                     (epoch, "queued" if ready else "cancelled", "" if ready else "cancelled",
+                      "" if ready else row["checkpoint_revision"], row["pass_id"]))
+
+
 def recover_queue(epoch: str) -> None:
     """Expose retained inputs after process loss without dispatching any work.
 
@@ -451,13 +515,17 @@ def recover_queue(epoch: str) -> None:
     """
     with admissions.transaction() as conn:
         conn.execute("UPDATE generation_passes SET queue_state='steered',queue_revision=queue_revision+1 "
-                     "WHERE state='cancelled' AND queue_state='paused'")
+                     "WHERE state='cancelled' AND queue_state='paused' AND terminal_status=''")
         rows = [dict(row) for row in conn.execute("SELECT * FROM generation_passes WHERE queue_state!='' AND queue_epoch!=? AND queue_state NOT IN ('consumed','cancelled','steered')", (epoch,))]
     for row in rows:
         if row["state"] == "started" and admissions._owner_alive(row):
             continue
         from row_bot import threads
         with threads.checkpoint_mutation(row["conversation_id"]):
+            if row["state"] == "cancelled" and row["terminal_status"] == "cancelled":
+                if row["queue_state"] == "dispatching":
+                    _recover_reserved_input(row, epoch)
+                continue
             _, values = _staged(row["conversation_id"])
             message = next((item for item in values.get("messages", []) if item.id == row["submission_id"]), None)
             state = "queued" if message is not None and row["state"] == "queue_preparing" else row["state"]
