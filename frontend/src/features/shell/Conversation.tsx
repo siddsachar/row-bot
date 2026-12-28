@@ -2220,7 +2220,9 @@ export default function Conversation({
     } finally {
       // Not taken: back in its conversation's composer, even after switching away.
       restoreComposer();
-      if (claim) controller.releaseSending?.(target, claim.commandId);
+      // Still in doubt, a page opened after this one finds out, and takes the text out again.
+      if (claim && commandReceipts.read(scope)?.commandId !== claim.commandId)
+        controller.releaseSending?.(target, claim.commandId);
       receiptOperation.current = false;
       if (receiptAlive.current) setBusy(false);
     }
@@ -2240,6 +2242,7 @@ export default function Conversation({
             }
           : captured.value,
       );
+      controller.sendingBack?.(target, claim.commandId);
     }
   }
   /** Whether a file is still on its way, saying so: the message would go without it. */
@@ -2830,6 +2833,7 @@ export default function Conversation({
       return;
     }
     if (scope === submitKey) {
+      controller.releaseSending?.(id!, commandId);
       setUnknown(null);
       setPending(null);
     }

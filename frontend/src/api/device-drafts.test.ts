@@ -257,6 +257,33 @@ it('takes it out also when the page was opened once more meanwhile', async () =>
   expect((await page()).getDraft(CHAT).text).toBe('');
 });
 
+it.each([
+  ['closed at once', false],
+  ['closed after the text was saved', true],
+])(
+  'takes a message out of the composer that a closing page had put back, %s',
+  async (_when, saved) => {
+    let open = await page();
+    open.holdSending(CHAT, 'command-1', {
+      text: 'On its way',
+      attachments: [],
+    });
+    write(open, '');
+    await settled();
+    // The page closes: its request fails, and the text goes back.
+    write(open, 'On its way');
+    open.sendingBack(CHAT, 'command-1');
+    if (saved) await settled();
+    arrived.set('command-1', 'accepted');
+
+    open = await page();
+    await settled();
+
+    expect(open.getDraft(CHAT).text).toBe('');
+    expect((await page()).getDraft(CHAT).text).toBe('');
+  },
+);
+
 it('says before a second Send that the message arrived meanwhile', async () => {
   const open = await closedWhileSending();
   arrived.set('command-1', 'accepted');

@@ -2550,8 +2550,10 @@ export class ClientController {
   private keepOnDevice(id: string): void {
     const instance = this.state.handshake?.instance_id;
     if (!this.device || !instance) return;
-    const draft = this.dirtyDrafts.has(id) ? this.getDraft(id) : null;
     const sending = this.sending.get(id) ?? null;
+    // Text back from a message still in doubt is kept with it, saved or not: it leaves together with it.
+    const draft =
+      this.dirtyDrafts.has(id) || sending?.back ? this.getDraft(id) : null;
     const handover = this.handovers.get(id) ?? null;
     if (!draft && !sending && !handover)
       return this.device.forget(instance, id);
@@ -2669,7 +2671,14 @@ export class ClientController {
     this.sending.set(id, { commandId, ...draft });
     this.keepOnDevice(id);
   }
-  /** Row-Bot has the message, or its text is back in the composer. */
+  /** Its text is in the composer again, but nobody can say yet whether Row-Bot has the message. */
+  sendingBack(id: string, commandId: string): void {
+    const message = this.sending.get(id);
+    if (message?.commandId !== commandId) return;
+    this.sending.set(id, { ...message, back: true });
+    this.keepOnDevice(id);
+  }
+  /** Row-Bot has the message, or never will. */
   releaseSending(id: string, commandId: string): void {
     if (this.sending.get(id)?.commandId !== commandId) return;
     this.sending.delete(id);

@@ -76,6 +76,8 @@ const mock = vi.hoisted(() => ({
   navigate: vi.fn(),
   intent: vi.fn(),
   arrivedMeanwhile: vi.fn(),
+  sendingBack: vi.fn(),
+  releaseSending: vi.fn(),
   controlsSettled: vi.fn(),
   workspaceFor: vi.fn(),
   waitingMessages: vi.fn(),
@@ -170,6 +172,8 @@ vi.mock('../../runtime', () => {
       videoProject: mock.videoProject,
       intent: mock.intent,
       arrivedMeanwhile: mock.arrivedMeanwhile,
+      sendingBack: mock.sendingBack,
+      releaseSending: mock.releaseSending,
       controlsSettled: mock.controlsSettled,
       workspaceFor: mock.workspaceFor,
       waitingMessages: mock.waitingMessages,
@@ -4762,10 +4766,15 @@ it('sends a chat’s message again by itself under the same ids once the line is
   const key = idleConversation();
   answersCommands('unused');
   const rendered = await lineDrops(() => press('Send'));
-  expect(commandReceipts.read(key)).not.toBeNull();
+  const claim = commandReceipts.read(key)!;
+  // A page opened after this one would know whose text is in the box.
+  const mine = ['conversation-a', claim.commandId];
+  expect(mock.sendingBack.mock.calls).toEqual([mine]);
+  expect(mock.releaseSending).not.toHaveBeenCalled();
 
   await comesBack(rendered);
 
+  expect(mock.releaseSending).toHaveBeenCalledWith(...mine);
   const sends = mock.intent.mock.calls;
   expect(sends).toHaveLength(2);
   expect(sends[1].slice(0, 5)).toEqual(sends[0].slice(0, 5));
