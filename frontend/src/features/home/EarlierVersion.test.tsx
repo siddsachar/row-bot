@@ -109,6 +109,23 @@ describe('An earlier version of a memory', () => {
     }
   });
 
+  it('drops the added sentences at once, before it is compared again', async () => {
+    const { service, read } = memory();
+    show(service);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'See it' }));
+    vi.mocked(read).mockReturnValue(new Promise(() => {}));
+    await user.click(screen.getByRole('checkbox', { name: 'Grows beans.' }));
+    await user.click(
+      screen.getByRole('button', { name: 'Add to this memory' }),
+    );
+    await screen.findByText('Added 1 sentence back.');
+    expect(screen.queryByRole('checkbox', { name: 'Grows beans.' })).toBeNull();
+    expect(
+      screen.getByRole('checkbox', { name: 'Plays the cello.' }),
+    ).toBeTruthy();
+  });
+
   it('goes away with "Don’t show this again", which can be undone', async () => {
     const { service } = memory();
     show(service);

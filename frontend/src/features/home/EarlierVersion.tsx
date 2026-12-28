@@ -96,7 +96,22 @@ export default function EarlierVersion({
       const result = await service.change(id, body);
       const done = result.status === expected;
       setSaid(done ? { text: said, undo } : { text: result.message });
-      if (done) setPicked(new Set());
+      if (done) {
+        setPicked(new Set());
+        // What was added, or all of it once hidden, goes at once.
+        const goes = (sentence: string) =>
+          body.action === 'hide' ||
+          (body.action === 'add' && body.sentence_ids?.includes(sentence));
+        setRead(
+          (current) =>
+            current && {
+              ...current,
+              sentences: current.sentences.filter(
+                (item) => !goes(item.sentence_id),
+              ),
+            },
+        );
+      }
       // Compared again, also after a refusal: the memory changed since.
       setAsked((count) => count + 1);
       await onChanged(id);

@@ -73,6 +73,7 @@ async function addsBack(
     'Works in London now. Is allergic to penicillin. Plays the viola in a small orchestra on Tuesday evenings.';
   await expect(memory.getByText(added)).toBeVisible();
   await expect(memory.getByText('Added 2 sentences back.')).toBeVisible();
+  await expect(memory.getByRole('checkbox')).toHaveCount(2);
   await screenshot(page, info, `added-${device}-${appearance}`);
 
   await memory.getByRole('button', { name: 'Undo', exact: true }).click();
