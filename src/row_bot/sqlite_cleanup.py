@@ -53,3 +53,50 @@ def compact_once(conn: sqlite3.Connection, path: Path, version: int,
         after(conn)
     empty_log(conn)
     conn.execute(f"PRAGMA {marker}={int(version)}")
+
+
+_SPACE = "row_bot_overwritten_space"
+_BATCH_PAGES = 512  # 2 MB: a chat's own save waits a few milliseconds for one.
+_PAUSE = 0.02
+
+
+def overwrite_free_pages(conn: sqlite3.Connection) -> None:
+    """Write zeros over the file's unused pages, for a store whose saves are too large to overwrite each time.
+
+    A table of zeros takes the unused pages, a small batch at a time with a pause in between, and is dropped: nothing
+    else in the file is touched or moved, and one cut short leaves only that table, which the next one drops first.
+    Raises when it can't finish now: another connection keeps writing, or reads so long that the log would grow.
+    """
+    size = conn.execute("PRAGMA page_size").fetchone()[0]
+    conn.execute("PRAGMA secure_delete=FAST")  # Also clears a page it uses for the table itself.
+
+    def free() -> int:
+        return conn.execute("PRAGMA freelist_count").fetchone()[0]
+
+    def drop() -> None:
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE name=?", (_SPACE,)).fetchone():
+            while True:
+                with conn:
+                    if not conn.execute(f"DELETE FROM {_SPACE} WHERE id IN (SELECT id FROM {_SPACE} LIMIT 16)").rowcount:
+                        break
+            conn.execute(f"DROP TABLE {_SPACE}")
+
+    drop()
+    left = 2 * free() + _BATCH_PAGES  # More comes free while chats go on; it isn't followed forever.
+    if left == _BATCH_PAGES:
+        return
+    conn.execute(f"CREATE TABLE {_SPACE} (id INTEGER PRIMARY KEY, zeros BLOB)")
+    try:
+        while pages := min(free(), _BATCH_PAGES):
+            left -= pages
+            if left < 0:
+                raise sqlite3.OperationalError("the database is being written")
+            with conn:
+                # The part over whole pages stays in the table's own page, so the last page is full of zeros too.
+                conn.execute(f"INSERT INTO {_SPACE}(zeros) VALUES (zeroblob(?))", (pages * (size - 4) + size // 4,))
+            _busy, logged, copied = conn.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone()
+            if logged - copied > 32 * _BATCH_PAGES:
+                raise sqlite3.OperationalError("the database is being read")
+            time.sleep(_PAUSE)
+    finally:
+        drop()

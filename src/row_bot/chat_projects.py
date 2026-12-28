@@ -60,7 +60,7 @@ def _connect() -> sqlite3.Connection:
     from row_bot import threads
 
     threads._ensure_thread_db()  # noqa: SLF001
-    conn = sqlite3.connect(threads.DB_PATH, timeout=30)
+    conn = threads.open_to_write(timeout=30)
     conn.row_factory = sqlite3.Row
     return conn
 
