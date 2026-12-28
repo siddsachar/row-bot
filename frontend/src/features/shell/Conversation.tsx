@@ -48,7 +48,7 @@ import {
   useSettledIdentity,
   useShellSettled,
 } from '../../shell-settled';
-import { useNoticeClearance } from '../../ui/notice-clearance';
+import { noticesAbove, useNoticeClearance } from '../../ui/notice-clearance';
 import { useOverlay } from '../../ui/overlays';
 import { fitField, stableGutterWidth, useTouchFirst } from '../../ui/use-media';
 import { useLargeText } from '../../ui/text-size';
@@ -5217,7 +5217,11 @@ export default function Conversation({
             {runAnnouncement}
           </p>
           {toCheck && (
-            <div role="alert" className="chat-error chat-check">
+            <div
+              role="alert"
+              className="chat-error chat-check"
+              ref={noticesAbove}
+            >
               <TriangleAlert aria-hidden />
               <span>
                 {stillUnknown
@@ -5237,7 +5241,7 @@ export default function Conversation({
             </div>
           )}
           {error && (
-            <div role="alert" className="chat-error">
+            <div role="alert" className="chat-error" ref={noticesAbove}>
               <TriangleAlert aria-hidden />
               <span>{error.message}</span>
               {error.action && (

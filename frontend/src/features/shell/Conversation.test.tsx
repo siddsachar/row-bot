@@ -1562,6 +1562,32 @@ it('publishes how far the composer reaches up from the bottom, so notices float 
   expect(clearance()).toBe('');
 });
 
+it('has notices float above the line that says why a press failed', async () => {
+  const drawn = (element: Element) =>
+    element.matches('form') ? 600 : element.matches('.chat-error') ? 540 : null;
+  vi.spyOn(Element.prototype, 'getClientRects').mockImplementation(function (
+    this: Element,
+  ) {
+    return (drawn(this) === null ? [] : [{}]) as unknown as DOMRectList;
+  });
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(
+    function (this: Element) {
+      return { top: drawn(this) ?? 0 } as DOMRect;
+    },
+  );
+  activeConversation();
+  mock.intent.mockRejectedValueOnce(networkFailure());
+  await act(async () => conversation());
+  const clearance = () =>
+    document.documentElement.style.getPropertyValue('--composer-clearance');
+  expect(clearance()).toBe(`${window.innerHeight - 600}px`);
+
+  await press('Stop');
+  expect(clearance()).toBe(`${window.innerHeight - 540}px`);
+  await press('Dismiss error');
+  expect(clearance()).toBe(`${window.innerHeight - 600}px`);
+});
+
 it('deletes from the details menu after confirmation: the chat closes and is deleted at once, with Undo (B343)', async () => {
   activeConversation();
   const handshake = mock.state.handshake as { client_session_id?: string };
