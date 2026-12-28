@@ -31,6 +31,7 @@ class _Server:
         self.go.set()
         self.asked = threading.Event()
         self.chats: list[str] = []
+        self.streamed: list[bool] = []
         self.refuses = False
         fake = self
 
@@ -54,6 +55,7 @@ class _Server:
             def _read_json(self):  # noqa: ANN202
                 payload = super()._read_json()
                 fake.chats.append(str(payload.get("model")))
+                fake.streamed.append(bool(payload.get("stream")))
                 return payload
 
         self.http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -265,6 +267,22 @@ def test_making_a_model_the_main_one_checks_it_and_no_other(server):
     custom.check_once_chosen("model:openai:gpt-5")
     _wait_for_check("second")
     assert len(server.chats) == asked
+
+
+def test_a_client_made_before_the_check_streams_once_the_check_has_passed(server):
+    """The first run asks the model one thing before its check ends; the first chat then uses that same client."""
+    from row_bot import models
+
+    tool = {"type": "function", "function": {"name": "look", "description": "Look.", "parameters": {"type": "object", "properties": {}}}}
+    models.clear_llm_cache()
+    client = models.get_llm_for(FIRST)
+    assert custom.probe_custom_endpoint("found", "first")["streaming_tool_calling"] is True
+    server.streamed.clear()
+
+    assert models.get_llm_for(FIRST) is client
+    assert list(client.bind_tools([tool]).stream("Hello"))
+    assert server.streamed == [True]
+    models.clear_llm_cache()
 
 
 def test_a_model_that_fails_its_check_says_why_in_plain_words(server, monkeypatch):
