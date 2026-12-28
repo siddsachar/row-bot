@@ -5510,7 +5510,7 @@ export default function Conversation({
                         : INCOGNITO_PLACEHOLDER
                       : keepGoing
                         ? singleLine
-                          ? 'What to keep going on'
+                          ? 'Keep going on…'
                           : 'What should Row-Bot keep going on until it’s done?'
                         : singleLine
                           ? 'Message'
