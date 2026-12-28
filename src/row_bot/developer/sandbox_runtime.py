@@ -295,11 +295,14 @@ def detect_container_runtime() -> SandboxProbe:
 
 
 def sandbox_shadow_path(workspace_id: str) -> pathlib.Path:
-    """The sandbox's copy of a workspace: ``<workspace id>/w``, short so that Windows can start Docker and Git in
-    it from a deep data folder. A copy made by 5.5 or earlier, one folder deeper, is kept and used where it is."""
+    """The sandbox's copy of a workspace, where 5.5 has it too: both versions then see the same changes, and the
+    container they share has them. From a deep data folder it is ``<workspace id>/w``, short so that Windows can start
+    Docker and Git in it."""
+    from row_bot.windows_start_paths import leaves_room
+
     digest = hashlib.sha1(workspace_id.encode("utf-8")).hexdigest()[:12]
-    earlier = SANDBOX_ROOT / workspace_id / digest / "workspace"
-    return earlier if earlier.is_dir() else SANDBOX_ROOT / workspace_id / "w"
+    longer, short = SANDBOX_ROOT / workspace_id / digest / "workspace", SANDBOX_ROOT / workspace_id / "w"
+    return longer if longer.is_dir() or (not short.is_dir() and leaves_room(longer)) else short
 
 
 def _check_shadow_start(shadow: pathlib.Path) -> None:

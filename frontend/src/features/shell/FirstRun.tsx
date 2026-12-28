@@ -79,7 +79,7 @@ import {
   modelLabel,
   sizeWords,
 } from '../local-runtime/words';
-import { SETUP_LATER_KEY } from './setup-later';
+import { deferSetup } from './setup-later';
 
 type Path = 'local' | 'subscription' | 'key' | 'grok' | 'free';
 type Step =
@@ -1595,11 +1595,7 @@ export default function FirstRun({
       type="button"
       className="first-run-later"
       onClick={() => {
-        try {
-          sessionStorage.setItem(SETUP_LATER_KEY, '1');
-        } catch {
-          /* Private windows simply ask again next time. */
-        }
+        deferSetup(controller.getSnapshot().handshake?.instance_id);
         navigate('/');
       }}
     >

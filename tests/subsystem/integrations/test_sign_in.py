@@ -148,26 +148,178 @@ def until_waiting(plan_id, kind="sign_in", ctx=None):
                          f"its {kind} step {step['state']}")
 
 
-def test_adding_an_app_while_another_waits_for_its_sign_in_says_why_it_cannot_yet(hosted):
-    """Live: Stripe waited for a sign-in in the browser, and adding Atlassian failed with "This step could
-    not finish". Nothing is saved while another change is unfinished; the person is told which."""
+def unfinished():
+    """The sign-ins no end was recorded for."""
+    return [row for row in admissions.read_unfinished_target_commands("settings:mcp")["items"]
+            if row["type"] == "mcp.auth.start"]
+
+
+def add_server(name, **fields):
+    document = json.loads(config.CONFIG_PATH.read_text(encoding="utf-8"))
+    document["servers"][name] = {**document["servers"]["Notes"], **fields}
+    config.CONFIG_PATH.write_text(json.dumps(document), encoding="utf-8")
+    facts.invalidate()
+
+
+def connect(name):
+    _, plan = api.read_item(owner_id="owner", item_id=item_id(name))
+    plan_id = str(uuid4())
+    api.start_plan(context(), plan_id=plan_id, item_id=item_id(name), digest=plan["digest"])
+    return plan_id
+
+
+def finish(plan_id):
+    paused = install_plans.go_on(context(), plan_id)
+    assert paused["pause"] == "access", paused
+    digest = next(s for s in paused["steps"] if s["type"] == "access")["access"]["tools_digest"]
+    return install_plans.go_on(context(tools_digest=digest), plan_id)
+
+
+def saved(name):
+    return config.read_saved_configuration().document["servers"][name]
+
+
+def test_an_app_can_be_added_while_another_waits_for_its_sign_in(hosted):
+    """U46: for the five minutes one app's sign-in page could stay open, no other app could be connected, not even one
+    that needs no sign-in."""
     hosted(dcr=True)
-    _, plan = api.read_item(owner_id="owner", item_id=item_id())
-    waiting = str(uuid4())
-    api.start_plan(context(), plan_id=waiting, item_id=item_id(), digest=plan["digest"])
+    waiting = connect("Notes")
+    url = until_waiting(waiting)
+    other = "mcp:curated:linear-mcp"
+    _, second = api.read_item(owner_id="owner", item_id=other)
+    added = str(uuid4())
+    try:
+        result = api.start_plan(context(), plan_id=added, item_id=other, digest=second["digest"])
+        assert result["state"] != "failed" and "blocked_by" not in result, result["message"]
+        assert "Linear" in json.dumps(config.read_saved_configuration().document["servers"])
+        approve(url)  # The first sign-in still finishes, though the saved apps changed while it waited.
+        assert signed_in(waiting)["pause"] == "resume"
+        assert saved("Notes")["auth"]["mode"] == "oauth"
+        assert "Linear" in json.dumps(config.read_saved_configuration().document["servers"])  # And keeps the other's.
+    finally:
+        plans.cancel(context(), added)
+        plans.cancel(context(), waiting)
+
+
+@pytest.mark.parametrize("order", [("Notes", "Docs"), ("Docs", "Notes")])
+def test_two_apps_sign_in_at_once_and_each_keeps_its_own_account(hosted, order):
+    hosted(dcr=True)
+    add_server("Docs")
+    setups = {name: connect(name) for name in ("Notes", "Docs")}
+    try:
+        for name in order:
+            approve(until_waiting(setups[name]))
+            assert signed_in(setups[name])["pause"] == "resume"
+            done = finish(setups[name])
+            assert done["state"] == "completed", done["message"]
+    finally:
+        for plan_id in setups.values():
+            plans.cancel(context(), plan_id)
+    refs = {name: saved(name)["auth"]["credential_ref"] for name in setups}
+    assert refs["Notes"] != refs["Docs"]
+    for name, ref in refs.items():
+        assert auth.read_credentials(ref)["binding"] == auth.binding(name, saved(name))
+    assert unfinished() == []
+
+
+def test_an_app_reviewed_before_another_signed_in_still_connects(hosted):
+    """The other app's sign-in finishing between Review and Connect isn't a change to this one."""
+    hosted(dcr=True)
+    add_server("Docs")
+    first = connect("Notes")
+    page = until_waiting(first)
+    _, reviewed = api.read_item(owner_id="owner", item_id=item_id("Docs"))
+    approve(page)
+    signed_in(first)
+    second = str(uuid4())
+    try:
+        result = api.start_plan(context(), plan_id=second, item_id=item_id("Docs"), digest=reviewed["digest"])
+        assert result["state"] != "failed", result["message"]
+        assert until_waiting(second)
+    finally:
+        plans.cancel(context(), second)
+        plans.cancel(context(), first)
+
+
+def test_a_sign_in_whose_own_app_changed_while_it_waited_saves_nothing(hosted):
+    """Another app's change doesn't end a sign-in; one to where this app connects does."""
+    server = hosted(dcr=True)
+    plan_id = connect("Notes")
+    query = asks(until_waiting(plan_id))
+    document = json.loads(config.CONFIG_PATH.read_text(encoding="utf-8"))
+    document["servers"]["Notes"]["url"] = "https://elsewhere.fake.example/mcp"
+    config.CONFIG_PATH.write_text(json.dumps(document), encoding="utf-8")
+    try:
+        with pytest.raises(auth.McpAuthError, match="mcp_auth_configuration_changed"):
+            client_mcp_auth.accept_callback(state=query["state"][0], code="synthetic-code")
+        assert not saved("Notes").get("auth")
+        assert not any(str(r.url).startswith(ISSUER + "/token") for r in server.seen)
+    finally:
+        plans.cancel(context(), plan_id)
+
+
+def test_a_finished_sign_in_waits_for_another_apps_save_before_it_writes(hosted):
+    """Only the waiting is free: two apps never write the saved settings at once."""
+    hosted(dcr=True)
+    plan_id = connect("Notes")
+    page = until_waiting(plan_id)
+    save = str(uuid4())
+    admissions.claim_command("owner", save, {"command_id": save, "type": "mcp.configuration.save"}, "settings:mcp",
+                             exclusive_target=True)
+    try:
+        approve(page)
+        time.sleep(0.5)
+        assert not saved("Notes").get("auth")
+        admissions.complete_command("owner", save, {"command_id": save, "status": "completed"})
+        assert signed_in(plan_id)["pause"] == "resume"
+        assert saved("Notes")["auth"]["mode"] == "oauth"
+    finally:
+        plans.cancel(context(), plan_id)
+
+
+def test_a_change_still_being_saved_names_the_app_it_belongs_to(hosted):
+    """Two apps never save at once: the second says which one it waits for, and the way to it."""
+    hosted(dcr=True)
+    waiting = connect("Notes")
     until_waiting(waiting)
+    flow = waiting_flow()
+    assert admissions.hold_target(flow.owner_id, flow.command_id)  # As when the person has just allowed access.
     other = "mcp:curated:linear-mcp"
     _, second = api.read_item(owner_id="owner", item_id=other)
     try:
         failed = api.start_plan(context(), plan_id=str(uuid4()), item_id=other, digest=second["digest"])
         assert failed["state"] == "failed"
-        # Which one, and the way to it.
         assert failed["message"] == "Notes is still being set up or signed in to. Finish or stop that, then try again."
         assert failed["blocked_by"] == {"item_id": item_id(), "name": "Notes"}
         dto.InstallPlan.model_validate_json(json.dumps(failed))
         assert "Linear" not in json.dumps(config.read_saved_configuration().document["servers"])  # Nothing saved.
     finally:
-        plans.cancel(context(), waiting)  # The first sign-in stops; its browser wait ends with it.
+        plans.cancel(context(), waiting)
+
+
+def test_an_app_added_from_the_directory_shows_its_waiting_sign_in_again(linear):
+    """U46: leaving the sign-in and coming back to the app showed neither its link nor Stop, as the setup belonged to
+    the directory's entry and the page to the app it had added."""
+    save, _ = linear
+    save(MCP)  # Linear isn't added yet.
+    item = "mcp:curated:linear-mcp"
+    _, plan = api.read_item(owner_id="owner", item_id=item)
+    plan_id = str(uuid4())
+    started = api.start_plan(context(), plan_id=plan_id, item_id=item, digest=plan["digest"])
+    installed = started["installed_id"]
+    assert installed and installed != item
+    page = asks(until_waiting(plan_id))
+    try:
+        for shown_as in (installed, item):
+            found = api.read_item(owner_id="owner", item_id=shown_as)[0]["plan"]
+            assert found["plan_id"] == plan_id and found["pause"] == "sign_in", shown_as
+            assert asks(found) == page  # The very sign-in page it waits on.
+        theirs = api.read_item(owner_id="someone-else", item_id=installed)[0]["plan"]
+        assert not theirs or theirs["plan_id"] is None  # Only whoever started it can carry it on.
+    finally:
+        plans.cancel(context(), plan_id)
+    after = api.read_item(owner_id="owner", item_id=installed)[0]["plan"]
+    assert not after or after["plan_id"] is None  # Stopped: nothing left to come back to.
 
 
 def test_a_check_that_times_out_says_so(hosted, monkeypatch):
@@ -200,9 +352,9 @@ def test_retry_ends_a_sign_in_a_restart_interrupted_so_other_apps_can_be_added(h
         flows = dict(client_mcp_auth._FLOWS)
         client_mcp_auth._FLOWS.clear()  # A restart: the browser step's flow is gone with the old process.
     try:
-        assert config.configuration_recovery_required()  # Its admission is still unfinished.
+        assert unfinished()  # Its end was never recorded.
         api.settle_item(context(), item_id=item_id())  # The person presses Retry.
-        assert not config.configuration_recovery_required()
+        assert not unfinished() and not config.configuration_recovery_required()
         assert not config.read_saved_configuration().document["servers"]["Notes"].get("auth")  # Nothing saved.
     finally:
         for flow in flows.values():  # The old process's browser wait ends with it.
@@ -449,9 +601,9 @@ def test_retry_ends_a_sign_in_whose_end_could_not_be_saved(hosted, monkeypatch):
             if flow.finished:
                 break
             time.sleep(0.02)
-    assert flow.finished and config.configuration_recovery_required()
+    assert flow.finished and unfinished()
     found = api.settle_item(context(), item_id=item_id())  # The person presses Retry.
-    assert not config.configuration_recovery_required()
+    assert not unfinished() and not config.configuration_recovery_required()
     assert not {b["code"] for b in found["entry"]["blockers"]} & RECOVERING
     assert not config.read_saved_configuration().document["servers"]["Notes"].get("auth")  # Nothing saved.
 
@@ -482,10 +634,9 @@ def test_removing_an_app_ends_its_own_unfinished_sign_in_but_not_another_apps(ho
             assert admissions.read_command_receipt(flow.owner_id, flow.command_id)["state"] == "cancelled"
             assert not config.configuration_recovery_required()
             assert not any(str(r.url).startswith(ISSUER + "/token") for r in server.seen)  # Nothing was signed in.
-        else:  # Another app's sign-in still holds every app's settings, as before.
-            assert result["state"] == "failed" and result["message"].startswith("Docs is still being set up")
-            assert result["blocked_by"] == {"item_id": item_id("Docs"), "name": "Docs"}
-            assert "Notes" in servers and flow.state == "waiting"
+        else:  # Another app's sign-in goes on waiting, and no longer holds this one up (U46).
+            assert result["state"] == "completed" and "Notes" not in servers
+            assert "Docs" in servers and flow.state == "waiting"
     finally:
         plans.cancel(phone, waiting)
 

@@ -51,7 +51,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from row_bot import file_replace, memory_backups, memory_traces
+from row_bot import file_replace, kept_copies, memory_backups, memory_traces
 from row_bot.log_redaction import memory_logger
 
 logger = memory_logger(__name__)
@@ -545,6 +545,55 @@ def _subject_from(text: str) -> str:
     return (subject[:1].upper() + subject[1:])[:80] or "About you"
 
 
+def _person_answer():
+    from row_bot.providers.background import json_object, structured_answer
+
+    pair = json_object({"outdated": {"type": "integer"}, "replaced_by": {"type": "integer"}})
+    return structured_answer("memory_review_person", {"replaced": {"type": "array", "items": pair}})
+
+
+def _no_longer_true(user: dict, invoke: Callable[[str], str] | None) -> dict | None:
+    """The person's own record without the sentences a later one replaced ("Works in Leeds. Now works in London."),
+    or None when none did. The model only says which: every other word stays as it is, and a contact detail is never
+    shown to it. Raises ModelUnavailable."""
+    from row_bot.prompts import MEMORY_REVIEW_PERSON_PROMPT
+    from row_bot.providers.background import list_field
+
+    text = user.get("description") or ""
+    sentences = [sentence for sentence in _sentences(text) if not _has_contact(sentence)]
+    if len(sentences) < 2:
+        return None
+    prompt = MEMORY_REVIEW_PERSON_PROMPT.format(
+        sentences="\n".join(f"{number}. {sentence}" for number, sentence in enumerate(sentences, 1)))
+    try:
+        raw = _call(prompt, invoke, answer=None if invoke else _person_answer())
+    except Exception as exc:
+        raise ModelUnavailable(type(exc).__name__) from exc
+    found = list_field(raw, "replaced")
+    if found is None:
+        raise ModelUnavailable("no answer")
+    replaced: dict[int, int] = {}
+    for item in found:
+        old, new = (item.get("outdated"), item.get("replaced_by")) if isinstance(item, dict) else (None, None)
+        # Only an older sentence for a later one, and only one whose place in the record is certain.
+        if (type(old) is int and type(new) is int and 1 <= old < new <= len(sentences)
+                and text.count(sentences[old - 1]) == 1):
+            replaced[old] = new
+    if not replaced:
+        return None
+    for old in replaced:
+        before, _sentence, after = text.partition(sentences[old - 1])
+        text = f"{before.rstrip()} {after.lstrip()}" if before.strip() and after.strip() else (before + after).strip()
+    first, by = next(iter(replaced.items()))
+    more = f", and {len(replaced) - 1:,} more" if len(replaced) > 1 else ""
+    return _proposal(user, "rewrite", "rewrite", f"“{_short(sentences[first - 1])}” seems replaced by "
+                     f"“{_short(sentences[by - 1])}”{more}; the rest stays as it is", proposed_text=text)
+
+
+def _short(sentence: str) -> str:
+    return sentence if len(sentence) <= 100 else sentence[:99].rstrip() + "…"
+
+
 def _split(user: dict, invoke: Callable[[str], str] | None, step: Callable[[], None], run_id: str) -> dict:
     """The person's own record as a short profile and separate memories; raises ModelUnavailable."""
     import row_bot.memory_evolution as memory_evo
@@ -728,8 +777,7 @@ def propose(*, import_batch: str | None = None, invoke: Callable[[str], str] | N
             proposals[entity["id"]] = _proposal(entity, "keep", "keep", "Nothing to change")
         else:
             proposals[entity["id"]] = settled
-            if split and settled["reason_code"] == "person_record" \
-                    and len(entity.get("description") or "") > PROFILE_CHARS:
+            if split and settled["reason_code"] == "person_record":
                 user = entity
     try:
         pairs = dream._find_pair_candidates(pool, limit=PAIR_LIMIT) if len(pool) > 1 else []
@@ -742,8 +790,9 @@ def propose(*, import_batch: str | None = None, invoke: Callable[[str], str] | N
         similar[older["id"]], similar[newer["id"]] = newer["id"], older["id"]
         closeness[frozenset((older["id"], newer["id"]))] = float(similarity)
     batches = _batches(pool, pairs)
+    long = user is not None and len(user.get("description") or "") > PROFILE_CHARS
     split_calls = len(_split_chunks([part for part in _sentences(user.get("description"))
-                                     if part.strip()])) + 1 if user else 0
+                                     if part.strip()])) + 1 if long else int(user is not None)
     total = len(batches) + split_calls
     done = 0
     if progress:
@@ -779,9 +828,14 @@ def propose(*, import_batch: str | None = None, invoke: Callable[[str], str] | N
                 progress(done, total)
 
         try:
-            proposals[user["id"]] = _split(user, invoke, step, run_id)
+            if long:
+                proposals[user["id"]] = _split(user, invoke, step, run_id)
+            else:
+                proposals[user["id"]] = _no_longer_true(user, invoke) or proposals[user["id"]]
+                step()
         except ModelUnavailable:
-            warnings.append("Your own record couldn't be split this time; it is kept as it is.")
+            warnings.append(f"Your own record couldn't be {'split' if long else 'checked'} this time; "
+                            "it is kept as it is.")
     ordered = sorted(proposals.values(), key=lambda item: (item["subject"].casefold(), item["memory_id"]))
     return {"proposals": ordered, "warnings": warnings}
 
@@ -796,8 +850,8 @@ def overview(import_batch: str | None = None) -> dict:
     read = sum(1 for entity in scope if _first_pass(entity, by_id) is None)
     if import_batch:
         read = min(len(entities), read * (1 + NEIGHBOURS))
-    users = [entity for entity in scope if _is_user(entity) and len(entity.get("description") or "") > PROFILE_CHARS]
-    split_calls = sum(math.ceil(len(entity.get("description") or "") / SPLIT_CHUNK_CHARS) + 1 for entity in users)
+    lengths = [len(entity.get("description") or "") for entity in scope if _is_user(entity)]
+    split_calls = sum(math.ceil(length / SPLIT_CHUNK_CHARS) + int(length > PROFILE_CHARS) for length in lengths)
     return {
         "memories": len(scope),
         "model_calls": math.ceil(read / BATCH) + split_calls if read or split_calls else 0,
@@ -896,6 +950,8 @@ def sweep() -> None:
                 if entry.name in _RUNS:
                     continue
                 receipt = _read_json(entry / "receipt.json")
+                if isinstance(receipt, dict) and kept_copies.held_from_before(f"memory_review/{entry.name}"):
+                    continue
                 if not isinstance(receipt, dict) or now - float(receipt.get("applied_ts") or 0) > KEEP_SECONDS:
                     _remove(entry)
                 else:
@@ -1049,6 +1105,10 @@ def backup() -> Path:
         except OSError:
             pass
         raise _error("review_backup_failed") from exc
+    try:
+        memory_backups.write_date(target)
+    except OSError:  # The next sweep dates it.
+        logger.warning("Memory review: the copy's date could not be written", exc_info=True)
     return target
 
 
@@ -1104,7 +1164,8 @@ def _chosen(run: _Run, choices: list[dict]) -> list[tuple[dict, dict]]:
             raise _error("invalid_command")
         if text is not None:
             text = _norm(text)
-            limit = PROFILE_CHARS if proposal["action"] == "split" else TEXT_LIMIT
+            limit = (PROFILE_CHARS if proposal["action"] == "split" or "person_record" in proposal["marks"]
+                     else TEXT_LIMIT)
             if proposal["action"] not in {"rewrite", "merge", "split"} or not text or len(text) > limit:
                 raise _error("invalid_command")
         picked.append((proposal, {"remove": bool(choice.get("remove")), "text": text}))
@@ -1153,6 +1214,7 @@ def apply(session_id: str, run_id: str, *, command_id: str, revision: str, choic
             if validate is not None:
                 validate()
             entity = kg.get_entity(proposal["memory_id"])
+            done = len(receipt["changes"])
             try:
                 if choice["remove"] or proposal["action"] == "remove":
                     held = _held([entity["id"]])
@@ -1187,6 +1249,10 @@ def apply(session_id: str, run_id: str, *, command_id: str, revision: str, choic
             except Exception:
                 logger.warning("Memory review: one change could not be made", exc_info=True)
                 receipt["failed"] += 1
+            for change in receipt["changes"][done:]:
+                # What each memory says after it, so an Undo weeks later can tell what was written since.
+                change["after"] = {held["id"]: now_says["description"] for held in change.get("entities") or []
+                                   if (now_says := kg.get_entity(held["id"])) is not None}
         run.receipt = receipt
         run.proposals = None
         _write_json(run.folder / "receipt.json", receipt)
@@ -1217,19 +1283,25 @@ def _apply_split(user: dict, proposal: dict, choice: dict, receipt: dict, run_id
                                      properties={**properties})
         if entry["action"] == "add":
             [outcome] = reconcile.apply([("add", memory, None, entry["subject"])], actor="review")
-            receipt["changes"].append({"kind": "created", "id": outcome.entity_id})
+            if outcome.action == "add":
+                receipt["changes"].append({"kind": "created", "id": outcome.entity_id})
             receipt["added"] += 1
             link = _LINKS.get(entry["category"])
             if link:
                 kg.add_relation(user["id"], outcome.entity_id, link, source="review")
         else:
             target = kg.get_entity(entry["target"])
-            reconcile.apply([("update", memory, target, entry["new_text"])], actor="review")
+            [outcome] = reconcile.apply([("update", memory, target, entry["new_text"])], actor="review")
+            if outcome.action == "add":  # The memory was edited meanwhile: the fact is on its own.
+                receipt["changes"].append({"kind": "created", "id": outcome.entity_id})
+                receipt["added"] += 1
     user_properties = memory_evo.merge_properties(
         user.get("properties"), {"last_reviewed_at": memory_evo.now_iso(), "review_run": run_id},
         source=user.get("source", ""), entity_type=user.get("entity_type", ""), actor="review",
         source_context={"kind": "review", "run_id": run_id})
-    kg.update_entity(user["id"], choice["text"] or proposal["proposed_text"], properties=user_properties)
+    if kg.update_entity(user["id"], choice["text"] or proposal["proposed_text"], properties=user_properties,
+                        expected_updated_at=str(user.get("updated_at") or "")) is None:
+        raise RuntimeError("changed")  # The person's record stays whole; the memories made of it stay beside it.
     receipt["split"] += 1
 
 
@@ -1262,7 +1334,15 @@ def undo(run_id: str, *, validate: Callable[[], None] | None = None) -> dict:
                 if kg.get_entity(change["id"]) is not None:
                     kg.delete_entity(change["id"])
                 continue
-            kg.restore_entities(change["entities"], change["relations"],
+            entities = []
+            for held in change["entities"]:
+                now_says = kg.get_entity(held["id"])
+                after = (change.get("after") or {}).get(held["id"])
+                text = held["description"] if now_says is None or after is None else memory_evo.text_undone(
+                    now_says["description"], after, held["description"])
+                if text is not None:  # None: edited since, so what the person wrote stays.
+                    entities.append({**held, "description": text})
+            kg.restore_entities(entities, change["relations"],
                                 remove_relations=change.get("remove_relations") or [],
                                 recall=change.get("recall") or {}, validate=validate)
         receipt["status"] = "undone"

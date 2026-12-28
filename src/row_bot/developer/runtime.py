@@ -690,8 +690,9 @@ def command_environment() -> dict[str, str]:
     On a Mac without Apple's command-line tools, ``python3``/``pip3`` say there is no Python instead of opening
     the tools' install dialog (G17)."""
     from row_bot.api_keys import child_environment
+    from row_bot.sandbox_places import github_variables
 
-    env = child_environment()
+    env = {**child_environment(), **github_variables()}
     key = next((name for name in env if name.upper() == "PATH"), "PATH")
     own = _own_python_folders()
     if own:

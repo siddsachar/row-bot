@@ -55,10 +55,10 @@ _VIDEO_PROJECT_LINE = re.compile(r"Video project (vid-[0-9a-f]{8}): ")
 # What a media_delete step deleted (5.6): its card offers Undo, by this id, while it still works.
 _FILE_DELETED_LINE = re.compile(r"Deleted file \((del-[0-9a-f]{12})\): “(.{1,240}?)” \(")
 # A call the model got wrong and is told to send again (U11): arguments that didn't fit the tool, a tool
-# that doesn't exist, or a question it worded wrongly. The model reads the whole error; a person sees a
-# quiet line instead, never the arguments or Python.
+# that doesn't exist, a question it worded wrongly, or a memory it hadn't read whole. The model reads the whole
+# error; a person sees a quiet line instead, never the arguments or Python.
 _REQUEST_TO_FIX = re.compile(r"Error invoking tool '[^'\n]{1,180}' with kwargs |Error: \S{1,180} is not a valid tool, try one of \[|"
-                             r"There is no tool named \S{1,180}, and nothing ran\.")
+                             r"There is no tool named \S{1,180}, and nothing ran\.|Memory not changed yet: ")
 # Prepare container (F18): the job a developer_prepare_sandbox step started or followed, by its handle line;
 # and a container test run that failed for want of its tools, which the chat offers to prepare. Results
 # from before X9 said "Sandbox" for the container, so both words still match.

@@ -18,7 +18,9 @@ Ollama is optional; you only need it for models that run on your own computer.
 ## Windows
 
 1. Download the installer and open it.
-2. It installs without questions and without administrator rights, for your Windows account only. When it finishes, Row-Bot opens.
+2. Choose **Install**. It installs without administrator rights, for your Windows account only. When it finishes, Row-Bot opens.
+
+To install a newer version over the one you have, do the same. If Row-Bot is open, Setup closes it first, which stops a reply or workflow it is working on, so let that finish.
 
 Row-Bot installs into `%LocalAppData%\Programs\Row-Bot` and adds a Start menu shortcut (and, the first time, a desktop shortcut). While it runs, its icon sits in the system tray.
 
@@ -40,6 +42,8 @@ curl -fsSL https://raw.githubusercontent.com/siddsachar/row-bot/main/installer/i
 ```
 
 It checks the download's SHA-256, installs under `~/.local/share/row-bot`, creates the `row-bot` command in `~/.local/bin` and adds Row-Bot to your app menu. Run `row-bot`; it opens in your browser. To install a specific release, add its version: `... | bash -s -- X.Y.Z`.
+
+If Row-Bot is running while you install a newer version, it keeps running the earlier one. When its work is done, run `row-bot --quit`, then `row-bot`. If it runs as a service, restart the service.
 
 Or install the tarball by hand:
 
@@ -83,7 +87,7 @@ When Row-Bot restarts itself to install an update, it exits with code 75 and lea
 
 ## Browser Automation And Exports
 
-No installer includes a browser. Browser Automation uses Chrome or Edge already on your computer (Edge comes with Windows). Exporting a design to PDF, PNG or PowerPoint needs Row-Bot's own browser runtime instead: the first time, the export says **Exports need Browser Automation** with **Set up Browser Automation**. Choose it, then **Install** the **Browser runtime** in **Settings › System › Browser and computer use**. It is a one-time download into your data folder, so updates keep it, and Row-Bot never downloads it by itself.
+No installer includes a browser. Browser Automation uses Chrome or Edge already on your computer (Edge comes with Windows). Exporting a design to PDF, PNG or PowerPoint needs Row-Bot's own browser runtime instead: the first time, the export says **Exports need Browser Automation** with **Set up Browser Automation**. Choose it, then **Install** the **Browser runtime** in **Settings › System › Browser and computer use**. It is a one-time download (about 300 MB) into your data folder, so updates keep it, and Row-Bot never downloads it by itself.
 
 ## Where Row-Bot Keeps Things
 

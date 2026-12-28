@@ -323,22 +323,30 @@ the Linux wrapper (`contracts/install-layout/launch-cases.json`). Its log is
 
 ### Install Flow
 
-The Inno Setup installer has no wizard pages except its progress page:
+Opened by hand, the Inno Setup installer shows one page with **Install**, then its progress:
 
-1. **Remove an install for all users** — a 5.x Row-Bot installed in `Program Files` is
+1. **Close Row-Bot** — a Row-Bot that runs from this install is asked to quit, as its
+   icon's Quit does, on the data folder and port it was opened with (`Row-Bot.exe` 5.5
+   and later). Setup waits up to 100 seconds and never ends it by force. If it is still
+   open (5.2 to 5.4 can't be asked), Setup offers **Retry** and **Cancel**; a silent run
+   stops with exit code 3 and no window (`/LOG` says why). Either way nothing has
+   changed. An editor's `Row-Bot.exe mcp` bridge keeps running. An uninstall that is
+   still going is waited for in the same way.
+2. **Remove an install for all users** — a 5.x Row-Bot installed in `Program Files` is
    uninstalled first, with one administrator prompt, so Apps & features does not list
    Row-Bot twice. If the prompt is declined (or the user is not an administrator), the
    per-user install goes ahead and `state.json` records `legacy_install_pending`, so the
    app can offer to remove the old one later. User data in `%USERPROFILE%\.row-bot` is kept.
-2. **Extract files** — `Row-Bot.exe` and `versions\X.Y.Z\{app,python,version.json}`.
-   Reinstalling a version replaces its folder whole. A running `Row-Bot.exe` is renamed
-   aside rather than replaced.
-3. **Record the install** — `state.json` makes X.Y.Z active and keeps the version it
-   replaces as `previous`; older versions are deleted.
+3. **Extract files** — `versions\X.Y.Z\{app,python,version.json}`, then `Row-Bot.exe`.
+   Reinstalling a version replaces its folder whole. The earlier `Row-Bot.exe` is renamed
+   aside, and put back if Setup is cancelled.
 4. **Create shortcuts** — Start menu, and desktop on the first install only (an upgrade
    never brings back a desktop shortcut the user removed), both with the AppUserModelID
    `ai.row-bot.desktop`.
-5. **Start Row-Bot** — also after `/SILENT` or `/VERYSILENT`, which 5.1's updater uses.
+5. **Record the install** — `state.json` makes X.Y.Z active and keeps the version it
+   replaces as `previous`; older versions are deleted. If `state.json` can't be written,
+   Setup starts nothing and exits with code 20.
+6. **Start Row-Bot** — the version just recorded, also after `/SILENT` or `/VERYSILENT`, which 5.1's updater uses.
    `/NOLAUNCH` skips it (the CI smokes use it).
 
 Uninstall removes `%LOCALAPPDATA%\Programs\Row-Bot` only. User data in
@@ -348,7 +356,7 @@ The app payload includes `pyproject.toml`, `uv.lock`, and generated `requirement
 
 ### End-User Experience
 
-1. Run `Row-Bot-X.Y.Z-Windows-x64.exe`; it installs without questions or administrator rights and starts Row-Bot — the app payload is already bundled; optional model/runtime assets download only when a feature needs them
+1. Run `Row-Bot-X.Y.Z-Windows-x64.exe`; press **Install**; it installs without administrator rights, closes a Row-Bot that is open and starts the new version — the app payload is already bundled; optional model/runtime assets download only when a feature needs them
 2. Later, launch Row-Bot from the Start menu or Desktop shortcut
 3. If a 5.x Row-Bot is installed for all users, Windows asks once for administrator approval to remove it; declining keeps it, and Row-Bot is installed for the user anyway
 4. The system tray icon appears; the React app opens on the first available local port, normally `http://localhost:8080/app-v2/`

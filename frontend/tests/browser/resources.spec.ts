@@ -94,10 +94,7 @@ test('Phase 4 reviewed sharing submits once to an isolated fake channel and pres
     .getByRole('combobox', { name: 'Design type', exact: true })
     .selectOption('deck');
   await setup.getByRole('button', { name: 'Create Deck', exact: true }).click();
-  await expect(
-    setup.getByText(/^(Design ready|Code folder ready)$/),
-  ).toBeVisible();
-  await page.keyboard.press('Escape');
+  await expect(setup).toBeHidden();
   const preview = page.getByRole('region', {
     name: 'Design preview',
     exact: true,
@@ -249,12 +246,9 @@ for (const [mode, label] of [
     await setup
       .getByRole('button', { name: `Create ${label}`, exact: true })
       .click();
-    await expect(
-      setup.getByText(/^(Design ready|Code folder ready)$/),
-    ).toBeVisible();
+    await expect(setup).toBeHidden();
     const state = await conversationState(page, conversation);
     expect(state.conversation.resource_bindings).toHaveLength(1);
-    await page.keyboard.press('Escape');
     await expect(page).toHaveURL(new RegExp(`/conversations/${conversation}$`));
     const region = page.getByRole('region', {
       name: 'Design preview',
@@ -616,10 +610,7 @@ test('a chat and the person change one design in turn, also while text is being 
     .getByRole('combobox', { name: 'Design type', exact: true })
     .selectOption('deck');
   await setup.getByRole('button', { name: 'Create Deck', exact: true }).click();
-  await expect(
-    setup.getByText(/^(Design ready|Code folder ready)$/),
-  ).toBeVisible();
-  await page.keyboard.press('Escape');
+  await expect(setup).toBeHidden();
   const region = page.getByRole('region', {
     name: 'Design preview',
     exact: true,
@@ -714,10 +705,7 @@ test('Design inline edits in a row keep the selection, and colour, font and logo
     .getByRole('combobox', { name: 'Design type', exact: true })
     .selectOption('deck');
   await setup.getByRole('button', { name: 'Create Deck', exact: true }).click();
-  await expect(
-    setup.getByText(/^(Design ready|Code folder ready)$/),
-  ).toBeVisible();
-  await page.keyboard.press('Escape');
+  await expect(setup).toBeHidden();
   const region = page.getByRole('region', {
     name: 'Design preview',
     exact: true,
@@ -863,10 +851,7 @@ for (const place of ['this computer', 'a container'] as const)
     await setup
       .getByRole('button', { name: 'Create empty workspace', exact: true })
       .click();
-    await expect(
-      setup.getByText(/^(Design ready|Code folder ready)$/),
-    ).toBeVisible();
-    await page.keyboard.press('Escape');
+    await expect(setup).toBeHidden();
     const bindings = (await conversationState(page, conversation)).conversation
       .resource_bindings;
     const resource = bindings[0].resource_id;
@@ -1119,9 +1104,7 @@ test('Phase 4 one-shot empty workspace save failure requires renewed parent and 
   await dialog
     .getByRole('button', { name: 'Continue setup', exact: true })
     .click();
-  await expect(
-    dialog.getByText(/^(Design ready|Code folder ready)$/),
-  ).toBeVisible();
+  await expect(dialog).toBeHidden();
   const completed = await resourceState(page, resource);
   expect(completed).toMatchObject({
     registered: true,
@@ -1132,7 +1115,6 @@ test('Phase 4 one-shot empty workspace save failure requires renewed parent and 
     git_present: false,
   });
   expect(completed.directory_identity).toBe(partial.directory_identity);
-  await page.keyboard.press('Escape');
   await assertWorkspaceIdentity(page);
   await returnToChat(page);
   await expect(composer(page)).toHaveValue('Retained recovery draft');

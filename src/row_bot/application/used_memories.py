@@ -15,11 +15,12 @@ import time
 from typing import Any
 
 from row_bot.application.client_platform import ClientPlatformError
+from row_bot.memory_evolution import HELD_BY_PERSON
 
 # Hold for review puts the memory in Knowledge's Review with this reason. Auto-recall skips it in every chat until the
 # person decides there. Undo puts back the properties it had, held in this process only, for as long as the
 # toast's Undo can matter: never written to disk, gone on restart.
-HOLD_REASON = "Marked in a chat"
+HOLD_REASON = HELD_BY_PERSON
 HOLD_SECONDS = 600
 _MAX_HELD = 64
 
