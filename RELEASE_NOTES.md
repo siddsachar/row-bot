@@ -246,6 +246,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   goes by itself any more: your message stays in the box for you to send. A message in a chat, a new design or code folder,
   a fork, a skill, a project and a workflow recover too, and nothing is made or sent twice.
   When the page closes or reloads right after you press Send, the message no longer also waits in the box once it arrived.
+- **A lost connection no longer blocks a design's panel** - after a change, an export or sharing whose answer was lost,
+  the panel refused every other one until you reloaded the page. Now Row-Bot finds out by itself how it went, and the
+  next one goes through.
 - **A lost connection no longer throws away what you were writing** - when the connection dropped for a moment, or you had
   to sign in again, unsaved text in a file, a design, a workflow, Knowledge, Skills, Settings and other editors was gone.
   It now stays until you save or discard it. If you press save while Row-Bot can't be reached, a file or design editor
