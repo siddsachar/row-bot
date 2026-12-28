@@ -2794,8 +2794,10 @@ class ClientPlatformService:
                 "requested_at": row["requested_at"], "repeatable": repeatable, "rule_eligible": rule_eligible,
                 "expires_at": row["timeout_at"], "summary": str(row["message"] or "Review the pending action.")[:4096],
                 "policy_revision": "1", "action_digest": admissions.keyed_digest(dict(row)),
-                "changes": changes if whole else [],
-                "cut": cut,
+                # Said only when there is something to say: a page still open from before an update takes no field it
+                # doesn't know, so it goes on answering every request that its card shows whole.
+                **({"changes": changes} if whole and changes else {}),
+                **({"cut": True} if cut else {}),
                 **public_context}
 
     @staticmethod

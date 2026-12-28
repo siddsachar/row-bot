@@ -228,8 +228,8 @@ def test_a_card_says_there_is_more_and_only_its_review_has_the_change(ask):
 
     shown, review = ask.card(card), ask.view(card)
 
-    assert shown["cut"] and shown["changes"] == []
-    assert not review["cut"] and review["changes"][0].endswith("\n+line 500")
+    assert shown["cut"] and "changes" not in shown
+    assert "cut" not in review and review["changes"][0].endswith("\n+line 500")
 
 
 def test_what_has_no_text_to_show_says_so_with_its_size(ask):
