@@ -1332,10 +1332,10 @@ def create_task(
     agent_profile_id = _canonicalize_agent_profile_reference(
         agent_profile_id or DEFAULT_WORKFLOW_AGENT_PROFILE_ID
     )
-    if not str(safety_mode or "").strip():
-        from row_bot.full_autonomy import new_level
+    from row_bot import workflow_levels
 
-        safety_mode = new_level()
+    if not str(safety_mode or "").strip():
+        safety_mode = workflow_levels.default_level()
     safety_mode = legacy_safety_mode_to_approval_mode(safety_mode)
     profile_migration_status = "not_needed"
     profile_migration_note = "Profile-first workflow."
@@ -1350,6 +1350,7 @@ def create_task(
             safety_mode = "approve"
         prompts = messages_from_steps(steps) or prompts
         steps = None
+    workflow_levels.check({"id": task_id, "safety_mode": safety_mode, "notify_only": notify_only}, "make")
     conn = _get_conn()
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -1582,6 +1583,8 @@ def update_task_settings(
                "workspace_name", "missed_runs", "always_ask", "send_results"}
     if set(values) - allowed:
         raise TaskMutationError("invalid_task_settings", task_id)
+    from row_bot import workflow_levels
+
     conn = _get_conn()
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -1593,6 +1596,7 @@ def update_task_settings(
             raise TaskMutationError("task_revision_conflict", task_id)
         current = _row_to_dict(row)
         merged = {**current, **values}
+        workflow_levels.check(merged, "change", {"trigger": True} if rotate_webhook else values)
         if not rotate_webhook:
             profile = _task_settings_profile(conn, merged, required=True)
             if _task_settings_profile_revision(profile) != expected_profile_revision:
@@ -1699,6 +1703,8 @@ def update_task(
             tgt = kwargs.get("delivery_target", task.get("delivery_target"))
             _validate_delivery(ch, tgt)
 
+    from row_bot import workflow_levels
+
     conn = _get_conn()
     try:
         if expected_revision is not None or validate is not None or record_commit is not None:
@@ -1711,6 +1717,9 @@ def update_task(
                 raise TaskMutationError("task_revision_conflict", task_id)
         if validate is not None:
             validate()
+        saved = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        if saved is not None:
+            workflow_levels.check({**_row_to_dict(saved), **kwargs}, "change", kwargs)
         if kwargs.get("enabled"):
             # Turned on, by anyone: why it was off no longer holds, and turning it back on starts a new
             # failure streak.
@@ -3748,6 +3757,9 @@ def run_task_background(
         validate()
     if not task:
         return
+    from row_bot import workflow_levels
+
+    workflow_levels.check(task, "start")
 
     def _validate_effect():
         _check_workflow_effect(validate)
