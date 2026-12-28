@@ -965,8 +965,8 @@ test('unsaved changes are kept through closing, a reload and a new version from 
   await open();
   await expect(title).toHaveValue('First snow, at last');
   await page.reload();
-  await expect(composer(page)).toBeVisible();
-  if (!(await panel.count())) await open();
+  // On a phone the panel comes back over the chat.
+  await slidOpen(panel);
   await expect(title).toHaveValue('First snow, at last');
   await expect(bar).toBeVisible();
 
