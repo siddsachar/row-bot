@@ -14,6 +14,7 @@ import type { ClientPlatform } from '../../platform';
 import { RuntimeContext } from '../../runtime';
 import { OverlayProvider } from '../../ui/overlays';
 import VideoPanel from './VideoPanel';
+import { forgetVideosOf } from './video-drafts';
 import { VideoProjectCard } from './VideoProjectCard';
 import { onVideoRequest, type VideoRequest } from './open-video';
 
@@ -108,6 +109,7 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
+  sessionStorage.clear();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -1296,4 +1298,185 @@ it('another shape shows Making at once, also after the panel opens again, and it
   cleanup();
   setup(starting); // Opened while it's being made.
   expect(await within(await tall()).findByText('Making')).toBeVisible();
+});
+
+/** The same panel again, as after closing it or a reload: nothing but the window's own storage is left. */
+function openAgain(controller: ClientController) {
+  cleanup();
+  render(
+    <RuntimeContext.Provider
+      value={{ controller, platform: {} as ClientPlatform }}
+    >
+      <OverlayProvider>
+        <VideoPanel
+          conversationId="conversation-a"
+          projectId="vid-1a2b3c4d"
+          visible
+        />
+      </OverlayProvider>
+    </RuntimeContext.Provider>,
+  );
+}
+const newer = (
+  shown: VideoProjectView,
+  patch: Partial<VideoProjectView> = {},
+) =>
+  view({
+    ...shown,
+    number: 3,
+    latest: 3,
+    versions: [
+      { number: 3, at: AT, by: 'row-bot', note: 'New ending' },
+      ...shown.versions,
+    ],
+    scenes: [
+      shown.scenes[0],
+      { ...shown.scenes[1], line: 'Pick any plan you like.' },
+    ],
+    ...patch,
+  });
+
+it('unsaved changes and an unsent comment are there when the panel opens again, until discarded or saved', async () => {
+  const { controller } = setup();
+  const line = await screen.findByLabelText('Scene 2 line');
+  await userEvent.type(line, ' Today.');
+  await userEvent.click(
+    screen.getAllByRole('button', { name: /Comment on scene 1/ })[0],
+  );
+  await userEvent.type(document.activeElement!, 'Warmer');
+
+  openAgain(controller);
+  expect(await screen.findByLabelText('Scene 2 line')).toHaveValue(
+    'Then pick a plan. Today.',
+  );
+  expect(screen.getByDisplayValue('Warmer')).toBeVisible();
+  const bar = screen.getByRole('group', { name: 'Unsaved changes' });
+  // The last thing in the panel, so it stays at its foot wherever the person is.
+  expect(bar.nextElementSibling).toBeNull();
+  await userEvent.click(within(bar).getByRole('button', { name: 'Discard' }));
+
+  openAgain(controller);
+  expect(await screen.findByLabelText('Scene 2 line')).toHaveValue(
+    'Then pick a plan.',
+  );
+  expect(screen.queryByRole('group', { name: 'Unsaved changes' })).toBeNull();
+
+  await userEvent.type(screen.getByLabelText('Scene 2 line'), '!');
+  await userEvent.click(screen.getByRole('button', { name: 'Save and make' }));
+  await waitFor(() =>
+    expect(controller.changeVideoProject).toHaveBeenCalledOnce(),
+  );
+  openAgain(controller);
+  expect(await screen.findByLabelText('Scene 2 line')).toHaveValue(
+    'Then pick a plan.!',
+  );
+  expect(screen.queryByRole('group', { name: 'Unsaved changes' })).toBeNull();
+});
+
+it('a newer version from the chat takes nothing: the person keeps theirs, on it, or the new one', async () => {
+  const shown = view();
+  const { controller } = setup(shown);
+  await userEvent.type(await screen.findByLabelText('Scene 1 card'), ' now');
+  vi.mocked(controller.videoProject).mockResolvedValue(newer(shown));
+
+  openAgain(controller);
+  expect(await screen.findByText(/also changed somewhere else/)).toBeVisible();
+  expect(screen.getByLabelText('Scene 1 card')).toHaveValue('Sign up now');
+  // Nothing can be saved over it unasked.
+  expect(screen.queryByRole('button', { name: 'Save and make' })).toBeNull();
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Choose which to keep' }),
+  );
+  let question = screen.getByRole('dialog', {
+    name: 'Which do you want to keep?',
+  });
+  expect(question).toHaveTextContent('Version 3 · Row-Bot · New ending');
+  expect(
+    within(within(question).getByRole('region', { name: 'What you changed' }))
+      .getAllByRole('listitem')
+      .map((item) => item.textContent),
+  ).toEqual(['Scene 1']);
+  await userEvent.click(
+    within(question).getByRole('button', { name: 'Keep what I changed here' }),
+  );
+  await userEvent.click(screen.getByRole('button', { name: 'Save and make' }));
+  await waitFor(() =>
+    expect(controller.changeVideoProject).toHaveBeenCalledWith(
+      'vid-1a2b3c4d',
+      expect.objectContaining({
+        base: 3,
+        scenes: [
+          expect.objectContaining({ card: 'Sign up now' }),
+          expect.objectContaining({ line: 'Then pick a plan.' }),
+        ],
+      }),
+    ),
+  );
+
+  cleanup();
+  sessionStorage.clear();
+  const again = setup(shown);
+  await userEvent.type(await screen.findByLabelText('Scene 1 card'), ' now');
+  vi.mocked(again.controller.videoProject).mockResolvedValue(newer(shown));
+  openAgain(again.controller);
+  await userEvent.click(
+    await screen.findByRole('button', { name: 'Choose which to keep' }),
+  );
+  question = screen.getByRole('dialog', { name: 'Which do you want to keep?' });
+  await userEvent.click(
+    within(question).getByRole('button', { name: 'Keep version 3' }),
+  );
+  expect(screen.getByLabelText('Scene 1 card')).toHaveValue('Sign up');
+  expect(screen.getByLabelText('Scene 2 line')).toHaveValue(
+    'Pick any plan you like.',
+  );
+  expect(screen.queryByRole('group', { name: 'Unsaved changes' })).toBeNull();
+  expect(again.controller.changeVideoProject).not.toHaveBeenCalled();
+});
+
+it('a save refused for a newer version asks which to keep, and a scene it dropped is still what it was', async () => {
+  const shown = storyboard({ number: 2, latest: 2 });
+  const { controller } = setup(shown);
+  await userEvent.type(await screen.findByLabelText('Scene 1 card'), '!');
+  vi.mocked(controller.changeVideoProject).mockRejectedValueOnce({
+    code: 'video_project_stale',
+  });
+  vi.mocked(controller.videoProject).mockResolvedValue(
+    newer(shown, { scenes: [shown.scenes[0], shown.scenes[2]] }),
+  );
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await userEvent.click(
+    await screen.findByRole('button', { name: 'Choose which to keep' }),
+  );
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Keep what I changed here' }),
+  );
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() =>
+    expect(controller.changeVideoProject).toHaveBeenLastCalledWith(
+      'vid-1a2b3c4d',
+      expect.objectContaining({
+        base: 3,
+        scenes: [
+          expect.objectContaining({ card: 'Winter!' }),
+          expect.objectContaining({
+            scene_id: 's0f0f0f',
+            footage: 'ai',
+            shows: 'a fox in deep snow',
+          }),
+          expect.objectContaining({ scene_id: 's0e0e0e' }),
+        ],
+      }),
+    ),
+  );
+});
+
+it('nothing unsaved stays of a deleted chat’s video, and another chat’s stays', async () => {
+  const { controller } = setup();
+  await userEvent.type(await screen.findByLabelText('Scene 1 card'), '!');
+  forgetVideosOf('conversation-b');
+  openAgain(controller);
+  expect(await screen.findByLabelText('Scene 1 card')).toHaveValue('Sign up!');
+  forgetVideosOf('conversation-a');
+  expect(sessionStorage).toHaveLength(0);
 });

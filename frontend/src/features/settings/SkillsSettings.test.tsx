@@ -1,4 +1,11 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import SkillsSettings, {
@@ -503,43 +510,30 @@ it('redacts failures, rejects mismatched receipts, and aborts reads on disposal'
   expect(screen.getByText('Sign in again to manage skills.')).toBeVisible();
 });
 
-it('gives a skill a Say to run phrase on its page, saved through the same review', async () => {
-  const api = io({
-    review: vi.fn(async (action, payload) => {
-      if ((payload.value as string[])?.[0] === 'end voice')
-        throw { code: 'say_to_run_end_voice' };
-      return reviewed(action, payload);
-    }),
-  });
-  render(
+it('opens the page of a new skill once it is saved, and keeps a half-written one off other pages', async () => {
+  const user = userEvent.setup();
+  const api = io();
+  const session = createSkillsSettingsSession();
+  const onMade = vi.fn();
+  const on = (integrationId: string) => (
     <SkillsSettings
-      integrationId="sample"
-      session={createSkillsSettingsSession()}
+      integrationId={integrationId}
+      onMade={onMade}
+      session={session}
       io={api}
-    />,
+    />
   );
-  const field = await screen.findByLabelText('Say to run');
+  const view = render(on('create'));
+  await user.type(await screen.findByLabelText('Display name'), 'Tea notes');
+  // Another skill's page has no form for it; back here, it is as it was.
+  view.rerender(on('sample'));
   expect(
-    screen.queryByRole('button', { name: 'Save Say to run' }),
-  ).not.toBeInTheDocument();
-  fireEvent.change(field, { target: { value: 'end voice' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Save Say to run' }));
-  expect(
-    await screen.findByText(
-      'Talk keeps that phrase for End voice. Choose other words.',
-    ),
+    await screen.findByRole('button', { name: 'Edit skill' }),
   ).toBeVisible();
-  fireEvent.change(field, { target: { value: 'plan my trip' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Save Say to run' }));
-  expect(await screen.findByText('Skill change saved.')).toBeVisible();
-  expect(api.review).toHaveBeenLastCalledWith(
-    'skill.preference',
-    {
-      revision: 'a'.repeat(64),
-      name: 'sample',
-      preference: 'say_to_run',
-      value: ['plan my trip'],
-    },
-    expect.any(AbortSignal),
-  );
+  expect(screen.queryByRole('heading', { name: 'Create skill' })).toBeNull();
+  view.rerender(on('create'));
+  expect(screen.getByLabelText('Display name')).toHaveValue('Tea notes');
+  await user.type(screen.getByLabelText('Instructions'), 'Write three lines.');
+  await user.click(screen.getByRole('button', { name: 'Save new skill' }));
+  await waitFor(() => expect(onMade).toHaveBeenCalledOnce());
 });

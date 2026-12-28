@@ -65,6 +65,7 @@ import { SETTINGS_CHANGED } from '../shell/palette-switches';
 import PluginSettings from './PluginSettings';
 import SkillsSettings from './SkillsSettings';
 import AppsArea from '../apps/AppsArea';
+import { UnsavedSettings } from './unsaved-settings';
 import SkillsWhileChatting from './SkillsWhileChatting';
 import { resolveSettingsConversation } from './SettingsConversationPicker';
 import Phase4RetainedSettings, {
@@ -416,6 +417,11 @@ export default function SettingRoute() {
       return (
         <SkillsSettings
           integrationId={id === 'new' ? 'create' : id.replace(/^skill:/, '')}
+          onMade={(skillId) =>
+            navigate(`/settings/skills/${encodeURIComponent(skillId)}`, {
+              replace: true,
+            })
+          }
           session={skillsOwner.get()!}
           io={{
             list: controller.skills,
@@ -830,21 +836,23 @@ export default function SettingRoute() {
             )}
           </>
         ) : leaf.id === 'apps' || leaf.id === 'skills' ? (
-          <AppsArea
-            kind={leaf.id === 'apps' ? 'app' : 'skill'}
-            item={item}
-            editor={editor}
-            setting={
-              leaf.id === 'skills' &&
-              settingsSnapshot?.preferences.availability === 'available' &&
-              mutationFor('preferences') ? (
-                <SkillsWhileChatting
-                  preferences={settingsSnapshot.preferences}
-                  mutation={mutationFor('preferences')!}
-                />
-              ) : undefined
-            }
-          />
+          <UnsavedSettings value={settingsDrafts}>
+            <AppsArea
+              kind={leaf.id === 'apps' ? 'app' : 'skill'}
+              item={item}
+              editor={editor}
+              setting={
+                leaf.id === 'skills' &&
+                settingsSnapshot?.preferences.availability === 'available' &&
+                mutationFor('preferences') ? (
+                  <SkillsWhileChatting
+                    preferences={settingsSnapshot.preferences}
+                    mutation={mutationFor('preferences')!}
+                  />
+                ) : undefined
+              }
+            />
+          </UnsavedSettings>
         ) : leaf.id === 'tools' ? (
           <>
             {settingsSnapshot && mutation ? (

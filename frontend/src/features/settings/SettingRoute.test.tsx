@@ -138,6 +138,81 @@ it.each(['/settings/mcp', '/settings/plugins'])(
   },
 );
 
+it('keeps unsaved Say to run words over a lost line and a new sign-in, for the person who typed them only', async () => {
+  const signedIn = (session: string, instance = 'one') => {
+    const handshake = {
+      instance_id: instance,
+      server_epoch: 'epoch',
+      client_session_id: session,
+      authentication_kind: 'local_owner',
+      place: { kind: 'this_computer' },
+    };
+    return { handshake, lastHandshake: handshake as object | null };
+  };
+  let connection: { handshake: object | null; lastHandshake: object | null } =
+    signedIn('first');
+  let state = { conversations: [], selectedConversationId: null };
+  const listeners = new Set<() => void>();
+  const connect = (next: typeof connection) =>
+    act(async () => {
+      connection = next;
+      state = { ...state, ...connection };
+      listeners.forEach((listener) => listener());
+    });
+  state = { ...state, ...connection };
+  const entry = {
+    id: 'skill:trip',
+    kind: 'skill',
+    name: 'Trip planner',
+    description: 'Plans a trip.',
+    app: null,
+    icon: 'letter:T',
+    source: 'user',
+    method: '',
+    installed: true,
+    enabled: true,
+    lifecycle: 'installed',
+    readiness: 'ready',
+    blockers: [],
+    next_action: { kind: 'none', label: '' },
+    attributions: [],
+    children: [],
+  };
+  const about = { files: [], profiles: [], actions: [], requirements: [] };
+  renderAt(
+    '/settings/skills/item?id=skill%3Atrip',
+    appsController({
+      getSnapshot: () => state,
+      subscribe: (listener: () => void) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      integrationDetail: vi.fn(async () => ({ entry, about, plan: null })),
+      skill: vi.fn(async () => ({
+        schema_version: 1,
+        library_revision: revision,
+        skill: { id: 'trip', tool_guide: false, say_to_run: ['plan a trip'] },
+      })),
+    }),
+  );
+  const field = () =>
+    screen.findByLabelText('Say to run', { selector: 'input' });
+  fireEvent.change(await field(), { target: { value: 'pack my bag' } });
+
+  await connect({ ...connection, handshake: null });
+  expect(await field()).toHaveValue('pack my bag');
+
+  // Row-Bot refuses the page, then the same person signs in again.
+  await connect({ handshake: null, lastHandshake: null });
+  await connect(signedIn('second'));
+  expect(await field()).toHaveValue('pack my bag');
+  expect(screen.getByRole('button', { name: 'Save Say to run' })).toBeEnabled();
+
+  await connect({ handshake: null, lastHandshake: null });
+  await connect(signedIn('third', 'another'));
+  await waitFor(async () => expect(await field()).toHaveValue('plan a trip'));
+});
+
 it('Apps › Advanced shows the catalogs, their schedule and chat access', async () => {
   const controller = appsController({
     integrationSources: vi.fn(async () => ({
