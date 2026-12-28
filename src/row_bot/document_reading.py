@@ -273,9 +273,14 @@ def forget_document(document_id: str) -> None:
 
 
 def forget_removed() -> None:
-    """Delete what chats keep of documents that are gone: 5.5 removes a document without knowing of these."""
-    from row_bot import documents
+    """Delete what chats keep of documents that are gone, and what chats that are gone kept: 5.5 removes a document
+    or a chat without knowing of these."""
+    from row_bot import documents, threads
 
+    if Path(threads.DB_PATH).is_file():
+        with closing(_connect()) as conn, conn:
+            for table in ("chat_document_reads", "chat_documents"):
+                conn.execute(f"DELETE FROM {table} WHERE thread_id NOT IN (SELECT thread_id FROM thread_meta)")
     with documents._removal_lock:  # noqa: SLF001
         _forget_where(lambda kept: kept - _in_knowledge() if kept else kept)
 

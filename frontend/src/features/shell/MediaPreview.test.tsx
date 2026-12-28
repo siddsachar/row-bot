@@ -805,3 +805,100 @@ it('says so when a picture’s file can’t be read to save it, and saves no cop
   );
   expect(link.dataset.browser).toBeUndefined();
 });
+
+/** What a pressed card put in the viewer. */
+function opened() {
+  expect(mock.open).toHaveBeenCalledTimes(1);
+  const shown = mock.open.mock.calls[0][0] as {
+    title: string;
+    className: string;
+    content: React.ReactElement;
+  };
+  expect(shown.className).toBe('media-lightbox');
+  cleanup();
+  render(shown.content);
+  return shown;
+}
+
+it.each([true, false])(
+  'a person’s own Markdown file opens formatted from its card (size known: %s)',
+  async (known) => {
+    mock.open.mockReset();
+    const bytes = '# Trip plan\n\n- **Friday** fly';
+    // Row-Bot never says what a person's file is: only that it is one.
+    mock.download.mockResolvedValue(
+      new Blob([bytes], { type: 'application/octet-stream' }),
+    );
+    render(
+      <MediaPreview
+        reference="own-md"
+        mime="application/octet-stream"
+        label="plan.md"
+        downloadName="plan.md"
+        size={known ? bytes.length : undefined}
+      />,
+    );
+    const card = await screen.findByRole('button', { name: 'Open plan.md' });
+    if (known) expect(mock.download).not.toHaveBeenCalled();
+    expect(
+      screen.getAllByRole(known ? 'button' : 'link', {
+        name: 'Download plan.md',
+      }),
+    ).toHaveLength(1);
+    fireEvent.click(card);
+    expect(opened().title).toBe('plan.md');
+    expect(
+      await screen.findByRole('heading', { name: 'Trip plan' }),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Show as text' }));
+    expect(screen.getByText(/# Trip plan/)).toBeVisible();
+    expect(
+      screen.getAllByRole('button', { name: 'Download plan.md' }),
+    ).toHaveLength(1);
+  },
+);
+
+it('a file that isn’t text, whatever its name, shows its download in the viewer', async () => {
+  mock.download.mockResolvedValue(
+    new Blob([new Uint8Array([0x4d, 0x5a, 0, 3])], {
+      type: 'application/octet-stream',
+    }),
+  );
+  render(
+    <MediaPreview
+      reference="not-text"
+      mime="application/octet-stream"
+      label="notes.txt"
+      downloadName="notes.txt"
+      size={4}
+      fill
+    />,
+  );
+  expect(
+    await screen.findByRole('link', { name: 'Download notes.txt' }),
+  ).toBeVisible();
+  expect(screen.queryByRole('button', { name: /^Open/ })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Copy code' })).toBeNull();
+});
+
+it.each([
+  ['page.html', 900, 'HTML file'],
+  ['data.csv', 256 * 1024 + 1, 'Too big to open here'],
+  ['report.docx', 900, 'DOCX file'],
+])('%s of %i bytes keeps a card that only downloads', (name, size, says) => {
+  render(
+    <MediaPreview
+      reference={name}
+      mime="application/octet-stream"
+      label={name}
+      downloadName={name}
+      size={size}
+    />,
+  );
+  expect(screen.getByText(new RegExp(says))).toBeVisible();
+  expect(screen.queryByRole('button', { name: `Open ${name}` })).toBeNull();
+  expect(
+    screen.getByRole('button', { name: `Download ${name}` }),
+  ).toBeVisible();
+  expect(mock.download).not.toHaveBeenCalled();
+});
