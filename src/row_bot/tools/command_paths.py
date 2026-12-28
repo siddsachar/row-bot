@@ -322,7 +322,10 @@ class CommandPaths:
         drive = _DRIVE.match(path)
         rest = path[drive.end():] if drive else path
         if path.startswith("/") or (drive and drive[2]):
-            starts = [(drive[1] if drive else os.path.splitdrive(places[0])[0] if places else "") + "/"]
+            if drive or places:
+                starts = [(drive[1] if drive else os.path.splitdrive(places[0])[0]) + "/"]
+            else:  # Which drive it is on isn't known: each one with a folder to look for (none has a letter off Windows).
+                starts = sorted({(folder[:2] if folder[1:2] == ":" else "") + "/" for folder in self.folders})
         else:
             starts = places
         if not ("/" in path or path in {".", ".."} or _WILDCARD.search(path)):

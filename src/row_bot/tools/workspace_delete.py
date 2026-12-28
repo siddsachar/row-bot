@@ -831,7 +831,8 @@ class _Deletes(CommandPaths):
         folder, _slash, begun = known.replace("\\", "/").rpartition("/")
         if ".." in re.split(r"[\\/]", rest) or begun.startswith("~"):
             return None
-        if folder and _text(folder) in {_text(self.temp), "/tmp"}:
+        if folder and _text(folder) in {"/tmp", *(_text(place) for place in (
+                self.temp, *map(os.environ.get, ("TEMP", "TMP", "TMPDIR"))) if place)}:
             return word.replace(_HOLE, "x*")  # What it is called in the folder for such doesn't matter.
         return word.replace(_HOLE, "*") if begun.strip(".") and not begun.endswith(":") else None
 
@@ -1230,7 +1231,7 @@ def _mirror(name: str, words: list[str]) -> tuple[list[str], str, bool] | None:
     rest = words[1:]
     options = {word.lower() for word in rest}
     if name == "robocopy":
-        named = [word for word in rest if not re.match(r"/[A-Za-z]", word)]
+        named = [word for word in rest if not re.fullmatch(r"/[A-Za-z][^/\\:]*(:.*)?", word)]  # "/a/b" is a path.
         if len(named) < 2 or not options & {"/mir", "/purge", "/move", "/mov"}:
             return None
         return named[:1], named[1], bool(options & {"/move", "/mov"}) and not options & {"/mir", "/purge"}

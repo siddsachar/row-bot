@@ -469,6 +469,21 @@ def test_ordinary_work_in_a_code_folder_is_left_to_the_approval_level(place, com
     assert _check(place, command, powershell=powershell, own=place.code) == ("", False), command
 
 
+def test_a_mirror_over_a_path_without_a_drive_is_read_as_one(place):
+    empty, workspace = (path.as_posix()[len(path.drive):] for path in (place.tmp / "empty", place.workspace))
+    command = f"robocopy {empty} {workspace} /MIR /R:1 /LOG:C:/x.txt"
+
+    assert _check(place, command, powershell=True, own=place.code)[0].startswith("BLOCKED: this command would empty ")
+
+
+@pytest.mark.parametrize("name", ["TEMP", "TMP"])
+def test_a_folder_made_in_the_temp_folder_is_its_own_to_delete_wherever_python_keeps_its_files(place, monkeypatch, name):
+    monkeypatch.setenv(name, str(place.tmp / "temp"))  # Not Python's own, as where TMPDIR is set too.
+    command = f"$t = Join-Path $env:{name} ([guid]::NewGuid()); mkdir $t; ri -r $t"
+
+    assert _check(place, command, powershell=True, own=place.code) == ("", False)
+
+
 @pytest.mark.parametrize("command", ["git clean -fdx", "git -C '{code}' clean -fdx", "git rm -rf ."])
 def test_git_clean_is_ordinary_work_only_in_the_code_folders_own_chat(place, command):
     assert _check(place, command, powershell=False, own=place.code) == ("", False)

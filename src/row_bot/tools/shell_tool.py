@@ -1573,8 +1573,7 @@ class ShellTool(BaseTool):
 
         # ── Safety classification ────────────────────────────────────────
         extra = self._get_extra_blocked()
-        thread_id, session_key, session = self._session_for(runtime_config)
-        own = session.own_folder
+        own = self._get_developer_workspace_root(*self._get_shell_context_ids(runtime_config)) or ""
         classification = classify_command(command, extra, own_folder=own)
 
         if classification == "blocked":
@@ -1583,6 +1582,7 @@ class ShellTool(BaseTool):
                 f"cannot be executed: {command}"
             )
         # From the folder this conversation's shell is in now: a relative path counts from there (F5).
+        thread_id, session_key, session = self._session_for(runtime_config)
         deletes_workspace, unread_delete = delete_check(command, session.cwd, own_folder=own)
         if deletes_workspace:
             return deletes_workspace
