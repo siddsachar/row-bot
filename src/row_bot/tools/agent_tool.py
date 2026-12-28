@@ -476,9 +476,12 @@ def _delegate_work(
         from row_bot.models import NO_MODEL_CHOSEN
 
         return _json_response({"ok": False, "message": NO_MODEL_CHOSEN, "run": {}})
+    level = str(runtime.get("approval_mode") or "")
+    if wait and _needs_this_turns_folder(folder, profile, workspace_mode, parent_thread_id, level):
+        wait = False  # It works beside the turn, or right after it, and its result comes back to the chat.
     # The one card, before anything is made: outside a "try", as the pause for the person's answer is an exception.
     if refused := _start_refusal(folder, objective, profile, workspace_mode, wait=wait, parent_thread_id=parent_thread_id,
-                                 level=str(runtime.get("approval_mode") or "")):
+                                 level=level):
         return _json_response({"ok": False, "message": refused, "run": {}})
     developer_workspace_id = folder_access.register(folder) if folder else ""
     orchestration: dict[str, Any] = {}
@@ -650,6 +653,32 @@ def _agent_status(
     })
 
 
+def _held_by_this_turn(lock_key: str, parent_thread_id: str) -> bool:
+    """Whether this conversation's own turn is the folder's single writer, which it stays until it ends."""
+    from row_bot.agent_runs import get_agent_write_lock
+
+    holder = get_agent_write_lock(lock_key) if lock_key else None
+    return bool(holder and str(holder.get("thread_id") or "") == parent_thread_id
+                and str(holder.get("run_id") or "").startswith("chat-"))
+
+
+def _needs_this_turns_folder(folder: Any, profile: str, workspace_mode: str, parent_thread_id: str, level: str) -> bool:
+    """Whether a helper would write in the folder this turn holds: a turn that waited for it would wait in vain."""
+    from row_bot.agent_profiles import resolve_profile_for_run
+
+    parent = agent_runner._parent_thread_defaults(parent_thread_id)
+    workspace_id = folder.workspace_id if folder else str(parent["developer_workspace_id"] or "")
+    if workspace_mode == "worktree" or not workspace_id or not _held_by_this_turn(
+            agent_runner._writer_lock_key(developer_workspace_id=workspace_id), parent_thread_id):
+        return False
+    try:
+        resolved = resolve_profile_for_run(str(profile or "worker").strip(),
+                                           parent_approval_mode=normalize_approval_mode(level or parent["approval_mode"]))
+    except ValueError:
+        return False  # It can't start: that says why.
+    return agent_runner._profile_requires_write_lock(resolved["profile_snapshot"])
+
+
 def _children_blocked_by_this_turn(
     parent_thread_id: str, run_ids: set[str] | None = None
 ) -> list[dict[str, Any]]:
@@ -658,21 +687,13 @@ def _children_blocked_by_this_turn(
     the turn ends, so waiting on such a child inside the turn cannot finish."""
     if not parent_thread_id:
         return []
-    from row_bot.agent_runs import get_agent_write_lock
-
     blocked: list[dict[str, Any]] = []
     for run in list_agent_runs(
         parent_thread_id=parent_thread_id, statuses=["queued"], limit=50
     ):
         if run_ids is not None and str(run.get("id") or "") not in run_ids:
             continue
-        key = str(run.get("write_lock_key") or "")
-        holder = get_agent_write_lock(key) if key else None
-        if (
-            holder
-            and str(holder.get("thread_id") or "") == parent_thread_id
-            and str(holder.get("run_id") or "").startswith("chat-")
-        ):
+        if _held_by_this_turn(str(run.get("write_lock_key") or ""), parent_thread_id):
             blocked.append(run)
     return blocked
 
