@@ -28,6 +28,22 @@ def _runtime_context() -> dict[str, Any]:
         return {}
 
 
+def _refused(thread_id: str, goal_id: str) -> str:
+    """Why this turn may not change the goal, or "": a goal keeps to its person's own steps, and a turn held to a
+    stricter level than the goal's conversation leaves nothing for them."""
+    from row_bot.goal_checks import conversation_level
+    from row_bot.refusals import BLOCKED_PREFIX
+    from row_bot.turn_limits import too_strict_for
+
+    goal = goals.get_goal(goal_id) if goal_id else goals.get_current_goal(thread_id)
+    owner = str((goal or {}).get("thread_id") or "")
+    if not owner or not too_strict_for(conversation_level(owner), owner):
+        return ""
+    return (f"{BLOCKED_PREFIX}this turn runs at a stricter level than the goal's chat, so it doesn't change the goal: "
+            "the goal keeps to its own steps and goes on by itself. Don't try for it in another way. Say in your reply "
+            "what you did, what you found and what is left. goal_status still reads the goal.")
+
+
 def _public_goal(goal: dict[str, Any] | None) -> dict[str, Any]:
     if not goal:
         return {}
@@ -123,6 +139,8 @@ def _goal_update(
         # An agent that stops to wait for the person's answer is blocked on them ("Needs you"), never quietly
         # paused (B316).
         status = "blocked"
+    if refused := _refused(thread_id, goal_id):
+        return refused
     try:
         goal = goals.update_goal_progress(
             thread_id=thread_id,

@@ -76,6 +76,20 @@ def test_passive_list_and_unapproved_start_have_no_process_or_run_effect(domain)
     assert d.snapshot().processes == () and not Path(d.tasks._DB_PATH).exists()
 
 
+@pytest.mark.parametrize("command", ["rm -rf .", "rm -rf ..", "cmd /c rd /s /q ."])
+def test_a_command_that_would_delete_the_code_folder_never_starts_and_its_review_says_so(domain, command):
+    from row_bot.application.workspace_process_commands import get_workspace_process_review
+
+    d = domain
+    review = get_workspace_process_review(d.workspace.id, "chat", str(uuid.uuid4()), command, validate=lambda: None)
+    assert review["policy_decision"] == "block" and not review["approval_required"]
+
+    result = d.start(command=command)
+
+    assert result.code == "process_policy_denied" and result.quiesced
+    assert d.snapshot().processes == () and d.root.is_dir()
+
+
 def test_actual_process_captures_channels_and_releases_registered_writer_on_exit(domain):
     d = domain
     started = d.start("import sys; print('stdout'); sys.stderr.write('stderr')")

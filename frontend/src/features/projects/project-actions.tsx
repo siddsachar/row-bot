@@ -52,6 +52,8 @@ function ProjectEditor({
   const [colour, setColour] = useState<ProjectColour>(project?.colour ?? '');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  // The new project's id, kept while its answer is still out: pressed again, it is still one project.
+  const [newId] = useState(() => crypto.randomUUID());
   const save = async (event?: FormEvent) => {
     event?.preventDefault();
     if (!name.trim() || saving) return;
@@ -64,12 +66,24 @@ function ProjectEditor({
         icon,
         colour,
       };
-      const saved = project
+      let saved = project
         ? await controller.updateProject(project.id, {
             expected_revision: project.revision,
             ...fields,
           })
-        : await controller.createProject(fields);
+        : await controller.createProject({ ...fields, project_id: newId });
+      // Made by a press whose answer was lost, and changed here since.
+      if (
+        !project &&
+        (saved.name !== fields.name ||
+          saved.description !== fields.description ||
+          saved.icon !== fields.icon ||
+          saved.colour !== fields.colour)
+      )
+        saved = await controller.updateProject(saved.id, {
+          expected_revision: saved.revision,
+          ...fields,
+        });
       overlay.close();
       onDone(saved);
     } catch (cause) {

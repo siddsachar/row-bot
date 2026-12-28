@@ -10,6 +10,9 @@ way round, so there a plain socket is closed too (``_shut``).
 
 - httpcore's ``trace`` extension hands over the request's socket as it connects (with TLS, the TLS socket); a
   request Stop came before is shut down as it connects, and one Stop came before it was sent isn't sent.
+- What ``_shut`` can't close on Windows (a TLS socket, an async client's) would hold a stopped request until its read
+  timeout when the provider doesn't notice the client leave: there, a read also looks for Stop itself, twice a second
+  (``end_reads_on_stop``).
 - One connection per request (no keep-alive), so a request's socket is its own: Stop for one run never touches
   another run's request on a shared client. A request on a connection opened earlier (a client that keeps
   connections and borrows these hooks) learns its socket when the response arrives.
@@ -27,15 +30,17 @@ SDK chat models get them as their caller-owned HTTP clients.
 
 from __future__ import annotations
 
+import inspect
 import socket
 import ssl
 import sys
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from types import ModuleType
 from typing import Any
 
+import httpcore
 import httpx
 
 from row_bot.cancellation import current_cancellation_scope
@@ -70,6 +75,43 @@ def _shut(sock: Any) -> None:
     # number, which another connection may have by then, and the servers that speak TLS hang up by themselves.
     if sys.platform == "win32" and isinstance(sock, socket.socket) and not isinstance(sock, ssl.SSLSocket):
         sock.close()
+
+
+_READ_STEP_SECONDS = 0.5
+
+
+def end_reads_on_stop(stream: Any, stopped: Callable[[], bool]) -> None:
+    """On Windows, make a blocked read of this connection (httpcore's stream, sync or async) end once ``stopped()``."""
+    if sys.platform != "win32":
+        return  # A shutdown wakes the read.
+    read = type(stream).read.__get__(stream)
+
+    def steps(timeout: float | None) -> Iterator[float]:
+        """How long to read before each look for Stop, until the read's own timeout."""
+        ends = None if timeout is None else time.monotonic() + timeout
+        yield _READ_STEP_SECONDS if ends is None else min(_READ_STEP_SECONDS, timeout)
+        while ends is None or (left := ends - time.monotonic()) > 0:
+            if stopped():
+                raise httpcore.ReadError("The request was stopped.")
+            yield _READ_STEP_SECONDS if ends is None else min(_READ_STEP_SECONDS, left)
+
+    def read_until_stop(max_bytes: int, timeout: float | None = None) -> bytes:
+        for step in steps(timeout):
+            try:
+                return read(max_bytes, step)
+            except httpcore.ReadTimeout as error:
+                late = error
+        raise late
+
+    async def aread_until_stop(max_bytes: int, timeout: float | None = None) -> bytes:
+        for step in steps(timeout):
+            try:
+                return await read(max_bytes, step)
+            except httpcore.ReadTimeout as error:
+                late = error
+        raise late
+
+    stream.read = aread_until_stop if inspect.iscoroutinefunction(read) else read_until_stop
 
 
 def sleep_until_stop(seconds: float, *, stopped: type[RequestStopped] = RequestStopped) -> None:
@@ -130,6 +172,7 @@ class _Request:
 
     def _see(self, event: str, info: Mapping[str, Any]) -> None:
         if event.endswith(_CONNECTED):
+            end_reads_on_stop(info["return_value"], lambda: self._stopped)
             self.learn(info["return_value"].get_extra_info("socket"))
         elif event.endswith(".start_tls.started"):
             # TLS takes the connected socket over; its own socket is learned once TLS is up.
@@ -168,6 +211,7 @@ def _learn_from_response(response: httpx.Response) -> None:
     stop = getattr(response.request.extensions.get("trace"), "__self__", None)
     stream = response.extensions.get("network_stream")
     if isinstance(stop, _Request) and stream is not None:
+        end_reads_on_stop(stream, lambda: stop._stopped)
         stop.learn(stream.get_extra_info("socket"))
 
 

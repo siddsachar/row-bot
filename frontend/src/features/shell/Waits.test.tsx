@@ -740,3 +740,40 @@ describe('making a watch a workflow on a phone', () => {
     expect(controller.retryCommand).not.toHaveBeenCalled();
   });
 });
+
+it('lists time waits soonest first, and a tap on a phone line opens what it waits for with its Stop', async () => {
+  const at = (wait_id: string, label: string, iso: string): WaitView => ({
+    ...CI,
+    wait_id,
+    kind: 'time',
+    label,
+    how: '',
+    at: iso,
+    until: iso,
+  });
+  const { controller } = setup(
+    [
+      CI,
+      at('111111111111', 'The shop opens', '2026-10-28T22:55:00+00:00'),
+      at('222222222222', 'The post has come', '2026-10-28T22:50:00+00:00'),
+    ],
+    undefined,
+    undefined,
+    true,
+  );
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: 'Show' }));
+  const lines = screen
+    .getAllByRole('listitem')
+    .slice(1)
+    .map((line) => line.querySelector('strong')!.textContent);
+  expect(lines).toEqual(['The post has come', 'The shop opens', CI.label]);
+
+  const post = screen.getByRole('button', { name: /The post has come/ });
+  expect(screen.queryByRole('button', { name: 'Stop waiting' })).toBeNull();
+  await user.click(post);
+  expect(post).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getByText(/carries on by itself at that time/)).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Stop waiting' }));
+  expect(controller.stopWait).toHaveBeenCalledWith('222222222222', false);
+});

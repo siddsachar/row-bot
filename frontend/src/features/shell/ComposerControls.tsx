@@ -53,6 +53,7 @@ import ModelPicker from './ModelPicker';
 import type { ListedModel, VisibilityAction } from './ModelList';
 import {
   modelRefName,
+  modelUsable,
   providerSheetPath,
   rememberRecentModel,
   splitModelLabel,
@@ -350,8 +351,7 @@ export default function ComposerControls({
         provider_id: row.provider_id,
         model_ref: row.selection_ref,
         label: `${row.display_name} - ${row.provider_display_name}`,
-        available:
-          row.configured && row.runtime_ready && row.installed !== false,
+        available: modelUsable(row),
         reason: row.status_reason || undefined,
         billing: null,
         personal: false,
@@ -1331,6 +1331,7 @@ export default function ComposerControls({
             },
           });
         }}
+        onChatOnly={() => void save({ runtime_mode: 'chat_only' })}
         reasoning={reasoning?.available ? reasoning : null}
         thinkingLabel={thinkingLabel}
         onThinking={(selection) => void chooseThinking(selection)}

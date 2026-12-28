@@ -210,6 +210,7 @@ export type ApprovalPayload = {
   "answers"?: Array<ApprovalAnswer> | null;
   "decision": "approve" | "reject" | "edit";
   "edit"?: XPostEdit | null;
+  "level_limit"?: "block" | "approve" | "auto" | "full" | null;
   "nonce": string;
   "scope"?: "once" | "turn" | "chat";
 };
@@ -1281,7 +1282,7 @@ export type ConversationModelStatus = {
   "reason"?: string;
   "sees_images"?: boolean | null;
   "server_name"?: string;
-  "state": "ready" | "unavailable" | "missing";
+  "state": "ready" | "checking" | "unavailable" | "missing";
   "vision_endpoint_id"?: string;
 };
 export type ConversationPinCommand = {
@@ -2323,7 +2324,7 @@ export type GenerationStateEvent = {
   "type": "generation.state";
 };
 export type GenerationWait = {
-  "phase": "loading" | "reading";
+  "phase": "checking" | "loading" | "reading";
 };
 export type GenerationWaitEvent = {
   "conversation_id": string;
@@ -2667,6 +2668,12 @@ export type IntegrationWay = {
   "supported": boolean;
   "upkeep"?: IntegrationUpkeep | null;
   "verified": boolean;
+};
+export type KeptKey = {
+  "in_use"?: boolean;
+  "kept_as": string;
+  "kept_at"?: string;
+  "name": string;
 };
 export type KeptOut = {
   "name"?: string;
@@ -4182,6 +4189,7 @@ export type MigrationPreviewSummary = {
   "total": number;
 };
 export type MigrationReplacedKey = {
+  "available"?: boolean;
   "id": string;
   "name": string;
   "restored"?: boolean;
@@ -5156,6 +5164,7 @@ export type ProviderSettingsSnapshot = {
   "configured": boolean;
   "display_name": string;
   "externally_managed": boolean;
+  "kept_keys"?: Array<KeptKey>;
   "provider_id": string;
   "recovery_available": boolean;
   "revision": string;
@@ -6150,6 +6159,7 @@ export type StorageRemovedCopy = {
 export type SubmitPayload = {
   "attachment_refs"?: Array<string>;
   "buy_press"?: boolean;
+  "level_limit"?: "block" | "approve" | "auto" | "full" | null;
   "model_selection": ModelSelection;
   "page_id"?: string | null;
   "retry"?: boolean;
@@ -9017,6 +9027,13 @@ export type IntegrationSourceList = {
   "items": Array<IntegrationSourceView>;
   "schema_version": 1;
 };
+export type KeptKeyRequest = {
+  "kept_as": string;
+  "operation": "restore" | "delete";
+};
+export type KeptKeys = {
+  "kept_keys"?: Array<KeptKey>;
+};
 export type KnowledgeAtAGlance = {
   "documents"?: number | null;
   "memories"?: number | null;
@@ -9666,6 +9683,7 @@ export type MigrationScanRequest = {
   "target"?: string;
 };
 export type MigrationSources = {
+  "kept_keys"?: Array<KeptKey>;
   "sources": Array<MigrationSource>;
 };
 export type ModelCameraList = {
@@ -10203,6 +10221,7 @@ export type ProjectCreateRequest = {
   "icon"?: string;
   "instructions"?: string;
   "name": string;
+  "project_id"?: string | null;
 };
 export type ProjectDeleteRequest = {
   "delete_chats"?: boolean;
@@ -11675,6 +11694,7 @@ const wireDefs: Record<string, any> = {
 "answers": {"anyOf":[{"items":{"$ref":"#/$defs/ApprovalAnswer"},"maxItems":4,"type":"array"},{"type":"null"}],"default":null,"title":"Answers"},
 "decision": {"enum":["approve","edit","reject"],"title":"Decision","type":"string"},
 "edit": {"anyOf":[{"$ref":"#/$defs/XPostEdit"},{"type":"null"}],"default":null},
+"level_limit": {"anyOf":[{"enum":["approve","auto","block","full"],"type":"string"},{"type":"null"}],"default":null,"title":"Level Limit"},
 "nonce": {"maxLength":256,"minLength":32,"title":"Nonce","type":"string"},
 "scope": {"default":"once","enum":["chat","once","turn"],"title":"Scope","type":"string"},
 },
@@ -13570,7 +13590,7 @@ const wireDefs: Record<string, any> = {
 "reason": {"default":"","maxLength":256,"title":"Reason","type":"string"},
 "sees_images": {"anyOf":[{"type":"boolean"},{"type":"null"}],"default":null,"title":"Sees Images"},
 "server_name": {"default":"","maxLength":128,"title":"Server Name","type":"string"},
-"state": {"enum":["missing","ready","unavailable"],"title":"State","type":"string"},
+"state": {"enum":["checking","missing","ready","unavailable"],"title":"State","type":"string"},
 "vision_endpoint_id": {"default":"","maxLength":128,"title":"Vision Endpoint Id","type":"string"},
 },
 "required": ["state"],
@@ -15475,9 +15495,9 @@ const wireDefs: Record<string, any> = {
 },
 "GenerationWait": {
 "additionalProperties": false,
-"description": "Before a local model's first word: it is loading into memory, or reading the message (P1-6c).",
+"description": "Before a local model's first word: it is being checked, loading into memory, or reading the message (P1-6c).",
 "properties": {
-"phase": {"enum":["loading","reading"],"title":"Phase","type":"string"},
+"phase": {"enum":["checking","loading","reading"],"title":"Phase","type":"string"},
 },
 "required": ["phase"],
 "title": "GenerationWait",
@@ -16056,6 +16076,19 @@ const wireDefs: Record<string, any> = {
 },
 "required": ["id","method","name","publisher","supported","verified"],
 "title": "IntegrationWay",
+"type": "object",
+},
+"KeptKey": {
+"additionalProperties": false,
+"description": "An old key of the person's that an import replaced, still kept as a backup. Never the key itself.",
+"properties": {
+"in_use": {"default":false,"title":"In Use","type":"boolean"},
+"kept_as": {"maxLength":256,"minLength":1,"title":"Kept As","type":"string"},
+"kept_at": {"default":"","maxLength":64,"title":"Kept At","type":"string"},
+"name": {"maxLength":200,"title":"Name","type":"string"},
+},
+"required": ["kept_as","name"],
+"title": "KeptKey",
 "type": "object",
 },
 "KeptOut": {
@@ -18738,6 +18771,7 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "description": "A key of the person's the import replaced; its old value is kept as a backup it can be put back from.",
 "properties": {
+"available": {"default":true,"title":"Available","type":"boolean"},
 "id": {"maxLength":128,"title":"Id","type":"string"},
 "name": {"maxLength":128,"title":"Name","type":"string"},
 "restored": {"default":false,"title":"Restored","type":"boolean"},
@@ -20479,6 +20513,7 @@ const wireDefs: Record<string, any> = {
 "configured": {"title":"Configured","type":"boolean"},
 "display_name": {"maxLength":256,"title":"Display Name","type":"string"},
 "externally_managed": {"title":"Externally Managed","type":"boolean"},
+"kept_keys": {"items":{"$ref":"#/$defs/KeptKey"},"maxItems":256,"title":"Kept Keys","type":"array"},
 "provider_id": {"maxLength":160,"minLength":1,"title":"Provider Id","type":"string"},
 "recovery_available": {"title":"Recovery Available","type":"boolean"},
 "revision": {"maxLength":64,"minLength":64,"title":"Revision","type":"string"},
@@ -22278,6 +22313,7 @@ const wireDefs: Record<string, any> = {
 "properties": {
 "attachment_refs": {"items":{"maxLength":256,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},"maxItems":32,"title":"Attachment Refs","type":"array"},
 "buy_press": {"default":false,"title":"Buy Press","type":"boolean"},
+"level_limit": {"anyOf":[{"enum":["approve","auto","block","full"],"type":"string"},{"type":"null"}],"default":null,"title":"Level Limit"},
 "model_selection": {"$ref":"#/$defs/ModelSelection"},
 "page_id": {"anyOf":[{"pattern":"^page-[0-9a-f]{8}$","type":"string"},{"type":"null"}],"default":null,"title":"Page Id"},
 "retry": {"default":false,"title":"Retry","type":"boolean"},
@@ -27689,6 +27725,27 @@ const wireSchemas: Record<string, any> = {
 "IntegrationWay": {
 "$ref": "#/$defs/IntegrationWay",
 },
+"KeptKey": {
+"$ref": "#/$defs/KeptKey",
+},
+"KeptKeyRequest": {
+"additionalProperties": false,
+"properties": {
+"kept_as": {"maxLength":256,"minLength":1,"title":"Kept As","type":"string"},
+"operation": {"enum":["delete","restore"],"title":"Operation","type":"string"},
+},
+"required": ["kept_as","operation"],
+"title": "KeptKeyRequest",
+"type": "object",
+},
+"KeptKeys": {
+"additionalProperties": false,
+"properties": {
+"kept_keys": {"items":{"$ref":"#/$defs/KeptKey"},"maxItems":256,"title":"Kept Keys","type":"array"},
+},
+"title": "KeptKeys",
+"type": "object",
+},
 "KnowledgeAtAGlance": {
 "additionalProperties": false,
 "description": "What a phone's Home says of Knowledge, in one read. A part that can't be read is left out.",
@@ -28929,6 +28986,7 @@ const wireSchemas: Record<string, any> = {
 "MigrationSources": {
 "additionalProperties": false,
 "properties": {
+"kept_keys": {"items":{"$ref":"#/$defs/KeptKey"},"maxItems":256,"title":"Kept Keys","type":"array"},
 "sources": {"items":{"$ref":"#/$defs/MigrationSource"},"maxItems":4,"title":"Sources","type":"array"},
 },
 "required": ["sources"],
@@ -30070,6 +30128,7 @@ const wireSchemas: Record<string, any> = {
 "icon": {"default":"","maxLength":32,"title":"Icon","type":"string"},
 "instructions": {"default":"","maxLength":8000,"title":"Instructions","type":"string"},
 "name": {"maxLength":80,"minLength":1,"title":"Name","type":"string"},
+"project_id": {"anyOf":[{"format":"uuid","type":"string"},{"type":"null"}],"default":null,"title":"Project Id"},
 },
 "required": ["name"],
 "title": "ProjectCreateRequest",
@@ -33102,6 +33161,8 @@ export const getMigrationReceipt = (base: string, proof: SessionProof, command: 
   jsonRequest(base, `/system/migration/apply/${id(command)}`, 'MigrationApplyReceipt', proof, 'GET', undefined, undefined, signal);
 export const restoreMigrationKey = (base: string, proof: SessionProof, command: string, body: MigrationKeyRestoreRequest, signal?: AbortSignal): Promise<MigrationApplyReceipt> =>
   jsonRequest(base, `/system/migration/apply/${id(command)}/restore-key`, 'MigrationApplyReceipt', proof, 'POST', validateWire('MigrationKeyRestoreRequest', body), undefined, signal);
+export const changeKeptKey = (base: string, proof: SessionProof, body: KeptKeyRequest, signal?: AbortSignal): Promise<KeptKeys> =>
+  jsonRequest(base, '/system/migration/kept-keys', 'KeptKeys', proof, 'POST', validateWire('KeptKeyRequest', body), undefined, signal);
 export const getOnboarding = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<OnboardingSnapshot> =>
   jsonRequest(base, '/setup/onboarding', 'OnboardingSnapshot', proof, 'GET', undefined, undefined, signal);
 export const sendOnboardingCommand = (base: string, proof: SessionProof, command: OnboardingCommand, signal?: AbortSignal): Promise<OnboardingReceipt> =>

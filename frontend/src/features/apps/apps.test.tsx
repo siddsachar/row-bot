@@ -186,6 +186,9 @@ function show(
       })),
     })),
     integrationApps: vi.fn(async () => ({ schema_version: 1, items: [] })),
+    skill: vi.fn(async () => {
+      throw { code: 'not_found' };
+    }),
     // The client's store: Row-Bot on this computer, not a sandbox.
     subscribe: () => () => undefined,
     getSnapshot: () => ({
@@ -1636,6 +1639,35 @@ it('shows what is inside a skill, its chat command, and Try it only drafts a new
   expect(newChat).toHaveBeenCalledWith('/pdf-helper ');
 });
 
+it("asks for the words that run a skill only for the person's own skills, never for an app's", async () => {
+  const skill = vi.fn(async () => {
+    throw { code: 'invalid_skill_target' };
+  });
+  const id = 'plugin:local-text-tools:skill:p_concise_writing';
+  show(`/settings/skills/item?id=${encodeURIComponent(id)}`, {
+    skill,
+    integrationDetail: vi.fn(async () =>
+      detail({
+        entry: entry({
+          id,
+          kind: 'skill',
+          name: 'concise-writing',
+          method: '',
+          installed: true,
+          lifecycle: 'installed',
+          readiness: 'ready',
+          parent_id: 'plugin:local-text-tools',
+        }),
+        plan: null,
+      }),
+    ),
+  });
+  expect(
+    await screen.findByText(/Available in every chat without a profile/),
+  ).toBeVisible();
+  expect(skill).not.toHaveBeenCalled();
+});
+
 it('adds from a pasted link without fetching anything, then opens what it found', async () => {
   const resolveIntegration = vi.fn(async () =>
     page([
@@ -2853,6 +2885,41 @@ it('folds ready built-in skills into one row after your own, and keeps one needi
   expect(
     within(fold).getByRole('link', { name: /^Word documents/ }),
   ).toBeInTheDocument();
+});
+
+it('has its filters on the Skills page before anything is typed, with your skills still there', async () => {
+  const yours = entry({
+    id: 'skill:weekly',
+    kind: 'skill',
+    name: 'Weekly review',
+    source: 'user',
+    app: null,
+    installed: true,
+    lifecycle: 'installed',
+    readiness: 'ready',
+    next_action: { kind: 'none', label: '' },
+  });
+  const integrationItems = vi.fn(async (options: { scope?: string }) =>
+    page(options.scope === 'installed' ? [yours] : []),
+  );
+  show('/settings/skills', { integrationItems });
+  await screen.findByRole('region', { name: 'Your skills' });
+  const filters = screen.getByRole('group', { name: 'Filters' });
+  fireEvent.click(within(filters).getByRole('button', { name: 'No sign-in' }));
+  await waitFor(() =>
+    expect(integrationItems).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        scope: 'catalog',
+        kind: 'skill',
+        no_sign_in: 'true',
+      }),
+      expect.anything(),
+    ),
+  );
+  expect(
+    await screen.findByText('Nothing matches these filters'),
+  ).toBeVisible();
+  expect(screen.getByRole('region', { name: 'Your skills' })).toBeVisible();
 });
 
 it('opens a built-in account as its app, signed in, with no Built in chip', async () => {

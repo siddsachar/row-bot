@@ -101,3 +101,27 @@ it('does not replace uncertain Run intent and keeps Stop available', async () =>
   });
   expect(controller.command).toHaveBeenCalledTimes(2);
 });
+
+it('runs another workflow when the run before it never reached Row-Bot, never one that may have (U37)', async () => {
+  const { controller, actions } = fixture();
+  controller.command.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+  await expect(actions.run(review)).rejects.toThrow();
+  const other = { ...review, task_id: 'other' };
+  controller.receipt.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+  await expect(actions.run(other)).rejects.toMatchObject({
+    code: 'operation_uncertain',
+  });
+  controller.receipt.mockRejectedValueOnce({ code: 'not_found' });
+  controller.command.mockResolvedValueOnce({
+    status: 'completed',
+    task_run_id: 'run',
+    task_run_reserved: true,
+  });
+
+  expect(await actions.run(other)).toMatchObject({ replayed: false });
+
+  expect(controller.command).toHaveBeenCalledTimes(2);
+  expect(controller.command.mock.calls[1][1]).toMatchObject({
+    payload: { task_id: 'other' },
+  });
+});

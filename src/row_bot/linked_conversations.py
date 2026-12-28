@@ -39,6 +39,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
 
+from row_bot.turn_limits import stricter as _stricter_than
+
 _LOG = logging.getLogger(__name__)
 MAX_HOPS = 10
 MAX_OWN_HOPS = 40
@@ -435,12 +437,6 @@ def _sending_level(source_id: str) -> str:
     from row_bot.approval_policy import normalize_approval_mode
 
     return current_action_level() or normalize_approval_mode(_meta(source_id).get("approval_mode") or "approve")
-
-
-def _stricter_than(limit: str, level: str) -> bool:
-    from row_bot.approval_policy import approval_rank
-
-    return bool(limit) and approval_rank(limit) < approval_rank(level)
 
 
 def _level_for_child(source_id: str, requested: str) -> str:

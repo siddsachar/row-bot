@@ -3146,10 +3146,6 @@
   flex: 1;
   min-width: 0;
 }
-.settings-skill-phrases > .icon-action {
-  flex: none;
-  margin-bottom: 26px;
-}
 .settings-skills-page .settings-skill-duplicate {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -4329,24 +4325,30 @@ a.settings-row-open:hover {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: space-between;
   gap: 2px 12px;
   min-height: 28px;
   padding: 0 4px 0 2px;
 }
 .settings-group-head h3 {
   margin: 0;
+  margin-inline-end: auto;
   color: var(--text-secondary);
   font-size: var(--text-13);
   line-height: var(--leading-13);
   font-weight: var(--weight-semibold);
 }
+/* A note that fits stands at the right of the heading; a longer one goes under
+   it and starts at the left, like any other text. */
 .settings-group-head > p {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   margin: 0;
   color: var(--text-muted);
   font-size: var(--text-12);
   line-height: var(--leading-12);
-  text-align: end;
+}
+.settings-group-head > p + .settings-group-meta {
+  margin-inline-start: 0;
 }
 .settings-group-meta {
   display: flex;
@@ -4864,7 +4866,6 @@ a.settings-row-open:hover {
   .settings-group-head > p {
     flex-basis: 100%;
     order: 3;
-    text-align: start;
   }
   .settings-row {
     grid-template-columns: minmax(0, 1fr);
@@ -6089,7 +6090,6 @@ button.settings-mcp-server-name:hover {
 .settings-group-head > p:has(> .settings-note-sentences),
 .settings-channel-connect .settings-group-head > p {
   flex-basis: 100%;
-  text-align: start;
 }
 /* A saved field's or a save's status: small, with its icon (S1). */
 .settings-field-status {

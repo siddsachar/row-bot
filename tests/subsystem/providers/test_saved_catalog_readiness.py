@@ -167,14 +167,14 @@ def test_custom_endpoint_is_agent_ready_only_for_the_probed_model(providers):
     assert rows["model-a"].status_reason == ""
     # Never checked: it can't answer until it is, so it isn't ready either.
     assert rows["model-b"].runtime_ready is False
-    assert "hasn't checked this server" in rows["model-b"].status_reason
+    assert "checks this model when you first use it" in rows["model-b"].status_reason
 
 
 def test_custom_endpoint_never_checked_is_not_ready(providers):
     row = _custom_row(providers)["model-a"]
 
     assert (row.runtime_ready, row.runtime_mode) == (False, "")
-    assert row.status_reason == "Row-Bot hasn't checked this server yet. Probe it in Settings › Models."
+    assert row.status_reason == "Row-Bot checks this model when you first use it."
 
 
 @pytest.mark.parametrize(("context", "mode"), [(65_536, "agent"), (20_000, "chat_only")])

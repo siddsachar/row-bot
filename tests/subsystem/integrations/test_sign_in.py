@@ -277,23 +277,34 @@ def test_a_finished_sign_in_waits_for_another_apps_save_before_it_writes(hosted)
         plans.cancel(context(), plan_id)
 
 
-def test_a_change_still_being_saved_names_the_app_it_belongs_to(hosted):
+def test_a_change_still_being_saved_names_the_app_it_belongs_to(hosted, monkeypatch):
     """Two apps never save at once: the second says which one it waits for, and the way to it."""
     hosted(dcr=True)
+    saving, save, write = threading.Event(), threading.Event(), auth.write_credentials
+
+    def held_open(*args, **fields):
+        saving.set()
+        assert save.wait(30)
+        return write(*args, **fields)
+    monkeypatch.setattr(auth, "write_credentials", held_open)
     waiting = connect("Notes")
-    until_waiting(waiting)
-    flow = waiting_flow()
-    assert admissions.hold_target(flow.owner_id, flow.command_id)  # As when the person has just allowed access.
     other = "mcp:curated:linear-mcp"
-    _, second = api.read_item(owner_id="owner", item_id=other)
     try:
+        # The sign-in takes the hold itself, on its own thread: taken from here, its record of the page the person
+        # goes to, still being saved as that page shows, could undo it.
+        approve(until_waiting(waiting))
+        assert saving.wait(10)
+        _, second = api.read_item(owner_id="owner", item_id=other)
         failed = api.start_plan(context(), plan_id=str(uuid4()), item_id=other, digest=second["digest"])
         assert failed["state"] == "failed"
         assert failed["message"] == "Notes is still being set up or signed in to. Finish or stop that, then try again."
         assert failed["blocked_by"] == {"item_id": item_id(), "name": "Notes"}
         dto.InstallPlan.model_validate_json(json.dumps(failed))
         assert "Linear" not in json.dumps(config.read_saved_configuration().document["servers"])  # Nothing saved.
+        save.set()
+        assert signed_in(waiting)["pause"] == "resume"  # The first one's own save went through.
     finally:
+        save.set()
         plans.cancel(context(), waiting)
 
 

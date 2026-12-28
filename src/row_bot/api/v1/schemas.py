@@ -194,6 +194,9 @@ class SubmitPayload(WireModel):
     buy_press: bool = False
     # The sending device's IANA zone ("Europe/London"): "local time" in this turn means it (M10).
     time_zone: str | None = Field(default=None, max_length=64)
+    # The most this turn may run at: the level of the chat it is sent for, from the Row-Bot that made this sandbox.
+    # It only ever narrows the conversation's own.
+    level_limit: Literal["block", "approve", "auto", "full"] | None = None
 
 
 class RenamePayload(WireModel):
@@ -2901,7 +2904,26 @@ class MigrationSource(WireModel):
     place: str | None = Field(default=None, max_length=64)
 
 
-class MigrationSources(WireModel):
+class KeptKey(WireModel):
+    """An old key of the person's that an import replaced, still kept as a backup. Never the key itself."""
+
+    kept_as: str = Field(min_length=1, max_length=256)
+    name: str = Field(max_length=200)
+    kept_at: str = Field(default="", max_length=64)
+    # The same key is the one in use now: only its backup can still be deleted.
+    in_use: bool = False
+
+
+class KeptKeys(WireModel):
+    kept_keys: list[KeptKey] = Field(default_factory=list, max_length=256)
+
+
+class KeptKeyRequest(WireModel):
+    kept_as: str = Field(min_length=1, max_length=256)
+    operation: Literal["restore", "delete"]
+
+
+class MigrationSources(KeptKeys):
     sources: list[MigrationSource] = Field(max_length=4)
 
 
@@ -2991,6 +3013,8 @@ class MigrationReplacedKey(WireModel):
     id: str = Field(max_length=128)
     name: str = Field(max_length=128)
     restored: bool = False
+    # Its backup is still in the key store. When it isn't, the old key can't be put back.
+    available: bool = True
 
 
 class MigrationKeyRestoreRequest(WireModel):
@@ -7586,6 +7610,8 @@ class SandboxStanding(WireModel):
     waiting: list[SandboxWaiting] = Field(max_length=50)
     # One of those is a real payment.
     payment: bool
+    # The loosest level anything there may run at: new chats, its chats and its workflows.
+    level: Literal["block", "approve", "auto", "full"]
 
 
 class RowBotSignInView(WireModel):
@@ -8549,6 +8575,8 @@ class ProviderCredentialState(WireModel):
 
 class ProviderSettingsSnapshot(ProviderCredentialState):
     display_name: str = Field(max_length=256)
+    # Older keys of this provider's that an import replaced, each still kept as a backup.
+    kept_keys: list[KeptKey] = Field(default_factory=list, max_length=256)
 
 
 class ProviderSettingsReviewRequest(WireModel):
@@ -9083,6 +9111,8 @@ class ApprovalPayload(WireModel):
     # person's input, never an approval of an action.
     answers: list[ApprovalAnswer] | None = Field(default=None, max_length=4)
     edit: XPostEdit | None = None
+    # The most the conversation's turn may go on at, as a message's.
+    level_limit: Literal["block", "approve", "auto", "full"] | None = None
 
 
 class DeckSetupPayload(WireModel):
@@ -10819,9 +10849,9 @@ class GenerationActivity(WireModel):
 
 
 class GenerationWait(WireModel):
-    """Before a local model's first word: it is loading into memory, or reading the message (P1-6c)."""
+    """Before a local model's first word: it is being checked, loading into memory, or reading the message (P1-6c)."""
 
-    phase: Literal["loading", "reading"]
+    phase: Literal["checking", "loading", "reading"]
 
 
 class SandboxAsking(WireModel):
@@ -11670,6 +11700,8 @@ class ProjectList(WireModel):
 
 class ProjectCreateRequest(WireModel):
     name: ProjectName
+    # Chosen by the page: the same one again, after a lost answer, makes no second project.
+    project_id: UUID | None = None
     icon: str = Field(default="", max_length=32)
     colour: ProjectColour = ""
     description: str = Field(default="", max_length=200)
@@ -12828,7 +12860,9 @@ class SlashCommandResult(WireModel):
 class ConversationModelStatus(WireModel):
     """What the composer's model pill says about the conversation's model."""
 
-    state: Literal["ready", "unavailable", "missing"]
+    # "checking": Row-Bot hasn't checked this server's model yet, or is checking it. A message can be sent: its
+    # turn waits for the check.
+    state: Literal["ready", "checking", "unavailable", "missing"]
     reason: str = Field(default="", max_length=256)
     fix: Literal["reconnect", "choose"] | None = None
     # A server the person runs (Ollama, or an endpoint they marked Local/private): its models load on demand

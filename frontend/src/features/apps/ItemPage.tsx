@@ -37,6 +37,7 @@ import { usePhone } from '../../ui/on-your-computer';
 import { PhoneBack } from '../projects/PhoneProjects';
 import { PhonePlace, PhonePlaceActions } from '../shell/PhonePlace';
 import { useWorkspaceActions } from '../shell/workspace-actions';
+import SkillPhrases from '../skills/SkillPhrases';
 import AccessSheet, { ToolGroups } from './AccessSheet';
 import { TryInSandbox, useSandboxesOpenHere } from '../settings/TryInSandbox';
 import {
@@ -1065,6 +1066,10 @@ function Detail({
                 ? `Also in these agent profiles: ${about.profiles.join(', ')}.`
                 : 'No agent profile includes it yet.'}
             </p>
+            {/* A skill that came with an app has no words of its own to run it. */}
+            {entry.id.startsWith('skill:') && (
+              <SkillPhrases skillId={entry.id.replace(/^skill:/, '')} />
+            )}
             {files.length > 0 && (
               <Disclosure
                 summary="What's inside"

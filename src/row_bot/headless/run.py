@@ -366,6 +366,7 @@ def drive(thread_id: str, model_ref: str, options: RunOptions, result: RunResult
 
     import row_bot.agent as agent
     from row_bot import waits
+    from row_bot.cancellation import CancellationScope, use_cancellation_scope
     from row_bot.prompts import for_a_command_line_run
     from row_bot.application.conversation_followups import MAX_CARRY_ONS, followup_after, stopped_on_next_step
     from row_bot.tools import registry
@@ -373,8 +374,11 @@ def drive(thread_id: str, model_ref: str, options: RunOptions, result: RunResult
     from row_bot.tools.shell_tool import waits_end_by
 
     tools = [tool.name for tool in registry.get_enabled_tools() if tool.name not in NOT_IN_A_RUN]
+    # As a chat's Stop does, --timeout ends what is going on at that moment too: a request the model hasn't answered
+    # (one that never would be held the run for over an hour), a command it waits for (U52).
     stop = threading.Event()
-    timer = threading.Timer(options.timeout, stop.set) if options.timeout else None
+    scope = CancellationScope(stop)
+    timer = threading.Timer(options.timeout, lambda: scope.cancel("time_limit")) if options.timeout else None
     if timer is not None:
         timer.daemon = True
         timer.start()
@@ -383,7 +387,8 @@ def drive(thread_id: str, model_ref: str, options: RunOptions, result: RunResult
     prompt: str | None = options.task
     carry_ons = 0
     try:
-        with nobody_to_ask(), waits_end_by(options.timeout), for_a_command_line_run():
+        with (use_cancellation_scope(scope), nobody_to_ask(), waits_end_by(options.timeout),
+              for_a_command_line_run()):
             while prompt is not None and result.status == "running":
                 result.turns += 1
                 result.last_reply = ""
