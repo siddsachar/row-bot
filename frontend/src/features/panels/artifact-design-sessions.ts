@@ -260,7 +260,7 @@ export type DesignSessionState = {
   revoked: boolean;
   attempt: DesignAttempt | null;
   recovering: boolean;
-  /** It was looked up, and how it went is still not known. */
+  /** The person had it looked up, and how it went is still not known. */
   stillUnknown: boolean;
   notice: string;
 };
@@ -676,14 +676,15 @@ export function createArtifactDesignSessions(owner: DesignSessionOwner) {
             receipt.artifact_design.code === 'artifact_design_unconfirmed'
           )
             await dispatch(attempt);
-          else if (receipt) update({ stillUnknown: true });
-          else {
+          else if (receipt) {
+            if (!byItself) update({ stillUnknown: true });
+          } else {
             update({ attempt: null, notice: '' });
             form.set('error', NEVER_ARRIVED);
           }
         } catch {
           guard();
-          update({ stillUnknown: true });
+          if (!byItself) update({ stillUnknown: true });
         } finally {
           update({ recovering: false });
         }
