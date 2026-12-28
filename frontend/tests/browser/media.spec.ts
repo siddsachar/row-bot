@@ -594,6 +594,11 @@ for (const width of [1280, 390])
     await newConversation(page);
     await composer(page).fill('rich fixture video');
     await page.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect(
+      page.getByText('Synthetic tools and media are ready.', { exact: true }),
+    ).toBeVisible();
+    // The fixture makes its picture only once released.
+    await releaseProducer(page, (await fixtureState(page)).calls.at(-1)!);
     const open = page.getByRole('button', { name: /^View .* full size$/ });
     await open.first().click();
     const viewer = page.getByRole('dialog');
