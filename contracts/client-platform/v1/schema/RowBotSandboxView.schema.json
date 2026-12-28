@@ -49,6 +49,16 @@
       "default": null,
       "title": "Deletes At"
     },
+    "github": {
+      "default": "none",
+      "enum": [
+        "on",
+        "off",
+        "none"
+      ],
+      "title": "Github",
+      "type": "string"
+    },
     "name": {
       "maxLength": 60,
       "minLength": 1,

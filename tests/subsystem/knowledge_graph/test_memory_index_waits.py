@@ -126,6 +126,26 @@ def test_an_index_made_before_the_first_memory_never_says_the_model_was_removed(
     assert status(kg, {"state": "missing"}) == {"state": "missing", "detail": MODEL_NOT_YET}
 
 
+def test_an_index_emptied_without_the_model_never_says_the_model_was_removed(projection_stack):
+    """5.6's real-user test on a Mac: two memories saved and deleted, the search model never downloaded."""
+    from row_bot.application.settings_snapshot import MODEL_GONE, MODEL_NOT_YET
+    from row_bot.embedding_providers import LocalEmbeddingUnavailable
+
+    kg, embedding, _fingerprint, _config = projection_stack
+    embedding.failure = LocalEmbeddingUnavailable("local_model_missing", "The search model isn't downloaded yet.")
+    for entity in [add(kg, "First fact"), add(kg, "Second fact")]:
+        kg.delete_entity(entity["id"])
+    kg.rebuild_index()  # Nothing to embed: it works without the model.
+    with sqlite3.connect(kg.DB_PATH) as conn:
+        assert conn.execute("SELECT vector_revision FROM knowledge_projection_state").fetchone()[0] > 0
+    assert status(kg, {"state": "missing"}) == {"state": "missing", "detail": MODEL_NOT_YET}
+
+    embedding.failure = None
+    add(kg, "A fact the model read")
+    kg.rebuild_index()
+    assert status(kg, {"state": "missing"})["detail"] == MODEL_GONE
+
+
 def test_the_retry_waits_longer_each_time_and_never_loads_a_model_that_is_not_here():
     from row_bot.memory_index_retry import BACKOFF_SECONDS, Retrier
 

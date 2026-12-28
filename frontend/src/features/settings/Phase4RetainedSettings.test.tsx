@@ -1947,6 +1947,49 @@ it('says the browser runtime is installed once it is, and offers Install only be
   ).toBeVisible();
 });
 
+it.each([
+  { about: false, total_bytes: 322_716_204, words: '323 MB' },
+  { about: true, total_bytes: 300_000_000, words: 'about 300 MB' },
+])(
+  "Row-Bot's own browser says $words before Install, and never 0% while it downloads (U36)",
+  async ({ words, ...size }) => {
+    mutation.page = 'system';
+    let running = false;
+    mutation.downloads = vi.fn(async () => ({
+      schema_version: 1 as const,
+      downloads: [
+        { field: 'browser.install' as const, done_bytes: 0, running, ...size },
+      ],
+    }));
+    mutation.execute = vi.fn(() => {
+      running = true;
+      return new Promise<SettingsMutationReceipt>(() => {});
+    });
+    render(
+      <SystemSnapshotPanel
+        snapshot={{
+          ...snapshot.system,
+          browser: {
+            ...snapshot.system.browser,
+            runtime_state: 'not_installed',
+          },
+        }}
+        mutation={mutation}
+      />,
+    );
+    openSetup();
+    expect(await screen.findByText(`${words} download`)).toBeVisible();
+    expect(mutation.execute).not.toHaveBeenCalled();
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Install browser runtime' }),
+    );
+    expect(await screen.findByText(`Downloading ${words}…`)).toBeVisible();
+    expect(
+      screen.getByRole('progressbar', { name: 'Downloading the browser…' }),
+    ).not.toHaveAttribute('value');
+  },
+);
+
 it('keeps System install network tunnel and OS actions explicit and reviewed', async () => {
   mutation.page = 'system';
   render(
@@ -2637,7 +2680,10 @@ it('the search model says its size, then how far its download is (N28)', async (
     />,
   );
   fireEvent.click(screen.getByText('Search index'));
-  expect(await screen.findByText('671 MB download')).toBeVisible();
+  // Beside both of its Download buttons: the model's own and the memories' (U36).
+  const sizes = await screen.findAllByText('671 MB download');
+  expect(sizes).toHaveLength(2);
+  sizes.forEach((size) => expect(size).toBeVisible());
   fireEvent.click(
     screen.getByRole('button', { name: 'download search model' }),
   );

@@ -1215,6 +1215,33 @@ it('never traps a deep link or "Set up later" in Setup', async () => {
   }
 });
 
+it('remembers "Set up later" in a new window, for this Row-Bot only and until it has a model', async () => {
+  const without = onboarding({ setup_complete: false, needs_model: true });
+  sessionStorage.removeItem('row-bot:setup-later:v1');
+  localStorage.setItem('row-bot:setup-later:v1', 'server-a');
+  try {
+    mock.controller.onboarding.mockResolvedValue(without);
+    show();
+    await screen.findByRole('region', { name: 'Continue setup' });
+    expect(location()).toBe('/');
+    cleanup();
+    // Another Row-Bot at this address was never put off.
+    localStorage.setItem('row-bot:setup-later:v1', 'server-b');
+    show();
+    await waitFor(() => expect(location()).toBe('/setup'));
+    cleanup();
+    localStorage.setItem('row-bot:setup-later:v1', 'server-a');
+    mock.controller.onboarding.mockResolvedValue(onboarding());
+    show();
+    await screen.findByRole('tablist', { name: 'Home capabilities' });
+    await waitFor(() =>
+      expect(localStorage.getItem('row-bot:setup-later:v1')).toBeNull(),
+    );
+  } finally {
+    localStorage.removeItem('row-bot:setup-later:v1');
+  }
+});
+
 const optionalSetup = onboarding({
   dismissed_home_card: false,
   steps: [

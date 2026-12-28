@@ -85,7 +85,7 @@ it('reads phrases from comma-separated words and says when there are too many', 
     target: { value: 'a, b, c, d' },
   });
   expect(seen.at(-1)).toEqual(['a', 'b', 'c']);
-  expect(screen.getByText('Up to 3 phrases.')).toBeInTheDocument();
+  expect(screen.getByRole('alert')).toHaveTextContent('Not saved: d.');
   expect(screen.getByLabelText('Say to run')).toHaveAttribute(
     'aria-invalid',
     'true',

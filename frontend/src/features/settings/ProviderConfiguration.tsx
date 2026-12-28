@@ -273,6 +273,8 @@ export type ProviderConfigurationProps = {
   addFromGallery?: boolean;
   /** Open "Add custom endpoint" once the list has loaded (Setup's link). */
   autoAdd?: boolean;
+  /** That form was saved or closed: the link is used up. */
+  onAutoAdded?: () => void;
   /** Open this saved endpoint at Vision input (the message box's "Open endpoint"). */
   openVisionInput?: string | null;
   /** It opened, or there is no such endpoint any more: the link is used up. */
@@ -331,9 +333,15 @@ export default function ProviderConfiguration(
   const { page, fields, pending, operation } = state;
   const locked = !!state.busy || !!pending || !state.active;
   const autoAdded = useRef(false);
+  const { autoAdd, onAutoAdded } = props;
   useEffect(() => {
-    if (!props.autoAdd || autoAdded.current || !page || locked || state.editing)
-      return;
+    if (!autoAdd || state.editing || !autoAdded.current) return;
+    onAutoAdded?.();
+  }, [autoAdd, onAutoAdded, state.editing]);
+  useEffect(() => {
+    // A form left open while another page was read is still the link's.
+    if (props.autoAdd && state.editing) autoAdded.current = true;
+    if (!props.autoAdd || autoAdded.current || !page || locked) return;
     autoAdded.current = true;
     const known = serverTypes(page).some(
       (type) => type.value === props.addProfile,

@@ -64,7 +64,11 @@ import ConversationActions, {
   type ConversationActionsApi,
 } from '../settings/ConversationActions';
 import { ConversationGlyph } from './ConversationGlyph';
-import { deleteWithUndo, useDeletingConversations } from './delete-with-undo';
+import {
+  DELETE_WORDS,
+  deleteWithUndo,
+  useDeletingConversations,
+} from './delete-with-undo';
 import { listPlace, useListPlace } from './list-place';
 import { useLongPress } from './long-press';
 import {
@@ -266,16 +270,7 @@ function PhoneRow({
 }) {
   const item = useRef<HTMLLIElement>(null);
   const [pressed, setPressed] = useState(false);
-  // The lift that ends a long-press must not also open the chat.
-  const longPressed = useRef(false);
-  useLongPress(
-    item,
-    () => {
-      longPressed.current = true;
-      setPressed(true);
-    },
-    !selecting,
-  );
+  useLongPress(item, () => setPressed(true), !selecting);
   const title = titleOf(row);
   const date = shortTime(row.updated_at, now);
   const body = (
@@ -304,9 +299,6 @@ function PhoneRow({
       ref={item}
       className="phone-row"
       data-selected={checked || pressed || undefined}
-      onTouchStart={() => {
-        longPressed.current = false;
-      }}
       onContextMenu={(event) => {
         if (selecting) return;
         event.preventDefault();
@@ -334,14 +326,7 @@ function PhoneRow({
         <Link
           className="phone-row-main"
           to={`/conversations/${encodeURIComponent(row.id)}`}
-          onClick={(event) => {
-            if (!longPressed.current) {
-              onOpen(event);
-              return;
-            }
-            longPressed.current = false;
-            event.preventDefault();
-          }}
+          onClick={onOpen}
         >
           <span className="phone-row-icon" aria-hidden>
             <ConversationGlyph row={row} size={18} />
@@ -909,8 +894,7 @@ export default function ConversationLibrary({
     overlay.open({
       kind: 'alert',
       title: `Delete '${title}'?`,
-      description:
-        'This removes the conversation history. Bound designs and workspaces remain. Running work must stop before deletion can finish.',
+      description: DELETE_WORDS,
       confirmLabel: 'Delete conversation',
       returnFocusTo: opener,
       onConfirm: () => {
@@ -967,7 +951,7 @@ export default function ConversationLibrary({
       kind: 'alert',
       title: `Delete ${reviewed.length} conversation${reviewed.length === 1 ? '' : 's'}?`,
       description:
-        'This removes selected conversation histories. Bound designs and workspaces remain. Running work must stop before deletion can finish.',
+        "This deletes their messages and attachments, and stops anything still running in them. Designs and code folders they used stay. You can't undo this.",
       content: (
         <p>
           Selected:{' '}
@@ -1509,7 +1493,13 @@ export default function ConversationLibrary({
               className="library-list-loading"
             />
           ) : matching.length === 0 ? (
-            <p>Nothing in this filter.</p>
+            <p>
+              {filter !== 'all'
+                ? 'Nothing in this filter.'
+                : project && project !== 'none'
+                  ? 'No chats in this project yet.'
+                  : 'No chats yet.'}
+            </p>
           ) : (
             <div
               ref={list}

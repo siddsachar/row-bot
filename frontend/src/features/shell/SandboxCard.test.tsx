@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import type { ClientController } from '../../api/controller';
@@ -104,6 +104,24 @@ it('says when a running sandbox has no model yet', async () => {
   expect(card).toHaveTextContent(
     'No model yet: open it and sign in to a provider there',
   );
+});
+
+it('stops saying a sandbox has no model once one was chosen in its own window', async () => {
+  const { controller } = setup(
+    page([box({ needs_model: true })]),
+    page([box({ needs_model: false })]),
+  );
+  expect(await screen.findByText(/No model yet/)).toBeVisible();
+  // Back from the sandbox's window.
+  await act(async () => {
+    fireEvent.focus(window);
+  });
+  expect(screen.queryByText(/No model yet/)).toBeNull();
+  // With a model there is nothing left to look for.
+  await act(async () => {
+    fireEvent.focus(window);
+  });
+  expect(controller.rowBotSandboxes).toHaveBeenCalledTimes(2);
 });
 
 it('makes one card per sandbox from a sandbox step', () => {

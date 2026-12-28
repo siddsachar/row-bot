@@ -1449,6 +1449,18 @@ def _keep_link_handler(layout: install_layout.InstallLayout) -> None:
         logger.debug("Could not register row-bot:// install links", exc_info=True)
 
 
+def _verify_install(layout: install_layout.InstallLayout, port: int, alive: Callable[[], bool]) -> None:
+    """Verify this version once it is ready; then Windows' Apps list names it, after a background update too."""
+    install_layout.verify_when_ready(layout, port, alive=alive)
+    if layout.kind is not install_layout.InstallKind.WINDOWS or layout.root is None or layout.version is None:
+        return
+    state = install_layout.read_state(layout.root)
+    if state is not None and state.active == layout.version and not state.pending_verification:
+        from row_bot.updates import apps_entry
+
+        apps_entry.keep(layout.root, layout.version)
+
+
 def _verify_install_when_ready(port: int, server: object) -> threading.Thread | None:
     """Clear the install's ``pending_verification`` once this server answers ``/readyz``.
 
@@ -1465,9 +1477,8 @@ def _verify_install_when_ready(port: int, server: object) -> threading.Thread | 
         return None
     _keep_link_handler(layout)
     thread = threading.Thread(
-        target=install_layout.verify_when_ready,
-        args=(layout, port),
-        kwargs={"alive": lambda: bool(getattr(server, "is_alive", False))},
+        target=_verify_install,
+        args=(layout, port, lambda: bool(getattr(server, "is_alive", False))),
         daemon=True,
         name="row-bot-install-verify",
     )
