@@ -62,7 +62,7 @@ import ProviderSettingsPanel from '../settings/ProviderSettingsPanel';
 import { RECOMMENDED_KEY_PROVIDERS } from '../settings/provider-keys';
 import { BillingTag } from './ModelList';
 import { useWorkspaceActions } from './workspace-actions';
-import { markFirstChat } from './first-chat';
+import { importWaiting, keepImportWaiting, markFirstChat } from './first-chat';
 import { modelUsable } from './model-choices';
 import { DESKTOP_APP_URL, OWN_MODEL_SERVER_GUIDE } from './hosted-links';
 import HostTrialNote from './HostTrialNote';
@@ -1176,7 +1176,7 @@ function HostedChoices({
   return (
     <section className="first-run first-run-hosted" aria-label="First run">
       <header className="first-run-header">
-        <h1>How should Row-Bot think?</h1>
+        <StepTitle>How should Row-Bot think?</StepTitle>
         <p>
           Sign in with a plan you already have, or try it free. You can add
           others later.
@@ -1367,6 +1367,25 @@ function HostedChoices({
 }
 
 /**
+ * A step's title. When the step before it took the focused button away, or the
+ * page just opened, the title takes the focus: it is read out, and Tab goes on
+ * from here instead of from the top of the page (U48).
+ */
+function StepTitle({ children }: { children: ReactNode }) {
+  const title = useRef<HTMLHeadingElement>(null);
+  const words = [children].flat().join('');
+  useEffect(() => {
+    if (!document.activeElement || document.activeElement === document.body)
+      title.current?.focus({ preventScroll: true });
+  }, [words]);
+  return (
+    <h1 ref={title} tabIndex={-1}>
+      {children}
+    </h1>
+  );
+}
+
+/**
  * The first run (decision 10): one question, "How should Row-Bot think?".
  * The pick becomes the default, a quick test runs, then Home opens. The only
  * extra step is an import offer when another assistant's data is found.
@@ -1395,11 +1414,22 @@ export default function FirstRun({
   const [chatgptRoute, setChatgptRoute] = useState<ChatGptRoute>('codex');
   const chosen = subscription === 'codex' ? chatgptRoute : subscription;
   const [keyProvider, setKeyProvider] = useState<string | null>(null);
-  const [step, setStep] = useState<Step>({ kind: 'pick' });
+  // A reload at the import question asks it again.
+  const [waitingImport] = useState(importWaiting);
+  const [step, setStep] = useState<Step>(
+    waitingImport ? { kind: 'import' } : { kind: 'pick' },
+  );
   const [checkingClaude, setCheckingClaude] = useState(false);
   // A hosted sign-in whose provider had no model ready to start on: its list.
   const [listed, setListed] = useState<string | null>(null);
-  const importSources = useRef(snapshot.import_sources ?? []);
+  const importSources = useRef(waitingImport ?? snapshot.import_sources ?? []);
+  const asking = step.kind === 'import';
+  useEffect(() => {
+    if (!asking) return;
+    keepImportWaiting(importSources.current);
+    // Answered, or the person went elsewhere; a reload doesn't get here.
+    return () => keepImportWaiting(null);
+  }, [asking]);
   const connected = useMemo(
     () =>
       new Set(
@@ -1479,9 +1509,16 @@ export default function FirstRun({
     }
     void controller.refreshChoices().catch(() => undefined);
     if (importSources.current.length) setStep({ kind: 'import' });
-    else if (workspace?.newChat) {
-      // Straight into a chat with one suggested first message (U3; on the
-      // desktop too, First run P2-2): the "it works" moment.
+    else openFirstChat();
+  }
+
+  /**
+   * Straight into a chat with one suggested first message (U3; on the desktop
+   * too, First run P2-2): the "it works" moment.
+   */
+  function openFirstChat() {
+    keepImportWaiting(null);
+    if (workspace?.newChat) {
       markFirstChat();
       workspace.newChat();
     } else navigate('/', { replace: true });
@@ -1515,13 +1552,13 @@ export default function FirstRun({
     return (
       <section className="first-run" aria-label="First run">
         <header className="first-run-header">
-          <h1>
+          <StepTitle>
             {step.kind === 'testing'
               ? 'Checking the model'
               : step.onlyLooks
                 ? 'This window can only look'
                 : 'That model didn’t answer'}
-          </h1>
+          </StepTitle>
         </header>
         {step.kind === 'testing' && step.connected && (
           <p className="first-run-connected" role="status">
@@ -1566,7 +1603,7 @@ export default function FirstRun({
     return (
       <section className="first-run" aria-label="First run">
         <header className="first-run-header">
-          <h1>Bring your {source.label} data along?</h1>
+          <StepTitle>Bring your {source.label} data along?</StepTitle>
           <p>
             Row-Bot found {source.label} {place.on}. Import its memories,
             persona and skills now, or later from Settings › Data.
@@ -1575,13 +1612,16 @@ export default function FirstRun({
         <div className="actions">
           <Button
             variant="primary"
-            onClick={() => navigate('/settings/data#migration')}
+            onClick={() => {
+              keepImportWaiting(null);
+              // The first chat after the import still has its suggestion.
+              markFirstChat();
+              navigate('/settings/data#migration');
+            }}
           >
             Import from {source.label}
           </Button>
-          <Button onClick={() => navigate('/', { replace: true })}>
-            Not now
-          </Button>
+          <Button onClick={openFirstChat}>Not now</Button>
         </div>
       </section>
     );
@@ -1647,7 +1687,7 @@ export default function FirstRun({
   return (
     <section className="first-run" aria-label="First run">
       <header className="first-run-header">
-        <h1>How should Row-Bot think?</h1>
+        <StepTitle>How should Row-Bot think?</StepTitle>
         <p>
           Pick one to get started. The model you choose becomes the default; you
           can add others later.
