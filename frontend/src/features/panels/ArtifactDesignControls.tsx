@@ -8,6 +8,7 @@ import {
 import {
   DesignFormSession,
   type DesignFormState,
+  NEVER_ARRIVED,
 } from './artifact-design-sessions';
 import {
   Image as ImageGlyph,
@@ -191,6 +192,8 @@ export type DesignControlsProps = {
   }>;
 };
 
+const UNREACHABLE =
+  'Row-Bot can’t be reached, so nothing was changed. Your choice is kept here: apply it again once it’s back.';
 const colors = [
   ['primary_color', 'Primary colour'],
   ['secondary_color', 'Secondary colour'],
@@ -570,7 +573,7 @@ export default function ArtifactDesignControls(props: DesignControlsProps) {
       }
       setError(
         failure(reason).code === 'network_unavailable'
-          ? 'Row-Bot can’t be reached, so nothing was changed. Your choice is kept here: apply it again once it’s back.'
+          ? UNREACHABLE
           : "That change wasn't confirmed. Reload the design before trying again.",
       );
     } finally {
@@ -819,6 +822,12 @@ export default function ArtifactDesignControls(props: DesignControlsProps) {
   const pendingFields = retained.dirtyFields.filter((field) =>
     ['brand', 'styles'].includes(field),
   );
+  // Nothing was changed, and the choice is still here: one press sends it.
+  const kept =
+    [NEVER_ARRIVED, UNREACHABLE].includes(error) &&
+    pendingFields.length > 0 &&
+    !staleDraft &&
+    !props.blocked;
   const status = saving
     ? 'Saving…'
     : notice === 'Changes saved.'
@@ -865,19 +874,33 @@ export default function ArtifactDesignControls(props: DesignControlsProps) {
         <ErrorState
           title="That didn't work"
           action={
-            <Button
-              disabled={saving}
-              onClick={() => {
-                // The design shown and these controls are both read again.
-                props.onReload();
-                setReload((value) => value + 1);
-              }}
-            >
-              Retry
-            </Button>
+            kept ? (
+              <Button
+                disabled={saving}
+                onClick={() => {
+                  if (pendingFields.includes('brand')) commit('brand');
+                  if (pendingFields.includes('styles')) commit('styles');
+                }}
+              >
+                Apply it again
+              </Button>
+            ) : (
+              <Button
+                disabled={saving}
+                onClick={() => {
+                  // The design shown and these controls are both read again.
+                  props.onReload();
+                  setReload((value) => value + 1);
+                }}
+              >
+                Retry
+              </Button>
+            )
           }
         >
           {error}
+          {error === NEVER_ARRIVED &&
+            (kept ? ' Your choice is kept here.' : ' Make it again.')}
         </ErrorState>
       )}
       {view === 'selection' && element && described && KindIcon && (
