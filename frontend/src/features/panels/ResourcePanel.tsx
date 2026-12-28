@@ -470,10 +470,15 @@ function ResourcePanel({
     () => resourceApi(controller, conversation, binding),
     [controller, conversation, binding],
   );
-  if (loading) return <Skeleton label="Opening resource" />;
-  const resource = workspace?.resources.find(
-    (r) => r.resource_ref === reference,
-  );
+  const found = workspace?.resources.find((r) => r.resource_ref === reference);
+  // Its chat opens again after a lost line: an open design stays as it was,
+  // with what is written in it.
+  const [shown, setShown] = useState<ResourceView | null>(null);
+  const known = selected !== conversation ? null : loading ? shown : found;
+  if ((known ?? null) !== shown) setShown(known ?? null);
+  if (loading && known?.binding.kind !== 'artifact')
+    return <Skeleton label="Opening resource" />;
+  const resource = known;
   // Workspace authority arrives before the layout's descriptor reconciliation.
   // Validate its current revision against the panel's stable identity in this
   // render so a revision-only refresh does not destroy the mounted preview.
@@ -493,7 +498,7 @@ function ResourcePanel({
     !validResourcePanelInstance(
       currentPanel,
       conversation,
-      workspace?.resources ?? [],
+      loading ? [resource] : (workspace?.resources ?? []),
     )
   )
     return (

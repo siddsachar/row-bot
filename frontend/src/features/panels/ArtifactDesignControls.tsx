@@ -569,7 +569,9 @@ export default function ArtifactDesignControls(props: DesignControlsProps) {
         return;
       }
       setError(
-        "That change wasn't confirmed. Reload the design before trying again.",
+        failure(reason).code === 'network_unavailable'
+          ? 'Row-Bot can’t be reached, so nothing was changed. Your choice is kept here: apply it again once it’s back.'
+          : "That change wasn't confirmed. Reload the design before trying again.",
       );
     } finally {
       if (operation.current === token) {

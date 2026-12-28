@@ -22,7 +22,7 @@ const snapshot: WorkspaceEditableFile = {
 function fixture() {
   const state = {
     selectedConversationId: 'chat',
-    handshake: { client_session_id: 'session' },
+    handshake: { client_session_id: 'session', instance_id: 'instance' },
     workspace: {
       conversation_id: 'chat',
       revision: '3',
@@ -171,11 +171,34 @@ it('revalidates current binding after receipt lookup before any retry dispatch',
   expect(holder.pending!.command).toBe(original);
 });
 
-it('rejects renewed authentication and cannot recreate the prior command under a new session', async () => {
+it('sends the same save again under a new session of the same person', async () => {
   const { controller, state, save } = fixture();
   controller.command.mockRejectedValue(new TypeError('lost response'));
   await expect(save(snapshot, 'retained')).rejects.toThrow();
+  const original = controller.command.mock.calls[0][1] as Record<
+    string,
+    unknown
+  >;
   state.handshake.client_session_id = 'new-session';
+  controller.receipt.mockRejectedValue({ code: 'not_found' });
+  controller.retryCommand.mockResolvedValue({
+    status: 'completed',
+    workspace_edit: { ...snapshot, status: 'saved' },
+  });
+  expect(await save(snapshot, 'retained')).toMatchObject({ status: 'saved' });
+  expect(controller.command).toHaveBeenCalledOnce();
+  expect(controller.retryCommand.mock.calls[0][1]).toMatchObject({
+    command_id: original.command_id,
+    payload: original.payload,
+    client_session_id: 'new-session',
+  });
+});
+
+it('cannot recreate the prior command on another Row-Bot', async () => {
+  const { controller, state, save } = fixture();
+  controller.command.mockRejectedValue(new TypeError('lost response'));
+  await expect(save(snapshot, 'retained')).rejects.toThrow();
+  state.handshake.instance_id = 'another';
   await expect(save(snapshot, 'retained')).rejects.toMatchObject({
     code: 'resource_binding_revoked',
   });

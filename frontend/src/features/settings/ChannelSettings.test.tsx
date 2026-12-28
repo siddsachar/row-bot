@@ -583,6 +583,46 @@ it('retains an uncertain original and checks it without another review', async (
   expect(props.review).toHaveBeenCalledTimes(1);
 });
 
+it('after a new sign-in never repeats an unconfirmed action by itself', async () => {
+  const props = options();
+  props.execute.mockRejectedValue(Error('synthetic response loss'));
+  render(<ChannelSettings {...props} />);
+  await openSyntheticChannel();
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Connect Synthetic Slack' }),
+  );
+  await screen.findByRole('button', { name: 'Check original channel action' });
+  await waitFor(() => expect(props.session.getSnapshot().busy).toBe(''));
+  props.load.mockClear();
+  act(() => props.session.signedOut());
+  expect(await screen.findByText(/This may already be saved/)).toBeVisible();
+  expect(
+    screen.queryByRole('button', { name: 'Check original channel action' }),
+  ).toBeNull();
+  await waitFor(() => expect(props.load).toHaveBeenCalled());
+  expect(props.execute).toHaveBeenCalledOnce();
+});
+
+it('after a new sign-in keeps a typed setting and drops a typed token', async () => {
+  const props = options();
+  const channel = page.items[0];
+  const secret = channel.fields.find(
+    (field) => field.field_type === 'password',
+  )!;
+  const plain = { ...secret, key: 'plain', field_type: 'text' as const };
+  const { session } = props;
+  session.update({
+    page: { ...page, items: [{ ...channel, fields: [secret, plain] }] },
+  });
+  session.setDraft(`${channel.channel_id}:${secret.key}`, 'private-token');
+  session.setDraft(`${channel.channel_id}:plain`, 'Typed name');
+  expect(session.hasRetained()).toBe(true);
+  session.signedOut();
+  expect(session.getSnapshot().drafts).toEqual({
+    [`${channel.channel_id}:plain`]: 'Typed name',
+  });
+});
+
 it('stops waiting for an action that was cut short, and says where to look', async () => {
   const props = options();
   props.execute

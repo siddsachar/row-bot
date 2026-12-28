@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { MAY_BE_SAVED } from '../../api/behind-page';
 import { Button, ErrorState, Field, Input, Select } from '../../ui/primitives';
 import { humanizeToken } from '../../ui/format';
 
@@ -278,6 +279,20 @@ export function createKnowledgeEditorSession(
         accept(command, result);
         return result;
       }),
+    /** The draft stays; a save that waited for its answer is let go of, never sent again by itself. */
+    signedOut() {
+      epoch++;
+      operation = null;
+      attempt = null;
+      reviewedPayload = null;
+      emit({
+        review: null,
+        receipt: null,
+        busy: false,
+        pending: false,
+        error: state.pending ? MAY_BE_SAVED : '',
+      });
+    },
     purge() {
       epoch++;
       target = null;

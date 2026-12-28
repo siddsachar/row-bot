@@ -1,3 +1,4 @@
+import { personBehind } from '../../api/behind-page';
 import type { ClientController } from '../../api/controller';
 import { clientError } from '../../api/errors';
 import type {
@@ -23,10 +24,7 @@ export function workspaceEdits(
   binding: string,
   owner: WorkspaceEditAttemptOwner = { pending: null },
 ) {
-  const authentication = controller.getSnapshot().handshake;
-  const session = authentication?.client_session_id;
-  const server = authentication?.server_epoch;
-  const instance = authentication?.instance_id;
+  const person = personBehind(controller.getSnapshot());
   return async (
     source: WorkspaceEditableFile,
     content: string,
@@ -39,9 +37,7 @@ export function workspaceEdits(
       );
       if (
         !state.handshake ||
-        state.handshake.client_session_id !== session ||
-        state.handshake.server_epoch !== server ||
-        state.handshake.instance_id !== instance ||
+        personBehind(state) !== person ||
         state.selectedConversationId !== conversation ||
         state.workspace?.conversation_id !== conversation ||
         !resource?.available ||
@@ -108,7 +104,9 @@ export function workspaceEdits(
         }
       }
       if (receipt?.status !== 'completed' && receipt?.status !== 'rejected') {
-        authorize(true);
+        const now = authorize(true);
+        // A new connection can have a session of its own; it is still the same save.
+        attempt.command.client_session_id = now.handshake!.client_session_id;
         receipt = retry
           ? await controller.retryCommand(
               conversation,

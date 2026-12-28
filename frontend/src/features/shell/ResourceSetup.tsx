@@ -17,6 +17,7 @@ import type {
   ResourceChoice,
   ResourceChoicePage,
 } from '../../api/types';
+import { lastKnown } from '../../api/behind-page';
 import { clientError } from '../../api/errors';
 import { usePlace, type PlaceWords } from '../../api/place';
 import { useClientState, useRuntime } from '../../runtime';
@@ -182,7 +183,9 @@ export default function ResourceSetup({
 }) {
   const place = usePlace();
   const { controller, platform } = useRuntime();
-  const client = useClientState('handshake', 'status');
+  const seen = useClientState('handshake', 'lastHandshake', 'status');
+  // What is written here stays its Row-Bot's while the line is down.
+  const client = { status: seen.status, handshake: lastKnown(seen) };
   const overlay = useOverlay();
   const navigate = useNavigate();
   const location = useLocation();

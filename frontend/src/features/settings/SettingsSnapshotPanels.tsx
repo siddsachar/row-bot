@@ -67,6 +67,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
+import { onSignedOut, personBehind } from '../../api/behind-page';
 import { clientError, cutShort } from '../../api/errors';
 import { useWakeWordAvailable } from '../voice/WakeWord';
 import { announceWakeWord } from '../voice/wake-word';
@@ -153,6 +154,16 @@ export type SettingsPage = SettingsMutationRequest['page'];
 export type SettingsValue = SettingsMutationRequest['value'];
 export class SettingsDraftOwner {
   private readonly values = new Map<string, SettingsValue>();
+  private readonly secrets = new Set<string>();
+
+  /** What is typed in this field is a key: it goes with the sign-in. */
+  holdsSecret(page: SettingsPage, field: string) {
+    this.secrets.add(`${page}:${field}`);
+  }
+
+  forgetSecrets() {
+    this.secrets.forEach((field) => this.values.delete(field));
+  }
 
   has(page: SettingsPage, field: string) {
     return this.values.has(`${page}:${field}`);
@@ -177,6 +188,29 @@ export class SettingsDraftOwner {
   clear() {
     this.values.clear();
   }
+}
+/**
+ * What is typed on a settings page and not saved: it stays for the person who
+ * typed it, over a lost line and a new sign-in, and is nobody else's. A key
+ * stays over a lost line only.
+ */
+export function useSettingsDrafts(
+  state: Parameters<typeof personBehind>[0],
+): SettingsDraftOwner {
+  const now = personBehind(state);
+  const [kept, setKept] = useState(() => ({
+    person: now,
+    owner: new SettingsDraftOwner(),
+  }));
+  useEffect(() => onSignedOut(() => kept.owner.forgetSecrets()), [kept.owner]);
+  // While Row-Bot refuses this page nobody is behind it, and its fields are hidden.
+  if (!now || kept.person === now) return kept.owner;
+  const next = {
+    person: now,
+    owner: kept.person ? new SettingsDraftOwner() : kept.owner,
+  };
+  setKept(next);
+  return next.owner;
 }
 export type SettingsMutationIO = {
   revision: string;
@@ -1747,6 +1781,11 @@ function SecretSetting({
   const [editing, setEditing] = useState(() =>
     mutation.drafts.has(mutation.page, field),
   );
+  const { drafts, page } = mutation;
+  useEffect(() => {
+    drafts.holdsSecret(page, field);
+    return onSignedOut(() => setEditing(false));
+  }, [drafts, page, field]);
   const tail = maskedTail(fingerprint);
   const place = usePlace();
   const where = credentialSourceLabel(
@@ -5647,6 +5686,7 @@ function GoogleAccount({
   const wrongClient = auth?.snapshot?.sign_in_blocker === 'redirect_not_listed';
   const [clientId, setClientId] = useState('');
   const [clientSecret, setClientSecret] = useState('');
+  useEffect(() => onSignedOut(() => setClientSecret('')), []);
   // A client saved here this visit: after an ended Testing sign-in, signing
   // in leads only once step 2 has a new client (the fix comes first).
   const [newClient, setNewClient] = useState(false);
