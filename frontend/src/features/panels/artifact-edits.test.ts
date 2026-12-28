@@ -130,7 +130,7 @@ it('sends the same edit again in the session of a connection made again (U37)', 
   await expect(edit(payload, 'resource-version')).rejects.toThrow();
   controller.receipt.mockRejectedValue({ code: 'not_found' });
   controller.retryCommand.mockResolvedValue({ status: 'completed' });
-  state.handshake.client_session_id = 'next session';
+  state.handshake = { client_session_id: 'next session' };
 
   await edit(payload, 'resource-version');
 
