@@ -19,6 +19,7 @@ import type {
 } from '../../api/types';
 import { clientError } from '../../api/errors';
 import { useRuntime } from '../../runtime';
+import { useNearScreen } from '../../ui/near-screen';
 import { useOverlay } from '../../ui/overlays';
 import {
   Button,
@@ -48,15 +49,18 @@ const NONE: DeletedChatFile[] = [];
 /**
  * A small server thumbnail: a picture's, or a video's frame half a second in
  * (I20) under a play mark. Anything else, or without one, its kind's icon.
+ * It is read once its tile can be seen: a chat's details stay mounted while
+ * they are closed.
  */
 export function OutputThumb({ output }: { output: OutputView }) {
   const { controller } = useRuntime();
   const [src, setSrc] = useState('');
   const video = output.kind === 'video';
   const drawn = video || output.kind === 'image';
+  const [holder, near] = useNearScreen<HTMLSpanElement>(drawn);
   useEffect(() => {
     setSrc('');
-    if (!drawn) return;
+    if (!drawn || !near) return;
     const abort = new AbortController();
     let url = '';
     controller.attachmentThumbnail(output.ref, abort.signal).then(
@@ -71,7 +75,7 @@ export function OutputThumb({ output }: { output: OutputView }) {
       abort.abort();
       if (url) URL.revokeObjectURL(url);
     };
-  }, [controller, drawn, output.ref]);
+  }, [controller, drawn, near, output.ref]);
   const play = video && (
     <span className="context-output-play">
       <Play size={14} fill="currentColor" />
@@ -91,7 +95,11 @@ export function OutputThumb({ output }: { output: OutputView }) {
   // A film's voice line by a microphone, its music by a note.
   const Icon = voiceLineOf(output) ? Mic : OUTPUT_ICONS[output.kind];
   return (
-    <span className="context-output-thumb context-output-glyph" aria-hidden>
+    <span
+      ref={holder}
+      className="context-output-thumb context-output-glyph"
+      aria-hidden
+    >
       {play || <Icon size={20} />}
     </span>
   );
