@@ -1435,7 +1435,7 @@ it('a chat’s menu in the list forgets what Row-Bot learned from it; an incogni
       await screen.findByRole('button', { name: `Actions for ${title}` }),
     );
     const names = menuNames(await screen.findByRole('menu'));
-    expect(names.some((name) => name.startsWith('Forget what'))).toBe(shown);
+    expect(names.some((name) => name?.startsWith('Forget what'))).toBe(shown);
     await user.keyboard('{Escape}');
   }
 });
