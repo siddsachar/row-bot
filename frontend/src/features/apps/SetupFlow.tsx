@@ -54,6 +54,14 @@ const VERBS: Record<string, string> = {
   switch: 'Switch',
 };
 
+/** Whether the person can stop it now: it waits for something, or the step under way can be stopped. */
+export const canStop = (plan: InstallPlan | null) =>
+  plan?.state === 'paused' ||
+  (plan?.state === 'running' &&
+    Boolean(
+      plan.steps.find((item) => item.id === plan.current_step)?.can_stop,
+    ));
+
 type Target = { itemId: string; revision: string; name: string };
 
 /** One plan at a time: review, consent, then the server runs it while this polls. */
@@ -83,6 +91,8 @@ export function usePlan(
   const watched = useRef(false);
   const carried = useRef('');
   const failures = useRef(0);
+  // A setup found again on coming back: its sign-in page opened when it began, so the person opens it here.
+  const foundAgain = useRef(false);
   const [missed, setMissed] = useState(0);
   const changed = useRef(onChanged);
   changed.current = onChanged;
@@ -107,8 +117,10 @@ export function usePlan(
         cleanup,
       });
       if (action) setLabel(action);
-      if (value.plan_id) setPlan(value);
-      else {
+      if (value.plan_id) {
+        foundAgain.current = true;
+        setPlan(value);
+      } else {
         // Looking things up only, except that signing in again starts from what they chose before, and Switch from
         // what the current connection may do, so allowing changes isn't lost unnoticed. An app whose reviewed way
         // says making things is its main job can use credits too, as each ticked box says; nothing that changes the
@@ -150,6 +162,7 @@ export function usePlan(
             }
           : {}),
       });
+      foundAgain.current = false;
       setChose(asksAccess(consent));
       setConsent(null);
       setPlan(started);
@@ -162,6 +175,7 @@ export function usePlan(
         revision: target.revision,
         intent: intent as InstallPlan['intent'],
       });
+      foundAgain.current = Boolean(value.plan_id);
       setPlan(
         value.plan_id
           ? value
@@ -186,6 +200,7 @@ export function usePlan(
     run(async () => {
       if (!plan?.plan_id) return;
       const again = plan.state === 'uncertain' ? plan.plan_id : '';
+      foundAgain.current = false;
       try {
         setPlan(await controller.continueInstallPlan(plan.plan_id, body));
       } finally {
@@ -267,6 +282,7 @@ export function usePlan(
   }, [planId, state, pause, plan, controller, missed]);
   return {
     plan,
+    foundAgain,
     consent,
     label,
     busy,
@@ -586,12 +602,13 @@ export function PlanProgress({
     (step?.sign_in?.delivery ?? 'this_computer') === 'this_computer'
       ? step?.sign_in?.authorization_url
       : '';
+  const { foundAgain } = control;
   useEffect(() => {
-    if (url && opened.current !== url) {
+    if (url && opened.current !== url && !foundAgain.current) {
       opened.current = url;
       void platform.openExternal(url);
     }
-  }, [url, platform]);
+  }, [url, platform, foundAgain]);
   if (!plan) return null;
   if (plan.state === 'uncertain')
     return (
@@ -612,12 +629,11 @@ export function PlanProgress({
     plan.state,
   );
   // Stop sits beside whatever the plan waits for, never apart from it.
-  const stop =
-    !done && (plan.state !== 'running' || step?.can_stop) ? (
-      <Button disabled={busy} onClick={() => void control.cancel()}>
-        {busy && plan.state === 'running' ? 'Stopping…' : 'Stop'}
-      </Button>
-    ) : null;
+  const stop = canStop(plan) ? (
+    <Button disabled={busy} onClick={() => void control.cancel()}>
+      {busy && plan.state === 'running' ? 'Stopping…' : 'Stop'}
+    </Button>
+  ) : null;
   const waits =
     (plan.pause === 'inputs' && step) ||
     plan.pause === 'sign_in' ||

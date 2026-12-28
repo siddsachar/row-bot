@@ -1783,3 +1783,45 @@ describe('on a phone', () => {
     }
   });
 });
+
+it('a Markdown file in Files opens formatted, its source one toggle away; editing works on the source', async () => {
+  const { controller, editable, options } = editingLifetime();
+  const source = '# My notes\n\nSome **bold** words.';
+  controller.workspaceEditableFile.mockResolvedValue({
+    ...editable,
+    relative_path: 'README.md',
+    content: source,
+  });
+  vi.mocked(options.file).mockImplementation(async (path: string) => ({
+    ...(await props().file(path)),
+    text: source,
+  }));
+  render(<WorkspaceInspector {...options} />);
+  await screen.findByRole('tab', { name: /^Changes/ });
+  act(() =>
+    requestWorkspaceFile({ resourceId: 'workspace', path: 'README.md' }),
+  );
+  const file = await screen.findByRole('region', { name: 'File text' });
+  expect(
+    within(file).getByRole('heading', { name: 'My notes' }),
+  ).toBeInTheDocument();
+  expect(within(file).getByText('bold').tagName).toBe('STRONG');
+  const toggle = screen.getByRole('button', { name: 'Show as text' });
+  expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByRole('region', { name: 'File text' })).toHaveTextContent(
+    '# My notes',
+  );
+  fireEvent.click(toggle);
+  expect(screen.getByRole('heading', { name: 'My notes' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Edit file' }));
+  expect(
+    await screen.findByRole('textbox', { name: 'File contents' }),
+  ).toHaveValue(source);
+  // Another kind of file has nothing to turn to.
+  act(() => requestWorkspaceFile({ resourceId: 'workspace', path: 'run.py' }));
+  await waitFor(() =>
+    expect(screen.queryByRole('button', { name: 'Show as text' })).toBeNull(),
+  );
+});

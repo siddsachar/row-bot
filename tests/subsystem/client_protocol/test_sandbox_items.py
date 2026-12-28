@@ -321,6 +321,32 @@ def test_keep_shows_each_changed_step_in_full_and_writes_only_that_leaving_on_of
         sandbox_items.write(keep)  # Its revision moved on: the card it showed is out of date.
 
 
+@pytest.mark.parametrize("new", [False, True])
+@pytest.mark.parametrize("chat", ["approve", "auto"])
+def test_a_chat_keeps_what_the_person_approved_and_the_card_names_a_looser_level(
+        service, library, chat, new):  # noqa: F811
+    from row_bot import agent, tasks
+    from row_bot.application.task_controls import create_saved_task, get_task_editor
+
+    create_saved_task(replace(_host_workflow().fields, channels=None), stable_task_id="host-email",
+                      validate=lambda: None)
+    tasks.update_task("host-email", safety_mode="full")
+    there = {**vars(get_task_editor("host-email").fields), "prompts": ["Count them."], "channels": None}
+    box = _workflow_box({**there, "name": "Another"} if new else there)
+    if new:
+        box.answers["/api/v1/tasks?"] = {"items": [{"id": "box-email", "name": "Another"}]}
+    running = agent._approval_action_var.set(chat)
+    try:
+        keep = _keep(box, "workflow:Another" if new else "workflow:Email replies")
+        sandbox_items.write(keep)
+    finally:
+        agent._approval_action_var.reset(running)
+    [kept] = [task for task in tasks.list_tasks() if task["name"] == keep.name]
+    assert (kept["prompts"], kept["safety_mode"]) == (["Count them."], chat if new else "full")
+    looser = "“Email replies” runs by itself on Hands-off here, which is looser than this chat."
+    assert (looser in keep.notes) is not new
+
+
 def test_keep_says_when_it_changed_here_since_it_was_brought_and_a_new_scheduled_one_arrives_off(
         service, library):  # noqa: F811
     from row_bot.application.task_controls import create_saved_task, get_task_editor, update_saved_task

@@ -25,7 +25,7 @@ import subprocess
 import sys
 import time
 from contextlib import closing
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 # Per 3,000 chats, as the Projects plan (section 11) lays the profile out.
@@ -118,6 +118,13 @@ def _messages(rng: random.Random, topic: tuple[str, ...], count: int, prefix: st
         out.append(AIMessage(id=f"{prefix}-a{turn}", content=_reply(rng, topic)))
         turn += 1
     return out
+
+
+def _hold_for_undo(conn: sqlite3.Connection, thread_ids: list[str]) -> None:
+    """Deleted moments ago, still in the store until Undo ends. In UTC with its zone, as Row-Bot writes this
+    one time (its others are local): its start-up clean-up compares it."""
+    now = datetime.now(timezone.utc).isoformat()
+    conn.executemany("UPDATE thread_meta SET deleted_at=? WHERE thread_id=?", [(now, tid) for tid in thread_ids])
 
 
 def build(chats: int, seed: int, folder: Path, log=print) -> dict:
@@ -224,10 +231,8 @@ def build(chats: int, seed: int, folder: Path, log=print) -> dict:
         everyday = [tid for kind in ("plain", "code", "design") for tid in made[kind]]
         for tid in rng.sample(everyday, min(PINNED, len(everyday))):
             conn.execute("UPDATE thread_meta SET pinned_at=? WHERE thread_id=?", (base.isoformat(), tid))
-        # Held for Undo: deleted moments ago, still in the store until Undo ends.
         held = rng.sample(made["plain"], min(_scaled(HELD, chats), len(made["plain"]) // 4))
-        for tid in held:
-            conn.execute("UPDATE thread_meta SET deleted_at=? WHERE thread_id=?", (datetime.now().isoformat(), tid))
+        _hold_for_undo(conn, held)
 
     knowledge_graph._skip_reindex = True  # Vectors are built later from the fixture embedding, if at all.
     knowledge_graph._ensure_user_entity()

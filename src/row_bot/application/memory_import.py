@@ -41,7 +41,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from row_bot import file_replace, memory_traces
+from row_bot import file_replace, kept_copies, memory_traces
 from row_bot.application.client_platform import ClientPlatformError
 from row_bot.log_redaction import memory_logger
 
@@ -242,7 +242,8 @@ def sweep() -> None:
                     continue
                 for name in _STAGED:
                     _remove(entry / name)
-                if now - float(receipt.get("applied_ts") or 0) > KEEP_SECONDS:
+                if (now - float(receipt.get("applied_ts") or 0) > KEEP_SECONDS
+                        and not kept_copies.held_from_before(f"memory_import/{entry.name}")):
                     _remove(entry)
     except OSError:
         logger.warning("Memory imports could not be swept", exc_info=True)
@@ -990,6 +991,10 @@ def apply(session_id: str, batch_id: str, *, command_id: str, revision: str, exc
             "sources": sorted({source_words(entry["source"]) for entry in planned}),
             "added": 0, "updated": 0, "superseded": 0, "skipped": 0, "failed": 0, "changes": [],
         }
+
+        def says(entity_id: str) -> str:
+            return str((kg.get_entity(entity_id) or {}).get("description") or "")
+
         for entry in planned:
             if entry["action"] == "skip":
                 receipt["skipped"] += 1
@@ -1011,18 +1016,28 @@ def apply(session_id: str, batch_id: str, *, command_id: str, revision: str, exc
                 logger.warning("Memory import: one memory could not be saved", exc_info=True)
                 receipt["failed"] += 1
                 continue
-            if entry["action"] == "update":
-                receipt["changes"].append({"kind": "restore", "id": outcome.entity_id, "previous": previous})
+            # What was done, which may not be what was planned: a memory edited in the meantime isn't overwritten,
+            # and Undo must not put its earlier words back.
+            if outcome.action == "skip":
+                receipt["skipped"] += 1
+                continue
+            if outcome.action == "update":
+                receipt["changes"].append({"kind": "restore", "id": outcome.entity_id, "after": says(outcome.entity_id),
+                                           "previous": _snapshot(outcome.previous)})
                 receipt["updated"] += 1
                 continue
             if user is not None and outcome.entity_id == user["id"]:
-                receipt["changes"].append({"kind": "restore", "id": outcome.entity_id, "previous": user})
+                receipt["changes"].append({"kind": "restore", "id": outcome.entity_id, "after": says(outcome.entity_id),
+                                           "previous": user})
                 receipt["updated"] += 1
             else:
-                receipt["changes"].append({"kind": "delete", "id": outcome.entity_id})
-                receipt["added" if entry["action"] == "add" else "superseded"] += 1
-            if entry["action"] == "supersede" and previous is not None:
-                receipt["changes"].append({"kind": "restore", "id": previous["id"], "previous": previous})
+                made = kg.get_entity(outcome.entity_id) or {}
+                receipt["changes"].append({"kind": "delete", "id": outcome.entity_id, "after": says(outcome.entity_id),
+                                           "person": kg.is_the_person(made)})
+                receipt["added" if outcome.action == "add" else "superseded"] += 1
+            if outcome.action == "supersede" and previous is not None:
+                receipt["changes"].append({"kind": "restore", "id": previous["id"], "after": says(previous["id"]),
+                                           "previous": previous})
         batch.receipt = receipt
         _write_json(batch.folder / "receipt.json", receipt)
         _drop_staged(batch)
@@ -1062,14 +1077,28 @@ def undo(batch_id: str, *, validate: Callable[[], None] | None = None) -> dict:
             if validate is not None:
                 validate()
             if change["kind"] == "delete":
-                if kg.get_entity(change["id"]) is not None:
-                    kg.delete_entity(change["id"])
+                made = kg.get_entity(change["id"])
+                if made is None:
+                    continue
+                if change.get("person") and made["description"] != change.get("after"):
+                    # The person's own record began with this import and has grown since: only its words go.
+                    rest = memory_evo.text_undone(made["description"], str(change.get("after") or ""), "")
+                    if rest:
+                        kg.update_entity(change["id"], rest, expected_updated_at=made["updated_at"])
+                    continue
+                kg.delete_entity(change["id"])
                 continue
             previous = change.get("previous") or {}
-            if kg.get_entity(change["id"]) is None:
+            now_says = kg.get_entity(change["id"])
+            if now_says is None:
                 continue
-            kg.update_entity(change["id"], previous.get("description", ""), aliases=previous.get("aliases", ""),
-                             properties=previous.get("properties") or {})
+            before = str(previous.get("description") or "")
+            text = memory_evo.text_undone(now_says["description"], change["after"], before) if "after" in change else before
+            if text is None:
+                continue  # Edited since: what the person wrote stays.
+            kg.update_entity(change["id"], text, expected_updated_at=now_says["updated_at"],
+                             **({"aliases": previous.get("aliases", ""), "properties": previous.get("properties") or {}}
+                                if text == before else {}))
         receipt["status"] = "undone"
         receipt["undone_at"] = datetime.fromtimestamp(_now()).isoformat(timespec="seconds")
         _write_json(folder / "receipt.json", receipt)

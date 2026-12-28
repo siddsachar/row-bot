@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 from types import SimpleNamespace
 import shutil
@@ -19,6 +20,7 @@ from pydantic import BaseModel, Field
 
 from row_bot.approval_policy import DEFAULT_APPROVAL_MODE
 from row_bot.data_paths import is_private_data_path
+from row_bot.sandbox_places import github_variables
 from row_bot.developer.runtime import CommandResult, reviewed_command_action, run_workspace_command, split_command
 from row_bot.developer.sandbox import ApprovalDecision, decide_action
 from row_bot.developer.sandbox_runtime import detect_container_runtime, run_docker_sandbox_command
@@ -561,6 +563,7 @@ def clone_capsule_repository(repo_url: str, destination_parent: str) -> Path:
         subprocess.run(
             ["git", "clone", source, str(target)],
             cwd=str(parent),
+            env={**os.environ, **github_variables()},
             check=True,
             capture_output=True,
             text=True,

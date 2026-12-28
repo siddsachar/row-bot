@@ -335,6 +335,7 @@ export default function SearchModelSetting({
                   label="download search model for memories"
                   text="Download"
                   busyText="Downloading…"
+                  showSize
                   description="Download the search model's files. Memories saved meanwhile are added to search afterwards."
                   presentation="button"
                   onRunning={setFetching}
