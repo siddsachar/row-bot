@@ -835,7 +835,7 @@ def _apply_repairs(page_index: int = -1, categories: Optional[list[str]] = None)
 
 
 # What an export is, as its approval card says it (``filesystem_tool.ask_to_save``).
-_EXPORTED = {".html": "a web page of the design", ".pdf": "a new PDF", ".png": "a new picture",
+_EXPORTED = {".html": "a new web page", ".pdf": "a new PDF", ".png": "a new picture",
              ".zip": "a new ZIP of pictures", ".pptx": "a new presentation"}
 
 
@@ -892,19 +892,33 @@ _PAGES_ERROR = "Error: pages must be 'all' or page numbers, such as '1-3' or '1,
 PUBLISH_RISK = "publishes a design at a link other people may open"
 
 
-def _publish_card(project: DesignerProject, count: int) -> dict:
-    """The approval card of publishing *count* pages: who can open the link, and what it takes the place of."""
-    from row_bot.designer.publish import opens_publicly, resolve_publish_path
+def _publish_card(project: DesignerProject, indices: list[int]) -> dict:
+    """The approval card of publishing the pages at *indices*: who can open the link, and what it takes the place of.
 
-    total = len(project.pages)
+    A yes holds only for what it was asked about: a design changed since, or something else published at its link
+    meanwhile, is asked about again."""
+    from row_bot.designer.publish import opens_publicly, resolve_publish_path
+    from row_bot.tools.approval_gate import call_binding
+
+    total, count = len(project.pages), len(indices)
+    public, there = opens_publicly(), resolve_publish_path(project)
+    published = there.stat() if there.exists() else None
+    shown = [project.name, project.mode, project.canvas_width, project.canvas_height,
+             project.brand.to_dict() if project.brand else None,
+             [[project.pages[index].route_id, project.pages[index].title, project.pages[index].html]
+              for index in indices],
+             [asset.to_dict() for asset in project.assets]]
     which = ("its one page" if total == 1 else f"all {total} pages" if count == total else f"{count} of {total} pages")
-    who = ("Anyone who has the link can open it while Row-Bot is running." if opens_publicly()
+    who = ("Anyone who has the link can open it while Row-Bot is running." if public
            else "Only this computer can open the link.")
-    before = " It replaces what is published at its link now." if resolve_publish_path(project).exists() else ""
+    before = ("" if published is None else " What people with the link see now is replaced." if public
+              else " What is at the link now is replaced.")
     return {"tool": "designer_publish_link", "label": "Publish a design", "risk_class": "medium",
             "question": f"Publish “{project.name}” as a link?",
             "description": f"Row-Bot will publish {which} of “{project.name}” as a web page. {who}{before}",
-            "args": {"design": project.name, "pages": which}}
+            "args": {"design": project.name, "pages": which},
+            "binding": call_binding("designer_publish_link", [
+                shown, public, [published.st_mtime_ns, published.st_size] if published else None])}
 
 
 def _publish_link(pages: Optional[str] = None) -> str:
@@ -916,11 +930,11 @@ def _publish_link(pages: Optional[str] = None) -> str:
     project = _require_project()
     published = [page.to_dict() for page in project.pages]
     try:
-        count = len(_parse_page_range(pages, len(project.pages)))
+        indices = _parse_page_range(pages, len(project.pages))
     except ValueError:
         return _PAGES_ERROR
     refusal, _line = approval_check(
-        _publish_card(project, count), risks=(PUBLISH_RISK,),
+        _publish_card(project, indices), risks=(PUBLISH_RISK,),
         blocked_message=(f"{BLOCKED_PREFIX}Publishing a design needs approval, and this chat is on Block; nothing was "
                          "published. Don't look for another way to do this: the person can allow it by choosing "
                          "another approval level for this chat."),
