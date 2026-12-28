@@ -126,7 +126,7 @@ it('lets go of a change that never reached Row-Bot, so the next one can be made 
   await f.entry.recover(true);
 
   expect(f.entry.getSnapshot().attempt).toBeNull();
-  expect(f.entry.getSnapshot().notice).toContain('nothing was changed');
+  expect(f.entry.form.getSnapshot().error).toContain('nothing was changed');
   expect(f.owner.execute).toHaveBeenCalledTimes(1);
   vi.mocked(f.owner.execute).mockImplementation(async (_scope, id) =>
     f.success(id),

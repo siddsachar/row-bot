@@ -224,6 +224,30 @@ it('keeps uncertainty visible across remount and only explicitly checks the orig
   expect(f.owner.execute).toHaveBeenCalledTimes(1);
 });
 
+it('says once that a lost change never arrived, and one press applies the kept choice', async () => {
+  const f = fixture();
+  vi.mocked(f.owner.execute).mockRejectedValueOnce(new Error('Lost response'));
+  render(<ArtifactDesignPanel {...f.props} />);
+  const colour = await screen.findByLabelText('Primary colour');
+  fireEvent.change(colour, { target: { value: '#445566' } });
+  await act(async () => fireEvent.blur(colour));
+  expect(screen.getByText(/That change wasn't confirmed/)).toBeVisible();
+
+  await act(async () => f.session.recover(true));
+
+  expect(screen.queryByText(/wasn't confirmed/)).toBeNull();
+  expect(screen.getAllByText(/nothing was changed/)).toHaveLength(1);
+  expect(colour).toHaveValue('#445566');
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'Apply it again' })),
+  );
+  expect(f.owner.execute).toHaveBeenCalledTimes(2);
+  const [lost, again] = vi.mocked(f.owner.execute).mock.calls;
+  expect(again[1]).not.toBe(lost[1]);
+  expect(again[3]).toEqual(lost[3]);
+  expect(screen.queryByText(/nothing was changed/)).toBeNull();
+});
+
 it('does not resurrect a private draft or pending command after auth loss and late success', async () => {
   const f = fixture();
   let finish!: (value: DesignReceipt) => void;

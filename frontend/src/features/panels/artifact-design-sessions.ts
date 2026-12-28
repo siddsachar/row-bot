@@ -38,6 +38,9 @@ export type DesignFormState = {
   dirtyFields: string[];
   reviewPage: boolean;
 };
+/** Row-Bot never got the change: said in place of the lost press's own words. */
+export const NEVER_ARRIVED =
+  'The connection was lost before that change reached Row-Bot, so nothing was changed.';
 const blank = (): DesignFormState => ({
   state: null,
   brand: null,
@@ -657,12 +660,10 @@ export function createArtifactDesignSessions(owner: DesignSessionOwner) {
             receipt.artifact_design.code === 'artifact_design_unconfirmed'
           )
             await dispatch(attempt);
-          else if (!receipt)
-            update({
-              attempt: null,
-              notice:
-                'The connection was lost before that change reached Row-Bot, so nothing was changed. Make it again.',
-            });
+          else if (!receipt) {
+            update({ attempt: null, notice: '' });
+            form.set('error', NEVER_ARRIVED);
+          }
         } catch {
           guard();
           update({
