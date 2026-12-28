@@ -48,8 +48,13 @@ const noNews = () => false;
 type ResourceApi = ReturnType<typeof resourceApi>;
 
 /** A design change lost with the connection: once Row-Bot is back, how it went is found out without a press. */
-function LostDesignChange({ session }: { session: ArtifactDesignSession }) {
-  const ready = useClientSelector((state) => state.status === 'ready');
+function LostDesignChange({
+  session,
+  ready,
+}: {
+  session: ArtifactDesignSession;
+  ready: boolean;
+}) {
   const { attempt, revoked } = useSyncExternalStore(
     session.subscribe,
     session.getSnapshot,
@@ -456,6 +461,7 @@ function ResourcePanel({
   const workspace = useClientSelector((state) => state.workspace);
   const selected = useClientSelector((state) => state.selectedConversationId);
   const loading = useClientSelector((state) => state.loadingConversation);
+  const ready = useClientSelector((state) => state.status === 'ready');
   const saveFile = useSaveFile();
   if (import.meta.env.VITE_ENABLE_FIXTURES === '1')
     resourcePanelMetrics.renders++;
@@ -619,7 +625,9 @@ function ResourcePanel({
   };
   return (
     <>
-      {designSession && <LostDesignChange session={designSession} />}
+      {designSession && (
+        <LostDesignChange session={designSession} ready={ready} />
+      )}
       <Preview
         title={resource.title}
         drafting={draftingOf(drafting)}
@@ -653,6 +661,7 @@ function ResourcePanel({
           designSession
             ? {
                 session: designSession,
+                offline: !ready,
                 onDraftText: draftDesignText,
               }
             : undefined

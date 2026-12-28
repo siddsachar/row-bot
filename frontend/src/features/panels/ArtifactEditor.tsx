@@ -503,7 +503,7 @@ export default function ArtifactEditor(props: ArtifactEditorProps) {
     } catch {
       if (request === saveScope.current)
         setError(
-          'Note generation was not confirmed. Check the original design command before retrying.',
+          "Row-Bot couldn't confirm the notes. Check your last change before you try again.",
         );
     } finally {
       if (operation.current === admitted) {

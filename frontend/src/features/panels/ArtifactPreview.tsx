@@ -134,7 +134,10 @@ export type ArtifactPreviewProps = {
   >;
   presentation?: Pick<ArtifactPresentationPanelProps, 'load' | 'preview'>;
   lifecycle?: Pick<ArtifactLifecyclePanelProps, 'load'>;
-  design?: Pick<ArtifactDesignPanelProps, 'session' | 'onDraftText'>;
+  design?: Pick<
+    ArtifactDesignPanelProps,
+    'session' | 'onDraftText' | 'offline'
+  >;
   /** The design's name as the workspace knows it. */
   title?: string;
   /** Hands a request about the selected element to the conversation. */
