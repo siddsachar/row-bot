@@ -162,11 +162,11 @@ def _since(configurable: Mapping[str, Any]) -> int | None:
 
 def _the_persons_own(configurable: Mapping[str, Any]) -> bool:
     """Whether the person's own message started this turn (``workflow_turns.turn_kind``). A chat its helpers woke
-    and a helper carry the kind of the turn they work for, but nobody wrote to them; a turn that doesn't say is
-    not the person's."""
+    and a helper carry the kind of the turn they work for, but nobody wrote to them; one held to a stricter chat's
+    level works for that chat; a turn that doesn't say is not the person's."""
 
     return (configurable.get("turn_kind") == "" and not configurable.get("orchestration_internal_wake")
-            and not configurable.get("agent_run_id"))
+            and not configurable.get("agent_run_id") and not configurable.get("level_limit"))
 
 
 def carried_on(config: Mapping[str, Any] | None) -> dict[str, Any]:

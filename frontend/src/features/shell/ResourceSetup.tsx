@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -34,7 +35,14 @@ import {
 } from '../../ui/primitives';
 import { Code2, FileText, Palette, X } from 'lucide-react';
 import { ChatDocumentPicker } from '../knowledge/ChatDocuments';
-import { setupSessions, type SetupDraft } from './setup-state';
+import { useOnceBack } from './unanswered';
+import {
+  askSetup,
+  letGo,
+  setupSessions,
+  setupsOut,
+  type SetupDraft,
+} from './setup-state';
 import { APPROVAL_LABELS, approvalLevel } from './approval-levels';
 import { FolderBrowser, cloneName, gitSignIn } from './FolderBrowser';
 
@@ -56,6 +64,15 @@ export type ResourceSetupEntry = {
   mode: 'create' | 'existing';
   resource?: ResourceChoice;
 };
+/** What New design, New code folder or a resource's own button set up. */
+const entryChoice = (entry: ResourceSetupEntry): Partial<SetupDraft> => ({
+  kind: entry.kind,
+  mode: entry.mode,
+  selected:
+    entry.mode === 'existing' && entry.resource?.kind === entry.kind
+      ? entry.resource
+      : null,
+});
 
 const resourceTypes = (place: PlaceWords) =>
   [
@@ -165,7 +182,7 @@ export default function ResourceSetup({
 }) {
   const place = usePlace();
   const { controller, platform } = useRuntime();
-  const client = useClientState('handshake');
+  const client = useClientState('handshake', 'status');
   const overlay = useOverlay();
   const navigate = useNavigate();
   const location = useLocation();
@@ -283,21 +300,19 @@ export default function ResourceSetup({
       return;
     }
     try {
-      setupSessions.update(scope, {
-        kind: initialEntry.kind,
-        mode: initialEntry.mode,
-        selected:
-          initialEntry.mode === 'existing' &&
-          initialEntry.resource?.kind === initialEntry.kind
-            ? initialEntry.resource
-            : null,
-      });
+      setupSessions.update(scope, entryChoice(initialEntry));
     } catch {
       setError(
         'Setup recovery could not be saved in this tab. Allow session storage before submitting.',
       );
     }
   }, [initialEntry, scope]);
+  /** The earlier setup never reached Row-Bot: nothing is in the way of what was pressed now. */
+  const neverArrived = useEffectEvent(() => {
+    setConfirmed(true);
+    setError('');
+    if (initialEntry) update(entryChoice(initialEntry));
+  });
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -346,8 +361,10 @@ export default function ResourceSetup({
           setupSessions.confirm(scope, current.commandId!, result);
           setConfirmed(true);
         })
-        .catch(() => {
-          if (!abort.signal.aborted)
+        .catch((cause) => {
+          if (abort.signal.aborted) return;
+          if (letGo(scope, current.commandId!, cause)) neverArrived();
+          else
             setError(
               "The earlier setup didn't finish. Check it before trying again.",
             );
@@ -360,8 +377,11 @@ export default function ResourceSetup({
           if (!abort.signal.aborted)
             setupSessions.confirm(scope, current.generationId!, result, true);
         })
-        .catch(() => {
-          if (!abort.signal.aborted)
+        .catch((cause) => {
+          if (
+            !abort.signal.aborted &&
+            !letGo(scope, current.generationId!, cause, true)
+          )
             setError(
               "Row-Bot couldn't confirm the first draft started. Check it.",
             );
@@ -687,14 +707,20 @@ export default function ResourceSetup({
     operation.current = true;
     setBusy(true);
     setError('');
-    const identity = crypto.randomUUID();
+    // Pressed again after it was lost on its way: the same first draft, never a second one.
+    const { commandId: identity, submissionId } = askSetup(
+      scope,
+      JSON.stringify([target.conversation_id, brief, selectedReview.revision]),
+      true,
+    );
     try {
       setupSessions.reserve(scope, identity, true);
+      setupsOut.add(identity);
       const result = await controller.intent(
         target.conversation_id,
         'conversation.submit',
         {
-          submission_id: crypto.randomUUID(),
+          submission_id: submissionId,
           text: brief,
           attachment_refs: [],
           model_selection: selectedReview.controls.model_selection,
@@ -717,6 +743,7 @@ export default function ResourceSetup({
       if (alive.current) setError(clientError(cause).message);
       return false;
     } finally {
+      setupsOut.delete(identity);
       operation.current = false;
       if (alive.current) setBusy(false);
     }
@@ -741,7 +768,7 @@ export default function ResourceSetup({
     operation.current = true;
     setBusy(true);
     setError('');
-    const commandId = crypto.randomUUID();
+    let commandId = '';
     const initiating = capturePresentation();
     let draftNow: CommandReceipt | null = null;
     try {
@@ -814,7 +841,12 @@ export default function ResourceSetup({
                 : {}),
             };
       setConfirmClone(false);
+      commandId = askSetup(
+        scope,
+        JSON.stringify([conversationId, payload, current?.revision ?? '0']),
+      ).commandId;
       setupSessions.reserve(scope, commandId);
+      setupsOut.add(commandId);
       const result = await controller.intent(
         conversationId,
         'resource.setup',
@@ -844,6 +876,7 @@ export default function ResourceSetup({
     } catch (cause) {
       if (alive.current) setError(clientError(cause).message);
     } finally {
+      setupsOut.delete(commandId);
       operation.current = false;
       if (alive.current) setBusy(false);
     }
@@ -929,11 +962,27 @@ export default function ResourceSetup({
         setError(`Request ${result.status}. Confirmed resources are retained.`);
       }
     } catch (cause) {
-      if (alive.current) setError(clientError(cause).message);
+      const free = letGo(scope, identity, cause, generation);
+      if (alive.current) {
+        if (free && !generation) setConfirmed(true);
+        setError(
+          free
+            ? 'The connection was lost before this reached Row-Bot, so nothing was made. What you chose is kept: try again.'
+            : clientError(cause).message,
+        );
+      }
     } finally {
       if (alive.current) setBusy(false);
     }
   }
+  // Lost with the connection: once Row-Bot is back, how it went is found out without a press.
+  useOnceBack(
+    client.status === 'ready',
+    unknown ?? (generationId && !generationReceipt ? generationId : ''),
+    () => {
+      if (!operation.current && !busy) void recover(!unknown);
+    },
+  );
   function reset() {
     try {
       setupSessions.reset(scope);

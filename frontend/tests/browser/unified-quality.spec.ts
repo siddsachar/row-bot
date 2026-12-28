@@ -742,6 +742,15 @@ test('actual state messages and recovery controls remain readable in light and d
             lostResponseFinished = true;
           } else await route.continue();
         });
+        // The page asks by itself what became of it (U37): held here, so the
+        // question can be looked at first.
+        let answer = () => {};
+        const looked = new Promise<void>((resolve) => (answer = resolve));
+        const receipts = '**/api/v1/commands/*';
+        await page.route(receipts, async (route) => {
+          await looked;
+          await route.continue();
+        });
         const count = (await fixtureState(page)).calls.length;
         await composer(page).fill('stop fixture');
         await page.getByRole('button', { name: 'Send', exact: true }).click();
@@ -755,8 +764,9 @@ test('actual state messages and recovery controls remain readable in light and d
         await assertControlTextUnclipped(receipt);
         await screenshot(page, info, `${label}-unknown-response`);
         await page.unroute(commands);
-        await receipt.click();
-        await expect(receipt).toHaveCount(0);
+        answer();
+        await expect(receipt).toHaveCount(0, { timeout: 30_000 });
+        await page.unroute(receipts);
         await expect
           .poll(async () => (await fixtureState(page)).calls.length)
           .toBe(count + 1);

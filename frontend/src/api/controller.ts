@@ -56,6 +56,9 @@ import type {
   ContextUsageView,
 } from './types';
 
+/** When Row-Bot is asked again about a message a page closed on. */
+const SENDING_CHECKS_MS = [1_000, 4_000, 15_000];
+
 const INITIAL: ClientState = {
   status: 'loading',
   error: null,
@@ -118,6 +121,8 @@ const NOTICE_READ_MS = 30000;
  * one read a second, and never more than a second late.
  */
 export const LIST_SIGNAL_WINDOW_MS = 1000;
+/** One check, or one provider connected, tells of itself more than once: read once. */
+export const MODELS_SIGNAL_WINDOW_MS = 300;
 /**
  * Reads the first screen doesn't show (Monitor's counts, Buddy, Proactive,
  * voice, profiles) start this long after it is up: the list is read and the
@@ -204,8 +209,9 @@ function intentVerifier(
   target: string | null,
   command: Command,
 ): Promise<string> {
+  // As Row-Bot compares them: not by the session, which can change while the line is down.
   const canonical = JSON.stringify(
-    [target, command],
+    [target, { ...command, client_session_id: '' }],
     (_key, value: unknown) => {
       if (value && typeof value === 'object' && !Array.isArray(value)) {
         return Object.fromEntries(
@@ -401,6 +407,9 @@ export class ClientController {
     // A run started in the background, a conversation named, pinned or
     // deleted elsewhere: the sidebar shows it within a second.
     this.live.subscribe('conversations', () => this.conversationsChanged());
+    // A model's check ended, or a provider or server was added: the pickers
+    // and the open chat know its model can answer without a reload.
+    this.live.subscribe('models', () => this.modelsChanged());
     // "Row-Bot sent you …" shows at once where no conversation stream carries it.
     this.live.subscribe('notices', () => void this.readNotices());
   }
@@ -1246,6 +1255,19 @@ export class ClientController {
       this.listSignal = null;
       void this.refreshConversationList();
     }, LIST_SIGNAL_WINDOW_MS);
+  }
+  private modelsSignal: ReturnType<typeof setTimeout> | null = null;
+  private modelsAt = '';
+  private modelsChanged(): void {
+    // A reconnect tells every topic: read again only when the models moved on.
+    const at = this.live.at('models');
+    if (at === this.modelsAt || this.modelsSignal || this.disposed) return;
+    this.modelsSignal = setTimeout(() => {
+      this.modelsSignal = null;
+      this.modelsAt = this.live.at('models');
+      void this.refreshChoices().catch(() => undefined);
+      void this.refreshWorkspace();
+    }, MODELS_SIGNAL_WINDOW_MS);
   }
   private listRefresh: Promise<void> | null = null;
   private listRefreshAgain = false;
@@ -2263,6 +2285,7 @@ export class ClientController {
                 subscription.snapshot.projection_revision;
             this.install(subscription.snapshot, cursor, !unchangedOpen);
             firstSubscription = false;
+            acknowledgements.opened();
             await this.transport.acknowledge(
               subscription.subscription_id,
               cursor,
@@ -2570,8 +2593,10 @@ export class ClientController {
   private keepOnDevice(id: string): void {
     const instance = this.state.handshake?.instance_id;
     if (!this.device || !instance) return;
-    const draft = this.dirtyDrafts.has(id) ? this.getDraft(id) : null;
     const sending = this.sending.get(id) ?? null;
+    // Text back from a message still in doubt is kept with it, saved or not: it leaves together with it.
+    const draft =
+      this.dirtyDrafts.has(id) || sending?.back ? this.getDraft(id) : null;
     const handover = this.handovers.get(id) ?? null;
     if (!draft && !sending && !handover)
       return this.device.forget(instance, id);
@@ -2618,25 +2643,67 @@ export class ClientController {
     }
     return onTheirWay;
   }
-  /** A message this page closed on: Row-Bot has it, or its text goes back in the chat's composer. */
+  /**
+   * A message this page closed on: Row-Bot has it, or its text goes back in the
+   * chat's composer. Closed right after Send, Row-Bot can still be taking it in
+   * and not know it yet: it is asked again, and the text leaves the composer
+   * once the message is there after all, not to be sent a second time.
+   */
   private async settleSending(
     id: string,
     message: NonNullable<KeptDraft['sending']>,
+    tried = 0,
   ): Promise<void> {
-    const status = await this.receipt(message.commandId).then(
-      (receipt) => receipt.status,
-      (error) =>
-        clientError(error).code === 'not_found' ? 'rejected' : 'uncertain',
-    );
-    if (this.sending.get(id)?.commandId !== message.commandId) return;
-    if (status === 'rejected') {
+    const status = await this.messageStatus(message);
+    if (this.disposed || this.sending.get(id) !== message) return;
+    if (status === 'accepted' || status === 'completed')
+      return this.messageArrived(id, message.commandId);
+    const again = status !== 'rejected' && tried < SENDING_CHECKS_MS.length;
+    if (!message.back && (status === 'rejected' || status === 'not_found')) {
       const now = this.getDraft(id);
+      message.back = true;
       this.setDraft(id, {
         text: [message.text, now.text].filter(Boolean).join('\n\n'),
         attachments: [...message.attachments, ...now.attachments],
       });
-    } else if (status !== 'accepted' && status !== 'completed') return; // Not known yet: the text stays kept.
-    this.releaseSending(id, message.commandId);
+    }
+    if (again)
+      setTimeout(
+        () => void this.settleSending(id, message, tried + 1),
+        SENDING_CHECKS_MS[tried],
+      );
+    // Not known yet: the text stays kept.
+    else if (message.back) this.releaseSending(id, message.commandId);
+  }
+  private messageStatus = (message: { commandId: string }): Promise<string> =>
+    this.receipt(message.commandId).then(
+      (receipt) => receipt.status,
+      (error) =>
+        clientError(error).code === 'not_found' ? 'not_found' : 'uncertain',
+    );
+  /** Row-Bot has this message after all: its text, back in the composer meanwhile, leaves it. */
+  messageArrived(id: string, commandId: string): void {
+    const message = this.sending.get(id);
+    if (message?.commandId !== commandId) return;
+    const now = this.getDraft(id);
+    if (message.back && now.text.startsWith(message.text)) {
+      const sent = new Set(message.attachments.map((a) => a.attachment_ref));
+      this.setDraft(id, {
+        text: now.text.slice(message.text.length).trimStart(),
+        attachments: now.attachments.filter((a) => !sent.has(a.attachment_ref)),
+      });
+    }
+    this.releaseSending(id, commandId);
+  }
+  /** Before the composer's text is sent: whether it is a message back from a closed page that has arrived meanwhile. */
+  async arrivedMeanwhile(id: string): Promise<boolean> {
+    const message = this.sending.get(id);
+    if (!message?.back || !this.getDraft(id).text.startsWith(message.text))
+      return false;
+    const status = await this.messageStatus(message);
+    if (status !== 'accepted' && status !== 'completed') return false;
+    this.messageArrived(id, message.commandId);
+    return true;
   }
   /** This text is leaving the composer: this browser keeps it until Row-Bot has the message. */
   holdSending(
@@ -2647,7 +2714,14 @@ export class ClientController {
     this.sending.set(id, { commandId, ...draft });
     this.keepOnDevice(id);
   }
-  /** Row-Bot has the message, or its text is back in the composer. */
+  /** Its text is in the composer again, but nobody can say yet whether Row-Bot has the message. */
+  sendingBack(id: string, commandId: string): void {
+    const message = this.sending.get(id);
+    if (message?.commandId !== commandId) return;
+    this.sending.set(id, { ...message, back: true });
+    this.keepOnDevice(id);
+  }
+  /** Row-Bot has the message, or never will. */
   releaseSending(id: string, commandId: string): void {
     if (this.sending.get(id)?.commandId !== commandId) return;
     this.sending.delete(id);
@@ -4348,6 +4422,11 @@ export class ClientController {
         { item_id: itemId },
         signal,
       ),
+    );
+  /** Put an old key back from the backup an import kept, or delete that backup. */
+  changeKeptKey = (keptAs: string, operation: 'restore' | 'delete') =>
+    this.query(() =>
+      this.transport.changeKeptKey?.({ kept_as: keptAs, operation }),
     );
   githubAccess = (signal?: AbortSignal) =>
     this.query(() => this.transport.githubAccess?.(signal));
@@ -7517,7 +7596,11 @@ export class ClientController {
     }
   }
 
-  /** Caller supplies stable command/key identities. No queued or automatic mutation replay. */
+  /**
+   * Caller supplies stable command/key identities. No queued or automatic mutation replay: the same call
+   * while one is on its way shares its answer. After one that failed it goes to Row-Bot again, which runs an
+   * identity once; the page's own memory of the failure kept every later press from arriving (U37).
+   */
   command(
     target: string | null,
     command: Command,
@@ -7543,7 +7626,10 @@ export class ClientController {
         ([expected, actual]) => {
           if (expected !== actual)
             throw clientError({ code: 'idempotency_mismatch' });
-          return previous.result;
+          if (!previous.failed) return previous.result;
+          if (this.commandClaims.get(key) === previous)
+            this.commandClaims.delete(key);
+          return this.command(target, command, key);
         },
       );
     if (this.commandClaims.size >= 256) {
@@ -7777,6 +7863,8 @@ export class ClientController {
     this.noticeTimer = null;
     if (this.listSignal) clearTimeout(this.listSignal);
     this.listSignal = null;
+    if (this.modelsSignal) clearTimeout(this.modelsSignal);
+    this.modelsSignal = null;
     if (this.firstScreenTimer) clearTimeout(this.firstScreenTimer);
     this.firstScreenTimer = null;
     this.noticeListeners.clear();

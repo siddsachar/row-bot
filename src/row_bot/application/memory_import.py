@@ -341,6 +341,15 @@ def _batch(session_id: str, batch_id: str) -> _Batch:
     return batch
 
 
+def is_waiting(batch_id: str) -> bool:
+    """Whether memories another app's import brought over still wait here for the person's review."""
+    with _LOCK:
+        try:
+            return _waiting(_batch("", batch_id))
+        except ClientPlatformError:
+            return False
+
+
 def _idle(batch: _Batch, *, files: bool = False) -> None:
     if batch.job is not None and batch.job.get("status") == "running":
         raise ClientPlatformError("import_busy")

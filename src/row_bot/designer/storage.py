@@ -13,7 +13,7 @@ import tempfile
 import threading
 import time
 from typing import Optional
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 
 from row_bot import file_replace
 from row_bot.data_paths import get_row_bot_data_dir
@@ -32,6 +32,8 @@ _READ_BACKOFF_SECONDS = 0.05
 _READ_RETRY_ERRNOS = {errno.EACCES, errno.EPERM}
 _READ_RETRY_WINERRORS = {5, 32, 33}
 _MAX_PERSISTED_STEM_LENGTH = 64
+# Who a change made in the panel, or anywhere but a chat's own tools, is by.
+PERSON = "person"
 _PROJECT_SAVE_LOCKS: dict[str, threading.RLock] = {}
 _PROJECT_SAVE_LOCKS_GUARD = threading.Lock()
 
@@ -45,12 +47,26 @@ def _project_save_lock(project_id: str) -> threading.RLock:
         return _PROJECT_SAVE_LOCKS.setdefault(str(project_id), threading.RLock())
 
 
-def _persisted_project_version(path: pathlib.Path) -> str:
+def _persisted_project(path: pathlib.Path) -> dict | None:
+    """The saved design as it is on disk, or None when there is none yet."""
     if not path.exists():
-        return ""
-    with open(path, "r", encoding="utf-8") as handle:
-        data = json.load(handle)
-    return str(data.get("updated_at") or "") if isinstance(data, dict) else ""
+        return None
+    data = _read_json_with_access_retry(path)
+    return data if isinstance(data, dict) else {}
+
+
+def _note_page_changes(project: DesignerProject, saved: dict, by: str, unread: Collection[str]) -> None:
+    """Remember who changed which page. *unread* pages keep their last writer: *by* changed them without
+    having read that writer's version, so it still has to."""
+    before = DesignerProject.from_dict(saved)
+    was = {page.route_id: (page.html, page.title, page.notes) for page in before.pages}
+    changes = dict(before.page_changes)
+    for page in project.pages:
+        if by and was.get(page.route_id) != (page.html, page.title, page.notes):
+            writer = changes.get(page.route_id, {}).get("by") if page.route_id in unread else ""
+            changes[page.route_id] = {"by": writer or by, "at": project.updated_at}
+    ids = {page.route_id for page in project.pages}
+    project.page_changes = {key: value for key, value in changes.items() if key in ids}
 
 
 def _ensure_dirs() -> None:
@@ -333,8 +349,12 @@ def delete_project_assets(project_id: str) -> bool:
     return True
 
 
-def save_project(project: DesignerProject) -> None:
-    """Persist a project atomically without overwriting a newer loaded copy."""
+def save_project(project: DesignerProject, *, by: str = PERSON, unread: Collection[str] = ()) -> None:
+    """Persist a project atomically without overwriting a newer loaded copy.
+
+    *by* is who changed its pages: the person unless a chat says otherwise (``session.save_from_chat``),
+    or "" for a change that isn't an edit, such as tidying how pictures are stored.
+    """
 
     _ensure_dirs()
     path = PROJECTS_DIR / f"{project.id}.json"
@@ -345,20 +365,27 @@ def save_project(project: DesignerProject) -> None:
             None,
         )
         try:
-            current_version = _persisted_project_version(path)
+            saved = _persisted_project(path)
+            current_version = str((saved or {}).get("updated_at") or "")
             if (
                 expected_version is not None
                 and current_version
                 and str(expected_version) != current_version
             ):
                 raise StaleDesignerProjectError(
-                    f"Designer project {project.id} changed after this copy was loaded. "
-                    "Reload it before saving so newer work is not overwritten."
+                    "This design was changed somewhere else at the same moment, so nothing was saved. "
+                    "Read it again, then make the change."
                 )
             project.touch()
+            project.ensure_page_ids()
+            if saved:
+                _note_page_changes(project, saved, by, unread)
+            else:
+                project.page_changes = {}
             _write_json_atomic(path, project.to_dict())
             project._row_bot_persisted_updated_at = project.updated_at
         except StaleDesignerProjectError:
+            logger.info("Designer project %s changed after this copy was loaded; not saved", project.id)
             raise
         except Exception:
             logger.exception("Failed to save designer project %s", project.id)
@@ -385,15 +412,14 @@ def load_project(project_id: str) -> Optional[DesignerProject]:
     if not path.exists():
         return None
     try:
-        with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
+        data = _read_json_with_access_retry(path)
         project = DesignerProject.from_dict(data)
         project._row_bot_persisted_updated_at = str(data.get("updated_at") or "")
         try:
             from row_bot.designer.render_assets import normalize_project_inline_assets
 
             if normalize_project_inline_assets(project):
-                save_project(project)
+                save_project(project, by="")
         except Exception:
             logger.exception("Failed to normalize inline designer assets for project %s", project_id)
         return project

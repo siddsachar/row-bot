@@ -57,6 +57,15 @@ def test_a_long_program_path_says_its_length_and_how_short_the_data_folder_must_
     assert str(tmp_path) not in words  # Lengths, never the paths.
 
 
+def test_a_library_has_a_shorter_limit_than_the_program_that_loads_it(windows, tmp_path, monkeypatch):
+    """A program at 255 characters fits, but Windows won't load the longer-named library beside it."""
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
+    assert paths.refusal("it", program=_deep(tmp_path, 240), library=_deep(tmp_path, 250)) is None
+    words = paths.refusal("it", program=_deep(tmp_path, 255), library=_deep(tmp_path, 256))
+    assert "its longest file's path is 256 characters, longer than Windows allows (250)." in words
+    assert f"of {len(str(tmp_path)) - 6} characters or fewer" in words
+
+
 def test_the_folder_furthest_over_its_limit_is_the_one_named(windows, tmp_path, monkeypatch):
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
     words = paths.refusal("it", program=_deep(tmp_path, 260), folder=_deep(tmp_path, 270))

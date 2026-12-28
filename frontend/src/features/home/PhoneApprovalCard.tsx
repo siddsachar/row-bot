@@ -91,6 +91,8 @@ export default function PhoneApprovalCard({
     } catch (cause) {
       setError(clientError(cause).message);
       setBusy(false);
+      // It may have arrived all the same: then the card is no longer waiting.
+      readPendingApprovalsNow(controller.pendingApprovals);
     }
   }
 

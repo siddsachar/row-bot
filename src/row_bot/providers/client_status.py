@@ -22,7 +22,7 @@ from row_bot.providers.catalog import PROVIDER_DEFINITIONS
 from row_bot.providers.config import load_provider_config
 from row_bot.providers.custom import normalize_custom_endpoint
 from row_bot.providers.model_catalog import (CatalogModelRow, build_saved_model_catalog_rows, newest_first,
-                                             picker_options, project_saved_catalog_readiness)
+                                             picker_options, project_saved_catalog_readiness, waits_for_first_check)
 from row_bot.providers.model_catalog_cache import (
     CATALOG_CACHE_TTL_SECONDS,
     is_model_catalog_refresh_running,
@@ -169,7 +169,7 @@ def _public_model(row: CatalogModelRow, *, provider_label: str, installed: bool 
         row.configured, row.runtime_ready, _label(row.status_reason, ""),
         row.runtime_mode, row.source,
         "ready" if include_readiness and row.configured and row.runtime_ready and installed is True
-        else "unavailable" if include_readiness else "unknown",
+        else "unavailable" if include_readiness and not waits_for_first_check(row) else "unknown",
         row.offered,
     )
 

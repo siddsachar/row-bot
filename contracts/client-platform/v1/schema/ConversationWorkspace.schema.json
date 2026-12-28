@@ -676,6 +676,7 @@
         "state": {
           "enum": [
             "ready",
+            "checking",
             "unavailable",
             "missing"
           ],

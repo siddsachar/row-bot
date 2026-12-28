@@ -90,8 +90,8 @@ def _python(tmp_path, name: str, source: str, *args: str) -> str:
 
 
 def _start(tmp_path, command: str, conversation: str = "conversation-a") -> processes.BackgroundProcess:
-    return processes.start(conversation, shell_tool.shell_argv(command, report_cwd=False), command=command,
-                           folder=str(tmp_path))
+    return processes.start(conversation, shell_tool.shell_argv(command, cwd=tmp_path, report_cwd=False),
+                           command=command, folder=str(tmp_path))
 
 
 def _pid_after(record: processes.BackgroundProcess, label: str, timeout: float = 30) -> int:

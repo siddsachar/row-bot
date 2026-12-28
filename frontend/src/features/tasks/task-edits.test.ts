@@ -132,3 +132,18 @@ it('keeps an uncertain failure for its receipt instead of sending a new intent',
   ).rejects.toEqual(expect.objectContaining({ code: 'operation_uncertain' }));
   expect(controller.command).toHaveBeenCalledTimes(1);
 });
+
+it('saves the draft as it is now when the save before it never reached Row-Bot (U37)', async () => {
+  const { controller, edits, saved } = setup();
+  controller.command.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+  await expect(edits.save(saved.id, saved.revision, fields)).rejects.toThrow();
+  controller.receipt.mockRejectedValueOnce({ code: 'not_found' });
+  const changed = { ...fields, name: 'Changed since' };
+
+  await edits.save(saved.id, saved.revision, changed);
+
+  expect(controller.command).toHaveBeenCalledTimes(2);
+  expect(controller.command.mock.calls[1][1]).toMatchObject({
+    payload: { fields: changed },
+  });
+});
