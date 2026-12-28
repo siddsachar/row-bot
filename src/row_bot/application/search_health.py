@@ -121,12 +121,29 @@ def combine(
 
 
 @lru_cache(maxsize=4)
-def _generation_embedding(manifest: str) -> str:
-    """The model a memory index was built with (its manifest never changes once written)."""
+def _generation(manifest: str) -> tuple[str, bool]:
+    """The model a memory index was built with, and whether it ever held a memory (its manifest never changes once
+    written). An empty one is made without the model: by a search before the first memory, or once all are deleted."""
     path = Path(manifest)
     if path.stat().st_size > _MANIFEST_BYTES:
         raise ValueError("manifest too large")
-    return json.dumps(json.loads(path.read_text(encoding="utf-8"))["embedding"], sort_keys=True)
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    return (json.dumps(saved["embedding"], sort_keys=True),
+            bool(saved.get("segments") or (saved.get("base") or {}).get("count")))
+
+
+def _manifest(root: Path, generation: str) -> str:
+    return str(root / "memory_vectors" / "generations" / generation / "manifest.json")
+
+
+def index_holds_memories(root: Path, generation: str) -> bool:
+    """Whether the memory index on disk was made with its search model: nothing else puts a memory in it."""
+    if not re.fullmatch(r"[a-f0-9]{32}", generation):
+        return False
+    try:
+        return _generation(_manifest(root, generation))[1]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        return False
 
 
 def built_with_another_model(root: Path, active: Mapping[str, Any]) -> bool:
@@ -141,8 +158,8 @@ def built_with_another_model(root: Path, active: Mapping[str, Any]) -> bool:
         generation = str(row[0] or "") if row else ""
         if not re.fullmatch(r"[a-f0-9]{32}", generation):
             return False
-        built = _generation_embedding(str(root / "memory_vectors" / "generations" / generation / "manifest.json"))
-    except (OSError, sqlite3.Error, ValueError, KeyError, TypeError, RecursionError):
+        built, _memories = _generation(_manifest(root, generation))
+    except (OSError, sqlite3.Error, ValueError, KeyError, TypeError, AttributeError, RecursionError):
         return False  # Unreadable is for the index's own status to say.
     return built != json.dumps(dict(active), sort_keys=True)
 

@@ -2562,6 +2562,7 @@ export type IntegrationBlocker = {
 };
 export type IntegrationEntry = {
   "account_label": string;
+  "account_unchecked"?: boolean;
   "app": AppRef | null;
   "attributions": Array<IntegrationAttribution>;
   "blockers": Array<IntegrationBlocker>;
@@ -15887,6 +15888,7 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "account_label": {"maxLength":128,"title":"Account Label","type":"string"},
+"account_unchecked": {"default":false,"title":"Account Unchecked","type":"boolean"},
 "app": {"anyOf":[{"$ref":"#/$defs/AppRef"},{"type":"null"}]},
 "attributions": {"items":{"$ref":"#/$defs/IntegrationAttribution"},"maxItems":512,"title":"Attributions","type":"array"},
 "blockers": {"items":{"$ref":"#/$defs/IntegrationBlocker"},"maxItems":64,"title":"Blockers","type":"array"},

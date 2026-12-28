@@ -1455,7 +1455,7 @@ def iter_task_summary_snapshot() -> Iterator[dict[str, Any]]:
             "WHEN json_valid(t.prompts) AND json_type(t.prompts)='array' "
             "THEN json_array_length(t.prompts) ELSE 0 END AS step_count, "
             "substr(t.schedule, 1, 256) AS schedule, substr(t.at, 1, 80) AS at, "
-            "substr(t.last_run, 1, 80) AS last_run, t.persistent_thread_id, "
+            "substr(t.last_run, 1, 80) AS last_run, substr(t.created_at, 1, 80) AS created_at, t.persistent_thread_id, "
             "COALESCE(t.chat_project_id, '') AS chat_project_id, "
             # The schedule's own zone: its next run is at its wall-clock time there (RM3).
             "substr(COALESCE(t.timezone, ''), 1, 64) AS timezone, "
@@ -1780,7 +1780,8 @@ def update_task(
 
     # Re-sync APScheduler job if schedule-related fields changed
     _SCHEDULE_KEYS = {"schedule", "at", "enabled", "notify_only", "delete_after_run", "timezone"}
-    if _scheduler is not None and _SCHEDULE_KEYS & set(kwargs):
+    if _scheduler is not None and (_SCHEDULE_KEYS & set(kwargs)
+                                   or "last_run" in kwargs and _has_interval(get_task(task_id))):
         sync_task_schedule(task_id, validate=validate)
 
 
@@ -2718,13 +2719,22 @@ def off_after_failures(task: Mapping[str, Any], status: str, thread_id: str) -> 
     return True
 
 
+def _ran_at(task_id: str, run_id: str) -> str:
+    """The ``last_run`` a finished run leaves: now, but of an interval schedule its start, from which the next is
+    counted. How long a run takes, or waits for an answer, then never pushes the next ones back."""
+    now, task = datetime.now().isoformat(), get_task(task_id)
+    if not _has_interval(task):
+        return now
+    return max(str((read_task_run(run_id) or {}).get("started_at") or now), str(task.get("last_run") or ""))
+
+
 def after_run_finished(task: dict, run_id: str, thread_id: str, status: str, notice: str,
                        delivery_status: str, delivery_detail: str, *, reply: str = "") -> None:
     """What follows a finished run: its notices, the workflows that run after it, a one-time workflow's removal."""
     from row_bot.notifications import notify
     from row_bot.proactive import day as proactive_day
     if status != "stopped":
-        update_task(task["id"], last_run=datetime.now().isoformat())
+        update_task(task["id"], last_run=_ran_at(task["id"], run_id))
     # The morning brief and the end-of-day wrap reach the person as one Proactive moment, on one surface.
     own_moment = proactive_day.which(str(task["id"])) is not None
     switched_off = False
@@ -4054,6 +4064,11 @@ def _run_interval(sched: Mapping[str, Any]) -> timedelta | None:
     return None if not gap else max(gap, MIN_SCHEDULE_INTERVAL)
 
 
+def _has_interval(task: Mapping[str, Any] | None) -> bool:
+    sched = _parse_schedule(task.get("schedule")) if task and not task.get("at") else None
+    return bool(sched) and sched["kind"] in ("interval", "interval_minutes")
+
+
 def check_schedule(schedule: str | None, task_id: str = "") -> None:
     """Refuse a repeating schedule that would run more often than once a minute.
 
@@ -4119,6 +4134,19 @@ def _saved_instant(value: object, tz=None) -> datetime | None:
     return parsed.astimezone()
 
 
+def _interval_counts_from(task: Mapping[str, Any], now: datetime) -> datetime:
+    """When an interval schedule's current wait began: its last run, or when the workflow was made. Closing and opening
+    Row-Bot doesn't begin it again. Neither known, or in the future (the clock was wrong then): now."""
+    began = _saved_instant(task.get("last_run")) or _saved_instant(task.get("created_at"))
+    return began if began is not None and began <= now else now
+
+
+def _next_interval_run(task: Mapping[str, Any], gap: timedelta, now: datetime) -> datetime:
+    """The next time after *now* of a schedule that runs every *gap*: times that passed are not made up for here."""
+    began = _interval_counts_from(task, now)
+    return began + gap * ((now - began) // gap + 1)
+
+
 def _build_trigger(task: dict, *, now: datetime | None = None):
     """Build an APScheduler trigger from a task's schedule/at fields, in its zone.
 
@@ -4162,7 +4190,7 @@ def _build_trigger(task: dict, *, now: datetime | None = None):
                 _SHORT_INTERVALS_LOGGED.add(key)
                 logger.warning("Workflow %s is saved as %r, more often than once a minute; it runs once a minute",
                                key[0] or "(unsaved)", key[1])
-        return IntervalTrigger(seconds=gap.total_seconds())
+        return IntervalTrigger(seconds=gap.total_seconds(), start_date=_next_interval_run(task, gap, now))
     return _schedule_trigger(sched, tz)
 
 
@@ -4173,8 +4201,7 @@ def estimate_next_run(task: Mapping[str, Any], now: datetime | None = None) -> s
     in this computer's zone, with its offset too, so a device in another zone
     reads the same instant (RM3). This reads saved
     metadata only and never asks the scheduler, so list views stay free of
-    runtime probes. Daily, weekly, cron and one-time schedules are exact;
-    interval schedules are estimated from the last run. Disabled, unscheduled,
+    runtime probes: ``_build_trigger`` reckons the same times. Disabled, unscheduled,
     finished or unreadable schedules return None.
     """
     if not task.get("enabled"):
@@ -4202,14 +4229,8 @@ def estimate_next_run(task: Mapping[str, Any], now: datetime | None = None) -> s
         return None
     kind = sched["kind"]
     if kind in ("interval", "interval_minutes"):
-        delta = _run_interval(sched)
-        last = _saved_instant(task.get("last_run"))
-        if delta is None or last is None:
-            return None
-        upcoming = last + delta
-        if upcoming <= now:
-            upcoming = last + delta * (int((now - last) / delta) + 1)
-        return shown(upcoming)
+        gap = _run_interval(sched)
+        return shown(_next_interval_run(task, gap, now)) if gap else None
     try:
         trigger = _schedule_trigger(sched, tz)
         fire = trigger.get_next_fire_time(None, now) if trigger else None
@@ -4527,11 +4548,12 @@ def missed_run_time(task: Mapping[str, Any], since: datetime, now: datetime) -> 
     after = max(since, last) if last else since
     kind = sched["kind"]
     if kind in ("interval", "interval_minutes"):
-        delta = _run_interval(sched)
-        if last is None or delta is None or now - last < delta:
+        gap = _run_interval(sched)
+        if gap is None:
             return None
-        due = last + delta * int((now - last) / delta)
-        return due if due > after else None
+        began = _interval_counts_from(task, now)
+        due = began + gap * ((now - began) // gap)
+        return due if due > max(after, began) else None
     from row_bot import schedule_zones
 
     trigger = _schedule_trigger(sched, schedule_zones.zone(task.get("timezone")))

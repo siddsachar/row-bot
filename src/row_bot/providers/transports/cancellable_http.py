@@ -5,7 +5,8 @@ active where it is sent, as it starts, and Stop shuts the request's socket down:
 once, whether the provider has sent headers yet or is mid-stream, and the provider sees the client go, so it
 stops working on the answer. Closing the response or the client isn't enough: on Linux a close doesn't wake a
 read blocked in another thread and the server never sees the client leave, so a turn stayed "stopping" until
-the provider answered (and before headers nothing was registered at all, on any OS).
+the provider answered (and before headers nothing was registered at all, on any OS). On Windows it is the other
+way round, so there a plain socket is closed too (``_shut``).
 
 - httpcore's ``trace`` extension hands over the request's socket as it connects (with TLS, the TLS socket); a
   request Stop came before is shut down as it connects, and one Stop came before it was sent isn't sent.
@@ -27,6 +28,8 @@ SDK chat models get them as their caller-owned HTTP clients.
 from __future__ import annotations
 
 import socket
+import ssl
+import sys
 import threading
 import time
 from collections.abc import Callable, Mapping
@@ -62,6 +65,11 @@ def _shut(sock: Any) -> None:
             sock.shutdown(socket.SHUT_RDWR)
     except (AttributeError, OSError):
         pass  # already closed
+    # On Windows the blocked read then ends only once the other end hangs up as well, which a model server busy with
+    # the prompt does late: closing the socket ends it now. Not a TLS socket: OpenSSL keeps the closed socket's
+    # number, which another connection may have by then, and the servers that speak TLS hang up by themselves.
+    if sys.platform == "win32" and isinstance(sock, socket.socket) and not isinstance(sock, ssl.SSLSocket):
+        sock.close()
 
 
 def sleep_until_stop(seconds: float, *, stopped: type[RequestStopped] = RequestStopped) -> None:

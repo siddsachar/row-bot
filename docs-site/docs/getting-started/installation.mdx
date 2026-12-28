@@ -18,7 +18,9 @@ Ollama is optional; you only need it for models that run on your own computer.
 ## Windows
 
 1. Download the installer and open it.
-2. It installs without questions and without administrator rights, for your Windows account only. When it finishes, Row-Bot opens.
+2. Choose **Install**. It installs without administrator rights, for your Windows account only. When it finishes, Row-Bot opens.
+
+To install a newer version over the one you have, do the same. If Row-Bot is open, Setup closes it first, which stops a reply or workflow it is working on, so let that finish.
 
 Row-Bot installs into `%LocalAppData%\Programs\Row-Bot` and adds a Start menu shortcut (and, the first time, a desktop shortcut). While it runs, its icon sits in the system tray.
 
@@ -40,6 +42,8 @@ curl -fsSL https://raw.githubusercontent.com/siddsachar/row-bot/main/installer/i
 ```
 
 It checks the download's SHA-256, installs under `~/.local/share/row-bot`, creates the `row-bot` command in `~/.local/bin` and adds Row-Bot to your app menu. Run `row-bot`; it opens in your browser. To install a specific release, add its version: `... | bash -s -- X.Y.Z`.
+
+If Row-Bot is running while you install a newer version, it keeps running the earlier one. When its work is done, run `row-bot --quit`, then `row-bot`. If it runs as a service, restart the service.
 
 Or install the tarball by hand:
 
