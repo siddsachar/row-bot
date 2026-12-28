@@ -2396,12 +2396,51 @@ def _tidy_vault(manifest: dict, *, validate: Callable[[], None] | None = None) -
                     report["tidied"], report["adopted"], len(report["moved"]), len(report["review"]))
 
 
+def _holds_only(path: pathlib.Path, thread_id: str, text: str) -> bool:
+    """Whether the file at *path* is this conversation's own earlier export with nothing in it that *text*, its new
+    one, leaves out: not another conversation's, a page of the person's or an export they wrote in."""
+    def body(content: str) -> tuple[str, str]:
+        head, _line, messages = content.partition("\n---\n")
+        return re.sub(r"(?m)^Exported: .*$", "", head).strip(), messages.strip()
+
+    try:
+        if path.is_symlink() or not path.is_file():
+            return False
+        saved = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return False
+    (head, messages), (new_head, new_messages) = body(saved), body(text)
+    return f"Thread ID: `{thread_id}`" in head and head == new_head and new_messages.startswith(messages)
+
+
+def _save_conversation(folder: pathlib.Path, name: str, thread_id: str, text: str) -> pathlib.Path:
+    """Write an export as *name*, or as "*name* (2)" and so on where a file that isn't its own is already there."""
+    for number in range(1, 1000):
+        path = folder / (f"{name}.md" if number == 1 else f"{name} ({number}).md")
+        if _holds_only(path, thread_id, text):
+            temporary = folder / f".{uuid.uuid4().hex}.part"
+            try:
+                temporary.write_text(text, encoding="utf-8")
+                file_replace.replace(temporary, path)
+            finally:
+                temporary.unlink(missing_ok=True)
+            return path
+        try:
+            with path.open("x", encoding="utf-8") as output:
+                output.write(text)
+            return path
+        except FileExistsError:
+            continue
+    raise OSError(f"too many files are named {name}")
+
+
 def export_conversation(
     thread_id: str,
     messages: list[dict],
     title: str = "",
 ) -> pathlib.Path | None:
-    """Export a conversation thread as a markdown file.
+    """Export a conversation thread as a markdown file. Its own earlier export is updated; any other file of that
+    name stays, and this one gets a number.
 
     Parameters
     ----------
@@ -2424,7 +2463,6 @@ def export_conversation(
     conv_dir.mkdir(parents=True, exist_ok=True)
 
     safe_title = _safe_filename(title or thread_id)
-    md_path = conv_dir / f"{safe_title}.md"
 
     lines = [
         _AUTO_HEADER.strip(),
@@ -2448,7 +2486,7 @@ def export_conversation(
             lines.append(f"**{role}:** {content}")
         lines.append("")
 
-    md_path.write_text("\n".join(lines), encoding="utf-8")
+    md_path = _save_conversation(conv_dir, safe_title, thread_id, "\n".join(lines))
     logger.debug("Conversation exported: %s", thread_id)
     return md_path
 

@@ -76,9 +76,9 @@ def _active_workspace(*, write: bool = False):
     if not root.is_dir():
         raise ValueError(f"Developer workspace folder does not exist: {root}")
     if is_private_data_path(root):
-        from row_bot.tools.filesystem_tool import PRIVATE_DATA_PATH_REFUSAL
+        from row_bot.tools.filesystem_tool import private_path_refusal
 
-        raise ValueError(PRIVATE_DATA_PATH_REFUSAL)
+        raise ValueError(private_path_refusal())
     return workspace, root
 
 
@@ -94,9 +94,9 @@ def _inside(root: pathlib.Path, rel_path: str) -> pathlib.Path:
     except ValueError as exc:
         raise ValueError(f"Path escapes workspace: {rel_path}") from exc
     if _is_private(root, target):
-        from row_bot.tools.filesystem_tool import PRIVATE_DATA_PATH_REFUSAL
+        from row_bot.tools.filesystem_tool import private_path_refusal
 
-        raise ValueError(PRIVATE_DATA_PATH_REFUSAL)
+        raise ValueError(private_path_refusal())
     return target
 
 

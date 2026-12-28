@@ -222,10 +222,17 @@ describe('Settings › Payments', () => {
     );
     const save = within(sheet).getByRole('button', { name: 'Save allowance' });
     expect(save).toBeDisabled();
+    expect(save).toHaveAccessibleDescription(
+      'The amount for a month must cover one payment of £90.00.',
+    );
 
     await user.type(
       within(sheet).getByRole('textbox', { name: 'At most a month (GBP)' }),
       '0',
+    );
+    // More than the monthly limit: taken, and the limit still comes first.
+    expect(save).toHaveAccessibleDescription(
+      'Your monthly limit is £200.00, so Row-Bot won’t pay more than that in a month, even with this allowance.',
     );
     await user.click(save);
 
@@ -238,6 +245,48 @@ describe('Settings › Payments', () => {
     expect(
       await screen.findByText('Up to £90.00 a payment, £500.00 a month'),
     ).toBeInTheDocument();
+    // The day it ends, not "until in 3 months".
+    expect(
+      screen.getByText(
+        new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(
+          new Date((NOW + 91 * 86400) * 1000),
+        ),
+      ).parentElement,
+    ).toHaveTextContent(/Until (?!in )/);
+  });
+
+  it('says why an allowance can’t be saved yet, and takes a pasted shop address', async () => {
+    const { io, user } = setup();
+    await user.click(
+      await screen.findByRole('button', { name: 'Add an allowance' }),
+    );
+    const sheet = await screen.findByRole('dialog');
+    const field = (name: string) =>
+      within(sheet).getByRole('textbox', { name });
+    const save = within(sheet).getByRole('button', { name: 'Save allowance' });
+    expect(save).not.toHaveAccessibleDescription(); // Nothing typed, nothing wrong.
+
+    await user.type(field('Shop'), 'tesco');
+    expect(save).toHaveAccessibleDescription(
+      'Enter the shop’s whole web address, such as tesco.com.',
+    );
+    await user.clear(field('Shop'));
+    await user.type(field('Shop'), 'https://tesco.com/groceries');
+    expect(save).toHaveAccessibleDescription(
+      'Still to fill in: the most for a payment and the most for a month.',
+    );
+    await user.type(field('Up to a payment (GBP)'), '£20');
+    expect(save).toHaveAccessibleDescription(
+      'Enter amounts as numbers above 0, such as 90 or 12.50.',
+    );
+    await user.clear(field('Up to a payment (GBP)'));
+    await user.type(field('Up to a payment (GBP)'), '20');
+    await user.type(field('At most a month (GBP)'), '100');
+    expect(save).not.toHaveAccessibleDescription();
+    await user.click(save);
+    expect(io.addAllowance).toHaveBeenCalledWith(
+      expect.objectContaining({ payee_host: 'tesco.com' }),
+    );
   });
 
   it('lists the latest payments with why each ended, never a card', async () => {

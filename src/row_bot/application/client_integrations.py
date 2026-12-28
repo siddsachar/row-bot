@@ -38,7 +38,8 @@ def entry(row: dict) -> dict:
             "label": row.get("label") or catalog.label(row), "match": row.get("match"), "forks": row.get("forks", 0),
             "publisher": row["publisher"], "not_made_by": claimed.name if claimed else "", "upkeep": copy.deepcopy(row["upkeep"]),
             "version": row["version"], "installed": row["installed"], "enabled": row["enabled"],
-            "required": row.get("required", True), "account_label": row["account_label"], "compatibility": row["compatibility"],
+            "required": row.get("required", True), "account_label": row["account_label"],
+            "account_unchecked": row.get("account_unchecked", False), "compatibility": row["compatibility"],
             "evidence": row["evidence_stage"], "tested_with_row_bot": row["tested_with_row_bot"], "lifecycle": row["lifecycle"],
             "readiness": row["readiness"], "blockers": copy.deepcopy(row["blockers"][:64]), "next_action": dict(row["next_action"]),
             "attributions": copy.deepcopy(row["attributions"]), "children": [entry(child) for child in row["children"]]}
@@ -591,6 +592,8 @@ def read_item(*, owner_id: str, item_id: str, revision: str = "", intent: str = 
         return {"entry": entry(left[0]), "plan": left[1], "about": about}, None
     if row["id"] != item_id:  # A catalog entry already set up here: its saved connection's plan.
         current = plans.open_plan(context, row["id"])
+    if current is None and (current := plans.open_plan_of(context, row)) is not None:
+        row, reference = _resolve(owner_id, item_id, revision, validate)  # Reading it may have settled something.
     if current is not None:
         return {"entry": entry(row), "plan": current, "about": _about(row, validate, current, reference.get("cfg"))}, None
     subject, wanted, replaces = _switch(row, reference, intent)

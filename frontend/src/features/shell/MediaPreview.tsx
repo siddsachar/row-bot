@@ -12,7 +12,9 @@ import {
   ChevronRight,
   Download,
   File as FileIcon,
+  FileText,
   Maximize2,
+  MessageSquare,
   Trash2,
 } from 'lucide-react';
 import { clientError } from '../../api/errors';
@@ -21,11 +23,13 @@ import { useNotify, useOverlay } from '../../ui/overlays';
 import { announceSaved } from './save-file';
 import { formatBytes } from './format-bytes';
 import { useFileDeleted } from './deleted-files';
+import { AppLink } from '../../ui/app-link';
 import { Button, IconButton } from '../../ui/primitives';
 import { readAhead, resumed } from '../video/media-urls';
-import SafeMarkdown from './chat-parity-markdown';
 import { CodeBlock, languageForFile } from './CodeBlock';
+import { FileMarkdown } from './FileMarkdown';
 import { resolveLanguage } from './syntax-languages';
+import { opensAsText, readText, TEXT_LIMIT } from './text-files';
 
 type PreviewKind = 'image' | 'audio' | 'video' | 'pdf' | 'text' | 'download';
 const images = new Set([
@@ -65,9 +69,6 @@ const textTypes = new Set([
   'application/sql',
   'application/toml',
 ]);
-/** Text previews stay bounded; larger files keep the download card. */
-const TEXT_LIMIT = 256 * 1024;
-
 function mediaType(value: string) {
   return value.split(';', 1)[0].trim().toLowerCase();
 }
@@ -311,6 +312,7 @@ export const MediaPreview = memo(function MediaPreview({
   fill?: boolean;
 }) {
   const downloadName = givenName || defaultDownloadName(mime, caption || label);
+  const fileName = givenName || label || '';
   const accessibleLabel = label || 'Generated result';
   const displayLabel = label || 'generated result';
   const { controller, platform } = useRuntime();
@@ -348,7 +350,10 @@ export const MediaPreview = memo(function MediaPreview({
   // A file with no inline preview and a known size shows its card at once and
   // is fetched only when it is downloaded: a 150 MB CSV is never pulled in
   // just to draw its card.
-  const onDemand = previewKind(mime, '') === 'download' && size !== undefined;
+  const onDemand =
+    previewKind(mime, '') === 'download' &&
+    size !== undefined &&
+    !(fill && size <= TEXT_LIMIT && opensAsText(fileName, mime));
   const setPlayer = useCallback((node: HTMLMediaElement | null) => {
     const previous = player.current;
     if (previous && previous !== node) {
@@ -417,9 +422,14 @@ export const MediaPreview = memo(function MediaPreview({
             frame = (await controller.attachmentFrame(reference, abort.signal))
               .frame_url;
           } else kind = 'download';
-        } else if (kind === 'text') {
-          if (blob.size <= TEXT_LIMIT) text = await blob.text();
-          else kind = 'download';
+        } else if (
+          kind === 'text' ||
+          // The viewer opens a file whose name says text, once its bytes agree.
+          (fill && kind === 'download' && opensAsText(fileName, mime))
+        ) {
+          const words = blob.size <= TEXT_LIMIT ? await readText(blob) : null;
+          kind = words === null ? 'download' : 'text';
+          text = words ?? undefined;
         }
         if (abort.signal.aborted) return;
         owned = URL.createObjectURL(body);
@@ -443,9 +453,21 @@ export const MediaPreview = memo(function MediaPreview({
       abort.abort();
       if (owned) URL.revokeObjectURL(owned);
     };
-  }, [controller, reference, mime, attempt, onDemand, fill, deleted]);
+  }, [controller, reference, mime, fileName, attempt, onDemand, fill, deleted]);
   useEffect(() => () => webmFetch.current?.abort(), []);
 
+  /** Opens a text file in the viewer; nothing for any other file. */
+  const openFile = (name: string, bytes: number) =>
+    opensAsText(name, mime) && bytes <= TEXT_LIMIT
+      ? () =>
+          openMediaViewer(overlay, {
+            reference,
+            mime,
+            name: label || name,
+            fileName: name,
+            size: bytes,
+          })
+      : undefined;
   if (
     deleted ||
     (error?.reference === reference && error.mime === mime && error.gone)
@@ -459,6 +481,7 @@ export const MediaPreview = memo(function MediaPreview({
         label={label || 'Generated file'}
         name={downloadName}
         size={size}
+        onOpen={fill ? undefined : openFile(fileName, size)}
       />
     );
   const current =
@@ -737,24 +760,19 @@ export const MediaPreview = memo(function MediaPreview({
           download={{ label: `Download ${displayLabel}`, save: saveFile }}
           rendered={
             resolveLanguage(language) === 'markdown' ? (
-              <SafeMarkdown text={current.text ?? ''} />
+              <FileMarkdown text={current.text ?? ''} />
             ) : undefined
           }
         />
       )}
       {!decodeFailed && current.kind === 'download' && (
-        <div className="media-file-card">
-          <span className="media-file-icon" aria-hidden>
-            <FileIcon />
-          </span>
-          <span className="media-file-text">
-            <strong>{label || 'Generated file'}</strong>
-            <small>
-              {formatBytes(size ?? current.bytes)} ·{' '}
-              {fileKind(current.mime, downloadName)}
-            </small>
-          </span>
-        </div>
+        <FileCard
+          label={label || 'Generated file'}
+          name={downloadName}
+          mime={current.mime}
+          size={size ?? current.bytes}
+          onOpen={fill ? undefined : openFile(fileName, current.bytes)}
+        />
       )}
       {decodeFailed && (
         <div role="alert" className="media-preview-error">
@@ -836,18 +854,65 @@ function FullPicture({
   );
 }
 
+/** A file by its name, size and kind; one that is text opens in the viewer when pressed. */
+function FileCard({
+  label,
+  name,
+  mime,
+  size,
+  onOpen,
+}: {
+  label: string;
+  name: string;
+  mime: string;
+  size: number;
+  onOpen?: () => void;
+}) {
+  const about = (
+    <>
+      <span className="media-file-icon" aria-hidden>
+        {onOpen ? <FileText /> : <FileIcon />}
+      </span>
+      <span className="media-file-text">
+        <strong>{label}</strong>
+        <small>
+          {formatBytes(size)} · {fileKind(mime, name)}
+          {size > TEXT_LIMIT && opensAsText(name, mime)
+            ? ' · Too big to open here'
+            : ''}
+        </small>
+      </span>
+    </>
+  );
+  return onOpen ? (
+    <button
+      type="button"
+      className="media-file-card"
+      aria-label={`Open ${label}`}
+      aria-haspopup="dialog"
+      onClick={onOpen}
+    >
+      {about}
+    </button>
+  ) : (
+    <div className="media-file-card">{about}</div>
+  );
+}
+
 function FileOnDemand({
   reference,
   mime,
   label,
   name,
   size,
+  onOpen,
 }: {
   reference: string;
   mime: string;
   label: string;
   name: string;
   size: number;
+  onOpen?: () => void;
 }) {
   const { platform } = useRuntime();
   const [busy, setBusy] = useState(false);
@@ -871,17 +936,13 @@ function FileOnDemand({
       data-media-ref={reference}
       data-kind="download"
     >
-      <div className="media-file-card">
-        <span className="media-file-icon" aria-hidden>
-          <FileIcon />
-        </span>
-        <span className="media-file-text">
-          <strong>{label}</strong>
-          <small>
-            {formatBytes(size)} · {fileKind(mime, name)}
-          </small>
-        </span>
-      </div>
+      <FileCard
+        label={label}
+        name={name}
+        mime={mime}
+        size={size}
+        onOpen={onOpen}
+      />
       {error && (
         <div role="alert" className="media-preview-error">
           {error}
@@ -1100,9 +1161,9 @@ function PartsPreview({
   );
 }
 
-/** A picture or video by its reference, opened in the media viewer: as large
- * as the window allows, with its player and download (a post's files are
- * checked there before they go out). *title*: the viewer's heading when it
+/** A picture, video or text file by its reference, opened in the media viewer:
+ * as large as the window allows, with its player and download (a post's files
+ * are checked there before they go out). *title*: the viewer's heading when it
  * should read as words, not the file's name ("Slack outbox"). */
 export function openMediaViewer(
   overlay: ReturnType<typeof useOverlay>,
@@ -1112,29 +1173,47 @@ export function openMediaViewer(
     name: string;
     size?: number;
     title?: string;
+    /** The file's own name, when *name* is what a person calls it ("Plan"). */
+    fileName?: string;
+    /** Opened outside its chat: the chat it is from, one press away. */
+    chat?: string;
     /** A long recording's other files, in order: the viewer steps through them. */
     laterParts?: readonly string[];
   },
 ) {
+  const file = media.laterParts?.length ? (
+    <PartsPreview
+      references={[media.reference, ...media.laterParts]}
+      mime={media.mime}
+      name={media.name}
+    />
+  ) : (
+    <MediaPreview
+      reference={media.reference}
+      mime={media.mime}
+      label={media.name}
+      downloadName={media.fileName ?? media.name}
+      size={media.size}
+      fill
+    />
+  );
   overlay.open({
     title: media.title ?? media.name,
     description: '',
     className: 'media-lightbox',
-    content: media.laterParts?.length ? (
-      <PartsPreview
-        references={[media.reference, ...media.laterParts]}
-        mime={media.mime}
-        name={media.name}
-      />
+    content: media.chat ? (
+      <div className="media-from-chat">
+        {file}
+        <AppLink
+          className="button secondary"
+          to={`/conversations/${encodeURIComponent(media.chat)}`}
+          onClick={() => overlay.close()}
+        >
+          <MessageSquare size={16} aria-hidden /> Open conversation
+        </AppLink>
+      </div>
     ) : (
-      <MediaPreview
-        reference={media.reference}
-        mime={media.mime}
-        label={media.name}
-        downloadName={media.name}
-        size={media.size}
-        fill
-      />
+      file
     ),
   });
 }

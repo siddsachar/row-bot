@@ -17,6 +17,7 @@ from datetime import datetime
 
 from row_bot import file_replace
 from row_bot.data_paths import get_row_bot_data_dir
+from row_bot.sandbox_places import github_variables
 from row_bot.developer.state import DeveloperWorkspace
 from row_bot.approval_policy import legacy_developer_mode_to_approval_mode
 
@@ -360,6 +361,7 @@ def clone_repository(repo_url: str, destination_parent: str) -> DeveloperWorkspa
         subprocess.run(
             ["git", "clone", repo_url, str(target)],
             cwd=str(parent),
+            env={**os.environ, **github_variables()},
             check=True,
             capture_output=True,
             text=True,

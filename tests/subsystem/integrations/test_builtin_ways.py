@@ -85,10 +85,14 @@ def test_githubs_page_offers_sign_in_with_github_and_names_who_signed_in(owners,
     monkeypatch.setattr(github_sign_in, "login", lambda: "octocat")
     row = builtin.read("builtin:account:github")
     assert (row["lifecycle"], row["account_label"]) == ("installed", "octocat")
-    monkeypatch.setattr(github_account, "shared_github_status",  # Signed in with the GitHub CLI: no name to show.
-                        lambda: github_account.GitHubAccountStatus(connected=True, state="connected",
-                                                                   source="github_cli"))
-    assert builtin.read("builtin:account:github")["account_label"] == ""
+    # Found on the computer, not signed in here (a first start): it says whose sign-in that is.
+    for user, source, says in (("octocat", "github_cli", "octocat, through the GitHub CLI on this computer"),
+                               ("", "github_cli", "the account, through the GitHub CLI on this computer"),
+                               ("", "lent", "the account, lent by your own Row-Bot")):
+        monkeypatch.setattr(github_account, "shared_github_status",
+                            lambda user=user, source=source: github_account.GitHubAccountStatus(
+                                connected=True, state="connected", source=source, user=user))
+        assert builtin.read("builtin:account:github")["account_label"] == says
     monkeypatch.setattr(github_sign_in, "ROW_BOT_CLIENT_ID", "")
     monkeypatch.setattr(github_account, "shared_github_status", lambda: SimpleNamespace(state="not_configured"))
     assert builtin.read("builtin:account:github")["next_action"]["label"] != "Sign in with GitHub"
@@ -107,6 +111,21 @@ def test_outlook_with_only_row_bots_app_is_an_app_to_connect_until_someone_signs
     assert builtin.read("builtin:account:microsoft")["lifecycle"] == "off"
     owners["enabled"] |= {"outlook_mail"}
     assert builtin.read("builtin:account:microsoft")["lifecycle"] == "installed"
+
+
+@pytest.mark.parametrize("state,unchecked", [("configured_unchecked", True), ("offline", True), ("connected", False),
+                                             ("rate_limited", False), ("invalid_token", False)])
+def test_a_saved_github_token_nobody_checked_says_so_as_its_settings_do(owners, monkeypatch, state, unchecked):
+    """U32: its app page said "Signed in" for a token GitHub never accepted; its account page, "Not checked yet"."""
+    from row_bot.application import settings_snapshot
+
+    status = github_account.GitHubAccountStatus(connected=state == "connected", state=state, source="keyring")
+    monkeypatch.setattr(github_account, "shared_github_status", lambda: status)
+
+    row = api.entry(builtin.read("builtin:account:github"))
+
+    assert row["account_unchecked"] is unchecked
+    assert (settings_snapshot._github_state() == "configured_unchecked") is unchecked
 
 
 def test_accounts_channels_and_key_tools_appear_as_apps_with_their_owners_status(owners):

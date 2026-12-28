@@ -1183,6 +1183,8 @@ def _ensure_shadow_workspace(workspace: DeveloperWorkspace) -> tuple[str, pathli
     for private in private_data_in(host_root):  # Left out of a copy that is there already too.
         if (kept := shadow / private.relative_to(host_root)).is_dir():
             _safe_rmtree(kept)
+        elif kept.is_file():  # Where a program keeps a sign-in, in a sandbox.
+            kept.unlink()
     return sandbox_container_name(workspace.id), shadow
 
 

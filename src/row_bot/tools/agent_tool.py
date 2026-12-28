@@ -11,7 +11,7 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field, model_validator
 
-from row_bot import agent_runner
+from row_bot import agent_runner, workflow_levels
 from row_bot.approval_policy import normalize_approval_mode, stricter_approval_mode
 from row_bot.agent_profiles import (
     duplicate_agent_profile,
@@ -56,6 +56,7 @@ _PARENT_CONFIGURABLE_KEYS = {
     "developer_workspace_id",
     "external_discovery_active",
     "generation_id",
+    "level_limit",
     "model_override",
     "person_rules",
     "plugin_id",
@@ -819,6 +820,15 @@ def _agent_profile_save(
     return _json_response({"ok": True, "profile": _public_profile(profile)})
 
 
+def _saves_a_looser_workflows_agent(given: dict[str, Any]) -> tuple[str, str, str] | None:
+    """The person's own card when a workflow looser than this chat works as the agent being changed."""
+    said = workflow_levels.agent_card(str(given.get("slug") or given.get("display_name") or ""), given)
+    return (*said, "A workflow looser than this chat works as this agent, so only you can say yes.") if said else None
+
+
+_agent_profile_save.row_bot_asks_person = _saves_a_looser_workflows_agent
+
+
 def _agent_message(run_id: str = "", message: str = "", orchestration_id: str = "") -> str:
     if orchestration_id:
         try:
@@ -932,21 +942,27 @@ def _agent_promote(run_id: str, target: str = "profile") -> str:
             "",
             "Produce a fresh result for the same kind of request. Preserve the source run's safety and profile constraints.",
         ])
-        task_id = tasks_db.create_task(
-            name=f"Promoted {run.get('display_name') or run_id}",
-            description=(
-                "Promoted from completed Agent Run "
-                f"{run_id}. Review before enabling or scheduling."
-            ),
-            icon="hub",
-            prompts=["\n".join(prompt_lines)],
-            model_override=str(run.get("model_override") or "") or None,
-            # A promoted workflow runs on Auto at most: Hands-off is the person's choice.
-            safety_mode=stricter_approval_mode(run.get("approval_mode") or "block", "auto"),
-            agent_profile_id=profile_ref or None,
-            enabled=False,
-            apply_default_skills=False,
-        )
+        # At most the run's own level, this chat's and Auto: Hands-off is the person's choice.
+        level = stricter_approval_mode(run.get("approval_mode") or "block",
+                                       stricter_approval_mode(workflow_levels.chat_level() or "auto", "auto"))
+        new_id = uuid.uuid4().hex[:12]
+        # Made switched off: nothing runs until it is switched on or started, which is asked about by itself.
+        with workflow_levels.approved({new_id: level}):
+            task_id = tasks_db.create_task(
+                task_id=new_id,
+                name=f"Promoted {run.get('display_name') or run_id}",
+                description=(
+                    "Promoted from completed Agent Run "
+                    f"{run_id}. Review before enabling or scheduling."
+                ),
+                icon="hub",
+                prompts=["\n".join(prompt_lines)],
+                model_override=str(run.get("model_override") or "") or None,
+                safety_mode=level,
+                agent_profile_id=profile_ref or None,
+                enabled=False,
+                apply_default_skills=False,
+            )
         task = tasks_db.get_task(task_id)
         workflow = _public_workflow(task)
         # The message quotes the child's summary: shown fenced, as data for review.

@@ -7,11 +7,11 @@ voice cleaned and b-roll laid over it, and ``moments`` finds a clip's shots and 
 speech, with a frame of each, so Row-Bot can cut to "the funny bits".
 the tool waits a little, then the chat's card shows its progress with Stop and, once it is
 saved, the video with a player. Results go to the conversation's files (new files, so nothing
-is replaced and nothing asks); ``save`` copies a finished one into the workspace folder, where
-replacing a file asks first.
+is replaced and nothing asks); ``save`` copies a finished one into the workspace folder, by
+the approval level as every tool's files there.
 
 Approvals: downloading ffmpeg the first time (a network download, by the approval level), the
-local speech model the first time an edit hears what's said, and replacing a workspace file. Reading the chat's files and the
+local speech model the first time an edit hears what's said, and saving or replacing a workspace file. Reading the chat's files and the
 workspace, and running ffmpeg on them, needs none.
 """
 
@@ -337,6 +337,13 @@ def _save(edit_id: str, path: str) -> str:
             cancelled_message="The person didn't allow replacing the file; nothing was saved.",
         )
         if refusal:
+            return refusal
+    else:
+        from row_bot.tools import filesystem_tool
+
+        # A new file asks as every tool's new files do: on Ask, not on Auto or Hands-off, and never on Block.
+        new = targets[0][0][1] if len(targets) == 1 else f"{Path(targets[0][0][1]).parent.as_posix()} ({len(targets)} pictures)"
+        if refusal := filesystem_tool.save_refusal(new, tool="edit_video"):
             return refusal
     written: list[str] = []
     for (target, relative, exists), ref in targets:

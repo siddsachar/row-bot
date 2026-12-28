@@ -61,7 +61,7 @@ Nothing is read from folders above the one you chose, and `CLAUDE.md` imports (`
 ## The Developer Panel
 
 - **Changes** lists changed files with their diffs (unified or split), and the agent's own change sets, each marked reviewed or not reviewed, with **Undo** or **Ask Row-Bot to undo** in its **⋯** menu. **Earlier agent changes** open their saved diffs.
-- **Files** browses the folder and previews files.
+- **Files** browses the folder and previews files. A Markdown file shows formatted; **Show as text** shows its source, which is what **Edit file** changes.
 - **Run** lists the checks Row-Bot detected (such as tests and linters) with their last result, runs a command you type (such as `npm test`) as a reviewed command, shows running processes with their output, and stops them. Container changes waiting to be imported appear here too, each with its file count and when it was saved; commands Row-Bot runs for you show in the chat.
 - **Git** switches or creates branches, commits with a suggested message, pushes (which asks first), opens a pull request through the GitHub command-line tool, and creates a separate worktree for this conversation. **Suggest pull request text** describes the branch from its commits and files. Confirmations and results appear beside the button that asked. Row-Bot can open a pull request from the conversation too, as a draft by default; see [What asks in a code folder](/docs/chat/tools-approvals-and-terminal#what-asks-in-a-code-folder).
 - **Safety boundaries** shows what is allowed, what asks first and what is blocked here, where commands run, and whether the container has network access.

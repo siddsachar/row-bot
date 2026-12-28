@@ -203,9 +203,9 @@ def _validate_relative_path(root: pathlib.Path, rel_path: str, *, strip_git_pref
         raise ValueError(f"Patch path escapes workspace: {rel_path}") from exc
     refuse_git_folder(root, clean, target)
     if private_data_in(root) and is_private_data_path(target):
-        from row_bot.tools.filesystem_tool import PRIVATE_DATA_PATH_REFUSAL
+        from row_bot.tools.filesystem_tool import private_path_refusal
 
-        raise ValueError(PRIVATE_DATA_PATH_REFUSAL)
+        raise ValueError(private_path_refusal())
     return target
 
 
