@@ -210,6 +210,7 @@ export type ApprovalPayload = {
   "answers"?: Array<ApprovalAnswer> | null;
   "decision": "approve" | "reject" | "edit";
   "edit"?: XPostEdit | null;
+  "level_limit"?: "block" | "approve" | "auto" | "full" | null;
   "nonce": string;
   "scope"?: "once" | "turn" | "chat";
 };
@@ -6157,6 +6158,7 @@ export type StorageRemovedCopy = {
 export type SubmitPayload = {
   "attachment_refs"?: Array<string>;
   "buy_press"?: boolean;
+  "level_limit"?: "block" | "approve" | "auto" | "full" | null;
   "model_selection": ModelSelection;
   "page_id"?: string | null;
   "retry"?: boolean;
@@ -11690,6 +11692,7 @@ const wireDefs: Record<string, any> = {
 "answers": {"anyOf":[{"items":{"$ref":"#/$defs/ApprovalAnswer"},"maxItems":4,"type":"array"},{"type":"null"}],"default":null,"title":"Answers"},
 "decision": {"enum":["approve","edit","reject"],"title":"Decision","type":"string"},
 "edit": {"anyOf":[{"$ref":"#/$defs/XPostEdit"},{"type":"null"}],"default":null},
+"level_limit": {"anyOf":[{"enum":["approve","auto","block","full"],"type":"string"},{"type":"null"}],"default":null,"title":"Level Limit"},
 "nonce": {"maxLength":256,"minLength":32,"title":"Nonce","type":"string"},
 "scope": {"default":"once","enum":["chat","once","turn"],"title":"Scope","type":"string"},
 },
@@ -22307,6 +22310,7 @@ const wireDefs: Record<string, any> = {
 "properties": {
 "attachment_refs": {"items":{"maxLength":256,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},"maxItems":32,"title":"Attachment Refs","type":"array"},
 "buy_press": {"default":false,"title":"Buy Press","type":"boolean"},
+"level_limit": {"anyOf":[{"enum":["approve","auto","block","full"],"type":"string"},{"type":"null"}],"default":null,"title":"Level Limit"},
 "model_selection": {"$ref":"#/$defs/ModelSelection"},
 "page_id": {"anyOf":[{"pattern":"^page-[0-9a-f]{8}$","type":"string"},{"type":"null"}],"default":null,"title":"Page Id"},
 "retry": {"default":false,"title":"Retry","type":"boolean"},

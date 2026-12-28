@@ -194,6 +194,9 @@ class SubmitPayload(WireModel):
     buy_press: bool = False
     # The sending device's IANA zone ("Europe/London"): "local time" in this turn means it (M10).
     time_zone: str | None = Field(default=None, max_length=64)
+    # The most this turn may run at: the level of the chat it is sent for, from the Row-Bot that made this sandbox.
+    # It only ever narrows the conversation's own.
+    level_limit: Literal["block", "approve", "auto", "full"] | None = None
 
 
 class RenamePayload(WireModel):
@@ -7607,6 +7610,8 @@ class SandboxStanding(WireModel):
     waiting: list[SandboxWaiting] = Field(max_length=50)
     # One of those is a real payment.
     payment: bool
+    # The loosest level anything there may run at: new chats, its chats and its workflows.
+    level: Literal["block", "approve", "auto", "full"]
 
 
 class RowBotSignInView(WireModel):
@@ -9106,6 +9111,8 @@ class ApprovalPayload(WireModel):
     # person's input, never an approval of an action.
     answers: list[ApprovalAnswer] | None = Field(default=None, max_length=4)
     edit: XPostEdit | None = None
+    # The most the conversation's turn may go on at, as a message's.
+    level_limit: Literal["block", "approve", "auto", "full"] | None = None
 
 
 class DeckSetupPayload(WireModel):
