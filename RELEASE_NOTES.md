@@ -519,6 +519,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **A tap does what you saw** - when an answer ends just as you press **Stop**, your unfinished message is no longer
   sent, on the computer too. On a phone, a tap on **Keep going** as you type the first letter doesn't send it, and a
   second tap on **Send** doesn't turn **Keep going** on.
+- **Buddy knows when a reply has failed** - when a provider went away or a sign-in ran out in the middle of a reply,
+  the chat said so, but Buddy could go on saying "Thinking" for up to two minutes. Now it stops at once.
 - **Buddy's picture doesn't blink out** - back in a chat, after another you left at once, Buddy's small picture beside
   the answers could be missing for a moment. Row-Bot's own mark now stands there until it comes.
 - **A tap elsewhere wins over a new chat** - on a slow phone, a chat started from Home could still open just after you

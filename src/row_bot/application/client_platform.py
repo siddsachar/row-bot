@@ -2292,6 +2292,7 @@ class ClientPlatformService:
             answered_later = False  # By the turn that waits for its agents.
             error_text = ""  # A provider limit here makes a goal wait (B244).
             sign_in = ""  # Why, when its model isn't signed in: trying again can't help.
+            broke_off = False  # It ended in an exception, which no event told Buddy.
             started_goal = None
             _buddy(conversation_id, "generation.started", "Thinking")
 
@@ -2439,6 +2440,7 @@ class ClientPlatformService:
             except InterruptedError:
                 status = "stopped"
             except Exception as exc:
+                broke_off = True
                 from row_bot.providers.runtime import ProviderSignInRequired
                 if isinstance(exc, ProviderSignInRequired):
                     # Not just "interrupted · Resume": resuming fails the same way until the person signs in again.
@@ -2455,6 +2457,9 @@ class ClientPlatformService:
                 if handle.cancel_scope.is_cancelled():
                     status = "stopped"
                     _buddy(conversation_id, "generation.stopped", "Stopped")
+                elif broke_off and status == "interrupted":
+                    # Or Buddy goes on "Thinking" for minutes after the chat has said it failed.
+                    _buddy(conversation_id, "generation.error", "Error")
                 try:
                     from row_bot.application.client_computer_controls import release_after_turn
                     release_after_turn(conversation_id, generation_id, status)
