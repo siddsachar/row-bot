@@ -847,3 +847,33 @@ it('opens a local model’s own settings from the picker, and offers none for a 
   );
   expect(screen.queryByRole('button', { name: /^Settings for/ })).toBeNull();
 });
+
+it("offers Chat only where it says the model can't use tools, and only then", () => {
+  const reason =
+    "It can't use tools; switch to Chat only or choose another model";
+  const status = {
+    state: 'unavailable',
+    reason,
+    fix: 'choose',
+    local: true,
+  } as const;
+  const onChatOnly = vi.fn();
+  const chatOnly = models.map((model) =>
+    model.provider_id === 'ollama' ? { ...model, chat_only: true } : model,
+  );
+  const { onOpenChange, unmount } = show('model:ollama:qwen3.8:27b', status, {
+    models: chatOnly,
+    runtimeMode: 'agent',
+    open: true,
+    onChatOnly,
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Switch to Chat only' }));
+  expect(onChatOnly).toHaveBeenCalledOnce();
+  expect(onOpenChange).toHaveBeenCalledWith(false);
+  unmount();
+  // A model that is unavailable for another reason has no such way out.
+  show('model:ollama:qwen3.8:27b', status, { open: true, onChatOnly });
+  expect(
+    screen.queryByRole('button', { name: 'Switch to Chat only' }),
+  ).toBeNull();
+});
