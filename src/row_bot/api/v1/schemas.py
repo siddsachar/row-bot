@@ -2900,7 +2900,26 @@ class MigrationSource(WireModel):
     place: str | None = Field(default=None, max_length=64)
 
 
-class MigrationSources(WireModel):
+class KeptKey(WireModel):
+    """An old key of the person's that an import replaced, still kept as a backup. Never the key itself."""
+
+    kept_as: str = Field(min_length=1, max_length=256)
+    name: str = Field(max_length=200)
+    kept_at: str = Field(default="", max_length=64)
+    # The same key is the one in use now: only its backup can still be deleted.
+    in_use: bool = False
+
+
+class KeptKeys(WireModel):
+    kept_keys: list[KeptKey] = Field(default_factory=list, max_length=256)
+
+
+class KeptKeyRequest(WireModel):
+    kept_as: str = Field(min_length=1, max_length=256)
+    operation: Literal["restore", "delete"]
+
+
+class MigrationSources(KeptKeys):
     sources: list[MigrationSource] = Field(max_length=4)
 
 
@@ -8545,6 +8564,8 @@ class ProviderCredentialState(WireModel):
 
 class ProviderSettingsSnapshot(ProviderCredentialState):
     display_name: str = Field(max_length=256)
+    # Older keys of this provider's that an import replaced, each still kept as a backup.
+    kept_keys: list[KeptKey] = Field(default_factory=list, max_length=256)
 
 
 class ProviderSettingsReviewRequest(WireModel):

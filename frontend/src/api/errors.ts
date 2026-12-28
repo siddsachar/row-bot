@@ -1307,6 +1307,11 @@ const CATALOG: Record<string, Entry> = {
     'retry',
     RETRY,
   ],
+  migration_key_delete_failed: [
+    "Row-Bot couldn't delete the backup just now. It is still in the key store, so you can try again.",
+    'retry',
+    RETRY,
+  ],
   migration_key_backup_missing: [
     "The backup of your old key isn't in Row-Bot's key store any more, so it can't be put back.",
     'review',

@@ -15,7 +15,8 @@ from row_bot.application.client_platform import ClientPlatformError
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.migration import (
     MigrationApplyOptions, MigrationPlan, MigrationStatus,
-    apply_migration_plan, build_migration_plan, replaced_key_is_kept, restore_replaced_key,
+    apply_migration_plan, build_migration_plan, delete_kept_key, kept_keys, replaced_key_is_kept,
+    restore_replaced_key,
 )
 from row_bot.migration.redaction import REDACTED, redact_value
 
@@ -25,6 +26,7 @@ _PLANS: dict[str, dict[str, Any]] = {}
 # are the person's. A reload, another window and a restarted Row-Bot all find it.
 _RECEIPTS: dict[str, dict[str, Any]] = {}
 _ACTIVE: set[str] = set()
+MAX_KEPT_KEYS = 256
 
 
 def _journal_path(command_id: str) -> Path:
@@ -114,7 +116,48 @@ def detect_sources() -> dict[str, Any]:
         found = _usual_place(provider)
         sources.append({"provider": provider, "label": label, "found": found is not None,
                         "place": found[1] if found is not None else None})
-    return {"sources": sources}
+    return {"sources": sources, "kept_keys": read_kept_keys()}
+
+
+def read_kept_keys(names: set[str] | None = None) -> list[dict[str, Any]]:
+    """The person's old keys that imports replaced in this Row-Bot, for as long as their backups are kept:
+    all of them, or only those of *names*. Never a value."""
+    kept = kept_keys(get_row_bot_data_dir(create=False))
+    return [key for key in kept if names is None or key["name"] in names][:MAX_KEPT_KEYS]
+
+
+def change_kept_key(*, kept_as: str, operation: str) -> dict[str, Any]:
+    """Put an old key back from its backup, or delete that backup for good. The page names the backup, which
+    must be one of this Row-Bot's; no value leaves the secret store."""
+    data_dir = get_row_bot_data_dir(create=False)
+    with _LOCK:
+        if _ACTIVE:
+            raise ClientPlatformError("migration_apply_busy")
+        _ACTIVE.add(kept_as)
+    try:
+        key = next((key for key in kept_keys(data_dir) if key["kept_as"] == kept_as), None)
+        if key is None:
+            raise ClientPlatformError("migration_key_backup_missing")
+        if operation == "delete":
+            try:
+                delete_kept_key(data_dir, kept_as)
+            except RuntimeError:
+                raise ClientPlatformError("migration_key_delete_failed") from None
+        else:
+            _put_back(data_dir, key["name"], kept_as)
+    finally:
+        with _LOCK:
+            _ACTIVE.discard(kept_as)
+    return {"kept_keys": read_kept_keys()}
+
+
+def _put_back(target: Path, name: str, kept_as: str) -> None:
+    try:
+        restore_replaced_key(target, name, kept_as)
+    except (LookupError, ValueError):
+        raise ClientPlatformError("migration_key_backup_missing") from None
+    except RuntimeError:  # the key store didn't answer or didn't keep the write; the backup is untouched
+        raise ClientPlatformError("migration_key_restore_failed") from None
 
 
 def _roots(provider: str, source: str, target: str) -> tuple[Path, Path]:
@@ -477,12 +520,7 @@ def restore_migration_key(*, command_id: str, item_id: str) -> dict[str, Any]:
         if row is None:
             raise ClientPlatformError("invalid_migration_selection")
         target, kept_as = _kept_backup(entry, row)
-        try:
-            restore_replaced_key(target, str(row["name"]), kept_as)
-        except (LookupError, ValueError):
-            raise ClientPlatformError("migration_key_backup_missing") from None
-        except RuntimeError:  # the key store didn't answer or didn't keep the write; the backup is untouched
-            raise ClientPlatformError("migration_key_restore_failed") from None
+        _put_back(target, str(row["name"]), kept_as)
         row["restored"] = True
         with _LOCK:
             if command_id in _RECEIPTS:

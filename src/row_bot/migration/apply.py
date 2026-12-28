@@ -314,6 +314,63 @@ def restore_replaced_key(target_root: Path, name: str, kept_as: str) -> None:
     if get_key_for_data_dir(target_root, name) != old:
         raise RuntimeError(f"could not restore {name}")
     _reload_live_keys(target_root)
+    provider_id = _provider_with_its_own_key(target_root, name)
+    if provider_id:
+        # A key saved in Settings since then is what this provider uses: it gives way, as any replaced key does.
+        from row_bot.providers.credential_controls import save_api_key
+
+        save_api_key(provider_id, old)
+
+
+def _provider_with_its_own_key(target_root: Path, name: str) -> str | None:
+    """The provider of this Row-Bot that reads *name*'s key from where Settings saves it, if one does."""
+    if not stores.is_live_data_dir(target_root):
+        return None
+    from row_bot.providers.auth_store import PROVIDER_API_KEY_ENV, saved_in_settings
+
+    return next((provider_id for provider_id, env_var in PROVIDER_API_KEY_ENV.items()
+                 if env_var == name and saved_in_settings(provider_id)), None)
+
+
+def kept_keys(data_dir: Path) -> list[dict[str, Any]]:
+    """The keys of the person's that imports replaced and whose backups are still kept in *data_dir*'s key
+    store: names and times, never a value."""
+    from row_bot.api_keys import get_key_for_data_dir, saved_key_times_for_data_dir
+
+    kept = []
+    for kept_as, saved_at in sorted(saved_key_times_for_data_dir(data_dir).items(), reverse=True):
+        name, infix, _ = kept_as.partition(_KEPT_AS_INFIX)
+        if not name or not infix:
+            continue
+        old = get_key_for_data_dir(data_dir, kept_as)
+        kept.append({"kept_as": kept_as, "name": name, "kept_at": saved_at,
+                     "in_use": bool(old) and old == _key_in_use(data_dir, name)})
+    return kept
+
+
+def _key_in_use(data_dir: Path, name: str) -> str:
+    from row_bot.api_keys import get_key_for_data_dir
+
+    provider_id = _provider_with_its_own_key(data_dir, name)
+    if provider_id:
+        from row_bot.providers.auth_store import get_provider_secret
+
+        return get_provider_secret(provider_id, "api_key")
+    return get_key_for_data_dir(data_dir, name)
+
+
+def delete_kept_key(data_dir: Path, kept_as: str) -> None:
+    """Delete one backup of a replaced key for good; the key in use stays."""
+    from row_bot import secret_store
+    from row_bot.api_keys import forget_key_for_data_dir
+
+    name, infix, _ = kept_as.partition(_KEPT_AS_INFIX)
+    if not name or not infix:
+        raise ValueError("not a backup of a key")
+    try:
+        forget_key_for_data_dir(data_dir, kept_as)
+    except secret_store.SecretStoreError:
+        raise RuntimeError("the key store can't delete it just now") from None
 
 
 def replaced_key_is_kept(target_root: Path, name: str, kept_as: str) -> bool:

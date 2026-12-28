@@ -22,6 +22,7 @@ import { Button, Input, Select, Toggle } from '../../ui/primitives';
 import { humanizeToken } from '../../ui/format';
 import MemoryImportDialog from '../knowledge/MemoryImportDialog';
 import { SettingsItem } from './anatomy';
+import KeptKeys, { type KeptKey } from './KeptKeys';
 import {
   memoryImportIO,
   plural,
@@ -126,6 +127,7 @@ export function MigrationControls({
   const [error, setError] = useState('');
   const [missingReceipt, setMissingReceipt] = useState(false);
   const [detected, setDetected] = useState<MigrationSources['sources']>([]);
+  const [keptKeys, setKeptKeys] = useState<KeptKey[]>([]);
   // The memories brought over: reviewing them, and once they are imported.
   const [reviewing, setReviewing] = useState(false);
   const [reviewed, setReviewed] = useState(false);
@@ -145,6 +147,7 @@ export function MigrationControls({
       (result) => {
         if (cancelled) return;
         setDetected(result.sources);
+        setKeptKeys(result.kept_keys ?? []);
         // Start with the app that is actually on this computer.
         const found = result.sources.filter((item) => item.found);
         if (found.length === 1) setProvider(found[0].provider);
@@ -349,6 +352,9 @@ export function MigrationControls({
         throw new Error("The import's receipt didn't match this import");
       sessionStorage.removeItem(pendingKey);
       setPending(null);
+      // What was imported isn't "planned" any more: the receipt says how it went.
+      setPreview(null);
+      setSelected([]);
       setReceipt(result);
       rememberReplaced(result);
     } catch (cause) {
@@ -642,7 +648,15 @@ export function MigrationControls({
                     {item.target && !placeIsTooltip(item.category)
                       ? ` · ${item.target}`
                       : ''}
-                    {item.reason ? ` · ${item.reason}` : ''}
+                    {overwrite &&
+                    item.category === 'api_keys' &&
+                    item.status === 'conflict'
+                      ? selected.includes(item.id)
+                        ? ' · Replaces your key, which is kept as a backup.'
+                        : ' · You already have this key. Tick this to use the imported one instead: yours is then kept as a backup.'
+                      : item.reason
+                        ? ` · ${item.reason}`
+                        : ''}
                   </small>
                 </span>
               </label>
@@ -753,6 +767,12 @@ export function MigrationControls({
               <RotateCcw size={16} aria-hidden /> Scan again
             </Button>
           </div>
+        </div>
+      )}
+      {/* Older imports' backups; this import's own have their rows above. */}
+      {!preview && !receipt && keptKeys.length > 0 && (
+        <div className="settings-divided migration-block">
+          <KeptKeys named keys={keptKeys} onChanged={setKeptKeys} />
         </div>
       )}
       {owner.importIO && receipt?.memory_review && (

@@ -228,10 +228,10 @@ def test_migration_finds_the_old_app_in_its_usual_folder(tmp_path, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
-    assert client_migration.detect_sources() == {"sources": [
+    assert client_migration.detect_sources()["sources"] == [
         {"provider": "hermes", "label": "Hermes Agent", "found": False, "place": None},
         {"provider": "openclaw", "label": "OpenClaw", "found": False, "place": None},
-    ]}
+    ]
     with pytest.raises(Exception, match="migration_source_not_found"):
         client_migration.scan_migration(owner_id="local", provider="hermes", source="",
                                         target=str(tmp_path / "target"))
@@ -594,6 +594,86 @@ def test_a_deleted_import_report_does_not_take_the_old_key_with_it(replaced_key)
     assert client.get(address, headers=headers).json()["replaced_keys"][0]["available"] is True
     assert client.post(f"{address}/restore-key", headers=headers, json=ROW).status_code == 200
     assert get_key_for_data_dir(target, "OPENAI_API_KEY") == "sk-own-row-bot-key"
+
+
+@pytest.fixture
+def replaced_provider_key(tmp_path, monkeypatch, replaced_key):
+    """As ``replaced_key``, but the import went into this Row-Bot itself."""
+    from row_bot.data_paths import get_row_bot_data_dir
+
+    client, address, target = replaced_key
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(target))
+    assert get_row_bot_data_dir(create=False) == target
+    return client, address, target
+
+
+def test_an_old_key_is_found_where_its_provider_keeps_its_key_and_can_be_put_back(replaced_provider_key):
+    from row_bot.api_keys import get_key_for_data_dir
+
+    client, _address, target = replaced_provider_key
+    _, headers = bootstrap(client)
+    everywhere = client.get("/api/v1/system/migration/sources", headers=headers).json()["kept_keys"]
+    openai = client.get("/api/v1/settings/providers/openai/credential", headers=headers).json()["kept_keys"]
+    assert openai == everywhere and [(key["name"], key["in_use"]) for key in openai] == [("OPENAI_API_KEY", False)]
+    assert openai[0]["kept_at"]
+    other = client.get("/api/v1/settings/providers/anthropic/credential", headers=headers).json()
+    assert other["kept_keys"] == []
+
+    back = client.post("/api/v1/system/migration/kept-keys", headers=headers,
+                       json={"kept_as": openai[0]["kept_as"], "operation": "restore"})
+    assert back.status_code == 200, back.text
+    assert back.json()["kept_keys"] == [{**openai[0], "in_use": True}]
+    assert "sk-own-row-bot-key" not in back.text
+    assert get_key_for_data_dir(target, "OPENAI_API_KEY") == "sk-own-row-bot-key"
+
+
+def test_an_old_key_put_back_takes_the_place_of_one_saved_in_settings_since(replaced_provider_key, monkeypatch):
+    from row_bot.migration import apply
+
+    client, _address, _target = replaced_provider_key
+    saved = []
+    monkeypatch.setattr("row_bot.providers.auth_store.saved_in_settings", lambda provider_id: provider_id == "openai")
+    monkeypatch.setattr("row_bot.providers.auth_store.get_provider_secret", lambda *_: "sk-saved-in-settings")
+    monkeypatch.setattr("row_bot.providers.credential_controls.save_api_key", lambda *args: saved.append(args))
+    key = apply.kept_keys(_target)[0]
+    assert key["in_use"] is False
+    client_migration.change_kept_key(kept_as=key["kept_as"], operation="restore")
+    assert saved == [("openai", "sk-own-row-bot-key")]
+
+
+def test_deleting_a_backup_takes_only_the_backup(replaced_provider_key, monkeypatch):
+    from row_bot import secret_store
+    from row_bot.api_keys import get_key_for_data_dir
+
+    client, address, target = replaced_provider_key
+    url = "/api/v1/system/migration/kept-keys"
+    _, headers = bootstrap(client)
+    kept = client.get("/api/v1/system/migration/sources", headers=headers).json()["kept_keys"][0]["kept_as"]
+
+    def refuse(*_args, **_kwargs):
+        raise secret_store.SecretStoreError("locked")
+
+    with monkeypatch.context() as patch:  # a store that refuses: the backup stays, and stays listed
+        patch.setattr(secret_store, "delete_secret", refuse)
+        failed = client.post(url, headers=headers, json={"kept_as": kept, "operation": "delete"})
+        assert failed.json()["code"] == "migration_key_delete_failed"
+    assert client.post(url, headers=headers, json={"kept_as": kept, "operation": "delete"}).json() == {"kept_keys": []}
+    assert get_key_for_data_dir(target, kept) == ""
+    assert get_key_for_data_dir(target, "OPENAI_API_KEY") == "sk-hermes-three-month-user"
+    assert client.get(address, headers=headers).json()["replaced_keys"][0]["available"] is False
+
+
+@pytest.mark.parametrize("operation", ["restore", "delete"])
+def test_only_a_backup_an_import_kept_can_be_named(replaced_provider_key, operation):
+    from row_bot.api_keys import get_key_for_data_dir
+
+    client, _address, target = replaced_provider_key
+    _, headers = bootstrap(client)
+    for name in ("OPENAI_API_KEY", "OPENAI_API_KEY_BEFORE_IMPORT_never"):
+        refused = client.post("/api/v1/system/migration/kept-keys", headers=headers,
+                              json={"kept_as": name, "operation": operation})
+        assert refused.json()["code"] == "migration_key_backup_missing"
+    assert get_key_for_data_dir(target, "OPENAI_API_KEY") == "sk-hermes-three-month-user"
 
 
 def _apply_one(tmp_path, pick, owner_id="window-1"):

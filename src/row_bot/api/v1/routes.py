@@ -222,6 +222,7 @@ _STATUS.update(
         "migration_receipt_missing": 404,
         "migration_key_backup_missing": 409,
         "migration_key_restore_failed": 503,
+        "migration_key_delete_failed": 503,
     }
 )
 _STATUS.update(
@@ -4709,7 +4710,7 @@ def create_router(
                     "credential": {
                         name: value
                         for name, value in result["credential"].items()
-                        if name != "display_name"
+                        if name not in {"display_name", "kept_keys"}
                     },
                 }
             return await respond(request, dto.CommandReceipt, result)
@@ -7972,6 +7973,15 @@ def create_router(
             restore_migration_key, command_id=str(command_id), item_id=body.item_id
         )
         return await respond(request, dto.MigrationApplyReceipt, result)
+
+    @router.post("/system/migration/kept-keys")
+    async def change_kept_key(request: Request) -> JSONResponse:
+        await session(request, lane="mutation")
+        body = await _body(request, dto.KeptKeyRequest, 4096)
+        from row_bot.application import client_migration
+
+        result = await call(client_migration.change_kept_key, kept_as=body.kept_as, operation=body.operation)
+        return await respond(request, dto.KeptKeys, result)
 
     @router.get("/system/migration/apply/{command_id}")
     async def migration_receipt(command_id: UUID, request: Request) -> JSONResponse:

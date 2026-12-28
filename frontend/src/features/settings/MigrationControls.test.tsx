@@ -140,6 +140,11 @@ it('scans only on click and applies only the exact confirmed selection', async (
   expect(owner.apply).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Confirm import' }));
   expect(await screen.findByText('Import complete')).toBeVisible();
+  // What came over isn't listed as planned any more, with a button to apply it.
+  expect(screen.queryByText(/planned/)).toBeNull();
+  expect(
+    screen.queryByRole('button', { name: 'Apply selected items' }),
+  ).toBeNull();
   // Scanning again is a labelled button, not an icon to guess at.
   expect(screen.getByRole('button', { name: 'Scan again' })).toHaveTextContent(
     'Scan again',
@@ -504,7 +509,15 @@ it('says plainly that a key you already have is kept unless you replace it, and 
   fireEvent.click(
     screen.getByRole('switch', { name: 'Replace what you already have' }),
   );
+  // The switch is on now: the row says what ticking it does, not to turn it on.
+  expect(screen.queryByText(/turn on Replace/)).toBeNull();
+  expect(
+    screen.getByText(/Tick this to use the imported one instead/),
+  ).toBeVisible();
   fireEvent.click(key);
+  expect(
+    screen.getByText(/Replaces your key, which is kept as a backup/),
+  ).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Apply selected items' }));
   const confirm = await screen.findByRole('alertdialog', {
     name: 'Confirm import',

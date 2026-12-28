@@ -1132,6 +1132,9 @@ export class HttpTransport implements ClientTransport {
       signal,
     );
   }
+  changeKeptKey(request: wire.KeptKeyRequest, signal?: AbortSignal) {
+    return wire.changeKeptKey(this.base, this.session(), request, signal);
+  }
   migrationReceipt(commandId: string, signal?: AbortSignal) {
     return wire.getMigrationReceipt(
       this.base,
