@@ -887,6 +887,33 @@ describe('connection and lifecycle ownership', () => {
     await new Promise((resolve) => requestAnimationFrame(resolve));
     expect(listener).toHaveBeenCalledOnce();
   });
+  it('acknowledges once as a subscription opens, then its updates a second later', async () => {
+    vi.useFakeTimers();
+    const transport = new FixtureTransport();
+    const value = client(transport);
+    await value.start();
+    await value.selectConversation('conversation-a');
+    await flush();
+    const acks = transport.counters.acks;
+    expect(acks).toHaveLength(1);
+    transport.emitTextDelta('first');
+    await flush();
+    await vi.advanceTimersByTimeAsync(900);
+    expect(acks).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(acks).toHaveLength(2);
+    // The subscription after a reset starts the same way.
+    transport.emit({ snapshot_required: true, recovery: 'resubscribe' });
+    await flush();
+    expect(transport.counters.subscribes).toBe(2);
+    expect(acks).toHaveLength(3);
+    transport.emitTextDelta('second');
+    await flush();
+    await vi.advanceTimersByTimeAsync(900);
+    expect(acks).toHaveLength(3);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(acks).toHaveLength(4);
+  });
   it('drains the issued ACK and cancels trailing cuts before retiring a reset subscription', async () => {
     vi.useFakeTimers();
     const transport = new FixtureTransport();
@@ -907,7 +934,7 @@ describe('connection and lifecycle ownership', () => {
     await flush();
     transport.emitTextDelta('first');
     await flush();
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(1000);
     expect(calls).toBe(2);
     transport.emitTextDelta('trailing');
     transport.emit({ snapshot_required: true, recovery: 'resubscribe' });
@@ -974,7 +1001,7 @@ describe('connection and lifecycle ownership', () => {
     await flush();
     transport.emitTextDelta('first');
     await flush();
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(1000);
     transport.emitTextDelta('trailing');
     transport.emit({ snapshot_required: true, recovery: 'resubscribe' });
     await flush();
