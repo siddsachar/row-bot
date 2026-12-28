@@ -1509,7 +1509,7 @@ test('Knowledge adds memory, searches the library, retains editor drafts, and co
   await inspector
     .getByRole('button', { name: 'Edit memory', exact: true })
     .click();
-  const dialog = page.getByRole('dialog', { name: 'Edit knowledge' });
+  const dialog = page.getByRole('dialog', { name: 'Edit memory' });
   const editor = dialog;
   await expect(dialog).toBeVisible();
   await editor
@@ -1533,18 +1533,12 @@ test('Knowledge adds memory, searches the library, retains editor drafts, and co
     editor.getByRole('textbox', { name: 'Description', exact: true }),
   ).toHaveValue('Synthetic retained modal draft');
   // Saving is reviewed by the server and applied in one step.
-  await editor
-    .getByRole('button', { name: 'Save knowledge', exact: true })
-    .click();
-  await expect(
-    editor.getByText(
-      'Knowledge saved. Search and the wiki catch up in a moment. Reload the saved entry to continue.',
-      { exact: true },
-    ),
-  ).toBeVisible();
-  await editor.getByRole('button', { name: /reload saved entry$/i }).click();
-  await dialog.getByRole('button', { name: 'Close knowledge editor' }).click();
+  await editor.getByRole('button', { name: 'Save', exact: true }).click();
+  // Saved: the window closes and a notice says so.
   await expect(dialog).toHaveCount(0);
+  await expect(
+    page.getByText('Phase 4 knowledge 002 saved.', { exact: true }),
+  ).toBeVisible();
   // The memory's detail shows what was saved.
   await expect(
     inspector.getByText('Synthetic retained modal draft', { exact: true }),
@@ -1625,7 +1619,7 @@ test('Knowledge relations retain reviewed targets and save directed edges remova
   await relations
     .getByRole('button', { name: 'Phase 4 knowledge 001 · Fact', exact: true })
     .click();
-  const dialog = page.getByRole('dialog', { name: 'Edit knowledge' });
+  const dialog = page.getByRole('dialog', { name: 'Edit memory' });
   await dialog.getByRole('button', { name: 'Close knowledge editor' }).click();
   await expect(dialog).toHaveCount(0);
   await openHomeThroughNavigation(page);
@@ -1697,9 +1691,7 @@ test('Knowledge relations retain reviewed targets and save directed edges remova
     name: 'Knowledge editor',
     exact: true,
   });
-  await editor
-    .getByRole('button', { name: 'Reload saved entry', exact: true })
-    .click();
+  await editor.getByRole('button', { name: 'Load again', exact: true }).click();
   await expect(
     editor.getByText('Status: Superseded.', { exact: true }),
   ).toBeVisible();
@@ -2896,7 +2888,7 @@ test.describe('Knowledge settings', () => {
       exact: true,
     });
     await edit.click();
-    const editor = page.getByRole('dialog', { name: 'Edit knowledge' });
+    const editor = page.getByRole('dialog', { name: 'Edit memory' });
     await expect(editor.getByRole('textbox', { name: 'Subject' })).toHaveValue(
       'Phase 4 knowledge 104',
     );

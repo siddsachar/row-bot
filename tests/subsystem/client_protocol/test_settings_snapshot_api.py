@@ -605,6 +605,36 @@ def test_memory_use_moving_on_a_server_does_not_make_a_save_stale(api, monkeypat
     assert json.loads((data / "update_config.json").read_text(encoding="utf-8"))["channel"] == "stable"
 
 
+def test_start_from_defaults_works_while_row_bot_still_looks_around_after_a_start(api, monkeypatch):
+    """The GitHub check ended, the trackers' store was made or a memory was saved after Settings was read, and the
+    first press said "Settings changed after you opened them" (U81)."""
+    from row_bot.application import settings_snapshot
+    from row_bot.tools import registry
+
+    client, headers, data, _ = api
+    (data / "tracker" / "tracker.db").unlink(missing_ok=True)
+    (data / "tracker").mkdir(exist_ok=True)
+    (data / "tools_config.json").write_text('{"tools": {"mem', encoding="utf-8")
+    monkeypatch.setattr(registry, "_config_unreadable", True, raising=False)
+    monkeypatch.setattr(settings_snapshot, "_github_state", lambda: "configured_unchecked")
+    before = client.get(BASE, headers=headers).json()
+    assert before["tool_settings_unreadable"] is True
+
+    monkeypatch.setattr(settings_snapshot, "_github_state", lambda: "connected")
+    with sqlite3.connect(data / "tracker" / "tracker.db") as store:
+        store.execute("CREATE TABLE trackers (id TEXT, name TEXT, type TEXT, unit TEXT, icon TEXT)")
+        store.execute("CREATE TABLE entries (id TEXT, tracker_id TEXT, timestamp TEXT, value TEXT, notes TEXT)")
+    with sqlite3.connect(data / "memory.db") as store:
+        store.execute("DELETE FROM relations")
+    after = client.get(BASE, headers=headers).json()
+
+    assert after["accounts"]["github"]["authentication_state"] == "connected"
+    assert after["tracker"]["availability"] == "available"
+    assert after["knowledge"]["relations"] != before["knowledge"]["relations"]
+    _review(client, headers, {"settings_revision": before["revision"], "page": "system",
+                              "field": "tools.reset_unreadable", "value": True})
+
+
 def test_x_account_requires_saved_client_credentials_before_token_state(
     tmp_path, monkeypatch
 ):

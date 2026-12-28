@@ -1413,6 +1413,33 @@ it('a pin that finishes saving after another chat opened leaves that chat open',
   );
 });
 
+it('a chat’s menu in the list forgets what Row-Bot learned from it; an incognito chat’s has no such item (U79)', async () => {
+  const user = userEvent.setup();
+  await setup(3, '/', (transport) => {
+    const page = transport.listConversations.bind(transport);
+    transport.listConversations = async (...args) => {
+      const found = await page(...args);
+      return {
+        ...found,
+        items: found.items.map((item) =>
+          item.id === 'conversation-3' ? { ...item, incognito: true } : item,
+        ),
+      };
+    };
+  });
+  for (const [title, shown] of [
+    ['Sample conversation 2', true],
+    ['Sample conversation 3', false],
+  ] as const) {
+    await user.click(
+      await screen.findByRole('button', { name: `Actions for ${title}` }),
+    );
+    const names = menuNames(await screen.findByRole('menu'));
+    expect(names.some((name) => name.startsWith('Forget what'))).toBe(shown);
+    await user.keyboard('{Escape}');
+  }
+});
+
 /** The floating notice that says `text` (not its screen-reader echo). */
 async function noticeWith(text: string) {
   const matches = await screen.findAllByText(text);

@@ -349,6 +349,9 @@ def _copy_to_vault_raw(
 
         if not wiki_vault.is_enabled():
             return None
+        if wiki_vault.folder_is_away():
+            wiki_vault.wait_for_folder([document_id] if document_id else [])
+            return None
         raw_dir = wiki_vault.get_vault_path() / "raw"
         raw_dir.mkdir(parents=True, exist_ok=True)
         destination = raw_dir / stored_name
@@ -375,6 +378,34 @@ def _copy_to_vault_raw(
         return None
 
 
+def copy_waiting_documents(document_ids: Iterable[str]) -> set[str]:
+    """Copy documents added while the vault's folder wasn't there. Returns those that have to wait longer; one removed
+    since, or whose file isn't as it was added, waits for nothing."""
+    from row_bot.document_jobs import DocumentJobService
+
+    wanted = set(document_ids)
+    if not wanted:
+        return set()
+    service = DocumentJobService()
+    left = set()
+    for document_id in sorted(wanted - service.removed_document_ids()):
+        try:
+            job = service.get_job(document_id)
+        except KeyError:
+            continue
+        source = service.completed_root / job.id / job.stored_name
+        if not source.is_file():
+            source = pathlib.Path(job.staged_path)
+        try:
+            _strict_copy_to_vault_raw(source, job.stored_name, original_name=job.original_name, document_id=job.id,
+                                      validate=lambda: None, expected_sha256=job.content_sha256)
+        except OSError:
+            left.add(document_id)
+        except ValueError:
+            logger.warning("A document's copy for the vault couldn't be made: its file changed")
+    return left
+
+
 def _strict_copy_to_vault_raw(file_path, stored_name, *, original_name, document_id, validate, expected_sha256):
     """Retained no-replace raw copy under the existing vault's guarded parents."""
     from row_bot import wiki_vault
@@ -386,6 +417,9 @@ def _strict_copy_to_vault_raw(file_path, stored_name, *, original_name, document
         raise ValueError("document_raw_source_unavailable")
     validate()
     if not wiki_vault.is_enabled():
+        return None
+    if wiki_vault.folder_is_away():
+        wiki_vault.wait_for_folder([document_id])
         return None
     root = wiki_vault.get_vault_path().absolute()
     source = pathlib.Path(file_path).absolute()

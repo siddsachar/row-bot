@@ -2096,6 +2096,20 @@ def _revision(value: Mapping[str, Any]) -> str:
     # Learning's data appears by itself: on a new profile start-up (or Learning's first record) makes its store
     # after Settings may have been read, and the first Learning change then failed as stale (L-6).
     value.get("learning", {}).pop("has_data", None)
+    # Row-Bot finds the rest out by itself, some of it seconds after a start: whether an account's sign-in still
+    # works, what memory and the vault hold, the memory index, and the trackers' empty store (U81). A tracker's
+    # entries do count: they stop a delete the person confirmed for fewer.
+    for account in value.get("accounts", {}).values():
+        if isinstance(account, dict):
+            account.pop("authentication_state", None)
+    knowledge = value.get("knowledge", {})
+    value["knowledge"] = {name: knowledge.get(name) for name in ("memory_available", "memory_enabled")}
+    for name in ("path_state", "articles", "conversations", "tidy"):
+        value.get("wiki", {}).pop(name, None)
+    value.get("documents", {}).pop("memory_index", None)
+    tracker = value.get("tracker", {})
+    if not tracker.get("items") and not tracker.get("total_entries") and tracker.get("availability") == "missing":
+        tracker["availability"] = "available"
     return hashlib.sha256(
         json.dumps(
             value, sort_keys=True, ensure_ascii=True, separators=(",", ":")

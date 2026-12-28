@@ -118,6 +118,8 @@ def _search_wiki(query: str, max_results: int = 10) -> str:
 
     if not wiki_vault.is_enabled():
         return "Wiki vault is not enabled. Turn on Keep a Markdown copy in Settings › Memory & documents."
+    if wiki_vault.folder_is_away():
+        return wiki_vault.FOLDER_AWAY
 
     reader = _ChatReader()
     if reader.everything:
@@ -145,6 +147,8 @@ def _read_article(subject: str) -> str:
 
     if not wiki_vault.is_enabled():
         return "Wiki vault is not enabled. Turn on Keep a Markdown copy in Settings › Memory & documents."
+    if wiki_vault.folder_is_away():
+        return wiki_vault.FOLDER_AWAY
 
     reader = _ChatReader()
     if reader.everything:
@@ -173,6 +177,8 @@ def _export_conversation(title: str = "") -> str:
 
     if not wiki_vault.is_enabled():
         return "Wiki vault is not enabled. Turn on Keep a Markdown copy in Settings › Memory & documents."
+    if wiki_vault.folder_is_away():
+        return wiki_vault.FOLDER_AWAY
 
     # Access the current thread from the agent's context
     try:
