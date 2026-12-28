@@ -1639,6 +1639,35 @@ it('shows what is inside a skill, its chat command, and Try it only drafts a new
   expect(newChat).toHaveBeenCalledWith('/pdf-helper ');
 });
 
+it("asks for the words that run a skill only for the person's own skills, never for an app's", async () => {
+  const skill = vi.fn(async () => {
+    throw { code: 'invalid_skill_target' };
+  });
+  const id = 'plugin:local-text-tools:skill:p_concise_writing';
+  show(`/settings/skills/item?id=${encodeURIComponent(id)}`, {
+    skill,
+    integrationDetail: vi.fn(async () =>
+      detail({
+        entry: entry({
+          id,
+          kind: 'skill',
+          name: 'concise-writing',
+          method: '',
+          installed: true,
+          lifecycle: 'installed',
+          readiness: 'ready',
+          parent_id: 'plugin:local-text-tools',
+        }),
+        plan: null,
+      }),
+    ),
+  });
+  expect(
+    await screen.findByText(/Available in every chat without a profile/),
+  ).toBeVisible();
+  expect(skill).not.toHaveBeenCalled();
+});
+
 it('adds from a pasted link without fetching anything, then opens what it found', async () => {
   const resolveIntegration = vi.fn(async () =>
     page([
