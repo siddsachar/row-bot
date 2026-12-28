@@ -7140,6 +7140,8 @@ export function PreferencesSnapshotPanel({
 }) {
   // The controls' own check time, newer than this page's snapshot after Check now (B373).
   const [checkedAt, setCheckedAt] = useState<string | null>(null);
+  // Old keys an import replaced, as the import form (mounted while its row is closed) lists them.
+  const [oldKeys, setOldKeys] = useState(0);
   const place = usePlace();
   const phone = usePhone();
   const importId = useId();
@@ -7337,11 +7339,19 @@ export function PreferencesSnapshotPanel({
                     <span className="settings-row-help">
                       Personality, memories, past chats and more
                     </span>
+                    {/* Nobody would look for their old key in an import. */}
+                    {oldKeys > 0 && (
+                      <StatusLine tone="neutral">
+                        {oldKeys === 1
+                          ? '1 old key kept'
+                          : `${oldKeys} old keys kept`}
+                      </StatusLine>
+                    )}
                   </span>
                 </>
               }
             >
-              <ConnectedMigrationControls />
+              <ConnectedMigrationControls onKeptKeys={setOldKeys} />
             </Disclosure>
           )}
         </SettingsGroup>

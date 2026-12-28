@@ -107,9 +107,12 @@ function readyToReview({
 export function MigrationControls({
   owner,
   canBrowse = false,
+  onKeptKeys,
 }: {
   owner: Owner;
   canBrowse?: boolean;
+  /** How many old keys are kept, for the row this form opens from. */
+  onKeptKeys?: (count: number) => void;
 }) {
   const [provider, setProvider] = useState<'hermes' | 'openclaw'>('hermes');
   const [source, setSource] = useState('');
@@ -128,6 +131,9 @@ export function MigrationControls({
   const [missingReceipt, setMissingReceipt] = useState(false);
   const [detected, setDetected] = useState<MigrationSources['sources']>([]);
   const [keptKeys, setKeptKeys] = useState<KeptKey[]>([]);
+  useEffect(() => {
+    onKeptKeys?.(keptKeys.length);
+  }, [keptKeys, onKeptKeys]);
   // The memories brought over: reviewing them, and once they are imported.
   const [reviewing, setReviewing] = useState(false);
   const [reviewed, setReviewed] = useState(false);
@@ -788,7 +794,11 @@ export function MigrationControls({
   );
 }
 
-export default function ConnectedMigrationControls() {
+export default function ConnectedMigrationControls({
+  onKeptKeys,
+}: {
+  onKeptKeys?: (count: number) => void;
+}) {
   const { controller, platform } = useRuntime();
   const [desktop, setDesktop] = useState(false);
   useEffect(() => {
@@ -827,5 +837,11 @@ export default function ConnectedMigrationControls() {
         : null;
     },
   });
-  return <MigrationControls owner={owner.current} canBrowse={desktop} />;
+  return (
+    <MigrationControls
+      owner={owner.current}
+      canBrowse={desktop}
+      onKeptKeys={onKeptKeys}
+    />
+  );
 }
