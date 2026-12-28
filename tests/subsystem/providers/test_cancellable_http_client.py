@@ -138,7 +138,9 @@ def _provider_that_never_notices(answer: bytes) -> Iterator[tuple[str, threading
 @pytest.mark.parametrize("mid_stream", [False, True], ids=["waiting for headers", "mid-stream"])
 def test_stop_ends_a_request_whose_provider_never_notices(mid_stream: bool, asynchronous: bool) -> None:
     """U52: on Windows a shutdown alone left the read waiting until its timeout, 15 minutes for a chat."""
-    answer = b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\ndata: first\n\n" if mid_stream else b""
+    # In chunks, as providers stream: without them or a length, the closed line on Linux is the answer's normal end.
+    answer = (b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n"
+              b"d\r\ndata: first\n\n\r\n") if mid_stream else b""
     with _provider_that_never_notices(answer) as (url, asked):
         first = threading.Event()
 
