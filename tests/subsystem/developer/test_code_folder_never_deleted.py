@@ -399,6 +399,10 @@ POWERSHELL = [
     # cmd reads "'", "#" and brackets its own way.
     "cmd /c \"echo a # b & rd /s /q .\"", "cmd /c \"echo don't && cd .. && rd /s /q calc\"",
     "cmd /c 'for /d %i in (*) do rd /s /q \"%i\"'", "cmd /c \"if exist src (cd .. & rd /s /q calc)\"",
+    # A program's name kept in a variable or an alias, and what a listing gives deleting itself.
+    "$c='Remove-Item'; & $c . -Recurse", "Set-Alias zz Remove-Item; zz . -Recurse",
+    "New-Alias -Value Remove-Item -Name zz -Force; zz . -Recurse", "Get-ChildItem -Recurse | % { $_.Delete() }",
+    "gci -r | % Delete", "foreach ($f in gci -r) { [void]$f.Delete() }", "gci -r | % { $null = $_.Delete() }",
 ]
 SH = ["rm -rf {*,.*}", "D=.; rm -rf $D", "for d in *; do rm -rf \"$d\"; done", "if true; then rm -rf .; fi",
       "ls | xargs rm -rf", "eval 'rm -rf .'", "wsl rm -rf .", "(cd .. && rm -rf calc)",
@@ -411,7 +415,11 @@ SH = ["rm -rf {*,.*}", "D=.; rm -rf $D", "for d in *; do rm -rf \"$d\"; done", "
       "cat > a <<'MY-TAG'\nx\nMY-TAG\nrm -rf .",
       "cd ..; x=$(rm -rf calc)", "cd ..\nbash <<EOF\nrm -rf calc\nEOF", "(cd src && npm ci); rm -rf *",
       "cp Track\\ #1.mp3 x; rm -rf .", "ls -A | xargs -I{} mv {} ../beside",
-      "ls | while read -r f; do echo $f; rm -rf \"$f\"; done"]
+      "ls | while read -r f; do echo $f; rm -rf \"$f\"; done",
+      "alias z='rm -rf'; z .", "RM='rm -rf'; $RM .",
+      # These programs read a pattern themselves, quoted or not.
+      "npx rimraf '**'", "npx rimraf '*'", "npx rimraf \"./*\"", "npx rimraf './**/*'", "npx del-cli '*'",
+      "npx shx rm -rf '*'"]
 
 
 @pytest.mark.parametrize(("command", "powershell"), [
@@ -451,7 +459,10 @@ def test_a_command_that_deletes_empties_or_moves_away_a_code_folder_is_read_as_o
         "$t = Join-Path $env:TEMP ([guid]::NewGuid()); mkdir $t; ri -r $t",
         "Set-Content run.cmd @'\n@echo off\nrd /s /q .\n'@", "$row.Delete()", "[string]$d = 'dist'; ri -r $d",
         "gci -r -Directory | ? { $_.Name -eq 'bin' -or $_.Name -eq 'obj' } | ri -r",
-        "cmd /c \"if exist build rd /s /q build\"", "cmd /c \"for /d %i in (build src) do rd /s /q %i\"")),
+        "cmd /c \"if exist build rd /s /q build\"", "cmd /c \"for /d %i in (build src) do rd /s /q %i\"",
+        "$c='Remove-Item'; & $c build -Recurse", "Set-Alias zz Remove-Item; zz build -Recurse",
+        "gci -r -Filter *.pyc | % { $_.Delete() }", "gci -r | ? { $_.Length -eq 0 } | % { $_.Delete() }",
+        "$files += Get-ChildItem src -Recurse; $files.Count", "foreach ($r in $rows) { $r.Delete() }", "& $python -m pip install -r requirements.txt")),
     *((command, False) for command in (
         "mv * src/", "export; rm -rf build", "for d in build src; do rm -rf \"$d\"; done", "if [ -d build ]; then rm -rf build; fi",
         "find . -name __pycache__ -type d -exec rm -rf {} +", "export D=build; rm -rf $D",
@@ -464,7 +475,8 @@ def test_a_command_that_deletes_empties_or_moves_away_a_code_folder_is_read_as_o
         "cat > t.py <<'EOF'\nshutil.rmtree(tmp_path)\nEOF\npython -m pytest t.py",
         "git commit -m \"drop rmtree(x)\" && python -m pytest", "rm -rf \"/tmp/x-$(date +%s)\"",
         "rm -rf \"dist/app-$VERSION\"", "ssh u@h bash -s <<'EOF'\ncd /srv && rm -rf ./*\nEOF",
-        "for i in $(seq 3); do rm -rf build$i; done"))])
+        "for i in $(seq 3); do rm -rf build$i; done", "npx rimraf 'build/**' '**/*.map'", "npx shx rm -rf build",
+        "rm -f '*'", "$PIP install -r requirements.txt", "$PYTHON -m pytest -rf", "rm -rf \"$HOME/.cache/pip\""))])
 def test_ordinary_work_in_a_code_folder_is_left_to_the_approval_level(place, command, powershell):
     assert _check(place, command, powershell=powershell, own=place.code) == ("", False), command
 
@@ -474,6 +486,47 @@ def test_a_mirror_over_a_path_without_a_drive_is_read_as_one(place):
     command = f"robocopy {empty} {workspace} /MIR /R:1 /LOG:C:/x.txt"
 
     assert _check(place, command, powershell=True, own=place.code)[0].startswith("BLOCKED: this command would empty ")
+
+
+@pytest.mark.parametrize("command", ["rm -rf $HOME", "rm -rf ${HOME}", "rm -rf \"$HOME\"", "rm -rf ${HOME}/*"])
+@pytest.mark.parametrize("home", ["set", "unset"])
+def test_the_home_folder_is_kept_wherever_the_command_runs(place, monkeypatch, command, home):
+    from row_bot.tools.workspace_delete import delete_check, split_delete_check
+
+    monkeypatch.setenv("HOME", str(place.home)) if home == "set" else monkeypatch.delenv("HOME", raising=False)
+
+    for said in (delete_check(command, None, powershell=False), split_delete_check(command, place.code),
+                 _check(place, command, powershell=False, own=place.code)):
+        assert "would delete everything in the home folder" in said[0] or "would delete the home folder" in said[0]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows' ways to write a path")
+@pytest.mark.parametrize("folder", [r"\\?\{drive}:{rest}", r"\\.\{drive}:{rest}", r"\\localhost\{drive}${rest}",
+                                    r"\\127.0.0.1\{drive}${rest}", r"\\?\UNC\localhost\{drive}${rest}"])
+def test_a_folder_is_the_same_one_however_windows_writes_its_path(place, folder):
+    from row_bot.tools.workspace_delete import delete_check, folder_refusal
+
+    def written(path: Path) -> str:
+        return folder.format(drive=path.drive[0], rest=str(path)[2:])
+
+    for command in ("Remove-Item '{0}' -Recurse", "rd /s /q \"{0}\"", "cmd /c rd /s /q \"{0}\"", "cd '{0}'; ri -r *",
+                    "[IO.Directory]::Delete('{0}', $true)", "Move-Item '{0}' '..\\x'"):
+        for cwd in (place.code, None):
+            assert delete_check(command.format(written(place.workspace)), cwd, powershell=True)[0].startswith(
+                "BLOCKED: this command would "), (command, cwd)
+        ordinary = command.format(written(place.code / "build"))
+        assert delete_check(ordinary, place.code, powershell=True, own_folder=place.code) == ("", False), command
+    assert delete_check(f"rm -rf '{written(place.workspace)}'", place.code, powershell=False)[0]
+    assert delete_check("ri -r *", written(place.workspace), powershell=True)[0]
+    assert folder_refusal(Path(written(place.code)), "calc", "delete").startswith("BLOCKED: ")
+
+
+@pytest.mark.parametrize(("command", "powershell"), [
+    (r"ri -r \\localhost\Files\x", True), (r"rd /s /q '\\?\Volume{1-2}\x'", True), ("& $c . -Recurse", True),
+    ("& (Get-Command Remove-Item) . -Recurse", True), ("$X -rf .", False), ("$(which rm) -rf .", False)])
+def test_a_delete_by_a_name_that_doesnt_say_enough_is_said_to_be_unread(place, command, powershell):
+    assert _check(place, command, powershell=powershell, own=place.code) == ("", True)
+    assert _check(place, r"ri -r \\nas\share\old", powershell=True, own=place.code) == ("", False)
 
 
 @pytest.mark.parametrize("name", ["TEMP", "TMP"])
@@ -540,7 +593,7 @@ def test_a_command_too_big_to_read_isnt_taken_for_harmless(place, monkeypatch):
 
 
 def test_a_folder_whose_name_only_starts_like_the_data_folders_isnt_the_data_folder(place):
-    """With the data folder at …/data, …/data-ws was refused as Row-Bot's private data (U16)."""
+    """With the data folder at …/data, …/data-ws is an ordinary folder."""
     from row_bot.tools.command_paths import Reach
 
     reach = place.shell_tool.private_data_reach

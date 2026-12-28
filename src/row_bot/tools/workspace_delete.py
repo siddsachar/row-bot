@@ -35,7 +35,8 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 
 from row_bot.refusals import BLOCKED_PREFIX
-from row_bot.tools.command_paths import _AS_WRITTEN, CommandPaths, Reach, command_words
+from row_bot.tools.command_paths import (_AS_WRITTEN, CommandPaths, Reach, command_words, unusual_path,
+                                         usual_path)
 from row_bot.tools.command_text import (AND, ENTERS, LEAVES, OR, PS_COMMON_VALUES, PS_NAMES, PS_TARGETS, RUNS,
                                         TEMP_FOLDER_NAME, TEMP_NAME, UNREAD, cmd_as_powershell, ps_arguments,
                                         read_text)
@@ -49,6 +50,9 @@ _DELETERS = frozenset({
     "rm", "rmdir", "rd", "del", "erase", "unlink", "remove-item", "ri", "rimraf", "trash", "trash-put", "shred",
     "srm", "del-cli",
 })
+# Programs that read a pattern themselves, quoted or not; "shx" does it for the command after it.
+_OWN_PATTERNS = frozenset({"rimraf", "del-cli", "trash"})
+_ALIASES = frozenset({"alias", "set-alias", "new-alias", "sal", "nal"})
 # cmd's own options ("/s", "/q", "/a:h"), for its delete commands only: "rm /s" names a folder.
 _CMD_DELETERS = frozenset({"rd", "rmdir", "del", "erase"})
 _CMD_OPTION = re.compile(r"/[a-z](:\S*)?", re.IGNORECASE)
@@ -93,6 +97,11 @@ _PS_DESTINATION_OPTIONS = frozenset({"-destination", "-newname"})
 _CONTAINERS = frozenset({"docker", "podman", "nerdctl"})
 # What makes the folder a "cd" after it goes to.
 _MAKERS = frozenset({"mkdir", "md", "new-item", "ni", "git"})
+# Names that, kept in a variable, may have their options with them: RM="rm -rf".
+_NAMED = _DELETERS | _MOVERS | _WRAPPERS | _RUNNERS.keys() | {"git", "find", "cmd"}
+# The options of a delete of a whole folder, and of little else: rm's come first.
+_RM_ALL = re.compile(r"-(?=[a-zA-Z]*[rR])(?=[a-zA-Z]*f)[rRfvidI]+$")
+_PS_ALL = re.compile(r"-rec\w*$", re.IGNORECASE)
 # Words before a command that belong to the shell's own grammar.
 _KEYWORDS = frozenset({"then", "do", "else", "if", "elif", "while", "until", "!", "not", "{", "}"})
 _LISTINGS = frozenset({"get-childitem", "gci", "dir", "ls", "get-item", "gi", "find"})
@@ -147,6 +156,8 @@ _PS_OWN_VARIABLE = re.compile(r"\$([A-Za-z_]\w*)(?:\.(?:path|fullname|providerpa
                               re.IGNORECASE)
 # What a pipe or a loop gives a command: each thing listed before it.
 _EACH = re.compile(r"\$(?:_|psitem)(?:\.(?:fullname|pspath|name))?$", re.IGNORECASE)
+# PowerShell's "$_.Delete()", as command_text leaves it.
+_EACH_DELETED = re.compile(r"(?:^|[=\]])(\$\w+)\.delete(?=\$__row_bot_)", re.IGNORECASE)
 _CMD_VARIABLE = re.compile(r"%([A-Za-z_][A-Za-z0-9_()]*)%")
 _UNREAD = re.compile(r"\$\([^)]*\)?|`|\$\{[^}]*\}?|\$[A-Za-z_(][\w:.]*|\$[\d@*]|%[A-Za-z_]\w*%?")
 
@@ -160,7 +171,7 @@ def _text(path: str) -> str:
 
 def _real(path: Path) -> Path | None:
     try:
-        return Path(os.path.realpath(path.expanduser()))
+        return Path(os.path.realpath(usual_path(str(path.expanduser()))))
     except (OSError, ValueError):
         return None
 
@@ -252,6 +263,8 @@ class _Listed:
 class _Deletes(CommandPaths):
     """Where the targets of a command that deletes or moves lead, by :class:`CommandPaths`'s reading of paths."""
 
+    backslashes = _IS_WINDOWS  # Whether a path may be written with them.
+
     def __init__(self, protected: dict[str, str], *, powershell: bool, own: str | None = None) -> None:
         super().__init__(sorted(key.lower() for key in protected), self._protected, powershell=powershell)
         self.protected = protected
@@ -268,6 +281,7 @@ class _Deletes(CommandPaths):
         self.temp = tempfile.gettempdir().replace("\\", "/")
         self.variables: dict[str, str] = {TEMP_NAME: f"{self.temp}/made", TEMP_FOLDER_NAME: self.temp}
         self.lists: dict[str, list[str]] = {}  # PowerShell's $names = 'dist', 'build'
+        self.aliases: dict[str, list[str]] = {}
         self.made: set[str] = set()
         # What a loop or a pipe into one goes through, and the name it gives each.
         self.each_listed: _Listed | None = None
@@ -293,7 +307,7 @@ class _Deletes(CommandPaths):
         *cwd* a relative path can't be read."""
         places = [_LOST]
         if cwd is not None:
-            start = os.path.abspath(os.path.expanduser(str(cwd)))
+            start = os.path.abspath(usual_path(os.path.expanduser(str(cwd))))
             places = list(dict.fromkeys(self._place(Path(path)) for path in (start, os.path.realpath(start))))
         try:
             return self._in(command, places, self.powershell, 0)
@@ -334,12 +348,26 @@ class _Deletes(CommandPaths):
                 if found:
                     return found
             words = _past_keywords(words)
-            if words and self._sets_variable(words, places):
+            each = _EACH_DELETED.search(words[-1]) if powershell and words else None
+            deleted = each is not None and self._is_each(each[1])
+            if words and not deleted and self._sets_variable(words, places):
                 continue
-            words, fed = _unwrapped(words)
+            shx = "shx" in map(_program, words[:3])
+            words, fed = self._run_by_name(words, places)
             if not words:
                 continue
             name = _program(words[0])
+            if shx or name in _OWN_PATTERNS:
+                # Theirs reads "**/*" as everything, the folder's own names too.
+                words = [re.sub(r"(^|/)(?:\*\*/)+(?=\*+$)", r"\1", word.translate(_AS_WRITTEN)) for word in words]
+            if name in _ALIASES:
+                self._keeps_alias(words)
+            if name in {"foreach-object", "%", "foreach"} and before == "|" and " ".join(words[1:]).lower() == "delete":
+                self.each, self.each_listed, deleted = "$_", listed, True
+            if deleted:
+                # Each thing listed deletes itself. When which ones can't be said, it goes by the level.
+                known = self.each_listed is not None and not self.each_listed.sifted and self.each_listed.pattern != "="
+                name, words = "remove-item", ["Remove-Item", self.each, *(["-Recurse"] if known else [])]
             self.verb = "delete"
             if self.missing and name in {"exit", "return", "throw"}:
                 places = self.missing  # "cd there || exit": what comes after only runs there.
@@ -411,6 +439,50 @@ class _Deletes(CommandPaths):
             elif listed is not None and before == "|" and not _passes_all(name, words):
                 listed.sifted = True  # Where-Object, grep…: only some of it goes on.
         return ""
+
+    def _run_by_name(self, words: list[str], places: list[str]) -> tuple[list[str], bool]:
+        """:func:`_unwrapped`, with a program's name read when a variable or an alias stands for it. One that can't be
+        read, with the options of a delete of a whole folder, may be one."""
+        words, fed = _unwrapped(words)
+        for _again in range(_MAX_DEPTH):
+            if not words or _loops(words):
+                break
+            kept = self.aliases.get(words[0].lower())
+            if kept is None and words[0].startswith("$") and len(words) > 1 and not self._is_each(words[0]):
+                read = (self._expanded(words[0], places) or "").translate(_AS_WRITTEN)
+                parts = read.split()
+                kept = parts if parts and _program(parts[0]) in _NAMED else [read] if read else None
+            if kept is None:
+                first = words[1] if len(words) > 1 else ""
+                if (words[0].startswith("$") or words[0] in {".", ".."}) and not first.endswith("="):  # Not "$x += …".
+                    self.unread = self.unread or _RM_ALL.match(first) is not None or (
+                        self.powershell and any(_PS_ALL.match(word) for word in words[1:]))
+                break
+            words, also = _unwrapped([*kept, *words[1:]])
+            fed = fed or also
+        return words, fed
+
+    def _keeps_alias(self, words: list[str]) -> None:
+        """``Set-Alias zz Remove-Item``, and sh's ``alias z='rm -rf'``."""
+        if words[0].lower() == "alias":
+            for word in words[1:]:
+                name, equals, value = word.translate(_AS_WRITTEN).partition("=")
+                if equals and value.split():
+                    self.aliases[name.lower()] = value.split()
+            return
+        rest = list(words[1:])
+        given: dict[str, str] = {}
+        for option in ("-name", "-value"):
+            at = next((index for index, word in enumerate(rest[:-1]) if word.lower() == option), None)
+            if at is not None:
+                given[option] = rest[at + 1]
+                del rest[at:at + 2]
+        named = [word for word in rest if not word.startswith("-")]
+        for option in ("-name", "-value"):
+            if option not in given and named:
+                given[option] = named.pop(0)
+        if len(given) == 2:
+            self.aliases[given["-name"].lower()] = [given["-value"]]
 
     def _makes(self, words: list[str], places: list[str]) -> None:
         """Keep the folders a ``mkdir`` or ``git clone`` makes, with those above them."""
@@ -757,6 +829,8 @@ class _Deletes(CommandPaths):
         word = self._expanded(word, places)
         if word is None:
             return True
+        if unusual_path(word):
+            return True
         relative = not (word.startswith(("/", "\\", "~")) or re.match(r"[A-Za-z]:", word))
         return relative and _LOST in places
 
@@ -785,6 +859,13 @@ class _Deletes(CommandPaths):
         return ""
 
     def _expanded(self, word: str, places: list[str]) -> str | None:
+        """*word* with its variables read (:meth:`_read`), as a path in its usual form."""
+        read = self._read(word, places)
+        if read is not None and self.backslashes and not self.powershell:
+            read = read.replace("\\", "/")  # What sh's quotes keep of them is a path's.
+        return None if read is None else usual_path(read)
+
+    def _read(self, word: str, places: list[str]) -> str | None:
         """*word* with its variables read; None when one can't be (a command's output, a variable not set). One that
         only ends a name begun before it, as in ``app-$VERSION``, is read as a pattern."""
         here = places[0] if places and places[0] != _LOST else ""
@@ -851,6 +932,8 @@ class _Deletes(CommandPaths):
 
 class _Contained(_Deletes):
     """A command in a container: its paths are the container's, and *mounts* say which are this computer's folders."""
+
+    backslashes = False
 
     def __init__(self, protected: dict[str, str], mounts: list[tuple[str, str]]) -> None:
         super().__init__(protected, powershell=False)
@@ -948,7 +1031,7 @@ def _recursive(name: str, words: list[str]) -> bool:
     """A delete that takes a folder with all it holds: rm -r, rd or rmdir /s, del /s, Remove-Item -Recurse (and its
     aliases), rimraf, find with -delete."""
     rest = [word.lower() for word in words[1:]]
-    if name == "rimraf":
+    if name in {"rimraf", "del-cli"}:
         return True
     if name == "find":
         return _find_deletes(rest)
@@ -1321,7 +1404,7 @@ UNREAD_DELETE_RISK = "deletes a folder and all it holds, and where it lands can'
 _WORDS = (*_DELETERS, *_MOVERS, "find", "clean", "-e", "worktree", "git", "/mir", "/purge", "/mov", "rsync",
           "rmtree", "rmsync", "directory]", "remove_dir", "rename", "replace", "deletedirectory", "movedirectory",
           "folder(", ".delete(", "removesync", "emptydir", "remove-files", "remove-source", "zip", "sdel", "unlink",
-          "os.remove")
+          "os.remove", "-rec", "-rf", "-fr")
 
 
 def _key(folder: str | os.PathLike[str] | None) -> str | None:
