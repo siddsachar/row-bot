@@ -36,6 +36,7 @@ import { commandReceipts } from './command-receipts';
 import { sendPrompt } from './composer-bridge';
 import { ContextHostContext, useContextHostOwner } from './context-host';
 import ConversationView, { isNarrowChat, Media } from './Conversation';
+import { markFirstChat } from './first-chat';
 import { homeDraft, setHomeDraft } from './new-chat';
 import useNewChat from './useNewChat';
 import SearchConversations from './SearchConversations';
@@ -5276,7 +5277,7 @@ it('says why the model cannot answer on Choose another model, too', async () => 
   idleConversation();
   mock.state.workspace!.actions = [{ action: 'send', ready: false }];
   const reason =
-    "Row-Bot hasn't checked this server yet. Probe it in Settings › Models";
+    "This server didn't pass Row-Bot's check. Probe it again in Settings › Models";
   mock.state.workspace!.model_status = {
     state: 'unavailable',
     reason,
@@ -5320,6 +5321,62 @@ it('says why Enter sent nothing, in the refused-send banner with its fix (I15)',
   ).toBeVisible();
   expect(mock.intent).not.toHaveBeenCalled();
   expect(box).toHaveValue('Read example.com');
+});
+
+it('sends the first message while its model is being checked', async () => {
+  idleConversation();
+  markFirstChat();
+  mock.state.workspace!.actions = [{ action: 'send', ready: true }];
+  mock.state.workspace!.model_status = {
+    state: 'checking',
+    reason: 'Row-Bot is checking this model. You can send your message now',
+    fix: null,
+    local: true,
+  };
+  mock.intent.mockImplementation(
+    async (target, _type, payload, _revision, commandId) => ({
+      command_id: commandId,
+      conversation_id: target,
+      submission_id: payload.submission_id,
+      status: 'accepted',
+    }),
+  );
+  await act(async () => conversation());
+  expect(
+    screen.queryByRole('button', { name: 'Choose another model' }),
+  ).toBeNull();
+  await act(async () =>
+    fireEvent.click(
+      screen.getByRole('button', { name: /What can you do for me/ }),
+    ),
+  );
+  expect(mock.intent).toHaveBeenCalledWith(
+    'conversation-a',
+    'conversation.submit',
+    expect.objectContaining({ text: 'What can you do for me?' }),
+    expect.anything(),
+    expect.anything(),
+    expect.anything(),
+  );
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('keeps the first message to press again when it could not go', async () => {
+  idleConversation();
+  markFirstChat();
+  mock.state.workspace!.actions = [{ action: 'send', ready: false }];
+  mock.state.workspace!.model_status = {
+    state: 'unavailable',
+    reason: "Ollama isn't running",
+    fix: 'reconnect',
+    local: true,
+  };
+  await act(async () => conversation());
+  const first = () =>
+    screen.getByRole('button', { name: /What can you do for me/ });
+  await act(async () => fireEvent.click(first()));
+  expect(screen.getByRole('alert')).toHaveTextContent("Ollama isn't running");
+  expect(first()).toBeVisible();
 });
 
 it('sends while the model is unavailable when the backup model answers (#140)', async () => {

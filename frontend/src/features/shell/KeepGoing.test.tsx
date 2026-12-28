@@ -257,6 +257,29 @@ it('reads "Done when" whether or not Row-Bot wrote the words', () => {
   expect(doneWhen('  ')).toBe('');
 });
 
+it.each([
+  [
+    // 5.5's own words, kept in the data (U53).
+    "Row-Bot couldn't check this goal's progress 3 times in a row, so it paused instead of going on unchecked. Resume to try again.",
+    "Row-Bot couldn't check this goal's progress 3 times in a row, so it paused instead of going on unchecked. Press Keep going to try again.",
+  ],
+  [
+    'Used its budget of 5,000 tokens. Resume to keep going.',
+    'Used its budget of 5,000 tokens. Press Keep going to go on.',
+  ],
+  [
+    "The provider's usage limit stopped the goal. Resume it once the limit resets.",
+    "The provider's usage limit stopped the goal. Press Keep going once the limit resets.",
+  ],
+  // The task's own words about resuming stay.
+  ['Resume the upload by hand first.', 'Resume the upload by hand first.'],
+])('names its own button in a stored reason: %s', async (stored, said) => {
+  const paused = { ...goal, status: 'paused' as const, last_reason: stored };
+  show(io(page([paused])));
+  expect(await screen.findByText(said)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Keep going' })).toBeVisible();
+});
+
 it('shows one row while a run goes on, and nothing without one', async () => {
   const onLive = vi.fn();
   show(io(page([], null)), { onLive });

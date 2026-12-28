@@ -194,6 +194,9 @@ class SubmitPayload(WireModel):
     buy_press: bool = False
     # The sending device's IANA zone ("Europe/London"): "local time" in this turn means it (M10).
     time_zone: str | None = Field(default=None, max_length=64)
+    # The most this turn may run at: the level of the chat it is sent for, from the Row-Bot that made this sandbox.
+    # It only ever narrows the conversation's own.
+    level_limit: Literal["block", "approve", "auto", "full"] | None = None
 
 
 class RenamePayload(WireModel):
@@ -7607,6 +7610,8 @@ class SandboxStanding(WireModel):
     waiting: list[SandboxWaiting] = Field(max_length=50)
     # One of those is a real payment.
     payment: bool
+    # The loosest level anything there may run at: new chats, its chats and its workflows.
+    level: Literal["block", "approve", "auto", "full"]
 
 
 class RowBotSignInView(WireModel):
@@ -9106,6 +9111,8 @@ class ApprovalPayload(WireModel):
     # person's input, never an approval of an action.
     answers: list[ApprovalAnswer] | None = Field(default=None, max_length=4)
     edit: XPostEdit | None = None
+    # The most the conversation's turn may go on at, as a message's.
+    level_limit: Literal["block", "approve", "auto", "full"] | None = None
 
 
 class DeckSetupPayload(WireModel):
@@ -9263,6 +9270,9 @@ class ArtifactEditPayload(WireModel):
     notes: str | None = Field(default=None, max_length=32768)
     element_id: str | None = Field(default=None, min_length=1, max_length=256)
     text: str | None = Field(default=None, max_length=32768)
+    # The text when the person began typing over it. While it still reads that, their edit is saved
+    # even if something else in the design was changed meanwhile.
+    expected_text: str | None = Field(default=None, max_length=32768)
     snapshot_id: str | None = Field(
         default=None,
         min_length=1,
@@ -10839,9 +10849,9 @@ class GenerationActivity(WireModel):
 
 
 class GenerationWait(WireModel):
-    """Before a local model's first word: it is loading into memory, or reading the message (P1-6c)."""
+    """Before a local model's first word: it is being checked, loading into memory, or reading the message (P1-6c)."""
 
-    phase: Literal["loading", "reading"]
+    phase: Literal["checking", "loading", "reading"]
 
 
 class SandboxAsking(WireModel):
@@ -12850,7 +12860,9 @@ class SlashCommandResult(WireModel):
 class ConversationModelStatus(WireModel):
     """What the composer's model pill says about the conversation's model."""
 
-    state: Literal["ready", "unavailable", "missing"]
+    # "checking": Row-Bot hasn't checked this server's model yet, or is checking it. A message can be sent: its
+    # turn waits for the check.
+    state: Literal["ready", "checking", "unavailable", "missing"]
     reason: str = Field(default="", max_length=256)
     fix: Literal["reconnect", "choose"] | None = None
     # A server the person runs (Ollama, or an endpoint they marked Local/private): its models load on demand

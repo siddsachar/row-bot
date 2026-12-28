@@ -528,7 +528,7 @@ it('never traps the person: Set up later and the custom endpoint link', () => {
   show();
   expect(
     screen.getByRole('link', { name: 'Other (custom endpoint)' }),
-  ).toHaveAttribute('href', '/settings/models?add=custom-endpoint');
+  ).toHaveAttribute('href', '/settings/models?add=custom-endpoint&from=setup');
   fireEvent.click(screen.getByRole('button', { name: 'Set up later' }));
   expect(sessionStorage.getItem(SETUP_LATER_KEY)).toBe('1');
   // A new window of this browser doesn't start at Setup again.

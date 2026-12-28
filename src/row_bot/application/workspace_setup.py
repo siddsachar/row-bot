@@ -530,8 +530,8 @@ def conversation_workspace(service: Any, identity: str) -> dict:
                           "binding": asdict(binding), "title": descriptor.title, "resource_revision": descriptor.resource_revision,
                           "available": descriptor.available})
     status = model_status(service, controls, identity)
-    # The backup model answers while the chat's own model can't (#140).
-    ready = status["state"] == "ready" or bool(status["backup_name"])
+    # The backup model answers while the chat's own model can't (#140); one being checked answers after it.
+    ready = status["state"] in {"ready", "checking"} or bool(status["backup_name"])
     from row_bot.application.context_status import read_usage
     from row_bot.application.reasoning_controls import reasoning_view
     from row_bot.application.conversation_writer import writer_status
@@ -629,21 +629,42 @@ def unavailable_reason(model_ref: str, provider_id: str, result: Any, runtime_mo
         from row_bot.providers.custom import custom_probe_for_model
         from row_bot.providers.model_catalog import (
             CUSTOM_ENDPOINT_CHECK_FAILED_REASON,
-            CUSTOM_ENDPOINT_NOT_CHECKED_REASON,
         )
         from row_bot.providers.selection import parse_model_ref
 
         model_id = (parse_model_ref(model_ref) or ("", ""))[1]
         probe = custom_probe_for_model(provider_id, model_id)
-        # Its chat is ready only once the endpoint's own check answered one.
+        # Its chat is ready only once the endpoint's own check answered one. Here the check found no answer in time.
         if not probe:
-            return CUSTOM_ENDPOINT_NOT_CHECKED_REASON.rstrip("."), "choose"
+            return "It took too long to answer Row-Bot's check. Send your message again to try once more", "choose"
         if probe.get("chat_ok") is not True:
             return CUSTOM_ENDPOINT_CHECK_FAILED_REASON.rstrip("."), "choose"
     errors = " ".join(chosen.errors).lower()
     if "context window" in errors:
         return "Its context window is too small", "choose"
     return "It isn't ready right now", "choose"
+
+
+def waits_for_check(model_ref: str, result: Any) -> bool:
+    """A model that isn't ready only because its server's check hasn't run or is running: a message to it is
+    taken, and its turn waits for the check (``custom.check_before_first_use``)."""
+    from row_bot.providers.custom import awaits_check
+    from row_bot.providers.selection import parse_model_ref
+
+    if not awaits_check(*(parse_model_ref(model_ref) or ("", ""))) or result.chat.credential_status == "missing":
+        return False
+    # A window known to be too small stays so; one not known yet is read by the check.
+    return not result.chat.context_window or result.chat.context_window >= result.chat.required_context
+
+
+def checking_words(model_ref: str) -> str:
+    from row_bot.providers.custom import is_being_checked
+    from row_bot.providers.model_catalog import CUSTOM_ENDPOINT_NOT_CHECKED_REASON
+    from row_bot.providers.selection import parse_model_ref
+
+    if is_being_checked(*(parse_model_ref(model_ref) or ("", ""))):
+        return "Row-Bot is checking this model. You can send your message now"
+    return CUSTOM_ENDPOINT_NOT_CHECKED_REASON.rstrip(".")
 
 
 def model_status(service: Any, controls: dict, conversation_id: str = "") -> dict:
@@ -676,6 +697,8 @@ def model_status(service: Any, controls: dict, conversation_id: str = "") -> dic
             status = {**base, "state": "unavailable", "reason": "This model can't be used right now", "fix": "choose"}
         elif (result.chat if runtime_mode == "chat_only" else result.agent).ready:
             return {**base, "state": "ready", "reason": "", "fix": None}
+        elif waits_for_check(model_ref, result):
+            return {**base, "state": "checking", "reason": checking_words(model_ref), "fix": None}
         else:
             reason, fix = unavailable_reason(model_ref, provider_id, result, runtime_mode)
             status = {**base, "state": "unavailable", "reason": reason, "fix": fix}
@@ -748,7 +771,9 @@ def _model_ready(service: Any, controls: dict, *, fresh: bool = False) -> bool:
     if not controls.get("model_selection"):
         return False
     try:
-        result = model_readiness(controls["model_selection"]["model_ref"], fresh=fresh)
-        return bool(result.chat.ready if controls["runtime_mode"] == "chat_only" else result.agent.ready)
+        model_ref = controls["model_selection"]["model_ref"]
+        result = model_readiness(model_ref, fresh=fresh)
+        return (bool(result.chat.ready if controls["runtime_mode"] == "chat_only" else result.agent.ready)
+                or waits_for_check(model_ref, result))
     except (ValueError, RuntimeError):
         return False

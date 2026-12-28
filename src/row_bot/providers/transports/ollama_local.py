@@ -75,6 +75,7 @@ from pydantic import Field, model_validator
 from row_bot.providers.transports import local_silence
 from row_bot.cancellation import CancellationScope, current_cancellation_scope
 from row_bot import local_release
+from row_bot.providers.transports.cancellable_http import end_reads_on_stop
 from row_bot.providers import deferred_tools, sampling_presets
 
 logger = logging.getLogger(__name__)
@@ -139,6 +140,7 @@ class _LocalRequest:
     def trace(self, event: str, info: Mapping[str, Any]) -> None:
         """httpcore's ``trace`` extension: learns the request's socket, and when the request is over."""
         if event == "connection.connect_tcp.complete":
+            end_reads_on_stop(info["return_value"], lambda: self._stopped)
             sock = info["return_value"].get_extra_info("socket")
             with self._lock:
                 self._socket, stopped = sock, self._stopped

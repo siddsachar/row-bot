@@ -36,6 +36,8 @@ REFUSED = "goal_check_refused"
 READ_ONLY = "goal_check_read_only"
 UNAVAILABLE = "goal_check_unavailable"
 _REFUSED_WORDS = "That command can't run here."
+_DELETES_WORDS = ("That command would delete or empty a folder Row-Bot never deletes. You can do it yourself in your "
+                  "file manager.")
 _READ_ONLY_WORDS = "This chat is on Block, which only allows checks that just read."
 
 _LOCK = threading.Lock()
@@ -124,18 +126,36 @@ def suggestions(place: Place) -> list[str]:
 def classification(command: str, place: Place) -> dict[str, Any]:
     """What the command counts as where it runs: the shell's class, a code folder's action, and whether it
     only reads (the strictest of both)."""
-    from row_bot.tools.shell_tool import classify_command
+    from row_bot.tools.shell_tool import classify_apart_from_deletes, classify_command
 
-    shell = classify_command(command, cwd=place.folder)
+    if place.docker:  # It works on a copy of the folder.
+        shell = classify_apart_from_deletes(command, cwd=place.folder)
+    else:
+        shell = classify_command(command, cwd=place.folder, own_folder=place.folder if place.workspace_id else None)
     if place.workspace_id:
         from row_bot.developer.runtime import classify_command_action
 
-        action = classify_command_action(command)
+        action = classify_command_action(command, folder=place.folder)
         read_only = shell == "safe" and action == "run_safe_command"
     else:
         action = ""
         read_only = shell == "safe"
     return {"shell": shell, "action": action, "read_only": read_only}
+
+
+def _deletes(command: str, place: Place) -> tuple[str, bool]:
+    """Why the command may not run for what it deletes, and whether what it deletes can't be read
+    (``workspace_delete.delete_check``). A container works on a copy of the folder."""
+    from row_bot.tools.workspace_delete import delete_check
+
+    if place.docker:
+        return "", False
+    return delete_check(command, place.folder, own_folder=place.folder if place.workspace_id else None)
+
+
+def deletes_unread(conversation_id: str, command: str) -> bool:
+    """Whether *command* deletes a folder and which can't be read before it runs, where the conversation's checks do."""
+    return _deletes(command, place_for(conversation_id))[1]
 
 
 def conversation_level(conversation_id: str) -> str:
@@ -168,7 +188,7 @@ def review_check(conversation_id: str, command: str) -> dict[str, Any]:
     kind = classification(command, place)
     refused = _refusal(place, level, kind)
     if refused is not None:
-        raise refused
+        raise CheckRefused(REFUSED, _DELETES_WORDS) if _deletes(command, place)[0] else refused
     return {"command": command, "workspace_id": place.workspace_id, "runs_in": place.runs_in, "level": level,
             "classification": kind}
 
@@ -233,8 +253,8 @@ def execute_check(command: str, place: Place, *, level: str, thread_id: str, tim
     from row_bot.tools.shell_tool import shell_argv
 
     try:
-        done = run_cancellable_subprocess(shell_argv(command, report_cwd=False), cwd=place.folder, timeout=timeout,
-                                          encoding="utf-8", errors="replace")
+        done = run_cancellable_subprocess(shell_argv(command, cwd=place.folder, report_cwd=False),
+                                          cwd=place.folder, timeout=timeout, encoding="utf-8", errors="replace")
     except OSError as error:
         return CheckRun(None, error=str(error))
     return CheckRun(done.returncode, (done.stdout or "") + (done.stderr or ""), timed_out=done.timed_out,

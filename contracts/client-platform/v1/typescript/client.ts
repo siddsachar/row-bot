@@ -210,6 +210,7 @@ export type ApprovalPayload = {
   "answers"?: Array<ApprovalAnswer> | null;
   "decision": "approve" | "reject" | "edit";
   "edit"?: XPostEdit | null;
+  "level_limit"?: "block" | "approve" | "auto" | "full" | null;
   "nonce": string;
   "scope"?: "once" | "turn" | "chat";
 };
@@ -394,6 +395,7 @@ export type ArtifactEditCommand = {
 export type ArtifactEditPayload = {
   "aspect_ratio"?: "16:9" | "4:3" | "1:1" | "A4" | "9:16" | null;
   "element_id"?: string | null;
+  "expected_text"?: string | null;
   "name"?: string | null;
   "notes"?: string | null;
   "operation": "project_properties" | "page_properties" | "text" | "restore" | "page_add" | "page_delete" | "canvas_size";
@@ -1280,7 +1282,7 @@ export type ConversationModelStatus = {
   "reason"?: string;
   "sees_images"?: boolean | null;
   "server_name"?: string;
-  "state": "ready" | "unavailable" | "missing";
+  "state": "ready" | "checking" | "unavailable" | "missing";
   "vision_endpoint_id"?: string;
 };
 export type ConversationPinCommand = {
@@ -2322,7 +2324,7 @@ export type GenerationStateEvent = {
   "type": "generation.state";
 };
 export type GenerationWait = {
-  "phase": "loading" | "reading";
+  "phase": "checking" | "loading" | "reading";
 };
 export type GenerationWaitEvent = {
   "conversation_id": string;
@@ -6157,6 +6159,7 @@ export type StorageRemovedCopy = {
 export type SubmitPayload = {
   "attachment_refs"?: Array<string>;
   "buy_press"?: boolean;
+  "level_limit"?: "block" | "approve" | "auto" | "full" | null;
   "model_selection": ModelSelection;
   "page_id"?: string | null;
   "retry"?: boolean;
@@ -11691,6 +11694,7 @@ const wireDefs: Record<string, any> = {
 "answers": {"anyOf":[{"items":{"$ref":"#/$defs/ApprovalAnswer"},"maxItems":4,"type":"array"},{"type":"null"}],"default":null,"title":"Answers"},
 "decision": {"enum":["approve","edit","reject"],"title":"Decision","type":"string"},
 "edit": {"anyOf":[{"$ref":"#/$defs/XPostEdit"},{"type":"null"}],"default":null},
+"level_limit": {"anyOf":[{"enum":["approve","auto","block","full"],"type":"string"},{"type":"null"}],"default":null,"title":"Level Limit"},
 "nonce": {"maxLength":256,"minLength":32,"title":"Nonce","type":"string"},
 "scope": {"default":"once","enum":["chat","once","turn"],"title":"Scope","type":"string"},
 },
@@ -12020,6 +12024,7 @@ const wireDefs: Record<string, any> = {
 "properties": {
 "aspect_ratio": {"anyOf":[{"enum":["16:9","1:1","4:3","9:16","A4"],"type":"string"},{"type":"null"}],"default":null,"title":"Aspect Ratio"},
 "element_id": {"anyOf":[{"maxLength":256,"minLength":1,"type":"string"},{"type":"null"}],"default":null,"title":"Element Id"},
+"expected_text": {"anyOf":[{"maxLength":32768,"type":"string"},{"type":"null"}],"default":null,"title":"Expected Text"},
 "name": {"anyOf":[{"maxLength":256,"type":"string"},{"type":"null"}],"default":null,"title":"Name"},
 "notes": {"anyOf":[{"maxLength":32768,"type":"string"},{"type":"null"}],"default":null,"title":"Notes"},
 "operation": {"enum":["canvas_size","page_add","page_delete","page_properties","project_properties","restore","text"],"title":"Operation","type":"string"},
@@ -13585,7 +13590,7 @@ const wireDefs: Record<string, any> = {
 "reason": {"default":"","maxLength":256,"title":"Reason","type":"string"},
 "sees_images": {"anyOf":[{"type":"boolean"},{"type":"null"}],"default":null,"title":"Sees Images"},
 "server_name": {"default":"","maxLength":128,"title":"Server Name","type":"string"},
-"state": {"enum":["missing","ready","unavailable"],"title":"State","type":"string"},
+"state": {"enum":["checking","missing","ready","unavailable"],"title":"State","type":"string"},
 "vision_endpoint_id": {"default":"","maxLength":128,"title":"Vision Endpoint Id","type":"string"},
 },
 "required": ["state"],
@@ -15490,9 +15495,9 @@ const wireDefs: Record<string, any> = {
 },
 "GenerationWait": {
 "additionalProperties": false,
-"description": "Before a local model's first word: it is loading into memory, or reading the message (P1-6c).",
+"description": "Before a local model's first word: it is being checked, loading into memory, or reading the message (P1-6c).",
 "properties": {
-"phase": {"enum":["loading","reading"],"title":"Phase","type":"string"},
+"phase": {"enum":["checking","loading","reading"],"title":"Phase","type":"string"},
 },
 "required": ["phase"],
 "title": "GenerationWait",
@@ -22308,6 +22313,7 @@ const wireDefs: Record<string, any> = {
 "properties": {
 "attachment_refs": {"items":{"maxLength":256,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},"maxItems":32,"title":"Attachment Refs","type":"array"},
 "buy_press": {"default":false,"title":"Buy Press","type":"boolean"},
+"level_limit": {"anyOf":[{"enum":["approve","auto","block","full"],"type":"string"},{"type":"null"}],"default":null,"title":"Level Limit"},
 "model_selection": {"$ref":"#/$defs/ModelSelection"},
 "page_id": {"anyOf":[{"pattern":"^page-[0-9a-f]{8}$","type":"string"},{"type":"null"}],"default":null,"title":"Page Id"},
 "retry": {"default":false,"title":"Retry","type":"boolean"},

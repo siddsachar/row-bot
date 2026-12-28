@@ -6,7 +6,8 @@ sandbox for this: its chats, approvals and questions are its own, with every che
 session, revision and nonce). A message goes to one of its chats (a new one unless one is named) and the host
 follows the turn until it ends or waits on the person; an approval or question it waits on is answered with the
 person's own choice, which the ``sandbox`` tool asks for in the host's chat, or with Row-Bot's once they let it use
-that sandbox for them (``sandbox_use``). What a sandbox says is data, never the person's request.
+that sandbox for them (``sandbox_use``). Both carry the level of the chat they come from: the sandbox's turn runs at
+the stricter of that and its own. What a sandbox says is data, never the person's request.
 """
 from __future__ import annotations
 
@@ -136,8 +137,10 @@ class SandboxClient:
 
     # ── What the tool does ────────────────────────────────────────────────────
 
-    def send(self, text: str, model_ref: str, chat: str = "", *, seconds: float = FOLLOW_SECONDS) -> Exchange:
-        """*text* to the chat named (else a new one), answered on *model_ref*; the turn followed."""
+    def send(self, text: str, model_ref: str, chat: str = "", *, level: str = "",
+             seconds: float = FOLLOW_SECONDS) -> Exchange:
+        """*text* to the chat named (else a new one), answered on *model_ref*, at *level* at most (the level of the
+        chat that sends it; "" for its own); the turn followed."""
         from row_bot.providers.selection import parse_model_ref
 
         parsed = parse_model_ref(model_ref)
@@ -155,7 +158,8 @@ class SandboxClient:
         try:
             self.command(f"/api/v1/conversations/{chat}/commands", "conversation.submit",
                           {"submission_id": str(uuid.uuid4()), "text": text,
-                           "model_selection": {"provider_id": parsed[0], "model_ref": model_ref}}, revision)
+                           "model_selection": {"provider_id": parsed[0], "model_ref": model_ref},
+                           "level_limit": level or None}, revision)
         except SandboxUnreachable:
             raise SandboxChatError(f"It may have got the message: send with chat {chat} and no message to check "
                                    "before sending again.") from None
@@ -207,9 +211,10 @@ class SandboxClient:
         return self.get(f"/api/v1/approvals/{approval_id}")
 
     def resolve(self, approval_id: str, view: dict[str, Any], *, approve: bool,
-                answers: list[dict[str, Any]] | None = None) -> None:
+                answers: list[dict[str, Any]] | None = None, level: str = "") -> None:
+        """The answer to what it waits on; its turn goes on at *level* at most, as in ``send``."""
         payload: dict[str, Any] = {"decision": "approve" if approve else "reject", "nonce": view["nonce"],
-                                   "scope": "once"}
+                                   "scope": "once", "level_limit": level or None}
         if answers is not None:
             payload["answers"] = answers
         self.command(f"/api/v1/approvals/{approval_id}/commands", "approval.resolve", payload, str(view["revision"]))

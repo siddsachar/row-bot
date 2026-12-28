@@ -112,7 +112,7 @@ def test_each_model_on_row_bots_server_keeps_its_own_probe_when_it_starts_on_ano
     assert custom.custom_probe_for_model(saved, "row-bot-personal-v3") == {}  # never probed
 
 
-def test_any_other_endpoint_still_keeps_only_its_last_probe_and_drops_it_for_a_new_address(tmp_path, monkeypatch):
+def test_any_other_endpoint_keeps_each_models_check_too_and_drops_them_for_a_new_address(tmp_path, monkeypatch):
     import row_bot.providers.config as provider_config
 
     monkeypatch.setattr(provider_config, "CONFIG_PATH", tmp_path / "providers.json")
@@ -123,7 +123,13 @@ def test_any_other_endpoint_still_keeps_only_its_last_probe_and_drops_it_for_a_n
             "lab", {"ok": True, "model_id": model, "tool_calling": True, "tool_round_trip": True})
 
     saved = custom.get_custom_endpoint("custom_openai_lab")
-    assert custom.custom_probe_for_model(saved, "a") == {} and custom.custom_probe_for_model(saved, "b")["ok"]
+    # Two chats on two of its models: checking one doesn't leave the other unchecked again.
+    assert custom.custom_probe_for_model(saved, "a")["ok"] and custom.custom_probe_for_model(saved, "b")["ok"]
+    # A check the server didn't answer at all: none of its models counts as checked.
+    custom._store_custom_endpoint_probe("lab", {"ok": False, "classification": "unavailable"})  # noqa: SLF001
+    assert not custom.custom_probe_for_model("custom_openai_lab", "a").get("ok")
+    custom._store_custom_endpoint_probe(  # noqa: SLF001
+        "lab", {"ok": True, "model_id": "b", "tool_calling": True, "tool_round_trip": True})
     # Renamed, it keeps what its checks found (B204); a new address drops it.
     custom.save_custom_endpoint({**endpoint, "name": "Lab box"})
     renamed = custom.get_custom_endpoint("custom_openai_lab")
