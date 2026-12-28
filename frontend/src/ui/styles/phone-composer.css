@@ -233,6 +233,10 @@ button.context-line-row:focus-visible {
   .chat-workspace .composer[data-single-line] .composer-plus.button {
     background: none;
   }
+  /* Round like the field: a switched-on ∞ at its end stays inside the outline. */
+  .chat-workspace .composer[data-single-line] .button.icon-action {
+    border-radius: 50%;
+  }
   /* A circle drawn 36px, and a finger has all 44: the border is see-through. */
   .chat-workspace .composer[data-single-line] .composer-primary.button,
   .chat-workspace .composer[data-single-line] .composer-primary.button:hover {
