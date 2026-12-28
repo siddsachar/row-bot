@@ -11902,6 +11902,42 @@ def mr_seed(x_fixture_token: str = Header(default="")) -> dict:
     return {"ok": True}
 
 
+# U50 an earlier version of a memory: one new fact took the place of all a memory said, as 5.5.2 could do, and the
+# copy made before the first Dream Cycle still has the rest. "removed" takes the memory and the copy away.
+@app.post("/__earlier_fixture/{state}")
+def earlier_version(state: str, x_fixture_token: str = Header(default="")) -> dict:
+    predecessor._authorize(x_fixture_token)
+    import sqlite3
+    from contextlib import closing
+    from pathlib import Path as _Path
+    from row_bot.data_paths import get_row_bot_data_dir
+    if get_row_bot_data_dir(create=False).resolve() != predecessor.DATA.resolve():
+        raise HTTPException(status_code=403, detail="Synthetic data scope required")
+    from row_bot import earlier_texts, knowledge_graph as kg, memory_backups
+
+    kg._skip_reindex = True
+    copy = _Path(kg.DB_PATH).parent / memory_backups.WHOLE_GRAPH
+    copy.unlink(missing_ok=True)
+    with closing(sqlite3.connect(kg.DB_PATH)) as conn:
+        conn.execute("DELETE FROM entities WHERE id='earlier-ida'")
+        conn.commit()
+        if state == "seeded":
+            conn.execute(
+                "INSERT INTO entities (id,entity_type,subject,description,aliases,tags,properties,source,created_at,"
+                "updated_at) VALUES ('earlier-ida','person','Ida Fenwick',?,'','','{}','live','2025-10-01T09:00:00',"
+                "'2025-12-03T09:12:00')",
+                ("Lives on Mill Lane and grows runner beans. Is allergic to penicillin. Plays the viola in a small "
+                 "orchestra on Tuesday evenings. Is planning a cycling trip along the Danube in May.",))
+            conn.commit()
+            with closing(sqlite3.connect(copy)) as made:
+                conn.backup(made)
+            conn.execute("UPDATE entities SET description='Works in London now.', updated_at='2025-12-20T10:00:00' "
+                         "WHERE id='earlier-ida'")
+            conn.commit()
+    earlier_texts.hide("earlier-ida", hidden=False)
+    return {"ok": True}
+
+
 # D1 the activity log: a spec seeds a day of actions of every kind in one chat (/__d1_fixture/activity/seed)
 # and clears them, with that chat, afterwards (/__d1_fixture/activity/clear). Rows go through the log's own
 # writer, as the tool-call middleware writes them.

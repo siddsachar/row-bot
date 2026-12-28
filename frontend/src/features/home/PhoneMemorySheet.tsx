@@ -125,12 +125,11 @@ export default function PhoneMemorySheet({
       <p className="phone-memory-sheet-words">
         {value ? value.description || 'No description.' : memory.description}
       </p>
-      {services.earlier && value && (
+      {services.earlier && (
         <EarlierVersion
           key={id}
           id={id}
-          name={name}
-          revision={value.revision ?? ''}
+          revision={value && (value.revision ?? '')}
           service={services.earlier}
           onChanged={() => setAgain((count) => count + 1)}
         />

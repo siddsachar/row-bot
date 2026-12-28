@@ -1,13 +1,6 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { OverlayProvider } from '../../ui/overlays';
 import EarlierVersion, { type EarlierVersionService } from './EarlierVersion';
 
 afterEach(cleanup);
@@ -48,15 +41,12 @@ function memory(sentences = [BEANS, CELLO]) {
 
 function show(service: EarlierVersionService, onChanged = vi.fn()) {
   render(
-    <OverlayProvider>
-      <EarlierVersion
-        id="user"
-        name="User"
-        revision="1"
-        service={service}
-        onChanged={onChanged}
-      />
-    </OverlayProvider>,
+    <EarlierVersion
+      id="user"
+      revision="1"
+      service={service}
+      onChanged={onChanged}
+    />,
   );
   return onChanged;
 }
@@ -80,7 +70,7 @@ describe('An earlier version of a memory', () => {
     );
     await user.click(add);
 
-    await screen.findByText('Added 1 sentence back to “User”.');
+    await screen.findByText('Added 1 sentence back.');
     expect(change).toHaveBeenCalledWith('user', {
       action: 'add',
       sentence_ids: [CELLO.sentence_id],
@@ -88,10 +78,35 @@ describe('An earlier version of a memory', () => {
     expect(onChanged).toHaveBeenCalledWith('user');
     expect(screen.queryByText('Plays the cello.')).toBeNull();
 
-    // jsdom has no pointer capture, which a toast's own pointer events need.
-    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await user.click(screen.getByRole('button', { name: 'Undo' }));
     await screen.findByText('Taken out again.');
     expect(await screen.findByText('Plays the cello.')).toBeTruthy();
+  });
+
+  it('stays open with its Undo while the memory is read again', async () => {
+    const { service } = memory();
+    const at = (revision: string | undefined) => (
+      <EarlierVersion
+        id="user"
+        revision={revision}
+        service={service}
+        onChanged={() => {}}
+      />
+    );
+    const { rerender } = render(at('1'));
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'See it' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Grows beans.' }));
+    await user.click(
+      screen.getByRole('button', { name: 'Add to this memory' }),
+    );
+    for (const revision of [undefined, '2']) {
+      rerender(at(revision));
+      expect(
+        await screen.findByRole('checkbox', { name: 'Plays the cello.' }),
+      ).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Undo' })).toBeTruthy();
+    }
   });
 
   it('goes away with "Don’t show this again", which can be undone', async () => {
@@ -105,7 +120,7 @@ describe('An earlier version of a memory', () => {
     await waitFor(() =>
       expect(screen.queryByText(/An earlier version/)).toBeNull(),
     );
-    fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+    await user.click(await screen.findByRole('button', { name: 'Undo' }));
     await screen.findByText(/An earlier version/);
   });
 
@@ -123,7 +138,7 @@ describe('An earlier version of a memory', () => {
       screen.getByRole('button', { name: 'Add to this memory' }),
     );
     await screen.findByText(/nothing was added/);
-    expect(screen.queryByText(/Added 1 sentence/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
     expect(read).toHaveBeenCalledTimes(2);
   });
 

@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type {
   KnowledgeEarlierRequest,
   KnowledgeEarlierResult,
@@ -6,7 +6,6 @@ import type {
 } from '../../api/types';
 import { clientError } from '../../api/errors';
 import { Button } from '../../ui/primitives';
-import { useNotify } from '../../ui/overlays';
 import './earlier-version.css';
 
 /** What a copy Row-Bot kept says of a memory and the memory doesn't (U50). */
@@ -43,26 +42,32 @@ function from(writtenAt: string) {
  */
 export default function EarlierVersion({
   id,
-  name,
   revision,
   service,
   onChanged,
 }: {
   id: string;
-  name: string;
-  /** The detail's revision: a changed memory is compared again. */
-  revision: string;
+  /** The detail's revision, once read: a changed memory is compared again. */
+  revision: string | undefined;
   service: EarlierVersionService;
   onChanged: (id: string) => void | Promise<void>;
 }) {
-  const notify = useNotify();
-  const headingId = useId();
   const [read, setRead] = useState<KnowledgeEarlierText | null>(null);
   const [asked, setAsked] = useState(0);
-  const [openFor, setOpenFor] = useState('');
+  const [open, setOpen] = useState(false);
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState<{
+    text: string;
+    undo?: 'undo' | 'show';
+  } | null>(null);
+  // The pressed button may be gone or disabled: focus goes to what was said.
+  const saidRef = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
+    if (said) saidRef.current?.focus();
+  }, [said]);
+  useEffect(() => {
+    if (revision === undefined) return;
     const controller = new AbortController();
     service.read(id, controller.signal).then(
       (value) => {
@@ -75,86 +80,61 @@ export default function EarlierVersion({
     return () => controller.abort();
   }, [id, revision, asked, service]);
   const value = read?.entity_id === id ? read : null;
-  if (!value?.sentences.length) return null;
-  const open = openFor === id;
-  const chosen = value.sentences.filter((item) => picked.has(item.sentence_id));
+  const sentences = value?.sentences ?? [];
+  if (!sentences.length && !said?.text) return null;
+  const chosen = sentences.filter((item) => picked.has(item.sentence_id));
 
+  /** What happened is said here: on a phone a notice waits for the sheet. */
   async function change(
     body: KnowledgeEarlierRequest,
     expected: KnowledgeEarlierResult['status'],
+    said: string,
+    undo?: 'undo' | 'show',
   ) {
+    setBusy(true);
     try {
       const result = await service.change(id, body);
       const done = result.status === expected;
-      if (!done) notify(result.message, 'warning');
+      setSaid(done ? { text: said, undo } : { text: result.message });
+      if (done) setPicked(new Set());
       // Compared again, also after a refusal: the memory changed since.
       setAsked((count) => count + 1);
       await onChanged(id);
-      return done;
     } catch (cause) {
-      notify(clientError(cause).message, 'danger');
-      return false;
+      setSaid({ text: clientError(cause).message });
+    } finally {
+      setBusy(false);
     }
   }
 
-  async function addBack() {
-    setBusy(true);
-    const count = chosen.length;
-    const added = await change(
-      { action: 'add', sentence_ids: chosen.map((item) => item.sentence_id) },
-      'added',
-    );
-    setBusy(false);
-    if (!added) return;
-    setPicked(new Set());
-    notify(
-      `Added ${count === 1 ? '1 sentence' : `${count} sentences`} back to “${name}”.`,
-      undefined,
-      {
-        label: 'Undo',
-        onAction: () =>
-          void change({ action: 'undo', sentence_ids: [] }, 'undone').then(
-            (undone) => {
-              if (undone) notify('Taken out again.');
-            },
-          ),
-      },
-    );
-  }
-
-  async function hide() {
-    setBusy(true);
-    const hidden = await change({ action: 'hide', sentence_ids: [] }, 'hidden');
-    setBusy(false);
-    if (!hidden) return;
-    notify(`Row-Bot won’t show this again for “${name}”.`, undefined, {
-      label: 'Undo',
-      onAction: () =>
-        void change({ action: 'show', sentence_ids: [] }, 'shown'),
-    });
-  }
+  const undo = (action: 'undo' | 'show') =>
+    action === 'undo'
+      ? change({ action, sentence_ids: [] }, 'undone', 'Taken out again.')
+      : change({ action, sentence_ids: [] }, 'shown', '');
 
   return (
-    <section className="earlier-version" aria-labelledby={headingId}>
-      <p id={headingId}>
-        An earlier version{from(value.written_at)} says more.{' '}
-        <button
-          type="button"
-          className="knowledge-caption-action"
-          aria-expanded={open}
-          onClick={() => setOpenFor(open ? '' : id)}
-        >
-          {open ? 'Close it' : 'See it'}
-        </button>
-      </p>
-      {open && (
+    <section className="earlier-version" aria-label="Earlier version">
+      {value && sentences.length > 0 && (
+        <p>
+          An earlier version{from(value.written_at)} says more.{' '}
+          <button
+            type="button"
+            className="knowledge-caption-action"
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+          >
+            {open ? 'Close' : 'See it'}
+          </button>
+        </p>
+      )}
+      {open && sentences.length > 0 && (
         <>
           <p className="home-caption">
             This is from a copy Row-Bot kept. It may include things you removed
             yourself. Pick what to add back: nothing here now is replaced.
           </p>
           <ul>
-            {value.sentences.map((item) => (
+            {sentences.map((item) => (
               <li key={item.sentence_id}>
                 <label>
                   <input
@@ -178,7 +158,19 @@ export default function EarlierVersion({
               variant="secondary"
               className="small"
               disabled={busy || !chosen.length}
-              onClick={() => void addBack()}
+              onClick={() =>
+                void change(
+                  {
+                    action: 'add',
+                    sentence_ids: chosen.map((item) => item.sentence_id),
+                  },
+                  'added',
+                  chosen.length === 1
+                    ? 'Added 1 sentence back.'
+                    : `Added ${chosen.length} sentences back.`,
+                  'undo',
+                )
+              }
             >
               {chosen.length > 1
                 ? `Add ${chosen.length} sentences`
@@ -188,12 +180,34 @@ export default function EarlierVersion({
               variant="ghost"
               className="small"
               disabled={busy}
-              onClick={() => void hide()}
+              onClick={() =>
+                void change(
+                  { action: 'hide', sentence_ids: [] },
+                  'hidden',
+                  'Row-Bot won’t show this again for this memory.',
+                  'show',
+                )
+              }
             >
               Don’t show this again
             </Button>
           </div>
         </>
+      )}
+      {said?.text && (
+        <p ref={saidRef} tabIndex={-1} className="earlier-version-said">
+          {said.text}{' '}
+          {said.undo && (
+            <button
+              type="button"
+              className="knowledge-caption-action"
+              disabled={busy}
+              onClick={() => void undo(said.undo!)}
+            >
+              Undo
+            </button>
+          )}
+        </p>
       )}
     </section>
   );

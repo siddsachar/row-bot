@@ -293,12 +293,12 @@ export default function MemoryPanel({
               {summaryOpen ? 'Show less' : 'Show more'}
             </button>
           )}
-          {services.earlier && value && (
+          {services.earlier && (
             <EarlierVersion
               key={memory.id}
               id={memory.id}
-              name={value.subject || memory.subject}
-              revision={value.revision ?? ''}
+              // The panel reads the detail again after a change: this stays.
+              revision={value && (value.revision ?? '')}
               service={services.earlier}
               onChanged={onReload}
             />
