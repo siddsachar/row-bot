@@ -28,18 +28,18 @@ import type {
   WriteTarget,
 } from '../../api/types';
 import { clientError, rejectedBeforeRunning } from '../../api/errors';
+import { networkFailure } from '../../api/network-failure';
 import { usePlace } from '../../api/place';
 import { typingAheadFor, useTypedAhead } from './typed-ahead';
 import { unbindWithUndo } from './resource-unbind';
 import {
-  isKept,
   NeverSentError,
   sendKept,
   settleKept,
   stillGoes,
   useOnceBack,
 } from './unanswered';
-import { deleteWithUndo } from './delete-with-undo';
+import { DELETE_WORDS, deleteWithUndo } from './delete-with-undo';
 import { useClientState, useRuntime } from '../../runtime';
 import type { FilePickerOptions } from '../../platform/types';
 import {
@@ -1100,10 +1100,11 @@ export default function Conversation({
           }
         : null;
   const stillUnknown = toCheck?.claim.commandId === checked;
-  // Sent from this page and lost on its way: found out, or sent again, once Row-Bot can be reached.
+  // Lost on its way: found out once Row-Bot can be reached. One this page sent goes again; one from before a
+  // reload is only asked about.
   useOnceBack(
     state.status === 'ready',
-    toCheck && isKept(toCheck.claim.commandId) ? toCheck.claim.commandId : '',
+    toCheck ? toCheck.claim.commandId : '',
     () => {
       if (toCheck && !busy && !receiptOperation.current) void check(toCheck);
     },
@@ -2027,6 +2028,11 @@ export default function Conversation({
       receiptAlive.current &&
       controller.getSelectionVersion() === selectedVersion &&
       controller.getSnapshot().handshake?.instance_id === instance;
+    // The line went just after the press: kept like a message lost on its way, not dropped or refused.
+    const lineLost = () => {
+      const now = controller.getSnapshot();
+      return !now.handshake && now.status !== 'unauthorized';
+    };
     receiptOperation.current = true;
     setBusy(true);
     setError('');
@@ -2044,7 +2050,17 @@ export default function Conversation({
         // A model or mode change that is still saving goes first, so this
         // message carries it and the revision it made (B109).
         await controller.controlsSettled?.(target);
-        if (!current() || !stillGoes(pressedAt)) return;
+        if (
+          !(
+            current() ||
+            (lineLost() &&
+              receiptAlive.current &&
+              controller.getSelectionVersion() === selectedVersion)
+          ) ||
+          !stillGoes(pressedAt)
+        )
+          return;
+        if (!tapped && (await saysArrived(target))) return;
         const latest = controller.getSnapshot();
         if (latest.workspace?.conversation_id === target)
           sendControls = latest.workspace.controls;
@@ -2108,6 +2124,7 @@ export default function Conversation({
           return;
         left = true;
         cleared = false;
+        controller.messageArrived?.(target, sent.commandId);
         const captured = submittedDraft.current;
         if (
           captured?.commandId === sent.commandId &&
@@ -2135,8 +2152,9 @@ export default function Conversation({
       };
       // What didn't come from the box (Retry, a reply's button) can't have been changed in it.
       const fromBox = cleared;
-      const submit = () =>
-        controller.intent(
+      const submit = async () => {
+        if (lineLost()) throw networkFailure();
+        return controller.intent(
           target,
           'conversation.submit',
           {
@@ -2164,6 +2182,7 @@ export default function Conversation({
           sent.commandId,
           { onReceipt: leaveComposer },
         );
+      };
       const receipt = checking
         ? await settleKept(controller, sent.commandId)
         : await sendKept(
@@ -2206,13 +2225,20 @@ export default function Conversation({
           // run in progress, no model...): nothing can be duplicated, so
           // the request is dropped instead of blocking the composer (B107).
           dropClaim(scope, claim.commandId);
-          setError(safe);
+          // The chat is read again by now, so pressing Send once more is enough.
+          setError(
+            safe.code === 'revision_conflict'
+              ? 'This chat just changed in another window or on another device. Your message is still here: check the chat, then send it again.'
+              : safe,
+          );
         } else setError(claim ? '' : safe);
       }
     } finally {
       // Not taken: back in its conversation's composer, even after switching away.
       restoreComposer();
-      if (claim) controller.releaseSending?.(target, claim.commandId);
+      // Still in doubt, a page opened after this one finds out, and takes the text out again.
+      if (claim && commandReceipts.read(scope)?.commandId !== claim.commandId)
+        controller.releaseSending?.(target, claim.commandId);
       receiptOperation.current = false;
       if (receiptAlive.current) setBusy(false);
     }
@@ -2232,6 +2258,7 @@ export default function Conversation({
             }
           : captured.value,
       );
+      controller.sendingBack?.(target, claim.commandId);
     }
   }
   /** Whether a file is still on its way, saying so: the message would go without it. */
@@ -2678,6 +2705,14 @@ export default function Conversation({
       if (receiptAlive.current) setBusy(false);
     }
   }
+  /** The text in the box is a message that arrived after all: it isn't sent again. */
+  async function saysArrived(target: string) {
+    if (!(await controller.arrivedMeanwhile?.(target))) return false;
+    overlay.notify(
+      'Your message had already arrived, so it wasn’t sent again.',
+    );
+    return true;
+  }
   async function queueMessage() {
     if (!id || !steeringKey || busy || receiptOperation.current) return;
     receiptOperation.current = true;
@@ -2708,6 +2743,7 @@ export default function Conversation({
           setUnknown({ key: submitKey, claim: submission });
           return;
         }
+        if (await saysArrived(target)) return;
         const captured = controller.getDraft(target);
         if (!captured.text.trim() || captured.text.length > 16000) {
           if (current())
@@ -2813,6 +2849,7 @@ export default function Conversation({
       return;
     }
     if (scope === submitKey) {
+      controller.releaseSending?.(id!, commandId);
       setUnknown(null);
       setPending(null);
     }
@@ -3114,8 +3151,7 @@ export default function Conversation({
     overlay.open({
       kind: 'alert',
       title: 'Delete conversation?',
-      description:
-        'This removes its history. Bound resources are retained. Running work must stop before deletion completes.',
+      description: DELETE_WORDS,
       confirmLabel: 'Delete conversation',
       onConfirm: () => {
         closeActions?.();
@@ -4376,9 +4412,21 @@ export default function Conversation({
     modelStatus?.state === 'unavailable'
       ? `Unavailable — ${modelStatus.reason || "it isn't ready right now"}`
       : '';
+  const setupWords = reconnect
+    ? 'Reconnect'
+    : modelStatus?.state === 'unavailable'
+      ? 'Choose another model'
+      : anyModel
+        ? 'Choose a model'
+        : 'Set up a model';
+  // Large text leaves room for the first word or two beside the voice buttons.
+  const setupShort = largeText
+    ? setupWords.replace(/ (a|another) model$/, '')
+    : setupWords;
   const setupButton = (
     <Button
       className="composer-setup-model"
+      aria-label={setupShort === setupWords ? undefined : setupWords}
       aria-description={unavailableHint || undefined}
       onClick={() =>
         reconnect
@@ -4388,13 +4436,7 @@ export default function Conversation({
             : navigate('/setup')
       }
     >
-      {reconnect
-        ? 'Reconnect'
-        : modelStatus?.state === 'unavailable'
-          ? 'Choose another model'
-          : anyModel
-            ? 'Choose a model'
-            : 'Set up a model'}
+      {setupShort}
     </Button>
   );
   const setupModelButton = unavailableHint ? (
@@ -5752,24 +5794,26 @@ export default function Conversation({
                 {state.draftStatus === 'saving'
                   ? 'Saving draft…'
                   : state.draftStatus === 'conflict'
-                    ? 'Draft changed in another client. Your local text is preserved.'
+                    ? 'This message was also changed somewhere else. What you wrote here is kept.'
                     : state.draftStatus === 'failed'
                       ? 'Draft could not be saved. Keep this page open and reconnect.'
-                      : 'Draft saved'}
+                      : incognito
+                        ? 'Unsent text stays in this window'
+                        : 'Draft saved'}
               </small>
               {state.draftStatus === 'conflict' && (
                 <Button
                   variant="ghost"
                   onClick={() =>
                     overlay.open({
-                      title: 'Resolve draft conflict',
+                      title: 'Which text do you want to keep?',
                       description:
-                        'Choose which draft to keep. Messages are unchanged.',
+                        'You wrote this message here and in another window or on another device.',
                       content: <DraftConflict id={id} />,
                     })
                   }
                 >
-                  Resolve draft conflict
+                  Choose which to keep
                 </Button>
               )}
               {state.draftStatus === 'failed' && (

@@ -155,6 +155,11 @@
           "title": "Account Label",
           "type": "string"
         },
+        "account_unchecked": {
+          "default": false,
+          "title": "Account Unchecked",
+          "type": "boolean"
+        },
         "app": {
           "anyOf": [
             {

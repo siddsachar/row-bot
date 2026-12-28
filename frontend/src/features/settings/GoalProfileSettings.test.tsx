@@ -142,6 +142,24 @@ it('retains an uncertain profile attempt across remount for explicit recovery', 
   expect(props.reviewProfile).toHaveBeenCalledTimes(1);
 });
 
+it('after a new sign-in never repeats an unconfirmed profile change by itself', async () => {
+  const props = options();
+  props.executeProfile.mockRejectedValue(Error('transport lost'));
+  render(<GoalProfileSettings {...props} />);
+  await openProfiles();
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Disable Focused Writer' }),
+  );
+  await screen.findByRole('button', { name: 'Check original change' });
+  act(() => props.session.signedOut());
+  expect(await screen.findByText(/This may already be saved/)).toBeVisible();
+  expect(
+    screen.queryByRole('button', { name: 'Check original change' }),
+  ).toBeNull();
+  await waitFor(() => expect(props.loadProfiles).toHaveBeenCalledTimes(2));
+  expect(props.executeProfile).toHaveBeenCalledOnce();
+});
+
 it('stops waiting for a profile change that was cut short and reads the profiles again', async () => {
   const props = options();
   props.executeProfile

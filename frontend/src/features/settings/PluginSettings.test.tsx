@@ -270,6 +270,28 @@ it('retains one uncertain original across remount and never creates a second com
   expect(props.review).toHaveBeenCalledTimes(1);
 });
 
+it('after a new sign-in drops typed secrets and never repeats an unconfirmed change by itself', async () => {
+  const props = options();
+  props.execute.mockRejectedValue(Error('response lost'));
+  await manage(props);
+  fireEvent.change(screen.getByLabelText(/Token/), {
+    target: { value: 'private-token' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Save configuration' }));
+  await screen.findByText(/original plugin change is unconfirmed/);
+  act(() => props.session.signedOut());
+  expect(JSON.stringify(props.session.getSnapshot())).not.toContain(
+    'private-token',
+  );
+  expect(await screen.findByText(/This may already be saved/)).toBeVisible();
+  expect(
+    screen.queryByRole('button', { name: 'Check original plugin change' }),
+  ).toBeNull();
+  // The plugins are read again, as they are now.
+  await waitFor(() => expect(props.load).toHaveBeenCalledTimes(2));
+  expect(props.execute).toHaveBeenCalledOnce();
+});
+
 it('stops waiting for a plugin change that was cut short', async () => {
   const props = options();
   props.execute

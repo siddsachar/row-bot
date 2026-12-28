@@ -49,12 +49,14 @@ function pending<T>() {
 }
 
 function harness(items: TaskSummary[] = []) {
-  const state = {
-    handshake: {
-      client_session_id: 'session',
-      instance_id: 'instance',
-      server_epoch: 'epoch',
-    },
+  const handshake = {
+    client_session_id: 'session',
+    instance_id: 'instance',
+    server_epoch: 'epoch',
+  };
+  let state = {
+    handshake: handshake as typeof handshake | null,
+    lastHandshake: handshake as typeof handshake | null,
   };
   const listeners = new Set<() => void>();
   const savedTasks = vi.fn(async (): Promise<TaskSummaryPage> => ({
@@ -131,6 +133,14 @@ function harness(items: TaskSummary[] = []) {
   );
   return {
     controller,
+    /** The line goes down or comes back, or Row-Bot refuses this page. */
+    line: (now: 'down' | 'back' | 'refused') => {
+      state = {
+        handshake: now === 'back' ? handshake : null,
+        lastHandshake: now === 'refused' ? null : handshake,
+      };
+      listeners.forEach((listener) => listener());
+    },
     taskEditSessions,
     application,
     savedTasks,
@@ -188,6 +198,27 @@ it('opens a new workflow in the full-page editor and resumes its draft after unm
   expect(screen.getByRole('button', { name: 'New workflow' })).toHaveFocus();
   expect(controller.command).not.toHaveBeenCalled();
   second.unmount();
+  act(() => taskEditSessions.dispose());
+});
+
+it('keeps the open editor and its text over a lost line, and hides it without a sign-in', async () => {
+  const { taskEditSessions, application, line } = harness();
+  render(application());
+  await screen.findByText('No workflows yet');
+  fireEvent.click(screen.getByRole('button', { name: 'New workflow' }));
+  const name = screen.getByRole('textbox', { name: 'Name' });
+  fireEvent.change(name, { target: { value: 'Half written' } });
+  act(() => line('down'));
+  // The same field, not one drawn again: what is being typed goes on.
+  expect(screen.getByRole('textbox', { name: 'Name' })).toBe(name);
+  act(() => line('back'));
+  expect(screen.getByRole('textbox', { name: 'Name' })).toBe(name);
+  act(() => line('refused'));
+  expect(screen.queryByRole('textbox', { name: 'Name' })).toBeNull();
+  act(() => line('back'));
+  expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue(
+    'Half written',
+  );
   act(() => taskEditSessions.dispose());
 });
 

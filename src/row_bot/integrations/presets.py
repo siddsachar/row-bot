@@ -9,7 +9,8 @@ which is recorded in ``run_without_asking``. A tool that uses the account's cred
 first time in each chat, in Full access too: only the user's choice for that one tool
 lets it run without asking. A change that uses credits as well keeps both rules: it asks
 every time, and in Full access the first time in each chat (``first``); letting that one
-tool run is recorded in ``credits_without_asking`` too. A preset changes only the tools it is applied to; tools
+tool run is recorded in ``credits_without_asking`` too. ``first`` itself is recorded apart, in ``credits_ask_first``:
+an older Row-Bot, which doesn't know that rule, then asks every time instead of never. A preset changes only the tools it is applied to; tools
 discovered later wait for the user to accept them again.
 """
 from __future__ import annotations
@@ -20,6 +21,7 @@ PRESETS = ("read_only", "ask", "full")  # Read only · Ask before changes · Ful
 DEFAULT = "ask"
 STATES = ("use", "ask", "first", "off")  # ``first``: a change that uses credits, asked the first time in each chat.
 CREDITS = "credits_without_asking"
+CREDITS_FIRST = "credits_ask_first"
 
 
 def locked(row: dict) -> bool:
@@ -72,11 +74,14 @@ def set_state(tools: dict, name: str, state: str, row: dict) -> None:
     approvals, allowed = set(tools.get("require_approval", [])), set(tools.get("run_without_asking", []))
     allowed.discard(name)
     credits = set(tools.get(CREDITS, [])) - {name}
+    first = set(tools.get(CREDITS_FIRST, [])) - {name}
     if state == "ask":
         approvals.add(name)
     elif state in {"use", "first"}:  # A tool switched off keeps its approval for when it is switched back on.
         approvals.discard(name)
-        if row.get("effect") == "mutation" or spends(row):
+        if state == "first":
+            first.add(name)
+        elif row.get("effect") == "mutation" or spends(row):
             allowed.add(name)
         if state == "use" and _costs(row):
             credits.add(name)
@@ -86,8 +91,9 @@ def set_state(tools: dict, name: str, state: str, row: dict) -> None:
         if tools.get("include") and name not in tools["include"]:
             tools["include"] = [*tools["include"], name]
     tools["require_approval"], tools["run_without_asking"] = sorted(approvals), sorted(allowed)
-    if credits or CREDITS in tools:
-        tools[CREDITS] = sorted(credits)
+    for key, names in ((CREDITS, credits), (CREDITS_FIRST, first)):
+        if names or key in tools:
+            tools[key] = sorted(names)
 
 
 def apply(tools: dict, preset: str, names: list[str] | None = None, overrides: dict | None = None) -> None:
@@ -109,7 +115,8 @@ def actual(tools: dict, name: str) -> str:
     if not (tools.get("enabled") or {}).get(name, False):
         return "off"
     asks = name in tools.get("require_approval", []) or locked(row) or (
-        (row.get("effect") == "mutation" or spends(row)) and name not in tools.get("run_without_asking", []))
+        (row.get("effect") == "mutation" or spends(row)) and name not in tools.get("run_without_asking", [])
+        and name not in tools.get(CREDITS_FIRST, []))
     if asks:
         return "ask"
     return "first" if _costs(row) and name not in tools.get(CREDITS, []) else "use"

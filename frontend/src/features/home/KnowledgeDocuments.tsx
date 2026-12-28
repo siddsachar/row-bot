@@ -15,6 +15,7 @@ import {
 } from 'react';
 import { BookOpen, FileText, FolderOpen } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
+import { lastKnown } from '../../api/behind-page';
 import { clientError } from '../../api/errors';
 import type { DocumentSummaryPage } from '../../api/types';
 import { useClientState, useRuntime } from '../../runtime';
@@ -208,7 +209,7 @@ export default function KnowledgeDocuments({
     documentUploadOwner,
     documentProcessingOwner,
   } = useRuntime();
-  const state = useClientState('handshake', 'conversations');
+  const state = useClientState('handshake', 'lastHandshake', 'conversations');
   // A document's own page (C2) opens in place of the list, in the address.
   const [search, setSearch] = useSearchParams();
   const openDocument = search.get('doc');
@@ -231,12 +232,13 @@ export default function KnowledgeDocuments({
   const notify = useNotify();
   const overlay = useOptionalOverlay();
   const settings = useDocumentSettings();
-  const session = state.handshake?.client_session_id ?? '';
+  const known = lastKnown(state);
+  const session = known?.client_session_id ?? '';
   const removals = documentRemovalsOwner?.get();
   const queue = documentQueueOwner?.get();
   const uploads = documentUploadOwner?.get();
   const processing = documentProcessingOwner?.get();
-  const models = state.handshake?.models ?? [];
+  const models = known?.models ?? [];
   // The check before anything runs knows memory's state now; this page's
   // words come from when it opened, so they follow the check.
   const checkedOff = useSyncExternalStore(

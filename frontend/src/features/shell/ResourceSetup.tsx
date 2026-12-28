@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -16,6 +17,7 @@ import type {
   ResourceChoice,
   ResourceChoicePage,
 } from '../../api/types';
+import { lastKnown } from '../../api/behind-page';
 import { clientError } from '../../api/errors';
 import { usePlace, type PlaceWords } from '../../api/place';
 import { useClientState, useRuntime } from '../../runtime';
@@ -63,6 +65,15 @@ export type ResourceSetupEntry = {
   mode: 'create' | 'existing';
   resource?: ResourceChoice;
 };
+/** What New design, New code folder or a resource's own button set up. */
+const entryChoice = (entry: ResourceSetupEntry): Partial<SetupDraft> => ({
+  kind: entry.kind,
+  mode: entry.mode,
+  selected:
+    entry.mode === 'existing' && entry.resource?.kind === entry.kind
+      ? entry.resource
+      : null,
+});
 
 const resourceTypes = (place: PlaceWords) =>
   [
@@ -172,7 +183,9 @@ export default function ResourceSetup({
 }) {
   const place = usePlace();
   const { controller, platform } = useRuntime();
-  const client = useClientState('handshake', 'status');
+  const seen = useClientState('handshake', 'lastHandshake', 'status');
+  // What is written here stays its Row-Bot's while the line is down.
+  const client = { status: seen.status, handshake: lastKnown(seen) };
   const overlay = useOverlay();
   const navigate = useNavigate();
   const location = useLocation();
@@ -275,6 +288,13 @@ export default function ResourceSetup({
   useEffect(() => {
     if (!initialEntry || appliedEntry.current) return;
     appliedEntry.current = true;
+    // One that is done holds nothing back: its chat has it (U22).
+    try {
+      if (setupSessions.read(scope).receipt?.status === 'completed')
+        setupSessions.reset(scope);
+    } catch {
+      // Its first draft may still be starting: said below.
+    }
     const current = setupSessions.read(scope);
     if (current.commandId || current.generationId) {
       setError(
@@ -283,21 +303,19 @@ export default function ResourceSetup({
       return;
     }
     try {
-      setupSessions.update(scope, {
-        kind: initialEntry.kind,
-        mode: initialEntry.mode,
-        selected:
-          initialEntry.mode === 'existing' &&
-          initialEntry.resource?.kind === initialEntry.kind
-            ? initialEntry.resource
-            : null,
-      });
+      setupSessions.update(scope, entryChoice(initialEntry));
     } catch {
       setError(
         'Setup recovery could not be saved in this tab. Allow session storage before submitting.',
       );
     }
   }, [initialEntry, scope]);
+  /** The earlier setup never reached Row-Bot: nothing is in the way of what was pressed now. */
+  const neverArrived = useEffectEvent(() => {
+    setConfirmed(true);
+    setError('');
+    if (initialEntry) update(entryChoice(initialEntry));
+  });
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -348,7 +366,7 @@ export default function ResourceSetup({
         })
         .catch((cause) => {
           if (abort.signal.aborted) return;
-          if (letGo(scope, current.commandId!, cause)) setConfirmed(true);
+          if (letGo(scope, current.commandId!, cause)) neverArrived();
           else
             setError(
               "The earlier setup didn't finish. Check it before trying again.",
@@ -584,16 +602,26 @@ export default function ResourceSetup({
       if (alive.current) setError(clientError(cause).message);
     }
   }
+  /** Done, and shown: the window closes and the next one starts fresh (U22). */
+  function finish() {
+    overlay.close();
+    try {
+      setupSessions.reset(scope);
+    } catch {
+      // Not settled after all: opened again, it still says how it went.
+    }
+  }
+  /** Opens what was set up; true when the person sees it now. */
   function present(
     result: CommandReceipt,
     initiating: ReturnType<typeof capturePresentation>,
-  ) {
+  ): boolean {
     if (
       result.status !== 'completed' ||
       !result.conversation_id ||
       !result.binding_id
     )
-      return;
+      return false;
     const focused = controller.getSnapshot().selectedConversationId;
     if (
       !alive.current ||
@@ -607,7 +635,7 @@ export default function ResourceSetup({
       overlay.notify(
         'Resource setup completed. Open its conversation when ready.',
       );
-      return;
+      return false;
     }
     if (!conversationId) openConversation(result.conversation_id);
     // A design that was just made opens wide (U36).
@@ -631,6 +659,7 @@ export default function ResourceSetup({
       },
       made ? { wide: true } : undefined,
     );
+    return true;
   }
   async function reviewGeneration() {
     if (!receipt?.conversation_id || !confirmed || operation.current) return;
@@ -836,7 +865,7 @@ export default function ResourceSetup({
             'The resource was retained, but setup is incomplete. Review the confirmed stages before continuing.',
           );
       }
-      present(result, initiating);
+      const shown = present(result, initiating);
       draftNow =
         mode === 'create' &&
         kind === 'artifact' &&
@@ -846,6 +875,7 @@ export default function ResourceSetup({
         !!result.conversation_id
           ? result
           : null;
+      if (shown && !draftNow) finish();
     } catch (cause) {
       if (alive.current) setError(clientError(cause).message);
     } finally {
@@ -860,7 +890,7 @@ export default function ResourceSetup({
       try {
         const ready = await controller.workspaceFor(draftNow.conversation_id);
         if (alive.current) setReview(ready);
-        if (await firstDraft(ready, draftNow)) overlay.close();
+        if (await firstDraft(ready, draftNow)) finish();
       } catch (cause) {
         if (alive.current) setError(clientError(cause).message);
       }
@@ -914,7 +944,7 @@ export default function ResourceSetup({
             'Setup is still incomplete. Review the current resource and confirmed stages.',
           );
       }
-      present(result, initiating);
+      if (present(result, initiating)) finish();
     } catch (cause) {
       if (alive.current) setError(clientError(cause).message);
     } finally {

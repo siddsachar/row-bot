@@ -133,6 +133,14 @@
   display: grid;
   gap: 14px;
 }
+.payments-sheet-note {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-13);
+}
+.payments-sheet-note:empty {
+  display: none;
+}
 .payments-amount-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 112px;

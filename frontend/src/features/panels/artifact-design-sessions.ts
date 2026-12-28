@@ -59,11 +59,26 @@ const blank = (): DesignFormState => ({
   reviewPage: false,
 });
 
+/** What is written on one page of a design and not saved yet. */
+export type PageDraft = {
+  revision: string;
+  title?: string;
+  notes?: string;
+  texts: Record<string, string>;
+};
+export const unsavedPage = (draft?: PageDraft) =>
+  !!draft &&
+  (draft.title !== undefined ||
+    draft.notes !== undefined ||
+    Object.keys(draft.texts).length > 0);
+
 /** Retained by the runtime owner; disposal permanently rejects late settlement. */
 export class DesignFormSession {
   private value = blank();
   private listeners = new Set<() => void>();
   private dead = false;
+  /** Page names, notes and texts per part of the editor, by page. */
+  private pages = new Map<string, Record<string, PageDraft>>();
   operation: { current: symbol | null } = { current: null };
   getSnapshot = () => this.value;
   subscribe = (listener: () => void) => {
@@ -82,6 +97,10 @@ export class DesignFormSession {
     };
     this.listeners.forEach((listener) => listener());
   };
+  readPages = (part: string) => this.pages.get(part) ?? {};
+  keepPages = (part: string, drafts: Record<string, PageDraft>) => {
+    if (!this.dead) this.pages.set(part, drafts);
+  };
   reset = () => {
     if (this.dead || this.operation.current) return;
     this.value = { ...blank(), reload: this.value.reload + 1 };
@@ -90,13 +109,19 @@ export class DesignFormSession {
   dispose = () => {
     this.dead = true;
     this.value = blank();
+    this.pages.clear();
     this.operation.current = null;
     this.listeners.forEach((listener) => listener());
     this.listeners.clear();
   };
   retained = () =>
     Boolean(
-      this.value.dirtySource || this.value.saving || this.operation.current,
+      this.value.dirtySource ||
+      this.value.saving ||
+      this.operation.current ||
+      [...this.pages.values()].some((page) =>
+        Object.values(page).some(unsavedPage),
+      ),
     );
   markDirty = (field: string, source: string) => {
     if (!this.value.dirtySource) this.set('dirtySource', source);
@@ -152,9 +177,11 @@ export type DesignCommandType =
   | 'artifact.preset.mutate';
 export type DesignSessionOwner = {
   getSnapshot(): {
+    /** Who is behind the page; '' once Row-Bot refused it, never for a lost line. */
     identity: string;
     conversationId: string | null;
     conversationRevision: string;
+    /** Nothing can be asked yet: the chat is opening, or the line is down. */
     loading: boolean;
     resources: ResourceView[];
   };
@@ -280,8 +307,9 @@ export function createArtifactDesignSessions(owner: DesignSessionOwner) {
         throw new Error('authentication_required');
       if (!requireActive && current.conversationId !== scope.conversation_id)
         return;
+      if (current.loading && current.conversationId === scope.conversation_id)
+        throw new Error('network_unavailable');
       if (
-        current.loading ||
         current.conversationId !== scope.conversation_id ||
         !resource?.available ||
         resource.binding.kind !== 'artifact' ||
@@ -651,7 +679,8 @@ export function createArtifactDesignSessions(owner: DesignSessionOwner) {
   }
   function sync() {
     const current = owner.getSnapshot();
-    if (current.identity !== identity) {
+    // What is written stays for the person who wrote it, through a new sign-in too.
+    if (current.identity && current.identity !== identity) {
       entries.forEach((entry) => entry.revoke(true));
       entries.clear();
       identity = current.identity;
@@ -679,7 +708,8 @@ export function createArtifactDesignSessions(owner: DesignSessionOwner) {
     },
     get(conversation: string, resource: ResourceView) {
       sync();
-      if (disposed || !identity) throw new Error('authentication_required');
+      if (disposed || !owner.getSnapshot().identity)
+        throw new Error('authentication_required');
       const scope = {
         conversation_id: conversation,
         resource_id: resource.binding.resource_id,
@@ -689,7 +719,8 @@ export function createArtifactDesignSessions(owner: DesignSessionOwner) {
       const key = JSON.stringify(scope);
       const prior = entries.get(key);
       if (prior) {
-        prior.guard();
+        // Its chat opens again after a lost line: the editor stays as it was.
+        if (!owner.getSnapshot().loading) prior.guard();
         return prior;
       }
       const candidate = make(scope);

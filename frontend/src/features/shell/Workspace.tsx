@@ -99,6 +99,7 @@ import {
   settingsSwitches,
   type PaletteSwitch,
 } from './palette-switches';
+import { lastKnown } from '../../api/behind-page';
 import { clientError } from '../../api/errors';
 import Navigation, { NavigationRail } from './Navigation';
 import PhoneTabBar, { phoneTabFor, type PhoneTab } from './PhoneTabBar';
@@ -458,6 +459,8 @@ export default function Workspace() {
     status: useClientSelector((value) => value.status),
     error: useClientSelector((value) => value.error),
     handshake: useClientSelector((value) => value.handshake),
+    // Panels stay open while the line is down: which Row-Bot they belong to doesn't change.
+    instance: useClientSelector((value) => lastKnown(value)?.instance_id),
     workspace: useClientSelector((value) => value.workspace),
     selectedConversationId: useClientSelector(
       (value) => value.selectedConversationId,
@@ -509,7 +512,7 @@ export default function Workspace() {
       rememberOutsideSettings(location.pathname + location.search);
   }, [settingsOpen, location.pathname, location.search]);
   const [layout, setLayout] = useWorkspaceLayout(
-    state.handshake?.instance_id,
+    state.instance,
     conversationId ?? 'home',
   );
   const creation = useNewChat();
@@ -880,10 +883,7 @@ export default function Workspace() {
       state.selectedConversationId !== conversationId
     )
       return;
-    const scope = JSON.stringify([
-      state.handshake?.instance_id,
-      conversationId,
-    ]);
+    const scope = JSON.stringify([state.instance, conversationId]);
     const source = restoredScope.current === scope ? 'update' : 'restore';
     restoredScope.current = scope;
     const result = reconcilePanelPresentation(currentLayout.current, {
@@ -913,7 +913,7 @@ export default function Workspace() {
     if (
       waiting &&
       (waiting.selectionVersion !== controller.getSelectionVersion() ||
-        waiting.instance !== state.handshake?.instance_id ||
+        waiting.instance !== state.instance ||
         (waiting.originRouteKey !== location.key &&
           !waiting.descriptor.resource_ref?.startsWith(`${conversationId}:`)))
     )
@@ -927,7 +927,7 @@ export default function Workspace() {
     state.suggestions,
     state.loadingConversation,
     state.selectedConversationId,
-    state.handshake?.instance_id,
+    state.instance,
   ]);
   useEffect(() => {
     const generation = state.generation;

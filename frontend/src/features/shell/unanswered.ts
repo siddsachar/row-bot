@@ -54,9 +54,6 @@ async function answered(commandId: string, answer: Promise<CommandReceipt>) {
   return receipt;
 }
 
-/** Whether this page can send it again. */
-export const isKept = (commandId: string): boolean => sent.has(commandId);
-
 /**
  * What became of a command: Row-Bot's record of it, else it goes again while
  * its press is recent (`NeverSentError` once it isn't). Refused with

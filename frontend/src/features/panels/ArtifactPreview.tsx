@@ -1277,6 +1277,7 @@ export default function ArtifactPreview({
     };
   const textEditor = loadEditing && edit && selectedElementId && (
     <ArtifactEditor
+      form={design?.session.form}
       view="text"
       resourceId={resourceId}
       resourceRevision={editorRevision}
@@ -2045,6 +2046,7 @@ export default function ArtifactPreview({
                         </p>
                         {loadEditing && edit && (
                           <ArtifactEditor
+                            form={design?.session.form}
                             view="page"
                             resourceId={resourceId}
                             resourceRevision={editorRevision}

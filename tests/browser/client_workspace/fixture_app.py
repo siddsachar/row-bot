@@ -6853,6 +6853,30 @@ def sb4_chatgpt_sign_in(on: int = 1, x_fixture_token: str = Header(default="")) 
 
 
 
+# This app never asks the computer's own GitHub CLI for its sign-in; the route below makes one up.
+_GITHUB_SIGNED_IN = {"on": False}
+
+
+def _no_github_cli() -> None:
+    from row_bot import github_account, sandbox_places
+    from row_bot.developer.github import GhStatus
+
+    github_account._github_cli_token = lambda timeout=6: ""
+    github_account._github_cli_status = lambda: GhStatus(False, False)
+    sandbox_places.can_lend_github = lambda: _GITHUB_SIGNED_IN["on"]
+
+
+_no_github_cli()
+
+
+@app.post("/__sb4_fixture/github-sign-in")
+def sb4_github_sign_in(on: int = 1, x_fixture_token: str = Header(default="")) -> dict:
+    """A synthetic GitHub sign-in this Row-Bot could lend a sandbox; ``on=0`` signs it out again."""
+    predecessor._authorize(x_fixture_token)
+    _GITHUB_SIGNED_IN["on"] = bool(on)
+    return {"ready": True}
+
+
 @app.post("/__c1_fixture/chatgpt-both")
 def c1_chatgpt_both(official: int = 1, x_fixture_token: str = Header(default="")) -> dict:
     """ChatGPT's two ways in, both signed in (C1): synthetic Codex and official sign-ins in the in-memory keychain,
@@ -11591,7 +11615,7 @@ def n10_reset(x_fixture_token: str = Header(default="")) -> dict:
         from row_bot.mcp_client import registry_snapshot
         registry_snapshot.SHIPPED, had_index = _N10_SAVED.pop("index")
         if not had_index:
-            (index.folder() / "registry.json").unlink(missing_ok=True)
+            index.pointer_file().unlink(missing_ok=True)
             index._READY.clear()
     saved = config.load_config()
     servers = saved.get("servers") or {}

@@ -1,3 +1,4 @@
+import { lastKnown, personBehind } from '../../api/behind-page';
 import type { ClientController } from '../../api/controller';
 import { clientError } from '../../api/errors';
 import type {
@@ -18,17 +19,16 @@ export function createWorkspaceProcessSessions(controller: ClientController) {
   type Entry = ReturnType<typeof make>;
   const entries = new Map<string, Entry>();
   let disposed = false;
+  // Processes end with the Row-Bot that ran them; a lost line ends nothing.
   const auth = () => {
-    const value = controller.getSnapshot().handshake;
-    return value
-      ? JSON.stringify([
-          value.instance_id,
-          value.server_epoch,
-          value.client_session_id,
-        ])
-      : '';
+    const state = controller.getSnapshot();
+    const person = personBehind(state);
+    return person && person + lastKnown(state)!.server_epoch;
   };
-  let identity = auth();
+  let identity = auth(),
+    person = personBehind(controller.getSnapshot());
+  /** A command typed and not run yet, for the same place after a restart. */
+  const typed = new Map<string, string>();
   function make(conversation: string, resource: ResourceView) {
     const scope = {
       conversation_id: conversation,
@@ -344,8 +344,15 @@ export function createWorkspaceProcessSessions(controller: ClientController) {
   }
   function sync() {
     const current = auth();
-    if (current !== identity) {
-      entries.forEach((entry) => entry.purge());
+    if (current && current !== identity) {
+      const before = person;
+      person = personBehind(controller.getSnapshot());
+      if (person !== before) typed.clear();
+      entries.forEach((entry, key) => {
+        const { draft } = entry.session.getSnapshot();
+        if (draft && person === before) typed.set(key, draft);
+        entry.purge();
+      });
       entries.clear();
       identity = current;
     }
@@ -411,6 +418,9 @@ export function createWorkspaceProcessSessions(controller: ClientController) {
       }
       if (entries.size >= 8) return null;
       const entry = make(conversation, resource);
+      const draft = typed.get(key);
+      typed.delete(key);
+      if (draft) entry.session.update((state) => ({ ...state, draft }));
       entries.set(key, entry);
       return entry;
     },

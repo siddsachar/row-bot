@@ -240,7 +240,7 @@ it('does not resurrect a private draft or pending command after auth loss and la
   fireEvent.blur(screen.getByLabelText('Primary colour'));
   const id = f.session.getSnapshot().attempt!.commandId;
   act(() => {
-    f.snapshot.identity = '';
+    f.snapshot.identity = 'someone-else';
     f.notify();
   });
   await act(async () => finish(f.success(id)));

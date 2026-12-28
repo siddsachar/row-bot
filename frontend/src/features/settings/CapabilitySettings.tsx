@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { ModalTask } from '../../ui/overlays';
+import { MAY_BE_SAVED } from '../../api/behind-page';
 import { clientError } from '../../api/errors';
 import { usePlace, type PlaceWords } from '../../api/place';
 import {
@@ -135,6 +136,8 @@ type State = {
    */
   origin: string;
   active: boolean;
+  /** Goes up when the page needs reading again. */
+  refresh: number;
   /** A server waiting for the Remove confirmation (its row or details). */
   removing: { server_id: string; name: string } | null;
 };
@@ -152,6 +155,7 @@ export function createCapabilitySettingsSession() {
     message: '',
     origin: 'page',
     active: true,
+    refresh: 0,
     removing: null,
   };
   const listeners = new Set<() => void>();
@@ -193,6 +197,27 @@ export function createCapabilitySettingsSession() {
             JSON.stringify(emptyDraft()[key as keyof Draft]),
         ),
       ),
+    signedOut: () => {
+      aborters.forEach((abort) => abort.abort());
+      aborters.clear();
+      const named = (rows: Pair[]) =>
+        rows.map((row) => ({ ...row, value: '' }));
+      update({
+        page: null,
+        // Pasted JSON carries its servers' keys too.
+        draft: {
+          ...state.draft,
+          env: named(state.draft.env),
+          headers: named(state.draft.headers),
+          imported: '',
+        },
+        reviewed: null,
+        pending: null,
+        busy: '',
+        message: state.pending ? MAY_BE_SAVED : '',
+        refresh: state.refresh + 1,
+      });
+    },
     dispose: () => {
       aborters.forEach((abort) => abort.abort());
       aborters.clear();
@@ -207,6 +232,7 @@ export function createCapabilitySettingsSession() {
         message: 'Sign in again to manage MCP settings.',
         origin: 'page',
         active: false,
+        refresh: 0,
         removing: null,
       };
       listeners.forEach((notify) => notify());
@@ -622,7 +648,7 @@ export default function CapabilitySettings({
         },
       )
       .finally(() => session.endRead(abort));
-  }, [session, load]);
+  }, [session, load, state.refresh]);
   const refresh = async (filter = state.filter, cursor?: string) => {
     if (session.getSnapshot().busy || !session.getSnapshot().active) return;
     const abort = session.beginRead();
@@ -809,6 +835,7 @@ export default function CapabilitySettings({
             'Save outcome is uncertain. Check the original save; no new save can start until it is resolved.',
         });
     } catch {
+      if (session.getSnapshot().pending !== attempt) return;
       session.update({
         busy: '',
         message:

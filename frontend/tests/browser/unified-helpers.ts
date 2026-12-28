@@ -532,9 +532,6 @@ export async function addReviewResourcePair(
     });
     if (kind === 'workspace') {
       await setup
-        .getByRole('button', { name: 'Create another', exact: true })
-        .click();
-      await setup
         .getByRole('radio', { name: 'Code folder', exact: true })
         .click();
       await setup
@@ -557,10 +554,7 @@ export async function addReviewResourcePair(
         .getByRole('button', { name: 'Create Deck', exact: true })
         .click();
     }
-    await expect(
-      setup.getByText(/^(Design ready|Code folder ready)$/),
-    ).toBeVisible();
-    await page.keyboard.press('Escape');
+    await expect(setup).toBeHidden();
     if (page.viewportSize()!.width < 1024)
       await page
         .getByRole('button', { name: 'Back to conversation', exact: true })

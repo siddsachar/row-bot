@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { humanizeToken } from '../../ui/format';
+import { MAY_BE_SAVED } from '../../api/behind-page';
 import { clientError } from '../../api/errors';
 import SayToRunField from '../voice/SayToRunField';
 import {
@@ -160,6 +161,8 @@ type State = {
   pending: Attempt | null;
   busy: string;
   message: string;
+  /** Goes up when the page needs reading again. */
+  refresh: number;
 };
 
 // The server accepts only these names; say so before the review, not after.
@@ -284,6 +287,7 @@ export function createSkillsSettingsSession() {
     pending: null,
     busy: '',
     message: '',
+    refresh: 0,
   };
   const listeners = new Set<() => void>();
   const reads = new Set<AbortController>();
@@ -315,6 +319,19 @@ export function createSkillsSettingsSession() {
         state.reviewed ||
         state.pending,
       ),
+    signedOut: () => {
+      reads.forEach((abort) => abort.abort());
+      reads.clear();
+      update({
+        page: null,
+        proposals: null,
+        reviewed: null,
+        pending: null,
+        busy: '',
+        message: state.pending ? MAY_BE_SAVED : '',
+        refresh: state.refresh + 1,
+      });
+    },
     dispose: () => {
       reads.forEach((abort) => abort.abort());
       reads.clear();
@@ -461,10 +478,18 @@ export default function SkillsSettings({
   }, [session, io]);
 
   useEffect(() => {
-    if (!session.getSnapshot().page && !session.getSnapshot().busy) void load();
+    const current = session.getSnapshot();
+    if (!current.page && !current.busy) {
+      // Reading the list clears the message; what a lost answer left stays.
+      const unsure = current.message === MAY_BE_SAVED;
+      void load().then(() => {
+        if (unsure && !session.getSnapshot().message)
+          session.update({ message: MAY_BE_SAVED });
+      });
+    }
     if (!session.getSnapshot().proposals) void loadProposals();
     return () => undefined;
-  }, [session, io, load, loadProposals]);
+  }, [session, io, load, loadProposals, state.refresh]);
 
   const open = async (id: string) => {
     if (session.getSnapshot().busy) return;
@@ -596,6 +621,7 @@ export default function SkillsSettings({
             : 'Skill change saved.',
       });
     } catch {
+      if (session.getSnapshot().pending !== attempt) return;
       session.update({
         busy: '',
         message:

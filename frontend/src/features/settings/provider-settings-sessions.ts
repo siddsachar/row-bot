@@ -1,4 +1,5 @@
 import { useCallback, useSyncExternalStore } from 'react';
+import { followPerson, lastKnown } from '../../api/behind-page';
 import type { ClientController } from '../../api/controller';
 import type {
   ProviderKeyCheck,
@@ -279,14 +280,7 @@ export function createProviderSettingsSessions(
     { session: ProviderSettingsSession } & ProviderSettingsCallbacks
   >();
   const listeners = new Set<() => void>();
-  const auth = () => {
-    const h = controller.getSnapshot().handshake;
-    return h
-      ? JSON.stringify([h.instance_id, h.server_epoch, h.client_session_id])
-      : '';
-  };
-  let authentication = auth(),
-    disposed = false,
+  let disposed = false,
     full = false;
   let snapshot = { capacity: false, retained: [] as string[] };
   const notify = () => {
@@ -298,25 +292,38 @@ export function createProviderSettingsSessions(
     };
     listeners.forEach((listener) => listener());
   };
+  const drop = (all: boolean) => {
+    const old = [...entries].filter(
+      ([, entry]) => all || !entry.session.retained(),
+    );
+    old.forEach(([id]) => entries.delete(id));
+    full = false;
+    old.forEach(([, entry]) => {
+      entry.clear?.();
+      entry.session.dispose();
+    });
+  };
+  // What is typed stays over a lost line. It is a key, so it goes with the
+  // sign-in: a removed device holds none.
+  const follow = followPerson(controller.getSnapshot, {
+    again: () => drop(false),
+    other: () => drop(true),
+    signedOut: () => drop(true),
+  });
   const sync = () => {
     if (disposed) return;
-    if (auth() !== authentication) {
-      authentication = auth();
-      const old = [...entries.values()];
-      entries.clear();
-      full = false;
-      old.forEach((entry) => {
-        entry.clear?.();
-        entry.session.dispose();
-      });
-    }
+    follow();
     notify();
   };
   const unsubscribe = controller.subscribe(sync);
   return {
     open(providerId: string) {
       sync();
-      if (disposed || !authentication || !allowProviderId(providerId))
+      if (
+        disposed ||
+        !lastKnown(controller.getSnapshot()) ||
+        !allowProviderId(providerId)
+      )
         return null;
       let entry = entries.get(providerId);
       if (!entry) {
@@ -388,7 +395,6 @@ export function createProviderSettingsSessions(
     dispose() {
       unsubscribe();
       disposed = true;
-      authentication = '';
       const old = [...entries.values()];
       entries.clear();
       old.forEach((entry) => {
