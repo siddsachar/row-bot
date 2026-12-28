@@ -225,12 +225,16 @@ def wait_for_folder(documents: Collection[str] = ()) -> None:
             write_provider_metadata(_waiting_path(), {"documents": sorted(now)})
 
 
-def stop_waiting() -> set[str]:
-    """Forget what waited, now that it is being written; returns the documents."""
+def stop_waiting(document: str | None = None) -> None:
+    """Forget *document*, now that its copy is written; without one, that anything waits, once no document does."""
+    from row_bot.providers.config import write_provider_metadata
     with _export_lock:
-        documents = what_waits() or set()
-        _waiting_path().unlink(missing_ok=True)
-        return documents
+        documents = what_waits()
+        if document is not None:
+            if document in (documents or ()):
+                write_provider_metadata(_waiting_path(), {"documents": sorted(documents - {document})})
+        elif not documents and not folder_is_away():
+            _waiting_path().unlink(missing_ok=True)
 
 
 def _away_with_copies() -> list[str]:

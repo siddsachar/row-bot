@@ -1955,12 +1955,13 @@ def _waiting_wiki_work(limit: int = -1) -> list[dict[str, Any]]:
 def write_waiting_vault_work(*, batch: int = 50) -> int:
     """Write what waited for the vault's folder, once it is back or chosen again: articles, the articles of memories
     deleted meanwhile, and document copies. Run every minute; when nothing waits it only looks for one small file.
-    Returns how many articles were done. Whatever fails waits for the next time."""
+    Returns how many articles were done. Each is forgotten only once it is written: whatever fails, or was cut off
+    when Row-Bot was closed, is written the next time."""
     from row_bot import document_extraction, wiki_vault
 
-    if wiki_vault.what_waits() is None or not wiki_vault.is_enabled() or wiki_vault.folder_is_away():
+    documents = wiki_vault.what_waits()
+    if documents is None or not wiki_vault.is_enabled() or wiki_vault.folder_is_away():
         return 0
-    documents = wiki_vault.stop_waiting()
     done = 0
     try:
         work = _waiting_wiki_work()
@@ -1968,11 +1969,11 @@ def write_waiting_vault_work(*, batch: int = 50) -> int:
             done += _write_wiki_work(work[start:start + batch])[0]
         wiki_vault.settle_deletions()
         wiki_vault.settle_copies()
-        documents = document_extraction.copy_waiting_documents(documents)
-        if documents:
-            wiki_vault.wait_for_folder(documents)
+        for document in sorted(documents):
+            if document_extraction.copy_waiting_document(document):
+                wiki_vault.stop_waiting(document)
+        wiki_vault.stop_waiting()
     except Exception as error:
-        wiki_vault.wait_for_folder(documents)
         logger.warning("What waited for the vault's folder isn't all written yet (%s)", type(error).__name__)
     return done
 

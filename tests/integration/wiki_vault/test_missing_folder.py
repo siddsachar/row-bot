@@ -1,6 +1,7 @@
 """U82: a vault folder that isn't there (moved, or on an unplugged drive) is never made again; what waited is written
 once it is back or chosen again."""
 import hashlib
+import json
 from pathlib import Path
 
 import pytest
@@ -120,19 +121,24 @@ def test_the_default_folder_is_made_at_first_and_never_again(wiki_stack):
     assert not default.exists()
 
 
-@pytest.mark.parametrize("removed", [False, True])
-def test_a_document_added_meanwhile_gets_its_copy_later(vault, reload_for_data_dir, removed, monkeypatch):
-    jobs, extraction = reload_for_data_dir(vault["data_dir"], "row_bot.document_jobs", "row_bot.document_extraction")
+def _document(vault, jobs, extraction, name, text):
+    """A document added while the folder is missing: its copy for the vault waits."""
     service = jobs.DocumentJobService()
-    job = service.create_staging_job(service.create_batch(), 0, "Bees.txt")
+    job = service.create_staging_job(service.create_batch(), 0, name)
     source = Path(job.staged_path)
-    source.parent.mkdir(parents=True)
-    source.write_bytes(b"About bees")
-    job = service.complete_staging(job.id, hashlib.sha256(b"About bees").hexdigest(), 10, source)
-
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_bytes(text)
+    job = service.complete_staging(job.id, hashlib.sha256(text).hexdigest(), len(text), source)
     assert extraction._copy_to_vault_raw(job.staged_path, job.stored_name, original_name=job.original_name,
                                          document_id=job.id, validate=lambda: None,
                                          expected_sha256=job.content_sha256) is None
+    return job
+
+
+@pytest.mark.parametrize("removed", [False, True])
+def test_a_document_added_meanwhile_gets_its_copy_later(vault, reload_for_data_dir, removed, monkeypatch):
+    jobs, extraction = reload_for_data_dir(vault["data_dir"], "row_bot.document_jobs", "row_bot.document_extraction")
+    job = _document(vault, jobs, extraction, "Bees.txt", b"About bees")
     assert not vault["vault"].exists() and vault["wiki_vault"].what_waits() == {job.id}
     if removed:
         monkeypatch.setattr(jobs.DocumentJobService, "removed_document_ids", lambda self: {job.id})
@@ -142,6 +148,52 @@ def test_a_document_added_meanwhile_gets_its_copy_later(vault, reload_for_data_d
     copy = vault["vault"] / "raw" / job.stored_name
     assert copy.is_file() is not removed and (removed or copy.read_bytes() == b"About bees")
     assert vault["wiki_vault"].what_waits() is None
+
+
+@pytest.mark.parametrize("step", ["the copy", "its details", "forgetting it"])
+def test_row_bot_closed_in_the_middle_makes_every_copy_the_next_time(vault, reload_for_data_dir, monkeypatch, step):
+    from row_bot.developer import edits
+
+    jobs, extraction = reload_for_data_dir(vault["data_dir"], "row_bot.document_jobs", "row_bot.document_extraction")
+    texts = {b"About bees": "Bees.txt", b"About hives": "Hives.txt", b"About honey": "Honey.txt"}
+    made = {_document(vault, jobs, extraction, name, text).id: text for text, name in texts.items()}
+    first, second, third = sorted(made)
+    wiki, kg = vault["wiki_vault"], vault["kg"]
+    _save(vault, "Bram")
+    vault["away"].rename(vault["vault"])
+
+    class Closed(BaseException):
+        """Row-Bot ends here: nothing after it runs, not even what handles errors."""
+
+    rename, forget = edits._rename_edit_no_replace, wiki.stop_waiting
+
+    def cut_rename(source, target, **more):
+        if second in str(source) and str(source).endswith(".copying" if step == "the copy" else ".json"):
+            raise Closed
+        return rename(source, target, **more)
+
+    def cut_forget(document=None):
+        if document == second:
+            raise Closed
+        forget(document)
+
+    with monkeypatch.context() as patch:
+        if step == "forgetting it":
+            patch.setattr(wiki, "stop_waiting", cut_forget)
+        else:
+            patch.setattr(edits, "_rename_edit_no_replace", cut_rename)
+        with pytest.raises(Closed):
+            kg.write_waiting_vault_work()
+    assert wiki.what_waits() == {second, third}
+
+    kg.write_waiting_vault_work()
+
+    raw = vault["vault"] / "raw"
+    assert sorted(path.read_bytes() for path in raw.iterdir() if path.is_file()) == sorted(texts)
+    details = [json.loads(path.read_bytes()) for path in (raw / ".metadata").iterdir()]
+    assert {item["document_id"]: item["original_name"] for item in details} == {
+        document: texts[text] for document, text in made.items()}
+    assert (vault["vault"] / "wiki/person/Bram.md").is_file() and wiki.what_waits() is None
 
 
 def test_the_agent_and_the_checks_say_the_folder_is_missing(vault):

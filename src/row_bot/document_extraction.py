@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import pathlib
 import re
@@ -14,7 +15,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from collections.abc import Callable, Iterable, Iterator
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, BinaryIO
 
 from langchain_core.documents import Document
 
@@ -378,32 +379,58 @@ def _copy_to_vault_raw(
         return None
 
 
-def copy_waiting_documents(document_ids: Iterable[str]) -> set[str]:
-    """Copy documents added while the vault's folder wasn't there. Returns those that have to wait longer; one removed
-    since, or whose file isn't as it was added, waits for nothing."""
+def copy_waiting_document(document_id: str) -> bool:
+    """Copy a document added while the vault's folder wasn't there. False when it has to wait longer; one removed
+    since, or whose file is gone or isn't as it was added, waits for nothing."""
+    from row_bot import wiki_vault
     from row_bot.document_jobs import DocumentJobService
 
-    wanted = set(document_ids)
-    if not wanted:
-        return set()
     service = DocumentJobService()
-    left = set()
-    for document_id in sorted(wanted - service.removed_document_ids()):
-        try:
-            job = service.get_job(document_id)
-        except KeyError:
-            continue
-        source = service.completed_root / job.id / job.stored_name
-        if not source.is_file():
-            source = pathlib.Path(job.staged_path)
-        try:
-            _strict_copy_to_vault_raw(source, job.stored_name, original_name=job.original_name, document_id=job.id,
-                                      validate=lambda: None, expected_sha256=job.content_sha256)
-        except OSError:
-            left.add(document_id)
-        except ValueError:
-            logger.warning("A document's copy for the vault couldn't be made: its file changed")
-    return left
+    if document_id in service.removed_document_ids():
+        return True
+    try:
+        job = service.get_job(document_id)
+    except KeyError:
+        return True
+    source = service.completed_root / job.id / job.stored_name
+    if not source.is_file():
+        source = pathlib.Path(job.staged_path)
+    if not source.is_file():
+        return True
+    raw = wiki_vault.get_vault_path() / "raw"
+    details = _raw_copy_details(job.stored_name, job.original_name, job.id, job.content_sha256)
+    try:
+        # What a copy cut off when Row-Bot was closed left behind would stop every later one.
+        with source.open("rb") as whole:
+            _drop_half_made(raw / f".{job.stored_name}.{job.id}.copying", whole)
+        _drop_half_made(raw / ".metadata" / f".{job.stored_name}.{job.id}.json", io.BytesIO(details))
+        return _strict_copy_to_vault_raw(source, job.stored_name, original_name=job.original_name, document_id=job.id,
+                                         validate=lambda: None, expected_sha256=job.content_sha256) is not None
+    except OSError:
+        return False
+    except ValueError:
+        logger.warning("A document's copy for the vault couldn't be made: its file changed")
+        return True
+
+
+def _drop_half_made(path: pathlib.Path, whole: BinaryIO) -> None:
+    """Remove Row-Bot's own unfinished file: one that holds the start of *whole* and nothing else."""
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        return
+    with path.open("rb") as half:
+        while chunk := half.read(1024**2):
+            if whole.read(len(chunk)) != chunk:
+                return
+    path.unlink()
+
+
+def _raw_copy_details(stored_name: str, original_name: str, document_id: str, content_sha256: str) -> bytes:
+    return json.dumps({"document_id": document_id, "original_name": original_name or stored_name,
+                       "stored_name": stored_name, "content_sha256": content_sha256}).encode()
 
 
 def _strict_copy_to_vault_raw(file_path, stored_name, *, original_name, document_id, validate, expected_sha256):
@@ -462,14 +489,36 @@ def _strict_copy_to_vault_raw(file_path, stored_name, *, original_name, document
                 pass
             meta = raw / ".metadata"
             with guard_directory(meta,directory_identity(meta,parent=True)) as meta_fd:
+                def describe():
+                    temp_meta = f".{stored_name}.{document_id}.json"
+                    validate()
+                    fd = os.open(leaf(meta,temp_meta,meta_fd),os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os,"O_BINARY",0),0o600,dir_fd=meta_fd)
+                    try:
+                        with os.fdopen(fd,"wb",closefd=False) as output:
+                            output.write(_raw_copy_details(stored_name, original_name, document_id, expected_sha256))
+                            output.flush()
+                            os.fsync(fd)
+                        info = os.fstat(fd)
+                    finally:
+                        os.close(fd)
+                    current = os.stat(leaf(meta,temp_meta,meta_fd),dir_fd=meta_fd,follow_symlinks=False)
+                    if (current.st_dev,current.st_ino,current.st_nlink) != (info.st_dev,info.st_ino,1):
+                        raise ValueError("document_raw_copy_changed")
+                    validate()
+                    _rename_edit_no_replace(leaf(meta,temp_meta,meta_fd),leaf(meta,stored_name + ".json",meta_fd),src_dir_fd=meta_fd,dst_dir_fd=meta_fd)
+
                 destination = leaf(raw,stored_name,raw_fd)
                 try:
                     os.stat(destination,dir_fd=raw_fd,follow_symlinks=False)
                 except FileNotFoundError:
                     pass
                 else:
-                    saved = json.loads(read_owned(meta,stored_name + ".json",meta_fd,65536))
-                    if saved.get("document_id") != document_id or saved.get("content_sha256") != expected_sha256:
+                    try:
+                        saved = json.loads(read_owned(meta,stored_name + ".json",meta_fd,65536))
+                    except FileNotFoundError:
+                        saved = None  # Row-Bot was closed right after the copy was made.
+                    if saved is not None and (saved.get("document_id") != document_id
+                                              or saved.get("content_sha256") != expected_sha256):
                         raise ValueError("document_raw_copy_conflict")
                     # Hash in bounded chunks below instead of materializing a full source.
                     with guard_directory(raw,directory_identity(raw,parent=True)) as selected:
@@ -491,9 +540,11 @@ def _strict_copy_to_vault_raw(file_path, stored_name, *, original_name, document
                                     or (named.st_dev,named.st_ino) != (after.st_dev,after.st_ino)
                                     or digest.hexdigest() != expected_sha256):
                                 raise ValueError("document_raw_copy_conflict")
-                            return raw / stored_name
                         finally:
                             os.close(fd)
+                    if saved is None:
+                        describe()
+                    return raw / stored_name
                 temporary = f".{stored_name}.{document_id}.copying"
                 with guard_directory(source.parent,directory_identity(source.parent,parent=True)) as source_parent:
                     source_fd = os.open(leaf(source.parent,source.name,source_parent),os.O_RDONLY | getattr(os,"O_BINARY",0) | getattr(os,"O_NOFOLLOW",0),dir_fd=source_parent)
@@ -538,24 +589,7 @@ def _strict_copy_to_vault_raw(file_path, stored_name, *, original_name, document
                 published = os.stat(destination,dir_fd=raw_fd,follow_symlinks=False)
                 if (published.st_dev,published.st_ino,published.st_nlink) != (info.st_dev,info.st_ino,1):
                     raise ValueError("document_raw_copy_changed")
-                metadata = json.dumps({"document_id":document_id,"original_name":original_name or stored_name,
-                    "stored_name":stored_name,"content_sha256":expected_sha256}).encode()
-                temp_meta = f".{stored_name}.{document_id}.json"
-                validate()
-                fd = os.open(leaf(meta,temp_meta,meta_fd),os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os,"O_BINARY",0),0o600,dir_fd=meta_fd)
-                try:
-                    with os.fdopen(fd,"wb",closefd=False) as output:
-                        output.write(metadata)
-                        output.flush()
-                        os.fsync(fd)
-                    info = os.fstat(fd)
-                finally:
-                    os.close(fd)
-                current = os.stat(leaf(meta,temp_meta,meta_fd),dir_fd=meta_fd,follow_symlinks=False)
-                if (current.st_dev,current.st_ino,current.st_nlink) != (info.st_dev,info.st_ino,1):
-                    raise ValueError("document_raw_copy_changed")
-                validate()
-                _rename_edit_no_replace(leaf(meta,temp_meta,meta_fd),leaf(meta,stored_name + ".json",meta_fd),src_dir_fd=meta_fd,dst_dir_fd=meta_fd)
+                describe()
                 return raw / stored_name
 
 
