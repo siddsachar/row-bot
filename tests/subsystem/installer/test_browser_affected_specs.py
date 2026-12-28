@@ -101,24 +101,24 @@ def test_over_the_cap_the_specs_are_listed_and_none_run() -> None:
     assert lines[1:] == [f"  spec-{index} (it looks for 'Gone words')" for index in range(affected.CAP + 1)]
 
 
-def test_only_the_first_shard_runs_the_added_specs(monkeypatch) -> None:
-    asked: list[str] = []
+def test_the_jobs_share_the_added_specs(monkeypatch) -> None:
+    """Six of them on one job could add 15 minutes to it."""
+    added = ("settings", "settings-routes", "unified-panels")
 
     def select(base, root, running):
-        asked.append(base)
-        assert "settings-routes" not in running
-        return ("settings-routes",), ["browser-smoke: added settings-routes because the change removed 'x'"]
+        assert base == "HEAD^1" and not set(added) & set(running)
+        return added, [f"browser-smoke: added {spec} because the change removed 'x'" for spec in added]
 
     monkeypatch.setattr(affected, "select", select)
     monkeypatch.setenv("ROW_BOT_SMOKE_DIFF_BASE", "HEAD^1")
-    runs = {}
+    runs = []
     for shard in ("1/3", "2/3", "3/3"):
         monkeypatch.setenv("ROW_BOT_TEST_SHARD", shard)
         (spec,) = matrix.commands_for_tier("browser-smoke")
-        runs[shard] = [arg for arg in spec.argv if "settings-routes" in arg]
+        runs.append([arg for arg in spec.argv if arg in matrix._specs(*added)])
 
-    assert runs == {"1/3": [r"/settings-routes\.spec\.ts"], "2/3": [], "3/3": []}
-    assert asked == ["HEAD^1"]
+    assert sorted(sum(runs, [])) == sorted(matrix._specs(*added))
+    assert max(map(len, runs)) == 1
 
 
 def test_without_a_base_the_smoke_is_its_own_set(monkeypatch) -> None:
