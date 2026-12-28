@@ -71,5 +71,15 @@ for (const mode of ['landing', 'app_mockup'] as const) {
     await screenshot(page, testInfo, `exported-screens-${mode}`);
     await screens.getByRole('button', { name: 'Contact' }).click();
     await expect(screens.getByText('Write to us')).toBeVisible();
+
+    // On a phone the whole width is there: nothing is cut off at the left.
+    await page.setViewportSize({ width: 390, height: 844 });
+    if (mode === 'app_mockup') {
+      const phone = (await page.locator('iframe').boundingBox())!;
+      expect(phone.x).toBeGreaterThanOrEqual(0);
+      expect(phone.x + phone.width).toBeLessThanOrEqual(390);
+    }
+    await expect(screens.getByText('Write to us')).toBeInViewport();
+    await screenshot(page, testInfo, `exported-screens-${mode}-phone`);
   });
 }

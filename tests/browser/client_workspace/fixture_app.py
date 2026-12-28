@@ -505,14 +505,15 @@ def exported_screens(mode: str, x_fixture_token: str = Header(default="")) -> di
     predecessor._authorize(x_fixture_token)
     from row_bot.designer.export import build_html_export, strict_export
     from row_bot.designer.publish import ensure_published_dir
-    from row_bot.designer.state import DesignerPage, DesignerProject
+    from row_bot.designer.state import DESIGNER_MODES, DesignerPage, DesignerProject
 
     def screen(title: str, body: str) -> DesignerPage:
         return DesignerPage(title=title, route_id=title.lower(), html=(
             "<html><head><style>body { background: #fff; color: #111; font: 20px sans-serif } "
             "button { font: inherit }</style></head>" f"<body><h1>{title}</h1>{body}</body></html>"))
 
-    design = DesignerProject(id=f"screens-{mode}", name="Orbit", mode=mode, pages=[
+    shape = DESIGNER_MODES[mode]["default_aspect"]
+    design = DesignerProject(id=f"screens-{mode}", name="Orbit", mode=mode, aspect_ratio=shape, pages=[
         screen("Home", '<button data-row-bot-action="navigate:plans">See plans</button>'
                        '<button data-row-bot-action="toggle_state:cart">Cart</button>'
                        '<aside data-row-bot-when="cart" style="display:flex">Your cart is empty</aside>'),

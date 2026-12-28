@@ -159,7 +159,9 @@ def _wrap_in_phone_bezel(html: str, chrome: dict, project: DesignerProject, *, i
         "html,body{margin:0;padding:0;background:#0B1220;color:#F8FAFC;"
         "font-family:Inter,system-ui,sans-serif;min-height:100vh;}"
         ".row-bot-stage{display:flex;align-items:center;justify-content:center;"
-        "min-height:100vh;padding:40px;}"
+        "min-height:100vh;padding:min(40px,2vw);box-sizing:border-box;}"
+        # Never wider than the window: what a centered box has too much on the left can't be scrolled to.
+        ".row-bot-stage>div{max-width:100%;box-sizing:border-box;}"
         ".row-bot-screen{width:" + str(cw) + "px;height:" + str(ch) + "px;"
         "max-width:100%;}"
         "iframe{border:0;width:100%;height:100%;display:block;background:#000;}"
