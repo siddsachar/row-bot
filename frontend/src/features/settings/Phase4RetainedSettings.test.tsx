@@ -4349,10 +4349,10 @@ const elevenlabs: Cloud = {
   key_field: 'elevenlabs.credential',
   key: { configured: true, source: 'keyring', fingerprint: '****9f2a' },
   voices: [
-    { value: 'EXAVITQu4vr4xnSDxMaL', label: 'Sarah' },
-    { value: 'JBFqnCBsd6RMkjVDRZzb', label: 'George' },
+    { value: 'OZ0L6eISlOejga3XjDFt', label: 'Talia' },
+    { value: '6WwXjDDEMyNmFG95zycZ', label: 'Eldrin' },
   ],
-  voice: 'EXAVITQu4vr4xnSDxMaL',
+  voice: 'OZ0L6eISlOejga3XjDFt',
   describe: 'design',
   description: 'A calm, warm voice with a slight smile.',
   designed: false,
@@ -4475,7 +4475,7 @@ it('picks a cloud voice and makes one from a description only, after a review (V
     within(voice)
       .getAllByRole('option')
       .map((option) => option.textContent),
-  ).toEqual(['Sarah', 'George']);
+  ).toEqual(['Talia', 'Eldrin']);
   expect(
     screen.getByText(/no recordings, no copies of real people/),
   ).toBeVisible();

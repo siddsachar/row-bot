@@ -271,12 +271,12 @@ def _speaker(option_id: str, http: Http, *, voice: str = "", style: str = "", ke
 
 def test_elevenlabs_streams_24_khz_pcm_in_whole_samples_with_its_key_in_a_header():
     http = Http(pcm_pieces(3, 5, 2))  # Odd pieces: no sample is ever split.
-    speech = _speaker("elevenlabs", http, voice="JBFqnCBsd6RMkjVDRZzb").sentence_speech()
+    speech = _speaker("elevenlabs", http, voice="6WwXjDDEMyNmFG95zycZ").sentence_speech()
     pieces = list(speech.stream("Hello there."))
     assert [len(piece.pcm16) for piece in pieces] == [2, 6, 2]
     assert all(piece.sample_rate == 24_000 for piece in pieces)
     request = http.requests[0]
-    assert request.url.path == "/v1/text-to-speech/JBFqnCBsd6RMkjVDRZzb/stream"
+    assert request.url.path == "/v1/text-to-speech/6WwXjDDEMyNmFG95zycZ/stream"
     assert request.url.params["output_format"] == "pcm_24000"
     assert request.headers["xi-api-key"] == KEY and KEY not in str(request.url)
     # The text's own language goes with it.
@@ -407,6 +407,23 @@ def test_the_designed_voice_is_spoken_only_once_chosen():
     assert "designed" in cloud_speech.voice_choices(found, settings)
     settings.cloud_voices["elevenlabs"] = cloud_speech.DESIGNED_VOICE
     assert cloud_speech.chosen_voice(found, settings) == "voice-made-1"
+
+
+@pytest.mark.parametrize(("old", "new", "name"), [
+    ("EXAVITQu4vr4xnSDxMaL", "OZ0L6eISlOejga3XjDFt", "Talia"),
+    ("JBFqnCBsd6RMkjVDRZzb", "6WwXjDDEMyNmFG95zycZ", "Eldrin"),
+    ("pFZP5JQG7iQjIQuC4Bku", "22N9cF8z0o7y23njdyaY", "Florence"),
+    ("nPczCjzI2devNBz1zQrb", "8dEUmyPMdDdK91vboYih", "Sawyer"),
+    ("Xb7hH8MSUJpSbSDYk0k2", "BFd5oBc2DDna33pSi4Gf", "Alicia"),
+    ("onwK4e9ZLuTAKqWW03F9", "fnYMz3F5gMEDGMWcH1ex", "Finley"),
+])
+def test_a_saved_voice_elevenlabs_is_ending_is_read_as_its_replacement(old, new, name):
+    settings = VoiceRuntimeSettings(cloud_voices={"elevenlabs": old})
+    assert cloud_speech.chosen_voice(option("elevenlabs", "speak"), settings) == new
+    row = next(row for row in cloud_speech.rows(settings, lambda _env: None) if row["id"] == "elevenlabs")
+    assert row["voice"] == new
+    assert {"value": new, "label": name} in row["voices"]
+    assert old not in {choice["value"] for choice in row["voices"]}
 
 
 # ── selection, fallback and the session ───────────────────────────────────
