@@ -2344,7 +2344,7 @@ export type GitHubAccessSnapshot = {
   "cli_authenticated": boolean;
   "cli_installed": boolean;
   "connected": boolean;
-  "credential_source": "none" | "environment" | "github_sign_in" | "keyring" | "github_cli";
+  "credential_source": "none" | "environment" | "github_sign_in" | "keyring" | "github_cli" | "lent";
   "remaining"?: number | null;
   "retry_after_seconds"?: number | null;
   "revision": string;
@@ -2561,6 +2561,7 @@ export type IntegrationBlocker = {
 };
 export type IntegrationEntry = {
   "account_label": string;
+  "account_unchecked"?: boolean;
   "app": AppRef | null;
   "attributions": Array<IntegrationAttribution>;
   "blockers": Array<IntegrationBlocker>;
@@ -5479,6 +5480,7 @@ export type RowBotSandboxItem = {
 };
 export type RowBotSandboxView = {
   "deletes_at"?: number | null;
+  "github"?: "on" | "off" | "none";
   "name": string;
   "needs_model"?: boolean;
   "pack": "empty" | "shop" | "charity" | "paperwork" | "code";
@@ -15507,7 +15509,7 @@ const wireDefs: Record<string, any> = {
 "cli_authenticated": {"title":"Cli Authenticated","type":"boolean"},
 "cli_installed": {"title":"Cli Installed","type":"boolean"},
 "connected": {"title":"Connected","type":"boolean"},
-"credential_source": {"enum":["environment","github_cli","github_sign_in","keyring","none"],"title":"Credential Source","type":"string"},
+"credential_source": {"enum":["environment","github_cli","github_sign_in","keyring","lent","none"],"title":"Credential Source","type":"string"},
 "remaining": {"anyOf":[{"minimum":0,"type":"integer"},{"type":"null"}],"default":null,"title":"Remaining"},
 "retry_after_seconds": {"anyOf":[{"maximum":86400,"minimum":0,"type":"integer"},{"type":"null"}],"default":null,"title":"Retry After Seconds"},
 "revision": {"pattern":"^[0-9a-f]{64}$","title":"Revision","type":"string"},
@@ -15883,6 +15885,7 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "account_label": {"maxLength":128,"title":"Account Label","type":"string"},
+"account_unchecked": {"default":false,"title":"Account Unchecked","type":"boolean"},
 "app": {"anyOf":[{"$ref":"#/$defs/AppRef"},{"type":"null"}]},
 "attributions": {"items":{"$ref":"#/$defs/IntegrationAttribution"},"maxItems":512,"title":"Attributions","type":"array"},
 "blockers": {"items":{"$ref":"#/$defs/IntegrationBlocker"},"maxItems":64,"title":"Blockers","type":"array"},
@@ -21069,6 +21072,7 @@ const wireDefs: Record<string, any> = {
 "description": "A sandbox (5.3.1 B4): a second Row-Bot on its own data folder, port and workspace, on made-up data.",
 "properties": {
 "deletes_at": {"anyOf":[{"type":"null"},{"type":"number"}],"default":null,"title":"Deletes At"},
+"github": {"default":"none","enum":["none","off","on"],"title":"Github","type":"string"},
 "name": {"maxLength":60,"minLength":1,"title":"Name","type":"string"},
 "needs_model": {"default":false,"title":"Needs Model","type":"boolean"},
 "pack": {"enum":["charity","code","empty","paperwork","shop"],"title":"Pack","type":"string"},
@@ -21100,7 +21104,7 @@ const wireDefs: Record<string, any> = {
 },
 "RowBotSignInView": {
 "additionalProperties": false,
-"description": "One of the person's sign-ins a new sandbox may use (SB4), and how: an API key saved in this Row-Bot,\n``copied``; a ChatGPT or Grok sign-in, ``lent`` while the sandbox runs; or the Claude plan, used through the\nperson's own Claude app and its own sign-in (``own_app``), never copied.",
+"description": "One of the person's sign-ins a new sandbox may use (SB4), and how: an API key saved in this Row-Bot,\n``copied``; a ChatGPT, Grok or GitHub sign-in, ``lent`` while the sandbox runs; or the Claude plan, used through the\nperson's own Claude app and its own sign-in (``own_app``), never copied.",
 "properties": {
 "how": {"default":"copied","enum":["copied","lent","own_app"],"title":"How","type":"string"},
 "name": {"maxLength":80,"minLength":1,"title":"Name","type":"string"},
@@ -32925,7 +32929,7 @@ export const getRowBotSandboxes = (base: string, proof: SessionProof, signal?: A
 export const createRowBotSandbox = (base: string, proof: SessionProof, body: RowBotSandboxCreate, signal?: AbortSignal): Promise<RowBotSandboxView> =>
   jsonRequest(base, '/row-bot-sandboxes', 'RowBotSandboxView', proof, 'POST', validateWire('RowBotSandboxCreate', body), undefined, signal);
 /** Start, stop, reset (to its saved starting point, else its pack), back to its pack, or save its starting point. */
-export const actOnRowBotSandbox = (base: string, proof: SessionProof, sandbox: string, action: 'start' | 'stop' | 'reset' | 'reset-to-pack' | 'save' | 'save-restart' | 'stop-use', signal?: AbortSignal): Promise<RowBotSandboxView> =>
+export const actOnRowBotSandbox = (base: string, proof: SessionProof, sandbox: string, action: 'start' | 'stop' | 'reset' | 'reset-to-pack' | 'save' | 'save-restart' | 'stop-use' | 'lend-github' | 'stop-github', signal?: AbortSignal): Promise<RowBotSandboxView> =>
   jsonRequest(base, `/row-bot-sandboxes/${id(sandbox)}/${action}`, 'RowBotSandboxView', proof, 'POST', undefined, undefined, signal);
 /** Copy diagnostics (X8): its logs and settings without a key, and what that is. */
 export const rowBotSandboxDiagnostics = (base: string, proof: SessionProof, sandbox: string, signal?: AbortSignal): Promise<RowBotSandboxDiagnostics> =>

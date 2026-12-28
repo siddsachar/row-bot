@@ -37,9 +37,11 @@ import { usePhone } from '../../ui/on-your-computer';
 import { PhoneBack } from '../projects/PhoneProjects';
 import { PhonePlace, PhonePlaceActions } from '../shell/PhonePlace';
 import { useWorkspaceActions } from '../shell/workspace-actions';
+import SkillPhrases from '../skills/SkillPhrases';
 import AccessSheet, { ToolGroups } from './AccessSheet';
 import { TryInSandbox, useSandboxesOpenHere } from '../settings/TryInSandbox';
 import {
+  canStop,
   ConsentSheet,
   hostOf,
   InputsForm,
@@ -661,24 +663,27 @@ function Detail({
   const others = (about.ways ?? []).filter((way) => way.id !== entry.id);
   // The app its note points to ("For your mail and calendar, use Outlook").
   const seeAlso = app?.see_also ? catalog.get(app.see_also) : undefined;
-  // An account says whether you're signed in, and as whom: "Ready" would say neither.
+  // An account says whether you're signed in, and as whom: "Ready" would say neither. A saved sign-in or token that
+  // was never checked says so, as in the account's own settings.
   const account = entry.id.startsWith('builtin:account:');
   const listed = statusOf(entry);
   const status: [Tone, string] | null = !account
     ? listed
     : !entry.installed
       ? ['neutral', 'Not signed in']
-      : listed?.[1] === 'Ready'
-        ? [
-            'success',
-            entry.account_label
-              ? `Signed in as ${entry.account_label}`
-              : 'Signed in',
-          ]
-        : // A sign-in that stopped working: the same words as the account's own settings.
-          entry.readiness === 'needs_sign_in'
-          ? ['warning', 'Sign-in expired']
-          : listed;
+      : listed?.[1] === 'Ready' && entry.account_unchecked
+        ? ['info', 'Not checked yet']
+        : listed?.[1] === 'Ready'
+          ? [
+              'success',
+              entry.account_label
+                ? `Signed in as ${entry.account_label}`
+                : 'Signed in',
+            ]
+          : // A sign-in that stopped working: the same words as the account's own settings.
+            entry.readiness === 'needs_sign_in'
+            ? ['warning', 'Sign-in expired']
+            : listed;
   const action = entry.next_action;
   const recovering = entry.blockers.some((b) => RECOVERING.includes(b.code));
   // Still at it (connecting, signing in), or a change whose end Row-Bot can't tell.
@@ -739,12 +744,16 @@ function Detail({
   const menu: MenuAction[] = [];
   if (old && usable && !control.busy)
     menu.push({ label: action.label, onSelect: start });
-  if (about.actions.includes('turn_off'))
+  // While its setup runs or waits for them, the person can stop it here too; its other changes come after.
+  const settingUp = ['running', 'paused'].includes(control.plan?.state ?? '');
+  if (canStop(control.plan) && !control.busy)
+    menu.push({ label: 'Stop', onSelect: () => void control.cancel() });
+  if (!settingUp && about.actions.includes('turn_off'))
     menu.push({
       label: 'Turn off',
       onSelect: () => void control.review('turn_off'),
     });
-  if (about.actions.includes('update'))
+  if (!settingUp && about.actions.includes('update'))
     menu.push({
       label: 'Check for updates',
       onSelect: () => void control.review('update'),
@@ -772,7 +781,7 @@ function Detail({
       label: 'Try in a sandbox…',
       onSelect: () => setTrying(true),
     });
-  if (about.actions.includes('remove'))
+  if (!settingUp && about.actions.includes('remove'))
     menu.push({
       label: 'Remove…',
       danger: true,
@@ -1057,6 +1066,7 @@ function Detail({
                 ? `Also in these agent profiles: ${about.profiles.join(', ')}.`
                 : 'No agent profile includes it yet.'}
             </p>
+            <SkillPhrases skillId={entry.id.replace(/^skill:/, '')} />
             {files.length > 0 && (
               <Disclosure
                 summary="What's inside"

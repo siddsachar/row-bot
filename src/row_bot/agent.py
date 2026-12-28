@@ -5584,6 +5584,8 @@ def agent_graph_cache_size() -> int:
 # run, else the follow-up Row-Bot started. MUST be a ContextVar (not threading.local): LangGraph runs tools in
 # executor threads that inherit ContextVars but NOT threading.local storage.
 _current_turn_kind_var: _contextvars.ContextVar[str] = _contextvars.ContextVar("current_turn_kind", default="")
+# The level another conversation's message holds this turn to, or "": it goes with everything the turn starts.
+_current_level_limit_var: _contextvars.ContextVar[str] = _contextvars.ContextVar("current_level_limit", default="")
 
 # ContextVar for current_thread_id — unlike threading.local, this
 # propagates to sync executor threads used by LangGraph for tools.
@@ -6011,6 +6013,7 @@ def _set_active_runtime_context(
     person_rules: dict | None = None,
     device_zone: str = "",
     turn_kind: str = "",
+    level_limit: str = "",
     level_from: dict | None = None,
 ) -> None:
     _current_thread_id_var.set(thread_id or "")
@@ -6044,6 +6047,7 @@ def _set_active_runtime_context(
     _current_person_rules_var.set(dict(person_rules) if isinstance(person_rules, dict) else None)
     _current_device_zone_var.set(str(device_zone or ""))
     _current_turn_kind_var.set(str(turn_kind or ""))
+    _current_level_limit_var.set(str(level_limit or ""))
     _current_authorized_skill_records_var.set(None)
     _current_effective_tool_parent_names_var.set(())
     _current_on_demand_tools_var.set({})
@@ -6195,6 +6199,11 @@ def get_approval_mode() -> str:
                                    _current_thread_id_var.get(""), _dispatch_profile_snapshot())
 
 
+def current_action_level() -> str:
+    """The approval level of the tool call running now; "" outside one (the person's own press, a schedule)."""
+    return _approval_action_var.get()
+
+
 def get_safety_mode() -> str:
     """Compatibility alias for the active shared approval mode."""
     return get_approval_mode()
@@ -6204,6 +6213,11 @@ def current_turn_kind() -> str:
     """What started the running turn, and so whose request it answers: "" the person's own message, "workflow" a
     workflow's run (or a helper it started), else the kind of follow-up Row-Bot started by itself."""
     return _current_turn_kind_var.get("")
+
+
+def current_level_limit() -> str:
+    """The level the running turn is held to by the conversation whose message it works on, or ""."""
+    return _current_level_limit_var.get("")
 
 
 def is_background_workflow() -> bool:
@@ -6351,7 +6365,7 @@ def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False, money: bool = F
     from functools import wraps
     from row_bot.approval_rules import APP_ASKS_RISK, CHANGE_RISK, SPENDS_RISK
     from row_bot.tools.approval_gate import (CALENDAR_GUESTS_RISK, approved_first, call_binding, first_in_chat,
-                                             payment_approval,
+                                             payment_approval, person_approval,
                                              resolve_approval_line, with_approval)
 
     label = _DESTRUCTIVE_LABELS.get(tool.name, tool.name)
@@ -6430,6 +6444,14 @@ def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False, money: bool = F
                                              blocked_message="", cancelled_message="Action cancelled by user.",
                                              approval_callback=lambda payload: interrupt(payload))
             return (None, line) if refused is None else (refused, "")
+        # A call that reaches further than this chat's level is the person's own to approve, on a card of its own.
+        asks_person = getattr(sync_target, "row_bot_asks_person", None)
+        if callable(asks_person) and (own := asks_person(dict(kwargs))) is not None:
+            asked, said_whole, why = own
+            payload = {**payload, "question": asked, "description": said_whole}
+            yes, line = person_approval(payload, binding=call_binding(tool.name, [payload["args"], said_whole]),
+                                        reason=why, approval_callback=lambda payload: interrupt(payload))
+            return (None, line) if yes else (with_approval(line, "Action cancelled by user."), "")
         if spends and spends.once:
             payload = first_in_chat(payload)
         outcome, line = resolve_approval_line(
@@ -8064,6 +8086,7 @@ def _invoke_agent_graph(user_input: str, enabled_tool_names: list[str], config: 
         person_rules=configurable.get("person_rules"),
         device_zone=str(configurable.get("device_time_zone") or ""),
         turn_kind=str(configurable.get("turn_kind") or ""),
+        level_limit=str(configurable.get("level_limit") or ""),
         level_from=configurable,
     )
     set_active_model_override(_model_ov or "")
@@ -9190,6 +9213,7 @@ def _stream_chat_only_events(
         person_rules=configurable.get("person_rules"),
         device_zone=str(configurable.get("device_time_zone") or ""),
         turn_kind=str(configurable.get("turn_kind") or ""),
+        level_limit=str(configurable.get("level_limit") or ""),
         level_from=configurable,
     )
     set_active_model_override(model_label)
@@ -9648,6 +9672,7 @@ def stream_agent_without_backup(user_input: str, enabled_tool_names: list[str], 
         person_rules=configurable.get("person_rules"),
         device_zone=str(configurable.get("device_time_zone") or ""),
         turn_kind=str(configurable.get("turn_kind") or ""),
+        level_limit=str(configurable.get("level_limit") or ""),
         level_from=configurable,
     )
     # A chat on another of the owner's devices runs like one on this computer.
@@ -9756,6 +9781,7 @@ def stream_agent_without_backup(user_input: str, enabled_tool_names: list[str], 
         person_rules=configurable.get("person_rules"),
         device_zone=str(configurable.get("device_time_zone") or ""),
         turn_kind=str(configurable.get("turn_kind") or ""),
+        level_limit=str(configurable.get("level_limit") or ""),
         level_from=configurable,
     )
     set_active_model_override(_model_ov or "")
@@ -9990,6 +10016,7 @@ def _resume_stream_agent_turn(enabled_tool_names: list[str], config: dict, appro
         person_rules=configurable.get("person_rules"),
         device_zone=str(configurable.get("device_time_zone") or ""),
         turn_kind=str(configurable.get("turn_kind") or ""),
+        level_limit=str(configurable.get("level_limit") or ""),
         level_from=configurable,
     )
     set_active_model_override(_model_ov or "")
@@ -10091,6 +10118,7 @@ def _resume_invoke_agent_graph(enabled_tool_names: list[str], config: dict, appr
         person_rules=configurable.get("person_rules"),
         device_zone=str(configurable.get("device_time_zone") or ""),
         turn_kind=str(configurable.get("turn_kind") or ""),
+        level_limit=str(configurable.get("level_limit") or ""),
         level_from=configurable,
     )
     set_active_model_override(_model_ov or "")

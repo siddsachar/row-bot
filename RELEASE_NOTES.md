@@ -176,6 +176,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **A no to a sandbox holds for a workflow** - when a workflow's run asks to use one of your sandboxes and you say no,
   its later runs don't ask again. If you write in its chat and your own message needs the sandbox, Row-Bot asks you
   then. A no to one request inside the sandbox is asked again on the next run.
+- **Each answer has its own line in Activity** - when one step asked you two things, Settings › System › Activity kept
+  one line for both, and could say **Not answered** after you had said no. Now each question keeps its own answer.
 
 ### Chats, Tools And Answers
 
@@ -244,6 +246,11 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   sign-in also shows at once, and no longer holds up the rest of the window.
 - **No false alarm as you leave a page in Safari** - when you left a page that was still opening, "This page couldn't
   load" could show until the next page came. It now shows only when the page really can't load, about 2 seconds later.
+- **Pin a chat and keep writing** - after you pinned, unpinned or moved the chat you had open, its next message was
+  refused with "This changed somewhere else" until a reload. It now sends. If another window really changed the chat
+  first, your message stays in the box to send again.
+- **New design and New code folder close when they're done** - the window no longer stays on top of the chat it opened,
+  and the next one starts fresh.
 
 ### Video And Pictures
 
@@ -262,6 +269,11 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   what was below could move, and a press on **Make** could land beside it, mostly in Safari. The preview is now there
   from the start, and the panel stays in place. Turn your phone or resize the window while you type, and your place
   and cursor stay.
+- **Unsaved changes to a video are kept** - closing the Video panel or reloading the page dropped them without a word.
+  They now stay in the window until you save or discard them, and **Save** stays in sight however far you scroll. If
+  Row-Bot makes a newer version meanwhile, you choose which to keep.
+- **The preview shows your pictures** - before a video was made, a scene from a picture or a workspace clip played as a
+  black screen for 3 seconds. It now shows that picture, or the clip's first, for as long as the scene lasts.
 - **Stop ends a picture or video being made** - Stop waited until the provider had finished, for up to minutes, with
   every provider except ChatGPT. It now ends the request, the wait for a video and its download at once, and the watching
   of a video too. A video the provider has already started may still be finished, and charged, there.
@@ -511,6 +523,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   the answers could be missing for a moment. Row-Bot's own mark now stands there until it comes.
 - **A tap elsewhere wins over a new chat** - on a slow phone, a chat started from Home could still open just after you
   had tapped Chats or another page. You now stay where you went, and Row-Bot answers in the new chat.
+- **No message without its file unnoticed** - when a file couldn't be attached, its tile says why in full, and Send
+  asks before your message goes without it.
 - **A message from Home always starts its own chat** - over a slow connection, a message sent from Home could open a
   chat you were already using, and the message was lost. It now always gets a new chat, or stays on Home with a line
   that says why. If you go elsewhere while the chat is made, the message still goes, and a notice opens it.
@@ -526,7 +540,7 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **No false warning after a restart** - a chat no longer says another client changed your text when nobody did. When
   you did change it somewhere else, Row-Bot asks in plain words which text to keep.
 - **A small Waiting strip** - with more than one wait in a chat, each is one line with its state, and a tap opens its
-  card. With more than two, one line says how many, with **Show**.
+  card. The ones with a time come first, soonest on top. With more than two, one line says how many, with **Show**.
 - **Nothing covers the buttons at the foot of the screen** - on a phone, notices, Buddy's strip and the offer to
   install no longer lie over buttons such as Home's Ask box, and they stay clear of the keyboard and readable with
   large text. A notice waits while an approval or a question is on the screen, and **Close** stays in reach in
@@ -534,6 +548,11 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Buddy's suggestions open on a phone** - **Review draft** opens the draft, and **Open For you** takes you to a list
   on Home, there while something waits. A suggestion is ticked off only once its draft has opened. In 5.5.2 the draft
   didn't open and the suggestion disappeared.
+- **Small things put right** - a picture you open can be zoomed: press it, or **Zoom in**. A model that can't use tools
+  offers **Switch to Chat only** where it says so. A custom endpoint asks for a name and the server's address, with the
+  rest under **Advanced**. In Settings › Skills, a new skill opens once it is saved, **Say to run** is on the skill's
+  page and saves with Enter, and the filters are there before you search. A video or picture no model could look at no
+  longer shows as watched.
 
 ### On The Computer
 
@@ -549,6 +568,10 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   Row-Bot's browser and Run on this computer now start, and a chat's own copy of a code folder can be made from deeper
   folders than before. Where a path is still too long, Row-Bot says which folder to move before anything is
   downloaded.
+- **Installing over an open Row-Bot** - the Windows installer now closes Row-Bot and opens the version it installed.
+  Before, the earlier version stayed open, or opened again, until you quit it once more. If Row-Bot can't be closed,
+  the installer says so and changes nothing. Windows' Apps list shows the right version after a background update too.
+  On Linux, `install.sh` says when an earlier Row-Bot is still running.
 - **Links that land where they say** - in the command palette, "Toggle Context" is now **Conversation details**, and
   the **End-of-day wrap** has a time picker for the end of your day.
 - **Fewer "isn't responding" errors** - on a very busy computer, Row-Bot waits longer before an action gives up.
@@ -628,7 +651,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   ask on Hands-off; at Ask, a read-only command that reaches outside the workspace asks, and on Auto the reviewer
   decides; app tools that spend credits ask once per chat; a browser recording Row-Bot starts stops after an hour, or
   after 10 minutes with no change; Row-Bot checks for a newer Claude Code every six hours.
-- **Going back to 5.5.2** - sandbox workflows that moved to the new outboxes don't deliver in 5.5.2.
+- **Going back to 5.5.2** - sandbox workflows that moved to the new outboxes don't deliver in 5.5.2, and **Add to
+  Row-Bot** links on web pages do nothing there.
 - **Row-Bot's browser on Edge no longer signs in to your Microsoft account by itself.** Sign in once in Row-Bot's
   browser if a site needs it.
 - **Telegram's user ID is optional.** An existing set-up keeps working.

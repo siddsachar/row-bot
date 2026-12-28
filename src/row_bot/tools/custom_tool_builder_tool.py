@@ -113,10 +113,10 @@ def _approve_cloning(source: str, target: Path) -> str:
     from row_bot.data_paths import is_private_data_path
     from row_bot.developer.edits import GIT_FOLDER_REFUSAL, in_git_folder
     from row_bot.tools.approval_gate import approval_check
-    from row_bot.tools.filesystem_tool import PRIVATE_DATA_PATH_REFUSAL
+    from row_bot.tools.filesystem_tool import private_path_refusal
 
     if is_private_data_path(target):
-        return PRIVATE_DATA_PATH_REFUSAL
+        return private_path_refusal()
     if in_git_folder("", target):
         return GIT_FOLDER_REFUSAL
     refusal, _line = approval_check(

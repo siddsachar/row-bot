@@ -7137,6 +7137,8 @@ def create_router(
             return item
 
         run = {"start": sandboxes.start, "stop": sandboxes.stop, "reset": sandboxes.reset, "stop-use": stop_use,
+               "lend-github": lambda sandbox_id: sandboxes.lend_github(sandbox_id, True),
+               "stop-github": lambda sandbox_id: sandboxes.lend_github(sandbox_id, False),
                "reset-to-pack": lambda sandbox_id: sandboxes.reset(sandbox_id, to_pack=True),
                "save": save_unless_busy, "save-restart": sandboxes.save_starting_point}.get(action)
         if run is None:

@@ -142,10 +142,7 @@ test('real artifact stays unchanged for sixty seconds and one hundred reopen cyc
           .resource_bindings.length,
     )
     .toBe(1);
-  await expect(
-    setup.getByText(/^(Design ready|Code folder ready)$/),
-  ).toBeVisible();
-  await page.keyboard.press('Escape');
+  await expect(setup).toBeHidden();
   await expect(
     page
       .frameLocator('iframe[title^="Slide preview:"]')

@@ -141,6 +141,7 @@ import {
   takeWaitingVideo,
   type VideoRequest,
 } from '../video/open-video';
+import { forgetVideosOf } from '../video/video-drafts';
 import {
   PAGE_PANEL_KIND,
   onPageRequest,
@@ -866,6 +867,7 @@ export default function Workspace() {
   // One the person is deleting here already says so, with Undo.
   const deletingHere = useDeletingConversations();
   useEffect(() => {
+    if (deletedConversation) forgetVideosOf(deletedConversation);
     if (!conversationId || deletedConversation !== conversationId) return;
     navigate('/', { replace: true });
     if (!deletingHere.has(conversationId))

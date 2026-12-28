@@ -11,6 +11,8 @@ import time
 
 import pytest
 
+from tests.helpers.kept_copies import first_days_over
+
 pytestmark = [pytest.mark.integration, pytest.mark.subsystem, pytest.mark.platform]
 
 NOTE = "Ask about the lighthouse trip"
@@ -71,6 +73,7 @@ def _after_thirty_days(ada):
     then = time.time() - 40 * 86400
     for copy in folder.iterdir():
         os.utime(copy, (then, then))
+    first_days_over()
     with ada["wiki_vault"]._export_lock:
         ada["wiki_vault"].prune_recovery_copies()
     return [copy.read_text(encoding="utf-8") for copy in folder.glob("*.retained")]
