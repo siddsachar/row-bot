@@ -6,6 +6,11 @@ for, always into a new generation file. The new file serves only after an atomic
 pointer swap, so a failed build leaves the previous index in use. Records pass
 through one at a time, so a build takes no more memory when the Registry grows.
 Searching only reads: it never builds, writes or contacts a source.
+
+The person may go back to an earlier Row-Bot, which must find a list it can read. So
+an index's file names carry the number of its shape (``SCHEMA``), and no version
+changes another's files: 5.5 has ``registry.json`` and ``registry-*.sqlite3``. A newer
+list made there, by an update the person asked for, is taken over at the next start here.
 """
 from __future__ import annotations
 
@@ -33,11 +38,12 @@ from row_bot.mcp_client import registry_signals
 if TYPE_CHECKING:
     from row_bot.mcp_client.marketplace import MarketplaceEntry
 
-SCHEMA = 4
+SCHEMA = 5  # The shape of the tables, the stored records and the pointer: a change of any needs a new number.
 log = logging.getLogger(__name__)
 # What reading a damaged index raises: not a database, a record that doesn't unpack, or one of another shape.
 UNREADABLE = (OSError, ValueError, TypeError, LookupError, AttributeError, sqlite3.Error, zlib.error)
-_GENERATION = re.compile(r"registry-[0-9a-f]{16}\.sqlite3")
+_POINTER, _FILES = f"mirror-{SCHEMA}.json", f"mirror-{SCHEMA}-"
+_EARLIER, _EARLIER_POINTER, _EARLIER_FILES = 4, "registry.json", "registry-"  # Row-Bot 5.5's.
 _LOCK = threading.RLock()
 _READY: dict = {}
 _TABLES = """
@@ -59,16 +65,56 @@ def folder(*, create: bool = False) -> Path:
     return path
 
 
+def pointer_file() -> Path:
+    """Where the generation in use is named: it changes with the list."""
+    return folder() / _POINTER
+
+
 def pointer() -> dict | None:
     """The generation in use, if its pointer is intact."""
+    return _pointed(_POINTER, SCHEMA, _FILES)
+
+
+def _pointed(name: str, schema: int, files: str) -> dict | None:
     try:
-        value = json.loads((folder() / "registry.json").read_text(encoding="utf-8"))
+        value = json.loads((folder() / name).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    if (not isinstance(value, dict) or value.get("schema") != SCHEMA or not _GENERATION.fullmatch(str(value.get("file")))
+    if (not isinstance(value, dict) or value.get("schema") != schema
+            or not re.fullmatch(re.escape(files) + r"[0-9a-f]{16}\.sqlite3", str(value.get("file")))
             or not (folder() / value["file"]).is_file()):
         return None
     return value
+
+
+def _earlier() -> dict | None:
+    """The list Row-Bot 5.5 has in this data folder. It is only read: 5.5 finds it as it left it."""
+    value = _pointed(_EARLIER_POINTER, _EARLIER, _EARLIER_FILES)
+    kept = {"captured_at": (int, float), "watermark": str, "etag": str, "digest": str, "updated_at": (int, float)}
+    if value is None or any(not isinstance(value.get(key), kind) for key, kind in kept.items()):
+        return None
+    return value
+
+
+def _clear_unreadable_earlier() -> None:
+    """A 5.6 release candidate kept its own records in 5.5's files, where 5.5 can't read them and so finds nothing.
+    Without those files 5.5 makes its list again. One 5.5 made itself is never touched."""
+    value = _pointed(_EARLIER_POINTER, _EARLIER, _EARLIER_FILES)
+    if value is None:
+        return
+    try:
+        db = _connect(folder() / value["file"])
+        try:
+            first = db.execute("SELECT row FROM entries LIMIT 1").fetchone()
+        finally:
+            db.close()
+        if first is None or "id" in json.loads(zlib.decompress(first[0])):
+            return
+        (folder() / _EARLIER_POINTER).unlink()
+        for old in folder().glob(_EARLIER_FILES + "*.sqlite3*"):
+            old.unlink()
+    except UNREADABLE as exc:  # Damaged: 5.5 checks its own and makes it again.
+        log.warning("The app list of an earlier Row-Bot could not be checked: %s", type(exc).__name__)
 
 
 def epoch(day: str) -> int:
@@ -234,7 +280,7 @@ def build(entries: Iterable, *, captured_at: float, watermark: str, etag: str = 
         digest, count, last = hashlib.sha256(), 0, ""
         root = folder(create=True)
         previous = (pointer() or {}).get("file", "")
-        name = "registry-" + uuid4().hex[:16] + ".sqlite3"
+        name = _FILES + uuid4().hex[:16] + ".sqlite3"
         building = root / (name + ".building")
         try:
             db = sqlite3.connect(building)
@@ -288,7 +334,7 @@ def build(entries: Iterable, *, captured_at: float, watermark: str, etag: str = 
                      "built_at": time.time()}
             for attempt in range(5):  # A search may hold the pointer open for a moment (Windows).
                 try:
-                    write_atomic(root / "registry.json", json.dumps(value, indent=2))
+                    write_atomic(root / _POINTER, json.dumps(value, indent=2))
                     break
                 except PermissionError:
                     if attempt == 4:
@@ -303,7 +349,7 @@ def build(entries: Iterable, *, captured_at: float, watermark: str, etag: str = 
             raise
         _READY.clear()
         # The previous generation stays one more build, for searches that already read the old pointer.
-        for old in root.glob("registry-*.sqlite3*"):
+        for old in root.glob(_FILES + "*.sqlite3*"):
             if old.name not in {name, previous}:
                 try:
                     old.unlink()
@@ -313,8 +359,9 @@ def build(entries: Iterable, *, captured_at: float, watermark: str, etag: str = 
 
 
 def ensure() -> dict:
-    """The index in use, built first from the shipped snapshot when it is missing, outdated
-    by a newer release snapshot, or derived under other app rules or other shipped signals."""
+    """The index in use, built first when it is missing, outdated by a newer release snapshot, or derived under
+    other app rules or other shipped signals: from the newest of the shipped snapshot, its own records and the
+    list of an earlier Row-Bot here."""
     from row_bot.mcp_client import registry_snapshot
     with _LOCK:
         current = pointer()
@@ -333,16 +380,36 @@ def ensure() -> dict:
         # Keep a mirror that is newer than the release snapshot (or is that snapshot).
         if current and not _intact(folder() / current["file"]):
             current = None  # Torn by a crash or damaged: rebuilt from the release snapshot.
-        if current and (shipped is None or current["digest"] == shipped["digest"]
-                        or registry_snapshot.instant(current["watermark"]) > registry_snapshot.instant(shipped["watermark"])):
-            if current["apps"] == apps.digest() and current.get("signals", "") == registry_signals.digest():
-                _READY["key"] = (current["file"], shipped_key)
-                return current
-            return build(rows(current), captured_at=current["captured_at"], watermark=current["watermark"],
-                         etag=current["etag"], updated_at=current["updated_at"])
-        if shipped is None:
-            raise ValueError("catalog_snapshot_unavailable")
-        return build(registry_snapshot.records(), captured_at=shipped["captured_at"], watermark=shipped["watermark"])
+        value = _newest(current, shipped)
+        _clear_unreadable_earlier()
+        _READY["key"] = (value["file"], shipped_key)
+        return value
+
+
+def _newest(current: dict | None, shipped: dict | None) -> dict:
+    from row_bot.mcp_client import registry_snapshot
+
+    def made(value: dict | None) -> str:
+        return registry_snapshot.instant(value["watermark"]) if value else ""
+    earlier = _earlier()
+    if earlier and made(earlier) > max(made(current), made(shipped)) and _intact(folder() / earlier["file"]):
+        try:
+            return _again(earlier)
+        except UNREADABLE as exc:
+            log.warning("The newer app list of an earlier Row-Bot could not be taken over: %s", type(exc).__name__)
+    if current and (shipped is None or current["digest"] == shipped["digest"] or made(current) > made(shipped)):
+        if current["apps"] == apps.digest() and current.get("signals", "") == registry_signals.digest():
+            return current
+        return _again(current)
+    if shipped is None:
+        raise ValueError("catalog_snapshot_unavailable")
+    return build(registry_snapshot.records(), captured_at=shipped["captured_at"], watermark=shipped["watermark"])
+
+
+def _again(value: dict) -> dict:
+    """A new generation of the same records, worked out under this release's rules."""
+    return build(rows(value), captured_at=value["captured_at"], watermark=value["watermark"], etag=value["etag"],
+                 updated_at=value["updated_at"])
 
 
 def _intact(path: Path) -> bool:

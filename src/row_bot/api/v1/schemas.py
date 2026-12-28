@@ -3284,10 +3284,12 @@ class SettingsDownload(WireModel):
     """A download one Settings button starts: its size, and how far it is while it runs."""
 
     field: Literal["tts.install", "whisper.install", "sensevoice.install", "computer_use.install",
-                   "local_model.download", "local_model.repair"]
+                   "browser.install", "local_model.download", "local_model.repair"]
     total_bytes: int = Field(ge=1)
     done_bytes: int = Field(ge=0)
     running: bool
+    # The size isn't known to the megabyte: "about 300 MB".
+    about: bool = False
 
 
 class SettingsDownloadsView(WireModel):
@@ -12904,6 +12906,23 @@ class DelegatedActivityView(WireModel):
 
 class DraftView(WireModel):
     conversation_id: OpaqueId
+    revision: str = Field(max_length=128)
+    text: str = Field(max_length=200000)
+    attachments: list[AttachmentView] = Field(max_length=32)
+    # An incognito chat's text from before it stayed in its window: one window may take it (``DraftHandover``).
+    waiting: bool = False
+
+
+class DraftHandoverRequest(WireModel):
+    claim: UUID
+    # The revision this window now holds; empty asks for the text.
+    kept: str = Field(default="", max_length=128)
+
+
+class DraftHandover(WireModel):
+    """``yours``: the text, to keep and confirm; ``taken``: it is this window's alone; ``elsewhere``: another's."""
+    conversation_id: OpaqueId
+    status: Literal["yours", "taken", "elsewhere", "none"]
     revision: str = Field(max_length=128)
     text: str = Field(max_length=200000)
     attachments: list[AttachmentView] = Field(max_length=32)

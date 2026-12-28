@@ -30,7 +30,7 @@ import type {
 import { clientError, rejectedBeforeRunning } from '../../api/errors';
 import { usePlace } from '../../api/place';
 import { unbindWithUndo } from './resource-unbind';
-import { deleteWithUndo } from './delete-with-undo';
+import { DELETE_WORDS, deleteWithUndo } from './delete-with-undo';
 import { useClientState, useRuntime } from '../../runtime';
 import type { FilePickerOptions } from '../../platform/types';
 import {
@@ -3017,8 +3017,7 @@ export default function Conversation({
     overlay.open({
       kind: 'alert',
       title: 'Delete conversation?',
-      description:
-        'This removes its history. Bound resources are retained. Running work must stop before deletion completes.',
+      description: DELETE_WORDS,
       confirmLabel: 'Delete conversation',
       onConfirm: () => {
         closeActions?.();
@@ -4262,9 +4261,21 @@ export default function Conversation({
     modelStatus?.state === 'unavailable'
       ? `Unavailable — ${modelStatus.reason || "it isn't ready right now"}`
       : '';
+  const setupWords = reconnect
+    ? 'Reconnect'
+    : modelStatus?.state === 'unavailable'
+      ? 'Choose another model'
+      : anyModel
+        ? 'Choose a model'
+        : 'Set up a model';
+  // Large text leaves room for the first word or two beside the voice buttons.
+  const setupShort = largeText
+    ? setupWords.replace(/ (a|another) model$/, '')
+    : setupWords;
   const setupButton = (
     <Button
       className="composer-setup-model"
+      aria-label={setupShort === setupWords ? undefined : setupWords}
       aria-description={unavailableHint || undefined}
       onClick={() =>
         reconnect
@@ -4274,13 +4285,7 @@ export default function Conversation({
             : navigate('/setup')
       }
     >
-      {reconnect
-        ? 'Reconnect'
-        : modelStatus?.state === 'unavailable'
-          ? 'Choose another model'
-          : anyModel
-            ? 'Choose a model'
-            : 'Set up a model'}
+      {setupShort}
     </Button>
   );
   const setupModelButton = unavailableHint ? (
@@ -5638,24 +5643,26 @@ export default function Conversation({
                 {state.draftStatus === 'saving'
                   ? 'Saving draft…'
                   : state.draftStatus === 'conflict'
-                    ? 'Draft changed in another client. Your local text is preserved.'
+                    ? 'This message was also changed somewhere else. What you wrote here is kept.'
                     : state.draftStatus === 'failed'
                       ? 'Draft could not be saved. Keep this page open and reconnect.'
-                      : 'Draft saved'}
+                      : incognito
+                        ? 'Unsent text stays in this window'
+                        : 'Draft saved'}
               </small>
               {state.draftStatus === 'conflict' && (
                 <Button
                   variant="ghost"
                   onClick={() =>
                     overlay.open({
-                      title: 'Resolve draft conflict',
+                      title: 'Which text do you want to keep?',
                       description:
-                        'Choose which draft to keep. Messages are unchanged.',
+                        'You wrote this message here and in another window or on another device.',
                       content: <DraftConflict id={id} />,
                     })
                   }
                 >
-                  Resolve draft conflict
+                  Choose which to keep
                 </Button>
               )}
               {state.draftStatus === 'failed' && (

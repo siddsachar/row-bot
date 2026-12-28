@@ -6,6 +6,7 @@ past the data folder; now 12 digits), and a locked package lives in a 12-digit f
 """
 from __future__ import annotations
 
+import hashlib
 import os
 from pathlib import Path
 import sys
@@ -74,16 +75,30 @@ def test_a_server_starts_from_a_deep_data_folder(tmp_path, monkeypatch):
 def test_a_server_keeps_the_folder_an_earlier_row_bot_gave_it(tmp_path, monkeypatch):
     """What a server wrote in its folder stays where it is: nothing is moved or rebuilt."""
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
-    import hashlib
-
     digest = hashlib.sha256(SERVER.encode()).hexdigest()[:8]
     earlier = tmp_path / "mcp_servers" / f"{sanitize_name_component(SERVER)[:40]}-{digest}"
     earlier.mkdir(parents=True)
+    monkeypatch.setattr(windows_start_paths, "leaves_room", lambda _folder: False)
 
     assert runtime._own_folder(SERVER) == str(earlier)
     fresh = Path(runtime._own_folder("another app"))
     assert fresh.parent == tmp_path / "mcp_servers" and fresh.name.isdigit() and len(fresh.name) == 12
     assert runtime._own_folder("another app") == str(fresh)
+
+
+@pytest.mark.parametrize("deep", [False, True])
+def test_a_new_server_starts_in_the_folder_5_5_looks_in_unless_the_data_folder_is_deep(tmp_path, monkeypatch, deep):
+    """Back in 5.5 the server finds what it wrote here, and what it writes there is found here again."""
+    monkeypatch.setattr(windows_start_paths, "_WINDOWS", deep)  # Only Windows has a limit.
+    data = tmp_path / ("d" * max(8, 200 - len(str(tmp_path)))) if deep else tmp_path
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(data))
+    folder = Path(runtime._own_folder("Notes"))
+    if deep:
+        assert folder.name.isdigit() and len(folder.name) == 12
+    else:
+        assert folder.name == "notes-" + hashlib.sha256(b"Notes").hexdigest()[:8]
+    monkeypatch.setattr(windows_start_paths, "_WINDOWS", False)
+    assert runtime._own_folder("Notes") == str(folder)  # Once made, it stays the one that is used.
 
 
 def test_a_folder_windows_would_refuse_is_said_in_plain_words_and_nothing_starts(tmp_path, monkeypatch):
