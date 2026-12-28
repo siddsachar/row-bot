@@ -393,7 +393,7 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   and each one may be paid for. It now waits up to 10 minutes for the answer.
 - **Company gateways that speak Anthropic's API** - a custom endpoint in Settings › Models has an **API format**,
   OpenAI or Anthropic. If a server doesn't list its models, type their names under **Advanced › Model names**. A new
-  endpoint's **Execution location** follows its address until you choose it.
+  endpoint's **Where it runs** follows its address until you choose it.
 - **A provider's saved key goes only to that provider** - Row-Bot sends it to the provider's own address, whatever
   other address is set on your computer. OpenAI chats now work through a proxy set in `OPENAI_PROXY`; before, they
   failed.
