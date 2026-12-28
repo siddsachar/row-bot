@@ -899,3 +899,108 @@ test('another shape says why it couldn’t be made, shows Making at once, also a
   ).toBeVisible();
   await views(page, info, 'video-panel-made', tall);
 });
+
+test('before a video is made its preview shows each scene’s own picture for as long as the scene lasts', async ({
+  page,
+}, info) => {
+  const panel = await openStoryboard(page);
+  const preview = panel.getByLabel('Preview of the storyboard');
+  for (const size of [DESKTOP, PHONE]) {
+    await page.setViewportSize(size);
+    await expect(page.getByLabel('Compact panel')).toHaveCount(
+      size === PHONE ? 1 : 0,
+    );
+    await slidOpen(panel);
+    await preview.getByRole('button', { name: 'Play the preview' }).click();
+    // The title card's 3 seconds, the shot's 4, then the harbour picture.
+    for (const scene of [2, 3]) {
+      const picture = preview.getByAltText(`Scene ${scene}`);
+      await expect(picture).toBeVisible();
+      await expect
+        .poll(() =>
+          picture.evaluate((it) => (it as HTMLImageElement).naturalWidth),
+        )
+        .toBeGreaterThan(0);
+      await screenshot(
+        page,
+        info,
+        `video-preview-scene-${scene}${size === PHONE ? '-phone' : ''}`,
+      );
+    }
+    await preview.getByRole('button', { name: 'Pause the preview' }).click();
+  }
+});
+
+test('unsaved changes are kept through closing, a reload and a new version from the chat, with Save in sight', async ({
+  page,
+}, info) => {
+  test.setTimeout(120_000);
+  const panel = await openStoryboard(page);
+  const log = page.getByRole('log', { name: 'Conversation' });
+  const open = () =>
+    log
+      .getByRole('group', { name: 'First snow · video' })
+      .last()
+      .getByRole('button', { name: 'Open' })
+      .click();
+  await page.setViewportSize(PHONE);
+  await expect(page.getByLabel('Compact panel')).toBeVisible();
+  await slidOpen(panel);
+  const title = panel.getByLabel('Scene 1 card', { exact: true });
+  await title.fill('First snow, at last');
+  const bar = panel.getByRole('group', { name: 'Unsaved changes' });
+  for (const [place, top] of [
+    ['top', 0],
+    ['end', 1e6],
+  ] as const) {
+    await panel.evaluate((it, to) => it.scrollTo(0, to), top);
+    await expect(bar.getByRole('button', { name: 'Save' })).toBeInViewport({
+      ratio: 1,
+    });
+    await screenshot(page, info, `video-unsaved-${place}-phone`);
+  }
+
+  await page.getByRole('button', { name: 'Close panel' }).click();
+  await expect(panel).toHaveCount(0);
+  await open();
+  await expect(title).toHaveValue('First snow, at last');
+  await page.reload();
+  // On a phone the panel comes back over the chat.
+  await slidOpen(panel);
+  await expect(title).toHaveValue('First snow, at last');
+  await expect(bar).toBeVisible();
+
+  // Row-Bot changes scene 2 meanwhile, as asked: a newer version, and the person's change stays.
+  await page.setViewportSize(DESKTOP);
+  await slidOpen(panel);
+  await panel.getByRole('button', { name: 'Comment on scene 2' }).click();
+  const comment = panel.getByLabel('What to change in scene 2');
+  await comment.fill('make this one moodier');
+  await comment.press('Enter');
+  const choose = bar.getByRole('button', { name: 'Choose which to keep' });
+  await expect(choose).toBeVisible();
+  await expect(title).toHaveValue('First snow, at last');
+  for (const size of [DESKTOP, PHONE]) {
+    const tail = size === PHONE ? '-phone' : '';
+    await page.setViewportSize(size);
+    await slidOpen(panel);
+    await dismissNotices(page);
+    await screenshot(page, info, `video-newer-version${tail}`);
+    await choose.click();
+    const question = page.getByRole('dialog', {
+      name: 'Which do you want to keep?',
+    });
+    await expect(question).toContainText('Version 2 · Row-Bot');
+    await assertNoOverflow(page);
+    await screenshot(page, info, `video-which-to-keep${tail}`);
+    await page.keyboard.press('Escape');
+    await expect(question).toHaveCount(0);
+  }
+  await choose.click();
+  await page.getByRole('button', { name: 'Keep version 2' }).click();
+  await expect(bar).toHaveCount(0);
+  await expect(title).toHaveValue('First snow');
+  await expect(panel.getByLabel('Scene 2 line', { exact: true })).toHaveValue(
+    'The fox knew first, and kept moving.',
+  );
+});

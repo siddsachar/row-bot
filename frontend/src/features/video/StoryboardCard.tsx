@@ -37,6 +37,7 @@ import {
 } from '../../ui/primitives';
 import { useTouchFirst } from '../../ui/use-media';
 import { acquire, release } from './media-urls';
+import { keepVideoComment, readVideoComment } from './video-drafts';
 import {
   AMBIENCE,
   EFFECTS,
@@ -162,9 +163,6 @@ const FOOTAGE_ICONS: Record<Footage, ReactNode> = {
   card: <Type size={14} aria-hidden />,
   screen: <MonitorPlay size={14} aria-hidden />,
 };
-
-/** Unsent comments by scene, so one outlives the panel moving between side and full screen. */
-const comments = new Map<string, string>();
 
 /** How a request about one scene reads in the chat: the person's own words, with what Row-Bot needs to find it. */
 export function sceneRequest(
@@ -292,6 +290,7 @@ function SceneFrame({
  * take of it.
  */
 export function StoryboardCard({
+  conversationId,
   projectId,
   title,
   version,
@@ -315,6 +314,7 @@ export function StoryboardCard({
   onAsk,
   onSeek,
 }: {
+  conversationId: string;
   projectId: string;
   title: string;
   version: number;
@@ -346,17 +346,21 @@ export function StoryboardCard({
   ) => Promise<boolean>;
   onSeek: (at: number) => void;
 }) {
-  const kept = `${projectId}:${scene.scene_id}`;
   const touchFirst = useTouchFirst();
-  const [commenting, setOpen] = useState(() => comments.has(kept));
-  const [comment, setText] = useState(() => comments.get(kept) ?? '');
+  // Unsent, it outlives the panel.
+  const [kept] = useState(() =>
+    readVideoComment(projectId, scene.scene_id ?? ''),
+  );
+  const [commenting, setOpen] = useState(kept !== undefined);
+  const [comment, setText] = useState(kept ?? '');
+  const keepComment = (text: string | undefined) =>
+    keepVideoComment(conversationId, projectId, scene.scene_id ?? '', text);
   function setComment(text: string) {
-    comments.set(kept, text);
+    keepComment(text);
     setText(text);
   }
   function setCommenting(open: boolean) {
-    if (open) comments.set(kept, comment);
-    else comments.delete(kept);
+    keepComment(open ? comment : undefined);
     setOpen(open);
   }
   const field = useRef<HTMLTextAreaElement>(null);

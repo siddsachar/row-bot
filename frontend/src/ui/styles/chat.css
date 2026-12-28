@@ -3235,6 +3235,16 @@ button.conversation-waiting-chip:hover {
 .media-image-tools .media-preview-download {
   justify-content: center;
 }
+@media (pointer: coarse) {
+  .media-image-tools .icon-action,
+  .media-image-tools .media-preview-download {
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    min-height: 44px;
+    border-radius: 10px;
+  }
+}
 .media-image-tools .media-preview-download-text {
   display: none;
 }
@@ -3468,6 +3478,43 @@ button.media-file-card:hover {
 .media-lightbox .media-preview[data-fill] > video {
   width: 100%;
   background: #000;
+}
+/* A picture fills the room it has; zoomed in, it scrolls in it. */
+.picture-zoom {
+  position: relative;
+  flex: 1;
+  align-self: stretch;
+  min-height: 160px;
+}
+.picture-zoom-view {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.media-lightbox .picture-zoom-view > img {
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  max-height: 100%;
+  margin: auto;
+  border-radius: 8px;
+  background: var(--surface-sunken);
+  object-fit: contain;
+  cursor: zoom-in;
+}
+.media-lightbox .picture-zoom[data-zoomed] .picture-zoom-view > img {
+  flex: none;
+  width: var(--picture-width);
+  max-width: none;
+  max-height: none;
+  cursor: zoom-out;
+}
+.picture-zoom-button {
+  position: absolute;
+  top: 8px;
+  right: 8px;
 }
 /* A text file reads like a page: the full width, from the top, scrolling inside. */
 .media-lightbox .media-preview[data-fill][data-kind='text'] {
@@ -5151,7 +5198,7 @@ a.chat-document-name:hover {
   color: var(--text-muted);
   font-size: var(--text-12);
 }
-/* A phone with more than one wait (5.6): a watch on one line, a tap opens
+/* A phone with more than one wait (5.6): each on one line, a tap opens
    its card; a problem stays under its line; more than two fold into a count. */
 .waits-compact {
   display: grid;
@@ -5187,6 +5234,20 @@ a.chat-document-name:hover {
   padding: 0 0 4px 22px;
   color: var(--status-warning-text);
   font-size: var(--text-12);
+}
+.waits-compact-card {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  padding: 0 0 6px 22px;
+  overflow-wrap: anywhere;
+}
+.waits-compact-card p {
+  margin: 0;
+}
+.waits-compact-card strong {
+  color: var(--text-primary);
+  font-weight: 600;
 }
 /* Its card under its line: the line already shows the icon and name. */
 .watch-card.is-bare {

@@ -118,7 +118,8 @@
   --words-in: 6.5cqw;
   --words-up: 9.2cqh;
 }
-.video-preview-stage video {
+.video-preview-stage video,
+.video-preview-stage img {
   position: absolute;
   top: 50%;
   left: 50%;
@@ -614,6 +615,14 @@ button.video-scene-frame {
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-card);
   background: var(--surface);
+}
+.video-conflict-list {
+  margin: 0;
+  padding-left: var(--space-4);
+  overflow-wrap: anywhere;
+}
+.video-panel-save .button {
+  flex: none;
 }
 .video-panel-save span {
   flex: 1;
