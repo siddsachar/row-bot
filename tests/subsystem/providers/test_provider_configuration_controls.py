@@ -44,6 +44,23 @@ def test_rapid_mlx_is_a_server_type_and_its_endpoints_save(store):
     assert (renamed.display_name, renamed.profile) == ("Renamed endpoint", "rapid_mlx")
 
 
+def test_an_added_checked_or_removed_endpoint_tells_every_open_window_to_read_its_models_again(store, monkeypatch):
+    from row_bot.application.live_updates import live_updates
+
+    heard = []
+
+    def tells(act):
+        before = live_updates.frame()["topics"]["models"]
+        act()
+        heard.append(live_updates.frame()["topics"]["models"] > before)
+
+    monkeypatch.setattr(custom, "probe_custom_endpoint", lambda *_a, **_k: {"ok": True})
+    tells(lambda: execute(command("provider.endpoint.create", fields())))
+    tells(lambda: execute(command("provider.endpoint.probe", {"endpoint_id": "synthetic"})))
+    tells(lambda: execute(command("provider.endpoint.delete", {"endpoint_id": "synthetic"})))
+    assert heard == [True, True, True]
+
+
 def test_saved_editor_no_network_or_secret_reads_and_preserves_unowned_metadata(store, monkeypatch):
     import httpx
     monkeypatch.setattr(httpx, "get", lambda *_a, **_k: pytest.fail("No implicit network"))

@@ -259,6 +259,7 @@ _STATUS.update(
             "directory_revision_conflict",
             "snapshot_revision_conflict",
             "draft_revision_conflict",
+            "draft_incognito",
             "answer_state_revision_conflict",
             "answer_choice_taken",
             "answer_state_full",
@@ -4051,6 +4052,20 @@ def create_router(
             ),
         )
 
+    @router.post("/conversations/{conversation_id}/draft/handover")
+    async def draft_handover(conversation_id: str, request: Request) -> JSONResponse:
+        """An incognito chat's text from before it stayed in its window, for the first window that opens it."""
+        current = await session(request, lane="mutation")
+        body = await _body(request, dto.DraftHandoverRequest)
+        from row_bot.application.conversation_drafts import hand_over
+
+        return await respond(
+            request,
+            dto.DraftHandover,
+            await call(hand_over, service, conversation_id, str(body.claim), body.kept,
+                       dispatch_validation(request, current)),
+        )
+
     async def command(
         target: str,
         request: Request,
@@ -7123,6 +7138,8 @@ def create_router(
             return item
 
         run = {"start": sandboxes.start, "stop": sandboxes.stop, "reset": sandboxes.reset, "stop-use": stop_use,
+               "lend-github": lambda sandbox_id: sandboxes.lend_github(sandbox_id, True),
+               "stop-github": lambda sandbox_id: sandboxes.lend_github(sandbox_id, False),
                "reset-to-pack": lambda sandbox_id: sandboxes.reset(sandbox_id, to_pack=True),
                "save": save_unless_busy, "save-restart": sandboxes.save_starting_point}.get(action)
         if run is None:

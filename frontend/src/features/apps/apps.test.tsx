@@ -186,6 +186,9 @@ function show(
       })),
     })),
     integrationApps: vi.fn(async () => ({ schema_version: 1, items: [] })),
+    skill: vi.fn(async () => {
+      throw { code: 'not_found' };
+    }),
     // The client's store: Row-Bot on this computer, not a sandbox.
     subscribe: () => () => undefined,
     getSnapshot: () => ({
@@ -707,6 +710,71 @@ it('names the app that is still being set up, and goes to it', async () => {
   expect(
     await screen.findByRole('link', { name: 'Go to Linear' }),
   ).toHaveAttribute('href', expect.stringContaining('mcp%3Alinear'));
+});
+
+it('shows a waiting sign-in again when the person comes back, with Stop in the menu too (U46)', async () => {
+  const waiting = plan({
+    plan_id: 'b1b1b1b1-0000-4000-8000-000000000046',
+    item_id: 'mcp:curated:notion',
+    installed_id: 'mcp:notion',
+    state: 'paused',
+    pause: 'sign_in',
+    current_step: 'sign_in',
+    steps: [
+      step('consent', 'done'),
+      step('sign_in', 'waiting', {
+        sign_in: {
+          method: 'oauth_dcr',
+          authorization_url: 'https://auth.example.test/authorize',
+          delivery: 'this_computer',
+          expires_in: 200,
+        },
+      }),
+      step('access', 'pending'),
+      step('enable', 'pending'),
+    ],
+  });
+  const stopped = plan({ ...waiting, state: 'cancelled', pause: null });
+  const cancelInstallPlan = vi.fn(async () => stopped);
+  const { platform } = show('/settings/apps/item?id=mcp%3Anotion', {
+    integrationDetail: vi.fn(async () =>
+      detail({
+        entry: entry({
+          id: 'mcp:notion',
+          installed: true,
+          lifecycle: 'installed',
+          readiness: 'needs_sign_in',
+          next_action: { kind: 'sign_in', label: 'Sign in' },
+        }),
+        plan: waiting,
+        about: { ...detail().about, actions: ['turn_off', 'remove'] },
+      }),
+    ),
+    reviewInstallPlan: vi.fn(async () => waiting),
+    installPlan: vi.fn(async () => waiting),
+    cancelInstallPlan,
+  });
+  const again = await screen.findByRole('button', {
+    name: 'Open the sign-in page again',
+  });
+  // Coming back only shows it: the browser opened its page when the sign-in began.
+  expect(platform.openExternal).not.toHaveBeenCalled();
+  expect(screen.getByRole('button', { name: 'Stop' })).toBeEnabled();
+  fireEvent.click(again);
+  expect(platform.openExternal).toHaveBeenCalledWith(
+    'https://auth.example.test/authorize',
+  );
+  fireEvent.pointerDown(
+    screen.getByRole('button', { name: 'More for Notion' }),
+    { button: 0 },
+  );
+  const stop = await screen.findByRole('menuitem', { name: 'Stop' });
+  // What it does once it is set up waits until then.
+  expect(screen.queryByRole('menuitem', { name: 'Remove…' })).toBeNull();
+  fireEvent.click(stop);
+  await waitFor(() =>
+    expect(cancelInstallPlan).toHaveBeenCalledWith(waiting.plan_id),
+  );
 });
 
 it('counts no actions for an app Row-Bot has not looked at yet', async () => {
@@ -2790,6 +2858,41 @@ it('folds ready built-in skills into one row after your own, and keeps one needi
   ).toBeInTheDocument();
 });
 
+it('has its filters on the Skills page before anything is typed, with your skills still there', async () => {
+  const yours = entry({
+    id: 'skill:weekly',
+    kind: 'skill',
+    name: 'Weekly review',
+    source: 'user',
+    app: null,
+    installed: true,
+    lifecycle: 'installed',
+    readiness: 'ready',
+    next_action: { kind: 'none', label: '' },
+  });
+  const integrationItems = vi.fn(async (options: { scope?: string }) =>
+    page(options.scope === 'installed' ? [yours] : []),
+  );
+  show('/settings/skills', { integrationItems });
+  await screen.findByRole('region', { name: 'Your skills' });
+  const filters = screen.getByRole('group', { name: 'Filters' });
+  fireEvent.click(within(filters).getByRole('button', { name: 'No sign-in' }));
+  await waitFor(() =>
+    expect(integrationItems).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        scope: 'catalog',
+        kind: 'skill',
+        no_sign_in: 'true',
+      }),
+      expect.anything(),
+    ),
+  );
+  expect(
+    await screen.findByText('Nothing matches these filters'),
+  ).toBeVisible();
+  expect(screen.getByRole('region', { name: 'Your skills' })).toBeVisible();
+});
+
 it('opens a built-in account as its app, signed in, with no Built in chip', async () => {
   const account = entry({
     id: 'builtin:account:github',
@@ -2837,12 +2940,13 @@ it('opens a built-in account as its app, signed in, with no Built in chip', asyn
 });
 
 it.each([
-  [false, 'ready', 'Not signed in'],
-  [true, 'ready', 'Signed in'],
-  [true, 'needs_sign_in', 'Sign-in expired'],
+  [false, 'ready', false, 'Not signed in'],
+  [true, 'ready', false, 'Signed in'],
+  [true, 'ready', true, 'Not checked yet'],
+  [true, 'needs_sign_in', false, 'Sign-in expired'],
 ] as const)(
-  'an account’s page uses its settings’ words: installed %s, %s reads %s',
-  async (installed, readiness, words) => {
+  'an account’s page uses its settings’ words: installed %s, %s, unchecked %s reads %s',
+  async (installed, readiness, account_unchecked, words) => {
     const google = entry({
       id: 'builtin:account:google',
       kind: 'builtin',
@@ -2864,6 +2968,7 @@ it.each([
       enabled: installed,
       lifecycle: installed ? 'installed' : 'available',
       readiness,
+      account_unchecked,
       next_action: { kind: 'none', label: '' },
     });
     show('/settings/apps/item?id=builtin%3Aaccount%3Agoogle', {

@@ -9,6 +9,7 @@ import uuid
 import pytest
 
 from row_bot import file_replace, kept_copies, removed_copies, storage_areas
+from tests.helpers.kept_copies import first_days_over
 from tests.subsystem.knowledge_graph.test_document_removal import (  # noqa: F401
     damage, document, kept, save_index_of_old_versions, search, stack)
 
@@ -25,6 +26,7 @@ def sweep(stack, monkeypatch):
 
     def on_day(day):
         monkeypatch.setattr(kept_copies, "now", lambda: start + day * DAY)
+        first_days_over()  # Row-Bot was used on the days between too.
         kept_copies.sweep()
     return on_day
 

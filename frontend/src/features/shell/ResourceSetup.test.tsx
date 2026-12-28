@@ -497,9 +497,9 @@ it('continues an unregistered folder using renewed authority without an undefine
   expect(mock.controller.intent.mock.calls[0][2]).not.toHaveProperty(
     'expected_resource_revision',
   );
-  expect(
-    screen.getByText(/^(Design ready|Code folder ready|Ready)$/),
-  ).toBeVisible();
+  // Finished: the window closes on the folder, and the next one is new.
+  expect(mock.overlay.close).toHaveBeenCalledOnce();
+  expect(setupSessions.read(key).commandId).toBeNull();
 });
 
 it('says a created design is ready without listing internal stages', async () => {
@@ -964,21 +964,28 @@ it('creates a design and starts its first draft in one step (U35)', async () => 
   });
   // The dialog closes: the panel shows the draft being written.
   expect(mock.overlay.close).toHaveBeenCalled();
-  const key = setupSessions.scope(mock.handshake.instance_id, 'conversation-a'),
-    saved = setupSessions.read(key);
-  expect(saved.receipt?.resource_id).toBe('deck-a');
-  expect(saved.generationReceipt?.status).toBe('accepted');
-  mock.controller.receipt.mockImplementation(async (id: string) =>
-    id === saved.generationId ? saved.generationReceipt : saved.receipt,
-  );
+  // Opened again, it's ready for another design, not still on this one (U22).
   rendered.unmount();
   await act(async () => {
     view();
   });
   expect(mock.controller.intent).toHaveBeenCalledTimes(2);
-  expect(
-    screen.queryByRole('button', { name: 'Generate first draft' }),
-  ).not.toBeInTheDocument();
+  expect(screen.queryByText('Design ready')).toBeNull();
+  expect(screen.getByLabelText('Brief (optional)')).toHaveValue('');
+  expect(screen.getByRole('button', { name: 'Create Deck' })).toBeEnabled();
+});
+
+it('starts fresh after a design that was finished in a closed window (U22)', async () => {
+  const scope = setupSessions.scope(mock.handshake.instance_id, null);
+  setupSessions.reserve(scope, 'made-earlier');
+  setupSessions.confirm(scope, 'made-earlier', result('made-earlier'));
+  await act(async () => view(null, { kind: 'workspace', mode: 'create' }));
+  expect(screen.queryByText(/Check the earlier setup/)).toBeNull();
+  expect(setupSessions.read(scope)).toMatchObject({
+    kind: 'workspace',
+    commandId: null,
+    receipt: null,
+  });
 });
 
 it('creates without drafting when Draft it now is off', async () => {
@@ -993,7 +1000,7 @@ it('creates without drafting when Draft it now is off', async () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create Deck' }));
   });
   expect(mock.controller.intent).toHaveBeenCalledTimes(1);
-  expect(mock.overlay.close).not.toHaveBeenCalled();
+  expect(mock.overlay.close).toHaveBeenCalledOnce();
 });
 
 it('keeps the dialog, with the reason, when no model is ready to draft', async () => {
@@ -1169,7 +1176,7 @@ it.each(['global completion', 'explicit open'])(
   },
 );
 
-it('opens an already selected outcome without selecting it again', async () => {
+it('opens an already selected outcome without selecting it again, and closes (U22)', async () => {
   await act(async () => {
     view(null);
   });
@@ -1177,8 +1184,8 @@ it('opens an already selected outcome without selecting it again', async () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create Deck' }));
   });
   expect(mock.navigate).toHaveBeenCalledWith('/conversations/conversation-a');
-  fireEvent.click(screen.getByRole('button', { name: 'Open conversation' }));
   expect(mock.controller.selectConversation).not.toHaveBeenCalled();
+  expect(mock.overlay.close).toHaveBeenCalledOnce();
 });
 
 it('does not navigate or select when a late global completion belongs to an earlier focus', async () => {

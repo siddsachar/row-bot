@@ -85,6 +85,20 @@ def test_complete_removal_deletes_its_index_and_keeps_the_document_copies(stack)
     assert docs.remove_document_details(doc["job"].id, removal_id=result["removal_id"]) == result
 
 
+def test_removing_the_document_the_persons_record_began_with_keeps_what_others_added(stack):
+    """5.5.2 left the first document's name on it whatever was added later."""
+    doc = document(stack)
+    docs, kg = stack["docs"], stack["kg"]
+    user = kg.save_entity("person", "User", "Named in a document.", source=f"document:{doc['job'].id}")["id"]
+    kg.update_entity(user, "Named in a document. Is allergic to penicillin.")
+
+    result = docs.remove_document_details(doc["job"].id)
+
+    assert result["status"] == "complete" and result["derived_entities_removed"] == 1, result["failures"]
+    assert "penicillin" in kg.get_entity(user)["description"]
+    assert kg.get_entity(doc["entity"]["id"]) is None
+
+
 def test_removal_deletes_what_chats_keep_of_the_document(stack, tmp_path, reload_for_data_dir):
     """A chat keeps the notes of a full read that was stopped, and the yes to one (document_reading.py)."""
     (threads,) = reload_for_data_dir(tmp_path / "data", "row_bot.threads")

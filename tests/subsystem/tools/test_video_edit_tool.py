@@ -280,7 +280,10 @@ def test_saving_into_the_workspace_writes_a_new_file_and_replacing_one_asks(stud
 
     assert studio.edit(action="save", edit_id=edit_id, path="videos/demo.mp4") == \
         "Saved videos/demo.mp4 in the workspace."
-    assert target.read_bytes() == MP4 and studio.asked == []
+    assert target.read_bytes() == MP4
+    [asked] = studio.asked  # On Ask, as every tool's new file.
+    assert (asked["tool"], asked["question"]) == ("edit_video", "Save videos/demo.mp4 in the workspace?")
+    studio.asked.clear()
 
     target.write_bytes(b"the person's own video")
     studio.answer = False
@@ -305,6 +308,26 @@ def test_saving_into_the_workspace_writes_a_new_file_and_replacing_one_asks(stud
         f"{outside} is outside the workspace; this uses files in it. Copy the file with workspace_copy_file, "
         "which asks first.")
     assert not outside.exists()
+
+
+def test_a_new_file_in_the_workspace_follows_the_approval_level(studio):
+    video = _edit_id(studio.edit(inputs=["demo.mp4"], name="demo"))
+    stills = _edit_id(studio.edit(action="frames", inputs=["demo.mp4"], count=3))
+    studio.answer = False
+
+    assert "didn't allow saving videos/demo.mp4" in studio.edit(action="save", edit_id=video, path="videos/demo.mp4")
+    studio.edit(action="save", edit_id=stills, path="stills")
+    assert studio.asked[-1]["question"] == "Save stills (3 pictures) in the workspace?"
+    studio.mode = "block"
+    assert studio.edit(action="save", edit_id=video, path="videos/demo.mp4").startswith("BLOCKED: ")
+    assert not (studio.workspace / "videos" / "demo.mp4").exists() and not list(studio.workspace.glob("stills/*"))
+
+    asked = len(studio.asked)
+    for mode in ("auto", "full"):
+        studio.mode = mode
+        assert studio.edit(action="save", edit_id=video, path=f"videos/{mode}.mp4") == \
+            f"Saved videos/{mode}.mp4 in the workspace."
+    assert len(studio.asked) == asked
 
 
 def test_frames_are_saved_as_stills_with_one_contact_sheet(studio):

@@ -56,7 +56,7 @@ from row_bot.tools.base import BaseTool
 from row_bot.tools import registry
 from row_bot.tools import approval_gate
 from row_bot.tools.command_paths import CommandPaths, Reach, command_words
-from row_bot.tools.workspace_delete import (UNREAD_DELETE_REFUSAL, UNREAD_DELETE_RISK, delete_check,
+from row_bot.tools.workspace_delete import (UNREAD_DELETE_REFUSAL, UNREAD_DELETE_RISK, delete_check, refuse_delete,
                                             workspace_delete_refusal)
 from row_bot.tools.approval_gate import (
     APPROVAL_DENIED,
@@ -509,8 +509,8 @@ PRIVATE_DATA_REFUSAL = (
     "MCP servers are used through their tools, never through their configuration files."
 )
 SANDBOX_PRIVATE_DATA_REFUSAL = (
-    f"{BLOCKED_PREFIX}this command reads Row-Bot's private data folder (conversations, settings, keys), which a sandbox "
-    "never does, whatever its settings say."
+    f"{BLOCKED_PREFIX}this command reads Row-Bot's private data folder (conversations, settings, keys) or a sign-in a "
+    "program keeps on this computer, which a sandbox never does, whatever its settings say."
 )
 
 
@@ -603,6 +603,9 @@ def _names_private_data(command: str) -> bool:
         start = text.find(folder)
         while start != -1:
             rest = text[start + len(folder):]
+            if re.match(r"[\w-]|\.+[\w-]", rest):
+                start = text.find(folder, start + 1)  # Another folder whose name only starts the same.
+                continue
             inside = re.split(r"[\s\"'*;|&<>]", rest[1:], maxsplit=1)[0] if rest.startswith("/") else ""
             # An own workspace inside a private folder (a sandbox's, or the container's default) is the agent's.
             in_own = ".." not in inside.split("/") and any(
@@ -750,6 +753,7 @@ def classify_command(
     extra_blocked: list[re.Pattern] | None = None,
     *,
     cwd: str | os.PathLike[str] | None = None,
+    own_folder: str | os.PathLike[str] | None = None,
 ) -> str:
     """Classify a command as ``'safe'``, ``'needs_approval'``, ``'private_data'`` or ``'blocked'``.
 
@@ -762,6 +766,8 @@ def classify_command(
     cwd : str | os.PathLike | None
         The folder it runs in, the shell session's own: a relative path into the data folder from
         there is private data too (F5).
+    own_folder : str | os.PathLike | None
+        The code folder whose own chat runs it (``workspace_delete.delete_check``).
 
     Returns
     -------
@@ -769,11 +775,18 @@ def classify_command(
         One of ``'safe'``, ``'needs_approval'``, ``'private_data'`` (it names Row-Bot's data folder),
         ``'blocked'``.
     """
+    # Deleting the workspace, the home folder or a folder holding them: never, at any level (5.6 Shell-b). Read whole:
+    # a "cd" on one line moves the lines after it.
+    if workspace_delete_refusal(command.strip(), cwd, own_folder=own_folder):
+        return "blocked"
+    return classify_apart_from_deletes(command, extra_blocked, cwd=cwd)
+
+
+def classify_apart_from_deletes(command: str, extra_blocked: list[re.Pattern] | None = None, *,
+                                cwd: str | os.PathLike[str] | None = None) -> str:
+    """:func:`classify_command` without the check of what the command deletes."""
     cmd = command.strip()
     if outside_refusal(cmd):
-        return "blocked"
-    # Deleting the workspace, the home folder or a folder holding them: never, at any level (5.6 Shell-b).
-    if workspace_delete_refusal(cmd, cwd):
         return "blocked"
 
     # Multi-line commands: classify each line, take the most severe.
@@ -785,7 +798,7 @@ def classify_command(
             line = line.strip()
             if not line or line.startswith('#'):
                 continue
-            line_class = classify_command(line, extra_blocked, cwd=cwd)
+            line_class = classify_apart_from_deletes(line, extra_blocked, cwd=cwd)
             # A trailing backslash joins the next line onto this one in sh, so "find . -name \" and
             # "ls -delete" are each safe but together delete.
             if line_class == "safe" and line.endswith("\\") and index < len(lines) - 1:
@@ -843,14 +856,18 @@ _IS_WINDOWS = platform.system() == "Windows"
 _CWD_MARKER = "___ROW_BOT_CWD___"
 
 
-def shell_argv(command: str, *, report_cwd: bool = True) -> list[str]:
-    """The platform shell running *command*, as ``run_command`` runs it.
+def shell_argv(command: str, *, cwd: str | os.PathLike[str], own_folder: str | os.PathLike[str] | None = None,
+               report_cwd: bool = True) -> list[str]:
+    """The platform shell running *command* in *cwd*, as ``run_command`` runs it. A command that would delete the
+    workspace or a code folder raises ``DeleteRefused``, whatever was asked before (*own_folder*:
+    ``workspace_delete.delete_check``).
 
     PowerShell starts fresh for every call, so its error list and native status are cleared
     before the command; a native exit code is kept, and any PowerShell error record fails the
     command even when a later statement succeeded. With *report_cwd* the folder the command
     ended in is written last to stderr (``_CWD_MARKER``), so ``cd`` carries over.
     """
+    refuse_delete(command, cwd, own_folder=own_folder)
     if _IS_WINDOWS:
         wrapped = (
             "$global:Error.Clear()\n"
@@ -882,7 +899,7 @@ def shell_argv(command: str, *, report_cwd: bool = True) -> list[str]:
 
 
 # On the card when a recursive delete's target can't be read (5.6 Shell-b).
-_UNREAD_DELETE_LINE = "\nRow-Bot can't tell which folder this deletes."
+UNREAD_DELETE_LINE = "\nRow-Bot can't tell which folder this deletes."
 
 
 def _unread_delete_refusal(unread: bool) -> str:
@@ -1133,6 +1150,7 @@ class ShellSession:
 
     def __init__(self, working_dir: str | None = None):
         self.cwd: str = working_dir or os.path.expanduser("~")
+        self.own_folder: str = ""  # The code folder this conversation works in.
         self._lock = threading.Lock()
 
     def run_command(
@@ -1164,7 +1182,7 @@ class ShellSession:
             try:
                 outcome = background_processes.run_command(
                     conversation_id,
-                    shell_argv(command),
+                    shell_argv(command, cwd=self.cwd, own_folder=self.own_folder),
                     command=command,
                     folder=self.cwd,
                     timeout=timeout,
@@ -1214,7 +1232,7 @@ class ShellSession:
 
         try:
             proc = run_cancellable_subprocess(
-                shell_argv(command),
+                shell_argv(command, cwd=self.cwd, own_folder=self.own_folder),
                 cwd=self.cwd,
                 timeout=timeout,
                 text=True,
@@ -1534,7 +1552,9 @@ class ShellTool(BaseTool):
             if thread_id and thread_id != "default"
             else f"developer:{developer_workspace_id}" if developer_workspace_id else "default"
         )
-        return thread_id, session_key, _session_manager.get_session(session_key, working_dir)
+        session = _session_manager.get_session(session_key, working_dir)
+        session.own_folder = self._get_developer_workspace_root(thread_id, developer_workspace_id) or ""
+        return thread_id, session_key, session
 
     def execute(
         self,
@@ -1553,16 +1573,17 @@ class ShellTool(BaseTool):
 
         # ── Safety classification ────────────────────────────────────────
         extra = self._get_extra_blocked()
-        classification = classify_command(command, extra)
+        own = self._get_developer_workspace_root(*self._get_shell_context_ids(runtime_config)) or ""
+        classification = classify_command(command, extra, own_folder=own)
 
         if classification == "blocked":
-            return outside_refusal(command) or workspace_delete_refusal(command) or (
+            return outside_refusal(command) or workspace_delete_refusal(command, own_folder=own) or (
                 f"{BLOCKED_PREFIX}This command matches a blocked pattern and "
                 f"cannot be executed: {command}"
             )
         # From the folder this conversation's shell is in now: a relative path counts from there (F5).
         thread_id, session_key, session = self._session_for(runtime_config)
-        deletes_workspace, unread_delete = delete_check(command, session.cwd)
+        deletes_workspace, unread_delete = delete_check(command, session.cwd, own_folder=own)
         if deletes_workspace:
             return deletes_workspace
         unread_refusal = _unread_delete_refusal(unread_delete)
@@ -1599,7 +1620,7 @@ class ShellTool(BaseTool):
             payload={
                 "tool": "run_command",
                 "label": "Run shell command",
-                "description": (f"Run shell command: {command}" + (_UNREAD_DELETE_LINE if unread_delete else "")
+                "description": (f"Run shell command: {command}" + (UNREAD_DELETE_LINE if unread_delete else "")
                                 + (GIT_LOOKALIKE_LINE if lookalike else "")),
                 "approval_reason": approval_reason,
                 "args": {"command": command},
@@ -1717,9 +1738,12 @@ class ShellTool(BaseTool):
 
         # Classified exactly like run_command; the variables' values count as part of the command.
         whole = "\n".join([command, *variables.values()])
-        classification = classify_command(whole, self._get_extra_blocked(), cwd=where)
+        own = session.own_folder
+        deletes_workspace, unread_delete = delete_check(command, where, own_folder=own)
+        classification = "blocked" if deletes_workspace else classify_apart_from_deletes(
+            whole, self._get_extra_blocked(), cwd=where)
         if classification == "blocked":
-            return outside_refusal(whole) or workspace_delete_refusal(whole, where) or (
+            return outside_refusal(whole) or deletes_workspace or (
                 f"{BLOCKED_PREFIX}This command matches a blocked pattern and "
                 f"cannot be executed: {command}"
             )
@@ -1735,13 +1759,12 @@ class ShellTool(BaseTool):
                 runs_git(command) or any(name.upper().startswith("GIT_") for name in variables))):
             classification = "needs_approval"
         label = " ".join(str(name or "").split())[: processes.MAX_NAME_CHARS]
-        unread_delete = delete_check(whole, where)[1]
         unread_refusal = _unread_delete_refusal(unread_delete)
         if unread_refusal:
             return unread_refusal
         payload = start_process_approval(command, str(where), variables, label, approval_reason)
         if unread_delete:
-            payload["description"] = str(payload.get("description") or "") + _UNREAD_DELETE_LINE
+            payload["description"] = str(payload.get("description") or "") + UNREAD_DELETE_LINE
         if lookalike:
             payload["description"] = str(payload.get("description") or "") + GIT_LOOKALIKE_LINE
         refusal, approval = self._gate(
@@ -1777,7 +1800,7 @@ class ShellTool(BaseTool):
         try:
             record = processes.start(
                 thread_id,
-                shell_argv(command, report_cwd=False),
+                shell_argv(command, cwd=where, own_folder=own, report_cwd=False),
                 command=command,
                 folder=str(where),
                 kind="process",

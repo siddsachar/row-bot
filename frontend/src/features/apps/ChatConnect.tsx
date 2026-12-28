@@ -136,6 +136,11 @@ function SuggestedApp({
       setItemId(plan.installed_id);
     else load();
   });
+  const openPlan = detail?.plan?.plan_id ? detail.plan : null;
+  useEffect(() => {
+    // Its setup still runs or waits (a sign-in the person left, say): the card shows it again, with Stop.
+    if (openPlan && !control.plan) void control.review(openPlan.intent);
+  }, [openPlan?.plan_id]); // eslint-disable-line react-hooks/exhaustive-deps
   const status = entry ? statusOf(entry) : null;
   const ready = entry?.lifecycle === 'installed' && entry.readiness === 'ready';
   const action = entry?.next_action;

@@ -208,6 +208,7 @@ it('lists an output’s versions in its menu, newest first, and opens the one ch
     reference: 'conversation-a:film-3',
     mime: 'video/mp4',
     name: 'Birthday montage · v3',
+    fileName: 'Birthday montage.mp4',
     size: 4096,
   });
 });
@@ -221,6 +222,7 @@ it('opens an output’s shown version full size in the media viewer', () => {
     reference: 'conversation-a:film-2',
     mime: 'video/mp4',
     name: 'Birthday montage · v2',
+    fileName: 'Birthday montage.mp4',
     size: 4096,
   });
 });

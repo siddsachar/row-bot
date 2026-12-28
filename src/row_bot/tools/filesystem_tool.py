@@ -17,6 +17,7 @@ from row_bot.refusals import BLOCKED_PREFIX, is_blocked
 from row_bot import text_files
 from row_bot.data_paths import is_private_data_path
 from row_bot.tools.base import BaseTool
+from row_bot.tools.workspace_delete import ONLY_THEM
 from row_bot.tools import registry
 
 # Operations the user can enable, grouped by risk level
@@ -223,11 +224,23 @@ PRIVATE_DATA_PATH_REFUSAL = (
     "can't read or change."
 )
 
+def private_path_refusal() -> str:
+    """Why a path is private: Row-Bot's data folder; in a sandbox, a sign-in of the person's on this computer too."""
+    from row_bot.sandboxes import is_sandbox
+
+    if not is_sandbox():
+        return PRIVATE_DATA_PATH_REFUSAL
+    return ("Error: this path is inside Row-Bot's private data folder (conversations, settings, keys), or is where a "
+            "program on this computer keeps the person's sign-in. A sandbox can't read or change either.")
+
+
 # The workspace itself is never deleted or moved away, at any approval level: not by ".", "", its own path or a
 # folder holding it. Its files and folders, named, are.
 _WHOLE_WORKSPACE_REFUSALS = {
-    "file_delete": ("file_path", f"{BLOCKED_PREFIX}You can't delete the whole workspace; delete the files you mean by name."),
-    "move_file": ("source_path", f"{BLOCKED_PREFIX}You can't move the whole workspace; move the files you mean by name."),
+    "file_delete": ("file_path", f"{BLOCKED_PREFIX}You can't delete the whole workspace. "
+                                 + ONLY_THEM.format(what="delete")),
+    "move_file": ("source_path", f"{BLOCKED_PREFIX}You can't move the whole workspace. "
+                                 + ONLY_THEM.format(what="move")),
 }
 
 
@@ -279,7 +292,7 @@ def outside_workspace_refusal(operation: str, paths: list[Path], *, tool: str = 
     from row_bot.tools.approval_gate import approval_check
 
     if any(is_private_data_path(path) for path in paths):
-        return PRIVATE_DATA_PATH_REFUSAL, ""
+        return private_path_refusal(), ""
     reading = operation in _READING_OPERATIONS
     if reading:
         # A sandbox's workspace and media are read without asking, as the workspace is (SB6).
@@ -397,6 +410,11 @@ def change_refusal(change: _Change) -> str | None:
     return refusal
 
 
+def save_refusal(path: str, *, tool: str) -> str | None:
+    """Ask by the level before *tool* saves a new file at *path*, relative to the workspace: the refusal, or None."""
+    return change_refusal(_Change(tool=tool, path=path, kind="new"))
+
+
 def _climbs(name: str, root_dir: str) -> bool:
     """Whether a relative *name* leaves the workspace by its own words ("../"), not through a link."""
     if Path(name.strip()).expanduser().is_absolute():
@@ -416,7 +434,7 @@ def ask_to_save(name: str, root_dir: str, *, tool: str, what: str) -> tuple[Path
     """
     path = _absolute(name, root_dir)
     if is_private_data_path(path):
-        return path, PRIVATE_DATA_PATH_REFUSAL
+        return path, private_path_refusal()
     inside = _within(path, root_dir)
     if refusal := _git_folder_refusal(path, name, root_dir if inside else ""):
         return path, refusal
@@ -435,7 +453,7 @@ def ask_to_read(name: str, root_dir: str, *, tool: str) -> tuple[Path, str]:
     """The file *name* leads to, found the same way, and why *tool* may not read it, or ""."""
     path = _absolute(name, root_dir)
     if is_private_data_path(path):
-        return path, PRIVATE_DATA_PATH_REFUSAL
+        return path, private_path_refusal()
     if _within(path, root_dir):
         return path, ""
     if _climbs(name, root_dir):
@@ -628,7 +646,7 @@ def _copy_chat_file(source: str, destination: str, root_dir: str, *, exact: bool
                 f"{', '.join(media.label for media in found)}; copy each one by its own name.")
     target = (Path(root_dir) / destination).resolve()
     if is_private_data_path(target):
-        return PRIVATE_DATA_PATH_REFUSAL
+        return private_path_refusal()
     if target.exists() and not (may_replace and target.is_file()):
         return (f"Error: {destination} is already in the workspace; save it under another name, or ask the person "
                 f"before replacing it.")
@@ -675,9 +693,9 @@ def _items(count: int) -> str:
         "1 item" if count == 1 else f"{count:,} items")
 
 
-def _delete_target(kwargs: dict, root_dir: str) -> Path | None:
-    """The folder a delete names, as given (a link is not followed), or None when it names no folder."""
-    value = kwargs.get("file_path")
+def _delete_target(kwargs: dict, root_dir: str, key: str = "file_path") -> Path | None:
+    """The folder a delete (or a move's *key*) names, as given (a link is not followed), or None when it names no folder."""
+    value = kwargs.get(key)
     if not isinstance(value, str) or not value.strip():
         return None
     given = Path(value.strip()).expanduser()
@@ -695,32 +713,36 @@ def _folder_name(target: Path, root_dir: str) -> str:
 
 def _delete_refusal(kwargs: dict, root_dir: str) -> str:
     """Why a delete is refused at every level, before anyone is asked, else "": the workspace or a folder above it
-    (5.6 Shell-b); a workspace folder holding another workspace or Row-Bot's data; a folder with things in it
+    (5.6 Shell-b); a code folder, Row-Bot's data or a folder holding one; a folder with things in it
     outside the workspace, which Row-Bot never deletes whole."""
     whole = _whole_workspace_refusal("file_delete", kwargs, root_dir)
     target = None if whole else _delete_target(kwargs, root_dir)
     if target is None:
         return whole
     given = str(kwargs["file_path"]).strip()
+    if kept := _kept_folder_refusal(target, given, "delete"):
+        return kept
     if not _within(target, root_dir):
         count = _folder_items(target)
         return (f"{BLOCKED_PREFIX}{given} is a folder with {_items(count)} in it, outside the workspace. Row-Bot "
                 f"deletes a whole folder only inside the workspace. Delete the files you mean by name. {_WAY_OUT}"
                 ) if count else ""
-    from row_bot.data_paths import private_data_dirs
-    from row_bot.tools.workspace_delete import _real, _text, protected_folders
-
-    real = _real(target)
-    if real is None:
-        return ""
-    inside = _text(str(real))
-    held = {**protected_folders(), **{_text(str(_real(folder) or folder)): "Row-Bot's data"
-                                      for folder in private_data_dirs()}}
-    for folder, name in held.items():
-        if folder.startswith(inside + "/"):
-            return (f"{BLOCKED_PREFIX}{given} holds {name}, which Row-Bot never deletes, at any approval level. "
-                    f"Delete the files or folders you mean by name inside it instead. {_WAY_OUT}")
     return ""
+
+
+def _kept_folder_refusal(folder: Path, given: str, verb: str) -> str:
+    """The refusal when *folder* is a workspace, a code folder, the home folder or Row-Bot's data, or holds one."""
+    from row_bot.data_paths import private_data_dirs
+    from row_bot.tools.workspace_delete import folder_refusal
+
+    return folder_refusal(folder, given, verb, private_data_dirs())
+
+
+def _move_refusal(kwargs: dict, root_dir: str) -> str:
+    """Why a move is refused at every level, before anyone is asked, else ""."""
+    whole = _whole_workspace_refusal("move_file", kwargs, root_dir)
+    source = None if whole else _delete_target(kwargs, root_dir, "source_path")
+    return whole if source is None else _kept_folder_refusal(source, str(kwargs["source_path"]).strip(), "move")
 
 
 def _delete_card(kwargs: dict, root_dir: str) -> tuple[str, str] | None:
@@ -852,7 +874,7 @@ def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
     def _wrapped(**kwargs):
         given_source = kwargs.get("source_path")
         whole = (_delete_refusal(kwargs, root_dir) if operation == "file_delete" else
-                 _whole_workspace_refusal(operation, kwargs, root_dir))
+                 _move_refusal(kwargs, root_dir) if operation == "move_file" else "")
         if whole or (operation == "move_file" and (whole := _moves_git(kwargs))):
             return whole
         # A path outside the workspace asks first (5.3.1 B1); inside it, paths are normalised.
@@ -863,7 +885,7 @@ def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
             if key in kwargs and isinstance(kwargs[key], str):
                 kwargs[key] = _normalise_path(kwargs[key], root_dir)
                 if is_private_data_path(Path(root_dir) / kwargs[key]):
-                    return PRIVATE_DATA_PATH_REFUSAL
+                    return private_path_refusal()
         saving = kwargs.get(_SAVED_TO.get(operation, ""))
         change = None
         if isinstance(saving, str):
@@ -908,8 +930,7 @@ def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
         _wrapped.row_bot_card = lambda kwargs: _delete_card(kwargs, root_dir)
     elif operation in _WHOLE_WORKSPACE_REFUSALS:
         # Read by the approval gate before it asks: moving the whole workspace gets no card (5.6 Shell-b).
-        _wrapped.row_bot_refuses_first = lambda kwargs: (_whole_workspace_refusal(operation, kwargs, root_dir)
-                                                         or _moves_git(kwargs))
+        _wrapped.row_bot_refuses_first = lambda kwargs: _move_refusal(kwargs, root_dir) or _moves_git(kwargs)
 
     # Rename to workspace_*; the scope note goes once, on the tool that saves a new file.
     new_name = _RENAMED.get(tool.name, f"workspace_{tool.name}")
@@ -1020,7 +1041,7 @@ def _make_pdf_aware_read_tool(root_dir: str):
                     f"give the file's full path instead."
                 )
             if is_private_data_path(resolved):
-                return PRIVATE_DATA_PATH_REFUSAL
+                return private_path_refusal()
 
         if bare:
             # A name this chat has a file by is that file (S2), so the line an attachment gives never leads to

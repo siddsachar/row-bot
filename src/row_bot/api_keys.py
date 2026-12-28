@@ -307,6 +307,9 @@ def child_environment(environ: Mapping[str, str] | None = None, *, keep: Iterabl
     hidden = {name.upper() for name in saved_key_names() | ROW_BOT_PROCESS_SECRETS}
     hidden -= {str(name).upper() for name in keep}
     env = {name: value for name, value in source.items() if name.upper() not in hidden}
+    from row_bot import sandbox_places
+
+    env.update(sandbox_places.kept(source))  # In a sandbox, GH_TOKEN says that GitHub isn't lent.
     return _with_managed_ffmpeg(env)
 
 
