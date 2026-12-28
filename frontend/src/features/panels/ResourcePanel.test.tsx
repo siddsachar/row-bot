@@ -287,8 +287,8 @@ it('says how to finish when the design left its conversations but files stayed',
   stop();
 });
 
-it('finds out by itself about a design change the lost line kept from Row-Bot, once it is back (U37)', async () => {
-  const receipt = vi.fn().mockResolvedValue(null);
+/** A change to the open design whose answer was lost with the connection. */
+async function lostChange(receipt: DesignSessionOwner['receipt']) {
   const never = () => new Promise<never>(() => undefined);
   const designs = createArtifactDesignSessions({
     getSnapshot: () => ({
@@ -313,6 +313,12 @@ it('finds out by itself about a design change the lost line kept from Row-Bot, o
   store.state = { ...store.state, status: 'reconnecting' };
   const session = designs.get('chat', resource());
   await session.apply('brand', {}, '1', 'first').catch(() => undefined);
+  return session;
+}
+
+it('finds out by itself about a design change the lost line kept from Row-Bot, once it is back (U37)', async () => {
+  const receipt = vi.fn().mockResolvedValue(null);
+  const session = await lostChange(receipt);
   vi.useFakeTimers();
   await open();
   await act(async () => vi.advanceTimersByTimeAsync(60_000));
@@ -325,4 +331,17 @@ it('finds out by itself about a design change the lost line kept from Row-Bot, o
   expect(session.getSnapshot().attempt).toBeNull();
   await act(async () => vi.advanceTimersByTimeAsync(60_000));
   expect(receipt).toHaveBeenCalledOnce();
+});
+
+it('says that a lost change is looked up by itself only while Row-Bot is out of reach', async () => {
+  await lostChange(() => Promise.reject(new Error('no answer')));
+  await open();
+  await userEvent.click(screen.getByRole('button', { name: /^Review/ }));
+  const said = () => screen.getByRole('group', { name: 'Your last change' });
+  expect(said()).toHaveTextContent(/once the connection is back/);
+
+  await publish({ status: 'ready' });
+
+  expect(said()).toHaveTextContent('New changes wait until it can.');
+  expect(said()).not.toHaveTextContent(/once the connection is back/);
 });
