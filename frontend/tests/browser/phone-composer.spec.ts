@@ -104,6 +104,27 @@ test('one tap on Send sends in a chat with history while the keyboard is open', 
   await expect(composer(page)).toHaveValue('');
 });
 
+test('Keep going, switched on, stays inside the round message field', async ({
+  page,
+}, info) => {
+  await newConversation(page);
+  const infinity = page.getByRole('button', {
+    name: "Keep going until it's done",
+  });
+  await infinity.tap();
+  await expect(infinity).toHaveAttribute('aria-pressed', 'true');
+  // Its outer corners belong to the field's curve, not to the button.
+  expect(
+    await infinity.evaluate((button) => {
+      const { top, right, bottom } = button.getBoundingClientRect();
+      return [top + 2, bottom - 2].map((y) =>
+        button.contains(document.elementFromPoint(right - 2, y)),
+      );
+    }),
+  ).toEqual([false, false]);
+  await screenshot(page, info, 'phone-keep-going-on');
+});
+
 test('one tap on + opens its menu while the keyboard is open', async ({
   page,
 }) => {

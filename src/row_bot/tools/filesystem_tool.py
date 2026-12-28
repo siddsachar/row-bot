@@ -323,7 +323,7 @@ def outside_workspace_refusal(operation: str, paths: list[Path], *, tool: str = 
             cancelled_message=f"Cancelled: nothing outside the workspace was read or changed. {_NO_WAY_ROUND_UNLESS_ASKED}",
         )
 
-    return ask(payload) if change is None else _ask_showing(change, payload, ask)
+    return ask(payload) if change is None else ask_showing(change, payload, ask)
 
 
 def _absolute(value: str, root_dir: str) -> Path:
@@ -405,8 +405,8 @@ _CHANGE_WORDS = {"new": ("Saving", "saving", "nothing was saved"),
                  "append": ("Adding to", "adding to", "it was left as it is")}
 
 
-def _ask_showing(change: _Change, card: dict,
-                 ask: Callable[[dict], tuple[str | None, str]]) -> tuple[str | None, str]:
+def ask_showing(change: _Change, card: dict,
+                ask: Callable[[dict], tuple[str | None, str]]) -> tuple[str | None, str]:
     """*ask* with *change*'s *card*, whose Review shows the change for as long as it waits.
 
     The text stays in memory (``waiting_changes``): the card is stored, and holds only what binds the yes to exactly
@@ -439,7 +439,7 @@ def change_refusal(change: _Change) -> str | None:
             and normalize_approval_mode(approval_gate.current_approval_mode()) in {"auto", "full"}):
         return None
     doing, asked, left = _CHANGE_WORDS[change.kind]
-    refusal, _line = _ask_showing(change, card, lambda asked_card: approval_gate.approval_check(
+    refusal, _line = ask_showing(change, card, lambda asked_card: approval_gate.approval_check(
         asked_card,
         risks=() if change.kind == "new" else (REPLACE_RISK if change.kind == "replace" else CHANGE_RISK,),
         blocked_message=(f"{BLOCKED_PREFIX}{doing} {change.path} needs approval, and this chat is on Block; {left}. "
@@ -450,9 +450,20 @@ def change_refusal(change: _Change) -> str | None:
     return refusal
 
 
-def save_refusal(path: str, *, tool: str) -> str | None:
-    """Ask by the level before *tool* saves a new file at *path*, relative to the workspace: the refusal, or None."""
-    return change_refusal(_Change(tool=tool, path=path, kind="new"))
+def made_files(path: str, files: list[tuple[Path, str]], *, tool: str, what: str, covers: object,
+               sizes: Callable[[], list[int | None]]) -> _Change:
+    """Files *tool* made itself (*what*: "a new video"), each with its place and its name in the workspace, as one
+    change named *path*: its card shows nothing of what is in them, and says so. A yes is to exactly *covers*, over
+    what is there now. *sizes*: theirs, read only when the person is asked."""
+    from row_bot.tools.approval_gate import call_binding
+
+    now = [target.stat().st_size if target.is_file() else None for target, _name in files]
+    return _Change(tool=tool, path=path, kind="new" if all(size is None for size in now) else "replace", what=what,
+                   binding=call_binding(tool, [path, what, covers, *(file_change_text.mark(at) for at, _name in files)]),
+                   show=lambda: file_change_text.not_texts(
+                       [(name, there, size) for (_at, name), there, size in zip(files, now, sizes(), strict=True)],
+                       f"It's {what}: what's in it isn't shown here." if len(files) == 1
+                       else f"They're {what}: what's in them isn't shown here."))
 
 
 def _climbs(name: str, root_dir: str) -> bool:
