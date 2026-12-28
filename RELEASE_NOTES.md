@@ -235,6 +235,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   goes by itself any more: your message stays in the box for you to send. A message in a chat, a new design or code folder,
   a fork, a skill, a project and a workflow recover too, and nothing is made or sent twice.
   When the page closes or reloads right after you press Send, the message no longer also waits in the box once it arrived.
+  If its chat was made but the message never got there, your next new chat opens that one, so no empty
+  "New conversation" is left behind.
 - **What you put in a field stays there** - on rare occasions, text pasted, dictated or typed at the very moment the page
   redrew itself, such as just after a chat opened, disappeared. It now stays, in every text field.
 - **A draft stays in its own chat** - after a reload, opening **New chat** could move the unsent text of the chat you

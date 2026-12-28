@@ -5,6 +5,7 @@ import type { CommandReceipt } from '../../api/types';
 import { useClientSelector, useRuntime } from '../../runtime';
 import { useOverlay } from '../../ui/overlays';
 import { commandReceipts, ReceiptStorageError } from './command-receipts';
+import { leftChats } from './left-chats';
 import {
   homeDraft,
   leaveHome,
@@ -84,6 +85,22 @@ export default function useNewChat() {
   } | null>(null);
   // The chats New chat made here; one never used opens again (one server).
   const started = useRef(new Set<string>());
+  // The new chats made here whose message isn't in them yet, by their command.
+  const held = useRef(new Set<string>());
+  useEffect(() => {
+    const closing = (closed: boolean) =>
+      held.current.forEach((id) =>
+        leftChats.closing(lastInstance.current, id, closed),
+      );
+    const leave = () => closing(true);
+    const back = () => closing(false);
+    window.addEventListener('pagehide', leave);
+    window.addEventListener('pageshow', back);
+    return () => {
+      window.removeEventListener('pagehide', leave);
+      window.removeEventListener('pageshow', back);
+    };
+  }, []);
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -179,6 +196,37 @@ export default function useNewChat() {
           ? (receipt.conversation_id ?? null)
           : null,
     };
+  }
+
+  function hold(commandId: string, project: string) {
+    held.current.add(commandId);
+    leftChats.hold(instance, commandId, project);
+  }
+  /** Their message is in one of them, or there is no chat. */
+  function letGo() {
+    held.current.forEach((id) => leftChats.forget(instance, id));
+    held.current.clear();
+  }
+
+  /** The empty chat of a page that closed before its message was in it (U38). */
+  async function leftEmpty(project: string): Promise<string | null> {
+    for (const commandId of leftChats.of(instance, project)) {
+      const receipt = await controller
+        .receipt(commandId)
+        .catch((cause) =>
+          clientError(cause).code === 'not_found' ? null : undefined,
+        );
+      // No answer now, or it is still being made: the next new chat looks again.
+      if (receipt === undefined || receipt?.status === 'admitting') continue;
+      const id = receipt?.conversation_id;
+      if (receipt?.status === 'completed' && id) {
+        hold(commandId, project);
+        if (await stillUnused(id, project)) return id;
+        held.current.delete(commandId);
+      }
+      leftChats.forget(instance, commandId);
+    }
+    return null;
   }
 
   /** Sends a first message to its new chat while the person is elsewhere; what can't go there waits in it. */
@@ -396,7 +444,9 @@ export default function useNewChat() {
         ? await settle(saved, kind)
         : { commandId: crypto.randomUUID(), made: null };
       if (!goesOn()) return;
+      const plain = !profile && !incognito && !coordinator;
       if (made) started.current.add(made);
+      if (made && saved && plain) hold(saved, project);
       // A chat New chat made here and nobody used opens again instead of
       // another empty one. It is never reused as an incognito one, nor the
       // other way round, nor in another project than the one asked for (5.6).
@@ -426,6 +476,11 @@ export default function useNewChat() {
         asked.current?.payload === kind
       )
         conversationId = made;
+      if (!conversationId && plain) {
+        conversationId = await leftEmpty(project);
+        if (!goesOn()) return;
+        if (conversationId) started.current.add(conversationId);
+      }
       if (!conversationId) {
         // A window that can only look is refused before anything runs, so it keeps nothing to check after
         // signing in (RM2).
@@ -433,6 +488,7 @@ export default function useNewChat() {
         if (mayAct && !commandReceipts.read(key))
           commandReceipts.reserve(key, { commandId, steeringId: null });
         if (!goesOn()) return;
+        if (mayAct && plain) hold(commandId, project);
         creating = true;
         asked.current = { commandId, payload: kind };
         const result = await controller.intent(
@@ -456,13 +512,13 @@ export default function useNewChat() {
         // receipt left behind opened it again for a later message.
         commandReceipts.clear(key, commandId);
         // A coordinator is never reused as an unused new chat.
-        if (!profile && !incognito && !coordinator)
-          started.current.add(conversationId);
+        if (plain) started.current.add(conversationId);
       }
       let problem = '';
       if (documents.length) {
         // It is no blank chat any more: the next New chat starts another.
         started.current.delete(conversationId);
+        letGo();
         await pointChatAt(controller, conversationId, documents).catch(
           (cause) => {
             problem = clientError(cause).message;
@@ -473,6 +529,7 @@ export default function useNewChat() {
       setWaiting(null);
       if (here()) opened(conversationId);
       else await madeFromAfar(conversationId);
+      letGo();
       if (problem) setError(problem);
     } catch (cause) {
       // Refused before anything ran: there is no chat to look for.
@@ -480,6 +537,7 @@ export default function useNewChat() {
         try {
           const claim = commandReceipts.read(key);
           if (claim) commandReceipts.clear(key, claim.commandId);
+          letGo();
         } catch {
           // Storage refused the clear: the next press checks it.
         }
