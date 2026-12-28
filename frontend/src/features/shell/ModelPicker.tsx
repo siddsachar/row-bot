@@ -46,6 +46,7 @@ export default function ModelPicker({
   open,
   onOpenChange,
   onChoose,
+  onChatOnly,
   reasoning,
   thinkingLabel,
   onThinking,
@@ -71,6 +72,8 @@ export default function ModelPicker({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onChoose: (model: ModelChoice) => void;
+  /** Switch the chat to Chat only, the fix for a model that can't use tools. */
+  onChatOnly?: () => void;
   reasoning: ReasoningView | null;
   thinkingLabel: string;
   onThinking: (selection: ReasoningSelectionValue) => void;
@@ -254,6 +257,17 @@ export default function ModelPicker({
                     }}
                   >
                     Reconnect
+                  </Button>
+                )}
+                {onChatOnly && selected?.chat_only && !chatOnly && (
+                  <Button
+                    className="small"
+                    onClick={() => {
+                      onOpenChange(false);
+                      onChatOnly();
+                    }}
+                  >
+                    Switch to Chat only
                   </Button>
                 )}
                 <Button

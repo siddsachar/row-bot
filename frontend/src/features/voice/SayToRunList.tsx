@@ -17,11 +17,11 @@ export const PHRASE_REASONS: Record<string, string> = {
   say_to_run_skill_missing: 'The skill was removed',
 };
 
-/** Where the phrase is edited: the workflow's editor, or the skill's settings (`?edit=1`). */
+/** Where the phrase is edited: the workflow's editor, or the skill's page. */
 export function phraseEditor(phrase: Pick<Phrase, 'kind' | 'item_id'>) {
   return phrase.kind === 'workflow'
     ? `/?tab=workflows&workflow=${encodeURIComponent(phrase.item_id)}&fix=say_to_run`
-    : `/settings/skills/${encodeURIComponent(phrase.item_id)}?edit=1`;
+    : `/settings/skills/${encodeURIComponent(phrase.item_id)}`;
 }
 
 /**
@@ -44,7 +44,7 @@ export default function SayToRunList({
       {phrases.length === 0 ? (
         <SettingsItem
           label="No phrases yet"
-          help="Give a workflow or skill a phrase in its editor."
+          help="Give a workflow a phrase in its editor, or a skill one on its page."
         />
       ) : (
         phrases.map((phrase) => {

@@ -779,6 +779,29 @@ def open_plan(ctx: Context, item_id: str) -> dict | None:
     return None if found is None or found["state"] == "expired" else found
 
 
+def open_plan_of(ctx: Context, row: dict) -> dict | None:
+    """This owner's unfinished plan that set up an installed connection. A setup begun from the directory keeps the
+    directory's item, but once the app is added its page is the connection's: that page finds it here (U46)."""
+    from row_bot.mcp_client import targets
+    from row_bot.runtime import admissions
+    if row["kind"] != "mcp" or row["lifecycle"] == "available":
+        return None
+    try:
+        pending = admissions.read_unfinished_commands(prefixes=(_target(ctx, ""),), limit=32)
+    except admissions.AdmissionError:
+        return None
+    for command in pending["items"]:
+        if command["owner_id"] != ctx.owner_id or command["type"] != "integrations.plan":
+            continue
+        record = _load(ctx.owner_id, command["command_id"])[0]
+        if (record.get("server_id") == row["owner_ref"]
+                and targets.normalize(record.get("target")) == targets.normalize(row["target"])):
+            found = read_plan(ctx, command["command_id"])
+            if found["state"] not in {"completed", "failed", "cancelled", "expired"}:
+                return found
+    return None
+
+
 def being_set_up() -> set[str]:
     """The ids of the directory's apps someone is setting up now, from the saved plans alone (nothing is checked)."""
     from row_bot.runtime import admissions
