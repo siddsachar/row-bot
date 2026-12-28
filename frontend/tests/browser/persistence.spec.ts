@@ -278,6 +278,12 @@ test.describe('browser lifecycle', () => {
     const showAll = nav.getByRole('button', { name: 'Show all', exact: true });
     await expect(row.or(showAll).first()).toBeVisible();
     if (!(await row.isVisible())) await showAll.click();
+    // The whole list comes a page at a time, as it is scrolled.
+    await nav.hover();
+    await expect(async () => {
+      if (!(await row.isVisible())) await page.mouse.wheel(0, 5_000);
+      await expect(row).toBeVisible({ timeout: 1_000 });
+    }).toPass({ timeout: 20_000 });
     await row.click();
     await expect(
       page.getByRole('heading', {

@@ -4773,6 +4773,35 @@ it('sends a chat’s message again by itself under the same ids once the line is
   expect(mock.drafts.get('conversation-a')?.text).toBe('');
 });
 
+it('sends a chat’s message by itself when the line went between the press and its sending (U37)', async () => {
+  idleConversation();
+  answersCommands('unused');
+  const known = mock.state.handshake;
+  onTestFinished(() => void (mock.state.handshake = known));
+  mock.controlsSettled.mockImplementationOnce(async () => {
+    mock.state.status = 'disconnected';
+    mock.state.handshake = null as never;
+  });
+  let rendered!: ReturnType<typeof conversation>;
+  await act(async () => {
+    rendered = conversation();
+  });
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    mock.state.status = 'ready';
+    vi.useRealTimers();
+  });
+  mock.receipt.mockRejectedValue({ code: 'not_found' });
+  await press('Send');
+  expect(mock.intent).not.toHaveBeenCalled();
+
+  mock.state.handshake = known;
+  await comesBack(rendered);
+
+  expect(mock.intent).toHaveBeenCalledOnce();
+  expect(mock.drafts.get('conversation-a')?.text).toBe('');
+});
+
 it.each([
   [
     'with Row-Bot open all the time',

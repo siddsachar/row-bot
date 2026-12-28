@@ -5,6 +5,11 @@ import { useRuntime } from '../../runtime';
 import { useOverlay } from '../../ui/overlays';
 import { Button, Skeleton } from '../../ui/primitives';
 
+const files = (count: number) =>
+  count > 0 && (
+    <p className="muted">{count === 1 ? '1 file' : `${count} files`}</p>
+  );
+
 export default function DraftConflict({ id }: { id: string }) {
   const { controller } = useRuntime();
   const overlay = useOverlay();
@@ -38,36 +43,35 @@ export default function DraftConflict({ id }: { id: string }) {
         <>
           <div className="draft-comparison-grid">
             <section aria-labelledby="saved-draft-heading">
-              <h3 id="saved-draft-heading">Saved in another client</h3>
+              <h3 id="saved-draft-heading">Written somewhere else</h3>
               <pre className="draft-comparison">
-                {saved.text || '(Empty draft)'}
+                {saved.text || '(No text)'}
               </pre>
-              <p className="muted">
-                {saved.attachments.length} saved attachments
-              </p>
+              {files(saved.attachments.length)}
             </section>
             <section aria-labelledby="local-draft-heading">
-              <h3 id="local-draft-heading">Your draft on this page</h3>
+              <h3 id="local-draft-heading">Written here</h3>
               <pre className="draft-comparison">
-                {controller.getDraft(id).text || '(Empty draft)'}
+                {controller.getDraft(id).text || '(No text)'}
               </pre>
+              {files(controller.getDraft(id).attachments.length)}
             </section>
           </div>
           <div
             className="button-row draft-conflict-actions"
             role="group"
-            aria-label="Choose a draft"
+            aria-label="Choose which text to keep"
           >
             <Button disabled={busy} onClick={() => void choose(false)}>
-              Use saved draft
+              Keep the other text
             </Button>
             <Button disabled={busy} onClick={() => void choose(true)}>
-              Replace saved draft with mine
+              Keep what I wrote here
             </Button>
           </div>
         </>
       ) : (
-        <Skeleton label="Loading saved draft" />
+        <Skeleton label="Loading the other text" />
       )}
       {error && <p role="alert">{error}</p>}
     </div>

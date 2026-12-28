@@ -2180,6 +2180,7 @@ export type DraftView = {
   "conversation_id": string;
   "revision": string;
   "text": string;
+  "waiting"?: boolean;
 };
 export type DreamCycleSettingsSnapshot = {
   "enabled": boolean;
@@ -5697,8 +5698,9 @@ export type SettingsCredentialState = {
   "source": string;
 };
 export type SettingsDownload = {
+  "about"?: boolean;
   "done_bytes": number;
-  "field": "tts.install" | "whisper.install" | "sensevoice.install" | "computer_use.install" | "local_model.download" | "local_model.repair";
+  "field": "tts.install" | "whisper.install" | "sensevoice.install" | "computer_use.install" | "browser.install" | "local_model.download" | "local_model.repair";
   "running": boolean;
   "total_bytes": number;
 };
@@ -8755,6 +8757,17 @@ export type DownloadsMovePlan = {
 };
 export type DownloadsMoveRequest = {
   "folder_grant"?: string | null;
+};
+export type DraftHandover = {
+  "attachments": Array<AttachmentView>;
+  "conversation_id": string;
+  "revision": string;
+  "status": "yours" | "taken" | "elsewhere" | "none";
+  "text": string;
+};
+export type DraftHandoverRequest = {
+  "claim": string;
+  "kept"?: string;
 };
 export type DraftSave = {
   "attachment_refs": Array<string>;
@@ -15203,6 +15216,7 @@ const wireDefs: Record<string, any> = {
 "conversation_id": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Conversation Id","type":"string"},
 "revision": {"maxLength":128,"title":"Revision","type":"string"},
 "text": {"maxLength":200000,"title":"Text","type":"string"},
+"waiting": {"default":false,"title":"Waiting","type":"boolean"},
 },
 "required": ["attachments","conversation_id","revision","text"],
 "title": "DraftView",
@@ -21470,8 +21484,9 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "description": "A download one Settings button starts: its size, and how far it is while it runs.",
 "properties": {
+"about": {"default":false,"title":"About","type":"boolean"},
 "done_bytes": {"minimum":0,"title":"Done Bytes","type":"integer"},
-"field": {"enum":["computer_use.install","local_model.download","local_model.repair","sensevoice.install","tts.install","whisper.install"],"title":"Field","type":"string"},
+"field": {"enum":["browser.install","computer_use.install","local_model.download","local_model.repair","sensevoice.install","tts.install","whisper.install"],"title":"Field","type":"string"},
 "running": {"title":"Running","type":"boolean"},
 "total_bytes": {"minimum":1,"title":"Total Bytes","type":"integer"},
 },
@@ -27129,6 +27144,30 @@ const wireSchemas: Record<string, any> = {
 "DownloadsMoveView": {
 "$ref": "#/$defs/DownloadsMoveView",
 },
+"DraftHandover": {
+"additionalProperties": false,
+"description": "``yours``: the text, to keep and confirm; ``taken``: it is this window's alone; ``elsewhere``: another's.",
+"properties": {
+"attachments": {"items":{"$ref":"#/$defs/AttachmentView"},"maxItems":32,"title":"Attachments","type":"array"},
+"conversation_id": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Conversation Id","type":"string"},
+"revision": {"maxLength":128,"title":"Revision","type":"string"},
+"status": {"enum":["elsewhere","none","taken","yours"],"title":"Status","type":"string"},
+"text": {"maxLength":200000,"title":"Text","type":"string"},
+},
+"required": ["attachments","conversation_id","revision","status","text"],
+"title": "DraftHandover",
+"type": "object",
+},
+"DraftHandoverRequest": {
+"additionalProperties": false,
+"properties": {
+"claim": {"format":"uuid","title":"Claim","type":"string"},
+"kept": {"default":"","maxLength":128,"title":"Kept","type":"string"},
+},
+"required": ["claim"],
+"title": "DraftHandoverRequest",
+"type": "object",
+},
 "DraftSave": {
 "additionalProperties": false,
 "properties": {
@@ -32639,6 +32678,9 @@ export const getSteering = (base: string, proof: SessionProof, conversation: str
   jsonRequest(base, `/conversations/${id(conversation)}/steering` + query({generation_id,cursor}), 'ParentSteeringView', proof, 'GET', undefined, undefined, signal);
 export const saveDraft = (base: string, proof: SessionProof, conversation: string, body: DraftSave, signal?: AbortSignal): Promise<DraftView> =>
   jsonRequest(base, `/conversations/${id(conversation)}/draft`, 'DraftView', proof, 'PUT', body, undefined, signal);
+/** An incognito chat's text from before it stayed in its window: one window takes it, once. */
+export const handOverDraft = (base: string, proof: SessionProof, conversation: string, body: DraftHandoverRequest, signal?: AbortSignal): Promise<DraftHandover> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/draft/handover`, 'DraftHandover', proof, 'POST', body, undefined, signal);
 /** The person's ticks and sent choices on a chat's answer components (F3). */
 export const getAnswerState = (base: string, proof: SessionProof, conversation: string, signal?: AbortSignal): Promise<AnswerStateView> =>
   jsonRequest(base, `/conversations/${id(conversation)}/answer-state`, 'AnswerStateView', proof, 'GET', undefined, undefined, signal);

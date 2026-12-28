@@ -753,6 +753,14 @@ async def _run_startup_sequence():
     except Exception:
         logger.exception("Data folder leftover sweep failed")
 
+    # Unsent text of incognito chats that Row-Bot 5.3 to 5.5 saved waits 30 days for a window to take it.
+    try:
+        from row_bot.thread_cleanup import hold_incognito_drafts
+        with _startup_phase("incognito_drafts"):
+            hold_incognito_drafts()
+    except Exception:
+        logger.exception("Unsent text of incognito chats could not be checked")
+
     # Deletes still offering Undo when the app stopped are finished (B343).
     try:
         from row_bot.thread_cleanup import resume_held_deletions
@@ -1234,6 +1242,17 @@ async def _run_startup_sequence():
                 coalesce=True,
                 max_instances=1,
                 next_run_time=datetime.now() + timedelta(minutes=20),
+            )
+            from row_bot.thread_cleanup import hold_incognito_drafts
+
+            _sched.add_job(
+                hold_incognito_drafts,
+                trigger="interval",
+                hours=24,
+                id="incognito_drafts",
+                replace_existing=True,
+                coalesce=True,
+                max_instances=1,
             )
         _safe_console_print("[startup] 🧹 Checkpoint cleanup scheduled (idle, every 6 h; pruning hourly)")
     except Exception as exc:

@@ -80,7 +80,7 @@ def test_a_failed_update_keeps_the_previous_index_serving(local, monkeypatch):
     state = catalogs.update("official", wait=True)
     assert state["state"] == "failed" and state["error"] == "invalid_registry_response"
     assert index.current() == before and names() == ["org.a/one"]
-    assert sorted(p.name for p in (local / "catalogs").iterdir() if p.name.startswith("registry-")) == [before["file"]]
+    assert sorted(p.name for p in (local / "catalogs").iterdir() if p.suffix == ".sqlite3") == [before["file"]]
     assert index.search("one")[0]  # Still searchable.
 
 
@@ -91,7 +91,7 @@ def test_a_build_that_fails_leaves_no_partial_generation(local, monkeypatch):
     monkeypatch.setattr(index, "derive", lambda entry: (_ for _ in ()).throw(OSError("disk full")))
     assert catalogs.update("official", wait=True)["state"] == "failed"
     assert index.current() == before
-    assert [p.name for p in (local / "catalogs").iterdir() if p.name.startswith("registry-")] == [before["file"]]
+    assert [p.name for p in (local / "catalogs").iterdir() if p.suffix == ".sqlite3"] == [before["file"]]
 
 
 def test_not_modified_keeps_the_mirror_and_an_old_one_resyncs_fully(local, monkeypatch):

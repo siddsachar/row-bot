@@ -29,14 +29,21 @@ async function dropLine(
   type: string,
   moment: string,
 ) {
-  for (const signature of ['ERR_INTERNET_DISCONNECTED', 'ERR_FAILED'])
+  for (const signature of [
+    'net::ERR_INTERNET_DISCONNECTED',
+    'net::ERR_FAILED',
+    // The service worker's answer for a part of the app it can't fetch now.
+    'the server responded with a status of 503 ()',
+    // The page asks what became of a command that never arrived.
+    'the server responded with a status of 404 (Not Found)',
+  ])
     info.annotations.push({
       type: 'expected-console-error',
       description: JSON.stringify({
         owner: 'lost-line',
         fixture: `the line dropped ${moment}`,
-        signature: `Failed to load resource: net::${signature}`,
-        count: 60,
+        signature: `Failed to load resource: ${signature}`,
+        count: 200,
         upTo: true,
       }),
     });
@@ -133,10 +140,14 @@ for (const phone of [undefined, PHONES[1]])
       }, info) => {
         await newConversation(page);
         const line = await dropLine(page, info, 'conversation.submit', moment);
+        const send = page.getByRole('button', { name: 'Send', exact: true });
         await composer(page).fill(MESSAGE);
-        await page.getByRole('button', { name: 'Send', exact: true }).click();
+        // With no line there is nothing to press: the text waits for the person.
+        if (moment === MOMENTS[0]) await expect(send).toBeDisabled();
+        else await send.click();
         await expect(composer(page)).toHaveValue(MESSAGE);
         await line.back();
+        if (moment === MOMENTS[0]) await send.click();
 
         await expect(composer(page)).toHaveValue('', { timeout: 30_000 });
         await expect(said(page)).toHaveCount(1);

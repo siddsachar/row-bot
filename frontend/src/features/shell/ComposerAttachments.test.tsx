@@ -30,6 +30,7 @@ vi.mock('../../runtime', () => ({
 }));
 vi.mock('../../ui/overlays', () => ({
   useOverlay: () => ({ open: mock.open, close: vi.fn() }),
+  useNotify: () => vi.fn(),
 }));
 
 const photo: AttachmentView = {
@@ -339,4 +340,23 @@ it('offers Keep in Knowledge on a document, with why when it is long (H2)', asyn
   // A waiting message shows its files with nothing to do on them.
   rerender(<ComposerAttachments attachments={[report]} />);
   expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
+});
+
+it('opens an attached text file straight in the viewer', async () => {
+  mock.open.mockReset();
+  mock.download.mockReset().mockResolvedValue(new Blob(['# Trip']));
+  render(
+    tiles([
+      {
+        attachment_ref: 'conversation-a:plan',
+        name: 'plan.md',
+        mime_type: 'application/octet-stream',
+        size_bytes: 6,
+        revision: '1',
+      },
+    ]),
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Preview plan.md' }));
+  render(mock.open.mock.calls[0][0].content as ReactElement);
+  expect(await screen.findByRole('heading', { name: 'Trip' })).toBeVisible();
 });

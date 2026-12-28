@@ -249,10 +249,14 @@ test.describe(PHONES[0].name, () => {
     );
     await openHome(page);
     await ask(page).fill('Half a thought');
-    const line = page.getByText(/^Text you hadn't sent on this device/);
+    const line = page.getByText(
+      /^Unsent text that was only on this device was cleared\./,
+    );
 
     await page.goto('/connect');
     await expect(line).toBeInViewport();
+    // Only a device that signed itself out is told that it did.
+    await expect(page.getByText('This device is signed out.')).toBeHidden();
     await expect(page.getByText('Half a thought')).toHaveCount(0);
     await looks(page, info, 'phone-ask-cleared-at-sign-in');
 

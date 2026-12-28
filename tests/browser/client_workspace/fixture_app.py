@@ -11591,7 +11591,7 @@ def n10_reset(x_fixture_token: str = Header(default="")) -> dict:
         from row_bot.mcp_client import registry_snapshot
         registry_snapshot.SHIPPED, had_index = _N10_SAVED.pop("index")
         if not had_index:
-            (index.folder() / "registry.json").unlink(missing_ok=True)
+            index.pointer_file().unlink(missing_ok=True)
             index._READY.clear()
     saved = config.load_config()
     servers = saved.get("servers") or {}
