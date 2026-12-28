@@ -4984,6 +4984,7 @@ export default function Conversation({
                           answering,
                           local: Boolean(state.workspace?.model_status?.local),
                           modelWait,
+                          folderWait: writerQueued,
                         }}
                       >
                         {browserLive && (

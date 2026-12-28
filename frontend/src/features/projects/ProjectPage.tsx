@@ -45,6 +45,7 @@ import { useOverlay } from '../../ui/overlays';
 import {
   AgentStatus,
   CHAT_STATE_WORDS,
+  FOLDER_WAIT,
   type AgentState,
 } from '../shell/agent-status';
 import {
@@ -462,15 +463,17 @@ function ProjectChats({
             const leads = row.id === coordinator;
             // A chat that keeps going shows its run's state, time and tokens (5.6 K4).
             const run = row.keep_going;
-            const runState = run
-              ? run.status === 'waiting_approval'
-                ? {
-                    tone: 'warning' as const,
-                    label: CHAT_STATE_WORDS.waiting,
-                    pulse: false,
-                  }
-                : keepGoingState(run, now === 'working', run.resting)
-              : null;
+            const waitsForFolder = now === 'working' && row.folder_wait;
+            const runState =
+              run && !waitsForFolder
+                ? run.status === 'waiting_approval'
+                  ? {
+                      tone: 'warning' as const,
+                      label: CHAT_STATE_WORDS.waiting,
+                      pulse: false,
+                    }
+                  : keepGoingState(run, now === 'working', run.resting)
+                : null;
             const usage = run
               ? keepGoingUsage(
                   {
@@ -514,7 +517,12 @@ function ProjectChats({
                       showLabel
                     />
                   ) : now ? (
-                    <AgentStatus state={now} label={CHAT_STATE_WORDS[now]} />
+                    <AgentStatus
+                      state={now}
+                      label={
+                        waitsForFolder ? FOLDER_WAIT : CHAT_STATE_WORDS[now]
+                      }
+                    />
                   ) : (
                     <>
                       {row.last_turn && (

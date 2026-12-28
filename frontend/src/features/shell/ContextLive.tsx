@@ -41,6 +41,7 @@ import {
 } from './video-edits';
 import {
   CHAT_STATE_WORDS,
+  FOLDER_WAIT,
   AgentStatus,
   agentLive,
   type AgentState,
@@ -287,6 +288,7 @@ function waitingWords(results: number, messages: number) {
 /** What a chat is doing, in one line after its state. */
 function chatLine(link: ConversationLinkView) {
   if (link.waiting) return waitingWords(0, link.waiting);
+  if (link.folder_wait) return FOLDER_WAIT;
   if (link.state === 'working') return link.step ? stepLine(link.step) : '';
   return link.state === 'waiting' ? link.waits_on : link.last;
 }

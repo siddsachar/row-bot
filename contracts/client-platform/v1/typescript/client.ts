@@ -1261,6 +1261,7 @@ export type ConversationLinkStartCommand = {
 };
 export type ConversationLinkView = {
   "conversation_id": string | null;
+  "folder_wait"?: boolean;
   "last"?: string;
   "link_id": string;
   "mode": "fresh" | "fork";
@@ -1410,6 +1411,7 @@ export type ConversationView = {
   "activity_phase"?: string;
   "activity_state"?: "active" | "attention" | "terminal" | null;
   "category"?: "chat" | "designer" | "code" | "workflow";
+  "folder_wait"?: boolean;
   "forked_from"?: ForkOrigin | null;
   "generation_state"?: Array<GenerationState>;
   "id": string;
@@ -13587,6 +13589,7 @@ const wireDefs: Record<string, any> = {
 "description": "A conversation another one started, proposed or messaged, as its card and the Chats list show it.",
 "properties": {
 "conversation_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},{"type":"null"}],"title":"Conversation Id"},
+"folder_wait": {"default":false,"title":"Folder Wait","type":"boolean"},
 "last": {"default":"","maxLength":240,"title":"Last","type":"string"},
 "link_id": {"pattern":"^[0-9a-f]{32}$","title":"Link Id","type":"string"},
 "mode": {"enum":["fork","fresh"],"title":"Mode","type":"string"},
@@ -13858,6 +13861,7 @@ const wireDefs: Record<string, any> = {
 "activity_phase": {"default":"","maxLength":64,"title":"Activity Phase","type":"string"},
 "activity_state": {"anyOf":[{"enum":["active","attention","terminal"],"type":"string"},{"type":"null"}],"default":null,"title":"Activity State"},
 "category": {"default":"chat","enum":["chat","code","designer","workflow"],"title":"Category","type":"string"},
+"folder_wait": {"default":false,"title":"Folder Wait","type":"boolean"},
 "forked_from": {"anyOf":[{"$ref":"#/$defs/ForkOrigin"},{"type":"null"}],"default":null},
 "generation_state": {"items":{"$ref":"#/$defs/GenerationState"},"maxItems":32,"title":"Generation State","type":"array"},
 "id": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Id","type":"string"},

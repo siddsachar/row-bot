@@ -34,8 +34,10 @@ def status(service: Any, conversation_id: str) -> dict[str, Any]:
     handle = next(iter(service.registry.active(conversation_id)), None)
     if handle is not None:
         since = datetime.fromtimestamp(handle.started_at).astimezone().isoformat(timespec="seconds")
+        from row_bot.application.conversation_writer import waiting_for_folder
+
         return {"state": "working", "since": since, "step": handle.step, "waits_on": "",
-                "stopping": handle.status == "stopping"}
+                "stopping": handle.status == "stopping", "folder_wait": conversation_id in waiting_for_folder()}
     from row_bot.agent_orchestrator import ACTIVE_ORCHESTRATION_STATUSES, get_active_orchestration
 
     group = get_active_orchestration(conversation_id)
@@ -195,7 +197,9 @@ def state_words(found: dict[str, Any]) -> str:
     said = {"working": "working", "waiting": "waiting for the person", "done": "done", "stopped": "stopped",
             "failed": "its last turn didn't finish"}[found["state"]]
     words = said + (f" since {found['since'][:16].replace('T', ' ')}" if found["since"] else "")
-    if step := found["step"]:
+    if found.get("folder_wait"):
+        words += ", waiting for its code folder, where another chat works now"
+    elif step := found["step"]:
         words += f", using {step['tool']}" + (f" ({step['detail']})" if step["detail"] else "")
     return words + (f", who is asked: {found['waits_on']}" if found["waits_on"] else "")
 

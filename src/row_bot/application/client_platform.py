@@ -1012,6 +1012,7 @@ class ClientPlatformService:
         if ended is None:
             from row_bot.coordinated_chats import ended_early
             ended = ended_early([conversation_id]).get(conversation_id, "")
+        from row_bot.application.conversation_writer import waiting_for_folder
         project = str(row.get("chat_project_id") or "")
         if project and live_projects is None:
             from row_bot.chat_projects import live_project_ids
@@ -1036,7 +1037,8 @@ class ClientPlatformService:
                 "generation_state": [h.view() for h in self.registry.active(conversation_id)],
                 "resource_bindings": [asdict(binding) for binding in resources.bindings],
                 "keep_going": keep_going or None,
-                "last_turn": ended or None}
+                "last_turn": ended or None,
+                "folder_wait": conversation_id in waiting_for_folder()}
 
     @staticmethod
     def _fork_origin(source_id: str) -> dict | None:

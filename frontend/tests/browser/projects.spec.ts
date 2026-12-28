@@ -268,7 +268,9 @@ test('a project is made from the sidebar, holds its chats and instructions, and 
       const response = await route.fetch();
       const body = await response.json();
       for (const item of body.items ?? []) {
-        if (item.title === 'Essay outline') item.activity_state = 'active';
+        // It works, and only waits for the code folder now.
+        if (item.title === 'Essay outline')
+          Object.assign(item, { activity_state: 'active', folder_wait: true });
         if (item.title === 'Tides essay notes')
           item.activity_state = 'attention';
       }
@@ -286,6 +288,9 @@ test('a project is made from the sidebar, holds its chats and instructions, and 
   );
   await expect(
     chats.getByRole('button', { name: 'Continue now', exact: true }),
+  ).toBeVisible();
+  await expect(
+    chats.getByRole('link', { name: /^Essay outline.*Waiting for the folder/ }),
   ).toBeVisible();
   await expect(
     chats.getByRole('button', { name: 'Stop Essay outline', exact: true }),

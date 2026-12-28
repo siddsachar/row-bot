@@ -572,10 +572,10 @@ def test_delegate_work_wait_timeout_message_is_explicit(tmp_path, monkeypatch, r
 
 
 @pytest.mark.parametrize(("profile", "holder", "waits"), [
-    ("worker", "this turn", False), ("worker", "this turn, not in the folder yet", True), ("review", "this turn", True), ("worker", "another chat", True), ("worker", "", True)])
+    ("worker", "this turn", False), ("worker", "this turn, not in the folder yet", False), ("review", "this turn", True), ("worker", "another chat", True), ("worker", "", True)])
 def test_a_turn_never_waits_for_a_helper_that_needs_its_own_folder(
         tmp_path, monkeypatch, reload_for_data_dir, profile, holder, waits):
-    """A turn that used the folder is its writer until it ends. Its helper starts then, and the result comes back to the chat."""
+    """A turn that uses the folder is its writer until it ends, and may take it while it waits. Its helper starts then, and the result comes back to the chat."""
     from threading import Event
 
     from row_bot import threads

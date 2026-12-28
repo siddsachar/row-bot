@@ -4568,6 +4568,14 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
     if text.startswith(("Notes this workflow kept", "This workflow has no notes")):
         # A workflow run's first message leads with its notes (G4); the script follows its own message.
         text = text.rsplit("\n\n---\n\n", 1)[-1]
+    if "in its code folder" in text:
+        # The chat's first tool uses its code folder: the turn waits while another chat works there.
+        from row_bot.application.conversation_writer import hold_folder
+
+        try:
+            hold_folder(str(config["configurable"].get("agent_run_id") or ""))
+        except RuntimeError:  # Stopped while it waited.
+            return
     if text.startswith("l1a ") and text.rstrip().endswith("fixture"):
         # Learning (L1a): a reply to Teach on, after a step that failed.
         yield from _l1a_stream(text, config)

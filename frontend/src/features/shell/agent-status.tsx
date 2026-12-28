@@ -39,6 +39,9 @@ export const CHAT_STATE_WORDS: Record<AgentState, string> = {
   failed: "Didn't finish",
 };
 
+/** A chat whose turn waits for its code folder, where another one works. */
+export const FOLDER_WAIT = 'Waiting for the folder';
+
 const TONES: Record<AgentState, Tone> = {
   working: 'accent',
   waiting: 'warning',

@@ -1106,6 +1106,38 @@ it("a project's board puts its coordinator first and stops a working chat (5.6 P
   expect(stopOther).toHaveBeenCalledWith(working.id);
 });
 
+it("a project's board says which working chat only waits for the code folder", async () => {
+  const { transport } = await setup(
+    (fixture) => {
+      fixture.projectsData.push(project('p-writing', 'Writing', 3));
+      fixture.conversations.forEach((row) => (row.project_id = 'p-writing'));
+      const [, working, waiting] = fixture.conversations;
+      working.activity_state = 'active';
+      Object.assign(waiting, { activity_state: 'active', folder_wait: true });
+    },
+    { path: '/projects/p-writing' },
+  );
+  const [, working, waiting] = transport.conversations;
+  const chats = await screen.findByRole('region', { name: 'Chats' });
+  const row = async (title: string) =>
+    within(
+      (
+        await within(chats).findByRole('link', {
+          name: new RegExp(`^${title}`),
+        })
+      ).closest('li')!,
+    );
+  expect(
+    (await row(waiting.title)).getByText('Waiting for the folder'),
+  ).toBeVisible();
+  expect(
+    (await row(waiting.title)).getByRole('button', {
+      name: `Stop ${waiting.title}`,
+    }),
+  ).toBeVisible();
+  expect((await row(working.title)).getByText('Working')).toBeVisible();
+});
+
 it("a project's board says which chats were stopped or didn't finish, beside their time", async () => {
   const { transport } = await setup(
     (fixture) => {

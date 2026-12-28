@@ -123,6 +123,12 @@ def hold_folder(run_id: str) -> bool:
     return bool(turn and turn.take())
 
 
+def works_with_folder(conversation_id: str, workspace_id: str) -> bool:
+    """Whether a turn of this conversation goes on now that has, or may yet take, this code folder."""
+    return any(turn.conversation_id == conversation_id and turn.workspace_id == workspace_id
+               for turn in list(_TURNS.values()))
+
+
 def waiting_for_folder() -> set[str]:
     """The conversations whose turn waits for a code folder another one works in."""
     return {turn.conversation_id for turn in list(_TURNS.values()) if turn.waiting}

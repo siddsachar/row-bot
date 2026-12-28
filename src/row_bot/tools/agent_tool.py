@@ -664,13 +664,15 @@ def _held_by_this_turn(lock_key: str, parent_thread_id: str) -> bool:
 
 
 def _needs_this_turns_folder(folder: Any, profile: str, workspace_mode: str, parent_thread_id: str, level: str) -> bool:
-    """Whether a helper would write in the folder this turn holds: a turn that waited for it would wait in vain."""
+    """Whether a helper would write in the folder this turn works with: a turn that waited for it could wait in vain,
+    as another tool of the same turn may take the folder first."""
     from row_bot.agent_profiles import resolve_profile_for_run
+    from row_bot.application.conversation_writer import works_with_folder
 
     parent = agent_runner._parent_thread_defaults(parent_thread_id)
     workspace_id = folder.workspace_id if folder else str(parent["developer_workspace_id"] or "")
-    if workspace_mode == "worktree" or not workspace_id or not _held_by_this_turn(
-            agent_runner._writer_lock_key(developer_workspace_id=workspace_id), parent_thread_id):
+    if workspace_mode == "worktree" or not workspace_id or not works_with_folder(
+            parent_thread_id, workspace_id):
         return False
     try:
         resolved = resolve_profile_for_run(str(profile or "worker").strip(),

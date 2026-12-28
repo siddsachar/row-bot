@@ -1182,6 +1182,11 @@
           "title": "Category",
           "type": "string"
         },
+        "folder_wait": {
+          "default": false,
+          "title": "Folder Wait",
+          "type": "boolean"
+        },
         "forked_from": {
           "anyOf": [
             {
