@@ -2667,6 +2667,12 @@ export type IntegrationWay = {
   "upkeep"?: IntegrationUpkeep | null;
   "verified": boolean;
 };
+export type KeptKey = {
+  "in_use"?: boolean;
+  "kept_as": string;
+  "kept_at"?: string;
+  "name": string;
+};
 export type KeptOut = {
   "name"?: string;
   "provider_id"?: string;
@@ -4181,6 +4187,7 @@ export type MigrationPreviewSummary = {
   "total": number;
 };
 export type MigrationReplacedKey = {
+  "available"?: boolean;
   "id": string;
   "name": string;
   "restored"?: boolean;
@@ -5155,6 +5162,7 @@ export type ProviderSettingsSnapshot = {
   "configured": boolean;
   "display_name": string;
   "externally_managed": boolean;
+  "kept_keys"?: Array<KeptKey>;
   "provider_id": string;
   "recovery_available": boolean;
   "revision": string;
@@ -9016,6 +9024,13 @@ export type IntegrationSourceList = {
   "items": Array<IntegrationSourceView>;
   "schema_version": 1;
 };
+export type KeptKeyRequest = {
+  "kept_as": string;
+  "operation": "restore" | "delete";
+};
+export type KeptKeys = {
+  "kept_keys"?: Array<KeptKey>;
+};
 export type KnowledgeAtAGlance = {
   "documents"?: number | null;
   "memories"?: number | null;
@@ -9665,6 +9680,7 @@ export type MigrationScanRequest = {
   "target"?: string;
 };
 export type MigrationSources = {
+  "kept_keys"?: Array<KeptKey>;
   "sources": Array<MigrationSource>;
 };
 export type ModelCameraList = {
@@ -16057,6 +16073,19 @@ const wireDefs: Record<string, any> = {
 "title": "IntegrationWay",
 "type": "object",
 },
+"KeptKey": {
+"additionalProperties": false,
+"description": "An old key of the person's that an import replaced, still kept as a backup. Never the key itself.",
+"properties": {
+"in_use": {"default":false,"title":"In Use","type":"boolean"},
+"kept_as": {"maxLength":256,"minLength":1,"title":"Kept As","type":"string"},
+"kept_at": {"default":"","maxLength":64,"title":"Kept At","type":"string"},
+"name": {"maxLength":200,"title":"Name","type":"string"},
+},
+"required": ["kept_as","name"],
+"title": "KeptKey",
+"type": "object",
+},
 "KeptOut": {
 "additionalProperties": false,
 "description": "A key or sign-in code Row-Bot removed from the person's message (V17): a key's provider and its name (\"\" for\na key of no one provider), or ``sign_in_code``.",
@@ -18737,6 +18766,7 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "description": "A key of the person's the import replaced; its old value is kept as a backup it can be put back from.",
 "properties": {
+"available": {"default":true,"title":"Available","type":"boolean"},
 "id": {"maxLength":128,"title":"Id","type":"string"},
 "name": {"maxLength":128,"title":"Name","type":"string"},
 "restored": {"default":false,"title":"Restored","type":"boolean"},
@@ -20478,6 +20508,7 @@ const wireDefs: Record<string, any> = {
 "configured": {"title":"Configured","type":"boolean"},
 "display_name": {"maxLength":256,"title":"Display Name","type":"string"},
 "externally_managed": {"title":"Externally Managed","type":"boolean"},
+"kept_keys": {"items":{"$ref":"#/$defs/KeptKey"},"maxItems":256,"title":"Kept Keys","type":"array"},
 "provider_id": {"maxLength":160,"minLength":1,"title":"Provider Id","type":"string"},
 "recovery_available": {"title":"Recovery Available","type":"boolean"},
 "revision": {"maxLength":64,"minLength":64,"title":"Revision","type":"string"},
@@ -27688,6 +27719,27 @@ const wireSchemas: Record<string, any> = {
 "IntegrationWay": {
 "$ref": "#/$defs/IntegrationWay",
 },
+"KeptKey": {
+"$ref": "#/$defs/KeptKey",
+},
+"KeptKeyRequest": {
+"additionalProperties": false,
+"properties": {
+"kept_as": {"maxLength":256,"minLength":1,"title":"Kept As","type":"string"},
+"operation": {"enum":["delete","restore"],"title":"Operation","type":"string"},
+},
+"required": ["kept_as","operation"],
+"title": "KeptKeyRequest",
+"type": "object",
+},
+"KeptKeys": {
+"additionalProperties": false,
+"properties": {
+"kept_keys": {"items":{"$ref":"#/$defs/KeptKey"},"maxItems":256,"title":"Kept Keys","type":"array"},
+},
+"title": "KeptKeys",
+"type": "object",
+},
 "KnowledgeAtAGlance": {
 "additionalProperties": false,
 "description": "What a phone's Home says of Knowledge, in one read. A part that can't be read is left out.",
@@ -28928,6 +28980,7 @@ const wireSchemas: Record<string, any> = {
 "MigrationSources": {
 "additionalProperties": false,
 "properties": {
+"kept_keys": {"items":{"$ref":"#/$defs/KeptKey"},"maxItems":256,"title":"Kept Keys","type":"array"},
 "sources": {"items":{"$ref":"#/$defs/MigrationSource"},"maxItems":4,"title":"Sources","type":"array"},
 },
 "required": ["sources"],
@@ -33102,6 +33155,8 @@ export const getMigrationReceipt = (base: string, proof: SessionProof, command: 
   jsonRequest(base, `/system/migration/apply/${id(command)}`, 'MigrationApplyReceipt', proof, 'GET', undefined, undefined, signal);
 export const restoreMigrationKey = (base: string, proof: SessionProof, command: string, body: MigrationKeyRestoreRequest, signal?: AbortSignal): Promise<MigrationApplyReceipt> =>
   jsonRequest(base, `/system/migration/apply/${id(command)}/restore-key`, 'MigrationApplyReceipt', proof, 'POST', validateWire('MigrationKeyRestoreRequest', body), undefined, signal);
+export const changeKeptKey = (base: string, proof: SessionProof, body: KeptKeyRequest, signal?: AbortSignal): Promise<KeptKeys> =>
+  jsonRequest(base, '/system/migration/kept-keys', 'KeptKeys', proof, 'POST', validateWire('KeptKeyRequest', body), undefined, signal);
 export const getOnboarding = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<OnboardingSnapshot> =>
   jsonRequest(base, '/setup/onboarding', 'OnboardingSnapshot', proof, 'GET', undefined, undefined, signal);
 export const sendOnboardingCommand = (base: string, proof: SessionProof, command: OnboardingCommand, signal?: AbortSignal): Promise<OnboardingReceipt> =>

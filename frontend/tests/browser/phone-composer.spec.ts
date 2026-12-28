@@ -186,6 +186,68 @@ for (const phone of PHONES)
       );
     });
 
+    test('a file that failed to attach says why in full, and Send asks before going without it', async ({
+      page,
+    }, info) => {
+      await asPairedPhone(page);
+      await newConversation(page);
+      info.annotations.push({
+        type: 'expected-console-error',
+        description: JSON.stringify({
+          signature: 'Failed to load resource: net::ERR_FAILED',
+          count: 1,
+          owner: 'U59',
+          fixture: 'the upload never reaches Row-Bot',
+        }),
+      });
+      await page.route('**/api/v1/uploads**', (route) => route.abort());
+      const chooser = page.waitForEvent('filechooser');
+      await tapPath(page, ['Add files and more', tile(page, 'Files')]);
+      await (
+        await chooser
+      ).setFiles({
+        name: 'notes.txt',
+        mimeType: 'text/plain',
+        buffer: Buffer.from('Agenda'),
+      });
+      const tray = page.getByRole('list', { name: 'Attachments' });
+      const why = tray.getByText('Not attached. Row-Bot couldn’t be reached.');
+      await expect(why).toBeInViewport({ ratio: 1 });
+      const cut = await why.evaluate(
+        (words) =>
+          words.scrollWidth > words.clientWidth ||
+          words.getBoundingClientRect().right >
+            words.closest('.composer-field')!.getBoundingClientRect().right,
+      );
+      expect(cut).toBe(false);
+      await composer(page).fill('Answer this instant reply fixture');
+      const width = phone.use.viewport.width;
+      await screenshot(page, info, `phone-file-not-attached-${width}`);
+
+      const send = page.getByRole('button', { name: 'Send', exact: true });
+      await send.tap();
+      const asks = page.getByRole('alertdialog', {
+        name: 'Send without notes.txt?',
+      });
+      await expect(asks).toBeVisible();
+      await screenshot(page, info, `phone-send-without-${width}`);
+      await asks.getByRole('button', { name: 'Go back' }).tap();
+      await expect(asks).toHaveCount(0);
+      await expect(composer(page)).toHaveValue(
+        'Answer this instant reply fixture',
+      );
+      await expect(
+        tray.getByRole('button', { name: 'Retry notes.txt' }),
+      ).toBeVisible();
+
+      await send.tap();
+      await asks.getByRole('button', { name: 'Send without it' }).tap();
+      await expect(
+        page.getByRole('article', { name: 'You message' }),
+      ).toHaveCount(1);
+      await expect(tray).toHaveCount(0);
+    });
+
     test('Chat settings: one level down, Incognito on and off, Approvals changed, and back to +', async ({
       page,
     }, info) => {

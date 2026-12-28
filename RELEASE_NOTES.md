@@ -535,6 +535,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   the answers could be missing for a moment. Row-Bot's own mark now stands there until it comes.
 - **A tap elsewhere wins over a new chat** - on a slow phone, a chat started from Home could still open just after you
   had tapped Chats or another page. You now stay where you went, and Row-Bot answers in the new chat.
+- **No message without its file unnoticed** - when a file couldn't be attached, its tile says why in full, and Send
+  asks before your message goes without it.
 - **A message from Home always starts its own chat** - over a slow connection, a message sent from Home could open a
   chat you were already using, and the message was lost. It now always gets a new chat, or stays on Home with a line
   that says why. If you go elsewhere while the chat is made, the message still goes, and a notice opens it.

@@ -1,0 +1,25 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "kept_as": {
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "Kept As",
+      "type": "string"
+    },
+    "operation": {
+      "enum": [
+        "restore",
+        "delete"
+      ],
+      "title": "Operation",
+      "type": "string"
+    }
+  },
+  "required": [
+    "kept_as",
+    "operation"
+  ],
+  "title": "KeptKeyRequest",
+  "type": "object"
+}
