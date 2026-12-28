@@ -355,6 +355,68 @@ def test_a_workflows_run_keeps_its_own_notes_without_a_review(chat, loose):
             variable.reset(token)
 
 
+# ── Messages the person edited since the chat read them (``task_tool._messages_changed``) ─────────────────────
+
+
+@pytest.mark.parametrize("level", ["block", "approve", "auto"])
+def test_messages_the_chat_has_not_seen_are_shown_to_it_before_anyone_is_asked(chat, loose, level):
+    change = {"task_id": loose, "prompts": ["Tidy the desktop."]}
+
+    first = Call(chat.on(level), "task_update", change)
+    assert first.card is None and first.result.startswith("Nothing was changed")
+    assert "Tidy my downloads." in first.result and chat.reviewed == []
+
+    again = Call(chat, "task_update", change)  # It has seen them now, so the level decides.
+    assert (again.card is not None) is (level == "approve")
+    assert again.result.startswith("BLOCKED") is (level == "block")
+    assert len(chat.reviewed) == (level == "auto")
+    assert chat.tasks.get_task(loose)["prompts"] == (["Tidy the desktop."] if level == "auto"
+                                                     else ["Tidy my downloads."])
+
+
+def test_an_edit_the_person_makes_while_the_card_waits_stays_after_their_yes(chat, loose):
+    asked = chat.on("approve").call("task_update", task_id=loose, prompts=["Tidy the desktop."])
+    chat.tasks.update_task(loose, prompts=["Tidy my downloads, never the invoices."])  # In the workflow's editor.
+
+    told = asked.answer(True)
+
+    assert told.card is None and told.result.startswith("Nothing was changed") and "never the invoices" in told.result
+    assert chat.tasks.get_task(loose)["prompts"] == ["Tidy my downloads, never the invoices."]
+    # What it writes from their words is a new change, on a new card.
+    rewritten = Call(chat, "task_update", {"task_id": loose, "prompts": ["Tidy the desktop, never the invoices."]})
+    assert "never the invoices" in rewritten.card["description"]
+    assert "Updated task" in rewritten.answer(True).result
+    assert chat.tasks.get_task(loose)["prompts"] == ["Tidy the desktop, never the invoices."]
+
+
+def test_a_yes_after_a_restart_writes_nothing_the_chat_has_not_read_since(chat, loose):
+    from row_bot.tools import task_tool
+
+    asked = chat.on("approve").call("task_update", task_id=loose, prompts=["Tidy the desktop."])
+    task_tool._messages_seen.clear()  # Row-Bot was closed while the card waited.
+
+    assert asked.answer(True).result.startswith("Nothing was changed")
+    assert chat.tasks.get_task(loose)["prompts"] == ["Tidy my downloads."]
+
+
+@pytest.mark.parametrize("change", [{"schedule": "daily:09:00"}, {"enabled": True}, {"approval_mode": "auto"},
+                                    {"prompts": ["Tidy my downloads."]}], ids=lambda change: next(iter(change)))
+def test_a_change_that_leaves_the_messages_as_they_are_goes_straight_to_the_level(chat, loose, change):
+    asked = Call(chat.on("approve"), "task_update", {"task_id": loose, **change})  # Not read by this chat.
+    assert asked.card is not None and "said no" in asked.answer(False).result
+    assert Call(chat.on("block"), "task_update", {"task_id": loose, **change}).result.startswith("BLOCKED")
+
+
+def test_a_chat_changes_the_workflow_it_just_made_without_reading_it_again(chat):
+    chat.on("approve").make()
+    [task] = chat.tasks.list_tasks()
+
+    for message in ("Save them to two files.", "Save them to three files."):
+        changed = Call(chat, "task_update", {"task_id": task["id"], "prompts": [message]})
+        assert changed.card is None and "Updated task" in changed.result
+        assert chat.tasks.get_task(task["id"])["prompts"] == [message]
+
+
 # ── Starting one ─────────────────────────────────────────────────────────────
 
 
