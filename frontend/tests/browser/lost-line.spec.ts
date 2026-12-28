@@ -22,6 +22,26 @@ const said = (page: Page) =>
 
 type Asked = { command_id: string; type: string };
 
+type Expected = readonly [signature: string, atMost: number];
+/** GET /commands/<id>: what became of a command Row-Bot doesn't have. */
+const NOT_KNOWN: Expected = [
+  'the server responded with a status of 404 (Not Found)',
+  4,
+];
+function expectErrors(info: TestInfo, fixture: string, errors: Expected[]) {
+  for (const [signature, count] of errors)
+    info.annotations.push({
+      type: 'expected-console-error',
+      description: JSON.stringify({
+        owner: 'lost-line',
+        fixture,
+        signature: `Failed to load resource: ${signature}`,
+        count,
+        upTo: true,
+      }),
+    });
+}
+
 /** Drops the line at this moment of the next command of this type; `asked` has every one the page sent. */
 async function dropLine(
   page: Page,
@@ -29,24 +49,13 @@ async function dropLine(
   type: string,
   moment: string,
 ) {
-  for (const [signature, count] of [
+  expectErrors(info, `the line dropped ${moment}`, [
     ['net::ERR_INTERNET_DISCONNECTED', 200],
     ['net::ERR_FAILED', 200],
     // The service worker's answer for a part of the app it can't fetch now.
     ['the server responded with a status of 503 ()', 200],
-    // GET /commands/<id>: what became of a command that never arrived.
-    ['the server responded with a status of 404 (Not Found)', 4],
-  ] as const)
-    info.annotations.push({
-      type: 'expected-console-error',
-      description: JSON.stringify({
-        owner: 'lost-line',
-        fixture: `the line dropped ${moment}`,
-        signature: `Failed to load resource: ${signature}`,
-        count,
-        upTo: true,
-      }),
-    });
+    NOT_KNOWN,
+  ]);
   const asked: Asked[] = [];
   let dropped = moment === MOMENTS[0];
   await page.route(commands, async (route) => {
@@ -159,7 +168,8 @@ for (const phone of [undefined, PHONES[1]])
 
     test('a message still on its way when the page closes is in the chat once, and leaves the box', async ({
       page,
-    }) => {
+    }, info) => {
+      expectErrors(info, 'the page closed on its way', [NOT_KNOWN]);
       await newConversation(page);
       const chat = page.url();
       // Row-Bot gets it only once the page is gone and has asked about it.
