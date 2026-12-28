@@ -64,8 +64,15 @@ export function useAttachmentUploads() {
       cancels.current.delete(item.key);
       setUploads((all) => all.filter((entry) => entry.key !== item.key));
     } catch (cause) {
-      if (!cancel.signal.aborted)
-        change(item.key, { sent: 0, error: clientError(cause).message });
+      if (cancel.signal.aborted) return;
+      const { code, message } = clientError(cause);
+      change(item.key, {
+        sent: 0,
+        error:
+          code === 'network_unavailable'
+            ? 'Row-Bot couldn’t be reached.'
+            : message,
+      });
     }
   }
   async function add(conversation: string, files: readonly File[]) {
@@ -300,7 +307,7 @@ function Tile({
           <span className="attachment-tile-text">
             <span className="attachment-tile-name">{shortName(name)}</span>
             <small title={error} data-cut={cutSaid ? '' : undefined}>
-              {error ??
+              {(error !== undefined ? `Not attached. ${error}` : undefined) ??
                 cutSaid?.short ??
                 `${formatBytes(size)} · ${fileKind(mime, name)}`}
             </small>

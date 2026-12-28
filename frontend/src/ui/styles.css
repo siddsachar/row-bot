@@ -4292,6 +4292,13 @@ details[open] > summary > .settings-disclosure-chevron {
   border-radius: var(--radius-control);
   background: var(--surface-sunken);
 }
+/* A message reads as it was written, inside its box: long lines wrap. */
+.draft-comparison {
+  margin: 0;
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .thinking-option {
   justify-content: flex-start;
   width: 100%;

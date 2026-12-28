@@ -190,14 +190,14 @@ it('keeps uncertain original after lost response and reads only its receipt', as
 });
 
 it.each(['success', 'failure'])(
-  'purges after auth loss and ignores late %s',
+  'purges for another Row-Bot and ignores late %s',
   async (outcome) => {
     const f = fixture();
     const response = deferred<DocumentProcessingReceipt>();
     f.controller.executeDocumentProcessing.mockReturnValue(response.promise);
     await f.owner.review();
     const running = f.owner.confirm().catch(() => undefined);
-    f.state.handshake.client_session_id = 'replacement';
+    f.state.handshake.instance_id = 'replacement';
     f.notify();
     if (outcome === 'success')
       response.resolve({

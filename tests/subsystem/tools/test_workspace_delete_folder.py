@@ -102,8 +102,8 @@ def test_a_workspace_folder_holding_rowbots_data_is_refused(files, monkeypatch):
 
     refused = files.delete.invoke({"file_path": "drafts"})
 
-    assert refused == ("BLOCKED: drafts holds Row-Bot's data, which Row-Bot never deletes, at any approval level. "
-                       f"Delete the files or folders you mean by name inside it instead. {WAY_OUT}")
+    assert refused.startswith("BLOCKED: drafts is a folder that holds Row-Bot's data. Row-Bot never deletes")
+    assert refused.endswith("tell the person, who can delete it themselves in their file manager.")
     assert (files.workspace / "drafts" / "a.txt").is_file()
 
 
@@ -183,8 +183,9 @@ def test_what_cant_be_deleted_is_refused_before_any_card(gated, level):
     (gated.elsewhere / "kept" / "c.txt").write_text("c\n")
     delete = gated.at(level)
 
-    assert delete.invoke({"file_path": "."}) == ("BLOCKED: You can't delete the whole workspace; delete the files "
-                                                 "you mean by name.")
+    assert delete.invoke({"file_path": "."}) == (
+        "BLOCKED: You can't delete the whole workspace. Don't look for another way to do it: tell the person, who can "
+        "delete it themselves in their file manager.")
     assert delete.invoke({"file_path": str(gated.elsewhere / "kept")}).endswith(WAY_OUT)
     assert gated.cards == []
     assert (gated.workspace / "drafts" / "a.txt").is_file() and (gated.elsewhere / "kept" / "c.txt").is_file()

@@ -532,9 +532,6 @@ export async function addReviewResourcePair(
     });
     if (kind === 'workspace') {
       await setup
-        .getByRole('button', { name: 'Create another', exact: true })
-        .click();
-      await setup
         .getByRole('radio', { name: 'Code folder', exact: true })
         .click();
       await setup
@@ -557,10 +554,7 @@ export async function addReviewResourcePair(
         .getByRole('button', { name: 'Create Deck', exact: true })
         .click();
     }
-    await expect(
-      setup.getByText(/^(Design ready|Code folder ready)$/),
-    ).toBeVisible();
-    await page.keyboard.press('Escape');
+    await expect(setup).toBeHidden();
     if (page.viewportSize()!.width < 1024)
       await page
         .getByRole('button', { name: 'Back to conversation', exact: true })
@@ -962,4 +956,39 @@ export function drawsBuddy(page: Page): Promise<boolean> {
   return page.evaluate(
     () => document.createElement('canvas').getContext('webgl2') !== null,
   );
+}
+
+/** The middle of *target* on the screen. The canvas draws its page smaller, which boundingBox() leaves out. */
+export async function pointOnCanvas(frame: Locator, target: Locator) {
+  const canvas = (await frame.boundingBox())!;
+  const inside = await target.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    return {
+      x: (box.x + box.width / 2) / window.innerWidth,
+      y: (box.y + box.height / 2) / window.innerHeight,
+    };
+  });
+  return [
+    canvas.x + inside.x * canvas.width,
+    canvas.y + inside.y * canvas.height,
+  ] as const;
+}
+
+/** The canvas has shown the saved design and stopped reloading. */
+export async function settledCanvas(region: Locator, frame: Locator) {
+  let seen: string | null = null;
+  await expect
+    .poll(
+      async () => {
+        const now = await frame.getAttribute('srcdoc');
+        const updating = await region
+          .getByText('Updating preview…', { exact: true })
+          .count();
+        const settled = now !== null && now === seen && updating === 0;
+        seen = now;
+        return settled;
+      },
+      { intervals: [300] },
+    )
+    .toBe(true);
 }

@@ -1,11 +1,15 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import type {
   ArtifactPreview,
   ClientState,
   ResourceView,
 } from '../../api/types';
+import {
+  createArtifactDesignSessions,
+  type DesignSessionOwner,
+} from './artifact-design-sessions';
 import ResourcePanel from './ResourcePanel';
 import { createPanelLayout } from './model';
 import { onResourcePanelRequest } from './panel-requests';
@@ -15,6 +19,7 @@ import { reconcilePanelPresentation } from './presentation';
 const store = vi.hoisted(() => ({
   state: {} as ClientState,
   listeners: new Set<() => void>(),
+  designs: undefined as unknown,
   controller: {
     artifactPreview: vi.fn(),
     getSnapshot: vi.fn(),
@@ -25,7 +30,10 @@ const store = vi.hoisted(() => ({
 vi.mock('../../runtime', async () => {
   const { useSyncExternalStore } = await import('react');
   return {
-    useRuntime: () => ({ controller: store.controller }),
+    useRuntime: () => ({
+      controller: store.controller,
+      artifactDesignSessions: store.designs,
+    }),
     useOptionalRuntime: () => ({ controller: store.controller }),
     useOnThisComputer: () => true,
     useClientSelector: (selector: (state: ClientState) => unknown) =>
@@ -132,14 +140,7 @@ it('retains iframe and zoom when current authority advances before the layout de
   expect(frame).toHaveAttribute('sandbox', 'allow-scripts');
 });
 
-it.each([
-  'missing',
-  'unavailable',
-  'replacement',
-  'kind',
-  'conversation',
-  'loading',
-])(
+it.each(['missing', 'unavailable', 'replacement', 'kind', 'conversation'])(
   'removes private content on %s instead of borrowing the refreshed authority',
   async (change) => {
     await open();
@@ -155,12 +156,36 @@ it.each([
         resources: change === 'missing' ? [] : [next],
       },
       ...(change === 'conversation' ? { selectedConversationId: 'other' } : {}),
-      ...(change === 'loading' ? { loadingConversation: true } : {}),
     });
     expect(screen.queryByTitle('Page preview: First')).not.toBeInTheDocument();
     expect(store.controller.artifactPreview).toHaveBeenCalledTimes(1);
   },
 );
+
+it('keeps an open design while its chat opens again, without borrowing the refreshed authority', async () => {
+  await open();
+  await publish({ workspace: null, loadingConversation: true });
+  expect(screen.getByTitle('Page preview: First')).toBeInTheDocument();
+  await publish({
+    workspace: {
+      conversation_id: 'chat',
+      revision: '2',
+      resources: [{ ...resource(), resource_revision: '2' }],
+    } as never,
+  });
+  expect(screen.getByTitle('Page preview: First')).toBeInTheDocument();
+  expect(store.controller.artifactPreview).toHaveBeenCalledTimes(1);
+  // The chat is open again and the design is no longer in it.
+  await publish({
+    workspace: {
+      conversation_id: 'chat',
+      revision: '3',
+      resources: [],
+    } as never,
+    loadingConversation: false,
+  });
+  expect(screen.queryByTitle('Page preview: First')).not.toBeInTheDocument();
+});
 
 it('removes cached content if the refreshed preview rejects access', async () => {
   await open();
@@ -260,4 +285,44 @@ it('says how to finish when the design left its conversations but files stayed',
     close: true,
   });
   stop();
+});
+
+it('finds out by itself about a design change the lost line kept from Row-Bot, once it is back (U37)', async () => {
+  const receipt = vi.fn().mockResolvedValue(null);
+  const never = () => new Promise<never>(() => undefined);
+  const designs = createArtifactDesignSessions({
+    getSnapshot: () => ({
+      identity: 'instance',
+      conversationId: 'chat',
+      conversationRevision: '1',
+      loading: false,
+      resources: [resource()],
+    }),
+    subscribe: () => () => undefined,
+    load: never,
+    review: never,
+    assetThumbnail: never,
+    execute: () => Promise.reject(new Error('lost response')),
+    receipt,
+  } as unknown as DesignSessionOwner);
+  store.designs = designs;
+  onTestFinished(() => {
+    store.designs = undefined;
+    vi.useRealTimers();
+  });
+  store.state = { ...store.state, status: 'reconnecting' };
+  const session = designs.get('chat', resource());
+  await session.apply('brand', {}, '1', 'first').catch(() => undefined);
+  vi.useFakeTimers();
+  await open();
+  await act(async () => vi.advanceTimersByTimeAsync(60_000));
+  expect(receipt).not.toHaveBeenCalled();
+  expect(session.getSnapshot().attempt?.status).toBe('uncertain');
+
+  await publish({ status: 'ready' });
+  await act(async () => vi.advanceTimersByTimeAsync(1_100));
+
+  expect(session.getSnapshot().attempt).toBeNull();
+  await act(async () => vi.advanceTimersByTimeAsync(60_000));
+  expect(receipt).toHaveBeenCalledOnce();
 });

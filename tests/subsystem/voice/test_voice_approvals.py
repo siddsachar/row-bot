@@ -87,6 +87,7 @@ def test_a_withdrawn_card_cannot_be_answered(service):
 @pytest.mark.parametrize("item, voice", [
     (MOVE, True),
     ({"tool": "create_calendar_event", "label": "Create an event"}, True),
+    ({"tool": "create_calendar_event", "label": "Create an event", "description": "Lunch. " * 200}, False),
     (DELETE, False),
     ({"tool": "send_gmail_message", "label": "Send email"}, False),
     ({"tool": "outlook_cancel_event", "label": "Cancel an event"}, False),

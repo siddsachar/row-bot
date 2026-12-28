@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 from types import SimpleNamespace
 import shutil
@@ -19,7 +20,9 @@ from pydantic import BaseModel, Field
 
 from row_bot.approval_policy import DEFAULT_APPROVAL_MODE
 from row_bot.data_paths import is_private_data_path
-from row_bot.developer.runtime import CommandResult, reviewed_command_action, run_workspace_command, split_command
+from row_bot.sandbox_places import github_variables
+from row_bot.developer.runtime import (CommandResult, local_argv, reviewed_command_action, run_workspace_command,
+                                       split_command)
 from row_bot.developer.sandbox import ApprovalDecision, decide_action
 from row_bot.developer.sandbox_runtime import detect_container_runtime, run_docker_sandbox_command
 from row_bot.developer.state import ApprovalMode
@@ -370,6 +373,13 @@ def _command_uses_row_bot_python_for_install(command: str, root: Path) -> bool:
 
 
 def _row_bot_env_guard_result(command: str, root: Path) -> CommandResult | None:
+    from row_bot.tools.workspace_delete import split_delete_check
+
+    # Before its card, and wherever it is meant to run: without a container it runs on this computer.
+    refused, _unread = split_delete_check(command, root)
+    if refused:
+        return CommandResult(command=command, cwd=str(root), returncode=None, stderr=refused,
+                             decision=ApprovalDecision("block", refused))
     if not _command_uses_row_bot_python_for_install(command, root):
         return None
     decision = ApprovalDecision("block", "Blocked Custom Tool dependency install in Row-Bot's Python environment.")
@@ -561,6 +571,7 @@ def clone_capsule_repository(repo_url: str, destination_parent: str) -> Path:
         subprocess.run(
             ["git", "clone", source, str(target)],
             cwd=str(parent),
+            env={**os.environ, **github_variables()},
             check=True,
             capture_output=True,
             text=True,
@@ -959,6 +970,21 @@ Repository brief:
     )
 
 
+_MANIFEST = "row-bot-custom-tool.json"
+_MANIFESTS = (_MANIFEST, ".row-bot-custom-tool.json", "custom-tool.json", "row-bot-capsule.json",
+              ".row-bot-capsule.json", "capsule.json")
+
+
+def manifest_to_write(folder: str | Path, *, overwrite: bool) -> tuple[Path | None, bool]:
+    """The file that creating a Custom Tool writes into its *folder*, and whether it replaces one; None when the one
+    there is kept."""
+    root = Path(folder).expanduser().resolve()
+    there = next((root / name for name in _MANIFESTS if (root / name).exists()), None)
+    if there is not None and not overwrite:
+        return None, False
+    return there or root / _MANIFEST, there is not None
+
+
 def write_capsule_manifest(
     installed_path: str,
     proposal: CapsuleManifestProposal | dict,
@@ -968,28 +994,9 @@ def write_capsule_manifest(
     root = Path(installed_path).expanduser().resolve()
     if not root.exists() or not root.is_dir():
         raise ValueError(f"Custom Tool folder does not exist: {installed_path}")
-    existing_manifest_path = next(
-        (
-            root / filename
-            for filename in (
-                "row-bot-custom-tool.json",
-                ".row-bot-custom-tool.json",
-                "custom-tool.json",
-                "row-bot-capsule.json",
-                ".row-bot-capsule.json",
-                "row-bot-custom-tool.json",
-                ".row-bot-custom-tool.json",
-                "row-bot-capsule.json",
-                ".row-bot-capsule.json",
-                "capsule.json",
-            )
-            if (root / filename).exists()
-        ),
-        None,
-    )
-    manifest_path = existing_manifest_path or root / "row-bot-custom-tool.json"
-    if manifest_path.exists() and not overwrite:
-        raise FileExistsError(f"Custom Tool config already exists: {manifest_path}")
+    manifest_path, _replaces = manifest_to_write(root, overwrite=overwrite)
+    if manifest_path is None:
+        raise FileExistsError(f"Custom Tool config already exists in {root}")
     payload = proposal.to_manifest() if isinstance(proposal, CapsuleManifestProposal) else dict(proposal)
     commands = payload.get("commands", [])
     if not isinstance(commands, list) or not commands:
@@ -1365,23 +1372,7 @@ def create_tool_from_draft(draft_id: str, *, overwrite: bool = False, community:
     draft = get_custom_tool_draft(draft_id)
     _append_unique_warnings(draft, _custom_tool_readiness_warnings(draft))
     proposal = draft.to_proposal()
-    root = Path(draft.installed_path).expanduser().resolve()
-    manifest_exists = any(
-        (root / filename).exists()
-        for filename in (
-            "row-bot-custom-tool.json",
-            ".row-bot-custom-tool.json",
-            "custom-tool.json",
-            "row-bot-capsule.json",
-            ".row-bot-capsule.json",
-            "row-bot-custom-tool.json",
-            ".row-bot-custom-tool.json",
-            "row-bot-capsule.json",
-            ".row-bot-capsule.json",
-            "capsule.json",
-        )
-    )
-    if not manifest_exists or overwrite:
+    if manifest_to_write(draft.installed_path, overwrite=overwrite)[0] is not None:
         write_capsule_manifest(draft.installed_path, proposal, overwrite=overwrite)
     tool = register_capsule(draft.source_url, installed_path=draft.installed_path, community=community)
     draft.created_tool_id = tool.id
@@ -1660,7 +1651,7 @@ def _custom_tool_workspace(tool: ToolCapsule, *, network: bool = False) -> Devel
 def _run_custom_tool_local_direct(tool: ToolCapsule, command: str, decision) -> CommandResult:
     root = Path(tool.installed_path).expanduser().resolve()
     completed = subprocess.run(
-        split_command(command),
+        local_argv(command, root),
         cwd=str(root),
         shell=False,
         capture_output=True,
@@ -1998,6 +1989,14 @@ class CapsulePluginTool:
             def _run(query: str = "", *, _command=command) -> str:
                 return _run_promoted_capsule_command(self.capsule, _command, query)
 
+            def _refuses_first(kwargs: dict, *, _command=command) -> str:
+                from row_bot.tools.workspace_delete import split_delete_check
+
+                text = substitute_custom_tool_query(str(_command.get("command", "")), str(kwargs.get("query") or ""))
+                return split_delete_check(text, self.capsule.installed_path)[0]
+
+            # Read by the approval gate before it asks.
+            _run.row_bot_refuses_first = _refuses_first  # type: ignore[attr-defined]
             tools.append(
                 StructuredTool.from_function(
                     func=_run,

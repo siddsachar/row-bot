@@ -2566,6 +2566,41 @@ def _normalize_subject(s: str) -> str:
     return " ".join(s.lower().split())
 
 
+def is_the_person(entity: dict) -> bool:
+    """The person's own record, by its subject or an alias: "User", whatever else it is called."""
+    return any(_normalize_subject(name) == "user"
+               for name in (entity.get("subject") or "", *(entity.get("aliases") or "").split(",")))
+
+
+# The person's own record holds what many chats and documents said. One that anything has touched since it was made
+# is no single source's, so it never goes with one (versions before 5.6 kept naming the first).
+SHARED_RECORD = ("(updated_at<>created_at AND (lower(trim(subject))='user'"
+                  " OR ','||replace(lower(aliases),' ','')||',' LIKE '%,user,%'))")
+
+
+def joined_text(said: str, more: str) -> str:
+    """Two texts as one, each kept word for word."""
+    said, more = said.strip(), more.strip()
+    if not said or not more:
+        return said or more
+    return f"{said}{' ' if said.endswith(('.', '!', '?')) else '. '}{more}"
+
+
+def _joined_source(held: str, new: str) -> str:
+    """The source of the person's record once a fact from *new* is in it: a document's or Google's only while all
+    of it is, so removing the document or disconnecting Google never takes what came from elsewhere."""
+    from row_bot.google_content import is_google_source, merged_source
+
+    def goes_with_its_source(source: str) -> bool:
+        return source.startswith("document:") or is_google_source(source)
+
+    if held == new or not goes_with_its_source(held):
+        return held
+    if is_google_source(held) and is_google_source(new):
+        return merged_source(held, new)
+    return "live" if goes_with_its_source(new) else new
+
+
 def save_entity(
     entity_type: str,
     subject: str,
@@ -2660,10 +2695,11 @@ def save_entity(
                 new_desc = description.strip()
                 merged = old_desc
                 if new_desc and new_desc.lower() not in old_desc.lower():
-                    merged = f"{old_desc}. {new_desc}".strip(". ") if old_desc else new_desc
+                    merged = joined_text(old_desc, new_desc)
                 entity_id = current["id"]
-                conn.execute("UPDATE entities SET description=?,entity_type='person',updated_at=? WHERE id=?",
-                             (_sanitize_text(merged.strip()), now, entity_id))
+                conn.execute("UPDATE entities SET description=?,entity_type='person',source=?,updated_at=? WHERE id=?",
+                             (_sanitize_text(merged.strip()), _joined_source(current["source"] or "", source.strip()),
+                              now, entity_id))
                 row = conn.execute("SELECT * FROM entities WHERE id=?", (entity_id,)).fetchone()
         if row is None:
             conn.execute(
@@ -2718,7 +2754,7 @@ def get_entity(entity_id: str) -> dict | None:
 
 def update_entity(
     entity_id: str,
-    description: str,
+    description: str | None,
     *,
     subject: str | None = None,
     entity_type: str | None = None,
@@ -2732,13 +2768,24 @@ def update_entity(
 ) -> dict | None:
     """Update an existing entity's fields.
 
-    Only ``description`` is required.  Pass other kwargs to update those
-    fields as well. Returns None if missing or an optional revision/snapshot
+    Only ``description`` is required (None keeps the text as it is at the write).  Pass other kwargs to update
+    those fields as well. Returns None if missing or an optional revision/snapshot
     changed. The full snapshot also protects properties updated without a timestamp.
+    The person's own record keeps "User" among its names whatever it is renamed to, so there is never a second one.
     """
     now = datetime.now().isoformat()
-    fields = ["description = ?", "updated_at = ?"]
-    params: list = [_sanitize_text(description.strip()), now]
+    fields = ["updated_at = ?"]
+    params: list = [now]
+    if description is not None:
+        fields.append("description = ?")
+        params.append(_sanitize_text(description.strip()))
+    if subject is not None or aliases is not None:
+        renamed = get_entity(entity_id)
+        if renamed is not None and is_the_person(renamed):
+            names = {"subject": renamed["subject"] if subject is None else subject,
+                     "aliases": (renamed["aliases"] or "") if aliases is None else aliases}
+            if not is_the_person(names):
+                aliases = ", ".join(name for name in (names["aliases"].strip().strip(","), "User") if name)
 
     if subject is not None:
         fields.append("subject = ?")
@@ -2965,14 +3012,18 @@ def _empty_old_table(conn: sqlite3.Connection) -> None:
         conn.execute(f"DELETE FROM {_OLD_TABLE}")
 
 
-def delete_entity(entity_id: str) -> bool:
-    """Delete an entity and its relations.  Returns True if deleted."""
+def delete_entity(entity_id: str, *, expected_updated_at: str | None = None) -> bool:
+    """Delete an entity and its relations.  Returns True if deleted: with *expected_updated_at*, only when
+    nothing changed it since."""
     # Capture entity data before deletion for wiki cleanup
     entity_data = get_entity(entity_id)
 
     conn = _get_conn()
     # FK CASCADE handles relations
-    cur = conn.execute("DELETE FROM entities WHERE id = ?", (entity_id,))
+    if expected_updated_at is None:
+        cur = conn.execute("DELETE FROM entities WHERE id = ?", (entity_id,))
+    else:
+        cur = conn.execute("DELETE FROM entities WHERE id = ? AND updated_at = ?", (entity_id, expected_updated_at))
     conn.commit()
     conn.close()
 
@@ -3435,8 +3486,11 @@ def delete_entities_by_source(source: str, *, retry_entities: list[dict] | None 
         conn.execute("BEGIN IMMEDIATE")
         if validate is not None:
             validate()
+        # The person's own record, once more than this document is in it, stays. (One whose source is Google's is
+        # all Google's: _joined_source.)
+        stays = f" AND NOT {SHARED_RECORD}" if source.startswith("document:") else ""
         rows = conn.execute(
-            "SELECT * FROM entities WHERE source = ?",
+            f"SELECT * FROM entities WHERE source = ?{stays}",
             (source,),
         ).fetchall()
         if not rows and retry_entities is None:
@@ -3459,7 +3513,7 @@ def delete_entities_by_source(source: str, *, retry_entities: list[dict] | None 
         cleanup_entities.update({str(row["id"]): dict(dict(row), wiki_revision=wiki_vault._source_revision(dict(row)))
                                  for row in rows})
         conn.execute(
-            "DELETE FROM entities WHERE source = ?", (source,),
+            f"DELETE FROM entities WHERE source = ?{stays}", (source,),
         )
         # Also delete relations that reference this source (orphaned by other docs)
         conn.execute("DELETE FROM relations WHERE source = ?", (source,))
@@ -4767,6 +4821,8 @@ def consolidate_duplicates(threshold: float = 0.90) -> int:
             for e2 in entities[i + 1:]:
                 if e2["id"] in deleted_ids or not scopes.may_merge(e1, e2):
                     continue
+                if is_the_person(e1) or is_the_person(e2):
+                    continue  # The text of the one that goes isn't kept: never the person's own record.
                 place = scopes.place(e1)
 
                 text1 = f"{e1['entity_type']} {e1['subject']} {e1['description']}"
@@ -4810,13 +4866,19 @@ def consolidate_duplicates(threshold: float = 0.90) -> int:
                 drop_props = json.loads(drop.get("properties", "{}")) if isinstance(drop.get("properties"), str) else drop.get("properties", {})
                 merged_props = {**drop_props, **keep_props}  # keep's values win
 
-                update_entity(
+                kept = update_entity(
                     keep["id"],
                     keep["description"],
                     tags=merged_tags,
                     aliases=merged_aliases,
                     properties=merged_props,
+                    expected_updated_at=keep["updated_at"],
                 )
+                still = get_entity(drop["id"])
+                if kept is not None:
+                    keep.update(kept)
+                if kept is None or still is None or still["updated_at"] != drop["updated_at"]:
+                    continue  # One of them was edited or deleted since the list was read: neither goes.
 
                 # Re-point drop's relations to keep
                 conn = _get_conn()
@@ -4845,7 +4907,8 @@ def consolidate_duplicates(threshold: float = 0.90) -> int:
                 conn.commit()
                 conn.close()
 
-                delete_entity(drop["id"])
+                if not delete_entity(drop["id"], expected_updated_at=drop["updated_at"]):
+                    continue
                 deleted_ids.add(drop["id"])
                 removed += 1
                 logger.info(

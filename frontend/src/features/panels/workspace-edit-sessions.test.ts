@@ -248,7 +248,7 @@ it('auth loss clears contents and late completion cannot resurrect them under re
   state.handshake = {
     client_session_id: 'new-session',
     server_epoch: 'epoch',
-    instance_id: 'instance',
+    instance_id: 'another-instance',
   };
   emit();
   response.resolve({ status: 'completed', workspace_edit: saved });

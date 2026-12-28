@@ -1263,6 +1263,10 @@ def build_create_skill_proposal(
     )
 
 
+def _instructions_digest(skill: Any) -> str:
+    return hashlib.sha256(str(skill.instructions or "").encode("utf-8")).hexdigest()
+
+
 def build_patch_skill_proposal(
     *,
     target_skill: str,
@@ -1278,6 +1282,8 @@ def build_patch_skill_proposal(
         "target_skill": target_skill,
         "updated_instructions": str(updated_instructions or ""),
         "reason": str(reason or ""),
+        # The skill as it was when this was written: applied later, it must not undo an edit made since.
+        "written_for": _instructions_digest(skill) if skill else "",
     }
     return create_proposal(
         insight_ids=insight_ids or [],
@@ -1663,6 +1669,11 @@ def apply_proposal(
             "validation": validation,
         }
 
+    edited = _patch_skill_edited_since(proposal) if proposal_type == "patch_skill" else ""
+    if edited:  # Before any card: nobody is asked to approve what won't be done.
+        update_proposal_status(proposal_id, "failed", error=edited)
+        return {"ok": False, "message": edited, "action_run": None}
+
     if require_approval and proposal_type in MUTATING_PROPOSAL_TYPES:
         blocked = gate_action(
             {
@@ -1819,6 +1830,24 @@ def _backup_skill_content(skill: Any, action_id: str, reason: str) -> str:
     return str(backup_path)
 
 
+def _patch_skill_edited_since(proposal: dict[str, Any]) -> str:
+    """Why a skill change isn't applied: the skill was edited after it was written, so it isn't the change the
+    card shows. One saved before 5.6 says what it was written for only by its preview. "" when it still is."""
+    payload = _safe_payload(proposal.get("payload"))
+    skill = _resolve_skill(str(payload.get("target_skill") or payload.get("name") or "").strip())
+    if not skill:
+        return ""
+    if payload.get("written_for"):
+        same = payload["written_for"] == _instructions_digest(skill)
+    elif "updated_instructions" in payload:
+        now = build_skill_diff_preview(skill.name, _updated_instructions_for_patch(skill, payload))
+        same = now["diff"] == _safe_payload(proposal.get("preview")).get("diff", now["diff"])
+    else:
+        same = True
+    return "" if same else (f"{skill.display_name} was edited after this change was written, so nothing was changed. "
+                            "Suggest the change again for the skill as it is now.")
+
+
 def _apply_patch_skill(proposal: dict[str, Any], action_id: str) -> dict[str, Any]:
     payload = _safe_payload(proposal.get("payload"))
     target = str(payload.get("target_skill") or payload.get("name") or "").strip()
@@ -1831,6 +1860,9 @@ def _apply_patch_skill(proposal: dict[str, Any], action_id: str) -> dict[str, An
         raise ValueError("Skills module not available") from exc
     if is_tool_guide(skill):
         raise ValueError("Tool guides cannot be patched through skill proposals.")
+    edited = _patch_skill_edited_since(proposal)  # Again: it may have been edited while the card waited.
+    if edited:
+        raise ValueError(edited)
     updated = _updated_instructions_for_patch(skill, payload)
     reason = str(payload.get("reason") or proposal.get("rationale") or "")
     rollback_ref = _backup_skill_content(skill, action_id, reason)

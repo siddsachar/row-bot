@@ -812,7 +812,7 @@ def _dedup_and_save(
 
     Returns the number of new/updated memories + relations.
     """
-    from row_bot.memory import save_memory, find_by_subject, update_memory
+    from row_bot.memory import find_by_subject, get_memory, save_memory, update_memory
     import row_bot.knowledge_graph as kg
 
     categories = _extraction_categories()  # never self_knowledge: those are Learning's lessons
@@ -969,12 +969,21 @@ def _dedup_and_save(
                 if content_changed or update_kwargs:
                     try:
                         update_kwargs["properties"] = _merge_properties(existing, properties)
-                        update_memory(
+                        if update_memory(
                             existing["id"],
                             merged_content,
+                            expected_updated_at=existing["updated_at"],
                             **update_kwargs,
                             **strict,
-                        )
+                        ) is None:
+                            # Edited or deleted while the two were compared: what is there stays as it is, and
+                            # something it doesn't say is saved on its own.
+                            now = get_memory(existing["id"])
+                            if not content_changed or (now and content.lower() in (now.get("content") or "").lower()):
+                                continue
+                            existing = save_memory(category, subject, content, tags="", source=source,
+                                                   properties=properties, **strict)
+                            subject_to_id[kg._normalize_subject(subject)] = existing["id"]
                         saved_count += 1
                         logger.info(
                             "Updated memory %s via extraction",
@@ -995,15 +1004,15 @@ def _dedup_and_save(
                     )
                     subject_to_id[kg._normalize_subject(subject)] = result["id"]
 
-                    # If we created a new entity with aliases, update it
-                    if new_aliases:
+                    # If we created a new entity with aliases, update it. Saving under "User" adds to the person's
+                    # own record instead, which keeps its words, names and source.
+                    if new_aliases and result["created_at"] == result["updated_at"]:
                         try:
                             update_memory(
                                 result["id"],
-                                content,
+                                result["content"],
+                                expected_updated_at=result["updated_at"],
                                 aliases=new_aliases,
-                                source=source,
-                                properties=properties,
                                 **strict,
                             )
                             for alias in new_aliases.split(","):

@@ -5,6 +5,9 @@ One folder of the data folder per kind of removal (``FOLDERS``); each copy is on
 so :func:`schedule` sweeps at start-up and while Row-Bot runs, whatever else they do. Only the recorded date
 counts, never the file's own, which a sync or a restore changes; one too far ahead to be right waits first, since
 the clock may be what is wrong. Logs name a copy, never what it holds.
+
+What a version before 5.6 kept goes no sooner than 30 days after 5.6 first ran (:func:`first_days`): it can be the
+only place where an earlier text of a memory still is.
 """
 from __future__ import annotations
 
@@ -32,6 +35,9 @@ FOLDERS = (FORGOTTEN, DOCUMENT_REMOVALS)
 SWEEP_HOURS = 6
 _WRITING = "tmp-"
 _WRITING_SECONDS = 3600  # A copy still being written after this long was cut short.
+FIRST_DAYS = "kept_copies_first_days.json"  # In the data folder: how long 5.6 has run on it.
+_LONGEST_STEP = 7 * 24 * 3600.0  # The longest time between two sweeps that is taken at its word.
+_RECEIPTS = ("memory_import", "memory_review")
 _WAITING = ".wait"  # Beside a copy dated too far ahead: how long it has waited (see _waited).
 
 
@@ -150,6 +156,58 @@ def _waited(path: Path, moment: float) -> float:
     return waited
 
 
+def _first_days() -> dict[str, Any] | None:
+    try:
+        state = read(folder(FIRST_DAYS))
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        logger.warning("How long this version has run can't be read (%s): earlier copies stay", type(error).__name__)
+        return None
+    good = state is not None and all(isinstance(state.get(name), float) and math.isfinite(state[name])
+                                     for name in ("waited", "seen")) and isinstance(state.get("held"), list)
+    return state if good else None
+
+
+def first_days() -> bool:
+    """Whether what a version before 5.6 kept stays for now: until 5.6 has run on this data folder for 30 days."""
+    state = _first_days()
+    return state is None or state["waited"] < KEEP_SECONDS
+
+
+def held_from_before(name: str) -> bool:
+    """Whether the receipt *name* (``memory_review/<run>``) was there when the 30 days began, so stays while they
+    last."""
+    state = _first_days()
+    return state is None or (state["waited"] < KEEP_SECONDS and name in state["held"])
+
+
+def _count_first_days(moment: float) -> None:
+    """Add the time since the last sweep. It is added up, not counted from a date, so starting twice changes nothing
+    and a clock years ahead can't end the 30 days. A gap of more than a week can be a clock put right, or weeks in an
+    earlier version: the first adds nothing, each later one a week, so they end for someone who is seldom here too.
+    A copy an earlier version makes meanwhile gets 30 days of its own."""
+    from row_bot.memory_backups import MADE
+
+    if moment < MADE:
+        return  # Before this version was made: the clock is behind, and says nothing.
+    state = _first_days()
+    step = moment - state["seen"] if state else 0.0
+    if state is None:
+        held = [f"{name}/{entry.name}" for name in _RECEIPTS if folder(name).is_dir() for entry in folder(name).iterdir()]
+        state = {"waited": 0.0, "held": held, "gap": False}
+    else:
+        gap = step > _LONGEST_STEP
+        if gap:
+            step = _LONGEST_STEP if state.get("gap") else 0.0
+        elif step < 0:
+            step = SWEEP_HOURS * 3600.0  # As in _waited.
+        state = {"waited": state["waited"] + step, "held": state["held"], "gap": gap or bool(state.get("gap"))}
+    if state["waited"] >= KEEP_SECONDS:
+        state["held"] = []
+    write(folder(FIRST_DAYS), {"schema_version": 1, **state, "seen": float(moment)})
+
+
 def _due(path: Path, moment: float) -> bool:
     if path.name.startswith(_WRITING):
         return abs(moment - path.stat().st_mtime) > _WRITING_SECONDS
@@ -161,6 +219,8 @@ def _due(path: Path, moment: float) -> bool:
 
         # Without its record nothing would ever delete the files, so it is never just dropped.
         return not removed_copies.is_record(path) or removed_copies.redate(path, held)
+    if path.parent == folder(DOCUMENT_REMOVALS) and held.get("before_update") is True and first_days():
+        return False
     if goes_at(held) is None:
         logger.warning("The kept copy %s is deleted before its time: %s", path.name,
                        "its content isn't readable" if held is None else "it has no usable date")
@@ -184,6 +244,10 @@ def sweep() -> int:
     again at the next sweep, and never stops the others."""
     moment = now()
     removed = 0
+    try:
+        _count_first_days(moment)
+    except OSError as error:
+        logger.warning("How long this version has run can't be saved (%s)", type(error).__name__)
     for name in FOLDERS:
         try:
             entries = [entry for entry in folder(name).iterdir() if entry.is_file() and not entry.is_symlink()]

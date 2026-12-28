@@ -113,6 +113,10 @@ def get_dynamic_state() -> str:
                      "their original, its channels deliver to an outbox that reaches no one, and the sign-ins "
                      "they lent it are theirs to use here. The web, the browser and files outside its "
                      "workspace are real.")
+        from row_bot.github_account import resolve_github_token
+        if not resolve_github_token(include_cli=False).configured:
+            from row_bot.sandbox_places import HOW_TO_LEND
+            parts.append(f"- GitHub: {HOW_TO_LEND} Say so when a task needs it; public repositories work without.")
 
     # Current model: this turn's own (a chat's chosen model), else the default. An Opus chat was told it ran
     # on the default GPT model (R12).

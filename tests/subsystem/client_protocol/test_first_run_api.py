@@ -278,6 +278,25 @@ def test_local_models_carry_stars_and_suggested_picks(tmp_path, monkeypatch, fak
     assert "removed:1b" not in rows and "recommended" not in rows["nomic-embed-text:latest"]
 
 
+def test_setup_puts_the_newer_of_two_versions_of_one_size_first(tmp_path, monkeypatch, fake_ollama):
+    """U48: qwen3.6:27b stood above qwen3.8:27b, as Ollama lists them by when they were pulled."""
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(models, "is_tool_compatible", lambda name: True)
+
+    def recommended(*names):
+        fake_ollama.update(running=True, models=list(names))
+        return [row["name"] for row in client_first_run.detect_local_runtime()["models"] if row.get("recommended")]
+
+    assert recommended("qwen3.6:27b-q4_K_M", "qwen3.8:27b", "qwen3.5:9b") == [
+        "qwen3.8:27b", "qwen3.6:27b-q4_K_M", "qwen3.5:9b"]
+    # Size still comes first, other families keep their place, and 3.10 is newer than 3.9.
+    assert recommended("qwen3.8:9b", "qwen3.6:27b") == ["qwen3.6:27b", "qwen3.8:9b"]
+    assert recommended("qwen3.9:27b", "gemma4:27b", "qwen3.10:27b") == ["qwen3.10:27b", "gemma4:27b", "qwen3.9:27b"]
+    # The saved default stays first, whatever its version.
+    (tmp_path / "model_settings.json").write_text(json.dumps({"model": "model:ollama:qwen3.6:27b"}), encoding="utf-8")
+    assert recommended("qwen3.6:27b", "qwen3.8:27b")[0] == "qwen3.6:27b"
+
+
 def test_setup_suggests_the_most_capable_models_and_never_an_uncensored_variant(tmp_path, monkeypatch, fake_ollama):
     """N16: a fresh profile suggested an "abliterated" DeepSeek and mistral:7b ahead of qwen3.8:27b."""
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))

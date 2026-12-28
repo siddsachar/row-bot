@@ -12,6 +12,7 @@ from typing import Callable
 from urllib.parse import urlsplit
 
 from row_bot.developer import storage
+from row_bot.sandbox_places import github_variables
 from row_bot.developer.client_workspace import (
     AuthorizedWorkspaceFolder, EmptyWorkspaceRecovery, WorkspaceRegistration,
     _choice, _directory_identity, _empty_folder_name, _empty_parent,
@@ -159,7 +160,7 @@ def clone_selected_repository(
                 ['git', '-c', 'protocol.ext.allow=never', '-c', 'protocol.file.allow=never',
                  'clone', '--', source, str(target)],
                 cwd=str(parent), check=True, capture_output=True, text=True, timeout=600,
-                env={**os.environ, 'GIT_TERMINAL_PROMPT': '0', 'GCM_INTERACTIVE': 'never'},
+                env={**os.environ, **github_variables(), 'GIT_TERMINAL_PROMPT': '0', 'GCM_INTERACTIVE': 'never'},
             )
         except (OSError, subprocess.SubprocessError):
             raise CloneCreationError('workspace_clone_unconfirmed', recovery) from None

@@ -28,7 +28,11 @@ REASON_CHARS = 16_000
 # What one card shows of all its actions together, and how many it can list.
 ACTIONS_CHARS = 64_000
 ACTIONS_MAX = 200
+# The same for Review, which shows all of it. Nothing people ask for is as long as this.
+WHOLE_CHARS = 1_000_000
+WHOLE_ACTIONS = 5_000
 STREAMED_CHARS = 1024
+STREAMED_MEMORY = 4096
 
 
 def _words(value: Any, maximum: int = REASON_CHARS) -> str:
@@ -39,13 +43,14 @@ def _words(value: Any, maximum: int = REASON_CHARS) -> str:
     return text[:maximum - len(note)].rstrip() + note
 
 
-def listed_actions(actions: list[str]) -> list[str]:
+def listed_actions(actions: list[str], *, whole: bool = False) -> list[str]:
     """Every action on one card: the long ones share what the short ones leave, so a long one never hides another."""
-    more = len(actions) - ACTIONS_MAX
+    most = WHOLE_ACTIONS if whole else ACTIONS_MAX
+    more = len(actions) - most
     if more > 0:
-        actions = [*actions[:ACTIONS_MAX - 1],
+        actions = [*actions[:most - 1],
                    f"And {more + 1} more actions that don't fit on this card. Approve covers them too."]
-    left, share = ACTIONS_CHARS, REASON_CHARS
+    left, share = (WHOLE_CHARS, WHOLE_CHARS) if whole else (ACTIONS_CHARS, REASON_CHARS)
     for count, words in zip(range(len(actions), 0, -1), sorted(actions, key=len)):
         if len(words) > left // count:
             share = min(share, left // count)
@@ -54,16 +59,17 @@ def listed_actions(actions: list[str]) -> list[str]:
     return [_words(words, share) for words in actions]
 
 
-def _action_words(item: Mapping[str, Any]) -> str:
+def _action_words(item: Mapping[str, Any], *, whole: bool = False) -> str:
     """One action of several on a card, saying by itself what it does: its own question or its app, then what is
     sent or run."""
     from row_bot.application.conversation_traces import app_of_tool
-    from row_bot.approval_messages import plain_tool_call
+    from row_bot.approval_messages import plain_tool_call, said_in_full
 
     tool = str(item.get("tool") or item.get("name") or "")
     app = app_of_tool(tool, words=True)
     lead = _text(item.get("question"), 240) or (f"{app['name']} · {app['tool']}" if app and app.get("tool") else "")
-    said = item.get("description") or item.get("reason") or ("" if lead else plain_tool_call(tool, {}))
+    said = ((said_in_full(item)[0] if whole else item.get("description") or item.get("reason"))
+            or ("" if lead else plain_tool_call(tool, {})))
     return _text("\n".join(part for part in (lead, str(said).strip()) if part), len(lead) + len(str(said)) + 1)
 
 
@@ -73,12 +79,54 @@ def streamed_context(projected: Mapping[str, Any]) -> dict[str, Any]:
     short = {key: value for key, value in projected.items() if key not in {"actions", "sandbox_keep", "x_post", "app_only"}}
     if len(short["reason"]) > STREAMED_CHARS:
         short["reason"] = short["reason"][:STREAMED_CHARS - 1].rstrip() + "…"
+    if len(short.get("memory_text") or "") > STREAMED_MEMORY:
+        short["memory_text"] = short["memory_text"][:STREAMED_MEMORY - 1].rstrip() + "…"
     return short
 
 
-def project_approval_context(value: Any, *, fallback_reason: str = "") -> dict[str, Any]:
-    """Expose only reviewed, size-bounded interrupt metadata."""
+# A card from before Row-Bot restarted: a yes to it writes nothing and asks again (``filesystem_tool``).
+CHANGE_GONE = ("Row-Bot restarted since it asked, so what changes can't be shown now. Approve, and Row-Bot asks again "
+               "with the change before it writes anything.")
 
+
+def waiting_file_changes(value: Any) -> list[str]:
+    """What the files a waiting card is about would change, one entry for each, from memory: the stored card names
+    the file only. Read when the person opens the card, and never streamed or kept with it."""
+    from row_bot import waiting_changes
+    from row_bot.tools.approval_gate import asked_alone
+
+    items = value if isinstance(value, list) else [value]
+    alone = asked_alone(items)
+    shown: list[str] = []
+    for item in items if alone is None else [alone]:
+        if not isinstance(item, Mapping) or not isinstance(item.get("file_change"), Mapping):
+            continue
+        words = waiting_changes.words_of(str(item.get("binding") or ""))
+        if words is None:
+            lead = [] if len(items) == 1 else [_text(item.get("question"), 240)]
+            words = ("\n".join([*lead, CHANGE_GONE]),)
+        shown += words
+    return shown
+
+
+# What a card shortens, and Review doesn't.
+SHORTENED = ("question", "reason", "actions", "setting_change")
+
+
+def whole_cut(value: Any, projected: Mapping[str, Any]) -> bool:
+    """Whether even Review doesn't have all of it: something was shortened before the card was made."""
+    from row_bot.approval_messages import is_cut, said_in_full
+
+    items = [item for item in (value if isinstance(value, list) else [value]) if isinstance(item, Mapping)]
+    return (any(not said_in_full(item)[1] or any(is_cut(str(words)) for words in item.get("actions") or ())
+                for item in items)
+            or len(projected["reason"]) >= WHOLE_CHARS)
+
+
+def project_approval_context(value: Any, *, fallback_reason: str = "", whole: bool = False) -> dict[str, Any]:
+    """Expose only reviewed, size-bounded interrupt metadata. *whole*: for Review, with every word of what is asked."""
+
+    from row_bot.approval_messages import said_in_full
     from row_bot.questions import question_item
     from row_bot.tools.approval_gate import app_only_card, asked_alone
 
@@ -92,14 +140,15 @@ def project_approval_context(value: Any, *, fallback_reason: str = "") -> dict[s
     tool_name = _text(item.get("tool") or item.get("name"), 180)
     action_label = canonical_tool_name(tool_name) if tool_name else "Requested action"
     # One yes covers every action asked together, so the card names each of them.
-    actions = listed_actions([_action_words(entry) for entry in items if isinstance(entry, Mapping)] if len(items) > 1 else
-                      [str(entry) for entry in item.get("actions") or [] if _words(entry)])
+    actions = listed_actions(
+        [_action_words(entry, whole=whole) for entry in items if isinstance(entry, Mapping)] if len(items) > 1 else
+        [str(entry) for entry in item.get("actions") or [] if _words(entry)], whole=whole)
     reason = _words(
         "\n".join(f"{number}. {words}" for number, words in enumerate(actions, 1))
-        or item.get("description")
-        or item.get("reason")
+        or (said_in_full(item)[0] if whole else item.get("description") or item.get("reason"))
         or fallback_reason
-        or "This action requires approval under the current policy."
+        or "This action requires approval under the current policy.",
+        WHOLE_CHARS if whole else REASON_CHARS,
     )
     risk = _text(item.get("risk_class") or item.get("risk"), 32).casefold()
     if risk not in _RISK_CLASSES:
@@ -139,7 +188,8 @@ def project_approval_context(value: Any, *, fallback_reason: str = "") -> dict[s
     asked = reviewer_reason(item)
     if asked:  # Under Auto: why the reviewer asked the person rather than approving.
         projected["reviewer_reason"] = _text(asked, 240)
-    question = _words(item.get("question"), 240) if len(items) == 1 else f"Allow these {len(items)} actions?"
+    question = (_words(item.get("question"), WHOLE_CHARS if whole else 240) if len(items) == 1
+                else f"Allow these {len(items)} actions?")
     if question:  # Written by the tool (never the model), e.g. naming the local address it opens.
         projected["question"] = question
     verb = item.get("approve_verb") if len(items) == 1 else None
@@ -150,7 +200,7 @@ def project_approval_context(value: Any, *, fallback_reason: str = "") -> dict[s
     if folder:
         projected["folder"] = folder
     memory = item.get("memory_save") if len(items) == 1 else None
-    memory_text = _text(memory.get("text"), 4096) if isinstance(memory, Mapping) else ""
+    memory_text = _words(memory.get("text"), WHOLE_CHARS) if isinstance(memory, Mapping) else ""
     if memory_text:
         # A memory write in an incognito chat (N11): the exact text, Save or Don't save, the person's alone.
         # No reviewer was asked: the card says why in its own question.
@@ -166,7 +216,7 @@ def project_approval_context(value: Any, *, fallback_reason: str = "") -> dict[s
         projected["app"] = app
     change = item.get("change")
     if isinstance(change, Mapping) and len(items) == 1 and tool_name == "row_bot_update_setting":
-        card = _setting_change_card(change)
+        card = _setting_change_card(change, whole=whole)
         if card:  # The change in words, with its row (self system).
             projected["setting_change"] = card
     sandbox = item.get("sandbox") if len(items) == 1 else None
@@ -261,15 +311,16 @@ def _x_post_card(post: Mapping[str, Any]) -> dict[str, Any] | None:
 _SETTINGS_HREF = re.compile(r"^/settings/[A-Za-z0-9/?=&#._:-]{0,189}$")
 
 
-def _setting_change_card(change: Mapping[str, Any]) -> dict[str, Any] | None:
+def _setting_change_card(change: Mapping[str, Any], *, whole: bool = False) -> dict[str, Any] | None:
     """A setting change as its card shows it, checked field by field; None without a name or new value."""
-    label, after = _text(change.get("label"), 120), _words(change.get("after"), 240)
+    most = WHOLE_CHARS if whole else 240
+    label, after = _text(change.get("label"), 120), _words(change.get("after"), most)
     if not label or not after:
         return None
     href = _text(change.get("href"), 200)
     card = {"label": label, "where": _text(change.get("where"), 200),
             "href": href if _SETTINGS_HREF.fullmatch(href) else "",
-            "before": _words(change.get("before"), 240), "after": after}
+            "before": _words(change.get("before"), most), "after": after}
     action = change.get("action")
     if isinstance(action, Mapping) and not card["before"]:
         # An action (nothing it was): its card asks "{after}?" with its own verb, never one guessed from words.

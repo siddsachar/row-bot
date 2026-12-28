@@ -16,6 +16,7 @@ import {
   SHARED_KEY_FROM,
 } from '../../ui/format';
 import { ExternalLink, KeyRound, RefreshCw, Trash2, X } from 'lucide-react';
+import KeptKeys from './KeptKeys';
 import {
   keyFormatHint,
   keyFormatWarning,
@@ -287,12 +288,19 @@ export default function ProviderSettingsEditor(
       if (!alive(generation)) return;
       if (result.provider_id !== providerId)
         throw { code: 'operation_uncertain' };
-      // A result without the provider's name keeps the one shown (I1).
-      setSnapshot(
-        result.display_name && result.display_name !== providerId
-          ? result
-          : { ...result, display_name: snapshot.display_name },
-      );
+      // A result without the provider's name keeps the one shown (I1). It says
+      // nothing of older keys either: they are still kept, and none is in use.
+      setSnapshot({
+        ...result,
+        display_name:
+          result.display_name && result.display_name !== providerId
+            ? result.display_name
+            : snapshot.display_name,
+        kept_keys: snapshot.kept_keys?.map((key) => ({
+          ...key,
+          in_use: false,
+        })),
+      });
       setPending(null);
       session.resolved();
       setNotice(
@@ -447,6 +455,13 @@ export default function ProviderSettingsEditor(
                     </Button>
                   )}
                 </div>
+                <KeptKeys
+                  keys={snapshot.kept_keys}
+                  onChanged={(_, restored) => {
+                    if (restored) onSaved(snapshot);
+                    setReload((value) => value + 1);
+                  }}
+                />
               </>
             )}
           </>

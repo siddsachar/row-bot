@@ -13,6 +13,7 @@ import zipfile
 
 import pytest
 
+from tests.helpers.kept_copies import first_days_over
 from tests.subsystem.data.test_document_copies import _job, _plant, ingestion  # noqa: F401
 from tests.subsystem.data.test_document_copies import _removal as _finished
 
@@ -125,6 +126,7 @@ def test_copies_an_earlier_version_kept_start_their_30_days_at_the_update(kept):
     _sweep()
     assert source.exists() and all(folder.is_dir() for folder in old)
     clock[0] = START + 30 * DAY
+    first_days_over()
     _sweep()
     assert not source.exists() and not any(folder.exists() for folder in old)
     (copy,) = removed_copies.kept()
@@ -488,6 +490,9 @@ def test_a_damaged_list_set_aside_goes_30_days_after_the_update(kept):
     _sweep()
     assert all(damaged.is_file() for damaged in old)
     clock[0] = START + 30 * DAY
+    _sweep()  # The computer's clock was weeks behind at the first start, and is right now.
+    assert all(damaged.is_file() for damaged in old) and {copy.deleted_on for copy in removed_copies.kept()} == {""}
+    first_days_over()
     _sweep()
     assert not any(damaged.exists() for damaged in old) and removed_copies.kept() == []
     assert all(file.is_file() for file in theirs)

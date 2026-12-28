@@ -15,7 +15,7 @@ from row_bot.providers.selection import format_model_choice_label, model_ref, pr
 
 CATALOG_SURFACES = ("chat", "vision", "image", "video", "voice")
 MISSING_METADATA_REASON = "No saved details for this model yet. Refresh the catalog."
-CUSTOM_ENDPOINT_NOT_CHECKED_REASON = "Row-Bot hasn't checked this server yet. Probe it in Settings › Models."
+CUSTOM_ENDPOINT_NOT_CHECKED_REASON = "Row-Bot checks this model when you first use it."
 CUSTOM_ENDPOINT_CHECK_FAILED_REASON = "This server didn't pass Row-Bot's check. Probe it again in Settings › Models."
 logger = logging.getLogger(__name__)
 _AGENT_MODE_MIN_CONTEXT = 32_000
@@ -330,6 +330,12 @@ def project_saved_catalog_readiness(rows: Iterable[CatalogModelRow]) -> list[Cat
     return projected
 
 
+def waits_for_first_check(row: Any) -> bool:
+    """A server's model Row-Bot has not checked yet: not ready, and still a choice, as its first message runs
+    the check (``custom.check_before_first_use``)."""
+    return bool(row.configured and row.installed and row.status_reason == CUSTOM_ENDPOINT_NOT_CHECKED_REASON)
+
+
 def picker_options(
     rows: Iterable[Any], surface: str, current: str = "", *, favourites: Collection[str] | None = None,
 ) -> list[dict[str, Any]]:
@@ -362,9 +368,10 @@ def picker_options(
     options = []
     for row in rows:
         known = bool(row.categories)
+        usable = row.runtime_ready or (surface == "chat" and waits_for_first_check(row))
         listed = (starred_for_job(row) or (row.offered and surface == "chat")
                   or (row.provider_id not in choosing and known and surface in row.categories
-                      and row.configured and row.runtime_ready and row.installed))
+                      and row.configured and usable and row.installed))
         if row.selection_ref != current and (not listed or (known and surface not in row.categories)):
             continue
         unavailable, reason = None, ""
@@ -374,7 +381,7 @@ def picker_options(
             unavailable, reason = "metadata_missing", MISSING_METADATA_REASON
         elif surface not in row.categories:
             unavailable, reason = "unavailable", f"This model can't be used for {surface}."
-        elif not (row.runtime_ready and row.installed):
+        elif not (usable and row.installed):
             unavailable, reason = "unavailable", row.status_reason
         if row.provider_id not in names:
             names[row.provider_id] = provider_display_label(row.provider_id)

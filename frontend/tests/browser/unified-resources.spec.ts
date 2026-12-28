@@ -25,6 +25,8 @@ import {
   leavePanels,
   openAddResource,
   revealContext,
+  pointOnCanvas,
+  settledCanvas,
 } from './unified-helpers';
 
 // Playwright's built-in blocker reads a forbidden getter in opaque srcdoc.
@@ -374,6 +376,7 @@ test(
   { tag: '@phone' },
   async ({ page }, info) => {
     const conversation = await newConversation(page);
+    // The window closes on each design and opens fresh for the next (U22).
     for (const [index, name] of [
       'First target Deck',
       'Second target Deck',
@@ -383,10 +386,6 @@ test(
         name: 'Add resource',
         exact: true,
       });
-      if (index)
-        await setup
-          .getByRole('button', { name: 'Create another', exact: true })
-          .click();
       await setup
         .getByRole('textbox', { name: 'Name (optional)', exact: true })
         .fill(name);
@@ -400,10 +399,7 @@ test(
               .resource_bindings.length,
         )
         .toBe(index + 1);
-      await expect(
-        setup.getByText(/^(Design ready|Code folder ready)$/),
-      ).toBeVisible();
-      await page.keyboard.press('Escape');
+      await expect(setup).toBeHidden();
       await leavePanels(page);
     }
     const targets = (await conversationState(page, conversation)).conversation
@@ -537,33 +533,58 @@ test('optional first-draft provider failure preserves the confirmed Deck and nev
   await expect(composer(page)).toHaveValue(
     'Unsent chat draft survives first-draft failure',
   );
+  // Opened again, the form starts fresh: nothing of the Deck that was made, and nothing made by opening it.
   await openAddResource(page);
-  await setup
-    .getByRole('button', { name: 'Check generation', exact: true })
-    .click();
   await expect(
-    setup.getByText('Generation request accepted.', { exact: true }),
-  ).toBeVisible();
+    setup.getByRole('textbox', { name: 'Name (optional)', exact: true }),
+  ).toHaveValue('');
+  await expect(
+    setup.getByRole('textbox', { name: 'Brief (optional)', exact: true }),
+  ).toHaveValue('');
+  await expect(
+    setup.getByRole('button', { name: 'Create Deck', exact: true }),
+  ).toBeEnabled();
+  await page.keyboard.press('Escape');
+  await expect(setup).toBeHidden();
+  const calls = async () =>
+    (await fixtureState(page)).calls.filter(
+      (item) => item.conversation_id === conversation,
+    );
   const after = await conversationState(page, conversation);
   expect(after.conversation.resource_bindings).toEqual(
     before.conversation.resource_bindings,
   );
-  const calls = (await fixtureState(page)).calls.filter(
-    (item) => item.conversation_id === conversation,
-  );
-  expect(calls).toHaveLength(1);
-  expect(calls[0].accepted_binding_ids).toEqual([
+  const first = await calls();
+  expect(first).toHaveLength(1);
+  expect(first[0].accepted_binding_ids).toEqual([
     before.conversation.resource_bindings[0].binding_id,
   ]);
+  await screenshot(page, info, 'confirmed-deck-after-generation-failure');
+
+  // The chat is where the draft is tried again, once and only when the person asks.
+  const resume = page
+    .locator('.turn-notice')
+    .getByRole('button', { name: 'Resume', exact: true });
+  await expect(resume).toBeEnabled();
+  await resume.click();
+  await expect.poll(async () => (await calls()).length).toBe(2);
+  await expect.poll(async () => (await calls()).at(-1)?.quiesced).toBe(true);
+  await expect(resume).toHaveCount(0);
+  const resumed = await conversationState(page, conversation);
+  expect(resumed.conversation.resource_bindings).toEqual(
+    before.conversation.resource_bindings,
+  );
+  await expect(composer(page)).toHaveValue(
+    'Unsent chat draft survives first-draft failure',
+  );
   await writeEvidence(info, 'first-draft-partial-failure', {
     conversation,
-    bindings: after.conversation.resource_bindings,
-    generation: calls[0].generation_id,
+    bindings: resumed.conversation.resource_bindings,
+    generation: first[0].generation_id,
     providerInvocations: 1,
     draft: 'retained',
-    receipt: 'accepted despite later provider failure',
+    again: 'one more call, by Resume',
   });
-  await screenshot(page, info, 'confirmed-deck-after-generation-failure');
 });
 
 test('Context creates and reuses a Deck in ordinary conversations', async ({
@@ -584,11 +605,8 @@ test('Context creates and reuses a Deck in ordinary conversations', async ({
   await dialog
     .getByRole('button', { name: 'Create Deck', exact: true })
     .click();
-  await expect(
-    dialog.getByText(/^(Design ready|Code folder ready)$/),
-  ).toBeVisible();
+  await expect(dialog).toBeHidden();
   await expect(page).toHaveURL(new RegExp(`/conversations/${original}$`));
-  await page.keyboard.press('Escape');
   await leavePanels(page);
   const created = await conversationState(page, original);
   expect(created.conversation.resource_bindings).toHaveLength(1);
@@ -609,11 +627,8 @@ test('Context creates and reuses a Deck in ordinary conversations', async ({
     await dialog
       .getByRole('button', { name: 'Add to this conversation', exact: true })
       .click();
-    await expect(
-      dialog.getByText(/^(Design ready|Code folder ready)$/),
-    ).toBeVisible();
+    await expect(dialog).toBeHidden();
     await expect(page).toHaveURL(new RegExp(`/conversations/${fresh}$`));
-    await page.keyboard.press('Escape');
     await leavePanels(page);
     expect(
       (await conversationState(page, fresh)).conversation.resource_bindings[0]
@@ -834,10 +849,7 @@ test(
               .resource_bindings.length,
         )
         .toBe(1);
-      await expect(
-        dialog.getByText(/^(Design ready|Code folder ready)$/),
-      ).toBeVisible();
-      await page.keyboard.press('Escape');
+      await expect(dialog).toBeHidden();
       if (page.viewportSize()!.width < 1024)
         await page
           .getByRole('button', { name: 'Back to conversation', exact: true })
@@ -847,9 +859,6 @@ test(
 
       await openAddResource(page);
       dialog = page.getByRole('dialog', { name: 'Add resource', exact: true });
-      await dialog
-        .getByRole('button', { name: 'Create another', exact: true })
-        .click();
       await dialog
         .getByRole('radio', { name: 'Code folder', exact: true })
         .click();
@@ -872,10 +881,7 @@ test(
               .resource_bindings.length,
         )
         .toBe(2);
-      await expect(
-        dialog.getByText(/^(Design ready|Code folder ready)$/),
-      ).toBeVisible();
-      await page.keyboard.press('Escape');
+      await expect(dialog).toBeHidden();
       if (page.viewportSize()!.width < 1024)
         await page
           .getByRole('button', { name: 'Back to conversation', exact: true })
@@ -1218,3 +1224,93 @@ test(
     }
   },
 );
+
+test.describe('text in a design', () => {
+  test.use({ hasTouch: true });
+
+  test('a double-click or double-tap edits it, one click offers to ask about it', async ({
+    page,
+  }, testInfo) => {
+    testInfo.annotations.push({
+      type: 'expected-console-error',
+      description: JSON.stringify({
+        signature:
+          'Failed to load resource: the server responded with a status of 409 (Conflict)',
+        count: 4,
+        upTo: true,
+        owner: 'Design panel reads',
+        fixture:
+          'A panel read for the version before a save answers 409 and the panel reads the new one',
+      }),
+    });
+    await newConversation(page);
+    await openAddResource(page);
+    const setup = page.getByRole('dialog', {
+      name: 'Add resource',
+      exact: true,
+    });
+    await setup
+      .getByRole('combobox', { name: 'Design type', exact: true })
+      .selectOption('deck');
+    await setup
+      .getByRole('button', { name: 'Create Deck', exact: true })
+      .click();
+    await expect(setup).toBeHidden();
+    const region = page.getByRole('region', {
+      name: 'Design preview',
+      exact: true,
+    });
+    const frame = region.locator('iframe[title*=" preview: "]');
+    const text = frame.contentFrame().locator('[data-row-bot-text]').first();
+    const prompt = region.getByRole('textbox', {
+      name: 'Ask Row-Bot to change this',
+    });
+    await region.getByRole('radio', { name: 'Edit', exact: true }).click();
+    await expect(frame).toHaveAttribute('sandbox', 'allow-scripts');
+
+    // Real presses at the pace of a person's double-click, on text that isn't
+    // selected: every save shows a new page, with nothing selected in it.
+    const press = {
+      mouse: async (x: number, y: number) => page.mouse.click(x, y),
+      touch: async (x: number, y: number) => page.touchscreen.tap(x, y),
+    };
+    for (const [by, pause] of [
+      ['mouse', 100],
+      ['mouse', 250],
+      ['mouse', 450],
+      ['touch', 200],
+    ] as const) {
+      await settledCanvas(region, frame);
+      const [x, y] = await pointOnCanvas(frame, text);
+      await press[by](x, y);
+      await page.waitForTimeout(pause);
+      await press[by](x, y);
+      await expect(text).toHaveAttribute('contenteditable', 'true');
+      // Past the moment the prompt would have taken the keyboard.
+      await page.waitForTimeout(700);
+      await expect(prompt).toHaveCount(0);
+      await page.keyboard.press('ControlOrMeta+a');
+      const words = `By ${by} after ${pause}`;
+      await page.keyboard.type(words);
+      await expect(text).toHaveText(words);
+      await page.keyboard.press('Enter');
+      await expect(frame).toHaveAttribute('srcdoc', new RegExp(words));
+    }
+
+    // One click: the prompt is there, and typing goes to it straight away.
+    await settledCanvas(region, frame);
+    await page.mouse.click(...(await pointOnCanvas(frame, text)));
+    await page.keyboard.type('Shorter', { delay: 60 });
+    await expect(prompt).toHaveValue('Shorter');
+    await expect(prompt).toBeFocused();
+    await expect(text).toHaveText('By touch after 200');
+    await screenshot(page, testInfo, 'design-ask-prompt');
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await screenshot(page, testInfo, 'design-ask-prompt-dark');
+    await page.mouse.dblclick(...(await pointOnCanvas(frame, text)));
+    await expect(text).toHaveAttribute('contenteditable', 'true');
+    await screenshot(page, testInfo, 'design-text-editing-dark');
+    await page.emulateMedia({ colorScheme: 'light' });
+    await screenshot(page, testInfo, 'design-text-editing');
+  });
+});

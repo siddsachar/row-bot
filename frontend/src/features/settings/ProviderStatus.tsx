@@ -541,13 +541,15 @@ export default function ProviderStatus({
         (item.id === 'local' &&
           (localServers.length > 0 || (!hideLocal && !!onDownload))),
   );
+  const SERVER = 'OpenAI-compatible server';
   // The other tabs a search matches on: the search reads the whole gallery (F6).
   const elsewhere = (id: string) =>
     find.trim()
       ? tabs.filter(
           (item) =>
             item.id !== id &&
-            (found(item.id).length > 0 ||
+            ((item.id === 'server' && matches(SERVER)) ||
+              found(item.id).length > 0 ||
               foundServers(item.id).length > 0 ||
               offerDownload(item.id)),
         )
@@ -994,7 +996,7 @@ export default function ProviderStatus({
               id: item.id,
               label: item.label,
               content:
-                item.id === 'server' ? (
+                item.id === 'server' && matches(SERVER) ? (
                   <ul className="settings-provider-options">
                     <li>
                       <button
@@ -1002,6 +1004,7 @@ export default function ProviderStatus({
                         className="settings-provider-option"
                         onClick={() => {
                           setAdding(false);
+                          setFind('');
                           onAddServer?.();
                         }}
                       >
@@ -1009,7 +1012,7 @@ export default function ProviderStatus({
                           <Network size={16} aria-hidden />
                         </span>
                         <span className="settings-provider-copy">
-                          <strong>OpenAI-compatible server</strong>
+                          <strong>{SERVER}</strong>
                           <small>Its address, and a key if it needs one</small>
                         </span>
                         <ChevronRight size={16} aria-hidden />

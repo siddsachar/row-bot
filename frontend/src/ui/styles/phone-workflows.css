@@ -175,10 +175,6 @@
   flex: 1;
   min-width: 0;
 }
-.phone-workflow-phrases-row > .icon-action {
-  flex: none;
-  margin-bottom: 26px;
-}
 /* Its Project (P11): the editor's picker, with the same tick to save it. */
 .phone-workflow-project {
   display: flex;

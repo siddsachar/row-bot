@@ -1,4 +1,12 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import {
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type CSSProperties,
+  type Ref,
+} from 'react';
+import { flushSync } from 'react-dom';
 import { ArrowUp, X } from 'lucide-react';
 import { IconButton } from '../../ui/primitives';
 import type { ArtifactBridgeRect } from './artifact-bridge';
@@ -12,6 +20,9 @@ export type DesignSelectionState = {
   /** The preview the element was picked on; a new preview drops it. */
   revision: string;
 };
+
+/** What the page asks of the prompt: take the keyboard, and what was typed. */
+export type DesignAskHandle = { take: (typed: string) => void };
 
 export type AskOutcome = 'sent' | 'drafted' | 'unavailable';
 
@@ -75,8 +86,13 @@ const CARD_HEIGHT = 44;
  * Edit mode: the element picked on the canvas gets a label and an anchored
  * "Ask Row-Bot to change this…" prompt. Coordinates come from the sandboxed
  * preview (its own pixels), scaled like the frame.
+ *
+ * The prompt shows with the first click but leaves the keyboard and the pointer
+ * to the page until the page says no second click came (`take`): a double-click
+ * edits the text.
  */
 export default function DesignSelection({
+  ref,
   selection,
   scale,
   offset,
@@ -85,6 +101,7 @@ export default function DesignSelection({
   onAsk,
   onClose,
 }: {
+  ref?: Ref<DesignAskHandle>;
   selection: DesignSelectionState;
   scale: number;
   offset: { left: number; top: number };
@@ -105,10 +122,37 @@ export default function DesignSelection({
     setStatus(null);
   }
   const card = useRef<HTMLFormElement>(null);
+  // Every click selects anew, also on the same element.
+  const [taken, setTaken] = useState<DesignSelectionState | null>(null);
+  const ready = taken === selection;
+  // Where the page's letters end. They were all typed before the field had the
+  // keyboard, so a late one goes there, in front of what the field took since.
+  const pageEnd = useRef<{ of: DesignSelectionState; at: number }>(null);
+  useImperativeHandle(
+    ref,
+    () => ({
+      take(typed) {
+        const value = input.current?.value ?? '';
+        const at =
+          pageEnd.current?.of === selection
+            ? Math.min(pageEnd.current.at, value.length)
+            : value.length;
+        pageEnd.current = { of: selection, at: at + typed.length };
+        // Drawn before the field has the keyboard: the next letter is typed
+        // after these, never over them.
+        flushSync(() => {
+          setTaken(selection);
+          if (typed) setText(value.slice(0, at) + typed + value.slice(at));
+        });
+        input.current?.focus({ preventScroll: true });
+      },
+    }),
+    [selection],
+  );
   useEffect(() => {
-    input.current?.focus({ preventScroll: true });
-    card.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
-  }, [key]);
+    if (ready)
+      card.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [ready]);
   const rect = selection.rect;
   const box = rect
     ? {
@@ -177,6 +221,7 @@ export default function DesignSelection({
       <form
         ref={card}
         className="design-ask"
+        data-ready={ready}
         style={cardStyle}
         role="group"
         aria-label={`Selected ${label.toLowerCase()}`}

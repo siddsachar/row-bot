@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import {
   Ban,
   Check,
@@ -36,6 +36,8 @@ import {
   useCopyFeedback,
 } from '../../ui/primitives';
 import { copyText } from '../../platform/clipboard';
+import { absoluteTime, dateFormat } from '../../ui/format';
+import { PHONE_LAYOUT, useMedia } from '../../ui/use-media';
 import { When } from '../../ui/When';
 import { SettingsGroup, SettingsItem, StatusLine } from './anatomy';
 import './payments.css';
@@ -460,6 +462,7 @@ export default function PaymentsSettings({ io: given }: { io?: PaymentsIO }) {
       {adding && (
         <AllowanceSheet
           currency={view.currency}
+          limit={view.monthly_limit}
           onClose={() => setAdding(false)}
           onSave={async (allowance) => {
             await run('allowance', () => io.addAllowance(allowance));
@@ -474,6 +477,16 @@ export default function PaymentsSettings({ io: given }: { io?: PaymentsIO }) {
 /** A saved time (seconds) as the ISO string `When` reads. */
 function iso(seconds: number) {
   return new Date(seconds * 1000).toISOString();
+}
+
+/** The day an allowance ends ("Mar 28, 2027"): "until in 3 months" isn't a time. */
+function UntilDate({ seconds }: { seconds: number }) {
+  const at = new Date(seconds * 1000);
+  return (
+    <time dateTime={at.toISOString()} title={absoluteTime(at)}>
+      {dateFormat({ dateStyle: 'medium' }).format(at)}
+    </time>
+  );
 }
 
 function money(amount: string, currency: string) {
@@ -616,8 +629,15 @@ function AllowanceRow({
           }
           more={[
             <>
-              {allowance.ended ? 'Ended ' : 'Until '}
-              <When value={iso(allowance.ends_at)} />
+              {allowance.ended ? (
+                <>
+                  Ended <When value={iso(allowance.ends_at)} />
+                </>
+              ) : (
+                <>
+                  Until <UntilDate seconds={allowance.ends_at} />
+                </>
+              )}
             </>,
           ]}
         >
@@ -697,12 +717,13 @@ function TurnOnSheet({
 }) {
   const [limit, setLimit] = useState('');
   const [currency, setCurrency] = useState(initialCurrency || 'GBP');
+  const phone = useMedia(PHONE_LAYOUT);
   const [saving, setSaving] = useState(false);
   const ready = /^\d{1,9}(\.\d{1,2})?$/.test(limit.trim()) && Number(limit) > 0;
   return (
     <ModalTask
       open
-      kind="sheet"
+      kind={phone ? 'sheet' : 'dialog'}
       title="Turn on Payments"
       description="Choose the most Row-Bot may pay in a calendar month. Even with your OK, it never pays more unless you raise it."
       onOpenChange={(open) => {
@@ -755,12 +776,19 @@ function TurnOnSheet({
   );
 }
 
+/** An amount of money above nothing, as a person types it. */
+const paysSomething = (value: string) =>
+  /^\d{1,9}(\.\d{1,2})?$/.test(value.trim()) && Number(value) > 0;
+
 function AllowanceSheet({
   currency,
+  limit,
   onClose,
   onSave,
 }: {
   currency: string;
+  /** The monthly limit for every payment together: no allowance goes past it. */
+  limit: string;
   onClose(): void;
   onSave(allowance: PaymentsAllowanceWrite): Promise<void>;
 }) {
@@ -769,17 +797,39 @@ function AllowanceSheet({
   const [month, setMonth] = useState('');
   const [days, setDays] = useState(91);
   const [saving, setSaving] = useState(false);
-  const amount = /^\d{1,9}(\.\d{1,2})?$/;
-  const ready =
-    /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(host.trim()) &&
-    amount.test(each.trim()) &&
-    amount.test(month.trim()) &&
-    Number(each) > 0 &&
-    Number(month) >= Number(each);
+  const phone = useMedia(PHONE_LAYOUT);
+  const noteId = useId();
+  // A pasted address counts as its shop, as it does when it is saved.
+  const shop = host
+    .trim()
+    .replace(/^https?:\/\//i, '')
+    .split('/')[0];
+  const missing = [
+    !shop && 'the shop',
+    !each.trim() && 'the most for a payment',
+    !month.trim() && 'the most for a month',
+  ].filter(Boolean);
+  // Why it can't be saved yet: what is wrong before what is missing.
+  const problem =
+    shop && !/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(shop)
+      ? 'Enter the shop’s whole web address, such as tesco.com.'
+      : (each.trim() && !paysSomething(each)) ||
+          (month.trim() && !paysSomething(month))
+        ? 'Enter amounts as numbers above 0, such as 90 or 12.50.'
+        : each.trim() && month.trim() && Number(month) < Number(each)
+          ? `The amount for a month must cover one payment of ${money(each.trim(), currency)}.`
+          : missing.length && missing.length < 3
+            ? `Still to fill in: ${missing.join(' and ')}.`
+            : '';
+  const ready = !problem && !missing.length;
+  const capped =
+    ready && limit && Number(month) > Number(limit)
+      ? `Your monthly limit is ${money(limit, currency)}, so Row-Bot won’t pay more than that in a month, even with this allowance.`
+      : '';
   return (
     <ModalTask
       open
-      kind="sheet"
+      kind={phone ? 'sheet' : 'dialog'}
       title="Let Row-Bot pay a shop without asking"
       description="Row-Bot still asks if the total is higher, the shop’s address changes, or you’ve reached your monthly limit."
       onOpenChange={(open) => {
@@ -793,7 +843,7 @@ function AllowanceSheet({
           if (!ready || saving) return;
           setSaving(true);
           void onSave({
-            payee_host: host.trim(),
+            payee_host: shop,
             per_payment: each.trim(),
             per_month: month.trim(),
             days,
@@ -835,11 +885,19 @@ function AllowanceSheet({
             ))}
           </Select>
         </Field>
+        <p id={noteId} className="payments-sheet-note" role="status">
+          {problem || capped}
+        </p>
         <div className="button-row">
           <Button type="button" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" variant="primary" disabled={!ready || saving}>
+          <Button
+            type="submit"
+            variant="primary"
+            disabled={!ready || saving}
+            aria-describedby={noteId}
+          >
             Save allowance
           </Button>
         </div>

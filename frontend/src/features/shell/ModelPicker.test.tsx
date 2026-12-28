@@ -160,7 +160,7 @@ it('carries a cloud or local glyph and never says Ready for an unavailable model
 
 it('says why on the unavailable pill when it is focused, without opening the picker', async () => {
   const reason =
-    "Row-Bot hasn't checked this server yet. Probe it in Settings › Models";
+    "This server didn't pass Row-Bot's check. Probe it again in Settings › Models";
   const { onOpenChange } = show(
     'model:custom_openai_vllm:qwen3-0.6b',
     { state: 'unavailable', reason, fix: 'choose', local: true },
@@ -185,6 +185,19 @@ it('says why on the unavailable pill when it is focused, without opening the pic
     `Model: qwen3-0.6b · Unavailable — ${reason}`,
   );
   expect(onOpenChange).not.toHaveBeenCalled();
+});
+
+it('shows a model waiting for its check as one to write to, and says so when asked', () => {
+  show('model:custom_openai_vllm:qwen3-0.6b', {
+    state: 'checking',
+    reason: 'Row-Bot is checking this model. You can send your message now',
+    fix: null,
+    local: true,
+  });
+  expect(within(pill()).queryByRole('img', { name: 'Unavailable' })).toBeNull();
+  expect(pill()).toHaveAccessibleDescription(
+    'Model: qwen3-0.6b · Row-Bot is checking this model. You can send your message now',
+  );
 });
 
 it('says Chat only when tools are off', () => {
@@ -846,4 +859,34 @@ it('opens a local model’s own settings from the picker, and offers none for a 
     />,
   );
   expect(screen.queryByRole('button', { name: /^Settings for/ })).toBeNull();
+});
+
+it("offers Chat only where it says the model can't use tools, and only then", () => {
+  const reason =
+    "It can't use tools; switch to Chat only or choose another model";
+  const status = {
+    state: 'unavailable',
+    reason,
+    fix: 'choose',
+    local: true,
+  } as const;
+  const onChatOnly = vi.fn();
+  const chatOnly = models.map((model) =>
+    model.provider_id === 'ollama' ? { ...model, chat_only: true } : model,
+  );
+  const { onOpenChange, unmount } = show('model:ollama:qwen3.8:27b', status, {
+    models: chatOnly,
+    runtimeMode: 'agent',
+    open: true,
+    onChatOnly,
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Switch to Chat only' }));
+  expect(onChatOnly).toHaveBeenCalledOnce();
+  expect(onOpenChange).toHaveBeenCalledWith(false);
+  unmount();
+  // A model that is unavailable for another reason has no such way out.
+  show('model:ollama:qwen3.8:27b', status, { open: true, onChatOnly });
+  expect(
+    screen.queryByRole('button', { name: 'Switch to Chat only' }),
+  ).toBeNull();
 });

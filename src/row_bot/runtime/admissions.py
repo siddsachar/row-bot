@@ -30,6 +30,10 @@ SENDS = ("conversation.submit", "conversation.steer", "conversation.resume")
 _OWN_RECOVERY = ("integrations.plan", "workspace.undo.", "mcp.auth.", "mcp.runtime.",
                  "mcp.configuration.secret_migration", "plugin.lifecycle.", "skill.hub.maintenance")
 _UNFINISHED = "(status NOT IN ('completed','rejected') OR status IS NULL)"
+# In a command's saved result: it has nothing to write until the person has answered (a sign-in in their browser), so
+# until ``hold_target`` the next change on its target doesn't wait for it.
+WAITS_FOR_PERSON = "_waits_for_person"
+_HOLDS = ("COALESCE(json_extract(CASE WHEN json_valid(result_json) THEN result_json END,'$." + WAITS_FOR_PERSON + "'),0)=0")
 _CLOSED = -1.0  # owner_birth of a command that start-up found with nothing running it.
 
 
@@ -206,8 +210,8 @@ def claim_command(owner_id: str, key: str, command: dict, target: str, *, exclus
                 raise AdmissionError(failure["code"], failure.get("current_revision"))
             raise AdmissionError("operation_uncertain")
         if exclusive_target and any(_keeps_target(row) for row in conn.execute(
-            f"SELECT owner_id,key,type,owner_pid,owner_birth FROM client_commands WHERE target=? AND {_UNFINISHED}",
-            (target,)) if not same_type or row["type"] == command["type"]):
+            f"SELECT owner_id,key,type,owner_pid,owner_birth FROM client_commands WHERE target=? AND {_UNFINISHED} "
+            f"AND {_HOLDS}", (target,)) if not same_type or row["type"] == command["type"]):
             raise AdmissionError("operation_pending")
         try:
             if initial_result is not None and type(initial_result) is not dict:
@@ -319,8 +323,28 @@ def target_held(target: str, *, excluding: tuple[str, str] | None = None) -> boo
         if "owner_pid" not in _columns(conn):  # Not opened by this version yet: nothing says what runs.
             return conn.execute(f"SELECT 1 FROM client_commands WHERE target=? AND {_UNFINISHED}", (target,)).fetchone() is not None
         return any(_keeps_target(row) for row in conn.execute(
-            f"SELECT owner_id,key,type,owner_pid,owner_birth FROM client_commands WHERE target=? AND {_UNFINISHED}", (target,))
+            f"SELECT owner_id,key,type,owner_pid,owner_birth FROM client_commands WHERE target=? AND {_UNFINISHED} "
+            f"AND {_HOLDS}", (target,))
             if (row["owner_id"], row["key"]) != excluding)
+
+
+def hold_target(owner_id: str, key: str) -> bool:
+    """A command that waited for the person has their answer and is about to write: from now on it keeps its target as
+    any other does. False while another command still keeps it."""
+    with transaction() as conn:
+        mine = conn.execute(f"SELECT target,result_json FROM client_commands WHERE owner_id=? AND key=? AND {_UNFINISHED}",
+                            (owner_id, key)).fetchone()
+        if mine is None:
+            raise AdmissionError("operation_uncertain")
+        if any(_keeps_target(row) for row in conn.execute(
+                f"SELECT owner_id,key,type,owner_pid,owner_birth FROM client_commands WHERE target=? AND {_UNFINISHED} "
+                f"AND {_HOLDS}", (mine["target"],)) if (row["owner_id"], row["key"]) != (owner_id, key)):
+            return False
+        result = json.loads(mine["result_json"])
+        result.pop(WAITS_FOR_PERSON, None)
+        conn.execute("UPDATE client_commands SET result_json=? WHERE owner_id=? AND key=?",
+                     (json.dumps(result, separators=(",", ":")), owner_id, key))
+    return True
 
 
 def _columns(conn: sqlite3.Connection) -> set[str]:

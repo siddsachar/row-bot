@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-import base64
+import functools
 import hashlib
 import json
 import logging
 import mimetypes
 import pathlib
+from collections.abc import Callable
 from typing import Optional
 
 from langchain_core.tools import StructuredTool
@@ -39,15 +40,22 @@ from row_bot.designer.render_assets import (
     restore_inline_asset_sources,
 )
 from row_bot.designer.session import (
+    DesignerProjectGone,
+    changed_by_words,
+    changing_design,
     get_active_project,
     get_ui_active_project,
-    get_undo_stack,
+    mark_page_read,
+    mark_pages_listed,
+    page_moved,
+    pages_rearranged,
     prepare_project_mutation,
-    set_active_project,
+    save_from_chat as save_project,
+    unread_pages,
 )
 from row_bot.designer.references import find_project_reference
 from row_bot.designer.state import DesignerAsset, DesignerProject, DesignerPage, BrandConfig, ASPECT_RATIOS, CANVAS_PRESETS
-from row_bot.designer.storage import save_asset_bytes, save_project
+from row_bot.designer.storage import StaleDesignerProjectError, save_asset_bytes
 
 logger = logging.getLogger(__name__)
 
@@ -60,11 +68,57 @@ def _require_project() -> DesignerProject:
     """Return active project or raise."""
     project = get_active_project()
     if project is None:
-        raise ValueError(
-            "No designer project is currently open. "
-            "Please open or create a project first."
-        )
+        raise ValueError("This conversation has no design to work on.")
     return project
+
+
+def _changes(func: Callable[..., str]) -> Callable[..., str]:
+    """A call that changes the design: it reads and writes with nobody else saving in between.
+
+    Not for the part of a call that waits for a model, a renderer or the network (see ``changing_design``);
+    those do that part first, then make their change to the design as it is by then.
+    """
+
+    @functools.wraps(func)
+    def run(*args, **kwargs) -> str:
+        try:
+            with changing_design() as changed:
+                answer = func(*args, **kwargs)
+        except (DesignerProjectGone, StaleDesignerProjectError) as exc:
+            return f"Error: {exc}"
+        except OSError:
+            logger.exception("Designer change could not be saved")
+            return "Error: the design couldn't be saved, so nothing was changed."
+        if not changed:
+            return answer
+        return (f"{answer}\nNote: since you last read them, these pages were changed by someone else: "
+                f"{', '.join(changed)}. Your change was added to theirs. Read a page with "
+                "designer_get_page_html before you rewrite it, and keep their changes.")
+
+    return run
+
+
+# Said without the new order, and the chat isn't taken to know it: other calls of the same step were written
+# with the old one too, and would otherwise go through to the wrong page.
+_MOVED = (
+    "nothing was changed. Pages were added, removed or moved since you last saw the list, so an index may be another "
+    "page now. Read the list with designer_get_project, then call again."
+)
+
+
+def _unread_error(project: DesignerProject, page_ids: set[str]) -> str:
+    """Why a whole page isn't written over a version this chat hasn't read, and what to do."""
+    pages = ", ".join(f'{index} "{page.title}" ({changed_by_words(project, page.route_id)})'
+                      for index, page in enumerate(project.pages) if page.route_id in page_ids)
+    return (
+        f"Error: nothing was changed. Since you last read them, these pages were changed by someone else: {pages}. "
+        "Read each with designer_get_page_html, keep those changes, then call again."
+    )
+
+
+def _page_index_now(project: DesignerProject, page_id: str) -> int:
+    """Where a page is in the design as it is now, or -1 when it is gone."""
+    return next((index for index, page in enumerate(project.pages) if page.route_id == page_id), -1)
 
 
 def _unresolved_asset_placeholder_error(placeholders: list[str]) -> str:
@@ -180,9 +234,11 @@ def _build_asset_fragment(
     return wrapped_fragment, asset.id
 
 
-def _resolve_page_index(project: DesignerProject, page_index: int) -> int:
+def _resolve_page_index(project: DesignerProject, page_index: int, *, reading: bool = False) -> int:
     if page_index == -1:
         page_index = project.active_page
+    elif not reading and page_moved(project, page_index):
+        raise ValueError(_MOVED)
     if page_index < 0:
         page_index = len(project.pages) + page_index
     if page_index < 0 or page_index >= len(project.pages):
@@ -190,14 +246,19 @@ def _resolve_page_index(project: DesignerProject, page_index: int) -> int:
     return page_index
 
 
+@_changes
 def _set_pages(pages: list[dict]) -> str:
     """Replace ALL pages in the active project."""
     project = _require_project()
     if not pages:
         return "Error: pages list cannot be empty."
+    unread = unread_pages(project)
+    if unread:
+        return _unread_error(project, unread)
+    if pages_rearranged(project):
+        return f"Error: {_MOVED}"
     source_htmls = [page.html for page in project.pages]
     is_app_mockup = normalize_designer_mode(project.mode) == "app_mockup"
-    _pre_mutate(project, "set_pages")
     new_pages = []
     for i, p in enumerate(pages):
         html = p.get("html", "")
@@ -218,20 +279,28 @@ def _set_pages(pages: list[dict]) -> str:
         if unresolved_placeholders:
             return _unresolved_asset_placeholder_error(unresolved_placeholders)
         new_pages.append(DesignerPage(html=html, title=title, notes=notes))
+    _pre_mutate(project, "set_pages")
     project.pages = new_pages
     project.active_page = 0
     save_project(project)
     return f"Set {len(new_pages)} pages. Preview updated."
 
 
+@_changes
 def _update_page(index: int, html: str = "", title: Optional[str] = None,
                  notes: Optional[str] = None, append_html: str = "") -> str:
     """Update a single page's HTML (and optionally title/notes); ``append_html`` adds sections to the end."""
     project = _require_project()
+    if page_moved(project, index):
+        return f"Error: {_MOVED}"
     if index < 0:
         index = len(project.pages) + index
     if index < 0 or index >= len(project.pages):
         return f"Error: page index {index} out of range (0\u2013{len(project.pages) - 1})."
+    page_id = project.pages[index].route_id
+    # Adding a section keeps what is there; anything else would put back what this chat last read.
+    if (html or title is not None or notes is not None) and page_id in unread_pages(project):
+        return _unread_error(project, {page_id})
     if append_html and not html:
         # A long page is written in parts, so no single call runs past a provider's time limit (B324).
         current = project.pages[index].html
@@ -262,12 +331,15 @@ def _update_page(index: int, html: str = "", title: Optional[str] = None,
     return f"Updated page {index + 1}: \"{page_title}\". Preview refreshed."
 
 
+@_changes
 def _add_page(html: str, title: str, index: int = -1,
               notes: str = "") -> str:
     """Insert a new page at the given position (-1 = append)."""
     project = _require_project()
     if not html:
         return "Error: html cannot be empty."
+    if index != -1 and pages_rearranged(project):
+        return f"Error: {_MOVED}"
     html = sanitize_agent_html(html)
     source_htmls = [page.html for page in project.pages]
     html = restore_inline_asset_sources(html, source_htmls)
@@ -320,16 +392,19 @@ def approval_summary(tool_name: str, args: dict) -> str:
     return f"Delete page {index + 1}{f', “{title}”,' if title else ''} from {project.name}"
 
 
+@_changes
 def _delete_page(index: int) -> str:
     """Remove a page by index."""
     project = _require_project()
     if len(project.pages) <= 1:
         return "Error: cannot delete the last remaining page."
-    _pre_mutate(project, "delete_page")
+    if page_moved(project, index):
+        return f"Error: {_MOVED}"
     if index < 0:
         index = len(project.pages) + index
     if index < 0 or index >= len(project.pages):
         return f"Error: page index {index} out of range (0–{len(project.pages) - 1})."
+    _pre_mutate(project, "delete_page")
     removed = project.pages.pop(index)
     # Adjust active_page to keep tracking the correct page
     if index < project.active_page:
@@ -340,10 +415,12 @@ def _delete_page(index: int) -> str:
     return f"Deleted page {index + 1}: \"{removed.title}\". Now {len(project.pages)} pages remain."
 
 
+@_changes
 def _move_page(from_index: int, to_index: int) -> str:
     """Move a page from one position to another."""
     project = _require_project()
-    _pre_mutate(project, "move_page")
+    if pages_rearranged(project):
+        return f"Error: {_MOVED}"
     n = len(project.pages)
     if from_index < 0:
         from_index = n + from_index
@@ -355,6 +432,7 @@ def _move_page(from_index: int, to_index: int) -> str:
         return f"Error: to_index {to_index} out of range (0–{n - 1})."
     if from_index == to_index:
         return "No change — source and target positions are the same."
+    _pre_mutate(project, "move_page")
     page = project.pages.pop(from_index)
     project.pages.insert(to_index, page)
     # Track active_page to follow the correct page after reorder
@@ -371,11 +449,13 @@ def _move_page(from_index: int, to_index: int) -> str:
 def _get_project() -> str:
     """Return a JSON summary of the current project state."""
     project = _require_project()
+    unread = unread_pages(project)
     pages_summary = []
     for i, p in enumerate(project.pages):
         pages_summary.append({
             "index": i,
             "title": p.title,
+            **({"changed_since_you_read_it": changed_by_words(project, p.route_id)} if p.route_id in unread else {}),
             "has_notes": bool(p.notes.strip()),
             "notes_word_count": len(p.notes.split()) if p.notes.strip() else 0,
             "html_length": len(p.html),
@@ -399,9 +479,11 @@ def _get_project() -> str:
         "references": [reference.to_summary_dict() for reference in project.references],
         "pages": pages_summary,
     }
+    mark_pages_listed(project)
     return json.dumps(summary, indent=2)
 
 
+@_changes
 def _rename_project(name: str) -> str:
     """Give the design a name; it shows in the panel and the conversation."""
     project = _require_project()
@@ -420,6 +502,7 @@ def _rename_project(name: str) -> str:
     return f'Renamed the design to "{cleaned}".'
 
 
+@_changes
 def _resize_project(preset: Optional[str] = None, aspect_ratio: Optional[str] = None) -> str:
     """Resize the project canvas using a preset or explicit aspect ratio."""
     project = _require_project()
@@ -437,15 +520,15 @@ def _resize_project(preset: Optional[str] = None, aspect_ratio: Optional[str] = 
             aspect_ratio=resolved_ratio,
             label=resolved_label,
             source="designer tool",
+            author="agent",
+            save=save_project,
         )
-    except Exception as exc:
+    except StaleDesignerProjectError:
+        raise
+    except Exception:
         logger.exception("Designer resize failed")
-        return f"Error resizing project: {exc}"
+        return "Error: the design couldn't be resized, so nothing was changed."
     return str(info["message"])
-    return (
-        f"Resized project to {resolved_label} ({resolved_ratio}) at "
-        f"{project.canvas_width}×{project.canvas_height}."
-    )
 
 
 def _get_reference(reference_ref: str) -> str:
@@ -464,7 +547,7 @@ def _get_page_html(page_index: int = -1) -> str:
 
     project = _require_project()
     try:
-        page_index = _resolve_page_index(project, page_index)
+        page_index = _resolve_page_index(project, page_index, reading=True)
     except ValueError as e:
         return f"Error: {e}"
 
@@ -475,6 +558,7 @@ def _get_page_html(page_index: int = -1) -> str:
         "notes": page.notes,
         "html": page.html,
     }
+    mark_page_read(project, page)
     return json.dumps(payload, indent=2)
 
 
@@ -488,6 +572,7 @@ def _generate_notes(page_index: int = -1) -> str:
         return f"Error: {e}"
 
     page = project.pages[page_index]
+    read = (page.html, page.title, page.notes)
     try:
         from row_bot.designer.ai_content import generate_speaker_notes
 
@@ -496,6 +581,21 @@ def _generate_notes(page_index: int = -1) -> str:
     except Exception as e:
         logger.exception("Failed to generate speaker notes")
         return f"Error generating speaker notes: {e}"
+    return _save_notes(page.route_id, read, notes)
+
+
+@_changes
+def _save_notes(page_id: str, read: tuple[str, str, str], notes: str) -> str:
+    """Save notes written for a page as it was *read*, unless it was changed or removed meanwhile."""
+
+    project = _require_project()
+    page_index = _page_index_now(project, page_id)
+    if page_index < 0:
+        return "Error: the page was removed while its notes were being written, so nothing was saved."
+    page = project.pages[page_index]
+    if (page.html, page.title, page.notes) != read:
+        return (f"Error: page {page_index + 1} was changed while its notes were being written, so they weren't "
+                "saved. Call again to write them for the page as it is now.")
 
     if not notes:
         return f"No speaker notes were generated for page {page_index + 1}."
@@ -514,6 +614,7 @@ def _bundled_font_names() -> list[str]:
     return bundled_families()
 
 
+@_changes
 def _set_brand(primary_color: Optional[str] = None,
                secondary_color: Optional[str] = None,
                accent_color: Optional[str] = None,
@@ -550,9 +651,9 @@ def _set_brand(primary_color: Optional[str] = None,
             problems.append(f"{name} must be one of {', '.join(choices)} (got {value!r}).")
     if problems:
         return "Error: nothing was changed. " + " ".join(problems)
+    _pre_mutate(project, "set_brand")
     if project.brand is None:
         project.brand = BrandConfig()
-    _pre_mutate(project, "set_brand")
     b = project.brand
     if primary_color is not None:
         b.primary_color = primary_color
@@ -606,6 +707,7 @@ def _set_brand(primary_color: Optional[str] = None,
     )
 
 
+@_changes
 def _insert_component(component_name: str, page_index: int = -1,
                       position: str = "bottom", target_selector: str = "",
                       target_ref: str = "", target_xpath: str = "",
@@ -648,7 +750,7 @@ def _critique_page(page_index: int = -1) -> str:
 
     project = _require_project()
     try:
-        page_index = _resolve_page_index(project, page_index)
+        page_index = _resolve_page_index(project, page_index, reading=True)
     except ValueError as e:
         return f"Error: {e}"
 
@@ -679,7 +781,7 @@ def _brand_lint(page_index: int = -1) -> str:
         report = lint_project(project)
     else:
         try:
-            idx = _resolve_page_index(project, page_index)
+            idx = _resolve_page_index(project, page_index, reading=True)
         except ValueError as e:
             return f"Error: {e}"
         findings = lint_page(project.pages[idx].html, brand=project.brand, page_index=idx)
@@ -699,6 +801,7 @@ def _brand_lint(page_index: int = -1) -> str:
     return json.dumps(report, indent=2)
 
 
+@_changes
 def _apply_repairs(page_index: int = -1, categories: Optional[list[str]] = None) -> str:
     """Apply safe deterministic repairs for critique categories on a page."""
     project = _require_project()
@@ -732,6 +835,11 @@ def _apply_repairs(page_index: int = -1, categories: Optional[list[str]] = None)
     )
 
 
+# What an export is, as its approval card says it (``filesystem_tool.ask_to_save``).
+_EXPORTED = {".html": "a web page of the design", ".pdf": "a new PDF", ".png": "a new picture",
+             ".zip": "a new ZIP of pictures", ".pptx": "a new presentation"}
+
+
 def _export(format: str, pages: Optional[str] = None, mode: Optional[str] = None) -> str:
     """Export the project. Supports pdf, html, png, pptx."""
     project = _require_project()
@@ -739,24 +847,35 @@ def _export(format: str, pages: Optional[str] = None, mode: Optional[str] = None
     supported = ("pdf", "html", "png", "pptx")
     if fmt not in supported:
         return f"Error: unsupported format '{format}'. Supported: {', '.join(supported)}."
+    from row_bot.data_paths import workspace_folder
+    from row_bot.designer.export import (
+        describe_export_destination,
+        export_pdf, export_html, export_png,
+        export_pptx_screenshot, export_pptx_structured,
+    )
+    from row_bot.tools.filesystem_tool import ask_to_save
+
+    folder = workspace_folder()
     try:
-        from row_bot.designer.export import (
-            describe_export_destination,
-            export_pdf, export_html, export_png,
-            export_pptx_screenshot, export_pptx_structured,
-        )
-        out_path = describe_export_destination(project, fmt, pages, mode if fmt == "pptx" else None)
+        out_path = describe_export_destination(project, fmt, pages, mode if fmt == "pptx" else None, folder)
+    except ValueError:
+        return _PAGES_ERROR
+    # Asked by the level like every tool that saves a file, before anything is made; its question is not an error.
+    _path, refusal = ask_to_save(str(out_path), str(folder), tool="designer_export", what=_EXPORTED[out_path.suffix])
+    if refusal:
+        return refusal
+    try:
         if fmt == "pdf":
-            data = export_pdf(project, pages)
+            data = export_pdf(project, pages, folder)
         elif fmt == "html":
-            data = export_html(project, pages)
+            data = export_html(project, pages, folder)
         elif fmt == "png":
-            data = export_png(project, pages)
+            data = export_png(project, pages, folder)
         elif fmt == "pptx":
             if mode and mode.lower() == "structured":
-                data = export_pptx_structured(project, pages)
+                data = export_pptx_structured(project, pages, folder)
             else:
-                data = export_pptx_screenshot(project, pages)
+                data = export_pptx_screenshot(project, pages, folder)
         actual_path = pathlib.Path(getattr(data, "saved_path", out_path))
         size_kb = len(data) / 1024
         if actual_path != out_path:
@@ -770,21 +889,59 @@ def _export(format: str, pages: Optional[str] = None, mode: Optional[str] = None
         return f"Export failed: {e}"
 
 
+_PAGES_ERROR = "Error: pages must be 'all' or page numbers, such as '1-3' or '1,3,5'."
+PUBLISH_RISK = "publishes a design at a link other people may open"
+
+
+def _publish_card(project: DesignerProject, count: int) -> dict:
+    """The approval card of publishing *count* pages: who can open the link, and what it takes the place of."""
+    from row_bot.designer.publish import opens_publicly, resolve_publish_path
+
+    total = len(project.pages)
+    which = ("its one page" if total == 1 else f"all {total} pages" if count == total else f"{count} of {total} pages")
+    who = ("Anyone who has the link can open it while Row-Bot is running." if opens_publicly()
+           else "Only this computer can open the link.")
+    before = " It replaces what is published at its link now." if resolve_publish_path(project).exists() else ""
+    return {"tool": "designer_publish_link", "label": "Publish a design", "risk_class": "medium",
+            "question": f"Publish “{project.name}” as a link?",
+            "description": f"Row-Bot will publish {which} of “{project.name}” as a web page. {who}{before}",
+            "args": {"design": project.name, "pages": which}}
+
+
 def _publish_link(pages: Optional[str] = None) -> str:
     """Publish the project as a self-contained HTML link."""
-    project = _require_project()
-    try:
-        from row_bot.designer.publish import publish_project
+    from row_bot.designer.export import _parse_page_range
+    from row_bot.designer.publish import publish_project
+    from row_bot.tools.approval_gate import BLOCKED_PREFIX, approval_check
 
+    project = _require_project()
+    published = [page.to_dict() for page in project.pages]
+    try:
+        count = len(_parse_page_range(pages, len(project.pages)))
+    except ValueError:
+        return _PAGES_ERROR
+    refusal, _line = approval_check(
+        _publish_card(project, count), risks=(PUBLISH_RISK,),
+        blocked_message=(f"{BLOCKED_PREFIX}Publishing a design needs approval, and this chat is on Block; nothing was "
+                         "published. Don't look for another way to do this: the person can allow it by choosing "
+                         "another approval level for this chat."),
+        cancelled_message=("The person didn't allow publishing the design; nothing was published. Don't look for "
+                           "another way to do this unless they ask."))
+    if refusal:
+        return refusal
+    try:
         info = publish_project(project, pages, ensure_public=True)
     except Exception as e:
         logger.exception("Designer publish failed")
         return f"Publish failed: {e}"
 
     visibility = "public" if info.get("public") else "local"
+    newest = get_active_project()
+    changed = newest is not None and [page.to_dict() for page in newest.pages] != published
     return (
         f"Published {visibility} link: {info['url']}. "
         f"Static file saved to {info['path']}."
+        + (" The design was changed while it was being published; publish again to include that." if changed else "")
     )
 
 
@@ -802,13 +959,33 @@ def _generate_image(prompt: str, page_index: int = -1,
     except ValueError as e:
         return f"Error: {e}"
 
-    from row_bot.designer.ai_content import generate_image_bytes, insert_image_into_page
+    from row_bot.designer.ai_content import generate_image_bytes
 
+    page_id = project.pages[page_index].route_id
     try:
         image_bytes, mime_type = generate_image_bytes(prompt, size=size)
     except ValueError as exc:
         return f"Error: {exc}"
+    return _place_image(page_id, prompt, image_bytes, mime_type, position, width, height)
 
+
+def _page_gone(project: DesignerProject, what: str, asset_id: str) -> str:
+    """The page something was made for was removed meanwhile: keep what was made, and say where it is."""
+    save_project(project)
+    return (
+        f"Made the {what}, but its page was removed meanwhile, so it isn't on a page. It is kept in the design: "
+        f"read the pages with designer_get_project, then put it on one with the source asset://{asset_id}."
+    )
+
+
+@_changes
+def _place_image(page_id: str, prompt: str, image_bytes: bytes, mime_type: str,
+                 position: str, width: int, height: int) -> str:
+    """Put a finished picture on its page, in the design as it is now."""
+    from row_bot.designer.ai_content import insert_image_into_page
+
+    project = _require_project()
+    page_index = _page_index_now(project, page_id)
     wrapped_fragment, asset_id = _build_asset_fragment(
         project,
         data=image_bytes,
@@ -820,6 +997,8 @@ def _generate_image(prompt: str, page_index: int = -1,
         height=height,
         alt=prompt,
     )
+    if page_index < 0:
+        return _page_gone(project, "picture", asset_id)
 
     _pre_mutate(project, "generate_image")
     page = project.pages[page_index]
@@ -898,6 +1077,8 @@ def _refine_text(page_index: int, tag: str, old_text: str,
     Actions: shorten, expand, professional, casual, persuasive, simplify, bullets, paragraph, custom.
     """
     project = _require_project()
+    if page_moved(project, page_index):
+        return f"Error: {_MOVED}"
     if page_index < 0 or page_index >= len(project.pages):
         return f"Error: page index {page_index} out of range."
 
@@ -907,13 +1088,31 @@ def _refine_text(page_index: int, tag: str, old_text: str,
         return f"Error: unknown action '{action}'. Valid: {', '.join(sorted(valid_actions))}"
 
     from row_bot.designer.ai_content import refine_text_in_html
-    _pre_mutate(project, "refine_text")
     page = project.pages[page_index]
     new_html, refined = refine_text_in_html(
         page.html, tag, old_text, action, custom_instruction
     )
     if new_html == page.html:
         return "No changes were made — the text could not be found or refinement returned the same text."
+    return _place_refined_text(page.route_id, page.html, new_html, tag, old_text, refined)
+
+
+@_changes
+def _place_refined_text(page_id: str, read_html: str, new_html: str, tag: str, old_text: str, refined: str) -> str:
+    """Put refined text in its page as it is now; *new_html* is that page if it is still as it was read."""
+    from row_bot.designer.interaction import has_text_element, patch_html_text
+
+    project = _require_project()
+    page_index = _page_index_now(project, page_id)
+    if page_index < 0:
+        return "Error: the page was removed while the text was being written, so nothing was changed."
+    page = project.pages[page_index]
+    if page.html != read_html:
+        if not has_text_element(page.html, tag, old_text):
+            return (f"Error: nothing was changed. That text on page {page_index + 1} was changed meanwhile. Read the "
+                    "page with designer_get_page_html, then call again if it still needs it.")
+        new_html = patch_html_text(page.html, "", tag, old_text, refined)
+    _pre_mutate(project, "refine_text")
     page.html = new_html
     page.thumbnail_b64 = None
     save_project(project)
@@ -943,21 +1142,34 @@ def _add_chart(chart_type: str, data_csv: str, title: str = "",
             colors = brand_colors
 
     try:
-        from row_bot.designer.ai_content import build_chart_png, insert_image_into_page
+        from row_bot.designer.ai_content import build_chart_png
         png_bytes = build_chart_png(chart_type, data_csv, title, colors, width, height)
-        wrapped_fragment, asset_id = _build_asset_fragment(
-            project,
-            data=png_bytes,
-            asset_kind="chart",
-            label=title or chart_type,
-            mime_type="image/png",
-            filename=_make_asset_filename(title or chart_type, "image/png", chart_type),
-            width=width,
-            height=height,
-            alt=title or chart_type,
-        )
     except Exception as e:
         return f"Error creating chart: {e}"
+    return _place_chart(project.pages[page_index].route_id, chart_type, title, png_bytes, position, width, height)
+
+
+@_changes
+def _place_chart(page_id: str, chart_type: str, title: str, png_bytes: bytes,
+                 position: str, width: int, height: int) -> str:
+    """Put a finished chart on its page, in the design as it is now."""
+    from row_bot.designer.ai_content import insert_image_into_page
+
+    project = _require_project()
+    page_index = _page_index_now(project, page_id)
+    wrapped_fragment, asset_id = _build_asset_fragment(
+        project,
+        data=png_bytes,
+        asset_kind="chart",
+        label=title or chart_type,
+        mime_type="image/png",
+        filename=_make_asset_filename(title or chart_type, "image/png", chart_type),
+        width=width,
+        height=height,
+        alt=title or chart_type,
+    )
+    if page_index < 0:
+        return _page_gone(project, "chart", asset_id)
 
     _pre_mutate(project, "add_chart")
     page = project.pages[page_index]
@@ -970,6 +1182,7 @@ def _add_chart(chart_type: str, data_csv: str, title: str = "",
     )
 
 
+@_changes
 def _insert_image(image_source: str, page_index: int = -1,
                   position: str = "bottom", width: int = 800,
                   alt: str = "") -> str:
@@ -1061,8 +1274,10 @@ def _generate_video(prompt: str, page_index: int = -1,
     except ValueError as e:
         return f"Error: {e}"
 
-    from row_bot.designer.ai_content import generate_video_bytes, insert_image_into_page
+    from row_bot.designer.ai_content import generate_video_bytes
 
+    page_id = project.pages[page_index].route_id
+    before = {asset.id for asset in project.assets}
     try:
         asset = generate_video_bytes(
             prompt,
@@ -1074,10 +1289,25 @@ def _generate_video(prompt: str, page_index: int = -1,
         )
     except ValueError as exc:
         return f"Error: {exc}"
+    made = [item for item in project.assets if item.id not in before]
+    return _place_video(page_id, prompt, asset, made, position, width)
 
+
+@_changes
+def _place_video(page_id: str, prompt: str, asset: DesignerAsset, made: list[DesignerAsset],
+                 position: str, width: int) -> str:
+    """Put a finished video on its page, in the design as it is now; *made* is its files (clip and poster)."""
+    from row_bot.designer.ai_content import insert_image_into_page
+
+    project = _require_project()
+    page_index = _page_index_now(project, page_id)
+    known = {item.id for item in project.assets}
+    project.assets.extend(item for item in made if item.id not in known)
     wrapped_fragment, asset_id = _build_video_fragment(
         project, asset, width=width, label=prompt,
     )
+    if page_index < 0:
+        return _page_gone(project, "video", asset_id)
 
     _pre_mutate(project, "generate_video")
     page = project.pages[page_index]
@@ -1090,6 +1320,7 @@ def _generate_video(prompt: str, page_index: int = -1,
     )
 
 
+@_changes
 def _insert_video(video_source: str, page_index: int = -1,
                   position: str = "bottom", width: int = 800,
                   alt: str = "") -> str:
@@ -1174,6 +1405,7 @@ def asset_id_hint() -> str:
     return _uuid.uuid4().hex[:8]
 
 
+@_changes
 def _move_image(page_index: int, image_ref: str,
                 position: str = "bottom", target_ref: str = "") -> str:
     """Move an existing inserted image or chart block within a page."""
@@ -1206,6 +1438,7 @@ def _move_image(page_index: int, image_ref: str,
     return f"Moved asset {asset_id or image_ref} to the {position} of page {page_index + 1}."
 
 
+@_changes
 def _remove_image(image_ref: str, page_index: int = -1) -> str:
     """Remove an inserted image, chart, or video block from a page.
 
@@ -1232,6 +1465,7 @@ def _remove_image(image_ref: str, page_index: int = -1) -> str:
     return f"Removed asset {asset_id or image_ref} from page {page_index + 1}."
 
 
+@_changes
 def _replace_image(image_ref: str, image_source: str,
                    page_index: int = -1, width: int = 800,
                    alt: str = "") -> str:
@@ -1281,6 +1515,7 @@ def _replace_image(image_ref: str, image_source: str,
     )
 
 
+@_changes
 def _move_element(page_index: int, selector: str = "",
                   position: str = "bottom", target_selector: str = "",
                   element_ref: str = "", target_ref: str = "",
@@ -1318,6 +1553,7 @@ def _move_element(page_index: int, selector: str = "",
     )
 
 
+@_changes
 def _duplicate_element(page_index: int, selector: str = "",
                        position: str = "after", target_selector: str = "",
                        element_ref: str = "", target_ref: str = "",
@@ -1355,6 +1591,7 @@ def _duplicate_element(page_index: int, selector: str = "",
     )
 
 
+@_changes
 def _restyle_element(page_index: int, selector: str = "",
                      style_updates: str = "", add_classes: str = "",
                      remove_classes: str = "", element_ref: str = "",
@@ -1443,6 +1680,7 @@ def _find_page_by_route(project: DesignerProject, route_id: str) -> int:
     return -1
 
 
+@_changes
 def _set_mode(mode: str) -> str:
     """Change the project mode. No migration side effects — caller must be OK
     with a clean-slate mode change."""
@@ -1462,6 +1700,7 @@ def _set_mode(mode: str) -> str:
     return f"Project mode set to '{m}'. Pages converted to kind='{new_kind}'."
 
 
+@_changes
 def _add_screen(title: str, route_id: str = "", html: str = "",
                 copy_from: int = -1) -> str:
     """Add a new screen/route in an interactive project."""
@@ -1532,6 +1771,7 @@ def _patch_action_attribute(html: str, selector: str, action_value: str) -> tupl
     return str(soup), True
 
 
+@_changes
 def _link_screens(source_route: str, selector: str, target_route: str,
                   event: str = "click", transition: str = "fade") -> str:
     """Wire a click on ``selector`` within ``source_route`` to navigate to
@@ -1545,13 +1785,13 @@ def _link_screens(source_route: str, selector: str, target_route: str,
         return f"Error: source route '{source_route}' not found."
     if _find_page_by_route(project, target_route) < 0:
         return f"Error: target route '{target_route}' not found."
-    _pre_mutate(project, "link_screens")
     action_value = f"navigate:{target_route}"
     new_html, ok = _patch_action_attribute(
         project.pages[src_idx].html, selector, action_value
     )
     if not ok:
         return f"Error: selector '{selector}' matched nothing on '{source_route}'."
+    _pre_mutate(project, "link_screens")
     project.pages[src_idx].html = new_html
     project.pages[src_idx].thumbnail_b64 = None
     interaction = DesignerInteraction(
@@ -1570,6 +1810,7 @@ def _link_screens(source_route: str, selector: str, target_route: str,
     )
 
 
+@_changes
 def _set_interaction(source_route: str, selector: str, action: str,
                      target: str = "", event: str = "click",
                      transition: str = "fade") -> str:
@@ -1588,13 +1829,13 @@ def _set_interaction(source_route: str, selector: str, action: str,
         return f"Error: source route '{source_route}' not found."
     if action == "navigate" and _find_page_by_route(project, target) < 0:
         return f"Error: navigate target route '{target}' not found."
-    _pre_mutate(project, f"set_interaction_{action}")
     action_value = f"{action}:{target}" if target else action
     new_html, ok = _patch_action_attribute(
         project.pages[src_idx].html, selector, action_value
     )
     if not ok:
         return f"Error: selector '{selector}' matched nothing on '{source_route}'."
+    _pre_mutate(project, f"set_interaction_{action}")
     project.pages[src_idx].html = new_html
     project.pages[src_idx].thumbnail_b64 = None
     project.interactions.append(DesignerInteraction(
@@ -1609,6 +1850,7 @@ def _set_interaction(source_route: str, selector: str, action: str,
     return f"Set {action}:{target} on '{selector}' within '{source_route}'."
 
 
+@_changes
 def _preview_screen(route_id: str) -> str:
     """Switch the editor's active screen to a specific route_id."""
     project = _require_project()
@@ -1623,6 +1865,7 @@ def _preview_screen(route_id: str) -> str:
     return f"Switched preview to route '{route_id}' (page {idx + 1})."
 
 
+@_changes
 def _reorder_routes(route_ids: list[str]) -> str:
     """Reorder project.pages to match the provided route_id list."""
     project = _require_project()

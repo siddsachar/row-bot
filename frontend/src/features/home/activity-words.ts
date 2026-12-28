@@ -176,6 +176,8 @@ function changeTitle(item: KnowledgeMemoryChange, byPerson: boolean) {
       return item.reason === 'manual_memory_tool_update'
         ? 'Changed in a chat'
         : 'You added or changed this';
+    case 'changed_in_chat':
+      return 'Changed in a chat';
     case 'set_status':
       return statusChange(item, byPerson);
     case 'supersede':

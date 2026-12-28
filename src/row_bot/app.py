@@ -1768,7 +1768,7 @@ app.add_route("/api/launcher/sign-in", _launcher_sign_in_handler, methods=["POST
 
 
 async def _sandbox_sign_in_handler(request: Request) -> JSONResponse:
-    """A running sandbox borrows a ChatGPT or Grok sign-in the person lent it (SB4).
+    """A running sandbox borrows a ChatGPT, Grok or GitHub sign-in the person lent it (SB4).
 
     It gets a current access token, renewed here first when it's about to end, and never the refresh
     or ID token, so only this Row-Bot renews. Its own lending token, given at start and forgotten when
@@ -1794,7 +1794,8 @@ async def _sandbox_sign_in_handler(request: Request) -> JSONResponse:
     except sandboxes.SandboxError:
         return JSONResponse({"ok": False, "error": "forbidden"}, status_code=403)
     if lent is None:
-        ended = not await asyncio.to_thread(sandbox_lending.can_lend, provider_id)
+        ended = provider_id in sandbox_lending.LENT and not await asyncio.to_thread(sandbox_lending.can_lend,
+                                                                                   provider_id)
         return JSONResponse({"ok": False, "error": "sign_in_ended" if ended else "sign_in_unavailable"}, status_code=409)
     return JSONResponse({"ok": True, **lent}, headers={"Cache-Control": "no-store"})
 

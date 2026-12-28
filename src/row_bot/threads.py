@@ -479,6 +479,17 @@ def _set_thread_type(thread_id: str, thread_type: str) -> None:
     conn.close()
 
 
+def approval_levels_in_use() -> list[str]:
+    """Each approval level some conversation is saved with."""
+    _ensure_thread_db()
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        rows = conn.execute("SELECT DISTINCT approval_mode FROM thread_meta WHERE COALESCE(approval_mode, '') != ''")
+        return [str(row[0]) for row in rows.fetchall()]
+    finally:
+        conn.close()
+
+
 def _get_thread_approval_mode_raw(thread_id: str) -> str:
     """Return the stored thread approval mode without applying defaults."""
     _ensure_thread_db()

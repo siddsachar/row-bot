@@ -190,6 +190,6 @@ def release(project_ids: list[str]) -> int:
     for entity in kg.entities_with_property(KEY, project_ids):
         props = _props(entity)
         props.pop(KEY, None)
-        if kg.update_entity(entity["id"], entity.get("description") or "", properties=props) is not None:
+        if kg.update_entity(entity["id"], None, properties=props) is not None:
             changed += 1
     return changed

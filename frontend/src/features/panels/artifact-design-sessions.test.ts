@@ -116,6 +116,25 @@ it('reuses exact scope across remount and never dispatches on get, read or draft
   expect(f.owner.stageUpload).not.toHaveBeenCalled();
 });
 
+it('lets go of a change that never reached Row-Bot, so the next one can be made (U37)', async () => {
+  const f = fixture();
+  vi.mocked(f.owner.execute).mockRejectedValueOnce(new Error('lost response'));
+  await expect(f.entry.apply('brand', {}, 'r1', 'page')).rejects.toThrow();
+  const lost = f.entry.getSnapshot().attempt!.commandId;
+  vi.mocked(f.owner.receipt).mockResolvedValue(null);
+
+  await f.entry.recover(true);
+
+  expect(f.entry.getSnapshot().attempt).toBeNull();
+  expect(f.entry.getSnapshot().notice).toContain('nothing was changed');
+  expect(f.owner.execute).toHaveBeenCalledTimes(1);
+  vi.mocked(f.owner.execute).mockImplementation(async (_scope, id) =>
+    f.success(id),
+  );
+  await f.entry.apply('brand', {}, 'r1', 'page');
+  expect(vi.mocked(f.owner.execute).mock.calls[1][1]).not.toBe(lost);
+});
+
 it('retains the original payload and top-level revision through unknown and partial recovery', async () => {
   const f = fixture();
   vi.mocked(f.owner.execute).mockRejectedValueOnce(new Error('lost response'));
@@ -130,6 +149,7 @@ it('retains the original payload and top-level revision through unknown and part
   await expect(
     f.entry.apply('brand', parameters, 'r2', 'page'),
   ).rejects.toThrow('unconfirmed');
+  vi.mocked(f.owner.receipt).mockRejectedValueOnce(new Error('offline'));
   await f.entry.recover();
   expect(f.owner.execute).toHaveBeenCalledTimes(1);
   vi.mocked(f.owner.receipt).mockResolvedValue({
@@ -141,6 +161,9 @@ it('retains the original payload and top-level revision through unknown and part
       code: 'artifact_design_unconfirmed',
     },
   });
+  // By itself it only finds out; finishing it takes the press.
+  await f.entry.recover(true);
+  expect(f.owner.execute).toHaveBeenCalledTimes(1);
   await f.entry.recover();
   expect(f.owner.execute).toHaveBeenCalledTimes(2);
   expect(vi.mocked(f.owner.execute).mock.calls[1]).toEqual(
@@ -208,7 +231,7 @@ it('blocks a second effect while first execution is pending', async () => {
   expect(f.owner.execute).toHaveBeenCalledTimes(1);
 });
 
-it('auth purge permanently tombstones late operation and form settlement', async () => {
+it('another person permanently tombstones late operation and form settlement', async () => {
   const f = fixture(),
     pending = deferred<DesignReceipt>();
   vi.mocked(f.owner.execute).mockReturnValue(pending.promise);
@@ -216,16 +239,47 @@ it('auth purge permanently tombstones late operation and form settlement', async
   const caught = expect(first).rejects.toThrow('authentication_required');
   const id = f.entry.getSnapshot().attempt!.commandId;
   f.entry.form.set('presetName', 'Private draft');
-  f.state.identity = '';
+  f.entry.form.keepPages('page', {
+    first: { revision: 'r1', notes: 'Private notes', texts: {} },
+  });
+  f.state.identity = 'someone-else';
   f.notify();
   pending.resolve(f.success(id));
   await caught;
   f.entry.form.set('presetName', 'Late private draft');
   expect(f.entry.form.getSnapshot().presetName).toBe('');
+  expect(f.entry.form.readPages('page')).toEqual({});
   expect(f.entry.getSnapshot().attempt).toBeNull();
-  f.state.identity = 'new-session';
-  f.notify();
   expect(f.sessions.get('chat', resource)).not.toBe(f.entry);
+});
+
+it('keeps what is written while the line is down, and refuses to send it then', async () => {
+  const f = fixture();
+  f.entry.form.keepPages('page', {
+    first: { revision: 'r1', notes: 'Unsaved notes', texts: {} },
+  });
+  expect(f.sessions.hasRetained()).toBe(true);
+  f.state.loading = true;
+  f.state.resources = [];
+  f.notify();
+  expect(f.sessions.get('chat', resource)).toBe(f.entry);
+  await expect(f.entry.apply('brand', {}, 'r1', 'page')).rejects.toThrow(
+    'network_unavailable',
+  );
+  expect(f.owner.execute).not.toHaveBeenCalled();
+  expect(f.entry.getSnapshot().attempt).toBeNull();
+  // Row-Bot refuses the page for a while: nothing opens, and nothing is lost.
+  f.state.identity = '';
+  f.notify();
+  expect(() => f.sessions.get('chat', resource)).toThrow(
+    'authentication_required',
+  );
+  f.state.identity = 'instance/epoch/session';
+  f.state.loading = false;
+  f.state.resources = [structuredClone(resource)];
+  f.notify();
+  expect(f.sessions.get('chat', resource)).toBe(f.entry);
+  expect(f.entry.form.readPages('page').first?.notes).toBe('Unsaved notes');
 });
 
 it('observed binding ABA cannot resurrect an old retained session', async () => {

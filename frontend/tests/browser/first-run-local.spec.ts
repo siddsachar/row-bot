@@ -59,6 +59,7 @@ async function reviewShots(page: Page, name: string, focus?: Locator) {
 }
 
 test.afterEach(async ({ page }) => {
+  await fixture(page, '/__check_fixture/restore');
   await fixture(page, '/__docker_fixture/container/off');
   await fixture(page, '/__a7_fixture/place/this_computer');
   await fixture(page, '/__e1_fixture/local-runtime/restore');
@@ -301,6 +302,45 @@ test('On this computer: what is running first, every way to run models as an equ
   await expect(setup.getByRole('progressbar')).toHaveCount(0);
   await expect(setup.getByText('To do', { exact: true })).toHaveCount(0);
   await shootBothSchemes(page, testInfo, 'setup-center-after-first-run');
+});
+
+test('a new person’s first message goes while the found model is still being checked', async ({
+  page,
+}, testInfo) => {
+  await fixture(page, '/__e1_fixture/local-runtime/fresh?found=none');
+  await fixture(page, '/__p10_fixture/first-run/fresh?runtime=not_installed');
+  await fixture(page, '/__check_fixture/held');
+  await page.goto('/app-v2/');
+  await page
+    .getByRole('group', { name: 'How should Row-Bot think?' })
+    .getByRole('button', { name: /On this computer/ })
+    .click();
+  await page
+    .getByRole('list', { name: 'LM Studio models' })
+    .getByRole('button', { name: /qwen3\.8-27b/ })
+    .click();
+  await expectFirstChat(page);
+
+  // The check hasn't answered: the suggestion is taken, never refused.
+  await page.locator('.chat-empty-first-message').click();
+  await expect(page.locator('.message-user').first()).toContainText(
+    'What can you do for me?',
+  );
+  await expect(
+    page.getByText('Checking the model before its first answer…'),
+  ).toBeVisible();
+  await expect(page.getByText(/Probe/)).toHaveCount(0);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await screenshot(page, testInfo, 'first-message-while-checked');
+
+  // The check passes: the answer comes by itself, on the same page.
+  await fixture(page, '/__check_fixture/answers');
+  await expect(
+    page.getByText('I can plan, write, research and look after your files.'),
+  ).toBeVisible({ timeout: 20_000 });
+  await expect(
+    page.getByRole('button', { name: 'Choose another model' }),
+  ).toHaveCount(0);
 });
 
 test('on a phone, a long model name truncates in its row and the page never scrolls sideways (W2)', async ({

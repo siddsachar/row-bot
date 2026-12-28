@@ -853,7 +853,12 @@ it('a local model whose server says so is loading, then reading, until its first
       live={{ running: true, startedAt: 0, local: true, ...live }}
     />
   );
-  const { rerender } = render(view({ modelWait: 'loading' }));
+  const { rerender } = render(view({ modelWait: 'checking', local: false }));
+  expect(
+    screen.getByText('Checking the model before its first answer…'),
+  ).toBeVisible();
+
+  rerender(view({ modelWait: 'loading' }));
   expect(screen.getByText('Loading the model…')).toBeVisible();
   expect(screen.getByRole('status')).toHaveTextContent(/^Loading the model$/);
   expect(screen.queryByText('Waiting for the model…')).toBeNull();

@@ -151,6 +151,26 @@ it('lists every connected local runtime and Row-Bot’s download as one entry am
   ).toHaveAttribute('href', '/settings/models?provider=ollama');
 });
 
+it('does not call a server Connected when its last check got no answer', async () => {
+  mock.controller.localModelRuntime.mockResolvedValue(view([]));
+  mock.controller.liveProviderStatus.mockResolvedValue({
+    schema_version: 1,
+    providers: [
+      {
+        provider_id: 'custom_openai_gateway',
+        display_name: 'Gateway',
+        configured: true,
+        billing: 'local',
+        model_count: 1,
+        last_runtime_probe_ok: false,
+      },
+    ],
+  });
+  show();
+  expect(await screen.findByText('Unavailable')).toBeVisible();
+  expect(screen.queryByText('Connected')).toBeNull();
+});
+
 it('Remove asks first, names the space it frees and says what it freed', async () => {
   mock.controller.localModelRuntime.mockResolvedValue(view(['qwen3.8-27b-q2']));
   mock.controller.removeLocalModelRuntime.mockResolvedValue({

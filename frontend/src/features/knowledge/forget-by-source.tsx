@@ -112,8 +112,8 @@ export function ForgetReviewDetails({
       {kept > 0 && (
         <p>
           {kept === 1
-            ? `1 memory first learned elsewhere and updated ${from} stays.`
-            : `${kept} memories first learned elsewhere and updated ${from} stay.`}
+            ? `1 memory updated ${from} also holds what was learned elsewhere, so it stays.`
+            : `${kept} memories updated ${from} also hold what was learned elsewhere, so they stay.`}
         </p>
       )}
       {unrecorded > 0 && (

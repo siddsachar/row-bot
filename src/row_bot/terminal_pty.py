@@ -218,11 +218,14 @@ class PtySession:
                 "Install with: pip install pywinpty"
             )
 
+        from row_bot.sandbox_places import github_variables
+
         # PtyProcess.spawn expects a command string
         self._process = PtyProcess.spawn(
             self.shell_path,
             dimensions=(self.rows, self.cols),
             cwd=self._cwd,
+            env={**os.environ, **github_variables()},
         )
         self._fd = None  # not used on Windows
 
@@ -240,7 +243,9 @@ class PtySession:
         winsize = struct.pack("HHHH", self.rows, self.cols, 0, 0)
         fcntl.ioctl(slave_fd, termios.TIOCSWINSZ, winsize)
 
-        env = os.environ.copy()
+        from row_bot.sandbox_places import github_variables
+
+        env = {**os.environ, **github_variables()}
         env["TERM"] = "xterm-256color"
         env["COLUMNS"] = str(self.cols)
         env["LINES"] = str(self.rows)

@@ -312,6 +312,24 @@
           ],
           "default": null
         },
+        "level_limit": {
+          "anyOf": [
+            {
+              "enum": [
+                "block",
+                "approve",
+                "auto",
+                "full"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Level Limit"
+        },
         "nonce": {
           "maxLength": 256,
           "minLength": 32,
@@ -708,6 +726,19 @@
           ],
           "default": null,
           "title": "Element Id"
+        },
+        "expected_text": {
+          "anyOf": [
+            {
+              "maxLength": 32768,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expected Text"
         },
         "name": {
           "anyOf": [
@@ -9097,6 +9128,24 @@
           "default": false,
           "title": "Buy Press",
           "type": "boolean"
+        },
+        "level_limit": {
+          "anyOf": [
+            {
+              "enum": [
+                "block",
+                "approve",
+                "auto",
+                "full"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Level Limit"
         },
         "model_selection": {
           "$ref": "#/$defs/ModelSelection"

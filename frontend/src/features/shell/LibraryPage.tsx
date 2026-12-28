@@ -16,6 +16,7 @@ import { usePhone } from '../../ui/on-your-computer';
 import { IconButton, Menu, Segmented } from '../../ui/primitives';
 import LibraryPages from '../pages/LibraryPages';
 import PhoneProjects from '../projects/PhoneProjects';
+import { usePhoneProjectsRow } from '../projects/phone-projects-row';
 import { useProjectActions } from '../projects/project-actions';
 import { useProjects } from '../projects/projects-store';
 import ConversationLibrary from './ConversationLibrary';
@@ -92,6 +93,7 @@ function PhoneChats() {
   const actions = useWorkspaceActions();
   const projectActions = useProjectActions();
   const projects = useProjects();
+  const above = usePhoneProjectsRow();
   const [selecting, setSelecting] = useState(false);
   // Refresh reads the list again by mounting it afresh.
   const [reads, setReads] = useState(0);
@@ -111,11 +113,15 @@ function PhoneChats() {
       ) : (
         <>
           {/* Kept to one project (from its page), the list says so itself. */}
-          {!selecting && !params.get('project') && <PhoneProjects />}
+          {!selecting && !params.get('project') && (
+            <PhoneProjects row={above.row} />
+          )}
           <ConversationLibrary
             key={reads}
             selecting={selecting}
             onSelectingChange={setSelecting}
+            waiting={above.wait && !params.get('project')}
+            onListed={params.get('project') ? undefined : above.onListed}
           />
         </>
       )}

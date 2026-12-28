@@ -28,9 +28,9 @@ import { clientError } from '../../api/errors';
 import type { LiveUpdates } from '../../api/live-updates';
 import { useLive } from '../../live';
 import { useRuntime } from '../../runtime';
-import { clockTime } from '../../ui/format';
+import { absoluteTime, clockTime } from '../../ui/format';
 import { usePhone } from '../../ui/on-your-computer';
-import { IconButton } from '../../ui/primitives';
+import { Button, IconButton } from '../../ui/primitives';
 import NewWorkflowSheet, {
   type NewWorkflowDraft,
 } from '../tasks/NewWorkflowSheet';
@@ -541,6 +541,70 @@ function CompactWatch({
   );
 }
 
+/** What opens under a wait's line: its whole name, and when the chat carries on. */
+function waitDetail(wait: WaitView) {
+  if (wait.at) return 'The chat carries on by itself at that time.';
+  return `The chat carries on by itself when it happens. It stops waiting on ${absoluteTime(wait.until)}.`;
+}
+
+/** Any other wait on one line, on a phone with more than one: a tap opens the rest. */
+function CompactWait({
+  wait,
+  open,
+  onToggle,
+  stop,
+  stopFailed,
+}: {
+  wait: WaitView;
+  open: boolean;
+  onToggle: () => void;
+  stop: (waitId: string) => Promise<boolean>;
+  /** Its stop failed: it still waits. */
+  stopFailed: boolean;
+}) {
+  const Chevron = open ? ChevronUp : ChevronDown;
+  return (
+    <li className="waits-item waits-compact">
+      <button
+        type="button"
+        className="waits-compact-row"
+        aria-expanded={open}
+        aria-description="What it waits for, and Stop"
+        onClick={onToggle}
+      >
+        <Hourglass size={14} aria-hidden />
+        <span className="waits-label">
+          <strong>{wait.label}</strong>
+        </span>
+        <span className="waits-how">{waitHow(wait)}</span>
+        <Chevron size={14} aria-hidden />
+      </button>
+      {open && (
+        <div className="waits-compact-card">
+          <p>
+            Waiting for <strong>{wait.label}</strong>. {waitDetail(wait)}
+          </p>
+          <Button className="small" onClick={() => void stop(wait.wait_id)}>
+            Stop waiting
+          </Button>
+        </div>
+      )}
+      {stopFailed && (
+        <span className="waits-compact-problem" role="status">
+          Couldn’t stop waiting. Try again.
+        </span>
+      )}
+    </li>
+  );
+}
+
+/** The ones with a time first, the soonest on top; the rest as they came. */
+function inOrder(waits: WaitView[]) {
+  const timed = waits.filter((wait) => wait.at);
+  timed.sort((a, b) => Date.parse(a.at!) - Date.parse(b.at!));
+  return [...timed, ...waits.filter((wait) => !wait.at)];
+}
+
 export function WaitsStrip({
   conversationId,
   waits: { waits, ended, stop, control, unstopped },
@@ -548,15 +612,17 @@ export function WaitsStrip({
 }: {
   conversationId: string;
   waits: ReturnType<typeof useWaits>;
-  /** A phone: with more than one wait, each watch takes one line. */
+  /** A phone: with more than one wait, each takes one line. */
   compact?: boolean;
 }) {
   const [open, setOpen] = useState('');
   const [all, setAll] = useState(false);
-  const mine = [...waits, ...ended].filter(
+  const mine = [...inOrder(waits), ...ended].filter(
     (wait) => wait.conversation_id === conversationId,
   );
   if (!conversationId || mine.length === 0) return null;
+  const toggle = (waitId: string) =>
+    setOpen((current) => (current === waitId ? '' : waitId));
   const lines = compact && mine.length > 1;
   // More than two: one line says how many, and a problem stays in sight.
   const folded = lines && mine.length > 2 && !all;
@@ -595,11 +661,7 @@ export function WaitsStrip({
                 key={wait.wait_id}
                 wait={wait}
                 open={open === wait.wait_id}
-                onToggle={() =>
-                  setOpen((current) =>
-                    current === wait.wait_id ? '' : wait.wait_id,
-                  )
-                }
+                onToggle={() => toggle(wait.wait_id)}
                 stop={stop}
                 control={control}
                 stopFailed={unstopped.has(wait.wait_id)}
@@ -613,6 +675,15 @@ export function WaitsStrip({
                 stopFailed={unstopped.has(wait.wait_id)}
               />
             )
+          ) : lines ? (
+            <CompactWait
+              key={wait.wait_id}
+              wait={wait}
+              open={open === wait.wait_id}
+              onToggle={() => toggle(wait.wait_id)}
+              stop={stop}
+              stopFailed={unstopped.has(wait.wait_id)}
+            />
           ) : (
             <li key={wait.wait_id} className="waits-item">
               <Hourglass size={14} aria-hidden />

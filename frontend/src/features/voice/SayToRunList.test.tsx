@@ -57,14 +57,16 @@ it('lists each phrase with what it runs, and a pencil to the item where it is ed
   );
   fireEvent.click(screen.getByRole('button', { name: 'Edit Trip planner' }));
   expect(screen.getByTestId('where')).toHaveTextContent(
-    '/settings/skills/trip_planner?edit=1',
+    '/settings/skills/trip_planner',
   );
 });
 
 it('says where to give a phrase when there are none', () => {
   renderList([]);
   expect(
-    screen.getByText('Give a workflow or skill a phrase in its editor.'),
+    screen.getByText(
+      'Give a workflow a phrase in its editor, or a skill one on its page.',
+    ),
   ).toBeInTheDocument();
 });
 

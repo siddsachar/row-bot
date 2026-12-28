@@ -2,12 +2,21 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { IconButton } from '../../ui/primitives';
 import { ProjectMark } from './ProjectMark';
+import type { ProjectsRow } from './phone-projects-row';
 import { useProjects } from './projects-store';
 
-/** Chats on a phone (5.6): the projects as one row of chips above the list. */
-export default function PhoneProjects() {
+/** Chats on a phone (5.6): the projects as one row of chips above the list, or their place. */
+export default function PhoneProjects({ row }: { row: ProjectsRow }) {
   const projects = useProjects();
-  if (!projects.projects.length && !projects.archived.length) return null;
+  if (row === 'none') return null;
+  if (row === 'kept')
+    return (
+      <div className="phone-projects is-kept" aria-hidden>
+        <span className="phone-project-chip is-all">
+          <span>All projects</span>
+        </span>
+      </div>
+    );
   return (
     <nav className="phone-projects" aria-label="Projects">
       {projects.projects.map((project) => (

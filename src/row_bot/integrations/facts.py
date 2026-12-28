@@ -116,6 +116,7 @@ def entry(kind: str, owner_ref: str, name: str, **fields) -> dict:
     row = {"id": kind + ":" + owner_ref, "kind": kind, "owner_ref": owner_ref, "name": str(name)[:256],
         "description": "", "parent_id": None, "source": "local", "publisher": "", "source_url": "", "version": "", "pin": "",
         "license": "", "compatibility": "supported", "installed": True, "enabled": False, "revision": "", "account_label": "",
+        "account_unchecked": False,  # A saved sign-in or token the service hasn't said yes to yet.
         "children": [], "target": None, "attributions": [], "evidence_stage": "listed", "tested_with_row_bot": False,
         "auth_requirement": "unknown", "canonical_identity": "", "app": None, "lifecycle": "installed", "blockers": [],
         # Catalog ranking and dedup: vendor verification, setup tier (0 best), freshness, source signals.

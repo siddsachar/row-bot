@@ -488,6 +488,59 @@ jobs:
           retention-days: 14
 
   # ---------------------------------------------------------------------------
+  #  The new installer over published releases, while Row-Bot runs and while it
+  #  is closed: which version opens afterwards
+  # ---------------------------------------------------------------------------
+  over-published-windows:
+    name: Installer over published releases (Windows)
+    if: ${{ inputs.windows }}
+    needs: verify-windows
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out with LF line endings
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.WINDOWS_PYTHON_VERSION }}
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: Row-Bot-Windows-verified
+          path: dist
+
+      # 5.4.1 is the last release that can't be asked to quit.
+      - name: Install over the release before this one, and over 5.4.1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $setup = Get-ChildItem -Path dist -Filter "Row-Bot-*-Windows-x64.exe" | Select-Object -First 1
+          $version = [regex]::Match($setup.Name, '^Row-Bot-(.+)-Windows-x64\.exe$').Groups[1].Value
+          $previous = python scripts/smoke_setup_over_published.py previous --version $version
+          if ($LASTEXITCODE -ne 0) { throw "Found no release before $version" }
+          foreach ($release in @($previous, "5.4.1")) {
+            python scripts/bridge_51.py download --tag "v$release" --name "Row-Bot-$release-Windows-x64.exe" --out "$env:RUNNER_TEMP\published"
+            if ($LASTEXITCODE -ne 0) { throw "Could not download Row-Bot $release" }
+          }
+          python -u scripts/smoke_setup_over_published.py run --setup $setup.FullName `
+            --previous "$env:RUNNER_TEMP\published\Row-Bot-$previous-Windows-x64.exe" `
+            --unaskable "$env:RUNNER_TEMP\published\Row-Bot-5.4.1-Windows-x64.exe" --logs "$env:RUNNER_TEMP\over-published-logs"
+          if ($LASTEXITCODE -ne 0) { throw "Installing over a published release failed" }
+
+      - name: Upload Setup's logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: Row-Bot-Windows-over-published-logs
+          path: ${{ runner.temp }}\over-published-logs
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # ---------------------------------------------------------------------------
   #  The 5.1 bridge on Linux: 5.1.0's own updater installs the new tarball
   # ---------------------------------------------------------------------------
   bridge-linux:

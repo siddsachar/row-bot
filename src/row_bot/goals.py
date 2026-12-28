@@ -1412,12 +1412,15 @@ def after_turn(
 
 def _resting_on(thread_id: str) -> str:
     """What the chat waits for, when a wait it set is still waiting: Keep going rests until it wakes the chat
-    (5.6 K2). A watch doesn't count: it keeps watching for days, and the work goes on beside it."""
+    (5.6 K2). A watch doesn't count: it keeps watching for days, and the work goes on beside it. Nor does a wait
+    that a turn on a stricter conversation's message set: the goal's steps go on beside that too."""
     try:
         from row_bot import waits
+        from row_bot.turn_limits import holds
 
         pending = [wait for wait in waits.waiting(thread_id)
-                   if wait.get("status") in {"waiting", "due"} and wait.get("kind") != "watch"]
+                   if wait.get("status") in {"waiting", "due"} and wait.get("kind") != "watch"
+                   and not holds(str(wait["spec"].get("level_limit") or ""), thread_id)]
     except Exception:
         logger.debug("Could not read the chat's waits", exc_info=True)
         return ""
@@ -1538,6 +1541,19 @@ def after_orchestration_completion(
         orchestration = get_orchestration(orchestration_id)
     except Exception:
         logger.debug("Could not load completed Goal orchestration", exc_info=True)
+    from row_bot.turn_limits import holds
+
+    turn = (((orchestration or {}).get("continuation_state_json") or {}).get("config") or {}).get("configurable") or {}
+    if holds(str(turn.get("level_limit") or ""), thread_id):
+        # Another conversation's work, held to its stricter level: no step of the goal, which goes on with its own.
+        platform = sys.modules.get("row_bot.application.client_platform")
+        if platform is not None:
+            from row_bot.application.client_platform import _COMMAND_LOCK
+            from row_bot.application.conversation_followups import goal_goes_on
+
+            with _COMMAND_LOCK:
+                goal_goes_on(platform.client_platform_service, thread_id)
+        return
     decision = after_turn(
         thread_id=thread_id,
         turn_id=f"orchestration:{orchestration_id}",
