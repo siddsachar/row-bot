@@ -235,6 +235,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **A steadier chat** - an answer is no longer drawn again from scratch as it finishes, so a video doesn't load twice
   and the chat doesn't jump. A chat that is opening no longer jumps down and back, a reply's first words no longer
   blink, and the docked Buddy shows a turn's progress as it happens.
+- **Quit in the middle of a reply** - open Row-Bot again and the chat says "The response was interrupted", with
+  **Resume** to go on from the words it had. Before, your question stood there with nothing under it.
 - **Tidier names, tables and charts** - a new chat's first name no longer shows Markdown marks such as `**`, a table's
   pinned first column has a visible edge, and an untitled chart with several series no longer heads itself with their
   names.
@@ -577,8 +579,6 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Fewer "isn't responding" errors** - on a very busy computer, Row-Bot waits longer before an action gives up.
   `row-bot --quit` with no Row-Bot running does nothing, and copies Row-Bot keeps of your files are no longer
   overwritten by another made in the same second.
-- **Quit in the middle of a reply** - open Row-Bot again and the chat says "The response was interrupted", with
-  **Resume** to go on from the words it had. Before, your question stood there with nothing under it.
 - **An invitation on its own** - `row-bot access invite` prints only the invitation.
 - **File edits on Fedora and other SELinux systems** - on Linux with SELinux, Row-Bot refused every file edit, and
   some of its own settings, because of the label SELinux puts on each file. Edits now save; a file whose label was set
