@@ -101,6 +101,30 @@ def test_a_run_that_died_without_a_summary_shows_its_last_lines() -> None:
     assert failure_summary(log) == [f"line {n}" for n in range(70, 100)]
 
 
+def test_a_run_out_of_time_says_so_with_how_far_it_got_and_what_was_running() -> None:
+    """#2168: 211 of 221 tests had passed, none failed, and the log said only "Browser result: 1"."""
+    from tests.browser.client_foundation.run_browser import out_of_time
+
+    log = "\n".join([
+        "Running 4 tests using 1 worker",
+        "  start [chromium-desktop] › tests/browser/a.spec.ts:5 › opens",
+        "\x1b[32m  ✓  1 \x1b[39m[chromium-desktop] › tests/browser/a.spec.ts:5:1 › opens (3.0s)",
+        "  -  2 [chromium-desktop] › tests/browser/a.spec.ts:9:1 › on a phone only",
+        "  start [chromium-desktop] › tests/browser/b.spec.ts:7 › closes",
+        "  ✘  3 [chromium-desktop] › tests/browser/b.spec.ts:7:1 › closes (9.0s)",
+        "  start [chromium-desktop] › tests/browser/b.spec.ts:7 › closes",
+        "  ✓  4 [chromium-desktop] › tests/browser/b.spec.ts:7:1 › closes (retry #1) (2.0s)",
+        "  start [chromium-desktop] › tests/browser/c.spec.ts:12 › the details card",
+        "",
+    ])
+
+    said = out_of_time(log, 1680)
+
+    assert "OUT OF TIME" in said and "1680 s" in said and "3 of 4 tests" in said
+    assert said.endswith("[chromium-desktop] › tests/browser/c.spec.ts:12 › the details card")
+    assert "no test had started" in out_of_time("", 1680)
+
+
 def test_playwrights_output_reaches_the_console_as_it_comes_with_the_runs_secrets_redacted() -> None:
     """A run stopped at a CI job's limit still shows the tests it started, never its control token or launch
     secret, nor the checkout's path."""

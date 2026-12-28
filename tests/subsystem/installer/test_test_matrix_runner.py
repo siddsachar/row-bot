@@ -61,9 +61,40 @@ def test_browser_smoke_shards_run_every_spec_once(monkeypatch) -> None:
 
     assert sorted(first + second) == sorted(arg for arg in whole.argv if arg.endswith(r"\.spec\.ts"))
     assert not set(first) & set(second)
-    assert abs(len(first) - len(second)) <= 1
     with pytest.raises(ValueError):
         shard_specs("3/2")
+
+
+def test_browser_smoke_shards_finish_together_and_a_new_spec_moves_no_other() -> None:
+    weights = {"long": 200.0, "longer": 210.0, "middle": 120.0} | {f"short-{number}": 10.0 for number in range(20)}
+    specs = tuple(sorted(weights))
+
+    def shards(names: tuple[str, ...]) -> list[set[str]]:
+        return [set(matrix.smoke_shard(f"{index}/3", names, weights)) for index in (1, 2, 3)]
+
+    before, after = shards(specs), shards(("brand-new", *specs))
+    loads = [sum(weights[spec] for spec in shard) for shard in before]
+
+    assert max(loads) - min(loads) <= 10.0
+    assert [shard - {"brand-new"} for shard in after] == before
+    assert sum("brand-new" in shard for shard in after) == 1
+
+
+def test_the_browser_times_come_from_the_jobs_logs() -> None:
+    from scripts.shard_weights import browser_weights
+
+    def log(seconds: float) -> str:
+        return "\n".join([
+            "2026-12-28T00:00:00.0000000Z   start [chromium-desktop] › tests/browser/shell.spec.ts:5 › opens",
+            "2026-12-28T00:00:01.0000000Z \x1b[32m  ✓  1 \x1b[39m[chromium-desktop] › tests/browser/shell.spec.ts:5:1"
+            f" › opens (twice) \x1b[2m({seconds}s)\x1b[22m",
+            "2026-12-28T00:00:02.0000000Z   ✓  2 [chromium-desktop] › tests/browser/shell.spec.ts:9:1 › closes (500ms)",
+            "2026-12-28T00:01:02.0000000Z   ✓  3 [chromium-desktop] › tests/browser/learning.spec.ts:9:1 › on (1.5m)",
+            "2026-12-28T00:01:02.0000000Z   ✓  4 [chromium-phone] › tests/browser/learning.spec.ts:9:1 › on (20.0s)",
+        ])
+
+    # The middle of three runs: one slow runner doesn't count.
+    assert browser_weights([log(3), log(4), log(30)]) == {"learning": 90.0, "shell": 4.5}
 
 
 @pytest.mark.parametrize("engine", ["firefox", "webkit"])
