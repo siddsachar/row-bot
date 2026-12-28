@@ -3437,6 +3437,17 @@ export class ClientController {
     this.query(() =>
       this.transport.knowledgeEntityProvenance?.(entity, signal),
     );
+  knowledgeEarlierText = (entity: string, signal?: AbortSignal) =>
+    this.query(() => this.transport.knowledgeEarlierText?.(entity, signal));
+  changeKnowledgeEarlierText = (
+    entity: string,
+    body: import('./types').KnowledgeEarlierRequest,
+  ) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.changeKnowledgeEarlierText)
+        throw clientError({ code: 'unsupported_command' });
+      return this.transport.changeKnowledgeEarlierText(entity, body, signal);
+    });
   knowledgeRecalls = (signal?: AbortSignal) =>
     this.query(() => this.transport.knowledgeRecalls?.(signal));
   knowledgeChangeLog = (signal?: AbortSignal) =>

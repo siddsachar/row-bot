@@ -29,6 +29,7 @@ import { useClientState, useRuntime } from '../../runtime';
 import { useLiveUpdate } from '../../live';
 import { Button, Skeleton, Tabs } from '../../ui/primitives';
 import { useOverlay } from '../../ui/overlays';
+import type { EarlierVersionService } from '../home/EarlierVersion';
 import type {
   KnowledgeDreamState,
   KnowledgeMemoryQuery,
@@ -236,6 +237,19 @@ export default function Home({
   const readScope = knowledge && holdsEverything(knowledge) ? '' : memoryScope;
   const [importing, setImporting] = useState(false);
   const importIO = useMemo(() => memoryImportIO(controller), [controller]);
+  // What a kept copy says more of a memory (U50); a change shows in the lists.
+  const earlierMemory = useMemo<EarlierVersionService>(
+    () => ({
+      read: controller.knowledgeEarlierText,
+      change: async (id, body) => {
+        const result = await controller.changeKnowledgeEarlierText(id, body);
+        if (result.status === 'added' || result.status === 'undone')
+          setKnowledgeReload((value) => value + 1);
+        return result;
+      },
+    }),
+    [controller],
+  );
   // Review memory: the whole memory, or one import's (from its done step).
   const [reviewing, setReviewing] = useState<{ importBatch?: string } | null>(
     null,
@@ -931,6 +945,7 @@ export default function Home({
                   loadRecalls={controller.knowledgeRecalls}
                   loadChangeLog={controller.knowledgeChangeLog}
                   loadProvenance={controller.knowledgeEntityProvenance}
+                  earlier={earlierMemory}
                   onOpenConversation={openConversation}
                   dream={dreamState}
                   dreamLastRun={monitor?.dream.last_run ?? null}

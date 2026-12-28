@@ -8625,6 +8625,30 @@ def create_router(
             asdict(await call(read_memory_provenance, entity_id)),
         )
 
+    @router.get("/knowledge/entities/{entity_id}/earlier")
+    async def earlier_memory_text(entity_id: str, request: Request) -> JSONResponse:
+        """What a copy on this computer says of a memory and the memory doesn't say any more (U50)."""
+        await session(request, lane="view")
+        from row_bot.earlier_texts import read_view
+
+        return await respond(request, dto.KnowledgeEarlierText, await call(read_view, entity_id))
+
+    @router.post("/knowledge/entities/{entity_id}/earlier")
+    async def change_earlier_memory_text(entity_id: str, request: Request) -> JSONResponse:
+        """Add the picked sentences back, take them out again, or stop saying so. The person's own press."""
+        current = await session(request, lane="mutation")
+        body = await _body(request, dto.KnowledgeEarlierRequest, 8 * 1024)
+        from row_bot.earlier_texts import act
+
+        result = await call(
+            act,
+            entity_id,
+            body.action,
+            list(body.sentence_ids),
+            validate=dispatch_validation(request, current),
+        )
+        return await respond(request, dto.KnowledgeEarlierResult, result)
+
     @router.get("/knowledge/recalls")
     async def knowledge_recalls(request: Request) -> JSONResponse:
         await session(request)

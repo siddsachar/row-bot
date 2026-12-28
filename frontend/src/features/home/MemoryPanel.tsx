@@ -20,6 +20,7 @@ import { When, plural } from './home-format';
 import MemoryProvenance, {
   type LoadMemoryProvenance,
 } from './MemoryProvenance';
+import EarlierVersion, { type EarlierVersionService } from './EarlierVersion';
 
 export type KnowledgeNodeRelation = {
   relation_type: string;
@@ -91,6 +92,8 @@ export type MemoryPanelServices = {
   onOpenConversation?: (id: string) => void;
   /** Where a memory came from and where it was used (5.6 F1). */
   loadProvenance?: LoadMemoryProvenance;
+  /** What a kept copy says of a memory and the memory doesn't any more (U50). */
+  earlier?: EarlierVersionService;
 };
 
 /** "thread id: abc" lines from the detail's source context. */
@@ -289,6 +292,16 @@ export default function MemoryPanel({
             >
               {summaryOpen ? 'Show less' : 'Show more'}
             </button>
+          )}
+          {services.earlier && value && (
+            <EarlierVersion
+              key={memory.id}
+              id={memory.id}
+              name={value.subject || memory.subject}
+              revision={value.revision ?? ''}
+              service={services.earlier}
+              onChanged={onReload}
+            />
           )}
           {value?.status === 'needs_review' && (
             <div

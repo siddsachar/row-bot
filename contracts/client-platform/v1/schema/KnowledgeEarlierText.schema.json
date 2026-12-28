@@ -1,0 +1,60 @@
+{
+  "$defs": {
+    "KnowledgeEarlierSentence": {
+      "additionalProperties": false,
+      "properties": {
+        "sentence_id": {
+          "pattern": "^[a-f0-9]{32}$",
+          "title": "Sentence Id",
+          "type": "string"
+        },
+        "text": {
+          "maxLength": 4000,
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "sentence_id",
+        "text"
+      ],
+      "title": "KnowledgeEarlierSentence",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "What a copy Row-Bot kept says of a memory and the memory doesn't say any more; no sentences: nothing.",
+  "properties": {
+    "entity_id": {
+      "pattern": "^[A-Za-z0-9:_-]{0,128}$",
+      "title": "Entity Id",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "sentences": {
+      "items": {
+        "$ref": "#/$defs/KnowledgeEarlierSentence"
+      },
+      "maxItems": 100,
+      "title": "Sentences",
+      "type": "array"
+    },
+    "written_at": {
+      "maxLength": 128,
+      "title": "Written At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "entity_id",
+    "written_at",
+    "sentences"
+  ],
+  "title": "KnowledgeEarlierText",
+  "type": "object"
+}

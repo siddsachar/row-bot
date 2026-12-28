@@ -19,6 +19,7 @@ import {
   type MemoryDetailRecord,
   type MemoryPanelServices,
 } from './MemoryPanel';
+import EarlierVersion from './EarlierVersion';
 import MemoryProvenance from './MemoryProvenance';
 import { When, plural } from './home-format';
 import type { KnowledgeHomeProps, MemorySummary } from './KnowledgeHome';
@@ -124,6 +125,16 @@ export default function PhoneMemorySheet({
       <p className="phone-memory-sheet-words">
         {value ? value.description || 'No description.' : memory.description}
       </p>
+      {services.earlier && value && (
+        <EarlierVersion
+          key={id}
+          id={id}
+          name={name}
+          revision={value.revision ?? ''}
+          service={services.earlier}
+          onChanged={() => setAgain((count) => count + 1)}
+        />
+      )}
       {value?.status === 'needs_review' && (
         <div
           className="phone-memory-sheet-review"

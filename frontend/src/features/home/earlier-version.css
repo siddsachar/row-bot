@@ -1,0 +1,43 @@
+/* An earlier copy of this memory says more (U50), under what it says now. */
+.earlier-version {
+  display: grid;
+  gap: 8px;
+  font-size: var(--text-13);
+}
+.earlier-version p {
+  margin: 0;
+}
+.earlier-version ul {
+  display: grid;
+  gap: 2px;
+  max-height: 320px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.earlier-version label {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+  padding: 6px 0;
+  cursor: pointer;
+}
+.earlier-version label span {
+  overflow-wrap: anywhere;
+}
+.earlier-version-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+@media (pointer: coarse) {
+  .earlier-version label {
+    min-height: 44px;
+    align-items: center;
+  }
+  .earlier-version .knowledge-caption-action {
+    min-height: 44px;
+  }
+}

@@ -2823,6 +2823,7 @@ def update_entity(
             current = conn.execute("SELECT * FROM entities WHERE id = ?", (entity_id,)).fetchone()
             if current is None or dict(current) != expected_entity:
                 return None
+        said = conn.execute("SELECT description FROM entities WHERE id = ?", (entity_id,)).fetchone()
         cur = conn.execute(
             f"UPDATE entities SET {', '.join(fields)} WHERE id = ?{revision_clause}",
             params,
@@ -2840,6 +2841,10 @@ def update_entity(
 
     if row:
         entity = dict(row)
+        if description is not None and said is not None:
+            from row_bot import earlier_texts
+
+            earlier_texts.changed(entity_id, said[0] or "", entity["description"] or "")
         _upsert_fts_entity(entity)
         if not _skip_reindex:
             _upsert_index(entity_id)

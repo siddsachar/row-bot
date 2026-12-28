@@ -39,6 +39,13 @@ def write_date(copy: Path, *, from_before: bool = False) -> None:
                                     **({"from_before": True} if from_before else {})})
 
 
+def copies() -> list[Path]:
+    """The copies there are now, the newest review's first."""
+    folder = kept_copies.folder("")
+    found = [path for path in folder.glob("memory.db.pre-*") if _is_ours(path.name) and _is_file(path)]
+    return sorted(found, key=lambda path: path.name, reverse=True)
+
+
 def sweep() -> int:
     """Delete the copies whose time is over; how many went. ``OSError`` when the folder can't be listed."""
     removed = 0

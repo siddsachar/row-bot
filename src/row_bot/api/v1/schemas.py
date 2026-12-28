@@ -825,6 +825,31 @@ class KnowledgeMemoryProvenance(WireModel):
     uses: list[KnowledgeMemoryUse] = Field(max_length=5)
 
 
+class KnowledgeEarlierSentence(WireModel):
+    sentence_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    text: str = Field(max_length=4000)
+
+
+class KnowledgeEarlierText(WireModel):
+    """What a copy Row-Bot kept says of a memory and the memory doesn't say any more; no sentences: nothing."""
+
+    schema_version: Literal[1]
+    entity_id: str = Field(pattern=r"^[A-Za-z0-9:_-]{0,128}$")
+    written_at: str = Field(max_length=128)
+    sentences: list[KnowledgeEarlierSentence] = Field(max_length=100)
+
+
+class KnowledgeEarlierRequest(WireModel):
+    action: Literal["add", "undo", "hide", "show"]
+    sentence_ids: list[Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")]] = Field(default_factory=list, max_length=100)
+
+
+class KnowledgeEarlierResult(WireModel):
+    # changed: the memory says something else by now, or the time for Undo is over; nothing was written.
+    status: Literal["added", "undone", "hidden", "shown", "gone", "changed"]
+    message: str = Field(max_length=512)
+
+
 class KnowledgeRecallPage(WireModel):
     schema_version: Literal[1]
     availability: Literal["available", "missing", "unavailable", "corrupt"]
