@@ -2,6 +2,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -1424,7 +1425,8 @@ export default function FirstRun({
   const [listed, setListed] = useState<string | null>(null);
   const importSources = useRef(waitingImport ?? snapshot.import_sources ?? []);
   const asking = step.kind === 'import';
-  useEffect(() => {
+  // With the question itself, not after it is drawn: an answer comes later.
+  useLayoutEffect(() => {
     if (!asking) return;
     keepImportWaiting(importSources.current);
     // Answered, or the person went elsewhere; a reload doesn't get here.

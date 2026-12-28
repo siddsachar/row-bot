@@ -395,6 +395,30 @@ it('offers an import only when another assistant was found', async () => {
   expect(importWaiting()).toBeNull();
 });
 
+it('keeps the import question answered when it is pressed the moment it appears', async () => {
+  mock.controller.localRuntime.mockResolvedValue(
+    runtime('running', ['qwen3.8:27b']),
+  );
+  show({ import_sources: [{ id: 'hermes', label: 'Hermes Agent' }] });
+  // Told of the button as soon as it is on the page, before anything React
+  // does once the page is drawn.
+  const pressed = new Promise<void>((resolve) => {
+    const observer = new MutationObserver(() => {
+      const button = screen.queryByRole('button', { name: 'Not now' });
+      if (!button) return;
+      observer.disconnect();
+      fireEvent.click(button);
+      resolve();
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+  });
+  fireEvent.click(screen.getByRole('button', { name: /On this computer/ }));
+  fireEvent.click(await screen.findByRole('button', { name: /qwen3\.8:27b/ }));
+  await pressed;
+  await vi.waitFor(() => expect(location()).toBe('/'));
+  expect(importWaiting()).toBeNull();
+});
+
 it('Tab goes on from the step on screen, not from the top of the page (U48)', async () => {
   mock.controller.localRuntime.mockResolvedValue(
     runtime('running', ['qwen3.8:27b']),
