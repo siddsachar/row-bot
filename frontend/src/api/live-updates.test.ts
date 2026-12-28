@@ -1,8 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fallbackDue, LIVE_FALLBACK_MS, LiveUpdates } from './live-updates';
-import { ClientController, LIST_SIGNAL_WINDOW_MS } from './controller';
+import {
+  ClientController,
+  LIST_SIGNAL_WINDOW_MS,
+  MODELS_SIGNAL_WINDOW_MS,
+} from './controller';
 import { FixtureTransport } from './fixtures';
-import type { LiveFrame, NoticePage } from './types';
+import type { ConversationWorkspace, LiveFrame, NoticePage } from './types';
 
 const frame = (
   revision: number,
@@ -431,6 +435,54 @@ describe('live updates (B407)', () => {
       'Morning digest',
     );
     expect(controller.getSnapshot().loadingConversations).toBe(false);
+    controller.dispose();
+  });
+
+  it('tells the open chat and the pickers that a model check ended, without a reload', async () => {
+    vi.useFakeTimers();
+    const live = stream();
+    const transport = Object.assign(
+      new FixtureTransport({ scenario: 'normal' }),
+      live.transport,
+    );
+    const controller = new ClientController(transport);
+    await controller.start();
+    live.send(frame(1, { models: 4 }));
+    await vi.advanceTimersByTimeAsync(0);
+    const id = controller.getSnapshot().conversations[0]!.id;
+    const checked = (state: 'checking' | 'ready') =>
+      ({
+        conversation_id: id,
+        model_status: { state },
+        actions: [],
+      }) as unknown as ConversationWorkspace;
+    const workspace = vi.fn(async () => checked('checking'));
+    Object.assign(transport, { workspace });
+    const selecting = controller.selectConversation(id);
+    await vi.advanceTimersByTimeAsync(0);
+    await selecting;
+    expect(controller.getSnapshot().workspace?.model_status?.state).toBe(
+      'checking',
+    );
+    const reads = workspace.mock.calls.length;
+    const connects = transport.counters.connects;
+
+    // The check ends: it says so more than once, and is read once.
+    workspace.mockImplementation(async () => checked('ready'));
+    controller.live.carry(frame(2, { models: 5 }));
+    controller.live.carry(frame(3, { models: 6 }));
+    await vi.advanceTimersByTimeAsync(MODELS_SIGNAL_WINDOW_MS);
+    expect(controller.getSnapshot().workspace?.model_status?.state).toBe(
+      'ready',
+    );
+    expect(workspace).toHaveBeenCalledTimes(reads + 1);
+    expect(transport.counters.connects).toBe(connects + 1);
+
+    // A reconnect with the same models reads nothing again.
+    controller.live.lost();
+    controller.live.carry(frame(4, { models: 6 }));
+    await vi.advanceTimersByTimeAsync(MODELS_SIGNAL_WINDOW_MS);
+    expect(workspace).toHaveBeenCalledTimes(reads + 1);
     controller.dispose();
   });
 

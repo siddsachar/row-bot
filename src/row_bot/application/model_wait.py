@@ -7,6 +7,7 @@ when the model's server tells:
 - Ollama: ``/api/ps`` lists a model from the moment it starts loading, so it can't tell loading from loaded.
   What it tells is whether the model was in memory when the turn began: not yet, and the wait is its load;
   already, and the wait is reading.
+- A server's model that Row-Bot has not checked yet: its turn waits for that check first, then for the reading.
 - Any other server tells nothing, and the chat keeps "Waiting for the model…".
 """
 
@@ -58,6 +59,10 @@ def _probe(model_ref: str) -> Callable[[], str] | None:
             return None
         phase = "reading" if loaded else "loading"
         return lambda: phase
+    from row_bot.providers import custom
+
+    if custom.awaits_check(provider_id, model_id):
+        return lambda: "checking" if custom.awaits_check(provider_id, model_id) else "reading"
     return None
 
 

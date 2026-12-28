@@ -10846,9 +10846,9 @@ class GenerationActivity(WireModel):
 
 
 class GenerationWait(WireModel):
-    """Before a local model's first word: it is loading into memory, or reading the message (P1-6c)."""
+    """Before a local model's first word: it is being checked, loading into memory, or reading the message (P1-6c)."""
 
-    phase: Literal["loading", "reading"]
+    phase: Literal["checking", "loading", "reading"]
 
 
 class SandboxAsking(WireModel):
@@ -12855,7 +12855,9 @@ class SlashCommandResult(WireModel):
 class ConversationModelStatus(WireModel):
     """What the composer's model pill says about the conversation's model."""
 
-    state: Literal["ready", "unavailable", "missing"]
+    # "checking": Row-Bot hasn't checked this server's model yet, or is checking it. A message can be sent: its
+    # turn waits for the check.
+    state: Literal["ready", "checking", "unavailable", "missing"]
     reason: str = Field(default="", max_length=256)
     fix: Literal["reconnect", "choose"] | None = None
     # A server the person runs (Ollama, or an endpoint they marked Local/private): its models load on demand

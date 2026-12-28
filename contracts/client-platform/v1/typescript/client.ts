@@ -1281,7 +1281,7 @@ export type ConversationModelStatus = {
   "reason"?: string;
   "sees_images"?: boolean | null;
   "server_name"?: string;
-  "state": "ready" | "unavailable" | "missing";
+  "state": "ready" | "checking" | "unavailable" | "missing";
   "vision_endpoint_id"?: string;
 };
 export type ConversationPinCommand = {
@@ -2323,7 +2323,7 @@ export type GenerationStateEvent = {
   "type": "generation.state";
 };
 export type GenerationWait = {
-  "phase": "loading" | "reading";
+  "phase": "checking" | "loading" | "reading";
 };
 export type GenerationWaitEvent = {
   "conversation_id": string;
@@ -13587,7 +13587,7 @@ const wireDefs: Record<string, any> = {
 "reason": {"default":"","maxLength":256,"title":"Reason","type":"string"},
 "sees_images": {"anyOf":[{"type":"boolean"},{"type":"null"}],"default":null,"title":"Sees Images"},
 "server_name": {"default":"","maxLength":128,"title":"Server Name","type":"string"},
-"state": {"enum":["missing","ready","unavailable"],"title":"State","type":"string"},
+"state": {"enum":["checking","missing","ready","unavailable"],"title":"State","type":"string"},
 "vision_endpoint_id": {"default":"","maxLength":128,"title":"Vision Endpoint Id","type":"string"},
 },
 "required": ["state"],
@@ -15492,9 +15492,9 @@ const wireDefs: Record<string, any> = {
 },
 "GenerationWait": {
 "additionalProperties": false,
-"description": "Before a local model's first word: it is loading into memory, or reading the message (P1-6c).",
+"description": "Before a local model's first word: it is being checked, loading into memory, or reading the message (P1-6c).",
 "properties": {
-"phase": {"enum":["loading","reading"],"title":"Phase","type":"string"},
+"phase": {"enum":["checking","loading","reading"],"title":"Phase","type":"string"},
 },
 "required": ["phase"],
 "title": "GenerationWait",
