@@ -481,6 +481,15 @@ test('a project’s starting settings are set in its card, and a chat starts in 
     page.getByRole('button', { name: /^Approvals: Ask/ }),
   ).toBeVisible();
 
+  const saved = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname.endsWith('/draft') &&
+      response.request().method() !== 'GET' &&
+      response.ok(),
+  );
+  await composer(page).fill('When do the beans go in?');
+  await saved;
+
   // New chat ▾ asks which project.
   await nav
     .getByRole('button', { name: 'New chat options', exact: true })
@@ -507,6 +516,7 @@ test('a project’s starting settings are set in its card, and a chat starts in 
   ).toBeVisible();
   await expect(composer(page)).toBeVisible();
 
+  // The chat with something written in it is on Garden's page, also after a reload.
   await page.goto(projectUrl);
   await expect(
     page.getByRole('region', { name: 'Chats' }).getByRole('listitem'),

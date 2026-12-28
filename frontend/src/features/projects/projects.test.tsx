@@ -1209,6 +1209,26 @@ it("a project's page leaves out a chat that was started and never used, until so
   expect(controller.getDraft(drafted.id).text).toBe('Half a thought');
 });
 
+it("a project's page keeps a new chat whose unsent message the server has", async () => {
+  const { transport } = await setup(
+    (fixture) => {
+      fixture.projectsData.push(project('p-writing', 'Writing', 2));
+      fixture.conversations.slice(1, 3).forEach((row, index) =>
+        Object.assign(row, {
+          project_id: 'p-writing',
+          title: 'New conversation',
+          category: 'chat',
+          unsent: index === 1,
+        }),
+      );
+    },
+    { path: '/projects/p-writing' },
+  );
+  const chats = await screen.findByRole('region', { name: 'Chats' });
+  const link = await within(chats).findByRole('link');
+  expect(link.getAttribute('href')).toContain(transport.conversations[2].id);
+});
+
 it("a project's board shows a chat writing its reply as Working, and one asking as Waiting for you (5.6 P10)", async () => {
   const generation = (id: string, status: 'running' | 'waiting_approval') => ({
     execution_id: `execution-${id}`,

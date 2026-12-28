@@ -13,6 +13,25 @@ from tests.subsystem.client_protocol.test_protocol_security import bootstrap
 pytestmark = pytest.mark.subsystem
 
 
+def test_a_new_chat_says_that_it_holds_a_message_that_isnt_sent(service):  # noqa: F811
+    from row_bot import threads
+
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        kept, empty = (_command(client, headers, "conversation.create", {"title": "New conversation"}).json()[
+            "conversation_id"] for _ in range(2))
+
+        def unsent() -> set[str]:
+            page = client.get("/api/v1/conversations", headers=headers).json()
+            return {row["id"] for row in page["items"] if row.get("unsent")}
+
+        threads.save_thread_draft(kept, "When do the beans go in?")
+        threads.save_thread_draft(empty, "  ")
+        assert unsent() == {kept}
+        threads.delete_thread_draft(kept)
+        assert unsent() == set()
+
+
 def test_a_list_of_chats_says_which_were_stopped_or_didnt_finish(service):  # noqa: F811
     from langchain_core.messages import AIMessage
 

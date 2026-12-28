@@ -1425,6 +1425,7 @@ export type ConversationView = {
   "revision": string;
   "started_from"?: string | null;
   "title": string;
+  "unsent"?: boolean;
   "updated_at"?: string;
 };
 export type ConversationWorkspace = {
@@ -13875,6 +13876,7 @@ const wireDefs: Record<string, any> = {
 "revision": {"pattern":"^(0|[1-9][0-9]{0,19})$","title":"Revision","type":"string"},
 "started_from": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},{"type":"null"}],"default":null,"title":"Started From"},
 "title": {"maxLength":256,"title":"Title","type":"string"},
+"unsent": {"default":false,"title":"Unsent","type":"boolean"},
 "updated_at": {"default":"","maxLength":80,"title":"Updated At","type":"string"},
 },
 "required": ["id","pinned","revision","title"],

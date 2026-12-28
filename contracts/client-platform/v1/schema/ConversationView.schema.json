@@ -411,6 +411,11 @@
       "title": "Title",
       "type": "string"
     },
+    "unsent": {
+      "default": false,
+      "title": "Unsent",
+      "type": "boolean"
+    },
     "updated_at": {
       "default": "",
       "maxLength": 80,

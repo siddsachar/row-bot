@@ -11473,6 +11473,8 @@ class ConversationView(WireModel):
     last_turn: Literal["stopped", "failed"] | None = None
     # Its turn waits for its code folder, where another chat or a helper works now.
     folder_wait: bool = False
+    # A chat without a message yet holds one that isn't sent.
+    unsent: bool = False
 
 
 class ConversationPage(WireModel):

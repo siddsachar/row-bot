@@ -102,7 +102,7 @@ type DraftOf = (id: string) => {
 
 /** Never used, and nothing written in its box either: there is nothing to go back to. */
 export function unusedAndEmpty(row: ConversationView, draftOf: DraftOf) {
-  if (!neverUsed(row)) return false;
+  if (!neverUsed(row) || row.unsent) return false;
   const draft = draftOf(row.id);
   return !draft.text.trim() && !draft.attachments.length;
 }

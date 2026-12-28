@@ -775,6 +775,9 @@ test('explicit saved-folder selection reuses its real identity without editing f
       .getByRole('status')
       .filter({ hasText: 'another chat or helper is working in it' });
     await expect(wait).toBeVisible();
+    await expect(
+      page.getByText('Waiting for the code folder: it is in use').first(),
+    ).toBeVisible();
     await wait.getByRole('button', { name: 'Stop', exact: true }).click();
     await expect(wait).toHaveCount(0);
   } finally {

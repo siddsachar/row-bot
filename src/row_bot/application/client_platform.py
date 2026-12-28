@@ -512,6 +512,13 @@ def _kept_out_view(removed: tuple[str, ...]) -> list[dict[str, Any]]:
     return kept_out(removed)
 
 
+def _holds_draft(conversation_id: str) -> bool:
+    from row_bot import threads
+
+    draft = threads.load_thread_draft(conversation_id) or {}
+    return bool(str(draft.get("text") or "").strip() or draft.get("attachments"))
+
+
 class ClientPlatformService:
     def __init__(self, stream_factory: Callable | None = None,
                  resume_factory: Callable | None = None,
@@ -1038,7 +1045,9 @@ class ClientPlatformService:
                 "resource_bindings": [asdict(binding) for binding in resources.bindings],
                 "keep_going": keep_going or None,
                 "last_turn": ended or None,
-                "folder_wait": conversation_id in waiting_for_folder()}
+                "folder_wait": conversation_id in waiting_for_folder(),
+                # Read for a chat that still has a new chat's name: lists leave the unused ones out.
+                "unsent": row["name"] == "New conversation" and _holds_draft(conversation_id)}
 
     @staticmethod
     def _fork_origin(source_id: str) -> dict | None:
