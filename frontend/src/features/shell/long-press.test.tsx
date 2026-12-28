@@ -100,6 +100,27 @@ it('opens at the lift when a busy page kept its timer from running', () => {
   expect(onPress).toHaveBeenCalledTimes(1);
 });
 
+it('opens only the menu at a late lift, never the chat under the finger', () => {
+  const onPress = vi.fn();
+  const openChat = vi.fn();
+  const { getByTestId } = render(
+    <div onClick={openChat}>
+      <Pressable onPress={onPress} />
+    </div>,
+  );
+  const target = getByTestId('target');
+  touch(target, 'touchstart', 50, 50, 1, 1000);
+  touch(target, 'touchend', 50, 50, 1, 1700);
+  // The browser sends the lift's click after it.
+  fireEvent.click(target);
+  expect(onPress).toHaveBeenCalledTimes(1);
+  expect(openChat).not.toHaveBeenCalled();
+  // The next tap opens the chat as usual.
+  fireEvent.pointerDown(target);
+  fireEvent.click(target);
+  expect(openChat).toHaveBeenCalledTimes(1);
+});
+
 it('stays closed at the lift of a short touch, a scroll, or one the browser took over', () => {
   const onPress = vi.fn();
   const { getByTestId } = render(<Pressable onPress={onPress} />);
@@ -111,6 +132,10 @@ it('stays closed at the lift of a short touch, a scroll, or one the browser took
   touch(target, 'touchend', 50, 80, 1, 2900);
   touch(target, 'touchstart', 50, 50, 1, 3000);
   touch(target, 'touchcancel', 50, 50, 1, 3900);
+  // A second finger joined, then both lifted.
+  touch(target, 'touchstart', 50, 50, 1, 4000);
+  touch(target, 'touchstart', 50, 50, 2, 4100);
+  touch(target, 'touchend', 50, 50, 1, 4900);
   act(() => vi.advanceTimersByTime(LONG_PRESS_MS * 2));
   expect(onPress).not.toHaveBeenCalled();
 });
