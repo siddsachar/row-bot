@@ -2183,11 +2183,27 @@ export default function Conversation({
       cancelLabel: 'Go back',
       onConfirm: () => {
         overlay.close();
+        if (!id) return;
         failed.forEach((item) => uploads.dismiss(item.key));
-        setSendWithout(id ?? null);
+        setSendWithout({
+          conversationId: id,
+          text: controller.getDraft(id).text,
+        });
       },
     });
     return true;
+  }
+  /** What was typed while Row-Bot answers waits for it, with the same checks as a send. */
+  function queueTyped() {
+    if (waitsForUpload()) return;
+    if (
+      !pendingSteering &&
+      !pendingSubmit &&
+      !pendingResume &&
+      asksAboutFailedUpload()
+    )
+      return;
+    void queueMessage();
   }
 
   function send(
@@ -2397,7 +2413,7 @@ export default function Conversation({
   // after its card was answered goes once the turn has moved on (N59).
   const sendOpeningPrompt = useEffectEvent((questionChecked: boolean) => {
     setOpeningPrompt(null);
-    if (running) void queueMessage();
+    if (running) queueTyped();
     else send(undefined, false, [], false, questionChecked);
   });
   const waitingId = waitingApproval(state);
@@ -2419,16 +2435,33 @@ export default function Conversation({
     }
     sendOpeningPrompt(false);
   }, [openingPrompt, id, draft.text, historyReady, workspaceOpen, waitingId]);
-  // "Send without it": sent as the chat is by then, once the failed files are gone.
-  const [sendWithout, setSendWithout] = useState<string | null>(null);
+  // "Send without it" goes as the chat is by then: the turn it was asked in may
+  // have ended, or another begun. Just after a turn it goes once the chat is
+  // ready, unless the message was changed or the person left the chat.
+  const [sendWithout, setSendWithout] = useState<{
+    conversationId: string;
+    text: string;
+  } | null>(null);
+  const sendWithoutReady =
+    state.status === 'ready' &&
+    (running
+      ? !busy
+      : Boolean(waitingId) ||
+        (!busy &&
+          (sendActionReady ||
+            state.workspace?.model_status?.state === 'unavailable')));
   const sendWithoutFailed = useEffectEvent(() => {
-    if (sendWithout === id) send();
+    if (running) queueTyped();
+    else send();
   });
   useEffect(() => {
     if (!sendWithout) return;
-    sendWithoutFailed();
+    const changed =
+      sendWithout.conversationId !== id || draft.text !== sendWithout.text;
+    if (!changed && !sendWithoutReady) return;
     setSendWithout(null);
-  }, [sendWithout]);
+    if (!changed) sendWithoutFailed();
+  }, [sendWithout, id, draft.text, sendWithoutReady]);
   const sendFirstPrompt = useEffectEvent(() => send());
   useEffect(() => {
     if (
@@ -2535,13 +2568,7 @@ export default function Conversation({
   useEffect(() => {
     if (id) setPromptReady(id, promptReady);
   }, [id, promptReady]);
-  async function action(
-    type: 'conversation.stop' | 'conversation.steer' | 'conversation.resume',
-  ) {
-    if (type === 'conversation.steer') {
-      await queueMessage();
-      return;
-    }
+  async function action(type: 'conversation.stop' | 'conversation.resume') {
     if (type === 'conversation.resume') {
       await resume();
       return;
@@ -5384,7 +5411,7 @@ export default function Conversation({
                       !waitsForUpload() &&
                       !sendBlocked
                     )
-                      void action('conversation.steer');
+                      queueTyped();
                   };
                   if (e.key === 'Escape') {
                     composerTabReleased.current = true;
@@ -5573,7 +5600,7 @@ export default function Conversation({
                       aria-label="Queue message"
                       title="Queue this message for the running response (Enter)"
                       disabled={draft.text.length > 16000 || sendBlocked}
-                      onClick={() => void action('conversation.steer')}
+                      onClick={queueTyped}
                     >
                       <ListPlus size={16} aria-hidden />
                       <span>Queue</span>
