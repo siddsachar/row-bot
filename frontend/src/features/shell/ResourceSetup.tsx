@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -63,6 +64,15 @@ export type ResourceSetupEntry = {
   mode: 'create' | 'existing';
   resource?: ResourceChoice;
 };
+/** What New design, New code folder or a resource's own button set up. */
+const entryChoice = (entry: ResourceSetupEntry): Partial<SetupDraft> => ({
+  kind: entry.kind,
+  mode: entry.mode,
+  selected:
+    entry.mode === 'existing' && entry.resource?.kind === entry.kind
+      ? entry.resource
+      : null,
+});
 
 const resourceTypes = (place: PlaceWords) =>
   [
@@ -283,21 +293,19 @@ export default function ResourceSetup({
       return;
     }
     try {
-      setupSessions.update(scope, {
-        kind: initialEntry.kind,
-        mode: initialEntry.mode,
-        selected:
-          initialEntry.mode === 'existing' &&
-          initialEntry.resource?.kind === initialEntry.kind
-            ? initialEntry.resource
-            : null,
-      });
+      setupSessions.update(scope, entryChoice(initialEntry));
     } catch {
       setError(
         'Setup recovery could not be saved in this tab. Allow session storage before submitting.',
       );
     }
   }, [initialEntry, scope]);
+  /** The earlier setup never reached Row-Bot: nothing is in the way of what was pressed now. */
+  const neverArrived = useEffectEvent(() => {
+    setConfirmed(true);
+    setError('');
+    if (initialEntry) update(entryChoice(initialEntry));
+  });
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -348,7 +356,7 @@ export default function ResourceSetup({
         })
         .catch((cause) => {
           if (abort.signal.aborted) return;
-          if (letGo(scope, current.commandId!, cause)) setConfirmed(true);
+          if (letGo(scope, current.commandId!, cause)) neverArrived();
           else
             setError(
               "The earlier setup didn't finish. Check it before trying again.",

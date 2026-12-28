@@ -29,21 +29,21 @@ async function dropLine(
   type: string,
   moment: string,
 ) {
-  for (const signature of [
-    'net::ERR_INTERNET_DISCONNECTED',
-    'net::ERR_FAILED',
+  for (const [signature, count] of [
+    ['net::ERR_INTERNET_DISCONNECTED', 200],
+    ['net::ERR_FAILED', 200],
     // The service worker's answer for a part of the app it can't fetch now.
-    'the server responded with a status of 503 ()',
-    // The page asks what became of a command that never arrived.
-    'the server responded with a status of 404 (Not Found)',
-  ])
+    ['the server responded with a status of 503 ()', 200],
+    // GET /commands/<id>: what became of a command that never arrived.
+    ['the server responded with a status of 404 (Not Found)', 4],
+  ] as const)
     info.annotations.push({
       type: 'expected-console-error',
       description: JSON.stringify({
         owner: 'lost-line',
         fixture: `the line dropped ${moment}`,
         signature: `Failed to load resource: ${signature}`,
-        count: 200,
+        count,
         upTo: true,
       }),
     });

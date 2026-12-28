@@ -6,14 +6,14 @@ import {
   screen,
 } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import type {
   CommandReceipt,
   ResourceChoice,
   ResourceChoicePage,
 } from '../../api/types';
 import ResourceSetup, { type ResourceSetupEntry } from './ResourceSetup';
-import { setupSessions } from './setup-state';
+import { SetupSessions, setupSessions } from './setup-state';
 
 const mock = vi.hoisted(() => ({
   controller: {
@@ -35,6 +35,7 @@ const mock = vi.hoisted(() => ({
   routeKey: 'opening-route',
   selectionVersion: 1,
   handshake: { instance_id: '', client_session_id: 'session' },
+  status: undefined as string | undefined,
   overlay: { notify: vi.fn(), open: vi.fn(), close: vi.fn() },
 }));
 vi.mock('react-router-dom', async (original) => ({
@@ -44,7 +45,7 @@ vi.mock('react-router-dom', async (original) => ({
 }));
 vi.mock('../../runtime', () => ({
   useRuntime: () => ({ controller: mock.controller, platform: mock.platform }),
-  useClientState: () => ({ handshake: mock.handshake }),
+  useClientState: () => ({ handshake: mock.handshake, status: mock.status }),
 }));
 vi.mock('../../ui/overlays', () => ({ useOverlay: () => mock.overlay }));
 const result = (id: string): CommandReceipt => ({
@@ -191,6 +192,7 @@ beforeEach(() => {
   sessionStorage.clear();
   mock.platform.discover.mockResolvedValue(discovered('pywebview'));
   mock.handshake.instance_id = crypto.randomUUID();
+  mock.status = undefined;
   mock.routeKey = 'opening-route';
   mock.selectionVersion = 1;
   mock.controller.getSelectionVersion.mockImplementation(
@@ -952,6 +954,63 @@ it('makes a design lost before it reached Row-Bot once it is asked again, under 
   expect(again).toEqual(lost);
   expect(screen.queryByRole('alert')).toBeNull();
 });
+
+it('lets a design be made when its press was lost and the page never saw the line go (U37)', async () => {
+  mock.status = 'ready';
+  mock.controller.intent.mockRejectedValueOnce(new TypeError('Failed'));
+  mock.controller.receipt.mockRejectedValue({ code: 'not_found' });
+  vi.useFakeTimers();
+  onTestFinished(() => void vi.useRealTimers());
+  await act(async () => view(null, { kind: 'artifact', mode: 'create' }));
+  fireEvent.change(screen.getByLabelText('Name (optional)'), {
+    target: { value: 'Garden' },
+  });
+  const create = () => screen.getByRole('button', { name: 'Create Deck' });
+  await act(async () => fireEvent.click(create()));
+
+  await act(async () => vi.advanceTimersByTimeAsync(1_100));
+
+  expect(create()).toBeEnabled();
+  expect(screen.getByRole('alert')).toHaveTextContent('nothing was made');
+  expect(screen.getByLabelText('Name (optional)')).toHaveValue('Garden');
+  mock.controller.intent.mockImplementation(async (...args: unknown[]) =>
+    result(args[4] as string),
+  );
+  await act(async () => fireEvent.click(create()));
+  const [lost, again] = mock.controller.intent.mock.calls;
+  expect(again).toEqual(lost);
+  await act(async () => vi.advanceTimersByTimeAsync(60_000));
+  expect(mock.controller.intent).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  ['New design', 'artifact', 'Create Deck'],
+  ['New code folder', 'workspace', 'Create draft code folder'],
+] as const)(
+  'opens %s after a reload when the setup before it never reached Row-Bot (U37)',
+  async (_name, kind, button) => {
+    // What a page that is gone left in this tab.
+    const scope = setupSessions.scope(mock.handshake.instance_id, null);
+    const gone = new SetupSessions(() => sessionStorage);
+    gone.update(scope, { name: 'Garden' });
+    gone.reserve(scope, 'lost-command');
+    mock.status = 'ready';
+    mock.controller.receipt.mockRejectedValue({ code: 'not_found' });
+    mock.controller.intent.mockImplementation(async (...args: unknown[]) =>
+      result(args[4] as string),
+    );
+
+    await act(async () => view(null, { kind, mode: 'create' }));
+
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByText(/earlier setup/i)).toBeNull();
+    expect(screen.getByLabelText(/^Name/)).toHaveValue('Garden');
+    const create = screen.getByRole('button', { name: button });
+    expect(create).toBeEnabled();
+    await act(async () => fireEvent.click(create));
+    expect(mock.controller.intent).toHaveBeenCalledOnce();
+  },
+);
 
 it('creates a design and starts its first draft in one step (U35)', async () => {
   let rendered!: ReturnType<typeof view>;
