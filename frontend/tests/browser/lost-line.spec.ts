@@ -1,18 +1,29 @@
+import { randomUUID } from 'node:crypto';
 import type { Page, TestInfo } from '@playwright/test';
 import { expect, screenshot, test } from './evidence';
-import { asPairedPhone, onPhone, onPhoneWidth, PHONES } from './phone-helpers';
+import {
+  asPairedPhone,
+  longPress,
+  onPhone,
+  onPhoneWidth,
+  PHONES,
+} from './phone-helpers';
 import { fixtureHeaders } from './surface-helpers';
 import { composer, newConversation } from './unified-helpers';
 
 // The line drops around a press (U37): before its request leaves, while it is
 // on its way, or once Row-Bot did it and only the answer is lost. Each time
 // the press is finished once the line is back, without a reload, and once.
+// Deleting, renaming, answering an approval and Stop never go again by
+// themselves: they say that nothing was changed, and wait for the person (U59).
 
 const MESSAGE = 'Answer this instant reply fixture';
 const MOMENTS = ['before the request', 'on its way', 'before the answer'];
-/** Where commands go: a new chat's, or one chat's own. */
+/** Where commands go: a new chat's, one chat's own, or an approval's. */
 const commands = (url: URL) =>
-  /^\/api\/v1\/conversations\/(?:[^/]+\/)?commands$/.test(url.pathname);
+  /^\/api\/v1\/(?:conversations|approvals)\/(?:[^/]+\/)?commands$/.test(
+    url.pathname,
+  );
 
 const ask = (page: Page) => page.getByRole('textbox', { name: 'Ask Row-Bot' });
 const said = (page: Page) =>
@@ -95,6 +106,37 @@ async function askFromHome(page: Page) {
   if (onPhoneWidth(page))
     await page.getByRole('button', { name: 'Start chat', exact: true }).tap();
   else await ask(page).press('Enter');
+}
+
+/** A chat of its own, and its menu open: from its row, held by a finger on a phone. */
+async function chatMenu(page: Page, name: string) {
+  const title = `${name} ${randomUUID().slice(0, 8)}`;
+  const made = await page.request.post(
+    `/__p3_fixture/named-conversation/${encodeURIComponent(title)}`,
+    { headers: fixtureHeaders() },
+  );
+  expect(made.ok()).toBe(true);
+  const onPhone = onPhoneWidth(page);
+  await page.goto(onPhone ? '/app-v2/library' : '/app-v2/');
+  await expect(page.locator('.connection-status.connected')).toHaveText(
+    'Connected',
+  );
+  const row = onPhone
+    ? page
+        .getByRole('region', { name: 'Conversation library', exact: true })
+        .getByRole('link', { name: new RegExp(`^${title}`) })
+    : page
+        .getByRole('navigation', { name: 'Workspace navigation', exact: true })
+        .getByRole('button', { name: title, exact: true });
+  await expect(row).toBeVisible();
+  if (onPhone) await longPress(page, row);
+  else {
+    await row.hover();
+    await page
+      .getByRole('button', { name: `Actions for ${title}`, exact: true })
+      .click();
+  }
+  return { title, row };
 }
 
 test.afterEach(async ({ page }) => {
@@ -258,5 +300,114 @@ for (const phone of [undefined, PHONES[1]])
       await expect(page).toHaveURL(/\/conversations\/[^/?]+$/);
       await expect(said(page)).toHaveText(new RegExp(`${MESSAGE} now`));
       once(line.asked);
+    });
+
+    test('a chat whose delete the line lost says it was not deleted, and is back in the list', async ({
+      page,
+    }, info) => {
+      const { title, row } = await chatMenu(page, 'Garden plans');
+      const line = await dropLine(
+        page,
+        info,
+        'conversation.delete',
+        MOMENTS[1],
+      );
+      await page
+        .getByRole('menuitem', { name: 'Delete…', exact: true })
+        .click();
+      await page
+        .getByRole('alertdialog')
+        .getByRole('button', { name: 'Delete conversation', exact: true })
+        .click();
+      await expect(row).toHaveCount(0);
+      await line.back();
+
+      await expect(
+        page.getByText(
+          `'${title}' wasn't deleted. Row-Bot couldn't be reached.`,
+          { exact: true },
+        ),
+      ).toBeVisible({ timeout: 15_000 });
+      await expect(row).toBeVisible();
+      once(line.asked);
+      await page.reload();
+      await expect(row).toBeVisible();
+    });
+
+    test('a rename without a line says nothing was changed, and goes with the next press', async ({
+      page,
+    }, info) => {
+      const { title } = await chatMenu(page, 'Trip to Porto');
+      await page.getByRole('menuitem', { name: 'Rename', exact: true }).click();
+      const named = (name: string) =>
+        page.getByRole('dialog', { name, exact: true });
+      const name = named(title).getByRole('textbox', {
+        name: 'Name',
+        exact: true,
+      });
+      const renamed = title.replace('Porto', 'Lisbon');
+      await name.fill(renamed);
+      const line = await dropLine(
+        page,
+        info,
+        'conversation.rename',
+        MOMENTS[0],
+      );
+      await name.press('Enter');
+      const why = page.getByText(
+        "Row-Bot can't be reached, so nothing was changed. Try again once it's back.",
+      );
+      await expect(why).toBeVisible();
+      await expect(name).toHaveValue(renamed);
+      await line.back();
+      await expect(named(title)).toBeVisible();
+
+      await name.press('Enter');
+      await expect(named(renamed)).toBeVisible();
+      await expect(why).toHaveCount(0);
+    });
+
+    test('Approve and Stop that the line lost say so until it is back, and change nothing', async ({
+      page,
+    }, info) => {
+      const lost = page.getByText('Disconnected. What you last saw is kept.');
+      const press = (name: string) =>
+        page.getByRole('button', { name, exact: true });
+      await newConversation(page);
+      await composer(page).fill('c1 commit fixture');
+      await press('Send').click();
+      await expect(press('Approve')).toBeVisible();
+      const approve = await dropLine(
+        page,
+        info,
+        'approval.resolve',
+        MOMENTS[1],
+      );
+      await press('Approve').click();
+      await expect(lost).toBeVisible();
+      await approve.back();
+
+      await expect(lost).toHaveCount(0, { timeout: 30_000 });
+      once(approve.asked);
+      // It still waits for an answer, and takes the other one.
+      await press('Deny').click();
+      await expect(press('Approve')).toHaveCount(0);
+      await expect(press('Stop')).toHaveCount(0);
+
+      await composer(page).fill('c1 working fixture');
+      await press('Send').click();
+      await expect(
+        page.getByText('Working through the launch checklist.'),
+      ).toBeVisible();
+      const stop = await dropLine(page, info, 'conversation.stop', MOMENTS[1]);
+      await press('Stop').click();
+      await expect(lost).toBeVisible();
+      await stop.back();
+
+      await expect(lost).toHaveCount(0, { timeout: 30_000 });
+      once(stop.asked);
+      // The reply goes on until it is stopped again.
+      await press('Stop').click();
+      await expect(press('Stop')).toHaveCount(0);
     });
   });

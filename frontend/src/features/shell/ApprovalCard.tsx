@@ -29,6 +29,7 @@ import type {
 } from '../../api/types';
 import { AppLink } from '../../ui/app-link';
 import { clientError } from '../../api/errors';
+import { useClearsOnceBack } from './lost-line-error';
 import { useRuntime } from '../../runtime';
 import { noticesWait } from '../../ui/notice-clearance';
 import { useOverlay } from '../../ui/overlays';
@@ -608,6 +609,12 @@ export default function ApprovalCard({
   const [busy, setBusy] = useState(false);
   const [resolution, setResolution] = useState('');
   const [editing, setEditing] = useState(false);
+  const [reads, setReads] = useState(0);
+  useClearsOnceBack(controller, error, () => {
+    setError('');
+    // It was the card itself that couldn't be read.
+    if (!view) setReads(reads + 1);
+  });
   // All of a long change was opened: here in Review, or a sandbox's item on its card.
   const [opened, setOpened] = useState(false);
   useEffect(() => {
@@ -622,7 +629,7 @@ export default function ApprovalCard({
         else setError(failure.message);
       });
     return () => abort.abort();
-  }, [controller, id, notice, review]);
+  }, [controller, id, notice, review, reads]);
   async function resolve(
     decision: 'approve' | 'reject',
     allow = false,
@@ -631,6 +638,7 @@ export default function ApprovalCard({
   ) {
     if (!view || busy || resolution) return;
     setBusy(true);
+    setError('');
     try {
       if (allow) await onAllowInChat?.();
       await resolveApproval(
@@ -718,6 +726,7 @@ export default function ApprovalCard({
   async function saveEdit(edit: XPostEdit) {
     if (!view || busy || resolution) return;
     setBusy(true);
+    setError('');
     try {
       await resolveApproval(controller, id, view, { decision: 'edit', edit });
       setEditing(false);
@@ -733,6 +742,7 @@ export default function ApprovalCard({
   async function answer(answers: ApprovalAnswer[] | null) {
     if (!view || busy || resolution) return;
     setBusy(true);
+    setError('');
     try {
       await resolveApproval(
         controller,

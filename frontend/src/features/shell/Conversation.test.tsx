@@ -31,6 +31,7 @@ import type {
   TranscriptPage,
   TranscriptRow,
 } from '../../api/types';
+import { networkFailure } from '../../api/network-failure';
 import { AgentAvatar, agentSeed } from '../../ui/AgentAvatar';
 import { commandReceipts } from './command-receipts';
 import { sendPrompt } from './composer-bridge';
@@ -513,6 +514,20 @@ it('morphs Send into Stop on one button that keeps its place and focus', () => {
   expect(send).toBe(stop);
   expect(send).toHaveAttribute('data-state', 'send');
   expect(send).toHaveAttribute('type', 'submit');
+});
+
+it('says that Stop found no line only until Row-Bot can be reached again (U59)', async () => {
+  activeConversation();
+  mock.intent.mockRejectedValueOnce(networkFailure());
+  await act(async () => conversation());
+  vi.useFakeTimers();
+  onTestFinished(() => void vi.useRealTimers());
+  await press('Stop');
+  expect(screen.getByRole('alert')).toHaveTextContent('Disconnected');
+
+  await act(async () => vi.advanceTimersByTimeAsync(4_100));
+
+  expect(screen.queryByRole('alert')).toBeNull();
 });
 
 it('shows a helper’s approval in the chat that started it, with the helper’s name (B348)', async () => {
@@ -1545,6 +1560,32 @@ it('publishes how far the composer reaches up from the bottom, so notices float 
   expect(clearance()).toBe(`${window.innerHeight - 480}px`);
   other.unmount();
   expect(clearance()).toBe('');
+});
+
+it('has notices float above the line that says why a press failed', async () => {
+  const drawn = (element: Element) =>
+    element.matches('form') ? 600 : element.matches('.chat-error') ? 540 : null;
+  vi.spyOn(Element.prototype, 'getClientRects').mockImplementation(function (
+    this: Element,
+  ) {
+    return (drawn(this) === null ? [] : [{}]) as unknown as DOMRectList;
+  });
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(
+    function (this: Element) {
+      return { top: drawn(this) ?? 0 } as DOMRect;
+    },
+  );
+  activeConversation();
+  mock.intent.mockRejectedValueOnce(networkFailure());
+  await act(async () => conversation());
+  const clearance = () =>
+    document.documentElement.style.getPropertyValue('--composer-clearance');
+  expect(clearance()).toBe(`${window.innerHeight - 600}px`);
+
+  await press('Stop');
+  expect(clearance()).toBe(`${window.innerHeight - 540}px`);
+  await press('Dismiss error');
+  expect(clearance()).toBe(`${window.innerHeight - 600}px`);
 });
 
 it('deletes from the details menu after confirmation: the chat closes and is deleted at once, with Undo (B343)', async () => {

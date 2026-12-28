@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { expect, test } from './evidence';
+import { expect, onlyInChromium, test } from './evidence';
 import { blockFixtureServiceWorkers } from './unified-helpers';
 
 const ANDROID =
@@ -161,3 +161,22 @@ export const smallControls = (page: Page) =>
       )
       .map(({ name, box }) => `${name}: ${box.width}x${box.height}`),
   );
+
+/** A finger resting on the element until its long-press fires. */
+export async function longPress(page: Page, target: Locator): Promise<void> {
+  onlyInChromium(
+    'Touch gestures go through a CDP session, which only Chromium has',
+  );
+  const box = (await target.boundingBox())!;
+  const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  const touch = await page.context().newCDPSession(page);
+  await touch.send('Input.dispatchTouchEvent', {
+    type: 'touchStart',
+    touchPoints: [point],
+  });
+  await page.waitForTimeout(700);
+  await touch.send('Input.dispatchTouchEvent', {
+    type: 'touchEnd',
+    touchPoints: [],
+  });
+}
