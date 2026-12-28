@@ -109,15 +109,31 @@ def _run_directory() -> Path:
 
 
 # Windows won't start a program whose path is longer than 259 characters (WinError 206), or in a working folder
-# longer than 258 (WinError 267), even with long paths turned on.
+# longer than 258 (WinError 267), even with long paths turned on. A library the program loads may be only 250 long.
 _WINDOWS = os.name == "nt"
 _PROGRAM_LIMIT = windows_start_paths.PROGRAM_LIMIT
 _FOLDER_LIMIT = windows_start_paths.FOLDER_LIMIT
+_LIBRARY_LIMIT = windows_start_paths.LIBRARY_LIMIT
 _RUN_NAME_LENGTH = windows_start_paths.SHORT_NAME_LENGTH
 
 
 class WorkerPathTooLong(WorkerError, windows_start_paths.StartPathTooLong):
     """Windows can't start the worker from where it is. The words name lengths, never the paths."""
+
+
+def _furthest_over(environment: Path, *, private: bool, library: str) -> tuple[int, int, str]:
+    """``(length, limit, what it is)`` of the path furthest over what Windows allows (or closest to it) when a worker
+    starts from this environment. A private copy of Python has its libraries beside it; a venv's Python loads those
+    of the Python that made it."""
+    from row_bot.data_paths import get_row_bot_data_dir
+    from row_bot.plugins import sandbox
+
+    python = sandbox._interpreter_path(environment)
+    run = get_row_bot_data_dir(create=False).absolute() / "plugin_worker_runs" / ("0" * _RUN_NAME_LENGTH)
+    paths = [(len(str(python)), _PROGRAM_LIMIT, "its folder path"), (len(str(run)), _FOLDER_LIMIT, "its folder path")]
+    if private:
+        paths.append((len(str(python.with_name(library))), _LIBRARY_LIMIT, "the path of a file it needs"))
+    return max(paths, key=lambda path: path[0] - path[1])
 
 
 def _check_path_length(prepared: PreparedWorker) -> None:
@@ -127,20 +143,24 @@ def _check_path_length(prepared: PreparedWorker) -> None:
     from row_bot.data_paths import get_row_bot_data_dir
     from row_bot.plugins import installer, sandbox
 
-    data = get_row_bot_data_dir(create=False).absolute()
-    folder = len(str(data / "plugin_worker_runs" / ("0" * _RUN_NAME_LENGTH))) - _FOLDER_LIMIT
-    program = len(str(prepared.interpreter)) - _PROGRAM_LIMIT
-    if max(program, folder) <= 0:
+    private = sandbox.is_private_runtime(prepared.environment)
+    # Every worker loads asyncio's libraries as it starts.
+    starts = windows_start_paths.PYTHON_ASYNCIO_LIBRARY
+    length, limit, what = _furthest_over(prepared.environment, private=private, library=starts)
+    if length <= limit:
         return
-    length, limit = (program + _PROGRAM_LIMIT, _PROGRAM_LIMIT) if program >= folder else (folder + _FOLDER_LIMIT, _FOLDER_LIMIT)
-    reason = f"Row-Bot can't start this plugin: its folder path is {length} characters, longer than Windows allows ({limit})."
+    reason = f"Row-Bot can't start this plugin: {what} is {length} characters, longer than Windows allows ({limit})."
     # A new environment's folder name is short; one made by 5.5 or earlier may not be.
     short, _ = installer._generation_folders(prepared.plugin_id, prepared.operation_id)
-    fresh = max(len(str(sandbox._interpreter_path(short / "environment"))) - _PROGRAM_LIMIT, folder)
-    if fresh <= 0:
+    fresh_length, fresh_limit, _ = _furthest_over(short / "environment", private=private, library=starts)
+    if fresh_length <= fresh_limit:
         raise WorkerPathTooLong(f"{reason} An older Row-Bot set it up in a longer folder: remove it in Apps and add "
                                 "it again (its settings and saved data are kept) to give it a shorter one.")
-    raise WorkerPathTooLong(f"{reason} Move Row-Bot's data folder to a shorter path of {max(3, len(str(data)) - fresh)} "
+    # Short enough for every library Python has, whatever the plugin uses.
+    fresh_length, fresh_limit, _ = _furthest_over(short / "environment", private=private,
+                                                  library=windows_start_paths.PYTHON_LONGEST_LIBRARY)
+    fits = max(3, len(str(get_row_bot_data_dir(create=False).absolute())) - (fresh_length - fresh_limit))
+    raise WorkerPathTooLong(f"{reason} Move Row-Bot's data folder to a shorter path of {fits} "
                             "characters or fewer, such as C:\\RowBot (set ROW_BOT_DATA_DIR to it), then remove this "
                             "plugin in Apps and add it again.")
 
