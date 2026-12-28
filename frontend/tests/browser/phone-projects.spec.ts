@@ -4,7 +4,13 @@ import {
   type Page,
   type TestInfo,
 } from '@playwright/test';
-import { assertNoOverflow, expect, screenshot, test } from './evidence';
+import {
+  assertNoOverflow,
+  expect,
+  onlyInChromium,
+  screenshot,
+  test,
+} from './evidence';
 import { asPairedPhone, onPhone, PHONES, smallControls } from './phone-helpers';
 import { fixtureHeaders } from './surface-helpers';
 
@@ -52,6 +58,78 @@ for (const phone of PHONES)
   test.describe(phone.name, () => {
     onPhone(phone);
     const width = phone.use.viewport.width;
+
+    test('chats stay where they are when the projects arrive after them', async ({
+      page,
+    }, info) => {
+      onlyInChromium(
+        'Touch gestures go through a CDP session, which only Chromium has',
+      );
+      const name = `Orchard ${width} ${info.project.name}`;
+      const chat = `Pruning ${width} ${info.project.name}`;
+      const named = await page.request.post(
+        `/__p3_fixture/named-conversation/${encodeURIComponent(chat)}`,
+        { headers: fixtureHeaders() },
+      );
+      expect(named.ok(), await named.text()).toBe(true);
+      await page.goto('/app-v2/library');
+      await page
+        .getByRole('button', { name: 'More for Chats', exact: true })
+        .tap();
+      await page.getByRole('menuitem', { name: /^New project/ }).tap();
+      const made = page.getByRole('dialog', { name: 'New project' });
+      await made.getByRole('textbox', { name: 'Name' }).fill(name);
+      await made
+        .getByRole('button', { name: 'Create project', exact: true })
+        .tap();
+      await expect(
+        page.getByRole('heading', { level: 1, name, exact: true }),
+      ).toBeVisible();
+
+      let answer = () => {};
+      await page.route('**/api/v1/projects?*', async (route) => {
+        await new Promise<void>((resolve) => (answer = resolve));
+        await route.continue();
+      });
+      const row = page
+        .getByRole('region', { name: 'Conversation library', exact: true })
+        .getByRole('link', { name: new RegExp(`^${chat}\\b`) });
+      const strip = page.getByRole('navigation', { name: 'Projects' });
+      // This phone has seen projects: the chats show at once, and hold still.
+      await page.goto('/app-v2/library');
+      await expect(row).toBeVisible();
+      await expect(strip).toHaveCount(0);
+      const before = (await row.boundingBox())!.y;
+      answer();
+      await expect(strip).toBeVisible();
+      expect((await row.boundingBox())!.y).toBe(before);
+      await screenshot(page, info, `phone-chats-projects-${width}`);
+
+      // Slow projects don't keep the chats away, nor move one under a finger.
+      await page.evaluate(() => localStorage.clear());
+      await page.reload();
+      await expect(row).toBeVisible();
+      await screenshot(page, info, `phone-chats-no-projects-${width}`);
+      const box = (await row.boundingBox())!;
+      const touch = await page.context().newCDPSession(page);
+      await touch.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: [{ x: box.x + 60, y: box.y + box.height / 2 }],
+      });
+      answer();
+      await expect(
+        page.getByRole('menu').getByRole('menuitem', { name: /Pin/ }),
+      ).toBeVisible();
+      // Behind the menu now, which hides the page from a screen reader.
+      const pressed = page.locator('.phone-row-main', { hasText: chat });
+      expect((await pressed.boundingBox())!.y).toBe(box.y);
+      await touch.send('Input.dispatchTouchEvent', {
+        type: 'touchEnd',
+        touchPoints: [],
+      });
+      await page.keyboard.press('Escape');
+      await expect(strip).toBeVisible();
+    });
 
     test('filters the Library and Knowledge by project, and puts a workflow in one, all from a phone (P11)', async ({
       page,
