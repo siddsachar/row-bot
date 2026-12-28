@@ -77,8 +77,16 @@ def not_text(path: str, what: str, before: int | None, after: int | None) -> str
 
 
 def not_texts(files: list[tuple[str, int | None, int | None]], what: str) -> str:
-    """The same for several files saved at once: a line for each (its path, its size now and after), then *what*."""
-    return "\n".join([*(_no_text_line(*file) for file in files), what])
+    """The same for several files saved at once: how many, a line for each (its path, its size now and after), then
+    *what*. The card shows the first line as its heading."""
+    return "\n".join([*([_how_many(files)] if len(files) > 1 else []), *(_no_text_line(*file) for file in files), what])
+
+
+def _how_many(files: list[tuple[str, int | None, int | None]]) -> str:
+    there = sum(before is not None for _path, before, _after in files)
+    if there in {0, len(files)}:
+        return f"{'Changes' if there else 'Creates'} {len(files)} files"
+    return f"Changes {there} file{'' if there == 1 else 's'} and creates {len(files) - there}"
 
 
 def _no_text_line(path: str, before: int | None, after: int | None) -> str:

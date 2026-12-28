@@ -339,9 +339,10 @@ def test_the_card_for_a_saved_video_or_stills_says_what_is_in_them_isnt_shown(st
     size, still = file_change_text.size(len(MP4)), file_change_text.size(len(_jpeg()))
     assert new == [f"Creates new/demo.mp4 ({size})", "It's a new video: what's in it isn't shown here."]
     assert replaced == [f"Changes there/demo.mp4 (6 bytes → {size})", new[1]]
-    assert pictures == [f"Creates new/{names[0]} ({still})", f"Creates new/{names[1]} ({still})",
+    assert pictures == ["Creates 2 files", f"Creates new/{names[0]} ({still})", f"Creates new/{names[1]} ({still})",
                         "They're new pictures: what's in them isn't shown here."]
-    assert some == [f"Changes there/{names[0]} (6 bytes → {still})", f"Creates there/{names[1]} ({still})", pictures[2]]
+    assert some == ["Changes 1 file and creates 1", f"Changes there/{names[0]} (6 bytes → {still})",
+                    f"Creates there/{names[1]} ({still})", pictures[-1]]
     assert picture == [f"Creates new/{names[2]} ({still})", "It's a new picture: what's in it isn't shown here."]
     assert not waiting_changes._WAITING and not (studio.workspace / "new").exists()
 
