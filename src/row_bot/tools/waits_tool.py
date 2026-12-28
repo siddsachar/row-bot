@@ -90,6 +90,7 @@ def _check_approval(command: str, every_minutes: float, label: str) -> str | Non
         return UNREAD_DELETE_REFUSAL  # Nobody is asked there.
     refusal, _line = approval_gate.approval_check(
         {"tool": "wait_for", "label": "Check repeatedly",
+         "question": f"Run a command {interval_words(every_minutes)} while this chat waits?",
          "description": f"Run `{command}` {interval_words(every_minutes)} until “{label}”"
                         + (UNREAD_DELETE_LINE if unread else ""),
          "args": {"command": command, "every_minutes": every_minutes}},
@@ -121,6 +122,7 @@ def _watch_approval(here: str, command: str, every_minutes: float, hours: float)
         return UNREAD_DELETE_REFUSAL, {}
     refusal, _line = approval_gate.approval_check(
         {"tool": "wait_for", "label": "Watch with a command",
+         "question": f"Run a command {waits.how_often(every_minutes)} to watch for a change?",
          "description": (f"Run `{command}` {waits.how_often(every_minutes)} in {approval['runs_in']} while it watches "
                          f"(up to {hours or waits.WATCH_HOURS:g} h)" + (UNREAD_DELETE_LINE if unread else "")),
          "args": {"command": command, "every_minutes": every_minutes}},

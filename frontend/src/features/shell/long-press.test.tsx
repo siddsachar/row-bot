@@ -1,4 +1,4 @@
-import { act, render } from '@testing-library/react';
+import { act, fireEvent, render } from '@testing-library/react';
 import { useRef } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { LONG_PRESS_MS, useLongPress } from './long-press';
@@ -44,4 +44,37 @@ it('never fires for a tap, a scroll or a two-finger touch', () => {
   touch(target, 'touchstart', 50, 50, 2);
   act(() => vi.advanceTimersByTime(LONG_PRESS_MS * 2));
   expect(onPress).not.toHaveBeenCalled();
+});
+
+it('never lets the lift choose what opened under the finger, and lets the next tap through', () => {
+  const chosen = vi.fn();
+  const { getByTestId } = render(
+    <>
+      <Pressable onPress={() => undefined} />
+      <button type="button" onClick={chosen} onPointerUp={chosen}>
+        Pin
+      </button>
+    </>,
+  );
+  const target = getByTestId('target');
+  const entry = document.querySelector('button')!;
+  const lift = () => {
+    fireEvent.pointerUp(entry);
+    touch(target, 'touchend');
+    fireEvent.click(entry);
+  };
+  touch(target, 'touchstart');
+  act(() => vi.advanceTimersByTime(LONG_PRESS_MS));
+  lift();
+  expect(chosen).not.toHaveBeenCalled();
+  // A tap right after it counts, and so does a click without a press later on.
+  fireEvent.pointerDown(entry);
+  fireEvent.click(entry);
+  expect(chosen).toHaveBeenCalledTimes(1);
+  touch(target, 'touchstart');
+  act(() => vi.advanceTimersByTime(LONG_PRESS_MS));
+  lift();
+  act(() => vi.advanceTimersByTime(1000));
+  fireEvent.click(entry);
+  expect(chosen).toHaveBeenCalledTimes(2);
 });

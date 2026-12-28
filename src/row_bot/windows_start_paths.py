@@ -15,6 +15,7 @@ from pathlib import Path
 
 PROGRAM_LIMIT = 259
 FOLDER_LIMIT = 258
+_ROOM = 100  # For the paths inside a folder whose name isn't shortened.
 SHORT_NAME_LENGTH = 12
 _WINDOWS = os.name == "nt"
 
@@ -31,6 +32,12 @@ def short_name(*parts: str) -> str:
     """
     digest = hashlib.sha256("\0".join(parts).encode()).digest()
     return f"{int.from_bytes(digest[:8], 'big') % 10**SHORT_NAME_LENGTH:0{SHORT_NAME_LENGTH}d}"
+
+
+def leaves_room(folder: str | Path) -> bool:
+    """Whether Windows can start programs in ``folder``, with room for the files inside. Then it keeps the longer name
+    5.5 and earlier gave it, and going back to one of those finds the same folder; a short name is for the rest."""
+    return not _WINDOWS or len(str(Path(folder).absolute())) <= FOLDER_LIMIT - _ROOM
 
 
 def excess(*, program: str | Path | None = None, folder: str | Path | None = None) -> tuple[str, int, int] | None:

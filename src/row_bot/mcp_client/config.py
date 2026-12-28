@@ -381,7 +381,9 @@ def get_cached_enablement(tool_names: dict[str, tuple[str, ...]]) -> dict[str, A
         tools = tools if type(tools) is dict else {}
         enabled = tools.get("enabled")
         approvals, allowed = tools.get("require_approval"), tools.get("run_without_asking")
-        credits = tools.get("credits_without_asking")
+        credits, first = tools.get("credits_without_asking"), tools.get("credits_ask_first")
+        if type(allowed) in (list, tuple) or type(first) in (list, tuple):  # Allowed, but for the credits it uses.
+            allowed = [*(allowed if type(allowed) in (list, tuple) else ()), *(first if type(first) in (list, tuple) else ())]
         result[name] = {
             "enabled": server.get("enabled"),
             "tools": {key: enabled[key] if type(enabled[key]) is bool else None for key in names

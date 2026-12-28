@@ -90,9 +90,9 @@ def _inside(root: pathlib.Path, rel_path: str) -> pathlib.Path:
     except ValueError as exc:
         raise ValueError(f"Path escapes workspace: {rel_path}") from exc
     if any(target.is_relative_to(folder) for folder in _private_folders(root)):
-        from row_bot.tools.filesystem_tool import PRIVATE_DATA_PATH_REFUSAL
+        from row_bot.tools.filesystem_tool import private_path_refusal
 
-        raise ValueError(PRIVATE_DATA_PATH_REFUSAL)
+        raise ValueError(private_path_refusal())
     return target
 
 

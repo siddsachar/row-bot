@@ -121,17 +121,17 @@ test('a delayed real observer exhausts history without delaying the producer or 
       'draft_revision_conflict',
     );
     await page
-      .getByRole('button', { name: 'Resolve draft conflict', exact: true })
+      .getByRole('button', { name: 'Choose which to keep', exact: true })
       .click();
     const conflict = page.getByRole('dialog', {
-      name: 'Resolve draft conflict',
+      name: 'Which text do you want to keep?',
       exact: true,
     });
     await expect(conflict).toContainText('Slow observer unsent draft');
     await expect(conflict).toContainText('exhaustion fixture');
     await conflict
       .getByRole('button', {
-        name: 'Replace saved draft with mine',
+        name: 'Keep what I wrote here',
         exact: true,
       })
       .click();

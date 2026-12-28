@@ -509,8 +509,8 @@ PRIVATE_DATA_REFUSAL = (
     "MCP servers are used through their tools, never through their configuration files."
 )
 SANDBOX_PRIVATE_DATA_REFUSAL = (
-    f"{BLOCKED_PREFIX}this command reads Row-Bot's private data folder (conversations, settings, keys), which a sandbox "
-    "never does, whatever its settings say."
+    f"{BLOCKED_PREFIX}this command reads Row-Bot's private data folder (conversations, settings, keys) or a sign-in a "
+    "program keeps on this computer, which a sandbox never does, whatever its settings say."
 )
 
 

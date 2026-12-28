@@ -1,10 +1,11 @@
 """The Windows installer's contract: per user, the versions layout, and Row-Bot.exe.
 
 Inno Setup cannot run on the Linux PR lane, so this reads the script's
-declarative sections. Its [Code] behaviour (removing a 5.x install for all
-users, /NOLAUNCH, state.json) is covered by installer-verify, which builds,
-installs, starts and uninstalls the real package
-(.github/actions/smoke-windows-installer).
+declarative sections. Its [Code] behaviour (closing a running Row-Bot, state.json,
+starting the version it installed, /NOLAUNCH, removing a 5.x install for all users)
+is covered by installer-verify, which builds, installs, starts and uninstalls the
+real package (.github/actions/smoke-windows-installer) and installs it over
+published releases (scripts/smoke_setup_over_published.py).
 """
 from __future__ import annotations
 
@@ -89,17 +90,6 @@ def test_shortcuts_start_row_bot_exe_with_the_windows_app_id() -> None:
     # An upgrade never brings back a desktop shortcut the user removed.
     assert icons["{autodesktop}"]["Check"] == "IsFirstInstall"
     assert "Check" not in icons["{autoprograms}"]
-
-
-def test_row_bot_starts_after_every_install_even_a_silent_one() -> None:
-    (run,) = _entries("Run")
-
-    assert run["Filename"] == "{app}\\Row-Bot.exe"
-    flags = run["Flags"].split()
-    # 5.1's updater runs the next installer with /SILENT; skipifsilent and
-    # postinstall entries would leave Row-Bot closed after the update.
-    assert "skipifsilent" not in flags and "postinstall" not in flags
-    assert run["Check"] == "ShouldLaunch"
 
 
 def test_a_reinstall_replaces_the_version_folder_and_nothing_outside_the_install_root() -> None:
