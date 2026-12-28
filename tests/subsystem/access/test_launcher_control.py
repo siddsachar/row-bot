@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import json
+import socket
 import threading
+import time
 import urllib.error
 import urllib.request
 
@@ -365,6 +368,31 @@ def test_an_install_link_is_unavailable_without_a_window_and_refused_while_quitt
         assert request_open_link(port, quitting.open_token, _ADD_APP) is LauncherControlStatus.REJECTED
     finally:
         quitting.stop()
+
+
+def test_a_refusal_arrives_whole_when_the_request_is_still_on_its_way(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Long enough that a slow test computer can't run it out.
+    monkeypatch.setattr("row_bot.access.launcher_control._LAST_READ_S", 20.0, raising=False)
+    server = LauncherControlServer(lambda: None, open_link=lambda _link: True)
+    port = server.start()
+    body = json.dumps({"link": _ADD_APP}).encode()
+    try:
+        for path, token, status in (
+            ("/v1/open-window", server.open_token, b"404"),
+            ("/v1/open-link", "wrong", b"403"),
+        ):
+            with socket.create_connection(("127.0.0.1", port), timeout=5) as line:
+                line.sendall(
+                    f"POST {path} HTTP/1.1\r\nHost: launcher\r\nAuthorization: Bearer {token}\r\n"
+                    f"Content-Length: {len(body)}\r\n\r\n".encode()
+                )
+                time.sleep(0.05)  # Refused by now; the body only comes after that.
+                line.sendall(body)
+                time.sleep(0.05)  # A reset, if there is one, is here before the answer is read.
+                answer = b"".join(iter(lambda: line.recv(4096), b""))
+            assert answer.split(b" ")[1] == status and answer.endswith(b"}")
+    finally:
+        server.stop()
 
 
 def test_launcher_control_loopback_check_is_exact() -> None:

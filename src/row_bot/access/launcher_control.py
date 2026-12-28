@@ -12,6 +12,7 @@ import json
 import os
 import re
 import secrets
+import socket
 import threading
 import time
 from typing import Callable, Mapping
@@ -27,6 +28,8 @@ _NONCE_RE = re.compile(r"^[A-Za-z0-9_-]{22,128}$")
 _MAX_REPLAY_NONCES = 256
 _NONCE_TTL_SECONDS = 300.0
 _MAX_LINK_BODY = 8192
+# How long an answered connection waits for the rest of its request, in seconds.
+_LAST_READ_S = 1.0
 _MAX_PID_BODY = 64
 _MAX_PID = 0xFFFFFFFF
 _launch_secret = ""
@@ -180,6 +183,20 @@ class LauncherControlServer:
                 self.send_header("Cache-Control", "no-store")
                 self.end_headers()
                 self.wfile.write(body)
+
+            def finish(self) -> None:
+                """Close once the rest of the request is in: a refusal answers before it reads all of it, and a
+                connection closed with that still arriving is reset, which on Windows drops the answer too."""
+                until = time.monotonic() + _LAST_READ_S
+                try:
+                    self.connection.shutdown(socket.SHUT_WR)
+                    while (left := until - time.monotonic()) > 0:
+                        self.connection.settimeout(left)
+                        if not self.connection.recv(4096):
+                            break
+                except OSError:
+                    pass
+                super().finish()
 
             def do_POST(self) -> None:  # noqa: N802
                 if not _is_loopback(self.client_address[0]):
