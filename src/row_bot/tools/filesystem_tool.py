@@ -223,6 +223,16 @@ PRIVATE_DATA_PATH_REFUSAL = (
     "can't read or change."
 )
 
+def private_path_refusal() -> str:
+    """Why a path is private: Row-Bot's data folder; in a sandbox, a sign-in of the person's on this computer too."""
+    from row_bot.sandboxes import is_sandbox
+
+    if not is_sandbox():
+        return PRIVATE_DATA_PATH_REFUSAL
+    return ("Error: this path is inside Row-Bot's private data folder (conversations, settings, keys), or is where a "
+            "program on this computer keeps the person's sign-in. A sandbox can't read or change either.")
+
+
 # The workspace itself is never deleted or moved away, at any approval level: not by ".", "", its own path or a
 # folder holding it. Its files and folders, named, are.
 _WHOLE_WORKSPACE_REFUSALS = {
@@ -279,7 +289,7 @@ def outside_workspace_refusal(operation: str, paths: list[Path], *, tool: str = 
     from row_bot.tools.approval_gate import approval_check
 
     if any(is_private_data_path(path) for path in paths):
-        return PRIVATE_DATA_PATH_REFUSAL, ""
+        return private_path_refusal(), ""
     reading = operation in _READING_OPERATIONS
     if reading:
         # A sandbox's workspace and media are read without asking, as the workspace is (SB6).
@@ -416,7 +426,7 @@ def ask_to_save(name: str, root_dir: str, *, tool: str, what: str) -> tuple[Path
     """
     path = _absolute(name, root_dir)
     if is_private_data_path(path):
-        return path, PRIVATE_DATA_PATH_REFUSAL
+        return path, private_path_refusal()
     inside = _within(path, root_dir)
     if refusal := _git_folder_refusal(path, name, root_dir if inside else ""):
         return path, refusal
@@ -435,7 +445,7 @@ def ask_to_read(name: str, root_dir: str, *, tool: str) -> tuple[Path, str]:
     """The file *name* leads to, found the same way, and why *tool* may not read it, or ""."""
     path = _absolute(name, root_dir)
     if is_private_data_path(path):
-        return path, PRIVATE_DATA_PATH_REFUSAL
+        return path, private_path_refusal()
     if _within(path, root_dir):
         return path, ""
     if _climbs(name, root_dir):
@@ -628,7 +638,7 @@ def _copy_chat_file(source: str, destination: str, root_dir: str, *, exact: bool
                 f"{', '.join(media.label for media in found)}; copy each one by its own name.")
     target = (Path(root_dir) / destination).resolve()
     if is_private_data_path(target):
-        return PRIVATE_DATA_PATH_REFUSAL
+        return private_path_refusal()
     if target.exists() and not (may_replace and target.is_file()):
         return (f"Error: {destination} is already in the workspace; save it under another name, or ask the person "
                 f"before replacing it.")
@@ -863,7 +873,7 @@ def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
             if key in kwargs and isinstance(kwargs[key], str):
                 kwargs[key] = _normalise_path(kwargs[key], root_dir)
                 if is_private_data_path(Path(root_dir) / kwargs[key]):
-                    return PRIVATE_DATA_PATH_REFUSAL
+                    return private_path_refusal()
         saving = kwargs.get(_SAVED_TO.get(operation, ""))
         change = None
         if isinstance(saving, str):
@@ -1020,7 +1030,7 @@ def _make_pdf_aware_read_tool(root_dir: str):
                     f"give the file's full path instead."
                 )
             if is_private_data_path(resolved):
-                return PRIVATE_DATA_PATH_REFUSAL
+                return private_path_refusal()
 
         if bare:
             # A name this chat has a file by is that file (S2), so the line an attachment gives never leads to

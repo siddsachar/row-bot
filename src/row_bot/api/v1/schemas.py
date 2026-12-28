@@ -1568,7 +1568,8 @@ class GitHubAccessSnapshot(WireModel):
         "secondary_limited",
         "offline",
     ]
-    credential_source: Literal["none", "environment", "github_sign_in", "keyring", "github_cli"]
+    # ``lent``: in a sandbox, by the Row-Bot that made it.
+    credential_source: Literal["none", "environment", "github_sign_in", "keyring", "github_cli", "lent"]
     connected: bool
     anonymous_ok: bool
     cli_installed: bool
@@ -7556,6 +7557,9 @@ class RowBotSandboxView(WireModel):
     needs_model: bool = False
     # The person's sign-ins it may use, by name (SB4): copied into its own keychain entry when it was made.
     sign_ins: list[str] = Field(max_length=64)
+    # The person's GitHub sign-in: lent to it (``on``), or not (``off``), which its menu switches at any time; ``none``
+    # when this Row-Bot has none to lend.
+    github: Literal["on", "off", "none"] = "none"
     # Those lent to it that it can't use now, and why.
     sign_in_problems: list[RowBotSignInProblem] = Field(default_factory=list, max_length=64)
     # When it was saved as its starting point (X3), where Reset goes back to; none: Reset goes back to how it began.
@@ -7586,7 +7590,7 @@ class SandboxStanding(WireModel):
 
 class RowBotSignInView(WireModel):
     """One of the person's sign-ins a new sandbox may use (SB4), and how: an API key saved in this Row-Bot,
-    ``copied``; a ChatGPT or Grok sign-in, ``lent`` while the sandbox runs; or the Claude plan, used through the
+    ``copied``; a ChatGPT, Grok or GitHub sign-in, ``lent`` while the sandbox runs; or the Claude plan, used through the
     person's own Claude app and its own sign-in (``own_app``), never copied."""
     provider_id: str = Field(min_length=1, max_length=80)
     name: str = Field(min_length=1, max_length=80)
@@ -7603,8 +7607,8 @@ class RowBotSignInProblem(WireModel):
 
 class RowBotSandboxPage(WireModel):
     items: list[RowBotSandboxView] = Field(max_length=500)
-    # The person's sign-ins a new one may use: keys copied, ChatGPT or Grok lent, the Claude plan through their own
-    # Claude app (no Claude credential is ever read or copied).
+    # The person's sign-ins a new one may use: keys copied, ChatGPT, Grok or GitHub lent, the Claude plan through
+    # their own Claude app (no Claude credential is ever read or copied).
     sign_ins: list[RowBotSignInView] = Field(max_length=64)
     # False inside a sandbox: a sandbox starts no sandboxes of its own.
     available: bool
