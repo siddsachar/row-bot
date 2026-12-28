@@ -138,7 +138,8 @@ def test_bringing_a_change_to_a_looser_workflow_that_is_on_there_pauses_it(monke
     monkeypatch.setattr("row_bot.workflow_levels.chat_level", lambda: here)
     fields = {"name": "Tidy", "description": "", "prompts": ["New text"], "notify_label": "", "enabled": True,
               "channels": None}
-    monkeypatch.setattr(sandbox_items, "_host_workflow", lambda _name: SimpleNamespace(fields=dict(fields)))
+    monkeypatch.setattr(sandbox_items, "_host_workflow", lambda _name: SimpleNamespace(
+        fields=dict(fields), approval_mode="approve"))
     monkeypatch.setattr(sandbox_items, "_remember", lambda *_args: None)
     monkeypatch.setattr(sandbox_items, "_replaced", lambda *_args: "Updated it.")
     sent = []
@@ -154,3 +155,4 @@ def test_bringing_a_change_to_a_looser_workflow_that_is_on_there_pauses_it(monke
 
     said = sandbox_items._bring_workflow(Box(), "box-1", "Tidy")
     assert sent == [("task.update", enabled)] and ("paused there now" in said) is not enabled
+    assert ("in the sandbox: Auto (yours stays at Ask)" in said) is (there == "auto")
