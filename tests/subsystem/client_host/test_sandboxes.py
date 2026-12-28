@@ -9,6 +9,8 @@ fake process and an in-memory keychain; one slow test starts a real sandbox.
 
 from __future__ import annotations
 
+import contextlib
+import errno
 import importlib
 import json
 import os
@@ -16,6 +18,7 @@ import subprocess
 import sys
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
@@ -117,8 +120,65 @@ def test_a_sandbox_is_saved_while_windows_briefly_holds_its_file_open(home, monk
     assert not list(sandboxes.sandboxes_root().glob("*/*.part"))
 
 
-@pytest.mark.parametrize("winerror", [5, 32])
-def test_a_sandbox_read_while_its_file_is_being_replaced_is_still_there(home, monkeypatch, winerror):
+@contextlib.contextmanager
+def _held_by_another_handle(path: Path):
+    """*path* open elsewhere, shared with no one, as while Windows replaces it; yields what lets it go."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD,
+                                   wintypes.DWORD, wintypes.HANDLE]
+    kernel.CreateFileW.restype = wintypes.HANDLE
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel.CreateFileW(str(path), 0x80000000, 0, None, 3, 0, None)  # GENERIC_READ, OPEN_EXISTING.
+    assert handle != wintypes.HANDLE(-1).value, ctypes.get_last_error()
+    open_now = [handle]
+
+    def let_go() -> None:
+        if open_now:
+            kernel.CloseHandle(open_now.pop())
+
+    try:
+        yield let_go
+    finally:
+        let_go()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows refuses opening a file held elsewhere")
+def test_a_sandbox_whose_file_another_handle_holds_is_read_once_it_lets_go(home, monkeypatch, caplog):
+    """With the file really held (CI, 28 Dec: a start's wait met a save): what Windows raises on an open carries no
+    ``winerror``, and the read still tries again. Held past its tries, it is an error."""
+    made = sandboxes.create("Shop", "shop")
+    path = sandboxes._folder(made.sandbox_id) / "sandbox.json"
+    waits: list[float] = []
+    with _held_by_another_handle(path) as let_go:
+        with pytest.raises(PermissionError) as refused:
+            path.read_text(encoding="utf-8")
+        assert (refused.value.errno, refused.value.winerror) == (errno.EACCES, None)
+
+        def wait(seconds: float) -> None:
+            waits.append(seconds)
+            if len(waits) == 2:
+                let_go()
+
+        monkeypatch.setattr(sandboxes.time, "sleep", wait)
+        assert sandboxes.get(made.sandbox_id).name == "Shop"
+    assert len(waits) == 2
+
+    monkeypatch.setattr(sandboxes.time, "sleep", waits.append)
+    with _held_by_another_handle(path), pytest.raises(PermissionError):
+        sandboxes.get(made.sandbox_id)
+    assert sum(waits[2:]) == pytest.approx(0.5)
+    assert f"Couldn't read sandbox {made.sandbox_id} (errno 13, winerror None)" in caplog.text
+
+
+def _refused_open() -> PermissionError:
+    """What Python raises when Windows refuses to open a file: an errno, and no ``winerror``."""
+    return PermissionError(errno.EACCES, "Permission denied")
+
+
+def test_a_sandbox_read_while_its_file_is_being_replaced_is_still_there(home, monkeypatch):
     """Windows refuses opening sandbox.json while a save replaces it (CI, 14 Dec: a starting sandbox's wait read
     it as gone): the read tries again, so the sandbox is found and a change made then is kept."""
     made = sandboxes.create("Shop", "shop")
@@ -127,11 +187,10 @@ def test_a_sandbox_read_while_its_file_is_being_replaced_is_still_there(home, mo
     def held(self, *args, **kwargs):
         if self.name == "sandbox.json" and len(refused) < 2:
             refused.append(self)
-            denied = PermissionError(13, "Access is denied")
-            denied.winerror = winerror
-            raise denied
+            raise _refused_open()
         return real_read(self, *args, **kwargs)
 
+    monkeypatch.setattr(sandboxes, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setattr(Path, "read_text", held)
     assert sandboxes.get(made.sandbox_id).name == "Shop"
     refused.clear()
@@ -143,22 +202,26 @@ def test_a_sandbox_windows_keeps_refusing_to_read_is_an_error_not_gone(home, mon
     """Past its tries, a read Windows still refuses fails loudly: the sandbox isn't taken for missing, and a status
     change made then raises instead of being dropped; a sandbox that isn't there is still None."""
     made = sandboxes.create("Shop", "shop")
-    real_read = Path.read_text
+    real_read, tries = Path.read_text, []
 
     def held(self, *args, **kwargs):
         if self.name == "sandbox.json":
-            denied = PermissionError(13, "The process cannot access the file")
-            denied.winerror = 32
-            raise denied
+            tries.append(self)
+            raise _refused_open()
         return real_read(self, *args, **kwargs)
 
     monkeypatch.setattr(Path, "read_text", held)
+    monkeypatch.setattr(sandboxes, "sys", SimpleNamespace(platform="linux"))
+    with pytest.raises(PermissionError):
+        sandboxes.get(made.sandbox_id)
+    assert len(tries) == 1, "elsewhere a refusal is no passing hold: it is raised at once"
+    monkeypatch.setattr(sandboxes, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setattr(sandboxes.time, "sleep", lambda _seconds: None)
     with pytest.raises(PermissionError):
         sandboxes.get(made.sandbox_id)
     with pytest.raises(PermissionError):
         sandboxes._set(made.sandbox_id, status="running")
-    assert f"Couldn't read sandbox {made.sandbox_id} (winerror 32)" in caplog.text
+    assert f"Couldn't read sandbox {made.sandbox_id} (errno 13, winerror None)" in caplog.text
     monkeypatch.setattr(Path, "read_text", real_read)
     assert sandboxes.get(made.sandbox_id).status == "stopped", "the refused change wasn't half-made"
     assert sandboxes.get("box-00000000") is None, "one that is not there is still none"
@@ -1210,7 +1273,6 @@ def test_a_moments_fault_never_holds_the_sign_in_back_or_asks_for_a_new_one(
         fake_process, chatgpt, lender, monkeypatch):
     """The keychain locked for a moment while a sandbox borrowed, and that sandbox was then stopped: nobody asks again,
     yet the sign-in is still offered, and the row stops saying it a few minutes later."""
-    from types import SimpleNamespace
 
     from row_bot import sandbox_lending
     from row_bot.providers import codex, lent_sign_ins
