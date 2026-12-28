@@ -418,6 +418,18 @@ export function resetKeepGoing(conversationId: string) {
 }
 
 /**
+ * A stored reason may end by saying to Resume, as 5.5 called it and /goal in a
+ * channel still does (U53). Beside this button it says Keep going; what is
+ * stored stays as it is.
+ */
+const inTheButtonsWords = (reason: string) =>
+  reason.replace(
+    /(^|\. )Resume(?: it)? (to try again|to keep going|to continue|once the limit resets)\.$/,
+    (_all, before: string, then: string) =>
+      `${before}Press Keep going ${then === 'to keep going' ? 'to go on' : then}.`,
+  );
+
+/**
  * Keep going's one row above the composer (5.6 K1): "Keeping going · 42 min ·
  * 180K tokens · about $1.20" and Stop. Opened, it shows Done when (which the
  * person can change) and the check. Handed back, it says why, with Keep going.
@@ -636,7 +648,7 @@ export default function KeepGoingRow({
   // what Row-Bot did instead. Resting names no wait: the chat's waiting chip
   // already does.
   const reason = handedBack
-    ? shown.last_reason || shown.last_progress
+    ? inTheButtonsWords(shown.last_reason) || shown.last_progress
     : shown.status === 'completed'
       ? shown.check?.state === 'passed'
         ? shown.last_progress
