@@ -269,6 +269,11 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   what was below could move, and a press on **Make** could land beside it, mostly in Safari. The preview is now there
   from the start, and the panel stays in place. Turn your phone or resize the window while you type, and your place
   and cursor stay.
+- **Unsaved changes to a video are kept** - closing the Video panel or reloading the page dropped them without a word.
+  They now stay in the window until you save or discard them, and **Save** stays in sight however far you scroll. If
+  Row-Bot makes a newer version meanwhile, you choose which to keep.
+- **The preview shows your pictures** - before a video was made, a scene from a picture or a workspace clip played as a
+  black screen for 3 seconds. It now shows that picture, or the clip's first, for as long as the scene lasts.
 - **Stop ends a picture or video being made** - Stop waited until the provider had finished, for up to minutes, with
   every provider except ChatGPT. It now ends the request, the wait for a video and its download at once, and the watching
   of a video too. A video the provider has already started may still be finished, and charged, there.
