@@ -191,6 +191,47 @@ it('keeps a draft through a conflict and blocks editing until saved values are r
   expect(current.edit).toHaveBeenCalledTimes(1);
 });
 
+it('never writes over text Row-Bot changed since the field was read', async () => {
+  const words = (text: string, revision: string) =>
+    view({
+      resource_revision: revision,
+      elements: [{ id: 'element-a', tag: 'h1', text, editable: true }],
+    });
+  let newer: (state: ArtifactEditingState) => void = () => {};
+  const load = vi
+    .fn()
+    .mockResolvedValueOnce(words('Original text', 'r1'))
+    .mockReturnValueOnce(new Promise((resolve) => (newer = resolve)));
+  const current = props({
+    load,
+    view: 'text',
+    selectedElementId: 'element-a',
+    edit: vi.fn(),
+  });
+  const rendered = await act(async () =>
+    render(<ArtifactEditor {...current} />),
+  );
+  // Row-Bot changes the text; the field still has the older one, and the
+  // person types over that.
+  await act(async () =>
+    rendered.rerender(<ArtifactEditor {...current} resourceRevision="r2" />),
+  );
+  await commit('Element text', 'Typed by hand');
+  await act(async () => newer(words('Written by Row-Bot', 'r2')));
+
+  expect(current.edit).not.toHaveBeenCalled();
+  const field = screen.getByLabelText('Element text');
+  expect(field).toHaveValue('Typed by hand');
+  expect(field).toBeDisabled();
+  expect(
+    screen.getByText(/The saved design changed. Your draft is kept below/),
+  ).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Reload saved values' }));
+  expect(screen.getByLabelText('Element text')).toHaveValue(
+    'Written by Row-Bot',
+  );
+});
+
 it('clears revoked saved content and cannot send another edit', async () => {
   const current = props({
     edit: vi.fn().mockRejectedValue({ code: 'resource_binding_revoked' }),

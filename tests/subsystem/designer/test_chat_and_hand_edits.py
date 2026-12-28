@@ -394,7 +394,8 @@ def test_a_hand_edit_begun_before_a_chat_change_is_saved_on_top_of_it(design):
     assert html.index("Box") < html.index("Typed by hand")
 
 
-def test_a_hand_edit_does_not_replace_text_the_chat_changed(design):
+@pytest.mark.parametrize("typed_over", [{"expected_text": "Cover from 10"}, {}], ids=["on the page", "in the panel"])
+def test_a_hand_edit_does_not_replace_text_the_chat_changed(design, typed_over):
     view = client_editing.read_editing("design-1", page_id="cover")
     typed = next(item for item in view.elements if item.text == "Cover from 10")
     design.starts_turn()
@@ -403,8 +404,7 @@ def test_a_hand_edit_does_not_replace_text_the_chat_changed(design):
 
     with pytest.raises(ArtifactError) as refused:
         client_editing.apply_edit("design-1", expected_revision=view.resource_revision, operation="text",
-                                  page_id="cover", element_id=typed.id, text="Typed by hand",
-                                  expected_text="Cover from 10")
+                                  page_id="cover", element_id=typed.id, text="Typed by hand", **typed_over)
     assert refused.value.code == "resource_revision_conflict"
     assert "Now 8" in design.texts()[0]
 
