@@ -2540,8 +2540,10 @@ def _gather_turn_context_values(messages: list, *, shown_skill_ids: frozenset[st
         project = get_active_project()
         if project is not None:
             from row_bot.designer.prompt import build_designer_state_parts
+            from row_bot.designer.session import mark_pages_listed
 
             designer = build_designer_state_parts(project)
+            mark_pages_listed(project)
     except Exception:
         logger.debug("Designer state skipped (non-fatal)", exc_info=True)
     fields.extend([

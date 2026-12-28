@@ -395,6 +395,7 @@ export type ArtifactEditCommand = {
 export type ArtifactEditPayload = {
   "aspect_ratio"?: "16:9" | "4:3" | "1:1" | "A4" | "9:16" | null;
   "element_id"?: string | null;
+  "expected_text"?: string | null;
   "name"?: string | null;
   "notes"?: string | null;
   "operation": "project_properties" | "page_properties" | "text" | "restore" | "page_add" | "page_delete" | "canvas_size";
@@ -12022,6 +12023,7 @@ const wireDefs: Record<string, any> = {
 "properties": {
 "aspect_ratio": {"anyOf":[{"enum":["16:9","1:1","4:3","9:16","A4"],"type":"string"},{"type":"null"}],"default":null,"title":"Aspect Ratio"},
 "element_id": {"anyOf":[{"maxLength":256,"minLength":1,"type":"string"},{"type":"null"}],"default":null,"title":"Element Id"},
+"expected_text": {"anyOf":[{"maxLength":32768,"type":"string"},{"type":"null"}],"default":null,"title":"Expected Text"},
 "name": {"anyOf":[{"maxLength":256,"type":"string"},{"type":"null"}],"default":null,"title":"Name"},
 "notes": {"anyOf":[{"maxLength":32768,"type":"string"},{"type":"null"}],"default":null,"title":"Notes"},
 "operation": {"enum":["canvas_size","page_add","page_delete","page_properties","project_properties","restore","text"],"title":"Operation","type":"string"},

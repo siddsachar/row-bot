@@ -9,7 +9,7 @@ import {
 import { Profiler } from 'react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
-import { afterEach, expect, it, vi } from 'vitest';
+import { describe, afterEach, expect, it, vi } from 'vitest';
 import type {
   ArtifactAuthoring,
   ArtifactEditingState,
@@ -1117,6 +1117,123 @@ it('selects an element on the canvas and hands a request about it to the chat', 
   expect(
     screen.getByRole('textbox', { name: 'Ask Row-Bot to change this' }),
   ).toBeInTheDocument();
+});
+
+it('gives the ask prompt the keyboard only when the click was not the first of two', async () => {
+  const load = vi.fn<ArtifactPreviewProps['load']>(async () => snapshot());
+  render(
+    <ArtifactPreview
+      resourceId="deck-a"
+      resourceRevision="resource-1"
+      visible
+      load={load}
+      loadEditing={vi.fn(async () => editing())}
+      edit={vi.fn()}
+      onAsk={vi.fn()}
+    />,
+  );
+  await act(async () => undefined);
+  await act(async () =>
+    fireEvent.click(screen.getByRole('radio', { name: 'Edit' })),
+  );
+  const identity = load.mock.calls.at(-1)![3]!;
+  const frame = screen.getByTitle<HTMLIFrameElement>('Slide preview: Opening');
+  const says = (type: string, detail: Record<string, unknown>) =>
+    act(async () =>
+      window.dispatchEvent(bridgeEvent(frame, identity, { type, detail })),
+    );
+  const prompt = () =>
+    screen.queryByRole('textbox', { name: 'Ask Row-Bot to change this' });
+  const hint = 'Double-click text to edit it.';
+  const heading = { tag: 'h1', text: 'Launch day', elementId: 'a'.repeat(64) };
+
+  // The prompt shows at once; the page doesn't move and keeps the keyboard.
+  await says('element-click', heading);
+  expect(prompt()).toBeInTheDocument();
+  expect(prompt()).not.toHaveFocus();
+  expect(screen.getByText(hint, { exact: false })).toBeInTheDocument();
+  // The second click: the text has the keyboard, and a late word from the
+  // page can't take it back.
+  await says('edit-start', heading);
+  expect(prompt()).toBeNull();
+  expect(frame).toHaveFocus();
+  await says('element-ask', { text: '' });
+  expect(prompt()).toBeNull();
+  await says('edit-cancel', {});
+
+  // No second click: the prompt takes over, with what was typed meanwhile.
+  await says('element-click', heading);
+  await says('element-ask', { text: 'M' });
+  expect(prompt()).toHaveFocus();
+  expect(prompt()).toHaveValue('M');
+});
+
+it('keeps every letter typed right after a click, however late the page is drawn', async () => {
+  const load = vi.fn<ArtifactPreviewProps['load']>(async () => snapshot());
+  render(
+    <ArtifactPreview
+      resourceId="deck-a"
+      resourceRevision="resource-1"
+      visible
+      load={load}
+      loadEditing={vi.fn(async () => editing())}
+      edit={vi.fn()}
+      onAsk={vi.fn()}
+    />,
+  );
+  await act(async () => undefined);
+  await act(async () =>
+    fireEvent.click(screen.getByRole('radio', { name: 'Edit' })),
+  );
+  const identity = load.mock.calls.at(-1)![3]!;
+  const frame = screen.getByTitle<HTMLIFrameElement>('Slide preview: Opening');
+  const says = (type: string, detail: Record<string, unknown>) =>
+    window.dispatchEvent(bridgeEvent(frame, identity, { type, detail }));
+  const prompt = () =>
+    screen.queryByRole<HTMLInputElement>('textbox', {
+      name: 'Ask Row-Bot to change this',
+    });
+  const types = (letter: string) =>
+    fireEvent.change(prompt()!, {
+      target: { value: prompt()!.value + letter },
+    });
+  const element = (letter: string, x: number) => ({
+    tag: 'h1',
+    text: `Heading ${letter}`,
+    elementId: letter.repeat(64),
+    rect: { x, y: 20, w: 300, h: 60 },
+  });
+
+  // Nothing is drawn by itself inside one act: the click, the first letter
+  // from the page and the next one in the field come one after another.
+  await act(async () => {
+    says('element-click', element('a', 10));
+    says('element-ask', { text: 'S' });
+    expect(prompt()).toHaveFocus();
+    types('h');
+    types('o');
+  });
+  expect(prompt()).toHaveValue('Sho');
+
+  // Another element starts empty, and its first letter is its own.
+  await act(async () => {
+    says('element-click', element('b', 400));
+    says('element-ask', { text: 'B' });
+    types('i');
+  });
+  expect(prompt()).toHaveValue('Bi');
+
+  // A second click edits the text: what was typed for the prompt is gone.
+  await act(async () => {
+    says('element-click', element('a', 10));
+    says('element-ask', { text: 'x' });
+    says('edit-start', element('a', 10));
+    says('element-ask', { text: 'y' });
+    expect(prompt()).toBeNull();
+    says('edit-cancel', {});
+    says('element-click', element('a', 10));
+  });
+  expect(prompt()).toHaveValue('');
 });
 
 it('puts the request in the draft when the chat cannot take it', async () => {
@@ -2317,4 +2434,110 @@ it('ends Edit chosen at tablet width when the window narrows to a phone, and its
   } finally {
     screenWidth.restore();
   }
+});
+
+describe('text typed in the page while Row-Bot changes the design', () => {
+  const heading = 'a'.repeat(64);
+  const typed = {
+    type: 'text-edit',
+    detail: {
+      oldText: 'Launch day',
+      newText: 'Launch week',
+      elementInfo: { tag: 'h1', elementId: heading },
+    },
+  };
+
+  async function typing(edit: NonNullable<ArtifactPreviewProps['edit']>) {
+    let version = 1;
+    const load = vi.fn<ArtifactPreviewProps['load']>(async () => ({
+      ...snapshot(),
+      resource_revision: `resource-${version}`,
+      preview_revision: String(version).repeat(64),
+      html: `<html><body>Version ${version}</body></html>`,
+    }));
+    const panel = () => (
+      <ArtifactPreview
+        resourceId="deck-a"
+        resourceRevision={`resource-${version}`}
+        visible
+        load={load}
+        loadEditing={vi.fn(async () => editing())}
+        edit={edit}
+      />
+    );
+    const view = render(panel());
+    await act(async () => undefined);
+    await act(async () =>
+      fireEvent.click(screen.getByRole('radio', { name: 'Edit' })),
+    );
+    const identity = load.mock.calls.at(-1)![3]!;
+    const frame = () =>
+      screen.getByTitle<HTMLIFrameElement>('Slide preview: Opening');
+    const says = (message: Record<string, unknown>) =>
+      act(async () => {
+        const event = bridgeEvent(frame(), identity, message);
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            source: event.source,
+            origin: event.origin,
+            data: { ...(event.data as object), revision: '1'.repeat(64) },
+          }),
+        );
+      });
+    await says({ type: 'edit-start', detail: { tag: 'h1' } });
+    // Row-Bot saves a change while the person types.
+    version = 2;
+    await act(async () => view.rerender(panel()));
+    return { frame, says };
+  }
+
+  it('keeps the page being typed in, then saves the text on the newer design', async () => {
+    const edit = vi.fn(async () => receipt('resource-3'));
+    const { frame, says } = await typing(edit);
+    expect(frame().srcdoc).toContain('Version 1');
+
+    await says(typed);
+
+    expect(edit).toHaveBeenCalledWith(
+      {
+        operation: 'text',
+        page_id: 'slide-0',
+        element_id: heading,
+        text: 'Launch week',
+        expected_text: 'Launch day',
+      },
+      'resource-1',
+    );
+    await waitFor(() => expect(frame().srcdoc).toContain('Version 2'));
+  });
+
+  it('shows the newer design once the person stops without a change', async () => {
+    const edit = vi.fn();
+    const { frame, says } = await typing(edit);
+    await says({ type: 'edit-cancel' });
+    expect(frame().srcdoc).toContain('Version 2');
+    expect(edit).not.toHaveBeenCalled();
+  });
+
+  it('gives the text back when Row-Bot changed the same text', async () => {
+    const writeText = vi.fn(async () => undefined);
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    const { says } = await typing(
+      vi.fn(async () => {
+        throw { code: 'resource_revision_conflict' };
+      }),
+    );
+    await says(typed);
+    expect(
+      screen.getByText(
+        /This text was changed while you were typing, so yours wasn’t saved/,
+      ),
+    ).toBeInTheDocument();
+    await act(async () =>
+      fireEvent.click(screen.getByRole('button', { name: 'Copy my text' })),
+    );
+    expect(writeText).toHaveBeenCalledWith('Launch week');
+    expect(screen.getByText('Copied.')).toBeInTheDocument();
+    vi.unstubAllGlobals();
+  });
 });
