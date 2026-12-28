@@ -191,6 +191,15 @@ for (const phone of PHONES)
     }, info) => {
       await asPairedPhone(page);
       await newConversation(page);
+      info.annotations.push({
+        type: 'expected-console-error',
+        description: JSON.stringify({
+          signature: 'Failed to load resource: net::ERR_FAILED',
+          count: 1,
+          owner: 'U59',
+          fixture: 'the upload never reaches Row-Bot',
+        }),
+      });
       await page.route('**/api/v1/uploads**', (route) => route.abort());
       const chooser = page.waitForEvent('filechooser');
       await tapPath(page, ['Add files and more', tile(page, 'Files')]);

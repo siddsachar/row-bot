@@ -4169,7 +4169,13 @@
 .say-to-run-field + .icon-action {
   flex: none;
   align-self: flex-start;
-  margin-top: calc(var(--type-line-label) + 4px);
+  /* The label's gap, and half of what the field is taller by. */
+  margin-top: calc(var(--type-line-label) + 6px);
+}
+@media (pointer: coarse) {
+  .say-to-run-field + .icon-action {
+    margin-top: calc(var(--type-line-label) + 4px);
+  }
 }
 /* Say to run: why the last save refused the phrases, by the field, until it changes. */
 .say-to-run-error {
