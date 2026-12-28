@@ -709,6 +709,71 @@ it('names the app that is still being set up, and goes to it', async () => {
   ).toHaveAttribute('href', expect.stringContaining('mcp%3Alinear'));
 });
 
+it('shows a waiting sign-in again when the person comes back, with Stop in the menu too (U46)', async () => {
+  const waiting = plan({
+    plan_id: 'b1b1b1b1-0000-4000-8000-000000000046',
+    item_id: 'mcp:curated:notion',
+    installed_id: 'mcp:notion',
+    state: 'paused',
+    pause: 'sign_in',
+    current_step: 'sign_in',
+    steps: [
+      step('consent', 'done'),
+      step('sign_in', 'waiting', {
+        sign_in: {
+          method: 'oauth_dcr',
+          authorization_url: 'https://auth.example.test/authorize',
+          delivery: 'this_computer',
+          expires_in: 200,
+        },
+      }),
+      step('access', 'pending'),
+      step('enable', 'pending'),
+    ],
+  });
+  const stopped = plan({ ...waiting, state: 'cancelled', pause: null });
+  const cancelInstallPlan = vi.fn(async () => stopped);
+  const { platform } = show('/settings/apps/item?id=mcp%3Anotion', {
+    integrationDetail: vi.fn(async () =>
+      detail({
+        entry: entry({
+          id: 'mcp:notion',
+          installed: true,
+          lifecycle: 'installed',
+          readiness: 'needs_sign_in',
+          next_action: { kind: 'sign_in', label: 'Sign in' },
+        }),
+        plan: waiting,
+        about: { ...detail().about, actions: ['turn_off', 'remove'] },
+      }),
+    ),
+    reviewInstallPlan: vi.fn(async () => waiting),
+    installPlan: vi.fn(async () => waiting),
+    cancelInstallPlan,
+  });
+  const again = await screen.findByRole('button', {
+    name: 'Open the sign-in page again',
+  });
+  // Coming back only shows it: the browser opened its page when the sign-in began.
+  expect(platform.openExternal).not.toHaveBeenCalled();
+  expect(screen.getByRole('button', { name: 'Stop' })).toBeEnabled();
+  fireEvent.click(again);
+  expect(platform.openExternal).toHaveBeenCalledWith(
+    'https://auth.example.test/authorize',
+  );
+  fireEvent.pointerDown(
+    screen.getByRole('button', { name: 'More for Notion' }),
+    { button: 0 },
+  );
+  const stop = await screen.findByRole('menuitem', { name: 'Stop' });
+  // What it does once it is set up waits until then.
+  expect(screen.queryByRole('menuitem', { name: 'Remove…' })).toBeNull();
+  fireEvent.click(stop);
+  await waitFor(() =>
+    expect(cancelInstallPlan).toHaveBeenCalledWith(waiting.plan_id),
+  );
+});
+
 it('counts no actions for an app Row-Bot has not looked at yet', async () => {
   show('/settings/apps/item?id=mcp%3Aabc', {
     integrationDetail: vi.fn(async () =>
