@@ -228,6 +228,12 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **A new chat leaves you where you are** - over a slow connection, a new chat could move you to its message box after
   you had already pressed something else, which on a phone brought up the keyboard. It now goes there only if you haven't,
   and what you type while the chat still opens is all in the box.
+- **A lost connection no longer holds up a new chat** - when the connection dropped just as you sent a message from Home or
+  pressed **New chat**, no new chat would start until you reloaded the page. Now your message stays on Home and goes by
+  itself once Row-Bot can be reached again, unless you change it, and **Try again** works too. After ten minutes nothing
+  goes by itself any more: your message stays in the box for you to send. A message in a chat, a new design or code folder,
+  a fork, a skill, a project and a workflow recover too, and nothing is made or sent twice.
+  When the page closes or reloads right after you press Send, the message no longer also waits in the box once it arrived.
 - **A lost connection no longer throws away what you were writing** - when the connection dropped for a moment, or you had
   to sign in again, unsaved text in a file, a design, a workflow, Knowledge, Skills, Settings and other editors was gone.
   It now stays until you save or discard it. If you press save while Row-Bot can't be reached, a file or design editor

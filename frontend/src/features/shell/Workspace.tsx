@@ -1443,7 +1443,7 @@ export default function Workspace() {
       event.preventDefault();
       openCommands();
     } else if (shortcut(event, 'o', true) || shortcut(event, 'n')) {
-      if (state.status !== 'ready' || creation.creatingChat) return;
+      if (creation.creatingChat) return;
       event.preventDefault();
       overlay.close();
       void creation.newChat();

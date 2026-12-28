@@ -10202,6 +10202,7 @@ export type ProjectCreateRequest = {
   "icon"?: string;
   "instructions"?: string;
   "name": string;
+  "project_id"?: string | null;
 };
 export type ProjectDeleteRequest = {
   "delete_chats"?: boolean;
@@ -30068,6 +30069,7 @@ const wireSchemas: Record<string, any> = {
 "icon": {"default":"","maxLength":32,"title":"Icon","type":"string"},
 "instructions": {"default":"","maxLength":8000,"title":"Instructions","type":"string"},
 "name": {"maxLength":80,"minLength":1,"title":"Name","type":"string"},
+"project_id": {"anyOf":[{"format":"uuid","type":"string"},{"type":"null"}],"default":null,"title":"Project Id"},
 },
 "required": ["name"],
 "title": "ProjectCreateRequest",

@@ -1,10 +1,17 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import {
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ApprovalView, PendingApproval } from '../../api/types';
 import { OverlayProvider } from '../../ui/overlays';
 import { textRoom } from '../../../tests/text-room';
+import { usePendingApprovals } from '../shell/pending-approvals';
 import PhoneApprovalCard from './PhoneApprovalCard';
 
 // Approving from the phone's Home (D4) is security-sensitive: the card answers
@@ -158,6 +165,22 @@ it('says why when the answer is refused, and keeps both choices', async () => {
     screen.getByRole('button', { name: 'Approve: Commit changes?' }),
   ).toBeEnabled();
   expect(onChanged).not.toHaveBeenCalled();
+});
+
+it('looks at once whether an answer arrived when its own reply was lost (U37)', async () => {
+  runtime.intent.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+  runtime.pendingApprovals.mockResolvedValue({ schema_version: 1, items: [] });
+  // Home's list of what waits, which this card is in.
+  renderHook(() => usePendingApprovals(runtime.pendingApprovals));
+  show();
+  const before = runtime.pendingApprovals.mock.calls.length;
+  await userEvent.click(
+    await screen.findByRole('button', { name: 'Approve: Commit changes?' }),
+  );
+  await screen.findByRole('alert');
+  // Answered, it is off the list; it is never answered again by itself.
+  expect(runtime.pendingApprovals.mock.calls.length).toBeGreaterThan(before);
+  expect(runtime.intent).toHaveBeenCalledTimes(1);
 });
 
 it('a tap on the card opens its own card in a sheet with the other choices', async () => {
