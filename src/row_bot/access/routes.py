@@ -244,7 +244,6 @@ _CONNECT_STYLE = """
 .code-form input.name { font: inherit; font-size: 16px; letter-spacing: normal; text-transform: none; }
 code { padding: 1px 5px; border-radius: 5px; background: var(--sunken); font: 13px/20px ui-monospace, "SF Mono", "Cascadia Code", Consolas, monospace; overflow-wrap: anywhere; }
 .back { margin: 24px 0 0; text-align: center; }
-#unsent-cleared { margin-top: 16px; text-align: left; }
 """
 
 
@@ -268,6 +267,7 @@ def _neutral_connect_page(*, signed_in: bool) -> str:
     return _page_shell(
         "Connect to Row-Bot",
         f"""
+{"" if signed_in else setup_words.FORGET_UNSENT}
 <h1>Connect to this Row-Bot</h1>
 <p class="lead">This Row-Bot requires approval from its owner. To connect this device:</p>
 <ol class="steps">
@@ -276,7 +276,6 @@ def _neutral_connect_page(*, signed_in: bool) -> str:
   <li>Scan its code with this device, or open its link here.</li>
 </ol>
 <p class="aside">A device that was signed out, or away for more than 30 days, connects again the same way.</p>
-{"" if signed_in else setup_words.FORGET_UNSENT}
 <details>
   <summary>Row-Bot runs without a screen?</summary>
   <p>Run <code>row-bot access invite --origin &lt;address&gt;</code> on that computer.</p>

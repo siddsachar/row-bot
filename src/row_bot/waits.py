@@ -348,6 +348,8 @@ def _check_video(record: dict[str, Any]) -> Outcome:
         return Outcome(False, "")
     # Stopped before its edit: nothing starts it again (its lines may cost credits) but the person.
     quiet = version.status == "stopped" and not spec.get("shape")
+    if not quiet:
+        video_projects.show_chat(project, version.number)
     return Outcome(True, "It was stopped." if quiet else video_projects.summary(project, version.number), quiet)
 
 

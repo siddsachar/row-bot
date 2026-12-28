@@ -421,7 +421,10 @@ def _video(action: str = "status", project: str = "", title: str = "", scenes: l
             back = video_projects.restore(found, found.versions[-2].number, by="row-bot")
             return video_projects.summary(found, back.number)
         if action == "make":
-            return _make(found, version)
+            text = _make(found, version)
+            if f"Video project {found.project_id}:" in text:  # Its scenes, not a question or a refusal.
+                video_projects.show_chat(found, version or found.latest.number)
+            return text
         if action == "export":
             return _export(found, shape or "", version)
         if action == "publish":
@@ -429,6 +432,7 @@ def _video(action: str = "status", project: str = "", title: str = "", scenes: l
         if action == "status":
             number = version or found.latest.number
             text = video_projects.summary(found, number)
+            video_projects.show_chat(found, number)
             shown = found.version(number)
             # Whatever of it is still being made checks back by itself.
             making = [shape for shape in ("", *video_projects.EXPORTS) if shown is not None

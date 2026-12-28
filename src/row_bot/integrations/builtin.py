@@ -98,6 +98,12 @@ def _accounts(only: str = "") -> list[dict]:
                 if getattr(status, "source", "") == "github_sign_in":
                     from row_bot import github_sign_in
                     signed_in_as = github_sign_in.login()
+                elif state == "connected" and getattr(status, "source", "") == "github_cli":
+                    # Not one made in Row-Bot: a first start says where it found it.
+                    from row_bot.hosting import on_server
+                    signed_in_as = f"{getattr(status, 'user', '') or 'the account'}, through the GitHub CLI {on_server()}"
+                elif state == "connected" and getattr(status, "source", "") == "lent":
+                    signed_in_as = f"{getattr(status, 'user', '') or 'the account'}, lent by your own Row-Bot"
             else:
                 auth = read_account_auth(account=account)
                 state = auth["state"]

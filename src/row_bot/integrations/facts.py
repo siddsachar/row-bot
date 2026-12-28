@@ -395,7 +395,7 @@ def _fingerprint() -> tuple:
         pass
     return (str(root), skills._client_library_fingerprint(), digest(config.CONFIG_PATH), digest(root / "plugin_state.json"),
             digest(lockfile_path(create=False)), digest(root / "marketplace_cache.json"),
-            digest(index.folder() / "registry.json"), tuple(packages),  # Which address a Registry record gives.
+            digest(index.pointer_file()), tuple(packages),  # Which address a Registry record gives.
             tuple(sorted(_failed_to_load())))
 
 

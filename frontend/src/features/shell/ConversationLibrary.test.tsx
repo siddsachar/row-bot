@@ -682,6 +682,23 @@ it('keeps to one project: lists its chats, names the project of the others, and 
   );
 });
 
+it('says there are no chats yet, and blames the filter only when one is chosen', async () => {
+  const controller = new ClientController(
+    new FixtureTransport({ conversationCount: 0 }),
+    () => 1,
+  );
+  clients.push(controller);
+  await controller.start();
+  renderLibrary(controller);
+  expect(await screen.findByText('No chats yet.')).toBeVisible();
+  fireEvent.click(
+    within(
+      screen.getByRole('radiogroup', { name: 'Conversation type' }),
+    ).getByRole('radio', { name: 'Code' }),
+  );
+  expect(screen.getByText('Nothing in this filter.')).toBeVisible();
+});
+
 it('opens an exact older deletion target on its library page for review', async () => {
   const { transport } = await setup(150, 'conversation-120');
   expect(await screen.findByText('1 selected')).toBeVisible();
@@ -692,7 +709,7 @@ it('opens an exact older deletion target on its library page for review', async 
   deleteSelected();
   expect(
     within(screen.getByRole('alertdialog')).getByText(
-      /Bound designs and workspaces remain/,
+      /Designs and code folders/,
     ),
   ).toBeVisible();
   expect(transport.counters.commands).toBe(0);
@@ -720,9 +737,7 @@ it('reads beyond the sidebar page and selects every conversation in a type filte
   expect(transport.counters.commands).toBe(0);
   deleteSelected();
   const review = screen.getByRole('alertdialog');
-  expect(
-    within(review).getByText(/Bound designs and workspaces remain/),
-  ).toBeVisible();
+  expect(within(review).getByText(/Designs and code folders/)).toBeVisible();
   expect(transport.counters.commands).toBe(0);
   fireEvent.click(
     within(review).getByRole('button', { name: 'Delete 2 conversations' }),
@@ -1113,14 +1128,23 @@ describe('on a phone (D10)', () => {
       screen.queryByRole('button', { name: 'Refresh library' }),
     ).toBeNull();
 
-    longPress(item('Sample conversation 2'));
+    const second = item('Sample conversation 2');
+    longPress(second);
     const menu = await screen.findByRole('menu', {}, { timeout: 2000 });
     expect(
       within(menu)
         .getAllByRole('menuitem')
         .map((entry) => entry.textContent),
     ).toEqual(['Pin', 'Rename', 'Move to project…', 'Delete…']);
-    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Pin' }));
+    const pin = within(menu).getByRole('menuitem', { name: 'Pin' });
+    // The finger lifts over Pin: that chooses nothing. A tap then does.
+    fireEvent.touchEnd(second);
+    fireEvent.pointerUp(pin);
+    fireEvent.click(pin);
+    expect(menu).toBeVisible();
+    expect(execute).not.toHaveBeenCalled();
+    fireEvent.pointerDown(pin);
+    fireEvent.click(pin);
     await waitFor(() =>
       expect(execute).toHaveBeenCalledWith(
         'conversation-2',

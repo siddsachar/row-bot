@@ -44,9 +44,11 @@ _READY = claude_subscription.ClaudePlanStatus("ready", version="2.1.300", plan="
 def home(tmp_path, monkeypatch):
     """A data folder of its own, outside any sandbox, signed in to nothing, with no Claude plan set up (``claude``
     never runs)."""
-    from row_bot import sandbox_lending
+    from row_bot import github_account, sandbox_lending, sandbox_places
     from row_bot.providers import config
 
+    monkeypatch.setattr(sandbox_places, "_person_git", lambda: [])
+    monkeypatch.setattr(github_account, "resolve_github_token", lambda **_kwargs: github_account.GitHubToken())
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setattr(config, "CONFIG_PATH", tmp_path / "data" / "providers.json")  # Fixed when it was imported.
     monkeypatch.setattr(sandbox_lending, "_TROUBLE", {})
@@ -923,7 +925,9 @@ def test_a_sandbox_made_through_the_api_without_naming_sign_ins_is_lent_none(ser
     for env_var in ("OPENAI_API_KEY", "OPENROUTER_API_KEY"):
         assert _sandbox_key(lent, box, env_var) is None, "no key copied in"
     [process] = fake_process
-    assert LENT_ENV not in process.env and box not in sandboxes._LENDS, "nothing lent"
+    assert json.loads(process.env[LENT_ENV])["providers"] == [], "nothing lent"
+    with pytest.raises(sandboxes.SandboxError):
+        sandboxes.lend(sandboxes._LENDS[box], "codex")
     assert process.env[claude_subscription.NOT_OFFERED_ENV] == "1", "nor the Claude plan"
     assert sandboxes.model(box) == "", "it starts with no model until the person signs in inside it"
     for secret in ("sk-proj-host", "sk-or-v1-host", "at-host", "rt-host"):
