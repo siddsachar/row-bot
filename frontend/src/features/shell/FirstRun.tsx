@@ -1807,7 +1807,7 @@ export default function FirstRun({
       )}
       {endpointModels}
       <footer className="first-run-footer">
-        <Link to="/settings/models?add=custom-endpoint">
+        <Link to="/settings/models?add=custom-endpoint&from=setup">
           Other (custom endpoint)
         </Link>
         <span aria-hidden>·</span>

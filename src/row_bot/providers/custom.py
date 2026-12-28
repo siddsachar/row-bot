@@ -658,6 +658,17 @@ def custom_endpoint_models(endpoint_or_provider_id: str) -> list[dict[str, Any]]
     return [dict(item) for item in models if isinstance(item, dict)] if isinstance(models, list) else []
 
 
+def with_tool_choice(endpoint: dict[str, Any], probe: dict[str, Any]) -> dict[str, Any]:
+    """What a check found, with the person's own Tool calling choice for this server (On or Off, not Auto) in
+    place of what the check saw. A model that answered no chat stays unavailable."""
+    found = dict(probe)
+    choice = (endpoint.get("manual_capabilities") or {}).get("tool_calling")
+    if type(choice) is bool and found.get("chat_ok") is True:
+        found["tool_calling"] = found["tool_round_trip"] = choice
+        _classify_probe_result(found)
+    return found
+
+
 def custom_probe_for_model(
     endpoint_or_provider_id: dict[str, Any] | str,
     model_id: str,
@@ -673,7 +684,7 @@ def custom_probe_for_model(
     requested_model = str(model_id or "").strip()
     own = (endpoint.get("model_probes") or {}).get(requested_model) if requested_model else None
     if isinstance(own, dict) and own:
-        return dict(own)
+        return with_tool_choice(endpoint, own)
     probe = endpoint.get("last_probe")
     if not isinstance(probe, dict) or not probe:
         return {}
@@ -681,7 +692,7 @@ def custom_probe_for_model(
         return {}
     probed_model = str(probe.get("model_id") or probe.get("vision_model") or "").strip()
     if probed_model:
-        return dict(probe) if probed_model == requested_model else {}
+        return with_tool_choice(endpoint, probe) if probed_model == requested_model else {}
 
     # Older probes did not record their model. Preserve them only when the
     # endpoint catalog cannot identify more than one possible target.
@@ -694,7 +705,7 @@ def custom_probe_for_model(
         return {}
     if model_ids and requested_model not in model_ids:
         return {}
-    return dict(probe)
+    return with_tool_choice(endpoint, probe)
 
 
 def custom_model_cache_entries() -> dict[str, dict[str, Any]]:

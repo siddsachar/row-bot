@@ -20,7 +20,7 @@ import threading
 import time
 from dataclasses import replace
 
-from fastapi import Header, HTTPException
+from fastapi import Header, HTTPException, Request, Response
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from row_bot.server import app
 
@@ -7710,42 +7710,67 @@ def e1_local_runtime(state: str, done: float = 0.0, failure: str = "", found: st
 
 
 # ── A new person's first message while their model is checked ───────────────
-# "held": a loopback model server is found on this computer; Use connects it for real and Row-Bot's real check
-# asks it, but no chat of its answers until "answers". The chat reads the model's real readiness, and its turn
+# "held": a model server is found on this computer; Use connects it for real and Row-Bot's real check asks it,
+# but no chat of its answers until "answers". It answers on the fixture's own port, the only one its network
+# guard lets Row-Bot reach. The chat reads the model's real readiness, and its turn
 # waits for the check as a real one does, then a scripted reply comes. "restore" puts the fakes back.
 _first_check: dict = {}
+
+
+def _dummy_model_server(method: str, path: str, body: bytes = b"") -> Response:
+    """What scripts/dummy_openai_endpoint.py answers this request with, without a port of its own."""
+    from scripts.dummy_openai_endpoint import DummyOpenAIHandler
+
+    class Handler(DummyOpenAIHandler):
+        def log_message(self, *args: object) -> None:
+            return
+
+        def do_GET(self) -> None:  # noqa: N802
+            self._send_json({"object": "list", "data": [
+                {"id": "qwen3.8-27b", "object": "model", "context_length": 131072}]})
+
+    handler = Handler.__new__(Handler)
+    handler.server, handler.client_address = None, ("127.0.0.1", 0)
+    handler.rfile = _io.BytesIO(
+        f"{method} {path} HTTP/1.0\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body)
+    handler.wfile = _io.BytesIO()
+    handler.handle_one_request()
+    head, _, content = handler.wfile.getvalue().partition(b"\r\n\r\n")
+    kind = "text/event-stream" if b"text/event-stream" in head else "application/json"
+    return Response(content, status_code=int(head.split()[1]), media_type=kind)
+
+
+class _FirstCheckServer:
+    """The found model server at /v1, in front of the app: it is another program, not one of Row-Bot's routes."""
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    async def __call__(self, scope, receive, send):
+        go = _first_check.get("go")
+        if go is None or scope["type"] != "http" or not scope["path"].startswith("/v1/"):
+            await self.inner(scope, receive, send)
+            return
+        body = await Request(scope, receive).body()
+        if scope["method"] == "POST":
+            await asyncio.to_thread(go.wait, 60)
+        await _dummy_model_server(scope["method"], scope["path"], body)(scope, receive, send)
+
+
+app.add_middleware(_FirstCheckServer)
 
 
 @app.post("/__check_fixture/{state}")
 def first_check(state: str, x_fixture_token: str = Header(default="")) -> dict:
     predecessor._authorize(x_fixture_token)
-    from http.server import ThreadingHTTPServer
-
     from row_bot.application import client_local_servers as servers
     from row_bot.application.client_platform import client_platform_service
     from row_bot.providers import custom, readiness
-    from scripts.dummy_openai_endpoint import DummyOpenAIHandler
 
     if state == "held":
-        go = threading.Event()
-
-        class Handler(DummyOpenAIHandler):
-            def log_message(self, *args: object) -> None:
-                return
-
-            def do_GET(self) -> None:  # noqa: N802
-                self._send_json({"object": "list", "data": [
-                    {"id": "qwen3.8-27b", "object": "model", "context_length": 131072}]})
-
-            def do_POST(self) -> None:  # noqa: N802
-                go.wait(60)
-                super().do_POST()
-
-        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        port = int(server.server_address[1])
+        port = int(os.environ["ROW_BOT_PORT"])
         _first_check.update(
-            server=server, go=go, port=port, fakes=(servers.connect, servers.known, readiness.evaluate_agent_readiness,
+            go=threading.Event(), port=port, fakes=(servers.connect, servers.known, readiness.evaluate_agent_readiness,
                                                     readiness.evaluate_chat_readiness))
         _e1_state["found"] = [{"kind": "lmstudio", "label": "LM Studio", "port": port,
                                "base_url": f"http://127.0.0.1:{port}/v1", "models": ["qwen3.8-27b"]}]
@@ -7771,15 +7796,12 @@ def first_check(state: str, x_fixture_token: str = Header(default="")) -> dict:
     elif state == "answers":
         _first_check["go"].set()
     elif state == "restore":
-        if "server" in _first_check:
+        if "go" in _first_check:
             (servers.connect, servers.known, readiness.evaluate_agent_readiness,
              readiness.evaluate_chat_readiness) = _first_check.pop("fakes")
             client_platform_service.readiness_factory = lambda _: True
             client_platform_service.stream_factory = stream
             _first_check.pop("go").set()
-            server = _first_check.pop("server")
-            server.shutdown()
-            server.server_close()
     else:
         raise HTTPException(status_code=422, detail="Unknown check state")
     return {"state": state}

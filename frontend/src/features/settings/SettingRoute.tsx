@@ -656,6 +656,13 @@ export default function SettingRoute() {
                       autoAdd={
                         addServer > 0 || search.get('add') === 'custom-endpoint'
                       }
+                      onAutoAddDone={() => {
+                        if (search.get('add') !== 'custom-endpoint') return;
+                        const next = new URLSearchParams(search);
+                        next.delete('add');
+                        next.delete('type');
+                        setSearch(next, { replace: true });
+                      }}
                       addProfile={serverType || search.get('type')}
                       openVisionInput={search.get('vision-input')}
                       onVisionInputOpened={visionInputOpened}

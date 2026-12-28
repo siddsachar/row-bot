@@ -291,3 +291,56 @@ def test_two_first_messages_at_once_share_one_check(server, monkeypatch):
     for turn in turns:
         turn.join(10)
     assert started == ["first"]
+
+
+NO_TOOLS = {"model_id": "first", "ok": False, "chat_ok": True, "streaming_ok": True, "tool_calling": False,
+            "tool_round_trip": None, "classification": "chat_only"}
+TOOLS = {**NO_TOOLS, "ok": True, "tool_calling": True, "tool_round_trip": True, "classification": "agent_ready"}
+
+
+@pytest.mark.parametrize(("choice", "found", "agent"), [
+    (None, NO_TOOLS, False), (True, NO_TOOLS, True), (None, TOOLS, True), (False, TOOLS, False),
+])
+def test_the_persons_tool_calling_choice_counts_over_what_the_check_saw(server, choice, found, agent):
+    from row_bot.application import provider_configuration_controls as controls
+    from row_bot.providers import model_catalog
+
+    endpoint = {"id": "found", "name": "LM Studio", "base_url": server.url, "profile": "lmstudio",
+                "execution_location": "local", "auth_required": False,
+                "manual_capabilities": {} if choice is None else {"tool_calling": choice}}
+    custom.save_custom_endpoint(endpoint, manage_secret=False)
+    custom.refresh_custom_endpoint_models("found")
+    custom._store_custom_endpoint_probe("found", found)  # noqa: SLF001
+
+    # The chat, the pickers and the server's row in Settings say the same.
+    assert (workspace_setup.model_status(SERVICE, _controls())["state"] == "ready") is agent
+    assert workspace_setup.model_status(SERVICE, _controls(mode="chat_only"))["state"] == "ready"
+    listed = model_catalog._catalog_runtime_summary(  # noqa: SLF001 - what every picker's row says
+        provider_id="custom_openai_found", model_id="first", snapshot={"transport": "openai_chat"},
+        context_window=131072, availability="", status_reason="")
+    assert listed[:2] == (True, "agent" if agent else "chat_only")
+    shown = controls._snapshot(custom.get_custom_endpoint("found"))  # noqa: SLF001
+    assert shown.probe_state == ("agent_ready" if agent else "chat_only")
+
+
+def test_tool_calling_on_does_not_make_a_server_that_answers_nothing_ready(server):
+    endpoint = {**custom.get_custom_endpoint("found"), "manual_capabilities": {"tool_calling": True}}
+    dead = {"model_id": "first", "ok": False, "chat_ok": False, "classification": "unavailable"}
+    assert custom.with_tool_choice(endpoint, dead) == dead
+
+
+def test_local_and_your_servers_agree_on_a_server_that_does_not_answer(server, monkeypatch):
+    from row_bot.providers import live_settings
+
+    monkeypatch.setattr(live_settings, "docs_capture_fake_provider_status", lambda: False)
+    monkeypatch.setattr(live_settings, "provider_status_cards", lambda **_kwargs: [
+        {"provider_id": "custom_openai_found", "display_name": "LM Studio", "group": "Custom Endpoints"}])
+
+    def card() -> object:
+        return next(item["last_runtime_probe_ok"] for item in live_settings.read_live_provider_cards()["providers"])
+
+    assert card() is None  # not checked yet
+    custom._store_custom_endpoint_probe("found", NO_TOOLS)  # noqa: SLF001
+    assert card() is True  # it answers chats
+    custom._store_custom_endpoint_probe("found", {"ok": False, "classification": "unavailable"})  # noqa: SLF001
+    assert card() is False

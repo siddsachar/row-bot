@@ -273,6 +273,8 @@ export type ProviderConfigurationProps = {
   addFromGallery?: boolean;
   /** Open "Add custom endpoint" once the list has loaded (Setup's link). */
   autoAdd?: boolean;
+  /** That form was saved or closed. */
+  onAutoAddDone?: () => void;
   /** Open this saved endpoint at Vision input (the message box's "Open endpoint"). */
   openVisionInput?: string | null;
   /** It opened, or there is no such endpoint any more: the link is used up. */
@@ -331,6 +333,16 @@ export default function ProviderConfiguration(
   const { page, fields, pending, operation } = state;
   const locked = !!state.busy || !!pending || !state.active;
   const autoAdded = useRef(false);
+  // The form the address asked for is saved or closed: a reload doesn't open it again.
+  const adding = useRef(false);
+  const { onAutoAddDone } = props;
+  useEffect(() => {
+    if (state.editing) adding.current = autoAdded.current;
+    else if (adding.current) {
+      adding.current = false;
+      onAutoAddDone?.();
+    }
+  }, [state.editing, onAutoAddDone]);
   useEffect(() => {
     if (!props.autoAdd || autoAdded.current || !page || locked || state.editing)
       return;
@@ -1352,7 +1364,11 @@ export default function ProviderConfiguration(
                             value={fields[key]}
                             disabled={locked}
                             aria-describedby={
-                              vision ? 'endpoint-vision-help' : undefined
+                              vision
+                                ? 'endpoint-vision-help'
+                                : key === 'tool_mode'
+                                  ? 'endpoint-tools-help'
+                                  : undefined
                             }
                             data-initial-focus={
                               vision && showVision ? '' : undefined
@@ -1378,6 +1394,13 @@ export default function ProviderConfiguration(
                             Auto follows what the server says about each model.
                             If it says nothing, Row-Bot sends no pictures:
                             choose On if your models see images.
+                          </p>
+                        )}
+                        {key === 'tool_mode' && (
+                          <p id="endpoint-tools-help" className="settings-help">
+                            Auto follows Row-Bot&apos;s check of the model. On
+                            uses tools even if the check saw none; Off keeps it
+                            to Chat only.
                           </p>
                         )}
                       </div>

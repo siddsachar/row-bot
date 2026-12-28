@@ -927,6 +927,26 @@ it('opens a server on this computer with its name and usual address, but not on 
   expect(screen.getByLabelText('Base URL')).toHaveValue('');
 });
 
+it.each(['Save', 'Cancel'])(
+  'says when the form the address asked for is done with: %s',
+  async (button) => {
+    const done = vi.fn();
+    render(
+      <ProviderConfiguration
+        {...options()}
+        compact
+        autoAdd
+        addProfile="vllm"
+        onAutoAddDone={done}
+      />,
+    );
+    await screen.findByLabelText('Server type');
+    expect(done).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: button }));
+    await waitFor(() => expect(done).toHaveBeenCalledTimes(1));
+  },
+);
+
 it('saves a server on this computer under its own free id and checks it at once', async () => {
   const props = options();
   const withVllm = {
