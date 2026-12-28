@@ -2129,7 +2129,12 @@ export default function Conversation({
           // run in progress, no model...): nothing can be duplicated, so
           // the request is dropped instead of blocking the composer (B107).
           dropClaim(scope, claim.commandId);
-          setError(safe);
+          // The chat is read again by now, so pressing Send once more is enough.
+          setError(
+            safe.code === 'revision_conflict'
+              ? 'This chat just changed in another window or on another device. Your message is still here: check the chat, then send it again.'
+              : safe,
+          );
         } else setError(claim ? '' : safe);
       }
     } finally {
