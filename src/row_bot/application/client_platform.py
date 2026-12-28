@@ -2482,7 +2482,8 @@ class ClientPlatformService:
                                             error_text=error_text,
                                             followup_kind=followup.kind if followup is not None else "",
                                             followup_depth=followup.depth if followup is not None else 0,
-                                            used_tools=used_tools, answered_later=answered_later, service=self)
+                                            used_tools=used_tools, answered_later=answered_later, service=self,
+                                            level_limit=level_limit)
                 with _turn_end_step(conversation_id, "the workflow's run"):
                     # A workflow's run moves on when its turn ends: its next message, or its outcome (F31).
                     from row_bot.workflow_turns import after_turn as after_workflow_turn, run_answer as answer_of
