@@ -96,7 +96,7 @@ export default function SkillPhrases({ skillId }: { skillId: string }) {
   };
   return (
     <form
-      className="settings-skill-phrases"
+      className="say-to-run-row settings-skill-phrases"
       aria-label="Say to run"
       onSubmit={(event) => {
         event.preventDefault();

@@ -1070,7 +1070,7 @@ function Detail({
             {files.length > 0 && (
               <Disclosure
                 summary="What's inside"
-                meta={`${files.length} files${scripts ? ` · ${scripts} script${scripts > 1 ? 's' : ''}` : ''}`}
+                meta={`${files.length} file${files.length === 1 ? '' : 's'}${scripts ? ` · ${scripts} script${scripts > 1 ? 's' : ''}` : ''}`}
               >
                 {scripts > 0 && (
                   <p className="settings-help">
