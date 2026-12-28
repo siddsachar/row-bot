@@ -688,6 +688,41 @@ def test_diffs_and_commits_leave_row_bots_data_out(studio):
         studio.tool._commit_changes("What was staged")
 
 
+def test_row_bots_data_is_found_beneath_a_folder_as_the_folder_is_spelled(tmp_path, monkeypatch):
+    """On a disk that takes one spelling for another; a link of the other name stands in for one that doesn't."""
+    from row_bot import data_paths
+
+    tmp_path = tmp_path.resolve()
+    data = tmp_path / "home" / "Row-Bot-data"
+    data.mkdir(parents=True)
+    monkeypatch.setattr(data_paths, "private_data_dirs", lambda: [data])
+    folder = tmp_path / "HOME"
+    if not folder.exists():
+        _link(folder, tmp_path / "home")
+
+    assert [str(found) for found in data_paths.private_data_in(folder)] == [str(folder / "Row-Bot-data")]
+    assert data_paths.private_data_in(data) == data_paths.private_data_in(data / "notes") == []
+
+
+@pytest.mark.skipif(sys.platform.startswith("linux"), reason="there another spelling is another folder")
+def test_a_code_folder_opened_by_another_spelling_keeps_row_bots_data_out(studio, monkeypatch):
+    from row_bot import data_paths
+
+    data = Path(data_paths.get_row_bot_data_dir()).resolve()
+    (data / "secret.txt").write_text("the word\n", encoding="utf-8")
+    home = data.parent.with_name(data.parent.name.swapcase())
+    assert home.is_dir()
+    (home / "mine.txt").write_text("the word\n", encoding="utf-8")
+    monkeypatch.setattr(studio.tool, "_active_workspace", lambda **_kw: (studio.workspace, home))
+
+    _container, shadow = studio.sandbox._ensure_shadow_workspace(SimpleNamespace(id="spelled", path=str(home)))
+
+    assert (shadow / "mine.txt").exists() and not (shadow / data.name).exists()
+    found = studio.tool._search("the word")
+    assert "mine.txt" in found and "secret" not in found
+    assert studio.tool._paths_to_commit(home, None) == [":(literal).", f":(exclude,literal){data.name}"]
+
+
 def test_a_folder_with_a_link_out_of_it_is_still_listed(studio, tmp_path):
     (tmp_path / "elsewhere").mkdir()
     _link(studio.repo / "link", tmp_path / "elsewhere")

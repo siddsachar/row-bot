@@ -219,18 +219,18 @@ def sandbox_files(path: str | os.PathLike[str]) -> bool:
         parts[1:1 + len(files)] == files for files in _SANDBOX_FILES)
 
 
+def _spelled(name: str) -> str:
+    return unicodedata.normalize("NFC", name).casefold()
+
+
 def lies_in(path: Path, folder: Path) -> bool:
     """Whether *path* is *folder* or in it, both resolved. A disk that takes ``.Row-Bot`` for ``.row-bot`` (a Mac's)
     keeps the case it was asked with, so another spelling of the folder is looked up there."""
     if path == folder or folder in path.parents:
         return True
     above = Path(*path.parts[:len(folder.parts)])
-
-    def spelled(place: Path) -> str:
-        return unicodedata.normalize("NFC", str(place)).casefold()
-
     try:
-        return spelled(above) == spelled(folder) and os.path.samefile(above, folder)
+        return _spelled(str(above)) == _spelled(str(folder)) and os.path.samefile(above, folder)
     except OSError:
         return False
 
@@ -253,9 +253,26 @@ def is_private_data_path(path: str | os.PathLike[str]) -> bool:
 
 
 def private_data_in(folder: Path) -> list[Path]:
-    """Row-Bot's private folders beneath *folder* (resolved), such as a code folder opened on the whole home folder."""
-    return [private for private in (item.expanduser().resolve() for item in private_data_dirs())
-            if private != folder and lies_in(private, folder)]
+    """Row-Bot's private folders beneath *folder* (resolved), such as a code folder opened on the whole home folder.
+    Each is written as *folder* is, and beneath it as on the disk, so it compares with what is listed there."""
+    found = []
+    for private in (item.expanduser().resolve() for item in private_data_dirs()):
+        if lies_in(private, folder) and not lies_in(folder, private):
+            place = folder
+            for name in private.parts[len(folder.parts):]:
+                place /= _name_on_disk(place, name)
+            found.append(place)
+    return found
+
+
+def _name_on_disk(folder: Path, name: str) -> str:
+    try:
+        names = os.listdir(folder)
+        return name if name in names else next(
+            (found for found in names if _spelled(found) == _spelled(name)
+             and os.path.samefile(folder / found, folder / name)), name)
+    except OSError:
+        return name
 
 
 # Parts of the data folder that hold tools Row-Bot downloaded and results it made, not conversations,

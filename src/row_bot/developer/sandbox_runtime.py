@@ -1191,10 +1191,10 @@ def _ensure_shadow_workspace(workspace: DeveloperWorkspace) -> tuple[str, pathli
 def _copy_ignore(directory: str, names: list[str]) -> set[str]:
     """What a container's copy leaves out: large folders tools make again, and Row-Bot's private data, whether it lies
     in the code folder (the whole home folder, say) or a link there leads to it."""
-    from row_bot.data_paths import is_private_data_path, private_data_dirs
+    from row_bot.data_paths import is_private_data_path, private_data_in
 
-    private = {folder.expanduser().resolve() for folder in private_data_dirs()}
     here = pathlib.Path(directory).resolve()
+    private = set(private_data_in(here))
     return {name for name in names if name in _COPY_SKIP_DIRS or here / name in private or (
         ((here / name).is_symlink() or (here / name).is_junction()) and is_private_data_path(here / name))}
 
