@@ -174,8 +174,23 @@ def test_an_earlier_version_that_will_not_quit_is_named_and_left(running, monkey
     monkeypatch.setattr(older_running, "ask", lambda _older, _version: True)
     monkeypatch.setattr(launcher, "request_quit", lambda _port, _token: LauncherControlStatus.ERROR)
 
-    assert _start() == 1
+    assert _start() == 0
     assert len(running) == 1 and running[0].startswith("Row-Bot 5.5.2 is still open. Quit it")
+
+
+def test_opening_it_again_while_it_asks_shows_no_second_question(running, monkeypatch):
+    questions = []
+
+    def ask(_older: OlderRunning, _version: str) -> bool:
+        questions.append(1)
+        assert len(questions) == 1, "a second question"
+        assert _start() == 0 and running == []  # opened again meanwhile
+        return False
+
+    monkeypatch.setattr(older_running, "ask", ask)
+
+    assert _start() == 0
+    assert questions == [1] and running == ["shown"]
 
 
 def test_a_server_start_never_asks(running, monkeypatch):

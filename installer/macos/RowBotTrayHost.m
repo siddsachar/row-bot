@@ -1328,6 +1328,19 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
     }
 }
 
+// Whether this data folder's launcher, other than the one that ended, was started by another running Row-Bot app.
+// One whose app is gone (B382) isn't: this app stays, as its menu-bar item.
+- (BOOL)anotherAppHasTheLauncherAfter:(pid_t)ended {
+    pid_t launcher = (pid_t)RowBotIntegerValue([self launcherState][@"pid"]);
+    struct proc_bsdinfo info;
+    if (launcher <= 1 || launcher == ended ||
+        proc_pidinfo(launcher, PROC_PIDTBSDINFO, 0, &info, sizeof(info)) != (int)sizeof(info)) {
+        return NO;
+    }
+    pid_t parent = (pid_t)info.pbi_ppid;
+    return parent > 1 && parent != getpid() && [[RowBotProgramOf(parent) lastPathComponent] isEqualToString:@"row-bot"];
+}
+
 - (void)launcherExited:(NSTask *)task version:(NSString *)version {
     int code = task.terminationReason == NSTaskTerminationReasonUncaughtSignal ? 128 + task.terminationStatus
                                                                                 : task.terminationStatus;
@@ -1342,6 +1355,12 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
         RowBotLog(self.dataDir, @"relaunching for update");
         [self recordRestartReason];
         [self launchPrimary];
+        return;
+    }
+    if (code == 0 && [self anotherAppHasTheLauncherAfter:task.processIdentifier]) {
+        // It showed the Row-Bot that was already open, which has its own menu-bar item: this app is done (U18).
+        RowBotLog(self.dataDir, @"handed_over");
+        [NSApp terminate:nil];
         return;
     }
     if (![self relaunchAfterExit:version code:code]) {
