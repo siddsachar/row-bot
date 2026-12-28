@@ -240,7 +240,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   matching words marked.
 - **A new chat leaves you where you are** - over a slow connection, a new chat could move you to its message box after
   you had already pressed something else, which on a phone brought up the keyboard. It now goes there only if you haven't,
-  and what you type while the chat still opens is all in the box.
+  and what you type from the press on is all in the box, also right after you open a chat from the list.
+- **The approval level stays in sight** - in a narrow chat, such as beside an open design, the shield stays next to **+**.
 - **A lost connection no longer holds up a new chat** - when the connection dropped just as you sent a message from Home or
   pressed **New chat**, no new chat would start until you reloaded the page. Now your message stays on Home and goes by
   itself once Row-Bot can be reached again, unless you change it, and **Try again** works too. After ten minutes nothing
