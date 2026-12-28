@@ -12,6 +12,7 @@ import { reloadAfterUpdate } from './api/stale-build';
 import { keepNativeLease } from './native-lease';
 import { keepAccessSessionRenewed } from './api/access-renewal';
 import { explainSlowStart } from './slow-start';
+import { watchSignIn } from './api/behind-page';
 import { claimLauncherSignIn, forgetSetupCode } from './api/sign-in';
 import { createKnowledgeSessions } from './features/knowledge/knowledge-sessions';
 import { Component, Suspense, type ReactNode } from 'react';
@@ -240,6 +241,7 @@ async function start() {
   };
   followPlace();
   const unfollowPlace = controller.subscribe(followPlace);
+  const unwatchSignIn = watchSignIn(controller);
   const releaseNativeLease = keepNativeLease(controller, platform);
   // A phone or computer signed in by invitation stays signed in (B137).
   const stopAccessRenewal = keepAccessSessionRenewed();
@@ -533,6 +535,7 @@ async function start() {
       unshareBuddyVoice();
       unfollowServerClock();
       unfollowPlace();
+      unwatchSignIn();
       releaseNativeLease();
       stopAccessRenewal();
       controller.dispose();

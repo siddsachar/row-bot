@@ -68,11 +68,13 @@ it('captures the bound resource and revision without selecting another conversat
   expect(controller.refreshWorkspace).toHaveBeenCalledOnce();
 });
 
-it.each(['down', 'opening'])(
+it.each(['down', 'reconnecting', 'opening'])(
   'says the line is %s instead of that the design left the chat',
   async (line) => {
     const { state, controller, edit } = fixture();
     if (line === 'down') state.handshake = null;
+    else if (line === 'reconnecting')
+      Object.assign(state, { status: 'reconnecting' });
     else state.loadingConversation = true;
     await expect(edit(payload, 'resource-version')).rejects.toMatchObject({
       code: 'network_unavailable',

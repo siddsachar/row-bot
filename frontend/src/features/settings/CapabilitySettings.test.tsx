@@ -354,6 +354,39 @@ it('retains uncertain originals and only reconciles their exact request after re
   expect(props.review).toHaveBeenCalledTimes(1);
 });
 
+it('after a new sign-in keeps the typed server without its keys, and never repeats a save by itself', async () => {
+  const props = options();
+  render(<CapabilitySettings {...props} />);
+  await rowMenu('Synthetic');
+  const { session } = props;
+  const command = { command_id: 'lost' };
+  act(() =>
+    session.update({
+      draft: {
+        ...session.getSnapshot().draft,
+        name: 'My server',
+        launch: 'run-it',
+        env: [{ key: 'API_KEY', value: 'private-key' }],
+        imported: '{"env":{"API_KEY":"private-key"}}',
+      },
+      pending: { command, review: {} } as never,
+    }),
+  );
+  props.load.mockClear();
+  act(() => session.signedOut());
+  expect(JSON.stringify(session.getSnapshot())).not.toContain('private-key');
+  expect(session.getSnapshot().draft).toMatchObject({
+    name: 'My server',
+    launch: 'run-it',
+    env: [{ key: 'API_KEY', value: '' }],
+  });
+  // The message moves above the list once that is read again.
+  await rowMenu('Synthetic');
+  expect(screen.getByText(/This may already be saved/)).toBeVisible();
+  expect(props.load).toHaveBeenCalledOnce();
+  expect(props.execute).not.toHaveBeenCalled();
+});
+
 it('never replays a rejected original and preserves its draft for new review', async () => {
   const props = options();
   props.execute.mockImplementation(async (command) => ({

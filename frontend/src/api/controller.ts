@@ -198,16 +198,18 @@ function intentVerifier(
   target: string | null,
   command: Command,
 ): Promise<string> {
-  // As the server reads it: the session that sends a request is no part of what it asks for.
-  const asked = { ...command, client_session_id: undefined };
-  const canonical = JSON.stringify([target, asked], (_key, value: unknown) => {
-    if (value && typeof value === 'object' && !Array.isArray(value)) {
-      return Object.fromEntries(
-        Object.entries(value).sort(([a], [b]) => a.localeCompare(b)),
-      );
-    }
-    return value;
-  });
+  // As Row-Bot compares them: not by the session, which can change while the line is down.
+  const canonical = JSON.stringify(
+    [target, { ...command, client_session_id: '' }],
+    (_key, value: unknown) => {
+      if (value && typeof value === 'object' && !Array.isArray(value)) {
+        return Object.fromEntries(
+          Object.entries(value).sort(([a], [b]) => a.localeCompare(b)),
+        );
+      }
+      return value;
+    },
+  );
   return sha256Hex(new TextEncoder().encode(canonical));
 }
 

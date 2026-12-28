@@ -213,17 +213,20 @@ it('retains exact secret/review state without evicting dirty or uncertain entrie
   expect(owner.open('openai')).not.toBeNull();
 });
 
-it('keeps a typed secret through a new sign-in to the same Row-Bot', () => {
+it('keeps a typed secret over a reconnect, and drops it with the sign-in', () => {
   const { owner, changeAuth } = fixture();
   const entry = owner.open('openai')!;
   entry.session.get('secret', '');
   entry.session.set('secret', 'synthetic-private');
   const untouched = owner.open('anthropic')!;
-  changeAuth('client_session_id');
+  changeAuth('server_epoch');
   expect(owner.open('openai')).toBe(entry);
   expect(entry.session.get('secret', '')).toBe('synthetic-private');
   // One with nothing typed is read again.
   expect(owner.open('anthropic')).not.toBe(untouched);
+  changeAuth('client_session_id');
+  expect(entry.session.get('secret', '')).toBe('');
+  expect(owner.open('openai')).not.toBe(entry);
   owner.dispose();
 });
 

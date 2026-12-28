@@ -177,6 +177,11 @@ export default function ArtifactEditor(props: ArtifactEditorProps) {
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  // The notes are far below it, so what went wrong comes into view.
+  const problem = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (error) problem.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [error]);
   const [notice, setNotice] = useState('');
   const epoch = useRef(0);
   const saveScope = useRef<symbol | null>(null);
@@ -518,19 +523,21 @@ export default function ArtifactEditor(props: ArtifactEditorProps) {
       aria-busy={loading || saving}
     >
       {error && (
-        <ErrorState
-          title="That didn't work"
-          action={
-            <Button
-              disabled={loading || saving}
-              onClick={() => setRefresh((value) => value + 1)}
-            >
-              Retry
-            </Button>
-          }
-        >
-          {error}
-        </ErrorState>
+        <div ref={problem}>
+          <ErrorState
+            title="That didn't work"
+            action={
+              <Button
+                disabled={loading || saving}
+                onClick={() => setRefresh((value) => value + 1)}
+              >
+                Retry
+              </Button>
+            }
+          >
+            {error}
+          </ErrorState>
+        </div>
       )}
       {loading && !current && view !== 'text' && (
         <Skeleton

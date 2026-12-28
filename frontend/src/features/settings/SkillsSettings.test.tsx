@@ -459,6 +459,26 @@ it('keeps the exact unconfirmed command and performs receipt-only recovery', asy
   expect(api.execute).toHaveBeenCalledTimes(1);
 });
 
+it('after a new sign-in keeps a new skill as typed, and never saves it again by itself', async () => {
+  const session = createSkillsSettingsSession();
+  const api = io({ execute: vi.fn(() => Promise.reject(Error('lost'))) });
+  render(<SkillsSettings session={session} io={api} />);
+  const row = within(
+    (await screen.findByText('✨ Sample skill')).closest('li')!,
+  );
+  fireEvent.click(row.getByRole('button', { name: 'Pin for new work' }));
+  await screen.findByText(/couldn't confirm that change/);
+  act(() => session.update({ importText: 'Typed skill' }));
+  act(() => session.signedOut());
+  expect(await screen.findByText(/This may already be saved/)).toBeVisible();
+  expect(session.getSnapshot()).toMatchObject({
+    importText: 'Typed skill',
+    pending: null,
+  });
+  expect(api.list).toHaveBeenCalledTimes(2);
+  expect(api.execute).toHaveBeenCalledOnce();
+});
+
 it('redacts failures, rejects mismatched receipts, and aborts reads on disposal', async () => {
   let reject!: (reason: unknown) => void;
   const pending = new Promise<SkillPage>((_resolve, no) => {

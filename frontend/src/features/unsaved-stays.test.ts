@@ -4,9 +4,11 @@ import { ClientController } from '../api/controller';
 import { FixtureTransport } from '../api/fixtures';
 import type { ClientState, WorkspaceEditableFile } from '../api/types';
 import { createDocumentUploadSession } from './knowledge/DocumentUploadPanel';
+import { createKnowledgeSessions } from './knowledge/knowledge-sessions';
 import { createControllerDesignSessions } from './panels/artifact-design-controller';
 import { createWorkspaceEditSessions } from './panels/workspace-edit-sessions';
 import { createAuthenticatedEditorOwner } from './settings/authenticated-editor-owner';
+import { createProviderSettingsSessions } from './settings/provider-settings-sessions';
 import { createTaskEditSessions } from './tasks/task-edit-sessions';
 
 const CHAT = 'conversation-a';
@@ -110,6 +112,7 @@ async function write() {
       write: (value: string) => (text = value),
       read: () => text,
       hasRetained: () => text !== '',
+      signedOut: () => {},
       dispose: () => (text = ''),
     };
   });
@@ -215,6 +218,23 @@ it('drops unsaved text when another Row-Bot is behind the page', async () => {
   editors.dispose();
 });
 
+it('says so at once when a save is pressed while the page is reconnecting', async () => {
+  const editors = await write();
+  const command = vi.spyOn(controller, 'command');
+  const state = controller.getSnapshot();
+  vi.spyOn(controller, 'getSnapshot').mockReturnValue({
+    ...state,
+    status: 'reconnecting',
+  });
+  const session = editors.file.getSnapshot().session!;
+  await session.commit();
+  expect(command).not.toHaveBeenCalled();
+  expect(session.getSnapshot()).toMatchObject({ uncertain: false });
+  expect(session.getSnapshot().error).toContain('nothing was saved');
+  editors.dispose();
+  vi.restoreAllMocks();
+});
+
 it('says a save cannot be sent while the line is down, and sends it afterwards', async () => {
   const editors = await write();
   const command = vi.spyOn(controller, 'command');
@@ -238,4 +258,96 @@ it('says a save cannot be sent while the line is down, and sends it afterwards',
     content: 'Unsaved file text',
   });
   editors.dispose();
+});
+
+it('keeps a typed key while the line is down, and drops it as soon as Row-Bot refuses the page', async () => {
+  const keys = createProviderSettingsSessions(
+    controller,
+    () => ({}) as Parameters<typeof createProviderSettingsSessions>[1] & never,
+  );
+  const { session } = keys.open('openai')!;
+  session.get('secret', '');
+  session.set('secret', 'typed-key');
+  await controller.setOnline(false);
+  await flush();
+  await controller.setOnline(true);
+  await flush();
+  expect(controller.getSnapshot().status).toBe('ready');
+  expect(session.get('secret', '')).toBe('typed-key');
+  await refuse();
+  expect(session.get('secret', '')).toBe('');
+  expect(session.active).toBe(false);
+  keys.dispose();
+});
+
+it('never repeats a new Knowledge entry or an upload by itself after a new sign-in', async () => {
+  const lost = () => Promise.reject(Object.assign(Error(), { code: 'lost' }));
+  const executeKnowledge = vi.fn(lost);
+  const uploadDocuments = vi.fn(lost);
+  const answers = Object.assign(Object.create(controller) as ClientController, {
+    knowledgeEditor: async () => ({
+      schema_version: 1,
+      entity: null,
+      entity_types: ['fact'],
+    }),
+    reviewKnowledge: async (action: string) => ({
+      action,
+      entity_id: null,
+      review_id: 'review',
+      revision: 'new',
+      fields_digest: 'digest',
+    }),
+    executeKnowledge,
+    knowledgeReceipt: vi.fn(lost),
+    reviewDocumentUpload: async (files: { size_bytes: number }[]) => ({
+      action: 'document.upload',
+      review_id: 'review',
+      intent_digest: 'digest',
+      processing: 'paused',
+      provider_work: false,
+      file_count: 1,
+      total_bytes: files[0].size_bytes,
+      files,
+    }),
+    uploadDocuments,
+    documentUploadReceipt: vi.fn(lost),
+  });
+  const knowledge = createAuthenticatedEditorOwner(controller, () =>
+    createKnowledgeSessions(answers),
+  );
+  knowledge.get()!.open(null);
+  await flush();
+  const entry = knowledge.get()!.selected()!;
+  entry.setField('subject', 'Typed entry');
+  await expect(entry.save('knowledge.create')).rejects.toBeTruthy();
+  const uploads = createAuthenticatedEditorOwner(controller, () =>
+    createDocumentUploadSession(answers),
+  );
+  const upload = uploads.get()!.session;
+  upload.select([new File(['text'], 'chosen.txt')]);
+  await expect(upload.start()).rejects.toBeTruthy();
+  expect(entry.getSnapshot().pending).toBe(true);
+  expect(upload.getSnapshot().pending).toBe(true);
+
+  await refuse();
+  server.session = '00000000-0000-4000-8000-000000000042';
+  await signIn();
+  expect(knowledge.get()!.selected()).toBe(entry);
+  expect(entry.getSnapshot()).toMatchObject({
+    draft: { subject: 'Typed entry' },
+    pending: false,
+    error: expect.stringContaining('may already be saved'),
+  });
+  expect(uploads.get()!.session.getSnapshot()).toMatchObject({
+    files: [expect.objectContaining({ name: 'chosen.txt' })],
+    pending: false,
+    error: expect.stringContaining('may already be saved'),
+  });
+  expect(executeKnowledge).toHaveBeenCalledOnce();
+  expect(uploadDocuments).toHaveBeenCalledOnce();
+  // The person can press again.
+  await expect(entry.save('knowledge.create')).rejects.toBeTruthy();
+  expect(executeKnowledge).toHaveBeenCalledTimes(2);
+  knowledge.dispose();
+  uploads.dispose();
 });

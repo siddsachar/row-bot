@@ -2,7 +2,7 @@ import { expect, it, vi } from 'vitest';
 import type { ClientController } from '../../api/controller';
 import { createAuthenticatedEditorOwner } from './authenticated-editor-owner';
 
-function fixture() {
+function fixture(typed = false) {
   let handshake: Record<string, string> | undefined = {
     instance_id: 'installation',
     server_epoch: 'epoch',
@@ -27,6 +27,8 @@ function fixture() {
         active = false;
       }),
       hasRetained: () => Boolean(privateDraft),
+      // An editor of typed text keeps it, whoever signs in again.
+      ...(typed ? { signedOut: vi.fn() } : {}),
       settle: (value: string) => {
         if (active) privateDraft = value;
       },
@@ -71,9 +73,9 @@ it.each(['instance_id', 'authentication_kind'])(
 );
 
 it.each(['server_epoch', 'client_session_id'])(
-  'keeps a draft when only %s changes, and starts an untouched editor afresh',
+  'keeps typed text when only %s changes, and starts an untouched editor afresh',
   (field) => {
-    const f = fixture(),
+    const f = fixture(true),
       old = f.owner.get()!;
     old.settle('synthetic-unsaved');
     f.change();
@@ -110,4 +112,13 @@ it('synchronously fences a missed authentication notification and disposes once'
   });
   expect(f.owner.get()).toBeUndefined();
   expect(f.create).toHaveBeenCalledTimes(2);
+});
+
+it('starts an editor that holds nothing typed afresh once the sign-in is over', () => {
+  const f = fixture(),
+    old = f.owner.get()!;
+  old.settle('a change that waits for its answer');
+  f.change({ client_session_id: 'next' });
+  expect(old.dispose).toHaveBeenCalledOnce();
+  expect(f.owner.get()).not.toBe(old);
 });

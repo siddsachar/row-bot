@@ -1,4 +1,4 @@
-import { personBehind } from '../../api/behind-page';
+import { lineUp, personBehind } from '../../api/behind-page';
 import type { ClientController } from '../../api/controller';
 import type { CommandReceipt } from '../../api/types';
 import {
@@ -59,7 +59,7 @@ export function createControllerDesignSessions(controller: ClientController) {
         identity: personBehind(state),
         conversationId: state.selectedConversationId,
         conversationRevision: state.conversation?.revision ?? '0',
-        loading: state.loadingConversation || !state.handshake,
+        loading: state.loadingConversation || !lineUp(state),
         resources: state.workspace?.resources ?? [],
       };
     },

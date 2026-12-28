@@ -303,10 +303,12 @@ export function createProviderSettingsSessions(
       entry.session.dispose();
     });
   };
-  // What is typed stays for the person who typed it, over a lost line too.
+  // What is typed stays over a lost line. It is a key, so it goes with the
+  // sign-in: a removed device holds none.
   const follow = followPerson(controller.getSnapshot, {
     again: () => drop(false),
     other: () => drop(true),
+    signedOut: () => drop(true),
   });
   const sync = () => {
     if (disposed) return;

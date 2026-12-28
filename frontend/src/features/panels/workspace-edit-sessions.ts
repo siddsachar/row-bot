@@ -1,4 +1,4 @@
-import { followPerson, lastKnown } from '../../api/behind-page';
+import { followPerson, lastKnown, lineUp } from '../../api/behind-page';
 import type { ClientController } from '../../api/controller';
 import { clientError } from '../../api/errors';
 import type {
@@ -496,7 +496,7 @@ export function createWorkspaceEditSessions(
                   identity,
                   attempt,
                 ),
-                connected: () => controller.getSnapshot().handshake !== null,
+                connected: () => lineUp(controller.getSnapshot()),
               },
               notify,
             );

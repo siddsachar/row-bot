@@ -1,5 +1,5 @@
 import { useCallback, useRef, useSyncExternalStore } from 'react';
-import { followPerson } from '../../api/behind-page';
+import { followPerson, lineUp } from '../../api/behind-page';
 import type { ClientController } from '../../api/controller';
 import type {
   TaskEditableFields,
@@ -344,7 +344,7 @@ export function createTaskEditSessions(
       return null;
     };
     if (disposed) return refuse('closing');
-    if (!controller.getSnapshot().handshake) return refuse('disconnected');
+    if (!lineUp(controller.getSnapshot())) return refuse('disconnected');
     if (
       !['task', 'settings'].includes(kind) ||
       taskId.length > 128 ||

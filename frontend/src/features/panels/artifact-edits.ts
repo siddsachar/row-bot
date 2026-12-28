@@ -1,3 +1,4 @@
+import { lineUp } from '../../api/behind-page';
 import type { ClientController } from '../../api/controller';
 import { clientError } from '../../api/errors';
 import type {
@@ -23,7 +24,7 @@ export function artifactEdits(
   ): Promise<CommandReceipt> => {
     const state = controller.getSnapshot();
     // The line is down or its chat opens again: nothing about the design changed.
-    if (!state.handshake || state.loadingConversation)
+    if (!state.handshake || !lineUp(state) || state.loadingConversation)
       throw clientError({ code: 'network_unavailable' });
     const workspace = state.workspace;
     const resource = workspace?.resources.find(

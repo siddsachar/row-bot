@@ -1,4 +1,4 @@
-import { personBehind } from '../../api/behind-page';
+import { MAY_BE_SAVED, personBehind } from '../../api/behind-page';
 import type { ClientController } from '../../api/controller';
 import type { KnowledgeReceipt as WireReceipt } from '../../api/types';
 import {
@@ -215,6 +215,16 @@ export function createKnowledgeSessions(
       state.active &&
       ([...entries.values()].some(retained) ||
         [...relations.values()].some(retainedRelations)),
+    signedOut() {
+      // Connections hold nothing typed: they are read again when opened.
+      const unsure = [...relations.values()].some(
+        (session) => session.getSnapshot().pending,
+      );
+      relations.forEach((session) => session.purge());
+      relations.clear();
+      entries.forEach((session) => session.signedOut());
+      emit({ error: unsure ? MAY_BE_SAVED : '' });
+    },
     dispose() {
       entries.forEach((session) => session.purge());
       relations.forEach((session) => session.purge());

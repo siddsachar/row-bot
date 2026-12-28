@@ -118,6 +118,9 @@ export function createBuddySessions(controller: ClientController) {
     hasRetained: () =>
       !disposed &&
       [...entries.values()].some((session) => session.hasRetained()),
+    signedOut() {
+      entries.forEach((session) => session.signedOut());
+    },
     dispose() {
       disposed = true;
       stopFollowing();

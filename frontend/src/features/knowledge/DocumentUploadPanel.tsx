@@ -93,6 +93,7 @@ export function createDocumentUploadSession(
       notifiedCommand = receipt.command_id;
       callback(receipt.batch_id);
     },
+    signedOut: () => session.signedOut(),
     dispose() {
       unsubscribe();
       purge();

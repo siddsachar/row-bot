@@ -230,6 +230,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   to sign in again, unsaved text in a file, a design, a workflow, Knowledge, Skills, Settings and other editors was gone.
   It now stays until you save or discard it. If you press save while Row-Bot can't be reached, a file or design editor
   says that nothing was saved and keeps your text. If the file or design changed meanwhile, you are asked first, as before.
+  A typed key or password goes as soon as this device is signed out. After you sign in again, a change Row-Bot couldn't
+  confirm is never made a second time by itself: the page says it may already be saved.
 - **What you put in a field stays there** - on rare occasions, text pasted, dictated or typed at the very moment the page
   redrew itself, such as just after a chat opened, disappeared. It now stays, in every text field.
 - **A draft stays in its own chat** - after a reload, opening **New chat** could move the unsent text of the chat you

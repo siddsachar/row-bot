@@ -237,6 +237,8 @@ export class ProviderConfigurationSession {
   finishRead(abort: AbortController) {
     this.reads.delete(abort);
   }
+  /** No key is typed here, and Row-Bot tells any sign-in of one person what became of a save. */
+  signedOut() {}
   hasRetained() {
     return !!(this.state.dirty || this.state.pending || this.state.busy);
   }
