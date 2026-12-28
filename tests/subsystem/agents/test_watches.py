@@ -537,6 +537,10 @@ def test_a_watch_command_is_approved_once_when_set_and_runs_without_asking_again
     assert asked[0]["description"] == (f"Run `npm test` every 10 minutes in Row-Bot's workspace "
                                        f"({display_path(workspace_folder(create=False))}) while it watches "
                                        "(up to 24 h)")
+    from row_bot.application.approval_projection import project_approval_context
+
+    # The card asks in words, never "Allow Wait for?" (U32).
+    assert project_approval_context(asked[0])["question"] == "Run a command every 10 minutes to watch for a change?"
     record = _only(waits)
     assert record["spec"]["approval"]["approved_by"] == "approval"
     assert record["spec"]["approval"]["classification"]["read_only"] is False

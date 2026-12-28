@@ -8,6 +8,10 @@ import {
   restoreConversation,
 } from './ConversationLibrary';
 
+/** What deleting one conversation does, said before it happens. */
+export const DELETE_WORDS =
+  'This deletes its messages and attachments, and stops anything still running in it. Designs and code folders it used stay.';
+
 type Notify = (
   message: string,
   tone?: NoticeTone,

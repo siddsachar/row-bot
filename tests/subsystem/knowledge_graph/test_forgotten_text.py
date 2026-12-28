@@ -25,6 +25,7 @@ from row_bot.application import memory_export
 from row_bot.log_redaction import memory_logger, protect
 from row_bot.logging_config import JsonFormatter
 from tests.helpers.data_folder import read_every_file
+from tests.helpers.kept_copies import first_days_over
 from tests.subsystem.dream_cycle.test_dream_cycle_memory_upkeep import _memory, _search, night  # noqa: F401
 from tests.subsystem.knowledge_graph.test_forget_by_source import clock  # noqa: F401
 
@@ -558,6 +559,7 @@ def test_a_review_that_can_be_undone_holds_its_memories_text(store, clock):
     kg, *_ = store
     boat = learned(kg, "fact", "Boat", "The boat is called zanzibarquux.", 1)
     dreamt(enriched(boat))
+    first_days_over()
     receipt = data() / "memory_review" / ("b" * 32) / "receipt.json"
     receipt.parent.mkdir(parents=True)
     with memory_traces.together():

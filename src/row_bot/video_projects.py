@@ -225,6 +225,8 @@ class Project:
     # The files outside the workspace this project may read, each allowed when it joined: {"path": its full path,
     # "by": who allowed it, "person", "reviewer" (Auto), "hands_off", or the person's "rule" or "chat_grant"}.
     outside: list[dict[str, str]] = field(default_factory=list)
+    # The newest version the chat has seen (its own, or one its tool showed it): it changes no scenes it hasn't seen.
+    seen: int = 0
 
     @property
     def latest(self) -> Version:
@@ -320,7 +322,10 @@ def _load(path: Path) -> Project | None:
         return Project(project_id=data["project_id"], conversation_id=str(data["conversation_id"]),
                        title=str(data.get("title") or "Video"), created_at=float(data["created_at"]),
                        versions=versions, outside=[{"path": str(item["path"]), "by": str(item.get("by") or "")}
-                                                  for item in data.get("outside") or [] if isinstance(item, dict)])
+                                                  for item in data.get("outside") or [] if isinstance(item, dict)],
+                       # Saved before this was kept: its own newest version.
+                       seen=int(data.get("seen") or max((item.number for item in versions if item.by == "row-bot"),
+                                                        default=0)))
     except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError):
         return None
 
@@ -758,7 +763,31 @@ def finish_of(version: Version) -> Any:
                   transition=version.transitions or kind.get("transitions", "cut"))
 
 
+_CHANGED = ("This video was changed since you last saw it (it's version {number} now), so nothing was changed. See it "
+            "with action status, then make your change on the scenes as they are there.")
+
+
+def _seen_scenes(project: Project) -> bool:
+    """Whether the latest version's scenes are the ones the chat last saw."""
+    known = project.version(project.seen)
+    return known is not None and [scene.scene_id for scene in known.scenes] == [
+        scene.scene_id for scene in project.latest.scenes] and all(map(_same, known.scenes, project.latest.scenes))
+
+
+def show_chat(project: Project, number: int) -> None:
+    """The chat was shown this version, so it may change its scenes."""
+    with _LOCK:
+        fresh = get(project.project_id, project.conversation_id)
+        if fresh is not None and fresh.seen < number:
+            fresh.seen = number
+            _save(fresh)
+
+
 def _add_version(project: Project, version: Version) -> Version:
+    # The chat knows its own version, unless it was made on one it hasn't seen: other calls of the same step were
+    # written before it could have.
+    if version.by == "row-bot" and (not project.versions or project.seen == project.latest.number):
+        project.seen = version.number
     project.versions.append(version)
     del project.versions[:-MAX_VERSIONS]
     _save(project)
@@ -912,8 +941,9 @@ def change(project: Project, *, by: By, note: str = "", base: int | None = None,
            music_mood: str | None = None, on_beat: bool | None = None, kept: list[str] | None = None,
            look: dict[str, Any] | None = None) -> Version:
     """A new version with these changes; ``base`` is the version they were made on (refused when it isn't the
-    latest, so two editors never overwrite each other). Approval lines and kept voices join *approvals* and *kept*,
-    as in ``create``; *look* changes the choices it names (C5)."""
+    latest, so two editors never overwrite each other). Row-Bot's scenes are refused when they were changed since the
+    chat last saw them; anything else it changes lands on the latest version. Approval lines and kept voices join
+    *approvals* and *kept*, as in ``create``; *look* changes the choices it names (C5)."""
     finish = _look(look or {})
     with _LOCK:
         fresh = get(project.project_id, project.conversation_id)
@@ -923,6 +953,8 @@ def change(project: Project, *, by: By, note: str = "", base: int | None = None,
         if base is not None and base != latest.number:
             raise ProjectError(f"The video changed meanwhile (now version {latest.number}): look again, then change "
                                "it.", stale=True)
+        if by == "row-bot" and scenes is not None and not _seen_scenes(fresh):
+            raise ProjectError(_CHANGED.format(number=latest.number), stale=True)
         if title is not None and _text(title, MAX_TITLE):
             fresh.title = _text(title, MAX_TITLE)
         allowed = {item["path"]: item["by"] for item in fresh.outside}
@@ -953,12 +985,15 @@ def change(project: Project, *, by: By, note: str = "", base: int | None = None,
 
 
 def restore(project: Project, number: int, *, by: By) -> Version:
-    """Back to an earlier version, as a new version (so going back can be undone too)."""
+    """Back to an earlier version, as a new version (so going back can be undone too). Row-Bot goes back only from a
+    version the chat has seen."""
     old = project.version(number)
     if old is None:
         raise ProjectError(f"Version {number} isn't kept any more.")
     with _LOCK:
         fresh = get(project.project_id, project.conversation_id) or project
+        if by == "row-bot" and fresh.seen != fresh.latest.number:
+            raise ProjectError(_CHANGED.format(number=fresh.latest.number), stale=True)
         version = Version(number=fresh.latest.number + 1, at=time.time(), by=by, note=f"Back to version {number}",
                           scenes=[Scene(**asdict(scene)) for scene in old.scenes], music=old.music,
                           music_volume=old.music_volume, narration=old.narration, captions=old.captions,

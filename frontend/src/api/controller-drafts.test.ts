@@ -76,6 +76,24 @@ async function windowOn(store: Map<string, DraftView>, id: string) {
   await value.selectConversation(id);
   return { value, transport };
 }
+/** Row-Bot starts again and doesn't know this page's session; the page signs in by itself. */
+async function restart(
+  value: ClientController,
+  transport: SharedDraftTransport,
+  meanwhile: () => void,
+) {
+  vi.useFakeTimers();
+  value.setVisible(true);
+  transport.scenario = 'unauthorized';
+  await value.selectConversation('conversation-a');
+  expect(value.getSnapshot().status).toBe('unauthorized');
+  meanwhile();
+  transport.scenario = 'normal';
+  await vi.advanceTimersByTimeAsync(600);
+  await flush();
+  expect(value.getSnapshot().status).toBe('ready');
+  vi.useRealTimers();
+}
 afterEach(async () => {
   clients.splice(0).forEach((value) => value.dispose());
   FakeChannel.peers.clear();
@@ -309,4 +327,43 @@ it('keeps the draft being sent when a re-read brings the same text (B103)', asyn
   expect(await buddy.value.refreshDraft('conversation-a')).toBe(true);
   expect(buddy.value.getDraft('conversation-a')).not.toBe(sent);
   expect(buddy.value.getDraft('conversation-a').text).toBe('Changed');
+});
+
+it('goes on with its own text after Row-Bot restarts, and asks only when someone else changed it', async () => {
+  const store = new Map<string, DraftView>();
+  const { value, transport } = await windowOn(store, 'conversation-a');
+  const write = (text: string) =>
+    value.setDraft('conversation-a', { text, attachments: [] });
+  write('Dear team, the plan');
+  await flush();
+  const save = transport.saveDraft.bind(transport);
+  const away = () => {
+    transport.saveDraft = () => Promise.reject(new TypeError('offline'));
+  };
+
+  away();
+  // Not a continuation: the start was rewritten too.
+  write('Dear all, the new plan');
+  await flush();
+  await restart(value, transport, () => {
+    transport.saveDraft = save;
+  });
+  expect(value.getSnapshot().draftStatus).toBe('saved');
+  expect(store.get('conversation-a')?.text).toBe('Dear all, the new plan');
+
+  away();
+  write('Dear all, the last plan');
+  await flush();
+  await restart(value, transport, () => {
+    transport.saveDraft = save;
+    store.set('conversation-a', {
+      conversation_id: 'conversation-a',
+      revision: '9',
+      text: 'Written on the phone',
+      attachments: [],
+    });
+  });
+  expect(value.getSnapshot().draftStatus).toBe('conflict');
+  expect(value.getDraft('conversation-a').text).toBe('Dear all, the last plan');
+  expect(store.get('conversation-a')?.text).toBe('Written on the phone');
 });

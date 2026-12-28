@@ -1168,6 +1168,74 @@ it('gives the ask prompt the keyboard only when the click was not the first of t
   expect(prompt()).toHaveValue('M');
 });
 
+it('keeps every letter typed right after a click, however late the page is drawn', async () => {
+  const load = vi.fn<ArtifactPreviewProps['load']>(async () => snapshot());
+  render(
+    <ArtifactPreview
+      resourceId="deck-a"
+      resourceRevision="resource-1"
+      visible
+      load={load}
+      loadEditing={vi.fn(async () => editing())}
+      edit={vi.fn()}
+      onAsk={vi.fn()}
+    />,
+  );
+  await act(async () => undefined);
+  await act(async () =>
+    fireEvent.click(screen.getByRole('radio', { name: 'Edit' })),
+  );
+  const identity = load.mock.calls.at(-1)![3]!;
+  const frame = screen.getByTitle<HTMLIFrameElement>('Slide preview: Opening');
+  const says = (type: string, detail: Record<string, unknown>) =>
+    window.dispatchEvent(bridgeEvent(frame, identity, { type, detail }));
+  const prompt = () =>
+    screen.queryByRole<HTMLInputElement>('textbox', {
+      name: 'Ask Row-Bot to change this',
+    });
+  const types = (letter: string) =>
+    fireEvent.change(prompt()!, {
+      target: { value: prompt()!.value + letter },
+    });
+  const element = (letter: string, x: number) => ({
+    tag: 'h1',
+    text: `Heading ${letter}`,
+    elementId: letter.repeat(64),
+    rect: { x, y: 20, w: 300, h: 60 },
+  });
+
+  // Nothing is drawn by itself inside one act: the click, the first letter
+  // from the page and the next one in the field come one after another.
+  await act(async () => {
+    says('element-click', element('a', 10));
+    says('element-ask', { text: 'S' });
+    expect(prompt()).toHaveFocus();
+    types('h');
+    types('o');
+  });
+  expect(prompt()).toHaveValue('Sho');
+
+  // Another element starts empty, and its first letter is its own.
+  await act(async () => {
+    says('element-click', element('b', 400));
+    says('element-ask', { text: 'B' });
+    types('i');
+  });
+  expect(prompt()).toHaveValue('Bi');
+
+  // A second click edits the text: what was typed for the prompt is gone.
+  await act(async () => {
+    says('element-click', element('a', 10));
+    says('element-ask', { text: 'x' });
+    says('edit-start', element('a', 10));
+    says('element-ask', { text: 'y' });
+    expect(prompt()).toBeNull();
+    says('edit-cancel', {});
+    says('element-click', element('a', 10));
+  });
+  expect(prompt()).toHaveValue('');
+});
+
 it('puts the request in the draft when the chat cannot take it', async () => {
   const load = vi.fn<ArtifactPreviewProps['load']>(async () => snapshot());
   const draft = vi.fn();

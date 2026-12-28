@@ -253,7 +253,7 @@ def _update_entity_properties(entity_id: str, props: dict[str, Any], *, expected
         return None
     return kg.update_entity(
         entity_id,
-        entity.get("description", "") or "",
+        None,  # Its text stays as it is, also when it was edited just now.
         properties=props,
         **({"expected_entity": expected_entity} if expected_entity is not None else {}),
         **({"validate": validate} if validate is not None else {}),
@@ -402,6 +402,36 @@ def user_modified_properties(entity: dict, *, actor: str = "manual", source_cont
         source_context=source_context,
         high_authority=True,
     )
+
+
+def text_undone(now_says: str, after: str, before: str) -> str | None:
+    """A memory's text once a change (*before* to *after*) is undone, with what was added to it since still there;
+    None when it was edited since in another way: then it stays as it is."""
+    if now_says == after or now_says == before:
+        return before
+    if not after or not now_says.startswith(after):
+        return None
+    from row_bot.knowledge_graph import joined_text
+
+    return joined_text(before, now_says[len(after):].strip().lstrip("."))
+
+
+# Why a memory waits in Review when the person put it there themselves (application.used_memories).
+HELD_BY_PERSON = "Marked in a chat"
+
+
+def changed_in_chat_properties(entity: dict, *, entity_type: str | None = None) -> dict:
+    """A memory's properties once a chat rewrote it: refined by Row-Bot, never "edited by you". What the person
+    decided stays (archived, or held for review); a doubt of Row-Bot's own is settled by the correction."""
+    props = normalize_properties(get_properties(entity), source=entity.get("source", ""),
+                                 entity_type=entity_type or entity.get("entity_type", ""))
+    held = props["status"] == "needs_review" and props.get("review_reason") == HELD_BY_PERSON
+    if props["status"] != "archived" and not held:
+        props["status"] = "active"
+        props.pop("review_reason", None)
+        props.pop("review_candidate", None)
+    props["last_evolved_at"] = now_iso()
+    return props
 
 
 def mark_user_modified(

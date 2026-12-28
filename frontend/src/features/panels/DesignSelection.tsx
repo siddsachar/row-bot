@@ -6,6 +6,7 @@ import {
   type CSSProperties,
   type Ref,
 } from 'react';
+import { flushSync } from 'react-dom';
 import { ArrowUp, X } from 'lucide-react';
 import { IconButton } from '../../ui/primitives';
 import type { ArtifactBridgeRect } from './artifact-bridge';
@@ -124,12 +125,25 @@ export default function DesignSelection({
   // Every click selects anew, also on the same element.
   const [taken, setTaken] = useState<DesignSelectionState | null>(null);
   const ready = taken === selection;
+  // Where the page's letters end. They were all typed before the field had the
+  // keyboard, so a late one goes there, in front of what the field took since.
+  const pageEnd = useRef<{ of: DesignSelectionState; at: number }>(null);
   useImperativeHandle(
     ref,
     () => ({
       take(typed) {
-        setTaken(selection);
-        if (typed) setText((value) => value + typed);
+        const value = input.current?.value ?? '';
+        const at =
+          pageEnd.current?.of === selection
+            ? Math.min(pageEnd.current.at, value.length)
+            : value.length;
+        pageEnd.current = { of: selection, at: at + typed.length };
+        // Drawn before the field has the keyboard: the next letter is typed
+        // after these, never over them.
+        flushSync(() => {
+          setTaken(selection);
+          if (typed) setText(value.slice(0, at) + typed + value.slice(at));
+        });
         input.current?.focus({ preventScroll: true });
       },
     }),

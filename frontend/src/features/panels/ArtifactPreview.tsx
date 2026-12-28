@@ -6,6 +6,7 @@ import {
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
+import { flushSync } from 'react-dom';
 import * as TabsPrimitive from '@radix-ui/react-tabs';
 import {
   Check,
@@ -598,7 +599,7 @@ export default function ArtifactPreview({
         typing.current = message.active;
         if (message.active) {
           // The keyboard belongs to the text now, never to the ask prompt.
-          setPicked(null);
+          flushSync(() => setPicked(null));
           if (document.activeElement !== frame.current) frame.current?.focus();
         }
         const next = waiting.current;
@@ -625,14 +626,18 @@ export default function ArtifactPreview({
         return;
       }
       if (message.type === 'select') {
-        setPicked({
-          elementId: message.elementId,
-          tag: message.tag,
-          text: message.text,
-          rect: message.rect,
-          pageId: current.page_id,
-          revision: current.preview_revision,
-        });
+        // The prompt is there before the page's next message, which may bring
+        // the first letter typed for it.
+        flushSync(() =>
+          setPicked({
+            elementId: message.elementId,
+            tag: message.tag,
+            text: message.text,
+            rect: message.rect,
+            pageId: current.page_id,
+            revision: current.preview_revision,
+          }),
+        );
         if (message.elementId) {
           setSelectedElementId(message.elementId);
           setLook({ elementId: message.elementId, values: message.look });

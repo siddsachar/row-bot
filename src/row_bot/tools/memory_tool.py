@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import datetime
 from typing import Annotated, Literal
 
 from langchain_core.tools import StructuredTool
@@ -60,7 +59,7 @@ class _ListMemoriesInput(BaseModel):
 class _UpdateMemoryInput(BaseModel):
     # A field left out keeps its value (the tool description says so).
     memory_id: str = Field(description="From recall, search_memory or list_memories.")
-    content: str = Field(description="Replaces the old.")
+    content: str = Field(description="All its new text.")
     subject: str | None = None
     entity_type: MemoryCategory | None = None  # type: ignore[valid-type]
     aliases: str | None = Field(default=None, description="Comma-separated.")
@@ -173,6 +172,7 @@ def _check_contradiction(old_content: str, new_content: str, subject: str, *, in
 
 # ── Incognito chats (N11) ────────────────────────────────────────────────────
 
+_CARD_CHARS = 4096  # What an incognito chat's card shows (approval_projection): nothing past it is ever approved.
 INCOGNITO_NOT_SAVED = "Not saved: this chat is incognito, and the person chose not to save this to memory."
 
 
@@ -196,6 +196,9 @@ def _incognito_hold(tool: str, arguments: dict, text: str) -> str | None:
         with_approval,
     )
 
+    if len(text) > _CARD_CHARS:
+        return (f"Not saved: this chat is incognito, and the text is longer than its card can show "
+                f"({_CARD_CHARS:,} characters). The person can save it in Knowledge.")
     payload = {"tool": tool, "label": "Save to memory", "description": text, "args": arguments,
                "question": INCOGNITO_MEMORY_QUESTION, "memory_save": {"text": text}}
     approved, line = person_approval(payload, binding=call_binding(tool, arguments), reason=INCOGNITO_MEMORY_REASON)
@@ -289,6 +292,64 @@ def _payment_hold(*texts: str) -> str | None:
     return PAYMENT_NOT_SAVED
 
 
+# ── What a chat was shown of a memory ────────────────────────────────────────
+
+# How recall writes an email or a phone number it leaves out (memory_policy.recalled_text).
+_MASKED = re.compile(r"\[(?:email|phone)\]")
+# How a refused update starts: the chat shows the person a quiet line for it (conversation_traces._REQUEST_TO_FIX).
+NOT_CHANGED = "Memory not changed yet: "
+
+
+def _masks_added(text: str, saved: str) -> bool:
+    """Whether *text* holds a stand-in for words left out that is neither saved so nor the person's own."""
+    return len(_MASKED.findall(text)) > len(_MASKED.findall(saved)) and not _MASKED.search(_persons_own_words())
+
+
+def _tool_result_says(result: str, memory_id: str, text: str) -> bool:
+    """Whether a memory tool's result gives this memory's whole text: a search's or list's entry, or what a save,
+    an update or a refused update says it holds now."""
+    if f"ID: {memory_id}\n" in result and result.endswith(f"ontent: {text}"):
+        return True
+    try:
+        entries, _end = json.JSONDecoder().raw_decode(result)
+    except ValueError:
+        return False  # Not a list, or one cut short.
+    return isinstance(entries, list) and any(
+        isinstance(entry, dict) and entry.get("id") == memory_id and entry.get("content", "") == text
+        for entry in entries)
+
+
+def _was_shown_whole(memory: dict) -> bool:
+    """Whether this chat was shown all of what a memory says now, where the model still has it: in a recall since the
+    last summary, or a tool's result in this turn. A recall line cut short, or with an email or a phone number left
+    out, isn't all of it. Read from the chat itself, so it holds after a restart and never counts another chat."""
+    from row_bot import agent
+    from row_bot.turn_context import is_person_message, metadata_of
+
+    messages = agent.current_turn_messages()
+    _marker, summarized = agent._agent_summary_marker(list(messages)) if messages else ("", 0)  # noqa: SLF001
+    turn = max((index for index, message in enumerate(messages) if is_person_message(message)), default=0)
+    text = memory["content"]
+    line = f"- [id={memory['id']}] [{memory['category']}] {memory['subject']}: {' '.join(text.split())}"
+    for index, message in enumerate(messages[summarized:], summarized):
+        content = getattr(message, "content", "")
+        if not isinstance(content, str):
+            continue
+        if metadata_of(message) is not None:
+            if any(said == line or said.startswith(f"{line} (connected via: ") for said in content.splitlines()):
+                return True
+        elif index > turn and getattr(message, "type", "") == "tool" and _tool_result_says(content, memory["id"], text):
+            return True
+    return False
+
+
+def _not_changed(memory: dict, why: str) -> str:
+    """The answer to an update that would have lost words: why, and the whole text, as a search shows it."""
+    return (f"{NOT_CHANGED}{why} Call update_memory again with all of the text below and the correction made in it.\n"
+            f"ID: {memory['id']}\nSubject: {memory['subject']}\nType: {memory['category']}\n"
+            f"Content: {memory['content']}")
+
+
 # ── Tool functions ───────────────────────────────────────────────────────────
 
 def _chat_project() -> str | None:
@@ -324,6 +385,9 @@ def _save_memory(category: str, subject: str, content: str, tags: str = "") -> s
     held = _payment_hold(subject, content, tags)
     if held is not None:
         return held
+    if _masks_added(content, ""):
+        return ("Error: nothing was saved. [phone] and [email] stand for words recall leaves out; search_memory "
+                "gives them in full.")
     from row_bot.google_content import saved_memory_source
 
     # Google's when it is saved in a chat Google's data came into (A1): disconnecting Google deletes it.
@@ -476,47 +540,58 @@ def _update_memory(
     aliases: str | None = None,
     tags: str | None = None,
 ) -> str:
-    """Update an existing memory's content and metadata."""
-    existing = memory_db.get_memory(memory_id)
-    held = _incognito_hold(
-        "update_memory",
-        {"memory_id": memory_id, "content": content, "subject": subject, "entity_type": entity_type,
-         "aliases": aliases, "tags": tags},
-        f"{(subject or (existing or {}).get('subject') or memory_id).strip()}: {content.strip()}",
-    )
-    if held is not None:
-        return held
-    existing_props = existing.get("properties", {}) if existing else {}
-    merged_props = memory_evo.merge_properties(
-        existing_props,
-        {"status": "active", "last_user_modified_at": datetime.now().isoformat()},
-        source=(existing or {}).get("source", "live"),
-        entity_type=entity_type or (existing or {}).get("entity_type", (existing or {}).get("category", "")),
-        actor="manual",
-        source_context={"actor": "manual"},
-        high_authority=True,
-    )
-    result = memory_db.update_memory(
-        memory_id,
-        content,
-        subject=subject,
-        category=entity_type,
-        aliases=aliases,
-        tags=tags,
-        properties=merged_props,
-    )
-    if result is None:
-        return f"Memory '{memory_id}' not found. Use search_memory or list_memories to find the correct ID."
-    memory_evo.append_journal(
-        "user_modified",
-        entity_id=memory_id,
-        actor="manual",
-        reason="manual_memory_tool_update",
-        source=result.get("source", "live"),
-        new_status=merged_props.get("status"),
-    )
+    """Replace a memory's text with *content*, and only text this chat was shown whole: a recall line can be a part
+    of it, and the person may have edited it since. Otherwise nothing changes, and the answer gives the whole text."""
+    not_found = f"Memory '{memory_id}' not found. Use search_memory or list_memories to find the correct ID."
+    asked = False
+    for _attempt in range(3):
+        existing = memory_db.get_memory(memory_id)
+        if existing is None:
+            return not_found
+        project_id = _chat_project()
+        if project_memory.Scopes().left_out(existing, project_id):
+            # As in a search: another project's memory isn't this chat's to read or change (P5).
+            return not_found if project_id is not None else (
+                f"{not_found} Row-Bot couldn't read which project this chat is in just now.")
+        if _masks_added(content, existing["content"]):
+            return _not_changed(existing, "[phone] and [email] stand for words that were left out of what recall "
+                                          "showed, and would have replaced them.")
+        if not _was_shown_whole(existing):
+            return _not_changed(existing, "this chat hasn't been shown all of what it says now, and the update would "
+                                          "have replaced all of it.")
+        if not asked:
+            held = _incognito_hold(
+                "update_memory",
+                {"memory_id": memory_id, "content": content, "subject": subject, "entity_type": entity_type,
+                 "aliases": aliases, "tags": tags},
+                f"{(subject or existing['subject']).strip()}: {content.strip()}\n\n"
+                f"Replaces: {existing['subject']}: {existing['content']}",
+            )
+            if held is not None:
+                return held
+            asked = True
+            continue  # Read again: the person may have taken a while to answer.
+        if kg.is_the_person(existing):
+            import row_bot.memory_reconcile as memory_reconcile
+
+            # A name for the person is one of their record's names: it never renames it, nor drops another name.
+            named = "" if subject is None or memory_reconcile.is_user_subject(subject) else subject
+            aliases = memory_reconcile.merged_aliases(existing.get("aliases") or "", f"{named},{aliases or ''}")
+            subject = None
+        props = memory_evo.changed_in_chat_properties(existing, entity_type=entity_type)
+        result = memory_db.update_memory(memory_id, content, subject=subject, category=entity_type, aliases=aliases,
+                                         tags=tags, properties=props, expected_updated_at=existing["updated_at"])
+        if result is not None:
+            break
+    else:
+        return f"{NOT_CHANGED}it kept changing while this was saved. Try again."
+    old_status = memory_evo.normalize_status(memory_evo.get_properties(existing).get("status"))
+    memory_evo.append_journal("changed_in_chat", entity_id=memory_id, actor="chat", reason="memory_tool_update",
+                              source=result.get("source", "live"), old_status=old_status, new_status=props["status"])
+    waits = {"archived": "It stays archived, so it isn't recalled until the person restores it in Knowledge.\n",
+             "needs_review": "It stays held for review, so it isn't recalled until the person decides in Knowledge.\n"}
     return (
-        f"Memory updated successfully.\n"
+        f"Memory updated successfully.\n{waits.get(props['status'], '')}"
         f"ID: {result['id']}\n"
         f"Subject: {result['subject']}\n"
         f"Type: {result.get('category', result.get('entity_type', ''))}\n"

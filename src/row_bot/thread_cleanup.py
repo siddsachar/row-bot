@@ -1124,6 +1124,23 @@ _DATA_DIR_LEFTOVERS = (
 )
 
 
+def hold_incognito_drafts() -> int:
+    """How many incognito conversations still have unsent text here, waiting for one window to take it.
+
+    Row-Bot 5.3 to 5.5 saved it with the conversation. The first run starts its 30 days, a later one deletes
+    what nobody opened in time (``threads.waiting_draft``).
+    """
+    from row_bot import threads
+
+    waiting = 0
+    for thread_id in threads.held_draft_ids():
+        try:
+            waiting += threads.hold_draft_for_window(thread_id)
+        except Exception:
+            logger.warning("The unsent text of %s could not be checked", thread_id[:8], exc_info=True)
+    return waiting
+
+
 def sweep_data_dir_leftovers(
     data_dir: pathlib.Path,
     *,

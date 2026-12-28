@@ -394,6 +394,7 @@ def test_response_and_sqlite_batches_remain_bounded_with_large_saved_metadata(
         "schedule",
         "at",
         "last_run",
+        "created_at",  # What an interval schedule that never ran counts from (U31).
         "last_status",
         "persistent_thread_id",
         # The profile reference and approval mode a run starts with.
