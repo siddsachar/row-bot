@@ -209,6 +209,64 @@ def test_a_turn_on_an_unchecked_model_goes_on_to_the_model_once_checked(server, 
     assert seen == ["ready"]
 
 
+def _listed() -> dict[str, tuple[str, bool]]:
+    from row_bot.providers.client_status import list_cached_models
+
+    return {row.model_id: (row.check, row.runtime_ready)
+            for row in list_cached_models(provider_id="custom_openai_found", surface="chat", readiness=True).items}
+
+
+def _wait_for_check(model: str) -> None:
+    running = custom._running_check("custom_openai_found", model)
+    assert running is None or running.done.wait(20)
+
+
+def test_each_model_of_a_server_has_its_own_check_and_only_that_one_is_asked(server):
+    custom.probe_custom_endpoint("found", "first")
+    assert _listed() == {"first": ("", True), "second": ("waiting", False)}
+
+    server.chats.clear()
+    server.go.clear()
+    assert custom.start_check(SECOND) is True
+    assert _listed()["second"] == ("running", False)
+    server.go.set()
+    _wait_for_check("second")
+
+    assert _listed() == {"first": ("", True), "second": ("", True)}
+    assert set(server.chats) == {"second"}
+
+
+def test_a_model_that_failed_its_check_can_be_checked_again(server):
+    server.refuses = True
+    assert custom.start_check(SECOND) is True
+    _wait_for_check("second")
+    assert _listed()["second"] == ("failed", False)
+
+    server.refuses = False
+    assert custom.start_check(SECOND) is True
+    _wait_for_check("second")
+    assert _listed()["second"] == ("", True)
+
+
+def test_only_a_model_that_an_added_server_lists_can_be_checked(server):
+    assert custom.start_check("model:openai:gpt-5") is False
+    assert custom.start_check("model:custom_openai_found:not-listed") is False
+    assert custom.start_check("model:custom_openai_gone:first") is False
+    assert server.chats == []
+
+
+def test_making_a_model_the_main_one_checks_it_and_no_other(server):
+    custom.check_once_chosen(SECOND)
+    _wait_for_check("second")
+    assert set(server.chats) == {"second"}
+
+    asked = len(server.chats)
+    custom.check_once_chosen(SECOND)  # checked already
+    custom.check_once_chosen("model:openai:gpt-5")
+    _wait_for_check("second")
+    assert len(server.chats) == asked
+
+
 def test_a_model_that_fails_its_check_says_why_in_plain_words(server, monkeypatch):
     from row_bot import agent
 

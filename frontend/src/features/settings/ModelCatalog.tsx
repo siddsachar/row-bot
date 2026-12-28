@@ -58,6 +58,13 @@ function listing(model: Row) {
   return model.favourite_rank != null ? 'In your models' : '';
 }
 
+/** What a server's model's own check says, until the model can be used. */
+const checkWords = {
+  waiting: 'Not checked yet',
+  running: 'Checking…',
+  failed: "Didn't pass Row-Bot's check",
+};
+
 /** A row with the star saved stars give it. */
 function marked(model: Row, state: ModelVisibilityState): Row {
   const rank = state.favourites.indexOf(model.selection_ref) + 1;
@@ -105,6 +112,9 @@ export default function ModelCatalog({
   const [summaryReload, setSummaryReload] = useState(0);
   const ticket = useRef(0);
   const more = useRef<AbortController | null>(null);
+  // The list on screen, and the model whose check was asked for here.
+  const listed = useRef('');
+  const checking = useRef<Row | null>(null);
   const browseRows = !!provider || !!query;
   const surfaceLabel =
     surfaces.find((item) => item.id === surface)?.label ?? surface;
@@ -128,10 +138,14 @@ export default function ModelCatalog({
     const current = ++ticket.current;
     more.current?.abort();
     more.current = null;
-    setPage(null);
+    // The same list read again stays on screen until its new rows are here.
+    const list = JSON.stringify([surface, provider, query]);
+    const again = listed.current === list;
+    listed.current = list;
+    if (!again) setPage(null);
     setCursorExpired(false);
     if (!browseRows) return () => abort.abort();
-    setLoading(true);
+    setLoading(!again);
     setError('');
     void controller
       .modelCatalogPage(
@@ -146,6 +160,17 @@ export default function ModelCatalog({
           if (!abort.signal.aborted && current === ticket.current) {
             setPage(result);
             setLoading(false);
+            const asked = checking.current;
+            const now = result.items.find(
+              (item) => item.selection_ref === asked?.selection_ref,
+            );
+            if (asked && now?.check !== 'running') {
+              checking.current = null;
+              if (now?.check === 'waiting')
+                setError(
+                  `Row-Bot couldn't check ${asked.display_name}: its server didn't answer in time. Try again.`,
+                );
+            }
           }
         },
         (cause) => {
@@ -187,7 +212,7 @@ export default function ModelCatalog({
     }
   }
 
-  async function act(kind: 'default' | 'favourite', model: Row) {
+  async function act(kind: 'default' | 'favourite' | 'check', model: Row) {
     if (busyRef) return;
     setBusyRef(model.selection_ref);
     setError('');
@@ -195,8 +220,25 @@ export default function ModelCatalog({
       // Keep the loaded rows (and the reader's place): refetching would reset
       // to the first page and drop a row reached through "Show more models".
       let update: (item: Row) => Row = (item) => item;
+      const checked = (item: Row): Row =>
+        item.selection_ref === model.selection_ref
+          ? { ...item, check: 'running' }
+          : item;
+      if (kind === 'check') {
+        checking.current = model;
+        await controller.checkModel(model.selection_ref);
+        setPage((current) =>
+          current ? { ...current, items: current.items.map(checked) } : current,
+        );
+        return;
+      }
       if (kind === 'default') {
         await onDefault(surface, model);
+        // Row-Bot checks a model once it is the main one.
+        if (model.check === 'waiting') {
+          checking.current = model;
+          update = checked;
+        }
       } else {
         const saved = await controller.updateModelVisibility({
           action: model.favourite_rank != null ? 'unfavourite' : 'favourite',
@@ -210,6 +252,7 @@ export default function ModelCatalog({
         current ? { ...current, items: current.items.map(update) } : current,
       );
     } catch (cause) {
+      checking.current = null;
       setError(clientError(cause).message);
     } finally {
       setBusyRef('');
@@ -383,6 +426,10 @@ export default function ModelCatalog({
                 model.configured &&
                 model.runtime_ready &&
                 model.installed === true;
+              // A server's model Row-Bot has not checked yet is a choice too:
+              // it is checked once it is the main model or gets a message.
+              const unchecked =
+                model.check === 'waiting' || model.check === 'running';
               const favourite = model.favourite_rank != null;
               const isDefault = defaults[surface] === model.selection_ref;
               const meta = [
@@ -406,17 +453,31 @@ export default function ModelCatalog({
                       )}
                     </strong>
                     <small>
+                      {model.check && (
+                        <span
+                          className={
+                            model.check === 'failed'
+                              ? 'settings-catalog-warning'
+                              : undefined
+                          }
+                        >
+                          {checkWords[model.check]}
+                          {' · '}
+                        </span>
+                      )}
                       {meta.join(' · ')}
                       {!model.configured && (
                         <span className="settings-catalog-warning">
                           {' · '}Connect first
                         </span>
                       )}
-                      {model.configured && !model.runtime_ready && (
-                        <span className="settings-catalog-warning">
-                          {' · '}Unavailable
-                        </span>
-                      )}
+                      {model.configured &&
+                        !model.runtime_ready &&
+                        !model.check && (
+                          <span className="settings-catalog-warning">
+                            {' · '}Unavailable
+                          </span>
+                        )}
                     </small>
                   </div>
                   <span
@@ -434,6 +495,16 @@ export default function ModelCatalog({
                     </span>
                   </span>
                   <div className="settings-model-row-actions">
+                    {model.check && (
+                      <Button
+                        className="settings-model-check"
+                        aria-label={`Check ${model.display_name}`}
+                        disabled={model.check === 'running' || !!busyRef}
+                        onClick={() => void act('check', model)}
+                      >
+                        Check
+                      </Button>
+                    )}
                     {model.local_settings && (
                       <LocalModelSettingsButton
                         controller={controller}
@@ -451,7 +522,9 @@ export default function ModelCatalog({
                       }
                       pressed={favourite}
                       className="settings-model-favourite"
-                      disabled={(!usable && !favourite) || !!busyRef}
+                      disabled={
+                        (!usable && !unchecked && !favourite) || !!busyRef
+                      }
                       onClick={() => void act('favourite', model)}
                     >
                       <Star
@@ -465,7 +538,11 @@ export default function ModelCatalog({
                         size="sm"
                         // Says what it does: chat's is the main model (F11).
                         label={`Make ${model.display_name} the ${surface === 'chat' ? 'main' : surface} model`}
-                        disabled={!usable || isDefault || !!busyRef}
+                        disabled={
+                          !(usable || (unchecked && surface === 'chat')) ||
+                          isDefault ||
+                          !!busyRef
+                        }
                         onClick={() => void act('default', model)}
                       >
                         <Check size={14} aria-hidden />

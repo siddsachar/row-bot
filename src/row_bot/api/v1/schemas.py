@@ -8779,6 +8779,20 @@ class CachedModelRow(WireModel):
     favourite_rank: int | None = Field(default=None, ge=1, le=256)
     # It runs on this computer and has its own settings sheet (U1).
     local_settings: bool = False
+    # A model of a server the person added, not ready yet: its own check hasn't run, runs now, or failed (U68).
+    check: Literal["", "waiting", "running", "failed"] = ""
+
+
+class ModelCheckRequest(WireModel):
+    """Check one model of a server the person added."""
+
+    model_ref: str = Field(min_length=1, max_length=647)
+
+
+class ModelCheckState(WireModel):
+    schema_version: Literal[1] = 1
+    model_ref: str = Field(min_length=1, max_length=647)
+    check: Literal["running"] = "running"
 
 
 class CachedModelPage(WireModel):
