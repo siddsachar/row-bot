@@ -40,7 +40,7 @@ import {
   useVideoEdits,
 } from './video-edits';
 import {
-  AGENT_STATE_WORDS,
+  CHAT_STATE_WORDS,
   AgentStatus,
   agentLive,
   type AgentState,
@@ -333,7 +333,7 @@ function ChatsSection({ conversationId }: { conversationId: string }) {
   const chats = links
     .filter(
       (link) =>
-        link.conversation_id && Object.hasOwn(AGENT_STATE_WORDS, link.state),
+        link.conversation_id && Object.hasOwn(CHAT_STATE_WORDS, link.state),
     )
     .map((link) => ({ link, state: link.state as AgentState }))
     .sort((a, b) => Number(agentLive(b.state)) - Number(agentLive(a.state)));
@@ -420,7 +420,7 @@ function ChatsSection({ conversationId }: { conversationId: string }) {
             agentLive(now) &&
             (link.stopping || stopped.includes(link.conversation_id!));
           const line = stopping ? '' : chatLine(link);
-          const word = stopping ? 'Stopping…' : AGENT_STATE_WORDS[now];
+          const word = stopping ? 'Stopping…' : CHAT_STATE_WORDS[now];
           return (
             <li
               key={link.link_id}

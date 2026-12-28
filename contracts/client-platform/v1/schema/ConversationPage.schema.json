@@ -119,6 +119,22 @@
           ],
           "default": null
         },
+        "last_turn": {
+          "anyOf": [
+            {
+              "enum": [
+                "stopped",
+                "failed"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Last Turn"
+        },
         "parent_conversation_id": {
           "anyOf": [
             {

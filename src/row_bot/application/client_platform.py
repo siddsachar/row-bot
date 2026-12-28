@@ -981,6 +981,7 @@ class ClientPlatformService:
         row: dict | None = None,
         resources: ResourceSnapshot | None = None,
         live_projects: set[str] | None = None,
+        ended: str | None = None,
     ) -> dict:
         # A listing page passes each row's metadata and bindings, read for the whole page at once.
         row = row if row is not None else self._metadata(conversation_id)
@@ -1008,6 +1009,9 @@ class ClientPlatformService:
         else:
             if keep_going.get("status") == "blocked" and orchestration_activity.get("state") != "active":
                 orchestration_activity = {"state": "attention", "phase": "goal_needs_you"}
+        if ended is None:
+            from row_bot.coordinated_chats import ended_early
+            ended = ended_early([conversation_id]).get(conversation_id, "")
         project = str(row.get("chat_project_id") or "")
         if project and live_projects is None:
             from row_bot.chat_projects import live_project_ids
@@ -1031,7 +1035,8 @@ class ClientPlatformService:
                 ),
                 "generation_state": [h.view() for h in self.registry.active(conversation_id)],
                 "resource_bindings": [asdict(binding) for binding in resources.bindings],
-                "keep_going": keep_going or None}
+                "keep_going": keep_going or None,
+                "last_turn": ended or None}
 
     @staticmethod
     def _fork_origin(source_id: str) -> dict | None:
@@ -1127,6 +1132,8 @@ class ClientPlatformService:
         runs = self._keep_going_runs([row[0] for row in selected])
         from row_bot.linked_conversations import started_from as linked_sources
         sources = linked_sources([row[0] for row in selected])
+        from row_bot.coordinated_chats import ended_early
+        ended = ended_early([row[0] for row in selected])
         # The page's metadata and bindings in two reads, not two connections per conversation.
         metadata: dict[str, dict] = {}
         if selected:
@@ -1150,7 +1157,8 @@ class ClientPlatformService:
                          orchestration_activity=activity.get(row[0], {}),
                          awaiting_approval=row[0] in awaiting, keep_going=runs.get(row[0], {}),
                          started_from=sources.get(row[0], ""), row=metadata[row[0]],
-                         resources=bindings[row[0]], live_projects=live_projects))
+                         resources=bindings[row[0]], live_projects=live_projects,
+                         ended=ended.get(row[0], "")))
         return {"items": items, "has_more": more,
                 "next_cursor": base64.urlsafe_b64encode(json.dumps([revision, [selected[-1][1], selected[-1][2], selected[-1][0]]]).encode()).decode() if more else None}
 

@@ -401,7 +401,7 @@ describe('a memory’s sheet on a phone', () => {
       await within(sheet).findByText(/^Learned in Launch and Garden/),
     ).toBeVisible();
     expect(
-      await within(sheet).findByRole('button', {
+      await within(sheet).findByRole('link', {
         name: 'Open the chat “Planning Alpha”',
       }),
     ).toBeVisible();

@@ -1415,6 +1415,7 @@ export type ConversationView = {
   "id": string;
   "incognito"?: boolean;
   "keep_going"?: ConversationKeepGoing | null;
+  "last_turn"?: "stopped" | "failed" | null;
   "parent_conversation_id"?: string | null;
   "pinned": boolean;
   "project_id"?: string | null;
@@ -13862,6 +13863,7 @@ const wireDefs: Record<string, any> = {
 "id": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Id","type":"string"},
 "incognito": {"default":false,"title":"Incognito","type":"boolean"},
 "keep_going": {"anyOf":[{"$ref":"#/$defs/ConversationKeepGoing"},{"type":"null"}],"default":null},
+"last_turn": {"anyOf":[{"enum":["failed","stopped"],"type":"string"},{"type":"null"}],"default":null,"title":"Last Turn"},
 "parent_conversation_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},{"type":"null"}],"default":null,"title":"Parent Conversation Id"},
 "pinned": {"title":"Pinned","type":"boolean"},
 "project_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},{"type":"null"}],"default":null,"title":"Project Id"},

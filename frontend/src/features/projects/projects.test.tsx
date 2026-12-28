@@ -91,8 +91,14 @@ async function setup(
     page = null,
     onNewProjectChat,
     onNewIncognitoChat,
+    before,
   }: {
     path?: string;
+    /** Once this window is running, before the page is drawn. */
+    before?: (
+      controller: ClientController,
+      transport: FixtureTransport,
+    ) => void;
     page?: React.ReactNode;
     onNewProjectChat?: (projectId: string) => void;
     onNewIncognitoChat?: () => void;
@@ -103,6 +109,7 @@ async function setup(
   const controller = new ClientController(transport, () => 1);
   clients.push(controller);
   await controller.start();
+  before?.(controller, transport);
   render(
     <MemoryRouter initialEntries={[path]}>
       <CurrentRoute />
@@ -692,10 +699,13 @@ it("a project's page searches its chats' titles and messages in the Library, kep
   expect(
     screen.getByRole('status', { name: 'Current route' }),
   ).toHaveTextContent('/library');
-  await user.type(
-    await screen.findByRole('searchbox', { name: 'Search Writing' }),
-    'needle',
+  // Ready to type in: no click first.
+  await waitFor(() =>
+    expect(
+      screen.getByRole('searchbox', { name: 'Search Writing' }),
+    ).toHaveFocus(),
   );
+  await user.keyboard('needle');
   await waitFor(() =>
     expect(search).toHaveBeenCalledWith(
       'needle',
@@ -1094,6 +1104,77 @@ it("a project's board puts its coordinator first and stops a working chat (5.6 P
     within(row).getByRole('button', { name: `Stop ${working.title}` }),
   );
   expect(stopOther).toHaveBeenCalledWith(working.id);
+});
+
+it("a project's board says which chats were stopped or didn't finish, beside their time", async () => {
+  const { transport } = await setup(
+    (fixture) => {
+      fixture.projectsData.push(project('p-writing', 'Writing', 3));
+      fixture.conversations
+        .slice(0, 3)
+        .forEach((row) => (row.project_id = 'p-writing'));
+      const [, stopped, failed] = fixture.conversations;
+      stopped.last_turn = 'stopped';
+      failed.last_turn = 'failed';
+    },
+    { path: '/projects/p-writing' },
+  );
+  const [done, stopped, failed] = transport.conversations;
+  const chats = await screen.findByRole('region', { name: 'Chats' });
+  const row = async (title: string) =>
+    within(
+      await within(chats).findByRole('link', {
+        name: new RegExp(`^${title}`),
+      }),
+    );
+  expect((await row(stopped.title)).getByText('Stopped')).toBeVisible();
+  expect((await row(failed.title)).getByText("Didn't finish")).toBeVisible();
+  for (const { title } of [done, stopped, failed])
+    expect((await row(title)).getByRole('time')).toBeVisible();
+  expect(
+    (await row(done.title)).queryByText(/Stopped|Didn't finish/),
+  ).toBeNull();
+});
+
+it("a project's page leaves out a chat that was started and never used, until something is written in it", async () => {
+  const { controller, transport } = await setup(
+    (fixture) => {
+      fixture.projectsData.push(project('p-writing', 'Writing', 3));
+      fixture.conversations.slice(0, 3).forEach((row) => {
+        row.project_id = 'p-writing';
+      });
+      fixture.conversations
+        .slice(1, 3)
+        .forEach((row) =>
+          Object.assign(row, { title: 'New conversation', category: 'chat' }),
+        );
+    },
+    {
+      path: '/projects/p-writing',
+      before: (client, fixture) =>
+        client.setDraft(fixture.conversations[2].id, {
+          text: 'Half a thought',
+          attachments: [],
+        }),
+    },
+  );
+  const [used, , drafted] = transport.conversations;
+  const chats = await screen.findByRole('region', { name: 'Chats' });
+  await within(chats).findByRole('link', {
+    name: new RegExp(`^${used.title}`),
+  });
+  expect(
+    within(chats)
+      .getAllByRole('link')
+      .map((link) => link.getAttribute('href')),
+  ).toEqual(
+    expect.arrayContaining([
+      expect.stringContaining(used.id),
+      expect.stringContaining(drafted.id),
+    ]),
+  );
+  expect(within(chats).getAllByRole('link')).toHaveLength(2);
+  expect(controller.getDraft(drafted.id).text).toBe('Half a thought');
 });
 
 it("a project's board shows a chat writing its reply as Working, and one asking as Waiting for you (5.6 P10)", async () => {

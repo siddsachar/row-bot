@@ -4905,6 +4905,9 @@ export default function Conversation({
                   design={resources.some(
                     (item) => item.binding.kind === 'artifact',
                   )}
+                  coordinates={
+                    id && project?.coordinator_id === id ? project.name : ''
+                  }
                 />
               )}
               {id &&
