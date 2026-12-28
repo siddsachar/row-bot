@@ -219,4 +219,22 @@ def test_a_computer_cua_has_no_driver_for_lists_no_driver(monkeypatch):
 
     monkeypatch.setattr(readiness, "platform", SimpleNamespace(system=lambda: "Linux", machine=lambda: "x86_64"))
     assert [row["field"] for row in settings_downloads.snapshot()["downloads"]] == [
-        "tts.install", "sensevoice.install", "whisper.install", "local_model.download", "local_model.repair"]
+        "tts.install", "sensevoice.install", "browser.install", "whisper.install", "local_model.download",
+        "local_model.repair"]
+
+
+def test_the_browsers_size_is_the_one_every_offer_reads(monkeypatch):
+    """U36: Settings, its confirmation and the chat's card say the same, "about" when it isn't known."""
+    from row_bot import self_settings
+    from row_bot.browser import runtime
+
+    setting = next(row for row in self_settings.SETTINGS if row.id == "browser_runtime")
+    monkeypatch.setattr(runtime, "check_managed_browser_runtime", lambda: SimpleNamespace(ready=False))
+    for download, words in ((runtime.BrowserDownload(287_778_506, about=False), "288 MB"),
+                            (runtime.BrowserDownload(300_000_000, about=True), "about 300 MB")):
+        monkeypatch.setattr(runtime, "browser_download", lambda download=download: download)
+        row = _row("browser.install")
+        assert (row["total_bytes"], row.get("about", False)) == (download.size_bytes, download.about)
+        assert download.words == words
+        change = self_settings._prepare_browser_runtime(setting, "now")
+        assert f"({words})" in change.question and f"{words} from cdn.playwright.dev" in change.description

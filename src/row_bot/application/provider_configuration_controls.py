@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 from row_bot.providers import custom, endpoint_addresses
 from row_bot.providers.config import load_provider_config, save_provider_config, provider_config_revision, provider_config_transaction, ProviderConfigError
 from row_bot.runtime import admissions
+from row_bot.application.live_updates import publishes
 from row_bot.application.provider_settings_commands import invalidate_provider_runtime
 
 
@@ -229,6 +230,9 @@ def review_provider_configuration(operation: str, expected_revision: str, payloa
     return {"configuration_revision": expected_revision, "operation": operation, "action_digest": digest}
 
 
+# The Models page and every picker read their models again, in every open window: an endpoint added, checked,
+# changed or gone.
+@publishes("models")
 def execute_provider_configuration(*, owner_id: str, key: str, command: dict,
                                    validate: Callable[[], None], validate_review: Callable[[dict], None]) -> dict:
     operation = command.get("type")

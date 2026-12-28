@@ -927,26 +927,6 @@ it('opens a server on this computer with its name and usual address, but not on 
   expect(screen.getByLabelText('Base URL')).toHaveValue('');
 });
 
-it.each(['Save', 'Cancel'])(
-  'says when the form the address asked for is done with: %s',
-  async (button) => {
-    const done = vi.fn();
-    render(
-      <ProviderConfiguration
-        {...options()}
-        compact
-        autoAdd
-        addProfile="vllm"
-        onAutoAddDone={done}
-      />,
-    );
-    await screen.findByLabelText('Server type');
-    expect(done).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: button }));
-    await waitFor(() => expect(done).toHaveBeenCalledTimes(1));
-  },
-);
-
 it('saves a server on this computer under its own free id and checks it at once', async () => {
   const props = options();
   const withVllm = {
@@ -980,6 +960,27 @@ it('saves a server on this computer under its own free id and checks it at once'
     expect.objectContaining({ nonce: 'original-session-nonce' }),
   );
   expect(await screen.findByText('Endpoint probe finished.')).toBeVisible();
+});
+
+it('says its link is used up once the form is saved or closed, not while it is filled in', async () => {
+  for (const close of ['Save', 'Cancel']) {
+    const onAutoAdded = vi.fn();
+    const { unmount } = render(
+      <ProviderConfiguration
+        {...options()}
+        compact
+        autoAdd
+        addProfile="vllm"
+        onAutoAdded={onAutoAdded}
+      />,
+    );
+    await screen.findByLabelText('Endpoint id');
+    expect(onAutoAdded).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: close }));
+    await waitFor(() => expect(onAutoAdded).toHaveBeenCalledOnce());
+    expect(screen.queryByLabelText('Endpoint id')).toBeNull();
+    unmount();
+  }
 });
 
 it('opens a plain form for a type it doesn’t know, and no guide on a computer', async () => {

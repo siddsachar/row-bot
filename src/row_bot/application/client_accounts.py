@@ -12,6 +12,7 @@ from uuid import UUID
 
 from row_bot.application.client_platform import ClientPlatformError
 from row_bot.developer.executables import resolve_github_cli
+from row_bot.sandboxes import is_sandbox
 from row_bot import github_account
 
 _LOCK = RLock()
@@ -41,7 +42,7 @@ def _github_status(owner_id: str) -> tuple[github_account.GitHubAccountStatus, b
         status = cached
     else:
         status = shared
-    return status, bool(resolve_github_cli())
+    return status, not is_sandbox() and bool(resolve_github_cli())
 
 
 def read_github_access(*, owner_id: str) -> dict[str, Any]:
@@ -57,7 +58,7 @@ def read_github_access(*, owner_id: str) -> dict[str, Any]:
         "revision": _revision(status, cli_installed),
         "state": state,
         "credential_source": (status.source if status.source in {"environment", "github_sign_in", "keyring",
-                                                                  "github_cli"} else "none"),
+                                                                  "github_cli", "lent"} else "none"),
         "connected": status.connected,
         "anonymous_ok": status.anonymous_ok,
         "cli_installed": cli_installed,
@@ -68,7 +69,7 @@ def read_github_access(*, owner_id: str) -> dict[str, Any]:
 
 
 def _start_cli(mode: str) -> None:
-    executable = resolve_github_cli()
+    executable = "" if is_sandbox() else resolve_github_cli()  # Its sign-in there is the person's own.
     if not executable:
         raise ClientPlatformError("github_cli_missing")
     if os.name != "nt":

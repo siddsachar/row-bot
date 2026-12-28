@@ -1,6 +1,6 @@
 """The activity log (D1): every tool action Row-Bot took, its outcome, and who let it.
 
-One row per tool call, from chats, workflows, helper agents, goals, channels,
+One row per tool call, and one per question a call asked, from chats, workflows, helper agents, goals, channels,
 Proactive Row-Bot and Developer Studio: the tool, a short redacted summary,
 the approval level, the outcome ("Ran", "You approved", "Reviewer approved",
 "Hands-off", "You said no", "Blocked", ...) and who decided. Decisions are
@@ -14,14 +14,17 @@ person can clear it all. No tool reads or writes it.
 
 Writes never block a tool call and never raise: a call costs one append to a
 bounded queue (the oldest entry is dropped when it is full) and one writer
-thread does the rest. Rows are keyed by the tool call's id, so a call that
-paused for an approval ("Waiting for you") becomes its final row when it runs.
+thread does the rest. Rows are keyed by the tool call's id and the question,
+so a call that paused for an approval ("Waiting for you") becomes its final row
+when it runs, and one that asks a second question keeps the first one's answer.
 Incognito chats are logged, with the summary left blank: the action happened,
 its words stay out.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import sqlite3
 import sys
@@ -98,10 +101,12 @@ _SCHEMA = (
     "person_only INTEGER NOT NULL DEFAULT 0, "
     "risk TEXT NOT NULL DEFAULT 'unknown', "
     "status TEXT NOT NULL DEFAULT 'final', "
-    "scope_command TEXT NOT NULL DEFAULT '')"
+    "scope_command TEXT NOT NULL DEFAULT '', "
+    # Which of its call's questions the row is (``by_question``), "" for a call nobody was asked about.
+    "question TEXT NOT NULL DEFAULT '')"
 )
 # Columns added after the table was first made, for a log written by an earlier version.
-_ADDED_COLUMNS = (("scope_command", "TEXT NOT NULL DEFAULT ''"),)
+_ADDED_COLUMNS = (("scope_command", "TEXT NOT NULL DEFAULT ''"), ("question", "TEXT NOT NULL DEFAULT ''"))
 _INDEXES = (
     "CREATE INDEX IF NOT EXISTS idx_actions_conversation ON actions(conversation_id, id)",
     "CREATE INDEX IF NOT EXISTS idx_actions_at ON actions(at)",
@@ -109,8 +114,8 @@ _INDEXES = (
 )
 _COLUMNS = ("at", "call_id", "conversation_id", "surface", "source_id", "tool", "title", "app_id", "app_name",
             "summary", "level", "outcome", "decided_by", "reason", "rule_id", "kind", "scope_folder", "scope_app",
-            "person_only", "risk", "status", "scope_command")
-# A paused call's row ("Waiting for you") becomes its final row when it runs; a final row stays as it is,
+            "person_only", "risk", "status", "scope_command", "question")
+# A paused question's row ("Waiting for you") becomes its final row when the call runs; a final row stays as it is,
 # except one settled as "asked" that was answered after all.
 _UPSERT = (
     f"INSERT INTO actions ({', '.join(_COLUMNS)}) VALUES ({', '.join('?' * len(_COLUMNS))}) "
@@ -121,7 +126,7 @@ _UPSERT = (
     "title = CASE WHEN excluded.title <> '' THEN excluded.title ELSE actions.title END, "
     "level = excluded.level, risk = excluded.risk, status = excluded.status, "
     "person_only = MAX(actions.person_only, excluded.person_only), "
-    "rule_id = excluded.rule_id, "
+    "rule_id = excluded.rule_id, question = excluded.question, "
     "kind = CASE WHEN excluded.kind <> '' THEN excluded.kind ELSE actions.kind END, "
     "scope_folder = CASE WHEN excluded.kind <> '' THEN excluded.scope_folder ELSE actions.scope_folder END, "
     "scope_app = CASE WHEN excluded.kind <> '' THEN excluded.scope_app ELSE actions.scope_app END, "
@@ -171,7 +176,7 @@ class Outcome:
 
 
 def outcome_of(call: ToolCall) -> Outcome | None:
-    """The row a call's decisions make; None for a pause that wasn't an approval (a question card).
+    """The row a call's decisions make; None for a pause before any approval (a question card).
 
     No decision: "ran" (nothing needed approval). A refusal leads: Block, then the person's "no" or a
     change after approval. A result the call still refused (a ``BLOCKED`` line) is "blocked" by policy
@@ -195,9 +200,12 @@ def outcome_of(call: ToolCall) -> Outcome | None:
         **{key: str(scoped.get(key) or "") for key in ("rule_kind", "rule_app", "rule_folder", "rule_command")},
     )
     if call.paused:
-        if not call.decisions or call.decisions[-1].get("stage") != "asking":
+        if not call.decisions:
             return None  # Paused at something that isn't an approval: a question, "Carry on?".
-        return Outcome("asked", "person", status="pending", **base)
+        # Decided, and the call waits on something else: the decision shows now, and the rest when the call ends.
+        base["status"] = "pending"
+        if call.decisions[-1].get("stage") == "asking":
+            return Outcome("asked", "person", **base)
     if any(note.get("outcome") == "block" for note in decided):
         return Outcome("blocked", "block", **base)
     refused = next((note for note in decided if note.get("outcome") in {"deny", "take_over", "changed"}), None)
@@ -212,6 +220,43 @@ def outcome_of(call: ToolCall) -> Outcome | None:
     outcome = {"person": "approved_by_you", "reviewer": "approved_by_reviewer", "hands_off": "hands_off",
                "rule": "allowed_by_rule", "allowance": "allowed_by_rule", "chat_grant": "allowed_in_chat"}.get(by, "ran")
     return Outcome(outcome, by, **base)
+
+
+def _question(note: Mapping[str, Any]) -> str:
+    """Which question a decision answers: the tool, and what its card says ("" for one that says nothing)."""
+
+    if not (note.get("label") or note.get("description")):
+        return ""
+    raw = json.dumps([str(note.get(key) or "") for key in ("tool", "label", "description")])
+    return hashlib.sha256(raw.encode("utf-8", "replace")).hexdigest()[:16]
+
+
+def by_question(call: ToolCall) -> dict[str, ToolCall]:
+    """*call* as one call per question it asked, in order: each has its own row, with its own answer.
+
+    A question asked again after its answer (its details had changed) is another one. How the call itself ended
+    (it failed, it was refused, it still waits) belongs to the last it came to. A call nobody was asked about is
+    itself, under "".
+    """
+
+    asked: dict[str, list[Mapping[str, Any]]] = {}
+    times: dict[str, int] = {}
+    question = next((said for note in call.decisions if (said := _question(note))), "")
+    for note in call.decisions:
+        question = _question(note) or question
+        key = f"{question}.{times.setdefault(question, 1)}"
+        if note.get("stage") == "asking" and any(item.get("stage") == "decided" for item in asked.get(key, ())):
+            times[question] += 1
+            key = f"{question}.{times[question]}"
+        # The last it came to goes last.
+        asked[key] = [*asked.pop(key, ()), note]
+    if not asked:
+        return {"": call}
+    last = next(reversed(asked))
+    return {key: replace(call, decisions=tuple(notes),
+                         paused=call.paused or key != last and all(note.get("stage") == "asking" for note in notes),
+                         failed=call.failed and key == last, blocked=call.blocked and key == last)
+            for key, notes in asked.items()}
 
 
 # ── The writer: one bounded queue, one thread ────────────────────────────────
@@ -376,9 +421,7 @@ def _apply(kind: str, path: str, payload: Any) -> None:
         return  # The data folder is gone (a test's, or a moved profile): nothing to write to.
     with _db_lock, closing(_connect(path)) as connection, connection:
         if kind == "call":
-            row = _row(payload)
-            if row is not None:
-                connection.execute(_UPSERT, row)
+            _write_call(connection, payload)
         elif kind == "rule_used":
             rule_id, at = payload
             connection.execute("UPDATE approval_rules SET uses = uses + 1, last_used_at = ? WHERE id = ?",
@@ -387,6 +430,36 @@ def _apply(kind: str, path: str, payload: Any) -> None:
             # A helper agent's card waits on after its parent's turn ends: only the turn's own rows settle.
             connection.execute("UPDATE actions SET status = 'final' WHERE conversation_id = ? AND status = 'pending' "
                                "AND surface <> 'agent'", (payload,))
+
+
+def _write_call(connection: sqlite3.Connection, call: ToolCall) -> None:
+    """One row per question of *call*: the first under the call's own id, the others under the question's too."""
+
+    mine, questions = call.call_id[:230], by_question(call)
+    rows = {str(question): (str(row_id), str(outcome)) for row_id, question, outcome in connection.execute(
+        "SELECT call_id, question, outcome FROM actions WHERE call_id = ? OR (call_id >= ? AND call_id < ?) ORDER BY id",
+        (mine, f"{mine}#", f"{mine}$"))} if mine else {}
+    # Its cards that still wait but that this run didn't come to again: a question whose details changed is asked
+    # anew, and its row goes on as the new question's.
+    waiting = [row_id for question, (row_id, outcome) in rows.items() if outcome == "asked" and question not in questions]
+    for question, item in questions.items():
+        if question in rows:
+            row_id = rows[question][0]
+        elif waiting:
+            row_id = waiting.pop(0)
+        elif rows and not question:
+            continue  # Its questions' rows already say how it went.
+        else:
+            row_id = f"{mine}#{question}" if rows else mine
+        row = _row(replace(item, call_id=row_id), question)
+        if row is not None:
+            connection.execute(_UPSERT, row)
+            rows.setdefault(question, (row_id, ""))
+    if not call.paused:
+        # The call ended before what an answered card was about (another question was refused first): it neither
+        # waits nor went unanswered, and nothing of it ran.
+        connection.executemany("DELETE FROM actions WHERE call_id = ? AND outcome = 'asked'",
+                               [(row_id,) for row_id in waiting])
 
 
 # ── One row ──────────────────────────────────────────────────────────────────
@@ -465,7 +538,7 @@ def _title(tool: str, app: Mapping[str, Any] | None, label: str) -> str:
     return label or tool_words(tool)
 
 
-def _row(call: ToolCall) -> tuple[Any, ...] | None:
+def _row(call: ToolCall, question: str = "") -> tuple[Any, ...] | None:
     outcome = outcome_of(call)
     if outcome is None:
         return None
@@ -508,6 +581,7 @@ def _row(call: ToolCall) -> tuple[Any, ...] | None:
         _choice(outcome.risk, RISKS, "unknown"),
         outcome.status,
         outcome.rule_command[:500],
+        question,
     )
 
 

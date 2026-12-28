@@ -661,24 +661,27 @@ function Detail({
   const others = (about.ways ?? []).filter((way) => way.id !== entry.id);
   // The app its note points to ("For your mail and calendar, use Outlook").
   const seeAlso = app?.see_also ? catalog.get(app.see_also) : undefined;
-  // An account says whether you're signed in, and as whom: "Ready" would say neither.
+  // An account says whether you're signed in, and as whom: "Ready" would say neither. A saved sign-in or token that
+  // was never checked says so, as in the account's own settings.
   const account = entry.id.startsWith('builtin:account:');
   const listed = statusOf(entry);
   const status: [Tone, string] | null = !account
     ? listed
     : !entry.installed
       ? ['neutral', 'Not signed in']
-      : listed?.[1] === 'Ready'
-        ? [
-            'success',
-            entry.account_label
-              ? `Signed in as ${entry.account_label}`
-              : 'Signed in',
-          ]
-        : // A sign-in that stopped working: the same words as the account's own settings.
-          entry.readiness === 'needs_sign_in'
-          ? ['warning', 'Sign-in expired']
-          : listed;
+      : listed?.[1] === 'Ready' && entry.account_unchecked
+        ? ['info', 'Not checked yet']
+        : listed?.[1] === 'Ready'
+          ? [
+              'success',
+              entry.account_label
+                ? `Signed in as ${entry.account_label}`
+                : 'Signed in',
+            ]
+          : // A sign-in that stopped working: the same words as the account's own settings.
+            entry.readiness === 'needs_sign_in'
+            ? ['warning', 'Sign-in expired']
+            : listed;
   const action = entry.next_action;
   const recovering = entry.blockers.some((b) => RECOVERING.includes(b.code));
   // Still at it (connecting, signing in), or a change whose end Row-Bot can't tell.

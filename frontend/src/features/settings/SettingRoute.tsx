@@ -259,6 +259,21 @@ export default function SettingRoute() {
       ),
     [setSearch],
   );
+  // The link that opened "Add custom endpoint" is used up: else a reload opens
+  // an empty form again. `from` stays: it leads back to a first run.
+  const endpointAdded = useCallback(
+    () =>
+      setSearch(
+        (current) => {
+          const next = new URLSearchParams(current);
+          next.delete('add');
+          next.delete('type');
+          return next;
+        },
+        { replace: true },
+      ),
+    [setSearch],
+  );
   // Memory & documents' "Delete all" is reviewed against this catalog (B264).
   const loadKnowledgeCatalog = useCallback(
     (signal?: AbortSignal) =>
@@ -656,13 +671,7 @@ export default function SettingRoute() {
                       autoAdd={
                         addServer > 0 || search.get('add') === 'custom-endpoint'
                       }
-                      onAutoAddDone={() => {
-                        if (search.get('add') !== 'custom-endpoint') return;
-                        const next = new URLSearchParams(search);
-                        next.delete('add');
-                        next.delete('type');
-                        setSearch(next, { replace: true });
-                      }}
+                      onAutoAdded={endpointAdded}
                       addProfile={serverType || search.get('type')}
                       openVisionInput={search.get('vision-input')}
                       onVisionInputOpened={visionInputOpened}
