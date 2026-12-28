@@ -132,14 +132,7 @@ it('retains iframe and zoom when current authority advances before the layout de
   expect(frame).toHaveAttribute('sandbox', 'allow-scripts');
 });
 
-it.each([
-  'missing',
-  'unavailable',
-  'replacement',
-  'kind',
-  'conversation',
-  'loading',
-])(
+it.each(['missing', 'unavailable', 'replacement', 'kind', 'conversation'])(
   'removes private content on %s instead of borrowing the refreshed authority',
   async (change) => {
     await open();
@@ -155,12 +148,36 @@ it.each([
         resources: change === 'missing' ? [] : [next],
       },
       ...(change === 'conversation' ? { selectedConversationId: 'other' } : {}),
-      ...(change === 'loading' ? { loadingConversation: true } : {}),
     });
     expect(screen.queryByTitle('Page preview: First')).not.toBeInTheDocument();
     expect(store.controller.artifactPreview).toHaveBeenCalledTimes(1);
   },
 );
+
+it('keeps an open design while its chat opens again, without borrowing the refreshed authority', async () => {
+  await open();
+  await publish({ workspace: null, loadingConversation: true });
+  expect(screen.getByTitle('Page preview: First')).toBeInTheDocument();
+  await publish({
+    workspace: {
+      conversation_id: 'chat',
+      revision: '2',
+      resources: [{ ...resource(), resource_revision: '2' }],
+    } as never,
+  });
+  expect(screen.getByTitle('Page preview: First')).toBeInTheDocument();
+  expect(store.controller.artifactPreview).toHaveBeenCalledTimes(1);
+  // The chat is open again and the design is no longer in it.
+  await publish({
+    workspace: {
+      conversation_id: 'chat',
+      revision: '3',
+      resources: [],
+    } as never,
+    loadingConversation: false,
+  });
+  expect(screen.queryByTitle('Page preview: First')).not.toBeInTheDocument();
+});
 
 it('removes cached content if the refreshed preview rejects access', async () => {
   await open();
