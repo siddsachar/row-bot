@@ -329,7 +329,7 @@ def start_workspace_process(resource_id: str, conversation_id: str, command: str
                 or "\0" in command or len(command.encode("utf-8")) > 4096):
             return failure("process_command_invalid")
         argv = runtime.split_command(command)
-        if not argv or runtime.has_shell_control_operator(command):
+        if not argv or runtime.has_shell_control_operator(command, ("sh",)):
             return failure("process_command_invalid")
     except (ValueError, TypeError, AttributeError):
         return failure("process_command_invalid")

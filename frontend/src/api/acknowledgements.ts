@@ -24,6 +24,10 @@ export class Acknowledgements {
     if (parent?.aborted) this.closed = true;
     else parent?.addEventListener('abort', this.cancel, { once: true });
   }
+  /** The observer acknowledges the snapshot it opens with itself: that is the first, so the next waits its second. */
+  opened(): void {
+    this.last = this.now();
+  }
   offer(cursor: string): void {
     if (this.closed) return;
     this.latest = cursor;

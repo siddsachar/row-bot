@@ -113,6 +113,8 @@ _GRACEFUL_SHUTDOWN_EXIT_TIMEOUT = 30.0
 _QUIT_WATCHDOG_TIMEOUT = 75.0
 _LAUNCHER_STATE_FILENAME = "launcher_state.json"
 _INSTANCE_LOCK_FILENAME = "launcher.lock"
+# Held while a start asks whether to replace an earlier Row-Bot that is still open: one question at a time.
+_RESTART_QUESTION_LOCK_FILENAME = "restart_question.lock"
 # How long a second start waits for the running launcher to answer or to finish
 # quitting (an update relaunch starts the new launcher before the old one exits).
 _INSTANCE_WAIT_SECONDS = 30.0
@@ -352,6 +354,7 @@ def _hand_off_to_running_instance(args: argparse.Namespace) -> int | None:
         print(RESET_IN_USE_MESSAGE)
         return 1
     _launch_event("instance_already_running", mode="server" if wants_server else "desktop")
+    asked = wants_server
     deadline = time.monotonic() + _INSTANCE_WAIT_SECONDS
     while True:
         state = _read_json_file(_launcher_state_path()) or {}
@@ -365,6 +368,12 @@ def _hand_off_to_running_instance(args: argparse.Namespace) -> int | None:
         if alive and not wants_server and phase == "starting" and link is None:
             logger.info("%s is starting; its window opens when it is ready.", APP_DISPLAY_NAME)
             return 0
+        if alive and not asked and phase == "running":
+            asked = True
+            replaced = _replace_older_instance(int(state["pid"]))
+            if replaced is not None:
+                # Nothing failed: the native launcher must not count this as a failed start and try again.
+                return None if replaced else 0
         if alive and not wants_server and phase == "running":
             try:
                 control_port, open_token = int(state["control_port"]), str(state["open_token"])
@@ -391,6 +400,39 @@ def _hand_off_to_running_instance(args: argparse.Namespace) -> int | None:
         logger.error("%s is already running on this data folder but did not answer; quit it and try again.",
                      APP_DISPLAY_NAME)
     return 1
+
+
+def _replace_older_instance(pid: int) -> bool | None:
+    """The launcher that runs may be an earlier version of this install, left open by an install (U39).
+
+    True once the person chose to restart and it has quit: this start goes on. False when it wouldn't quit, or
+    another start is asking already. None when there is nothing to replace, or the person keeps it: it is shown, as
+    any running Row-Bot is.
+    """
+    from row_bot import older_running
+
+    layout = install_layout.detect()
+    older = older_running.find(pid, layout)
+    if older is None or layout.version is None:
+        return None
+    _launch_event("older_version_running", pid=pid, status=older.version or "files_replaced")
+    question = _InstanceLock(_row_bot_data_dir() / _RESTART_QUESTION_LOCK_FILENAME)
+    if not question.acquire():
+        logger.info("Another start is asking whether to restart %s.", APP_DISPLAY_NAME)
+        return False
+    try:
+        wanted = older_running.ask(older, layout.version)
+    finally:
+        question.release()
+    if not wanted:
+        logger.warning("%s is still open. Quit it, then open %s again to use %s.", older.name, APP_DISPLAY_NAME,
+                       layout.version)
+        return None
+    if _quit_running_instance() == 0:
+        return True
+    older_running.tell(f"{older.name} is still open. Quit it from its own icon, then open {APP_DISPLAY_NAME} again "
+                       f"to use {layout.version}.")
+    return False
 
 
 def _quit_from_control() -> None:

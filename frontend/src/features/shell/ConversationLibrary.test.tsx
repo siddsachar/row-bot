@@ -10,7 +10,7 @@ import {
 import userEvent from '@testing-library/user-event';
 import { createRoot } from 'react-dom/client';
 import type { ReactElement } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { ClientController } from '../../api/controller';
 import { FixtureTransport } from '../../api/fixtures';
@@ -992,6 +992,9 @@ describe('deleteOneConversation (sidebar single delete)', () => {
       getSnapshot: () =>
         ({ handshake: { client_session_id: 'session-a' } }) as never,
       command: vi.fn(command) as never,
+      receipt: vi.fn(async () => {
+        throw new TypeError('Failed to fetch');
+      }) as never,
     };
   }
 
@@ -1040,9 +1043,11 @@ describe('deleteOneConversation (sidebar single delete)', () => {
     const controller = owner(async () => {
       throw { code: 'operation_uncertain' };
     });
-    await expect(deleteOneConversation(controller, row)).resolves.toMatchObject(
-      { status: 'uncertain' },
-    );
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const outcome = deleteOneConversation(controller, row);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await expect(outcome).resolves.toMatchObject({ status: 'uncertain' });
     expect(controller.command).toHaveBeenCalledTimes(1);
     expect(
       JSON.parse(

@@ -1053,6 +1053,7 @@
         "state": {
           "enum": [
             "ready",
+            "checking",
             "unavailable",
             "missing"
           ],
@@ -1222,6 +1223,22 @@
             }
           ],
           "default": null
+        },
+        "last_turn": {
+          "anyOf": [
+            {
+              "enum": [
+                "stopped",
+                "failed"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Last Turn"
         },
         "parent_conversation_id": {
           "anyOf": [
@@ -2334,14 +2351,14 @@
           "default": null
         },
         "after": {
-          "maxLength": 240,
+          "maxLength": 1000100,
           "minLength": 1,
           "title": "After",
           "type": "string"
         },
         "before": {
           "default": "",
-          "maxLength": 240,
+          "maxLength": 1000100,
           "title": "Before",
           "type": "string"
         },
@@ -3452,6 +3469,7 @@
                 "agent_guidance",
                 "page",
                 "surface",
+                "keep_going",
                 "personal_model_fallback",
                 "linked",
                 "backup_model",

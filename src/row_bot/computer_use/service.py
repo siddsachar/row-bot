@@ -1492,6 +1492,7 @@ class ComputerUseService:
         """
 
         from row_bot.tools import approval_gate, registry
+        from row_bot.tools.reading_commands import terminal_shells
         from row_bot.tools.shell_tool import (GIT_UNKNOWN_FOLDER_LINE, GIT_UNKNOWN_FOLDER_RISK, PRIVATE_DATA_REFUSAL,
                                              UNREAD_DELETE_LINE, classify_command, runs_git)
         from row_bot.tools.workspace_delete import UNREAD_DELETE_REFUSAL, UNREAD_DELETE_RISK, delete_check
@@ -1506,14 +1507,16 @@ class ComputerUseService:
         deletes = deletes or delete_check(command, powershell=False)[0]
         if deletes or (unread and approval_gate.current_approval_mode() == "full"):
             raise ComputerError(deletes or UNREAD_DELETE_REFUSAL, code="not_allowed")
-        kind = classify_command(command, shell._get_extra_blocked() if shell is not None else None)
+        shells = terminal_shells(window.app)
+        kind = classify_command(command, shell._get_extra_blocked() if shell is not None else None, shells=shells,
+                                typed=True)
         if kind == "blocked":
             raise ComputerError(f"BLOCKED: that command matches a blocked pattern, in a terminal as with the "
                                 f"shell tool: {command[:200]}", code="not_allowed")
         if kind == "private_data":
             raise ComputerError(PRIVATE_DATA_REFUSAL, code="not_allowed")
         unknown = ""
-        if kind == "safe" and runs_git(command):  # Which folder Git would read isn't known, nor can its settings be set.
+        if kind == "safe" and runs_git(command, shells):  # Which folder Git would read isn't known, nor can its settings be set.
             kind, unknown = "needs_approval", GIT_UNKNOWN_FOLDER_LINE
         if kind == "needs_approval":
             self._approve(

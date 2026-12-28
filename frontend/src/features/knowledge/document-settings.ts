@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
+import { lastKnown } from '../../api/behind-page';
 import type { SettingsSnapshot } from '../../api/types';
 import { useClientState, useRuntime } from '../../runtime';
 import {
-  SettingsDraftOwner,
+  useSettingsDrafts,
   type SettingsMutationIO,
 } from '../settings/SettingsSnapshotPanels';
 
@@ -20,17 +21,14 @@ export function useDocumentSettings(): {
   memoryChecked: (off: boolean) => void;
 } {
   const { controller } = useRuntime();
-  const state = useClientState('handshake');
-  const session = state.handshake?.client_session_id ?? '';
+  const state = useClientState('handshake', 'lastHandshake');
+  const session = lastKnown(state)?.client_session_id ?? '';
   const epoch = state.handshake?.server_epoch;
   const [loaded, setLoaded] = useState<{
     session: string;
     snapshot: SettingsSnapshot;
   } | null>(null);
-  // One draft owner per sign-in, as Settings keeps.
-  const drafts = useRef({ session, owner: new SettingsDraftOwner() });
-  if (drafts.current.session !== session)
-    drafts.current = { session, owner: new SettingsDraftOwner() };
+  const drafts = useSettingsDrafts(state);
   const [reads, setReads] = useState(0);
   useEffect(() => {
     if (!session) return;
@@ -55,7 +53,7 @@ export function useDocumentSettings(): {
         receipt: controller.settingsMutationReceipt,
         refreshSnapshot: () => controller.settingsSnapshot(),
         downloads: controller.settingsDownloads,
-        drafts: drafts.current.owner,
+        drafts,
         onSnapshot: (next) => setLoaded({ session, snapshot: next }),
         defaults: snapshot.defaults?.documents,
       }

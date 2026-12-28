@@ -160,7 +160,7 @@ it('carries a cloud or local glyph and never says Ready for an unavailable model
 
 it('says why on the unavailable pill when it is focused, without opening the picker', async () => {
   const reason =
-    "Row-Bot hasn't checked this server yet. Probe it in Settings › Models";
+    "This server didn't pass Row-Bot's check. Probe it again in Settings › Models";
   const { onOpenChange } = show(
     'model:custom_openai_vllm:qwen3-0.6b',
     { state: 'unavailable', reason, fix: 'choose', local: true },
@@ -185,6 +185,19 @@ it('says why on the unavailable pill when it is focused, without opening the pic
     `Model: qwen3-0.6b · Unavailable — ${reason}`,
   );
   expect(onOpenChange).not.toHaveBeenCalled();
+});
+
+it('shows a model waiting for its check as one to write to, and says so when asked', () => {
+  show('model:custom_openai_vllm:qwen3-0.6b', {
+    state: 'checking',
+    reason: 'Row-Bot is checking this model. You can send your message now',
+    fix: null,
+    local: true,
+  });
+  expect(within(pill()).queryByRole('img', { name: 'Unavailable' })).toBeNull();
+  expect(pill()).toHaveAccessibleDescription(
+    'Model: qwen3-0.6b · Row-Bot is checking this model. You can send your message now',
+  );
 });
 
 it('says Chat only when tools are off', () => {

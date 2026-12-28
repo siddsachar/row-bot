@@ -62,7 +62,7 @@ function fixture() {
     owner,
     transport,
     changeAuth() {
-      handshake = { ...handshake, server_epoch: 'other' };
+      handshake = { ...handshake, instance_id: 'other' };
       subscriptions.forEach((fn) => fn());
     },
   };
@@ -82,7 +82,7 @@ it('accepts the complete canonical ID and rejects aliases without normalization'
   owner.dispose();
 });
 
-it('reuses the shared private editor across remount and purges credentials on auth change', async () => {
+it('reuses the shared private editor across remount and purges credentials for another Row-Bot', async () => {
   const { owner, transport, changeAuth } = fixture();
   const props = { owner, providerId: id, onSaved: vi.fn(), onCancel: vi.fn() };
   const view = render(<CustomProviderCredentials {...props} />);

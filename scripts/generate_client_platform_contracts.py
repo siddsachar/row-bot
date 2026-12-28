@@ -47,7 +47,7 @@ MODELS = {name: getattr(schemas, name) for name in (
     "DelegatedRun", "DelegatedActivityView",
     "ContextUsageView", "ConversationOpenView", "ProviderStatusSnapshot", "ProviderLiveSnapshot", "ProviderCatalogRefresh", "ProviderRuntimeProbe", "ClaudeCodeInstallRequest", "ClaudeCodeInstallState", "ClaudeSignInOpenRequest", "ClaudeSignInView", "ClaudeSignInOutput", "CachedModelPage", "ModelsSettingsState", "ModelSurfaceMutation", "ModelContextMutation", "LocalModelContextChoice", "LocalModelContextSettings", "LocalModelThinkingSettings", "LocalModelReplyLimitSettings", "LocalModelSamplingValues", "LocalModelSamplingCard", "LocalModelSamplingSettings", "LocalModelSettingsView", "LocalModelSettingsMutation", "LocalModelReloadRequest", "ModelVisibilityMutation", "ModelVisibilityState", "AgentRuntimeSettingsState", "ModelCatalogSummary", "ModelCameraList", "TaskSummaryPage", "TaskDeliverySnapshot", "ToolCatalogPage",
     "SettingsSnapshot", "SettingsMutationRequest", "SettingsMutationReview", "SettingsMutationCommand", "SettingsMutationReceipt", "TrackerEntryPage", "GitHubAccessSnapshot", "GitHubAccessCommand", "GitHubAccessReceipt", "AccountAuthSnapshot", "AccountAuthCommand", "AccountAuthReceipt",
-    "EntitySummaryPage", "KnowledgeEntityDetail", "KnowledgeMemoryProvenance", "KnowledgeRecallPage", "KnowledgeMemoryChangePage", "DocumentSummaryPage", "DocumentDetail", "DocumentPassage", "TaskEditableFields", "TaskEditorSnapshot", "TaskSaveResult",
+    "EntitySummaryPage", "KnowledgeEntityDetail", "KnowledgeMemoryProvenance", "KnowledgeEarlierText", "KnowledgeEarlierRequest", "KnowledgeEarlierResult", "KnowledgeRecallPage", "KnowledgeMemoryChangePage", "DocumentSummaryPage", "DocumentDetail", "DocumentPassage", "TaskEditableFields", "TaskEditorSnapshot", "TaskSaveResult",
     "TaskSettingsFields", "TaskSettingsSnapshot", "ProviderSettingsSnapshot",
     "ProviderCredentialState", "ProviderSettingsReviewRequest", "ProviderSettingsReview", "ProviderSettingsReceipt",
     "ProviderEndpointFields", "ProviderEndpointSnapshot", "ProviderConfigurationPage",
@@ -620,6 +620,8 @@ OPERATIONS = (
     ("get", "/knowledge/entities", None, "EntitySummaryPage"),
     ("get", "/knowledge/entities/{entity_id}", None, "KnowledgeEntityDetail"),
     ("get", "/knowledge/entities/{entity_id}/provenance", None, "KnowledgeMemoryProvenance"),
+    ("get", "/knowledge/entities/{entity_id}/earlier", None, "KnowledgeEarlierText"),
+    ("post", "/knowledge/entities/{entity_id}/earlier", "KnowledgeEarlierRequest", "KnowledgeEarlierResult"),
     ("get", "/knowledge/recalls", None, "KnowledgeRecallPage"),
     ("get", "/knowledge/change-log", None, "KnowledgeMemoryChangePage"),
     ("get", "/knowledge/documents", None, "DocumentSummaryPage"),
@@ -812,6 +814,7 @@ VIEW_READS = (
     "/tasks/{task_id}/webhook-configuration",
     "/knowledge/entities/{entity_id}",
     "/knowledge/entities/{entity_id}/provenance",
+    "/knowledge/entities/{entity_id}/earlier",
     "/knowledge/entities/editor",
     "/knowledge/at-a-glance",
     "/knowledge/relations",
@@ -1704,6 +1707,10 @@ export const getSavedEntityDetail = (base: string, proof: SessionProof, entity: 
   jsonRequest(base, `/knowledge/entities/${id(entity)}`, 'KnowledgeEntityDetail', proof, 'GET', undefined, undefined, signal);
 export const getSavedEntityProvenance = (base: string, proof: SessionProof, entity: string, signal?: AbortSignal): Promise<KnowledgeMemoryProvenance> =>
   jsonRequest(base, `/knowledge/entities/${id(entity)}/provenance`, 'KnowledgeMemoryProvenance', proof, 'GET', undefined, undefined, signal);
+export const getEarlierMemoryText = (base: string, proof: SessionProof, entity: string, signal?: AbortSignal): Promise<KnowledgeEarlierText> =>
+  jsonRequest(base, `/knowledge/entities/${id(entity)}/earlier`, 'KnowledgeEarlierText', proof, 'GET', undefined, undefined, signal);
+export const changeEarlierMemoryText = (base: string, proof: SessionProof, entity: string, body: KnowledgeEarlierRequest, signal?: AbortSignal): Promise<KnowledgeEarlierResult> =>
+  jsonRequest(base, `/knowledge/entities/${id(entity)}/earlier`, 'KnowledgeEarlierResult', proof, 'POST', validateWire<KnowledgeEarlierRequest>('KnowledgeEarlierRequest', body), undefined, signal);
 export const getKnowledgeRecalls = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<KnowledgeRecallPage> =>
   jsonRequest(base, '/knowledge/recalls', 'KnowledgeRecallPage', proof, 'GET', undefined, undefined, signal);
 export const getKnowledgeChangeLog = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<KnowledgeMemoryChangePage> =>
@@ -2537,8 +2544,8 @@ export const reviewProviderSettings = (base: string, proof: SessionProof, provid
   jsonRequest(base, `/settings/providers/${id(provider)}/credential-review`, 'ProviderSettingsReview', proof, 'POST', body, undefined, signal);
 export const getProviderSettingsReceipt = (base: string, proof: SessionProof, provider: string, command: string, signal?: AbortSignal): Promise<ProviderSettingsReceipt> =>
   jsonRequest(base, `/settings/providers/${id(provider)}/receipts/${id(command)}`, 'ProviderSettingsReceipt', proof, 'GET', undefined, undefined, signal);
-export const getApproval = (base: string, proof: SessionProof, approval: string, signal?: AbortSignal): Promise<ApprovalView> =>
-  jsonRequest(base, `/approvals/${id(approval)}?include_summary=true`, 'ApprovalView', proof, 'GET', undefined, undefined, signal);
+export const getApproval = (base: string, proof: SessionProof, approval: string, signal?: AbortSignal, whole = false): Promise<ApprovalView> =>
+  jsonRequest(base, `/approvals/${id(approval)}?include_summary=true${whole ? '&whole=true' : ''}`, 'ApprovalView', proof, 'GET', undefined, undefined, signal);
 export const getResource = (base: string, proof: SessionProof, reference: string, signal?: AbortSignal): Promise<ResourceView> =>
   jsonRequest(base, `/resources/${id(reference)}`, 'ResourceView', proof, 'GET', undefined, undefined, signal);
 export const subscribe = (base: string, proof: SessionProof, conversation: string, signal?: AbortSignal): Promise<SubscriptionView> =>

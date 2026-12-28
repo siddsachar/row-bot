@@ -2,6 +2,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -63,6 +64,7 @@ import { RECOMMENDED_KEY_PROVIDERS } from '../settings/provider-keys';
 import { BillingTag } from './ModelList';
 import { useWorkspaceActions } from './workspace-actions';
 import { importWaiting, keepImportWaiting, markFirstChat } from './first-chat';
+import { modelUsable } from './model-choices';
 import { DESKTOP_APP_URL, OWN_MODEL_SERVER_GUIDE } from './hosted-links';
 import HostTrialNote from './HostTrialNote';
 import TryFreePanel, { freeFirst } from './TryFree';
@@ -850,11 +852,7 @@ function ProviderModels({
         );
         if (stopped) return;
         const usable = (page?.items ?? []).filter(
-          (row) =>
-            row.categories.includes('chat') &&
-            row.configured &&
-            row.runtime_ready &&
-            row.installed !== false,
+          (row) => row.categories.includes('chat') && modelUsable(row),
         );
         setRows(free ? freeFirst(usable) : usable);
       } catch (cause) {
@@ -1427,7 +1425,8 @@ export default function FirstRun({
   const [listed, setListed] = useState<string | null>(null);
   const importSources = useRef(waitingImport ?? snapshot.import_sources ?? []);
   const asking = step.kind === 'import';
-  useEffect(() => {
+  // With the question itself, not after it is drawn: an answer comes later.
+  useLayoutEffect(() => {
     if (!asking) return;
     keepImportWaiting(importSources.current);
     // Answered, or the person went elsewhere; a reload doesn't get here.
@@ -1846,7 +1845,7 @@ export default function FirstRun({
       )}
       {endpointModels}
       <footer className="first-run-footer">
-        <Link to="/settings/models?add=custom-endpoint">
+        <Link to="/settings/models?add=custom-endpoint&from=setup">
           Other (custom endpoint)
         </Link>
         <span aria-hidden>·</span>

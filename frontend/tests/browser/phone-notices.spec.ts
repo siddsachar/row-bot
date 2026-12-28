@@ -111,7 +111,7 @@ async function tellMany(page: Page, count: number): Promise<void> {
 /**
  * Of the notices up, three at most: the newest is whole on the screen with its Dismiss under a finger; the
  * others are whole too, or a scroll or Tab away; none has its words cut while there is room for them, and none
- * covers *clear*.
+ * covers *clear*. Then they go when dismissed or, *left* alone, by themselves (which takes 5 s).
  */
 async function severalStay(
   page: Page,
@@ -120,6 +120,7 @@ async function severalStay(
   count: number,
   foot = page.viewportSize()!.height,
   clear?: Locator,
+  left = false,
 ): Promise<void> {
   await tellMany(page, count);
   const up = Math.min(3, count);
@@ -166,7 +167,14 @@ async function severalStay(
   await expect(
     notice(page).filter({ hasText: `Launch check ${count} finished` }),
   ).toHaveCount(0);
-  // The others go by themselves.
+  if (!left)
+    for (let others = up - 1; others > 0; others -= 1) {
+      await notice(page)
+        .last()
+        .getByRole('button', { name: 'Dismiss notification' })
+        .click();
+      await expect(notice(page)).toHaveCount(others - 1);
+    }
   await expect(notice(page)).toHaveCount(0, { timeout: 15_000 });
 }
 
@@ -233,6 +241,7 @@ for (const phone of PHONES)
           count,
           height,
           box,
+          count === 3,
         );
       await field.fill('Plan the launch');
       await field.focus();

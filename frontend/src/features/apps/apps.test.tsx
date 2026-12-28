@@ -1600,6 +1600,31 @@ it('renders a step type it has never seen as title, state and message', async ()
   expect(screen.getByRole('button', { name: 'Continue' })).toBeVisible();
 });
 
+it('says one file, not one files, inside a skill', async () => {
+  show('/settings/skills/pdf-helper', {
+    integrationDetail: vi.fn(async () =>
+      detail({
+        entry: entry({
+          id: 'skill:pdf-helper',
+          kind: 'skill',
+          name: 'pdf-helper',
+          method: '',
+          installed: true,
+          lifecycle: 'installed',
+          readiness: 'ready',
+        }),
+        plan: null,
+        about: {
+          ...detail().about,
+          files: [{ path: 'SKILL.md', size_bytes: 10, executable: false }],
+        },
+      }),
+    ),
+  });
+  const inside = await screen.findByText("What's inside");
+  expect(inside.closest('summary')).toHaveTextContent(/1 file$/);
+});
+
 it('shows what is inside a skill, its chat command, and Try it only drafts a new chat', async () => {
   const skill = entry({
     id: 'skill:pdf-helper',
@@ -1637,6 +1662,35 @@ it('shows what is inside a skill, its chat command, and Try it only drafts a new
   ).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Try it' }));
   expect(newChat).toHaveBeenCalledWith('/pdf-helper ');
+});
+
+it("asks for the words that run a skill only for the person's own skills, never for an app's", async () => {
+  const skill = vi.fn(async () => {
+    throw { code: 'invalid_skill_target' };
+  });
+  const id = 'plugin:local-text-tools:skill:p_concise_writing';
+  show(`/settings/skills/item?id=${encodeURIComponent(id)}`, {
+    skill,
+    integrationDetail: vi.fn(async () =>
+      detail({
+        entry: entry({
+          id,
+          kind: 'skill',
+          name: 'concise-writing',
+          method: '',
+          installed: true,
+          lifecycle: 'installed',
+          readiness: 'ready',
+          parent_id: 'plugin:local-text-tools',
+        }),
+        plan: null,
+      }),
+    ),
+  });
+  expect(
+    await screen.findByText(/Available in every chat without a profile/),
+  ).toBeVisible();
+  expect(skill).not.toHaveBeenCalled();
 });
 
 it('adds from a pasted link without fetching anything, then opens what it found', async () => {

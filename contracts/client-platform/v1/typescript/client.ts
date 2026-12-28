@@ -210,6 +210,7 @@ export type ApprovalPayload = {
   "answers"?: Array<ApprovalAnswer> | null;
   "decision": "approve" | "reject" | "edit";
   "edit"?: XPostEdit | null;
+  "level_limit"?: "block" | "approve" | "auto" | "full" | null;
   "nonce": string;
   "scope"?: "once" | "turn" | "chat";
 };
@@ -394,6 +395,7 @@ export type ArtifactEditCommand = {
 export type ArtifactEditPayload = {
   "aspect_ratio"?: "16:9" | "4:3" | "1:1" | "A4" | "9:16" | null;
   "element_id"?: string | null;
+  "expected_text"?: string | null;
   "name"?: string | null;
   "notes"?: string | null;
   "operation": "project_properties" | "page_properties" | "text" | "restore" | "page_add" | "page_delete" | "canvas_size";
@@ -1280,7 +1282,7 @@ export type ConversationModelStatus = {
   "reason"?: string;
   "sees_images"?: boolean | null;
   "server_name"?: string;
-  "state": "ready" | "unavailable" | "missing";
+  "state": "ready" | "checking" | "unavailable" | "missing";
   "vision_endpoint_id"?: string;
 };
 export type ConversationPinCommand = {
@@ -1413,6 +1415,7 @@ export type ConversationView = {
   "id": string;
   "incognito"?: boolean;
   "keep_going"?: ConversationKeepGoing | null;
+  "last_turn"?: "stopped" | "failed" | null;
   "parent_conversation_id"?: string | null;
   "pinned": boolean;
   "project_id"?: string | null;
@@ -2322,7 +2325,7 @@ export type GenerationStateEvent = {
   "type": "generation.state";
 };
 export type GenerationWait = {
-  "phase": "loading" | "reading";
+  "phase": "checking" | "loading" | "reading";
 };
 export type GenerationWaitEvent = {
   "conversation_id": string;
@@ -2382,6 +2385,7 @@ export type GoalCheckReview = {
   "workspace_id": string;
 };
 export type GoalCommandWirePayload = {
+  "attachment_refs"?: Array<string>;
   "check_command"?: string | null;
   "conversation_id": string;
   "done_means"?: string | null;
@@ -2704,6 +2708,10 @@ export type KnowledgeDraftInput = {
   "entity_id": string | null;
   "fields"?: KnowledgeFields | null;
   "revision": string;
+};
+export type KnowledgeEarlierSentence = {
+  "sentence_id": string;
+  "text": string;
 };
 export type KnowledgeEditCommand = {
   "client_session_id": string;
@@ -6157,6 +6165,7 @@ export type StorageRemovedCopy = {
 export type SubmitPayload = {
   "attachment_refs"?: Array<string>;
   "buy_press"?: boolean;
+  "level_limit"?: "block" | "approve" | "auto" | "full" | null;
   "model_selection": ModelSelection;
   "page_id"?: string | null;
   "retry"?: boolean;
@@ -6737,7 +6746,7 @@ export type TranscriptRow = {
   "live_row_id"?: string | null;
   "message_id"?: string | null;
   "mid_turn"?: boolean;
-  "note"?: "continuation" | "agent_task" | "agent_guidance" | "page" | "surface" | "personal_model_fallback" | "linked" | "backup_model" | "watch" | null;
+  "note"?: "continuation" | "agent_task" | "agent_guidance" | "page" | "surface" | "keep_going" | "personal_model_fallback" | "linked" | "backup_model" | "watch" | null;
   "render_revision"?: string | null;
   "role": "user" | "assistant" | "tool";
   "run_failure"?: string | null;
@@ -7664,6 +7673,8 @@ export type ApprovalView = {
   "app_only"?: boolean;
   "approve_verb"?: "" | "Download" | "Install";
   "changed"?: boolean;
+  "changes"?: Array<string>;
+  "cut"?: boolean;
   "expires_at"?: string | null;
   "file_changes"?: boolean;
   "folder"?: string;
@@ -8866,6 +8877,7 @@ export type GitHubAccessReceipt = {
   "snapshot": GitHubAccessSnapshot;
 };
 export type GoalCommandPayload = {
+  "attachment_refs"?: Array<string>;
   "check_command"?: string | null;
   "conversation_id": string;
   "done_means"?: string | null;
@@ -8901,6 +8913,7 @@ export type GoalReceipt = {
 };
 export type GoalReview = {
   "action_digest": string;
+  "attachment_refs"?: Array<string>;
   "check"?: GoalCheckReview | null;
   "check_command"?: string | null;
   "conversation_id": string;
@@ -9036,6 +9049,20 @@ export type KnowledgeAtAGlance = {
   "memories"?: number | null;
   "schema_version": 1;
   "search"?: SearchHealthView | null;
+};
+export type KnowledgeEarlierRequest = {
+  "action": "add" | "undo" | "hide" | "show";
+  "sentence_ids"?: Array<string>;
+};
+export type KnowledgeEarlierResult = {
+  "message": string;
+  "status": "added" | "undone" | "hidden" | "shown" | "gone" | "changed";
+};
+export type KnowledgeEarlierText = {
+  "entity_id": string;
+  "schema_version": 1;
+  "sentences": Array<KnowledgeEarlierSentence>;
+  "written_at": string;
 };
 export type KnowledgeEditorState = {
   "entity": KnowledgeEntity | null;
@@ -9867,6 +9894,7 @@ export type Outcome = {
   "projection_status": "pending" | "finalizing" | "ready" | "degraded";
 };
 export type OutputPage = {
+  "added"?: Array<OutputView>;
   "counts"?: OutputCounts | null;
   "deleted"?: Array<DeletedChatFile>;
   "items": Array<OutputView>;
@@ -10218,6 +10246,7 @@ export type ProjectCreateRequest = {
   "icon"?: string;
   "instructions"?: string;
   "name": string;
+  "project_id"?: string | null;
 };
 export type ProjectDeleteRequest = {
   "delete_chats"?: boolean;
@@ -11690,6 +11719,7 @@ const wireDefs: Record<string, any> = {
 "answers": {"anyOf":[{"items":{"$ref":"#/$defs/ApprovalAnswer"},"maxItems":4,"type":"array"},{"type":"null"}],"default":null,"title":"Answers"},
 "decision": {"enum":["approve","edit","reject"],"title":"Decision","type":"string"},
 "edit": {"anyOf":[{"$ref":"#/$defs/XPostEdit"},{"type":"null"}],"default":null},
+"level_limit": {"anyOf":[{"enum":["approve","auto","block","full"],"type":"string"},{"type":"null"}],"default":null,"title":"Level Limit"},
 "nonce": {"maxLength":256,"minLength":32,"title":"Nonce","type":"string"},
 "scope": {"default":"once","enum":["chat","once","turn"],"title":"Scope","type":"string"},
 },
@@ -12019,6 +12049,7 @@ const wireDefs: Record<string, any> = {
 "properties": {
 "aspect_ratio": {"anyOf":[{"enum":["16:9","1:1","4:3","9:16","A4"],"type":"string"},{"type":"null"}],"default":null,"title":"Aspect Ratio"},
 "element_id": {"anyOf":[{"maxLength":256,"minLength":1,"type":"string"},{"type":"null"}],"default":null,"title":"Element Id"},
+"expected_text": {"anyOf":[{"maxLength":32768,"type":"string"},{"type":"null"}],"default":null,"title":"Expected Text"},
 "name": {"anyOf":[{"maxLength":256,"type":"string"},{"type":"null"}],"default":null,"title":"Name"},
 "notes": {"anyOf":[{"maxLength":32768,"type":"string"},{"type":"null"}],"default":null,"title":"Notes"},
 "operation": {"enum":["canvas_size","page_add","page_delete","page_properties","project_properties","restore","text"],"title":"Operation","type":"string"},
@@ -13584,7 +13615,7 @@ const wireDefs: Record<string, any> = {
 "reason": {"default":"","maxLength":256,"title":"Reason","type":"string"},
 "sees_images": {"anyOf":[{"type":"boolean"},{"type":"null"}],"default":null,"title":"Sees Images"},
 "server_name": {"default":"","maxLength":128,"title":"Server Name","type":"string"},
-"state": {"enum":["missing","ready","unavailable"],"title":"State","type":"string"},
+"state": {"enum":["checking","missing","ready","unavailable"],"title":"State","type":"string"},
 "vision_endpoint_id": {"default":"","maxLength":128,"title":"Vision Endpoint Id","type":"string"},
 },
 "required": ["state"],
@@ -13832,6 +13863,7 @@ const wireDefs: Record<string, any> = {
 "id": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Id","type":"string"},
 "incognito": {"default":false,"title":"Incognito","type":"boolean"},
 "keep_going": {"anyOf":[{"$ref":"#/$defs/ConversationKeepGoing"},{"type":"null"}],"default":null},
+"last_turn": {"anyOf":[{"enum":["failed","stopped"],"type":"string"},{"type":"null"}],"default":null,"title":"Last Turn"},
 "parent_conversation_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},{"type":"null"}],"default":null,"title":"Parent Conversation Id"},
 "pinned": {"title":"Pinned","type":"boolean"},
 "project_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},{"type":"null"}],"default":null,"title":"Project Id"},
@@ -15489,9 +15521,9 @@ const wireDefs: Record<string, any> = {
 },
 "GenerationWait": {
 "additionalProperties": false,
-"description": "Before a local model's first word: it is loading into memory, or reading the message (P1-6c).",
+"description": "Before a local model's first word: it is being checked, loading into memory, or reading the message (P1-6c).",
 "properties": {
-"phase": {"enum":["loading","reading"],"title":"Phase","type":"string"},
+"phase": {"enum":["checking","loading","reading"],"title":"Phase","type":"string"},
 },
 "required": ["phase"],
 "title": "GenerationWait",
@@ -15601,6 +15633,7 @@ const wireDefs: Record<string, any> = {
 "GoalCommandWirePayload": {
 "additionalProperties": false,
 "properties": {
+"attachment_refs": {"items":{"type":"string"},"maxItems":32,"title":"Attachment Refs","type":"array"},
 "check_command": {"anyOf":[{"maxLength":500,"type":"string"},{"type":"null"}],"default":null,"title":"Check Command"},
 "conversation_id": {"maxLength":256,"minLength":1,"title":"Conversation Id","type":"string"},
 "done_means": {"anyOf":[{"maxLength":1000,"type":"string"},{"type":"null"}],"default":null,"title":"Done Means"},
@@ -16150,6 +16183,16 @@ const wireDefs: Record<string, any> = {
 },
 "required": ["entity_id","revision"],
 "title": "KnowledgeDraftInput",
+"type": "object",
+},
+"KnowledgeEarlierSentence": {
+"additionalProperties": false,
+"properties": {
+"sentence_id": {"pattern":"^[a-f0-9]{32}$","title":"Sentence Id","type":"string"},
+"text": {"maxLength":4000,"title":"Text","type":"string"},
+},
+"required": ["sentence_id","text"],
+"title": "KnowledgeEarlierSentence",
 "type": "object",
 },
 "KnowledgeEditCommand": {
@@ -21441,8 +21484,8 @@ const wireDefs: Record<string, any> = {
 "description": "A change to one of Row-Bot's settings, in words: the row's name, where it is, what it was and becomes.",
 "properties": {
 "action": {"anyOf":[{"$ref":"#/$defs/SettingAction"},{"type":"null"}],"default":null},
-"after": {"maxLength":240,"minLength":1,"title":"After","type":"string"},
-"before": {"default":"","maxLength":240,"title":"Before","type":"string"},
+"after": {"maxLength":1000100,"minLength":1,"title":"After","type":"string"},
+"before": {"default":"","maxLength":1000100,"title":"Before","type":"string"},
 "href": {"default":"","maxLength":200,"pattern":"^(/settings/[A-Za-z0-9/?=&#._:-]{0,189})?$","title":"Href","type":"string"},
 "label": {"maxLength":120,"minLength":1,"title":"Label","type":"string"},
 "where": {"default":"","maxLength":200,"title":"Where","type":"string"},
@@ -22307,6 +22350,7 @@ const wireDefs: Record<string, any> = {
 "properties": {
 "attachment_refs": {"items":{"maxLength":256,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},"maxItems":32,"title":"Attachment Refs","type":"array"},
 "buy_press": {"default":false,"title":"Buy Press","type":"boolean"},
+"level_limit": {"anyOf":[{"enum":["approve","auto","block","full"],"type":"string"},{"type":"null"}],"default":null,"title":"Level Limit"},
 "model_selection": {"$ref":"#/$defs/ModelSelection"},
 "page_id": {"anyOf":[{"pattern":"^page-[0-9a-f]{8}$","type":"string"},{"type":"null"}],"default":null,"title":"Page Id"},
 "retry": {"default":false,"title":"Retry","type":"boolean"},
@@ -23291,7 +23335,7 @@ const wireDefs: Record<string, any> = {
 "live_row_id": {"anyOf":[{"maxLength":1024,"type":"string"},{"type":"null"}],"default":null,"title":"Live Row Id"},
 "message_id": {"anyOf":[{"maxLength":256,"type":"string"},{"type":"null"}],"default":null,"title":"Message Id"},
 "mid_turn": {"default":false,"title":"Mid Turn","type":"boolean"},
-"note": {"anyOf":[{"enum":["agent_guidance","agent_task","backup_model","continuation","linked","page","personal_model_fallback","surface","watch"],"type":"string"},{"type":"null"}],"default":null,"title":"Note"},
+"note": {"anyOf":[{"enum":["agent_guidance","agent_task","backup_model","continuation","keep_going","linked","page","personal_model_fallback","surface","watch"],"type":"string"},{"type":"null"}],"default":null,"title":"Note"},
 "render_revision": {"anyOf":[{"pattern":"^(0|[1-9][0-9]{0,19})$","type":"string"},{"type":"null"}],"default":null,"title":"Render Revision"},
 "role": {"enum":["assistant","tool","user"],"title":"Role","type":"string"},
 "run_failure": {"anyOf":[{"maxLength":512,"type":"string"},{"type":"null"}],"default":null,"title":"Run Failure"},
@@ -25031,23 +25075,25 @@ const wireSchemas: Record<string, any> = {
 "properties": {
 "action_digest": {"default":"","maxLength":128,"title":"Action Digest","type":"string"},
 "action_label": {"default":"Requested action","maxLength":180,"title":"Action Label","type":"string"},
-"actions": {"items":{"maxLength":16384,"minLength":1,"type":"string"},"maxItems":200,"title":"Actions","type":"array"},
+"actions": {"items":{"maxLength":1000100,"minLength":1,"type":"string"},"maxItems":5000,"title":"Actions","type":"array"},
 "app": {"anyOf":[{"$ref":"#/$defs/TraceAppRef"},{"type":"null"}],"default":null},
 "app_only": {"default":false,"title":"App Only","type":"boolean"},
 "approve_verb": {"default":"","enum":["","Download","Install"],"title":"Approve Verb","type":"string"},
 "changed": {"default":false,"title":"Changed","type":"boolean"},
+"changes": {"items":{"maxLength":1100000,"type":"string"},"maxItems":5000,"title":"Changes","type":"array"},
+"cut": {"default":false,"title":"Cut","type":"boolean"},
 "expires_at": {"anyOf":[{"maxLength":80,"type":"string"},{"type":"null"}],"default":null,"title":"Expires At"},
 "file_changes": {"default":false,"title":"File Changes","type":"boolean"},
 "folder": {"default":"","maxLength":120,"title":"Folder","type":"string"},
 "id": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Id","type":"string"},
-"memory_text": {"default":"","maxLength":4096,"title":"Memory Text","type":"string"},
+"memory_text": {"default":"","maxLength":1000100,"title":"Memory Text","type":"string"},
 "nonce": {"maxLength":256,"minLength":32,"title":"Nonce","type":"string"},
 "payment": {"anyOf":[{"$ref":"#/$defs/ApprovalPayment"},{"type":"null"}],"default":null},
 "policy_revision": {"pattern":"^(0|[1-9][0-9]{0,19})$","title":"Policy Revision","type":"string"},
 "price": {"anyOf":[{"$ref":"#/$defs/ApprovalPrice"},{"type":"null"}],"default":null},
-"question": {"default":"","maxLength":240,"title":"Question","type":"string"},
+"question": {"default":"","maxLength":1000100,"title":"Question","type":"string"},
 "questions": {"items":{"$ref":"#/$defs/ApprovalQuestion"},"maxItems":4,"title":"Questions","type":"array"},
-"reason": {"default":"","maxLength":16384,"title":"Reason","type":"string"},
+"reason": {"default":"","maxLength":1000100,"title":"Reason","type":"string"},
 "repeatable": {"default":false,"title":"Repeatable","type":"boolean"},
 "requested_at": {"anyOf":[{"maxLength":80,"type":"string"},{"type":"null"}],"default":null,"title":"Requested At"},
 "requesting_trace_id": {"default":"","maxLength":256,"title":"Requesting Trace Id","type":"string"},
@@ -27401,6 +27447,7 @@ const wireSchemas: Record<string, any> = {
 "GoalCommandPayload": {
 "additionalProperties": false,
 "properties": {
+"attachment_refs": {"items":{"type":"string"},"maxItems":32,"title":"Attachment Refs","type":"array"},
 "check_command": {"anyOf":[{"maxLength":500,"type":"string"},{"type":"null"}],"default":null,"title":"Check Command"},
 "conversation_id": {"maxLength":256,"minLength":1,"title":"Conversation Id","type":"string"},
 "done_means": {"anyOf":[{"maxLength":1000,"type":"string"},{"type":"null"}],"default":null,"title":"Done Means"},
@@ -27460,6 +27507,7 @@ const wireSchemas: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "action_digest": {"pattern":"^[0-9a-f]{64}$","title":"Action Digest","type":"string"},
+"attachment_refs": {"items":{"type":"string"},"maxItems":32,"title":"Attachment Refs","type":"array"},
 "check": {"anyOf":[{"$ref":"#/$defs/GoalCheckReview"},{"type":"null"}],"default":null},
 "check_command": {"anyOf":[{"maxLength":500,"type":"string"},{"type":"null"}],"default":null,"title":"Check Command"},
 "conversation_id": {"maxLength":256,"minLength":1,"title":"Conversation Id","type":"string"},
@@ -27750,6 +27798,39 @@ const wireSchemas: Record<string, any> = {
 },
 "required": ["schema_version"],
 "title": "KnowledgeAtAGlance",
+"type": "object",
+},
+"KnowledgeEarlierRequest": {
+"additionalProperties": false,
+"properties": {
+"action": {"enum":["add","hide","show","undo"],"title":"Action","type":"string"},
+"sentence_ids": {"items":{"pattern":"^[a-f0-9]{32}$","type":"string"},"maxItems":100,"title":"Sentence Ids","type":"array"},
+},
+"required": ["action"],
+"title": "KnowledgeEarlierRequest",
+"type": "object",
+},
+"KnowledgeEarlierResult": {
+"additionalProperties": false,
+"properties": {
+"message": {"maxLength":512,"title":"Message","type":"string"},
+"status": {"enum":["added","changed","gone","hidden","shown","undone"],"title":"Status","type":"string"},
+},
+"required": ["message","status"],
+"title": "KnowledgeEarlierResult",
+"type": "object",
+},
+"KnowledgeEarlierText": {
+"additionalProperties": false,
+"description": "What a copy Row-Bot kept says of a memory and the memory doesn't say any more; no sentences: nothing.",
+"properties": {
+"entity_id": {"pattern":"^[A-Za-z0-9:_-]{0,128}$","title":"Entity Id","type":"string"},
+"schema_version": {"const":1,"title":"Schema Version","type":"integer"},
+"sentences": {"items":{"$ref":"#/$defs/KnowledgeEarlierSentence"},"maxItems":100,"title":"Sentences","type":"array"},
+"written_at": {"maxLength":128,"title":"Written At","type":"string"},
+},
+"required": ["entity_id","schema_version","sentences","written_at"],
+"title": "KnowledgeEarlierText",
 "type": "object",
 },
 "KnowledgeEditorState": {
@@ -29371,6 +29452,7 @@ const wireSchemas: Record<string, any> = {
 "additionalProperties": false,
 "description": "A chat's outputs, or every chat's (Library \u203a Media, the phone's Files): newest first.",
 "properties": {
+"added": {"items":{"$ref":"#/$defs/OutputView"},"maxItems":200,"title":"Added","type":"array"},
 "counts": {"anyOf":[{"$ref":"#/$defs/OutputCounts"},{"type":"null"}],"default":null},
 "deleted": {"items":{"$ref":"#/$defs/DeletedChatFile"},"maxItems":200,"title":"Deleted","type":"array"},
 "items": {"items":{"$ref":"#/$defs/OutputView"},"maxItems":500,"title":"Items","type":"array"},
@@ -30121,6 +30203,7 @@ const wireSchemas: Record<string, any> = {
 "icon": {"default":"","maxLength":32,"title":"Icon","type":"string"},
 "instructions": {"default":"","maxLength":8000,"title":"Instructions","type":"string"},
 "name": {"maxLength":80,"minLength":1,"title":"Name","type":"string"},
+"project_id": {"anyOf":[{"format":"uuid","type":"string"},{"type":"null"}],"default":null,"title":"Project Id"},
 },
 "required": ["name"],
 "title": "ProjectCreateRequest",
@@ -32579,7 +32662,7 @@ async function pace(proof: SessionProof | undefined, path: string, method: strin
   if (!proof) return;
   // What the person is looking at never waits behind background reads. The server counts exactly these as
   // views too (VIEW_READS and VIEW_POSTS in the generator).
-  const view = method === 'GET' && /^(?:\/conversations\/[^\/?]+|\/conversations\/[^\/?]+\/open|\/conversations\/[^\/?]+\/workspace|\/conversations\/[^\/?]+\/delegated|\/conversations\/[^\/?]+\/answer\-state|\/conversations\/[^\/?]+\/links|\/conversations\/[^\/?]+\/documents|\/conversations\/[^\/?]+\/used\-memories|\/conversations\/[^\/?]+\/text\/[^\/?]+|\/conversations\/[^\/?]+\/products\/[^\/?]+|\/conversations\/[^\/?]+\/goals|\/conversations\/[^\/?]+\/goals\/items\/[^\/?]+|\/conversations\/[^\/?]+\/goals\/commands\/[^\/?]+|\/conversations\/[^\/?]+\/actions|\/conversations\/[^\/?]+\/actions\/commands\/[^\/?]+|\/conversations\/[^\/?]+\/browser|\/conversations\/[^\/?]+\/browser\/demo|\/conversations\/[^\/?]+\/browser\/local\-addresses|\/browser\/sites|\/approvals\/[^\/?]+|\/deliveries\/[^\/?]+|\/deleted\-files\/[^\/?]+|\/guides\/page|\/pages\/[^\/?]+|\/waits|\/outputs|\/video\-edits|\/video\-edits\/[^\/?]+|\/video\-projects\/[^\/?]+|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/preview|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/editing|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/palette|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/lifecycle|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/design\-controls|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/design\-review|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/presentation|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/publication|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/exports\/[^\/?]+|\/sharing\/channels|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/directory|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/file|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/diff|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/change\-sets\/[^\/?]+|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/processes|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/processes\/recovery|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/processes\/[^\/?]+\/output|\/workspace\-folders|\/boards|\/monitor\/scheduled\-posts|\/proactive\/moments\/[^\/?]+|\/buddy|\/buddy\/packs|\/buddy\/packs\/[^\/?]+|\/conversations\/[^\/?]+\/buddy|\/conversations\/[^\/?]+\/buddy\/packs|\/conversations\/[^\/?]+\/buddy\/packs\/[^\/?]+|\/tasks\/[^\/?]+\/run\-review|\/tasks\/[^\/?]+\/runs|\/tasks\/[^\/?]+\/editing|\/tasks\/[^\/?]+\/settings|\/tasks\/[^\/?]+\/webhook\-configuration|\/knowledge\/entities\/[^\/?]+|\/knowledge\/entities\/[^\/?]+\/provenance|\/knowledge\/entities\/editor|\/knowledge\/at\-a\-glance|\/knowledge\/relations|\/knowledge\/review\/overview|\/knowledge\/import\/sources|\/knowledge\/documents\/[^\/?]+|\/knowledge\/documents\/[^\/?]+\/passage|\/knowledge\/forget\-copies|\/knowledge\/maintenance\/commands\/[^\/?]+\/copy|\/integrations\/detail|\/integrations\/icons|\/settings\/snapshot|\/settings\/models\/local\-model|\/settings\/profiles|\/settings\/profiles\/items\/[^\/?]+|\/settings\/profiles\/items\/[^\/?]+\/instructions|\/settings\/profiles\/[^\/?]+\/receipts\/[^\/?]+|\/storage\/areas\/[^\/?]+\/free\-up|\/row\-bot\-sandboxes|\/row\-bot\-sandboxes\/[^\/?]+\/items|\/sandbox\-standing)(?:\?|$)/.test(path)
+  const view = method === 'GET' && /^(?:\/conversations\/[^\/?]+|\/conversations\/[^\/?]+\/open|\/conversations\/[^\/?]+\/workspace|\/conversations\/[^\/?]+\/delegated|\/conversations\/[^\/?]+\/answer\-state|\/conversations\/[^\/?]+\/links|\/conversations\/[^\/?]+\/documents|\/conversations\/[^\/?]+\/used\-memories|\/conversations\/[^\/?]+\/text\/[^\/?]+|\/conversations\/[^\/?]+\/products\/[^\/?]+|\/conversations\/[^\/?]+\/goals|\/conversations\/[^\/?]+\/goals\/items\/[^\/?]+|\/conversations\/[^\/?]+\/goals\/commands\/[^\/?]+|\/conversations\/[^\/?]+\/actions|\/conversations\/[^\/?]+\/actions\/commands\/[^\/?]+|\/conversations\/[^\/?]+\/browser|\/conversations\/[^\/?]+\/browser\/demo|\/conversations\/[^\/?]+\/browser\/local\-addresses|\/browser\/sites|\/approvals\/[^\/?]+|\/deliveries\/[^\/?]+|\/deleted\-files\/[^\/?]+|\/guides\/page|\/pages\/[^\/?]+|\/waits|\/outputs|\/video\-edits|\/video\-edits\/[^\/?]+|\/video\-projects\/[^\/?]+|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/preview|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/editing|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/palette|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/lifecycle|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/design\-controls|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/design\-review|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/presentation|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/publication|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/exports\/[^\/?]+|\/sharing\/channels|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/directory|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/file|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/diff|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/change\-sets\/[^\/?]+|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/processes|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/processes\/recovery|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/processes\/[^\/?]+\/output|\/workspace\-folders|\/boards|\/monitor\/scheduled\-posts|\/proactive\/moments\/[^\/?]+|\/buddy|\/buddy\/packs|\/buddy\/packs\/[^\/?]+|\/conversations\/[^\/?]+\/buddy|\/conversations\/[^\/?]+\/buddy\/packs|\/conversations\/[^\/?]+\/buddy\/packs\/[^\/?]+|\/tasks\/[^\/?]+\/run\-review|\/tasks\/[^\/?]+\/runs|\/tasks\/[^\/?]+\/editing|\/tasks\/[^\/?]+\/settings|\/tasks\/[^\/?]+\/webhook\-configuration|\/knowledge\/entities\/[^\/?]+|\/knowledge\/entities\/[^\/?]+\/provenance|\/knowledge\/entities\/[^\/?]+\/earlier|\/knowledge\/entities\/editor|\/knowledge\/at\-a\-glance|\/knowledge\/relations|\/knowledge\/review\/overview|\/knowledge\/import\/sources|\/knowledge\/documents\/[^\/?]+|\/knowledge\/documents\/[^\/?]+\/passage|\/knowledge\/forget\-copies|\/knowledge\/maintenance\/commands\/[^\/?]+\/copy|\/integrations\/detail|\/integrations\/icons|\/settings\/snapshot|\/settings\/models\/local\-model|\/settings\/profiles|\/settings\/profiles\/items\/[^\/?]+|\/settings\/profiles\/items\/[^\/?]+\/instructions|\/settings\/profiles\/[^\/?]+\/receipts\/[^\/?]+|\/storage\/areas\/[^\/?]+\/free\-up|\/row\-bot\-sandboxes|\/row\-bot\-sandboxes\/[^\/?]+\/items|\/sandbox\-standing)(?:\?|$)/.test(path)
     || method === 'POST' && /^(?:\/conversations\/[^\/?]+\/surface\-data|\/conversations\/[^\/?]+\/composer\/query|\/conversations\/[^\/?]+\/composer\/command|\/conversations\/[^\/?]+\/attachments\/fit|\/conversations\/[^\/?]+\/files\/delete\-plan|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/document\-import\-preview|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/review\-draft|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/preset\-review|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/sharing\-review|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/processes\/review|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/imports\/review|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/imports\/commands\/[^\/?]+\/review|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/undo\/review|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/undo\/commands\/[^\/?]+\/review)(?:\?|$)/.test(path);
   const read = method === 'GET' || method === 'POST' && /^(?:\/approval\-rules\/dry\-run|\/storage\/downloads\/plan|\/tasks\/[^\/?]+\/settings\-review)(?:\?|$)/.test(path);
   // Following a computer-use session (about once a second) is observation.
@@ -33204,6 +33287,10 @@ export const getSavedEntityDetail = (base: string, proof: SessionProof, entity: 
   jsonRequest(base, `/knowledge/entities/${id(entity)}`, 'KnowledgeEntityDetail', proof, 'GET', undefined, undefined, signal);
 export const getSavedEntityProvenance = (base: string, proof: SessionProof, entity: string, signal?: AbortSignal): Promise<KnowledgeMemoryProvenance> =>
   jsonRequest(base, `/knowledge/entities/${id(entity)}/provenance`, 'KnowledgeMemoryProvenance', proof, 'GET', undefined, undefined, signal);
+export const getEarlierMemoryText = (base: string, proof: SessionProof, entity: string, signal?: AbortSignal): Promise<KnowledgeEarlierText> =>
+  jsonRequest(base, `/knowledge/entities/${id(entity)}/earlier`, 'KnowledgeEarlierText', proof, 'GET', undefined, undefined, signal);
+export const changeEarlierMemoryText = (base: string, proof: SessionProof, entity: string, body: KnowledgeEarlierRequest, signal?: AbortSignal): Promise<KnowledgeEarlierResult> =>
+  jsonRequest(base, `/knowledge/entities/${id(entity)}/earlier`, 'KnowledgeEarlierResult', proof, 'POST', validateWire<KnowledgeEarlierRequest>('KnowledgeEarlierRequest', body), undefined, signal);
 export const getKnowledgeRecalls = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<KnowledgeRecallPage> =>
   jsonRequest(base, '/knowledge/recalls', 'KnowledgeRecallPage', proof, 'GET', undefined, undefined, signal);
 export const getKnowledgeChangeLog = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<KnowledgeMemoryChangePage> =>
@@ -34037,8 +34124,8 @@ export const reviewProviderSettings = (base: string, proof: SessionProof, provid
   jsonRequest(base, `/settings/providers/${id(provider)}/credential-review`, 'ProviderSettingsReview', proof, 'POST', body, undefined, signal);
 export const getProviderSettingsReceipt = (base: string, proof: SessionProof, provider: string, command: string, signal?: AbortSignal): Promise<ProviderSettingsReceipt> =>
   jsonRequest(base, `/settings/providers/${id(provider)}/receipts/${id(command)}`, 'ProviderSettingsReceipt', proof, 'GET', undefined, undefined, signal);
-export const getApproval = (base: string, proof: SessionProof, approval: string, signal?: AbortSignal): Promise<ApprovalView> =>
-  jsonRequest(base, `/approvals/${id(approval)}?include_summary=true`, 'ApprovalView', proof, 'GET', undefined, undefined, signal);
+export const getApproval = (base: string, proof: SessionProof, approval: string, signal?: AbortSignal, whole = false): Promise<ApprovalView> =>
+  jsonRequest(base, `/approvals/${id(approval)}?include_summary=true${whole ? '&whole=true' : ''}`, 'ApprovalView', proof, 'GET', undefined, undefined, signal);
 export const getResource = (base: string, proof: SessionProof, reference: string, signal?: AbortSignal): Promise<ResourceView> =>
   jsonRequest(base, `/resources/${id(reference)}`, 'ResourceView', proof, 'GET', undefined, undefined, signal);
 export const subscribe = (base: string, proof: SessionProof, conversation: string, signal?: AbortSignal): Promise<SubscriptionView> =>

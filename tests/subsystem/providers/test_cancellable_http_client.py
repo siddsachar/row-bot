@@ -9,6 +9,8 @@ import asyncio
 import contextvars
 import socket
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 import httpx
 import pytest
@@ -107,6 +109,66 @@ def test_stop_ends_an_async_request(mid_stream: bool) -> None:
         assert not worker.is_alive()
         assert held.hung_up.wait(PROMPTLY)
         assert isinstance(outcome.get("error"), RequestStopped if not mid_stream else httpx.TransportError)
+
+
+@contextmanager
+def _provider_that_never_notices(answer: bytes) -> Iterator[tuple[str, threading.Event]]:
+    """A provider that takes a request, sends *answer* and then neither reads nor closes: its URL, and whether it
+    has the request."""
+    asked, over = threading.Event(), threading.Event()
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        def serve() -> None:
+            connection, _ = server.accept()
+            with connection:
+                connection.recv(65536)
+                connection.sendall(answer)
+                asked.set()
+                over.wait(30)
+
+        worker = threading.Thread(target=serve, daemon=True)
+        worker.start()
+        try:
+            yield f"http://127.0.0.1:{server.getsockname()[1]}", asked
+        finally:
+            over.set()
+            worker.join(5)
+
+
+@pytest.mark.parametrize("asynchronous", [False, True], ids=["sync", "async"])
+@pytest.mark.parametrize("mid_stream", [False, True], ids=["waiting for headers", "mid-stream"])
+def test_stop_ends_a_request_whose_provider_never_notices(mid_stream: bool, asynchronous: bool) -> None:
+    """U52: on Windows a shutdown alone left the read waiting until its timeout, 15 minutes for a chat."""
+    # In chunks, as providers stream: without them or a length, the closed line on Linux is the answer's normal end.
+    answer = (b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n"
+              b"d\r\ndata: first\n\n\r\n") if mid_stream else b""
+    with _provider_that_never_notices(answer) as (url, asked):
+        first = threading.Event()
+
+        async def send() -> None:
+            async with cancellable_async_http_client(timeout=20) as client:
+                async with client.stream("POST", url, json={}) as response:
+                    async for _ in response.aiter_raw():
+                        first.set()
+
+        scope = CancellationScope()
+        worker, outcome = _under_scope(
+            (lambda: asyncio.run(send())) if asynchronous else
+            (lambda: _read_stream(cancellable_http_client(timeout=20), url, first)), scope)
+        assert asked.wait(PROMPTLY)
+        if mid_stream:
+            assert first.wait(PROMPTLY)
+
+        scope.cancel("user")
+        worker.join(PROMPTLY)
+
+        assert not worker.is_alive()
+        assert isinstance(outcome.get("error"), RequestStopped if not mid_stream else httpx.TransportError)
+
+
+def test_a_silent_provider_still_times_out_when_it_should() -> None:
+    with _provider_that_never_notices(b"") as (url, _asked):
+        with use_cancellation_scope(CancellationScope()), pytest.raises(httpx.ReadTimeout):
+            cancellable_http_client(timeout=0.8).post(url, json={})
 
 
 @pytest.mark.parametrize("mid_stream", [False, True], ids=["waiting for headers", "mid-stream"])

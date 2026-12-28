@@ -1,10 +1,17 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ComponentProps } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
+import type { SettingsSnapshot } from '../../api/types';
 import { RuntimeContext } from '../../runtime';
+import { OverlayProvider } from '../../ui/overlays';
 import KeptKeys, { type KeptKey } from './KeptKeys';
 import { MigrationControls } from './MigrationControls';
+import Preferences from './Preferences';
 import ProviderSettingsEditor from './ProviderSettingsEditor';
+import type { SettingsMutationIO } from './SettingsSnapshotPanels';
+
+vi.mock('./DataBackup', () => ({ default: () => null }));
 
 const old: KeptKey = {
   kept_as: 'OPENAI_API_KEY_BEFORE_IMPORT_20261227T101112Z',
@@ -162,4 +169,61 @@ it('Settings › Data lists every old key by its name, in any later visit', asyn
   expect(
     screen.getAllByRole('button', { name: 'Restore my old key' }),
   ).toHaveLength(2);
+});
+
+it('the closed import row says how many old keys are kept, and nothing when there are none', async () => {
+  const other = { ...old, kept_as: 'TAVILY_API_KEY_BEFORE_IMPORT_x' };
+  const changeKeptKey = vi
+    .fn()
+    .mockResolvedValueOnce({ kept_keys: [old] })
+    .mockResolvedValueOnce({ kept_keys: [] });
+  const controller = {
+    changeKeptKey,
+    migrationSources: vi.fn(async () => ({
+      sources: [],
+      kept_keys: [old, other],
+    })),
+  };
+  const platform = { discover: vi.fn(async () => ({ status: 'unavailable' })) };
+  const snapshot = {
+    updates: {},
+    migration: { available: true, sources: ['Hermes Agent', 'OpenClaw'] },
+  } as unknown as SettingsSnapshot['preferences'];
+  render(
+    <RuntimeContext.Provider
+      value={
+        { controller, platform } as unknown as ComponentProps<
+          typeof RuntimeContext.Provider
+        >['value']
+      }
+    >
+      <MemoryRouter>
+        <OverlayProvider>
+          <Preferences
+            snapshot={snapshot}
+            mutation={{} as SettingsMutationIO}
+            part="data"
+            showUpdateControls
+          />
+        </OverlayProvider>
+      </MemoryRouter>
+    </RuntimeContext.Provider>,
+  );
+  const row = screen
+    .getByText('Everything from Hermes Agent or OpenClaw')
+    .closest('summary')!;
+  await waitFor(() => expect(row).toHaveTextContent('2 old keys kept'));
+  expect(row.closest('details')).not.toHaveAttribute('open');
+  fireEvent.click(row);
+  for (const left of ['1 old key kept', null]) {
+    fireEvent.click(
+      screen.getAllByRole('button', { name: 'Delete backup…' })[0],
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Delete backup' }));
+    await waitFor(() =>
+      left
+        ? expect(row).toHaveTextContent(left)
+        : expect(row).not.toHaveTextContent('kept'),
+    );
+  }
 });

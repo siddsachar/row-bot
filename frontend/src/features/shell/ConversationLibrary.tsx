@@ -40,7 +40,12 @@ import {
 } from 'lucide-react';
 import type { ClientController } from '../../api/controller';
 import { clientError } from '../../api/errors';
-import type { Command, ConversationView, ProjectView } from '../../api/types';
+import type {
+  Command,
+  CommandReceipt,
+  ConversationView,
+  ProjectView,
+} from '../../api/types';
 import type { CapabilityResult, SavedFile } from '../../platform';
 import { useClientSelector, useRuntime } from '../../runtime';
 import { absoluteTime } from '../../ui/format';
@@ -71,6 +76,7 @@ import {
 } from './delete-with-undo';
 import { listPlace, useListPlace } from './list-place';
 import { useLongPress } from './long-press';
+import { unusedAndEmpty } from './new-chat';
 import {
   CONVERSATION_TYPES,
   groupConversations,
@@ -163,6 +169,28 @@ export type SingleDeleteOutcome =
   | { status: 'deleted'; notice: string }
   | { status: 'not_stopped' | 'failed' | 'uncertain'; message: string };
 
+/** When the answer to a delete is lost, Row-Bot is asked what became of it. */
+const DELETE_CHECKS_MS = [0, 2_000, 6_000];
+async function becameOfDelete(
+  controller: Pick<ClientController, 'receipt'>,
+  key: string,
+  cause: unknown,
+): Promise<CommandReceipt> {
+  const { code } = clientError(cause);
+  if (code !== 'network_unavailable' && code !== 'operation_uncertain')
+    throw cause;
+  for (const pause of DELETE_CHECKS_MS) {
+    await new Promise((resolve) => setTimeout(resolve, pause));
+    try {
+      return await controller.receipt(key);
+    } catch (missing) {
+      if (clientError(missing).code === 'not_found')
+        throw { code: 'network_unavailable' };
+    }
+  }
+  throw { code: 'operation_uncertain' };
+}
+
 /**
  * Delete one conversation with the Library's receipt and recovery rules: an
  * unconfirmed outcome is kept for the Library page to check, never retried.
@@ -191,14 +219,14 @@ export async function restoreConversation(
 }
 
 export async function deleteOneConversation(
-  controller: Pick<ClientController, 'getSnapshot' | 'command'>,
+  controller: Pick<ClientController, 'getSnapshot' | 'command' | 'receipt'>,
   row: Pick<ConversationView, 'id' | 'revision'>,
 ): Promise<SingleDeleteOutcome> {
   const session = controller.getSnapshot().handshake?.client_session_id;
   if (!session)
     return {
       status: 'failed',
-      message: 'The session changed. Reconnect and try again.',
+      message: "Row-Bot can't be reached.",
     };
   const key = crypto.randomUUID();
   const command: Command = {
@@ -215,7 +243,9 @@ export async function deleteOneConversation(
     session,
   });
   try {
-    const receipt = await controller.command(row.id, command, key);
+    const receipt = await controller
+      .command(row.id, command, key)
+      .catch((cause) => becameOfDelete(controller, key, cause));
     clearPendingRecovery(key);
     if (receipt.status !== 'DeleteCompleted')
       return {
@@ -237,7 +267,13 @@ export async function deleteOneConversation(
           'The deletion outcome is unconfirmed. Open the Library to check it before trying again.',
       };
     clearPendingRecovery(key);
-    return { status: 'failed', message: safe.message };
+    return {
+      status: 'failed',
+      message:
+        safe.code === 'network_unavailable'
+          ? "Row-Bot couldn't be reached."
+          : safe.message,
+    };
   }
 }
 
@@ -365,10 +401,16 @@ export default function ConversationLibrary({
   initialSelectedId,
   selecting = false,
   onSelectingChange,
+  waiting = false,
+  onListed,
 }: {
   initialSelectedId?: string;
   selecting?: boolean;
   onSelectingChange?: (selecting: boolean) => void;
+  /** Holds the chats back a moment, while what stands above them isn't known. */
+  waiting?: boolean;
+  /** The chats have shown. */
+  onListed?: () => void;
 }) {
   const { controller, platform, conversationActionsOwner } = useRuntime();
   const phone = usePhone();
@@ -417,6 +459,8 @@ export default function ConversationLibrary({
         ? 'A project'
         : 'All projects';
   const [query, setQuery] = useState(() => params.get('q') ?? '');
+  // Opened by a project's Search without words: the box is ready to type in.
+  const [typeAtOnce] = useState(() => params.get('q') === '');
   // Words a project's page searched for start the search once, then leave the address.
   useEffect(() => {
     if (!params.has('q')) return;
@@ -514,6 +558,8 @@ export default function ConversationLibrary({
       (row) =>
         matchesType(row, filter) &&
         !deleting.has(row.id) &&
+        // Never used: nothing to go back to, as in the sidebar.
+        !unusedAndEmpty(row, (id) => controller.getDraft(id)) &&
         (!project ||
           (project === 'none' ? !row.project_id : row.project_id === project)),
     ),
@@ -528,7 +574,12 @@ export default function ConversationLibrary({
   const everyRow = useDeferredValue(true, false);
   const drawn = everyRow ? visible : visible.slice(0, firstRows);
   const list = useRef<HTMLDivElement>(null);
-  useListPlace(list, visit, { filter, page, rows: drawn.length }, left);
+  const rowsShown = waiting ? 0 : drawn.length;
+  useListPlace(list, visit, { filter, page, rows: rowsShown }, left);
+  const anyShown = rowsShown > 0;
+  useEffect(() => {
+    if (anyShown) onListed?.();
+  }, [anyShown, onListed]);
   const selectedRows = (rows ?? []).filter((row) => selected.has(row.id));
   const allSelected =
     matching.length > 0 && matching.every((row) => selected.has(row.id));
@@ -1215,6 +1266,7 @@ export default function ConversationLibrary({
               ? `Search ${scope.name}`
               : 'Search titles and messages'
         }
+        autoFocus={typeAtOnce}
         value={query}
         maxLength={200}
         onChange={(event) => {
@@ -1486,7 +1538,7 @@ export default function ConversationLibrary({
               )}
             </div>
           )}
-          {matching.length === 0 && !whole ? (
+          {waiting || (matching.length === 0 && !whole) ? (
             <ListSkeleton
               label="Loading all conversations"
               rows={phone ? 9 : 14}

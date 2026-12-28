@@ -62,13 +62,13 @@ function fixture() {
     owner,
     callbacks,
     changeAuth() {
-      handshake = { ...handshake, server_epoch: 'other' };
+      handshake = { ...handshake, instance_id: 'other' };
       subscriptions.forEach((fn) => fn());
     },
   };
 }
 
-it('preserves a private draft when the entire provider panel is unmounted then purges it on authentication change', async () => {
+it('preserves a private draft when the entire provider panel is unmounted then purges it for another Row-Bot', async () => {
   const { owner, callbacks, changeAuth } = fixture();
   const props = {
     owner,

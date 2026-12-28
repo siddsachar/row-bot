@@ -53,6 +53,7 @@ import ModelPicker from './ModelPicker';
 import type { ListedModel, VisibilityAction } from './ModelList';
 import {
   modelRefName,
+  modelUsable,
   providerSheetPath,
   rememberRecentModel,
   splitModelLabel,
@@ -89,9 +90,9 @@ import { modelSettingsPath } from '../local-runtime/LocalModelSheet';
  * glyph shows Ask/Auto/Hands-off/Block. Hands-off reads as words, in
  * the warning tone, while it is on, and turning it on the first time asks
  * once. The server supplies exact-model choices; presentation never invents
- * efforts. A one-line composer (`singleLine`) keeps only the +: the model,
- * approvals and context usage move into it and the picker opens above the
- * field (Hands-off still shows beside it).
+ * efforts. A narrow composer (`singleLine`) keeps the + and the shield: the
+ * model and context usage move into the + and the picker opens above the
+ * field.
  *
  * On a phone (`phone`, B2 / D9 A) the + sheet holds Camera, Photos and Files
  * tiles, then Use an app, Skills and Chat settings ›. Chat settings is one
@@ -350,8 +351,7 @@ export default function ComposerControls({
         provider_id: row.provider_id,
         model_ref: row.selection_ref,
         label: `${row.display_name} - ${row.provider_display_name}`,
-        available:
-          row.configured && row.runtime_ready && row.installed !== false,
+        available: modelUsable(row),
         reason: row.status_reason || undefined,
         billing: null,
         personal: false,
@@ -1345,7 +1345,7 @@ export default function ComposerControls({
         anchor={singleLine ? anchor : undefined}
         returnFocusTo={singleLine ? () => plusRef.current : undefined}
       />
-      {!singleLine && !phone && (
+      {!phone && !(singleLine && mode === 'full') && (
         <Menu
           // The level in its name under every level: "Approvals: Ask" (U7).
           label={`Approvals: ${approval}`}

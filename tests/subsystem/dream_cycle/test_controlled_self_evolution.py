@@ -483,6 +483,40 @@ def test_patch_skill_proposal_uses_bounded_diff_backup_and_rollback_ref(evolutio
     assert "Step 2" in skills.get_skill("patchable_controlled_skill").instructions
 
 
+@pytest.mark.parametrize("saved_by_older_version", [False, True])
+@pytest.mark.parametrize("edited", ["before the card", "while the card waits"])
+def test_a_skill_patch_written_before_a_hand_edit_changes_nothing(evolution_env, monkeypatch, edited,
+                                                                 saved_by_older_version):
+    ev, skills = evolution_env.evolution, evolution_env.skills
+    skills.create_skill(name="edited_skill", display_name="Edited skill", icon="wrench", description="Target.",
+                        instructions="Step 1: Do it.", enabled=True)
+    proposal = ev.build_patch_skill_proposal(target_skill="edited_skill", reason="Add a check.",
+                                             updated_instructions="Step 1: Do it.\nStep 2: Check it.")
+    if saved_by_older_version:
+        store = ev._load_store()
+        for item in store["proposals"]:
+            item["payload"].pop("written_for")
+        ev._save_store(store)
+    cards = []
+
+    def edit():
+        skills.update_skill("edited_skill", instructions="Step 1: Do it by hand.")
+
+    def approve(card, **_):
+        cards.append(card)
+        edit()
+
+    monkeypatch.setattr(ev, "gate_action", approve)
+    if edited == "before the card":
+        edit()
+
+    result = ev.apply_proposal(proposal["id"])
+
+    assert len(cards) == (edited == "while the card waits")
+    assert result["ok"] is False and "was edited after this change was written" in result["message"]
+    assert skills.get_skill("edited_skill").instructions.strip() == "Step 1: Do it by hand."
+
+
 def test_send_feedback_redacts_and_saves_local_markdown(evolution_env):
     ev = evolution_env.evolution
     from row_bot.brand import APP_SUPPORT_URL

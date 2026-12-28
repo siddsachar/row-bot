@@ -94,14 +94,24 @@ def _waits_on(conversation_id: str) -> tuple[str, str] | None:
 
 
 def _ended(conversation_id: str) -> ChatState:
+    return ended_early([conversation_id]).get(conversation_id, "done")
+
+
+def ended_early(conversation_ids: list[str]) -> dict[str, Literal["stopped", "failed"]]:
+    """The chats whose last turn was stopped or didn't finish, of these; the others' ended as it should."""
     from row_bot.runtime import admissions
 
+    if not conversation_ids:
+        return {}
+    marks = ", ".join("?" * len(conversation_ids))
     with admissions.reading() as conn:
-        row = conn.execute("SELECT terminal_status FROM generation_passes WHERE conversation_id = ? AND "
-                           "execution_id != '' ORDER BY admission_sequence DESC LIMIT 1", (conversation_id,)).fetchone()
+        rows = conn.execute("SELECT conversation_id, terminal_status, MAX(admission_sequence) FROM generation_passes "
+                            f"WHERE execution_id != '' AND conversation_id IN ({marks}) GROUP BY conversation_id",
+                            tuple(conversation_ids)).fetchall()
     # A turn still marked as waiting, with nothing left to answer, was stopped there.
-    ended = str(row[0]) if row else ""
-    return "failed" if ended == "interrupted" else "stopped" if ended in ("stopped", "waiting_approval") else "done"
+    states: dict[str, Literal["stopped", "failed"]] = {
+        "interrupted": "failed", "stopped": "stopped", "waiting_approval": "stopped"}
+    return {str(row[0]): states[row[1]] for row in rows if row[1] in states}
 
 
 def _one_line(text: str) -> str:

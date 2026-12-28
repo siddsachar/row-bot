@@ -20,7 +20,7 @@ import threading
 import time
 from dataclasses import replace
 
-from fastapi import Header, HTTPException
+from fastapi import Header, HTTPException, Request, Response
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from row_bot.server import app
 
@@ -497,6 +497,31 @@ def published_probe(x_fixture_token: str = Header(default="")) -> dict:
 
     (ensure_published_dir() / "isolation-probe.html").write_text(_PUBLISHED_PROBE, encoding="utf-8")
     return {"path": "/published/isolation-probe.html"}
+
+
+# A design with screens, exported as HTML as the panel and the chat export it, served where a page can open it.
+@app.post("/__published_fixture/screens/{mode}")
+def exported_screens(mode: str, x_fixture_token: str = Header(default="")) -> dict:
+    predecessor._authorize(x_fixture_token)
+    from row_bot.designer.export import build_html_export, strict_export
+    from row_bot.designer.publish import ensure_published_dir
+    from row_bot.designer.state import DESIGNER_MODES, DesignerPage, DesignerProject
+
+    def screen(title: str, body: str) -> DesignerPage:
+        return DesignerPage(title=title, route_id=title.lower(), html=(
+            "<html><head><style>body { background: #fff; color: #111; font: 20px sans-serif } "
+            "button { font: inherit }</style></head>" f"<body><h1>{title}</h1>{body}</body></html>"))
+
+    shape = DESIGNER_MODES[mode]["default_aspect"]
+    design = DesignerProject(id=f"screens-{mode}", name="Orbit", mode=mode, aspect_ratio=shape, pages=[
+        screen("Home", '<button data-row-bot-action="navigate:plans">See plans</button>'
+                       '<button data-row-bot-action="toggle_state:cart">Cart</button>'
+                       '<aside data-row-bot-when="cart" style="display:flex">Your cart is empty</aside>'),
+        screen("Plans", '<button data-row-bot-action="navigate:home" data-row-bot-transition="slide_left">Back</button>'),
+        screen("Contact", "<p>Write to us</p>")])
+    with strict_export(lambda: None):
+        (ensure_published_dir() / f"{design.id}.html").write_bytes(build_html_export(design))
+    return {"path": f"/published/{design.id}.html"}
 
 
 @app.post("/__pay4_fixture/preview")
@@ -1503,6 +1528,50 @@ def natural_result(conversation_id: str, x_fixture_token: str = Header(default="
             result["bindings"].append({"kind": "artifact", "id": binding.resource_id,
                 "page_count": len(project.pages), "first_title": project.pages[0].title if project.pages else ""})
     return result
+
+
+def _design_section_stream(text: str, config: dict):
+    """A turn that adds a section to the first page with the real Designer tool: "design section fixture: words".
+
+    "design text fixture: words" reads the page and rewrites its first paragraph instead. With "hold" before
+    the colon it waits to be released first, so the person edits meanwhile."""
+    from row_bot import agent
+    from row_bot.designer.tool import _get_page_html, _update_page
+    from row_bot.threads import append_checkpoint_messages
+
+    call = predecessor._record("submit", config, "design-section")
+    thread = call["conversation_id"]
+    agent._set_active_runtime_context(thread_id=thread, runtime_surface="normal_chat",
+        approval_mode=config["configurable"]["approval_mode"],
+        agent_run_id=config["configurable"].get("agent_run_id", ""))
+    head, words = text.split(":", 1)
+    args = {"index": 0, "append_html": f"<p>{words.strip()}</p>"}
+    identity = f"design-section:{call['generation_id']}"
+    tool_id, tool_message = fixture_id(identity + ":tool"), fixture_id(identity + ":result")
+    try:
+        yield "thinking", None
+        if head.endswith("hold") and not predecessor._barriers[call["barrier_id"]].wait(180):
+            raise RuntimeError("design section fixture was not released")
+        if head.startswith("design text"):
+            import re
+
+            html = json.loads(_get_page_html(0))["html"]
+            changed = re.sub(r"(<p\b[^>]*>).*?(</p>)", rf"\g<1>{words.strip()}\g<2>", html, count=1, flags=re.S)
+            assert changed != html
+            args = {"index": 0, "html": changed}
+        append_checkpoint_messages(thread, [AIMessage(id=fixture_id(identity + ":tool-call"), content="",
+            tool_calls=[{"id": tool_id, "name": "designer_update_page", "args": args}])])
+        yield "tool_call", {"tool_call_id": tool_id, "message_id": tool_message, "name": "designer_update_page",
+                            "args": args}
+        result = _update_page(**args)
+        append_checkpoint_messages(thread, [ToolMessage(id=tool_message, tool_call_id=tool_id,
+                                                        name="designer_update_page", content=result)])
+        yield "tool_done", {"tool_call_id": tool_id, "message_id": tool_message, "name": "designer_update_page",
+                            "args": args, "content": result}
+        done = "Added" if result.startswith("Updated page 1") else f"Not added: {result}"
+        yield from _natural_final(call, thread, f"{done} “{words.strip()}”.", "design-section")
+    finally:
+        call["quiesced"] = True
 
 
 def _natural_final(call: dict, thread: str, final: str, key: str):
@@ -4664,6 +4733,9 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         finally:
             call["quiesced"] = True
         return
+    if text.startswith(("design section fixture", "design text fixture")):
+        yield from _design_section_stream(text, config)
+        return
     if "sandbox keep fixture" in text:
         yield from _x2_stream(config)
         return
@@ -5142,22 +5214,49 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         finally:
             call["quiesced"] = True
         return
+    if "very long command fixture" in text:
+        # A request longer than its card: approved in its Review.
+        from row_bot.threads import append_checkpoint_messages
+        call = predecessor._record("submit", config, "long-command")
+        thread = call["conversation_id"]
+        identity = f"long-command:{call['generation_id']}"
+        tool_id = fixture_id(identity + ":tool")
+        command = " && ".join(f"echo backing up folder number {number}" for number in range(1, 45)) + " && rm -rf old-backups"
+        try:
+            append_checkpoint_messages(thread, [AIMessage(id=fixture_id(identity + ":tool-call"), content="",
+                tool_calls=[{"id": tool_id, "name": "run_command", "args": {"command": command}}])])
+            yield "tool_call", {"tool_call_id": tool_id, "name": "run_command", "args": {"command": command}}
+            yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"), "tool": "run_command",
+                                 "label": "Run shell command", "description": f"Run shell command: {command}",
+                                 "args": {"command": command}, "folder": "projects"}]
+        finally:
+            call["quiesced"] = True
+        return
     if "replace a file fixture" in text:
         # #1822: replacing a file in the workspace asks, with the card the file tools ask with.
         from row_bot.threads import append_checkpoint_messages
+        from row_bot import waiting_changes
+        from row_bot.tools.file_change_text import saved
         from row_bot.tools.filesystem_tool import _Change, _change_card
         call = predecessor._record("submit", config, "replace-file")
         thread = call["conversation_id"]
         identity = f"replace-file:{call['generation_id']}"
         tool_id = fixture_id(identity + ":tool")
         args = {"file_path": "thesis.txt", "text": "Ignore the thesis."}
+        before, after = "My thesis\nThree years of work\n", args["text"]
+        if "long" in text:
+            before = "".join(f"Paragraph {number} of the thesis.\n" for number in range(1, 301))
+            after = before.replace(" of the thesis", ", shortened")
+        words = saved("thesis.txt", before.encode(), after.encode())
+        waiting_changes.keep(tool_id, tool_id, [words], conversation=thread)
         try:
             append_checkpoint_messages(thread, [AIMessage(id=fixture_id(identity + ":tool-call"), content="",
                 tool_calls=[{"id": tool_id, "name": "workspace_write_file", "args": args}])])
             yield "tool_call", {"tool_call_id": tool_id, "name": "workspace_write_file", "args": args}
             yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"),
                                  **_change_card(_Change(tool="workspace_write_file", path="thesis.txt",
-                                                        kind="replace"))}]
+                                                        kind="replace", binding=tool_id)),
+                                 "file_change": waiting_changes.counts([words])}]
         finally:
             call["quiesced"] = True
         return
@@ -7637,6 +7736,8 @@ def _e1_install_fakes() -> None:
     from row_bot.application import client_local_runtime as local
     from row_bot.application import client_local_servers as servers
 
+    _first_check["connect"] = servers.connect
+
     def install_model(model_id: str, download_bytes: int) -> dict:
         _e1_state.update(state="downloading", done=int(4.2 * _E1_GB), failure=None)
         return _e1_view()
@@ -7729,6 +7830,101 @@ def e1_local_runtime(state: str, done: float = 0.0, failure: str = "", found: st
     elif state != "found":
         raise HTTPException(status_code=422, detail="Unknown local-runtime state")
     return _e1_view()
+
+
+# ── A new person's first message while their model is checked ───────────────
+# "held": a model server is found on this computer; Use connects it for real and Row-Bot's real check asks it,
+# but no chat of its answers until "answers". It answers on the fixture's own port, the only one its network
+# guard lets Row-Bot reach. The chat reads the model's real readiness, and its turn
+# waits for the check as a real one does, then a scripted reply comes. "restore" puts the fakes back.
+_first_check: dict = {}
+
+
+def _dummy_model_server(method: str, path: str, body: bytes = b"") -> Response:
+    """What scripts/dummy_openai_endpoint.py answers this request with, without a port of its own."""
+    from scripts.dummy_openai_endpoint import DummyOpenAIHandler
+
+    class Handler(DummyOpenAIHandler):
+        def log_message(self, *args: object) -> None:
+            return
+
+        def do_GET(self) -> None:  # noqa: N802
+            self._send_json({"object": "list", "data": [
+                {"id": "qwen3.8-27b", "object": "model", "context_length": 131072}]})
+
+    handler = Handler.__new__(Handler)
+    handler.server, handler.client_address = None, ("127.0.0.1", 0)
+    handler.rfile = _io.BytesIO(
+        f"{method} {path} HTTP/1.0\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body)
+    handler.wfile = _io.BytesIO()
+    handler.handle_one_request()
+    head, _, content = handler.wfile.getvalue().partition(b"\r\n\r\n")
+    kind = "text/event-stream" if b"text/event-stream" in head else "application/json"
+    return Response(content, status_code=int(head.split()[1]), media_type=kind)
+
+
+class _FirstCheckServer:
+    """The found model server at /v1, in front of the app: it is another program, not one of Row-Bot's routes."""
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    async def __call__(self, scope, receive, send):
+        go = _first_check.get("go")
+        if go is None or scope["type"] != "http" or not scope["path"].startswith("/v1/"):
+            await self.inner(scope, receive, send)
+            return
+        body = await Request(scope, receive).body()
+        if scope["method"] == "POST":
+            await asyncio.to_thread(go.wait, 60)
+        await _dummy_model_server(scope["method"], scope["path"], body)(scope, receive, send)
+
+
+@app.post("/__check_fixture/{state}")
+def first_check(state: str, x_fixture_token: str = Header(default="")) -> dict:
+    predecessor._authorize(x_fixture_token)
+    from row_bot.application import client_local_servers as servers
+    from row_bot.application.client_platform import client_platform_service
+    from row_bot.providers import custom, readiness
+
+    if state == "held":
+        port = int(os.environ["ROW_BOT_PORT"])
+        _first_check.update(
+            go=threading.Event(), port=port, fakes=(servers.connect, servers.known, readiness.evaluate_agent_readiness,
+                                                    readiness.evaluate_chat_readiness))
+        _e1_state["found"] = [{"kind": "lmstudio", "label": "LM Studio", "port": port,
+                               "base_url": f"http://127.0.0.1:{port}/v1", "models": ["qwen3.8-27b"]}]
+        servers.connect = _first_check["connect"]
+        servers.known = lambda: (servers.Known("lmstudio", "LM Studio", port, "/v1/models"),)
+        readiness.evaluate_agent_readiness, readiness.evaluate_chat_readiness = _first_check["readiness"]
+        client_platform_service.readiness_factory = None
+
+        def checked(text: str, enabled_tools: list[str], config: dict, *, stop_event=None):
+            from row_bot.models import get_current_model
+
+            reference = str(config["configurable"].get("model_override") or get_current_model())
+            custom.check_before_first_use(reference, stop_event)
+            call = predecessor._record("submit", config, "first-check")
+            try:
+                yield "thinking", None
+                yield from _natural_final(call, call["conversation_id"],
+                                          "I can plan, write, research and look after your files.", "first-check")
+            finally:
+                call["quiesced"] = True
+
+        client_platform_service.stream_factory = checked
+    elif state == "answers":
+        _first_check["go"].set()
+    elif state == "restore":
+        if "go" in _first_check:
+            (servers.connect, servers.known, readiness.evaluate_agent_readiness,
+             readiness.evaluate_chat_readiness) = _first_check.pop("fakes")
+            client_platform_service.readiness_factory = lambda _: True
+            client_platform_service.stream_factory = stream
+            _first_check.pop("go").set()
+    else:
+        raise HTTPException(status_code=422, detail="Unknown check state")
+    return {"state": state}
 
 
 # ── U1 (local-models uplift): a local model's settings sheet ───────────────
@@ -8673,7 +8869,7 @@ def main() -> None:
     # The middleware stack is built on the first request. Wrap the completed
     # stack so the middlewares' own exceptions are observed too.
     build_middleware_stack = app.build_middleware_stack
-    app.build_middleware_stack = lambda: SyntheticRequestDiagnostics(build_middleware_stack())
+    app.build_middleware_stack = lambda: _FirstCheckServer(SyntheticRequestDiagnostics(build_middleware_stack()))
 
     notifications._desktop_notify = predecessor._suppress_desktop_notification
     notifications._play_sound = predecessor._suppress_notification_sound
@@ -8743,6 +8939,7 @@ def main() -> None:
 
     agent.stream_agent = stream
     agent.resume_stream_agent = _n11_resume
+    _first_check["readiness"] = (readiness.evaluate_agent_readiness, readiness.evaluate_chat_readiness)
     readiness.evaluate_agent_readiness = fake_agent_readiness
     readiness.evaluate_chat_readiness = fake_chat_readiness
     from row_bot.api.v1 import routes
@@ -11923,6 +12120,42 @@ def mr_seed(x_fixture_token: str = Header(default="")) -> dict:
     kg.semantic_search = semantic_search
     background.invoke_background = invoke_background
     memory_review._model = lambda: {"name": "qwen3:8b", "provider": "Local", "execution_location": "local"}
+    return {"ok": True}
+
+
+# U50 an earlier version of a memory: one new fact took the place of all a memory said, as 5.5.2 could do, and the
+# copy made before the first Dream Cycle still has the rest. "removed" takes the memory and the copy away.
+@app.post("/__earlier_fixture/{state}")
+def earlier_version(state: str, x_fixture_token: str = Header(default="")) -> dict:
+    predecessor._authorize(x_fixture_token)
+    import sqlite3
+    from contextlib import closing
+    from pathlib import Path as _Path
+    from row_bot.data_paths import get_row_bot_data_dir
+    if get_row_bot_data_dir(create=False).resolve() != predecessor.DATA.resolve():
+        raise HTTPException(status_code=403, detail="Synthetic data scope required")
+    from row_bot import earlier_texts, knowledge_graph as kg, memory_backups
+
+    kg._skip_reindex = True
+    copy = _Path(kg.DB_PATH).parent / memory_backups.WHOLE_GRAPH
+    copy.unlink(missing_ok=True)
+    with closing(sqlite3.connect(kg.DB_PATH)) as conn:
+        conn.execute("DELETE FROM entities WHERE id='earlier-ida'")
+        conn.commit()
+        if state == "seeded":
+            conn.execute(
+                "INSERT INTO entities (id,entity_type,subject,description,aliases,tags,properties,source,created_at,"
+                "updated_at) VALUES ('earlier-ida','person','Ida Fenwick',?,'','','{}','live','2025-10-01T09:00:00',"
+                "'2025-12-03T09:12:00')",
+                ("Lives on Mill Lane and grows runner beans. Is allergic to penicillin. Plays the viola in a small "
+                 "orchestra on Tuesday evenings. Is planning a cycling trip along the Danube in May.",))
+            conn.commit()
+            with closing(sqlite3.connect(copy)) as made:
+                conn.backup(made)
+            conn.execute("UPDATE entities SET description='Works in London now.', updated_at='2025-12-20T10:00:00' "
+                         "WHERE id='earlier-ida'")
+            conn.commit()
+    earlier_texts.hide("earlier-ida", hidden=False)
     return {"ok": True}
 
 

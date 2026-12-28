@@ -12,6 +12,27 @@ export type ProjectsSnapshot = {
   failed: boolean;
 };
 
+/** Whether this device's last read had projects, so a page keeps their place while it reads. */
+const HAD_KEY = 'row-bot.had-projects.v1';
+
+/** Null when no read here has said yet. */
+export function hadProjects(): boolean | null {
+  try {
+    const had = localStorage.getItem(HAD_KEY);
+    return had === null ? null : had === 'yes';
+  } catch {
+    return null;
+  }
+}
+
+function rememberProjects(any: boolean) {
+  try {
+    localStorage.setItem(HAD_KEY, any ? 'yes' : 'no');
+  } catch {
+    /* The next page waits for its read. */
+  }
+}
+
 const EMPTY: ProjectsSnapshot = {
   projects: [],
   archived: [],
@@ -59,6 +80,7 @@ class ProjectsStore {
       .then(
         (page) => {
           const items = page?.items ?? [];
+          rememberProjects(items.length > 0);
           this.set({
             projects: items.filter((project) => !project.archived),
             archived: items.filter((project) => project.archived),

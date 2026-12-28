@@ -54,7 +54,11 @@ export function useDeletingConversations(): ReadonlySet<string> {
 export function deleteWithUndo(
   controller: Pick<
     ClientController,
-    'getSnapshot' | 'command' | 'forgetConversation' | 'loadMoreConversations'
+    | 'getSnapshot'
+    | 'command'
+    | 'receipt'
+    | 'forgetConversation'
+    | 'loadMoreConversations'
   >,
   notify: Notify,
   conversation: Pick<ConversationView, 'id' | 'revision' | 'title'>,
@@ -73,7 +77,11 @@ export function deleteWithUndo(
   void deleteOneConversation(controller, conversation)
     .then((outcome) => {
       if (outcome.status !== 'deleted') {
-        notify(outcome.message);
+        notify(
+          outcome.status === 'failed'
+            ? `'${title}' wasn't deleted. ${outcome.message}`
+            : outcome.message,
+        );
         settle();
         return;
       }

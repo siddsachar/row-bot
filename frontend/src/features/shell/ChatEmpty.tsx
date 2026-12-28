@@ -6,7 +6,10 @@ import {
   Globe,
   LayoutTemplate,
   ListChecks,
+  ListTree,
   MessageSquare,
+  MessagesSquare,
+  Network,
   Palette,
   PenLine,
   Send,
@@ -17,6 +20,8 @@ import type { ConversationView } from '../../api/types';
 import { relativeTime } from '../../ui/format';
 import { neverUsed } from './new-chat';
 import {
+  COORDINATOR_LABELS,
+  COORDINATOR_PROMPTS,
   DESIGN_LABELS,
   DESIGN_PROMPTS,
   EXAMPLE_LABELS,
@@ -35,6 +40,13 @@ const DESIGN: Suggestion[] = DESIGN_PROMPTS.map((prompt, index) => ({
   prompt,
   label: DESIGN_LABELS[index],
   Icon: [PenLine, LayoutTemplate, ListChecks, Palette][index],
+}));
+
+/** A project's coordinator suggests what it is for. */
+const COORDINATOR: Suggestion[] = COORDINATOR_PROMPTS.map((prompt, index) => ({
+  prompt,
+  label: COORDINATOR_LABELS[index],
+  Icon: [Network, MessagesSquare, ListTree][index],
 }));
 
 function greeting(now = new Date()) {
@@ -77,7 +89,7 @@ function Prompt({
  * A new chat: a greeting, four prompt suggestions (two more on request) and
  * the most recent threads. A prompt fills the composer to edit and send
  * (U17); recent threads open. A chat working on a design suggests work on
- * the design instead. A hosted Row-Bot's very first chat suggests one
+ * the design instead, and a project's coordinator says what it is for. A hosted Row-Bot's very first chat suggests one
  * message instead, sent as it is with one tap (U3).
  */
 export default function ChatEmpty({
@@ -87,6 +99,7 @@ export default function ChatEmpty({
   recent,
   onOpen,
   design = false,
+  coordinates = '',
   first,
 }: {
   conversationId: string | null;
@@ -96,6 +109,8 @@ export default function ChatEmpty({
   onOpen: (id: string) => void;
   /** The chat has a design in Working on. */
   design?: boolean;
+  /** The project this chat runs, by name: it plans the work and starts the others. */
+  coordinates?: string;
   /** The first chat on a hosted Row-Bot: one message to send with a tap. */
   first?: { prompt: string; onSend: (prompt: string) => void };
 }) {
@@ -143,11 +158,21 @@ export default function ChatEmpty({
         !neverUsed(item),
     )
     .slice(0, 3);
-  const suggestions = design ? DESIGN : GENERAL;
+  const suggestions = coordinates ? COORDINATOR : design ? DESIGN : GENERAL;
   return (
     <div className="chat-empty">
       <p className="chat-empty-eyebrow">{greeting()}</p>
-      <h2 className="chat-empty-title">What would you like to work on?</h2>
+      <h2 className="chat-empty-title">
+        {coordinates
+          ? `What should get done in ${coordinates}?`
+          : 'What would you like to work on?'}
+      </h2>
+      {coordinates && (
+        <p className="chat-empty-lede">
+          This chat plans the work, starts a chat for each part and brings the
+          results back here.
+        </p>
+      )}
       <div
         className="chat-empty-prompts"
         role="group"

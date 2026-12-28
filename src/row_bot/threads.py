@@ -479,6 +479,17 @@ def _set_thread_type(thread_id: str, thread_type: str) -> None:
     conn.close()
 
 
+def approval_levels_in_use() -> list[str]:
+    """Each approval level some conversation is saved with."""
+    _ensure_thread_db()
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        rows = conn.execute("SELECT DISTINCT approval_mode FROM thread_meta WHERE COALESCE(approval_mode, '') != ''")
+        return [str(row[0]) for row in rows.fetchall()]
+    finally:
+        conn.close()
+
+
 def _get_thread_approval_mode_raw(thread_id: str) -> str:
     """Return the stored thread approval mode without applying defaults."""
     _ensure_thread_db()
@@ -3187,7 +3198,7 @@ class ForkedConversation:
 
 
 # A person's own message may carry only this note; any other was sent by Row-Bot or another conversation.
-_PERSON_NOTES = frozenset({"page", "surface"})
+_PERSON_NOTES = frozenset({"page", "surface", "keep_going"})
 _ATTACHMENT_ID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 _SAVED_OUTPUT = re.compile(r"out_[0-9a-f]{16}")
 
@@ -3272,7 +3283,10 @@ def _fork_cut(messages: list, message_id: str, include_message: bool) -> int:
                    len(messages))
     else:
         note = (getattr(message, "additional_kwargs", None) or {}).get("platform_note")
-        if not is_person_message(message) or (note and note not in _PERSON_NOTES):
+        from row_bot.goals import words_in_first_prompt  # A chat from before 5.6 noted Keep going's as Row-Bot's.
+
+        persons = not note or note in _PERSON_NOTES or bool(words_in_first_prompt(message.content))
+        if not is_person_message(message) or not persons:
             raise ForkError("invalid_command")
         cut = index
     called = {str(call.get("id")) for message in messages[:cut]

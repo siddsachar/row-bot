@@ -95,19 +95,27 @@ export function neverUsed(row: ConversationView): boolean {
   );
 }
 
+type DraftOf = (id: string) => {
+  text: string;
+  attachments: readonly unknown[];
+};
+
+/** Never used, and nothing written in its box either: there is nothing to go back to. */
+export function unusedAndEmpty(row: ConversationView, draftOf: DraftOf) {
+  if (!neverUsed(row)) return false;
+  const draft = draftOf(row.id);
+  return !draft.text.trim() && !draft.attachments.length;
+}
+
 /**
  * The most recent never-used chat without a draft, which New chat opens
  * instead of making another empty one.
  */
 export function unusedChat(
   rows: readonly ConversationView[],
-  draftOf: (id: string) => { text: string; attachments: readonly unknown[] },
+  draftOf: DraftOf,
 ): string | null {
-  const candidates = rows.filter((row) => {
-    if (!neverUsed(row)) return false;
-    const draft = draftOf(row.id);
-    return !draft.text.trim() && !draft.attachments.length;
-  });
+  const candidates = rows.filter((row) => unusedAndEmpty(row, draftOf));
   candidates.sort((a, b) =>
     (b.updated_at ?? '').localeCompare(a.updated_at ?? ''),
   );

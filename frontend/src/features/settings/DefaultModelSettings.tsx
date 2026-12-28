@@ -21,6 +21,8 @@ export class DefaultModelSession extends ProviderSettingsSession {
   constructor() {
     super('default_model');
   }
+  /** Row-Bot tells any sign-in of one person what became of a save, so all of it stays. */
+  signedOut() {}
   hasRetained() {
     return (
       this.get('dirty', false) ||

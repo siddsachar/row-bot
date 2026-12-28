@@ -41,6 +41,8 @@ _COMMAND_LOCK = threading.RLock()
 _MODEL_OUTPUT = frozenset({"thinking", "thinking_token", "token", "tool_call", "tool_start", "tool_writing", "done",
                            "error", "interrupt", "provider_refusal"})
 _SENDING: set[str] = set()  # Messages whose request is still running: only that request may decide them.
+# A setup receipt's own notes, never in an answer (receipt() leaves out every "_..." one).
+_SETUP_PRIVATE = frozenset({"_empty_workspace", "_clone_workspace", "_named_by_person", "draft_workspace"})
 # A chat's approval nobody answered for this long is withdrawn (G2): its turn is long over, and an answer
 # days later would act on what the chat has since moved past.
 STALE_APPROVAL = timedelta(days=1)
@@ -655,7 +657,10 @@ class ClientPlatformService:
                 # The person's message from a page (N5): the chat shows its decisions in words, the model reads
                 # them with their structured list. Its note keeps it from counting as the person's request when
                 # the Auto reviewer decides an approval: a page's decision never approves a tool call.
-                public_metadata = {"platform_public_content": shown["text"], "platform_note": shown["note"]}
+                # Keep going's first message (``keep_going``) is the same: the person's words shown, the model
+                # reads them in its own prompt, and its files show with it.
+                public_metadata = {**public_metadata, "platform_public_content": shown["text"],
+                                   "platform_note": shown["note"]}
             elif configurable.get("voice_still") in {"camera", "screen"} and attachments:
                 # A spoken turn carrying a live still of the camera or screen (V6): marked for Learning, which
                 # keeps the words and the description but not the picture. Metadata only: never sent to a model.
@@ -693,7 +698,8 @@ class ClientPlatformService:
             if first_message:
                 # Named before the cut is published, so pages re-reading it see the name (B230).
                 from row_bot.application.conversation_naming import name_first_message
-                name_first_message(conversation_id, text)
+                keep_going = bool(shown) and shown["note"] == "keep_going"
+                name_first_message(conversation_id, shown["text"] if keep_going else text, reply_too=not keep_going)
             # Admission is already durable at this point. Publish that exact
             # checkpoint cut before exposing the running generation so every
             # client can adopt the submitted user row without waiting for the
@@ -739,11 +745,16 @@ class ClientPlatformService:
             if handle.producer_done.is_set():
                 return
             conversation_id = handle.conversation_id
-            status = "stopped" if handle.cancel_scope.is_cancelled() else status
+            cancelled = handle.cancel_scope.is_cancelled()
+            status = "stopped" if cancelled else status
             with _turn_end_step(conversation_id, "keeping what the person sent meanwhile"):
                 self._keep_read_messages(handle)
-            if status == "stopped":
-                self._keep_stopped_reply(handle)
+            if cancelled and handle.cancel_scope.reason == "shutdown" and not self._answered(handle):
+                # Row-Bot closed while it answered: nobody pressed Stop, so the chat offers to go on, as after a
+                # crash (``admissions.recover``).
+                status = "interrupted"
+            if cancelled:
+                self._keep_stopped_reply(handle, cut=status == "interrupted")
             if status not in {"completed", "waiting_approval"}:
                 self._answer_open_calls(conversation_id, status)
             # Clients reset on a checkpoint installed below and resubscribe
@@ -835,7 +846,21 @@ class ClientPlatformService:
                 threads.append_checkpoint_messages(handle.conversation_id, lost)
         handle.read_messages = []
 
-    def _keep_stopped_reply(self, handle: Any) -> None:
+    @staticmethod
+    def _answered(handle: Any) -> bool:
+        """The turn's own answer is already saved: only its wrap-up was cut short."""
+        from row_bot import threads
+        if not handle.segment_committed:
+            return False
+        try:
+            messages = threads.get_latest_checkpoint_messages(handle.conversation_id)
+        except Exception:
+            _LOG.warning("Whether %s was answered could not be read", handle.conversation_id, exc_info=True)
+            return False
+        last = messages[-1] if messages else None
+        return getattr(last, "type", "") == "ai" and not getattr(last, "tool_calls", None)
+
+    def _keep_stopped_reply(self, handle: Any, *, cut: bool = False) -> None:
         """Stop keeps the reply streamed so far (B149).
 
         The model's message is only saved when its step completes, so a stop
@@ -843,10 +868,12 @@ class ClientPlatformService:
         The current segment's text becomes the assistant's reply, marked as
         stopped; a segment whose message was already saved (a tool-calling
         step, or one that finished just before Stop) is left as it is.
+        ``cut``: Row-Bot closed, so Resume goes on from these words (``turn_context.CUT_REPLY_KEY``).
         """
         from langchain_core.messages import AIMessage
         from row_bot import threads
         from row_bot.application.live_content import read_text
+        from row_bot.turn_context import CUT_REPLY_KEY
         conversation_id = handle.conversation_id
         if not handle.segment_id or handle.segment_committed:
             return
@@ -864,7 +891,8 @@ class ClientPlatformService:
             identity = str(uuid.uuid5(uuid.NAMESPACE_URL,
                                       f"row-bot:stopped:{handle.submission_id or handle.pass_id}"))
             threads.append_checkpoint_messages(conversation_id, [AIMessage(
-                id=identity, content=text + _STOPPED_MARKER)])
+                id=identity, content=text + _STOPPED_MARKER,
+                additional_kwargs={CUT_REPLY_KEY: True} if cut else {})])
         except Exception:
             _LOG.warning("A stopped reply could not be kept for %s", conversation_id, exc_info=True)
 
@@ -953,6 +981,7 @@ class ClientPlatformService:
         row: dict | None = None,
         resources: ResourceSnapshot | None = None,
         live_projects: set[str] | None = None,
+        ended: str | None = None,
     ) -> dict:
         # A listing page passes each row's metadata and bindings, read for the whole page at once.
         row = row if row is not None else self._metadata(conversation_id)
@@ -980,6 +1009,9 @@ class ClientPlatformService:
         else:
             if keep_going.get("status") == "blocked" and orchestration_activity.get("state") != "active":
                 orchestration_activity = {"state": "attention", "phase": "goal_needs_you"}
+        if ended is None:
+            from row_bot.coordinated_chats import ended_early
+            ended = ended_early([conversation_id]).get(conversation_id, "")
         project = str(row.get("chat_project_id") or "")
         if project and live_projects is None:
             from row_bot.chat_projects import live_project_ids
@@ -1003,7 +1035,8 @@ class ClientPlatformService:
                 ),
                 "generation_state": [h.view() for h in self.registry.active(conversation_id)],
                 "resource_bindings": [asdict(binding) for binding in resources.bindings],
-                "keep_going": keep_going or None}
+                "keep_going": keep_going or None,
+                "last_turn": ended or None}
 
     @staticmethod
     def _fork_origin(source_id: str) -> dict | None:
@@ -1099,6 +1132,8 @@ class ClientPlatformService:
         runs = self._keep_going_runs([row[0] for row in selected])
         from row_bot.linked_conversations import started_from as linked_sources
         sources = linked_sources([row[0] for row in selected])
+        from row_bot.coordinated_chats import ended_early
+        ended = ended_early([row[0] for row in selected])
         # The page's metadata and bindings in two reads, not two connections per conversation.
         metadata: dict[str, dict] = {}
         if selected:
@@ -1122,7 +1157,8 @@ class ClientPlatformService:
                          orchestration_activity=activity.get(row[0], {}),
                          awaiting_approval=row[0] in awaiting, keep_going=runs.get(row[0], {}),
                          started_from=sources.get(row[0], ""), row=metadata[row[0]],
-                         resources=bindings[row[0]], live_projects=live_projects))
+                         resources=bindings[row[0]], live_projects=live_projects,
+                         ended=ended.get(row[0], "")))
         return {"items": items, "has_more": more,
                 "next_cursor": base64.urlsafe_b64encode(json.dumps([revision, [selected[-1][1], selected[-1][2], selected[-1][0]]]).encode()).decode() if more else None}
 
@@ -1463,7 +1499,7 @@ class ClientPlatformService:
                 replay = admissions.claim_command(owner_id, idempotency_key, command, target,
                     initial_result={"_submission_id": str(submission)} if sending and submission else None)
                 if replay is not None:
-                    return {key: value for key, value in replay.items() if key not in {"_empty_workspace", "_clone_workspace", "draft_workspace"}}
+                    return {key: value for key, value in replay.items() if key not in _SETUP_PRIVATE}
                 claimed = True
                 if validate:
                     validate()
@@ -1492,7 +1528,7 @@ class ClientPlatformService:
                     )
                 result["command_id"] = command["command_id"]
                 admissions.complete_command(owner_id, idempotency_key, result)
-                return {key: value for key, value in result.items() if key not in {"_empty_workspace", "_clone_workspace", "draft_workspace"}}
+                return {key: value for key, value in result.items() if key not in _SETUP_PRIVATE}
             except admissions.AdmissionError as exc:
                 if str(exc) == "operation_uncertain" and command["type"] == "conversation.create":
                     recovered = self.receipt(owner_id, command["command_id"])
@@ -1851,8 +1887,10 @@ class ClientPlatformService:
                 return {"conversation_id": target, "status": "DeleteCompleted"}
             result = delete_thread(target)
             if result.deleted:
+                from row_bot import waiting_changes
                 from row_bot.application import approval_grants
                 approval_grants.end_chat(target)
+                waiting_changes.end_chat(target)
             return {
                 "conversation_id": target,
                 "status": "DeleteCompleted" if result.deleted else "DeleteBlocked",
@@ -2030,8 +2068,11 @@ class ClientPlatformService:
             level_since = level_since if since is None else since
         # A turn that works on a stricter conversation's message is held to that one's level, and stays so after a card.
         level_limit = (followup.level_limit if followup is not None
-                       else str(_accepted_config(conversation_id).get("level_limit") or "") if resume and started_by != ""
+                       else str(_accepted_config(conversation_id).get("level_limit") or "") if resume
                        else str(frozen_config.get("level_limit") or "") if queue_record is None else "")
+        # In a sandbox: the level of the chat that sent this message or answer, beside the one the turn had.
+        if sent_for := str((approval_context or {} if resume else payload).get("level_limit") or ""):
+            level_limit = stricter_approval_mode(level_limit, sent_for) if level_limit else sent_for
         if level_limit:
             row = {**row, "approval_mode": stricter_approval_mode(row.get("approval_mode"), level_limit)}
         runtime_mode = row.get("client_runtime_mode") or "agent"
@@ -2217,6 +2258,8 @@ class ClientPlatformService:
             # A press on a surface's button: like a page's Send, the chat shows the button's words and the agent
             # reads A2UI's action message; its note keeps it from ever approving a tool call.
             text, shown = pressed[0], {"text": pressed[1], "note": "surface"}
+        if followup is not None and followup.persons:
+            shown = {"text": followup.shown, "note": "keep_going"}
         if page_id:
             # The person's Send to Row-Bot under a page (N5): its decisions, written by Row-Bot from the page
             # (never the client's words), move to sent now and come back if the message isn't admitted.
@@ -2292,6 +2335,7 @@ class ClientPlatformService:
             answered_later = False  # By the turn that waits for its agents.
             error_text = ""  # A provider limit here makes a goal wait (B244).
             sign_in = ""  # Why, when its model isn't signed in: trying again can't help.
+            broke_off = False  # It ended in an exception, which no event told Buddy.
             started_goal = None
             _buddy(conversation_id, "generation.started", "Thinking")
 
@@ -2439,6 +2483,7 @@ class ClientPlatformService:
             except InterruptedError:
                 status = "stopped"
             except Exception as exc:
+                broke_off = True
                 from row_bot.providers.runtime import ProviderSignInRequired
                 if isinstance(exc, ProviderSignInRequired):
                     # Not just "interrupted · Resume": resuming fails the same way until the person signs in again.
@@ -2455,6 +2500,9 @@ class ClientPlatformService:
                 if handle.cancel_scope.is_cancelled():
                     status = "stopped"
                     _buddy(conversation_id, "generation.stopped", "Stopped")
+                elif broke_off and status == "interrupted":
+                    # Or Buddy goes on "Thinking" for minutes after the chat has said it failed.
+                    _buddy(conversation_id, "generation.error", "Error")
                 try:
                     from row_bot.application.client_computer_controls import release_after_turn
                     release_after_turn(conversation_id, generation_id, status)
@@ -2479,7 +2527,8 @@ class ClientPlatformService:
                                             error_text=error_text,
                                             followup_kind=followup.kind if followup is not None else "",
                                             followup_depth=followup.depth if followup is not None else 0,
-                                            used_tools=used_tools, answered_later=answered_later, service=self)
+                                            used_tools=used_tools, answered_later=answered_later, service=self,
+                                            level_limit=level_limit)
                 with _turn_end_step(conversation_id, "the workflow's run"):
                     # A workflow's run moves on when its turn ends: its next message, or its outcome (F31).
                     from row_bot.workflow_turns import after_turn as after_workflow_turn, run_answer as answer_of
@@ -2760,8 +2809,11 @@ class ClientPlatformService:
             self.projection.publish(conversation_id, "generation.error", handle.refusal or {
                 "code": "generation_failed", "message": handle.failure_reason})
 
-    def get_approval(self, approval_id: str) -> dict:
-        from row_bot.application.approval_projection import project_approval_context
+    def get_approval(self, approval_id: str, *, whole: bool = False) -> dict:
+        """A waiting approval as its card shows it, and whether that is ``cut``. *whole*: with every word of what it
+        asks and what its files would change, for Review; ``cut`` is then only what Row-Bot itself doesn't have."""
+        from row_bot.application.approval_projection import (
+            SHORTENED, project_approval_context, waiting_file_changes, whole_cut)
         from row_bot.tasks import _get_conn
         with closing(_get_conn()) as conn:
             row = conn.execute("SELECT * FROM approval_requests WHERE id=?", (approval_id,)).fetchone()
@@ -2776,10 +2828,13 @@ class ClientPlatformService:
         # A delegated agent's request keeps its interrupts as a list, with the
         # reason in words beside them (B162).
         agent_request = row["resume_kind"] == "agent_run"
-        public_context = project_approval_context(
-            context.get("interrupts") if agent_request else context.get("interrupt"),
-            fallback_reason=str((context.get("reason") if agent_request else "") or row["message"] or ""),
-        )
+        interrupt = context.get("interrupts") if agent_request else context.get("interrupt")
+        fallback = str((context.get("reason") if agent_request else "") or row["message"] or "")
+        full = project_approval_context(interrupt, fallback_reason=fallback, whole=True)
+        public_context = full if whole else project_approval_context(interrupt, fallback_reason=fallback)
+        changes = waiting_file_changes(interrupt)
+        cut = whole_cut(interrupt, full) or not whole and (
+            bool(changes) or any(public_context.get(key) != full.get(key) for key in SHORTENED))
         from row_bot.application.approval_grants import approval_kinds
         asked = context.get("interrupt")
         # Approving an app tool that uses credits already covers it for the chat: there is nothing more to allow.
@@ -2794,6 +2849,10 @@ class ClientPlatformService:
                 "requested_at": row["requested_at"], "repeatable": repeatable, "rule_eligible": rule_eligible,
                 "expires_at": row["timeout_at"], "summary": str(row["message"] or "Review the pending action.")[:4096],
                 "policy_revision": "1", "action_digest": admissions.keyed_digest(dict(row)),
+                # Said only when there is something to say: a page still open from before an update takes no field it
+                # doesn't know, so it goes on answering every request that its card shows whole.
+                **({"changes": changes} if whole and changes else {}),
+                **({"cut": True} if cut else {}),
                 **public_context}
 
     @staticmethod
@@ -2877,7 +2936,8 @@ class ClientPlatformService:
             return {"approval_id": approval_id, "conversation_id": str(row["source_thread_id"]),
                     "status": "accepted"}
         if row["resume_kind"] == "conversation" and asked is not None:
-            return self._answer_question_locked(approval_id, row, asked, answer, runtime_surface=runtime_surface)
+            return self._answer_question_locked(approval_id, row, asked, answer, runtime_surface=runtime_surface,
+                                                level_limit=payload.get("level_limit"))
         if row["resume_kind"] == "conversation":
             conversation_id = str(row["source_thread_id"])
             approved = payload.get("decision") == "approve"
@@ -2914,6 +2974,7 @@ class ClientPlatformService:
                         else {"interrupt_ids": context["interrupt_ids"]})
             result = self._go_on(approval_id, conversation_id, context,
                                  approval_context={"approved": approved, **answered,
+                                                   "level_limit": payload.get("level_limit"),
                                                    "pass_id": context.get("pass_id"),
                                                    "paused_generation_id": context.get("generation_id"),
                                                    "generation_id": lease_generation,
@@ -2962,7 +3023,7 @@ class ClientPlatformService:
                      if pass_id and handle.pass_id == pass_id), None)
 
     def _answer_question_locked(self, approval_id: str, row: Any, asked: dict, answer: dict, *,
-                                runtime_surface: str) -> dict:
+                                runtime_surface: str, level_limit: str | None = None) -> dict:
         """The person answered (or skipped) Row-Bot's question in a conversation: only the question goes on (N4).
 
         Never an approval: the turn resumes the question's own interrupt with the answer, and any action asked
@@ -2988,6 +3049,7 @@ class ClientPlatformService:
                "Answered" if answered else "Skipped", approval_id=approval_id)
         result = self._go_on(approval_id, conversation_id, context,
                              approval_context={"approved": True, "interrupt_ids": context["interrupt_ids"],
+                                               "level_limit": level_limit,
                                                "resume_values": resume_values,
                                                "pass_id": context.get("pass_id"),
                                                "paused_generation_id": context.get("generation_id"),

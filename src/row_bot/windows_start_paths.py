@@ -2,8 +2,10 @@
 
 CreateProcess refuses a program whose path is longer than 259 characters (WinError 206, "The filename
 or extension is too long") and a working folder longer than 258 (WinError 267, "The directory name is
-invalid"). A deep data folder or models folder puts Row-Bot's own programs past those limits. Row-Bot
-keeps its own folder names short (``short_name``) and, before it starts anything, checks both paths
+invalid"). A library the program loads (a .dll or .pyd) may be only 250 long: past that the program ends at once
+(0xC0000106) or says "The filename or extension is too long", so a program with libraries beside it needs a
+shorter folder than its own path suggests (U54). A deep data folder or models folder puts Row-Bot's own programs past those limits. Row-Bot
+keeps its own folder names short (``short_name``) and, before it starts anything, checks these paths
 (``check_start``): when one is too long it says so in plain words, with what to do, instead of the
 Windows error. The words name lengths, never the paths.
 """
@@ -11,10 +13,15 @@ from __future__ import annotations
 
 import hashlib
 import os
+import platform
 from pathlib import Path
 
 PROGRAM_LIMIT = 259
 FOLDER_LIMIT = 258
+LIBRARY_LIMIT = 250
+# The longest name among Python's own libraries, and the longest one asyncio loads.
+PYTHON_LONGEST_LIBRARY = "_multiprocessing.pyd"
+PYTHON_ASYNCIO_LIBRARY = "_overlapped.pyd"
 _ROOM = 100  # For the paths inside a folder whose name isn't shortened.
 SHORT_NAME_LENGTH = 12
 _WINDOWS = os.name == "nt"
@@ -40,10 +47,21 @@ def leaves_room(folder: str | Path) -> bool:
     return not _WINDOWS or len(str(Path(folder).absolute())) <= FOLDER_LIMIT - _ROOM
 
 
-def excess(*, program: str | Path | None = None, folder: str | Path | None = None) -> tuple[str, int, int] | None:
-    """``(the path, its length, the limit)`` of the path furthest over its limit, or None when both fit."""
+def managed_python(root: str | Path, version: str) -> dict[str, Path]:
+    """The ``program`` and ``library`` paths of the Python that uv will put in ``root``: it makes the folder
+    ``cpython-<version>-windows-<machine>-none``, with the libraries in ``DLLs``."""
+    machine = "aarch64" if platform.machine().lower() in {"arm64", "aarch64"} else "x86_64"
+    # The patch number isn't known before uv picks it: two digits, the longest it has been.
+    folder = Path(root).absolute() / f"cpython-{version}.99-windows-{machine}-none"
+    return {"program": folder / "python.exe", "library": folder / "DLLs" / PYTHON_LONGEST_LIBRARY}
+
+
+def excess(*, program: str | Path | None = None, folder: str | Path | None = None,
+           library: str | Path | None = None) -> tuple[str, int, int] | None:
+    """``(the path, its length, the limit)`` of the path furthest over its limit, or None when all fit. ``library`` is
+    the longest path among the libraries the program loads."""
     worst = None
-    for path, limit in ((program, PROGRAM_LIMIT), (folder, FOLDER_LIMIT)):
+    for path, limit in ((program, PROGRAM_LIMIT), (folder, FOLDER_LIMIT), (library, LIBRARY_LIMIT)):
         if path is None:
             continue
         text = str(path)
@@ -102,24 +120,26 @@ def advice(path: str | Path, over: int | None = None) -> str:
     return f"Move Row-Bot's data folder to a shorter path{size}, such as C:\\RowBot (set ROW_BOT_DATA_DIR to it)."
 
 
-def refusal(what: str, *, program: str | Path | None = None, folder: str | Path | None = None) -> str | None:
+def refusal(what: str, *, program: str | Path | None = None, folder: str | Path | None = None,
+            library: str | Path | None = None) -> str | None:
     """The plain reason Windows would refuse to start ``what`` from these paths, or None when it can.
 
     Only on Windows: elsewhere there is no such limit.
     """
     if not _WINDOWS:
         return None
-    worst = excess(program=program, folder=folder)
+    worst = excess(program=program, folder=folder, library=library)
     if worst is None:
         return None
     path, length, limit = worst
-    kind = "program's path" if limit == PROGRAM_LIMIT and str(program) == path else "folder path"
+    kind = {PROGRAM_LIMIT: "program's path", LIBRARY_LIMIT: "longest file's path"}.get(limit, "folder path")
     return (f"Row-Bot can't start {what}: its {kind} is {length} characters, longer than Windows allows ({limit}). "
             + advice(path, length - limit))
 
 
-def check_start(what: str, *, program: str | Path | None = None, folder: str | Path | None = None) -> None:
+def check_start(what: str, *, program: str | Path | None = None, folder: str | Path | None = None,
+                library: str | Path | None = None) -> None:
     """Raise ``StartPathTooLong`` with the plain reason when Windows would refuse to start ``what``."""
-    reason = refusal(what, program=program, folder=folder)
+    reason = refusal(what, program=program, folder=folder, library=library)
     if reason is not None:
         raise StartPathTooLong(reason)

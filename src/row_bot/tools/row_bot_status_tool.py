@@ -962,7 +962,7 @@ def _query_goals() -> str:
             if str(goal.get("status") or "") not in GOAL_TERMINAL_STATUSES
         ]
         lines = [
-            "**Goals**",
+            "**Keep going**",
             f"- Current goals: {len(current_goals)} active/attention from {len(sampled_goals)} sampled",
             f"- By status: {_counts_by(sampled_goals, 'status')}",
         ]
@@ -1007,7 +1007,7 @@ def _query_goals() -> str:
             lines.append(f"- ... and {len(current_goals) - 8} more current goals")
         return "\n".join(lines)
     except Exception as exc:
-        return f"**Goals**\nError: {exc}"
+        return f"**Keep going**\nError: {exc}"
 
 
 def _query_logs() -> str:

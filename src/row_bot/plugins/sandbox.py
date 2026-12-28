@@ -334,6 +334,9 @@ def _embedded_runtime() -> pathlib.Path | None:
     return base if pth.is_file() else None
 
 
+_PRIVATE_COPY = "row-bot-runtime = private-copy"
+
+
 def _create_private_runtime(environment: pathlib.Path, base: pathlib.Path) -> None:
     """A private copy of the embeddable interpreter whose ._pth names only its own files.
 
@@ -359,7 +362,15 @@ def _create_private_runtime(environment: pathlib.Path, base: pathlib.Path) -> No
     (environment / "pyvenv.cfg").write_text(
         "include-system-site-packages = false\n"
         f"version = {platform.python_version()}\n"
-        "row-bot-runtime = private-copy\n", encoding="utf-8", newline="\n")
+        f"{_PRIVATE_COPY}\n", encoding="utf-8", newline="\n")
+
+
+def is_private_runtime(environment: pathlib.Path) -> bool:
+    """Whether an environment holds its own whole Python (``_create_private_runtime``), libraries and all."""
+    try:
+        return _PRIVATE_COPY in (environment / "pyvenv.cfg").read_text(encoding="utf-8").splitlines()
+    except (OSError, ValueError):
+        return False
 
 
 def _copy_shared_library(environment: pathlib.Path) -> None:

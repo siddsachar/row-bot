@@ -28,9 +28,19 @@ import type {
   WriteTarget,
 } from '../../api/types';
 import { clientError, rejectedBeforeRunning } from '../../api/errors';
+import { networkFailure } from '../../api/network-failure';
 import { usePlace } from '../../api/place';
+import { typingAheadFor, useTypedAhead } from './typed-ahead';
 import { unbindWithUndo } from './resource-unbind';
+import {
+  NeverSentError,
+  sendKept,
+  settleKept,
+  stillGoes,
+  useOnceBack,
+} from './unanswered';
 import { DELETE_WORDS, deleteWithUndo } from './delete-with-undo';
+import { useClearsOnceBack } from './lost-line-error';
 import { useClientState, useRuntime } from '../../runtime';
 import type { FilePickerOptions } from '../../platform/types';
 import {
@@ -38,7 +48,7 @@ import {
   useSettledIdentity,
   useShellSettled,
 } from '../../shell-settled';
-import { useNoticeClearance } from '../../ui/notice-clearance';
+import { noticesAbove, useNoticeClearance } from '../../ui/notice-clearance';
 import { useOverlay } from '../../ui/overlays';
 import { fitField, stableGutterWidth, useTouchFirst } from '../../ui/use-media';
 import { useLargeText } from '../../ui/text-size';
@@ -197,6 +207,7 @@ import {
   carriedOnAfterSetup,
   foldLive,
   finishedLiveSteps,
+  isPersonsMessage,
   keepUnchanged,
   liveMedia,
   liveTurn,
@@ -423,6 +434,13 @@ const signInFrom = (reason: string) =>
 const neverRan = (error: ClientError, checking: boolean) =>
   rejectedBeforeRunning(error) && !(checking && error.code === 'not_found');
 
+/** Whether the box still says what was sent from it: only then may it go again by itself. */
+const sameDraft = (now: SentDraft, then: SentDraft) =>
+  now.text === then.text &&
+  now.attachments.map((item) => item.attachment_ref).join() ===
+    then.attachments.map((item) => item.attachment_ref).join();
+type SentDraft = { text: string; attachments: { attachment_ref: string }[] };
+
 export default function Conversation({
   onPanel,
   completedDesignId,
@@ -452,7 +470,7 @@ export default function Conversation({
   newChatOpening?: boolean;
   focusConversationId?: string | null;
   onComposerFocused?: () => void;
-  firstPrompt?: { conversationId: string; text: string } | null;
+  firstPrompt?: { conversationId: string; text: string; at: number } | null;
   onFirstPromptConsumed?: (conversationId: string) => void;
   /** Legacy alias for contextPlacement="compact". */
   compactContext?: boolean;
@@ -629,6 +647,7 @@ export default function Conversation({
       ),
     [],
   );
+  useClearsOnceBack(controller, error?.message, () => setError(''));
   const [pending, setPending] = useState<{
     conversation: string;
     id: string;
@@ -679,6 +698,7 @@ export default function Conversation({
   const [openingPrompt, setOpeningPrompt] = useState<{
     conversationId: string;
     text: string;
+    at: number;
     /** An approval just answered: the message goes once the turn has moved on from it. */
     answered?: string;
   } | null>(null);
@@ -686,6 +706,9 @@ export default function Conversation({
   const [forkPrompt, setForkPrompt] = useState<{
     conversationId: string;
     text: string;
+    /** The edited message started Keep going: so does the new one. */
+    keepGoing?: boolean;
+    at: number;
   } | null>(null);
   useEffect(() => {
     receiptAlive.current = true;
@@ -1082,6 +1105,15 @@ export default function Conversation({
           }
         : null;
   const stillUnknown = toCheck?.claim.commandId === checked;
+  // Lost on its way: found out once Row-Bot can be reached. One this page sent goes again; one from before a
+  // reload is only asked about.
+  useOnceBack(
+    state.status === 'ready',
+    toCheck ? toCheck.claim.commandId : '',
+    () => {
+      if (toCheck && !busy && !receiptOperation.current) void check(toCheck);
+    },
+  );
   const composerStateReason = checkSteering
     ? 'Checking whether your waiting message went through before another message can be sent.'
     : checkSubmit
@@ -1406,6 +1438,27 @@ export default function Conversation({
     });
   }
 
+  const skillReceipt = (claim: PendingCommand) =>
+    controller.receipt(claim.commandId).catch((cause: unknown) => {
+      if (clientError(cause).code === 'not_found') return null;
+      throw cause;
+    });
+  // Back after a lost line, what became of a skill change is found out without a press.
+  useOnceBack(
+    state.status === 'ready',
+    pendingSkill && !composerBusy ? pendingSkill.commandId : '',
+    () => {
+      if (!pendingSkill) return;
+      void skillReceipt(pendingSkill).then(
+        (receipt) => {
+          if (receipt?.status === 'admitting') return;
+          commandReceipts.clear(skillKey, pendingSkill.commandId);
+          void controller.refreshWorkspace();
+        },
+        () => undefined,
+      );
+    },
+  );
   async function skillAction(
     skillActionName: 'activate' | 'remove' | 'reset',
     skillId = '',
@@ -1421,25 +1474,31 @@ export default function Conversation({
     setComposerBusy(true);
     try {
       let claim: PendingCommand | null = commandReceipts.read(skillKey);
-      const checking = Boolean(claim);
+      // Whether the last change went through. One Row-Bot never got is let go: this press counts.
+      const known = claim && (await skillReceipt(claim));
+      const checking = Boolean(known);
+      if (claim && !known) {
+        commandReceipts.clear(skillKey, claim.commandId);
+        claim = null;
+      }
       if (!claim) {
         claim = { commandId: crypto.randomUUID(), steeringId: null };
         commandReceipts.reserve(skillKey, claim);
         setSkillClaim({ key: skillKey, claim });
       }
-      const receipt = checking
-        ? await controller.receipt(claim.commandId)
-        : await controller.intent(
-            id,
-            'conversation.skills',
-            {
-              action: skillActionName,
-              composer_revision: composerSnapshot.composer_revision,
-              skill_id: skillId,
-            },
-            state.conversation.revision,
-            claim.commandId,
-          );
+      const receipt =
+        known ||
+        (await controller.intent(
+          id,
+          'conversation.skills',
+          {
+            action: skillActionName,
+            composer_revision: composerSnapshot.composer_revision,
+            skill_id: skillId,
+          },
+          state.conversation.revision,
+          claim.commandId,
+        ));
       if (receipt.command_id !== claim.commandId)
         throw { code: 'operation_uncertain' };
       if (receipt.status !== 'completed' && receipt.status !== 'accepted') {
@@ -1483,9 +1542,18 @@ export default function Conversation({
   async function runSlashArgument({ command, argument }: SlashArgument) {
     if (!id || !state.workspace || !controls || !state.conversation) return;
     const target = id;
-    const clear = () => {
+    // The files in the message box when it was sent: Keep going takes them.
+    const files =
+      command.handler_kind === 'goal'
+        ? controller.getDraft(target).attachments
+        : [];
+    const clear = (sent: typeof files = []) => {
       const current = controller.getDraft(target);
-      controller.setDraft(target, { ...current, text: '' });
+      controller.setDraft(target, {
+        ...current,
+        text: '',
+        attachments: current.attachments.filter((item) => !sent.includes(item)),
+      });
     };
     // The chat's own thinking levels, for /reasoning and a helper on its model.
     const chatReasoning =
@@ -1587,6 +1655,10 @@ export default function Conversation({
           objective: start ? objective : null,
           reason: start ? null : '',
           ...(check ? { check_command: check } : {}),
+          // They show with the person's message, and the first step reads them.
+          ...(start && files.length
+            ? { attachment_refs: files.map((item) => item.attachment_ref) }
+            : {}),
         };
         const review = await controller.reviewGoal(target, payload);
         if (!review) throw { code: 'capability_unavailable' };
@@ -1601,7 +1673,7 @@ export default function Conversation({
             return;
           }
           resetKeepGoing(target);
-          clear();
+          clear(start ? files : []);
           // Starting needs no notice: the Keep going row shows it at once.
           if (start) setKeepGoing(false);
           else
@@ -1915,11 +1987,20 @@ export default function Conversation({
   }, [id, hasLiveTranscript]);
   useEffect(() => {
     // At once, not when the chat has opened: what somebody types meanwhile has nowhere else to go.
-    if (focusConversationId && focusConversationId === id) {
+    if (
+      focusConversationId &&
+      focusConversationId === id &&
+      !typingAheadFor(id)
+    ) {
       // Not again when the field already has it: typed before the chat finished opening, a second focus()
       // lands under the cursor, and WebKit restores the field's old selection late (the text went astray).
-      if (document.activeElement !== composerRef.current)
-        composerRef.current?.focus();
+      const field = composerRef.current;
+      if (field && document.activeElement !== field) {
+        field.focus();
+        // After what came along from Home or the open chat: a field given its text has its cursor before it.
+        if (document.activeElement === field)
+          field.setSelectionRange(field.value.length, field.value.length);
+      }
       // Not on screen yet, so it couldn't: once more when the chat has opened.
       if (
         document.activeElement === composerRef.current ||
@@ -1928,6 +2009,7 @@ export default function Conversation({
         onComposerFocused?.();
     }
   }, [id, state.loadingConversation, focusConversationId, onComposerFocused]);
+  useTypedAhead(id, composerRef, controller, onComposerFocused);
   useEffect(() => {
     if (!state.historyFocus || !state.history) return;
     const row = Array.from(
@@ -1964,9 +2046,15 @@ export default function Conversation({
       receiptAlive.current &&
       controller.getSelectionVersion() === selectedVersion &&
       controller.getSnapshot().handshake?.instance_id === instance;
+    // The line went just after the press: kept like a message lost on its way, not dropped or refused.
+    const lineLost = () => {
+      const now = controller.getSnapshot();
+      return !now.handshake && now.status !== 'unauthorized';
+    };
     receiptOperation.current = true;
     setBusy(true);
     setError('');
+    const pressedAt = Date.now();
     let claim: PendingCommand | null = null;
     let checking = false;
     let sendControls = controls;
@@ -1980,7 +2068,17 @@ export default function Conversation({
         // A model or mode change that is still saving goes first, so this
         // message carries it and the revision it made (B109).
         await controller.controlsSettled?.(target);
-        if (!current()) return;
+        if (
+          !(
+            current() ||
+            (lineLost() &&
+              receiptAlive.current &&
+              controller.getSelectionVersion() === selectedVersion)
+          ) ||
+          !stillGoes(pressedAt)
+        )
+          return;
+        if (!tapped && (await saysArrived(target))) return;
         const latest = controller.getSnapshot();
         if (latest.workspace?.conversation_id === target)
           sendControls = latest.workspace.controls;
@@ -2044,6 +2142,7 @@ export default function Conversation({
           return;
         left = true;
         cleared = false;
+        controller.messageArrived?.(target, sent.commandId);
         const captured = submittedDraft.current;
         if (
           captured?.commandId === sent.commandId &&
@@ -2069,35 +2168,47 @@ export default function Conversation({
           }
         }
       };
+      // What didn't come from the box (Retry, a reply's button) can't have been changed in it.
+      const fromBox = cleared;
+      const submit = async () => {
+        if (lineLost()) throw networkFailure();
+        return controller.intent(
+          target,
+          'conversation.submit',
+          {
+            submission_id: sent.steeringId,
+            text,
+            attachment_refs: capturedDraft!.attachments.map(
+              (a) => a.attachment_ref,
+            ),
+            model_selection: sendControls!.model_selection,
+            write_targets: targets,
+            // Retry runs the last message again in place, never a second copy of it.
+            ...(retry ? { retry: true } : {}),
+            // A reply button's words: marked as the person's tap on that reply (never a note from Row-Bot).
+            // A surface's button: Row-Bot writes the message from that surface (never approval).
+            // A product card's Buy: the browser stops at the shop's payment with the basket ready.
+            ...(tapped
+              ? 'surface' in tapped
+                ? { surface_action: tapped.surface }
+                : 'buy' in tapped
+                  ? { buy_press: true }
+                  : { tapped_choice: tapped }
+              : {}),
+          },
+          sendRevision,
+          sent.commandId,
+          { onReceipt: leaveComposer },
+        );
+      };
       const receipt = checking
-        ? await controller.receipt(claim.commandId)
-        : await controller.intent(
-            target,
-            'conversation.submit',
-            {
-              submission_id: claim.steeringId,
-              text,
-              attachment_refs: capturedDraft!.attachments.map(
-                (a) => a.attachment_ref,
-              ),
-              model_selection: sendControls!.model_selection,
-              write_targets: targets,
-              // Retry runs the last message again in place, never a second copy of it.
-              ...(retry ? { retry: true } : {}),
-              // A reply button's words: marked as the person's tap on that reply (never a note from Row-Bot).
-              // A surface's button: Row-Bot writes the message from that surface (never approval).
-              // A product card's Buy: the browser stops at the shop's payment with the basket ready.
-              ...(tapped
-                ? 'surface' in tapped
-                  ? { surface_action: tapped.surface }
-                  : 'buy' in tapped
-                    ? { buy_press: true }
-                    : { tapped_choice: tapped }
-                : {}),
-            },
-            sendRevision,
-            claim.commandId,
-            { onReceipt: leaveComposer },
+        ? await settleKept(controller, sent.commandId)
+        : await sendKept(
+            sent.commandId,
+            submit,
+            () =>
+              !fromBox ||
+              sameDraft(controller.getDraft(target), capturedDraft!),
           );
       if (
         receipt.command_id !== claim.commandId ||
@@ -2124,7 +2235,10 @@ export default function Conversation({
       if (current()) {
         const safe = clientError(cause);
         if (cause instanceof ReceiptStorageError) setError(cause.message);
-        else if (claim && neverRan(safe, checking)) {
+        else if (claim && cause instanceof NeverSentError) {
+          dropClaim(scope, claim.commandId);
+          setError(cause.message);
+        } else if (claim && neverRan(safe, checking)) {
           // The server refused before anything ran (a message waiting, a
           // run in progress, no model...): nothing can be duplicated, so
           // the request is dropped instead of blocking the composer (B107).
@@ -2140,7 +2254,9 @@ export default function Conversation({
     } finally {
       // Not taken: back in its conversation's composer, even after switching away.
       restoreComposer();
-      if (claim) controller.releaseSending?.(target, claim.commandId);
+      // Still in doubt, a page opened after this one finds out, and takes the text out again.
+      if (claim && commandReceipts.read(scope)?.commandId !== claim.commandId)
+        controller.releaseSending?.(target, claim.commandId);
       receiptOperation.current = false;
       if (receiptAlive.current) setBusy(false);
     }
@@ -2160,6 +2276,7 @@ export default function Conversation({
             }
           : captured.value,
       );
+      controller.sendingBack?.(target, claim.commandId);
     }
   }
   /** Whether a file is still on its way, saying so: the message would go without it. */
@@ -2218,6 +2335,7 @@ export default function Conversation({
     retry = false,
     questionChecked = false,
     tapped?: Tapped,
+    keepsGoing = false,
   ) {
     const outgoing = example ? { text: example, attachments } : draft;
     // New chat is opening: what was typed goes with it, not into this chat (F17).
@@ -2256,14 +2374,24 @@ export default function Conversation({
       outgoing.text.trim() &&
       (!historyReady || state.workspace?.conversation_id !== id)
     ) {
-      setOpeningPrompt({ conversationId: id, text: outgoing.text });
+      setOpeningPrompt({
+        conversationId: id,
+        text: outgoing.text,
+        at: Date.now(),
+      });
       return;
     }
     // "/goal Ship the docs", "/reasoning high", "/profile writer",
     // "/agent <task>" run here instead of reaching the model as text (B112).
+    // A message brought from Home can go as the chat opens, before the snapshot
+    // below has caught up with what the chat just read.
+    const opened = state.workspace?.composer;
+    const commands =
+      (composerSnapshot ?? (opened?.conversation_id === id ? opened : null))
+        ?.commands ?? [];
     const withArgument = example
       ? null
-      : slashArgument(outgoing.text, composerSnapshot?.commands ?? []);
+      : slashArgument(outgoing.text, commands);
     // A watch on a public page or a command needs no model (W8): it is set
     // even while the chat's model can't answer. One the model must set (a
     // question, or a command that needs approval) still waits for it.
@@ -2315,11 +2443,11 @@ export default function Conversation({
       return;
     }
     // With ∞ on, the message is what to keep going on (5.6 K1).
-    const keepGoingCommand = composerSnapshot?.commands.find(
+    const keepGoingCommand = commands.find(
       (command) => command.handler_kind === 'goal',
     );
     if (
-      keepGoing &&
+      (keepGoing || keepsGoing) &&
       keepGoingCommand &&
       !outgoing.text.trim().startsWith('/')
     ) {
@@ -2404,6 +2532,7 @@ export default function Conversation({
         setOpeningPrompt({
           conversationId: target,
           text: controller.getDraft(target).text,
+          at: Date.now(),
           answered: approvalId,
         });
       else setError(problem.message);
@@ -2433,6 +2562,11 @@ export default function Conversation({
       return;
     }
     if (!historyReady || !workspaceOpen) return;
+    // Pressed too long ago: it stays in the box.
+    if (!stillGoes(openingPrompt.at)) {
+      setOpeningPrompt(null);
+      return;
+    }
     if (openingPrompt.answered && openingPrompt.answered === waitingId) {
       // A card that ran out of time leaves its turn waiting: the message takes its place.
       const late = setTimeout(() => sendOpeningPrompt(true), 3000);
@@ -2488,7 +2622,7 @@ export default function Conversation({
       return;
     firstPromptSent.current = id;
     onFirstPromptConsumed?.(id);
-    sendFirstPrompt();
+    if (stillGoes(firstPrompt.at)) sendFirstPrompt();
   }, [
     firstPrompt,
     id,
@@ -2506,7 +2640,9 @@ export default function Conversation({
   ]);
   // Edit and resend (B5) sends the edited text through the normal send, in
   // the new conversation, with the edited message's files.
-  const sendForkPrompt = useEffectEvent(() => send());
+  const sendForkPrompt = useEffectEvent((keepsGoing: boolean) =>
+    send(undefined, false, [], false, false, undefined, keepsGoing),
+  );
   useEffect(() => {
     if (
       !forkPrompt ||
@@ -2524,7 +2660,9 @@ export default function Conversation({
     )
       return;
     setForkPrompt(null);
-    sendForkPrompt();
+    if (stillGoes(forkPrompt.at)) sendForkPrompt(Boolean(forkPrompt.keepGoing));
+    // Too long ago to go by itself: it waits in the box, still to keep going on.
+    else if (forkPrompt.keepGoing) setKeepGoing(true);
   }, [
     forkPrompt,
     id,
@@ -2620,14 +2758,17 @@ export default function Conversation({
       }
       setResumeClaim({ key: scope, claim });
       setError('');
+      const { commandId } = claim;
       const result = checking
-        ? await controller.receipt(claim.commandId)
-        : await controller.intent(
-            target,
-            'conversation.resume',
-            { model_selection: controls?.model_selection },
-            state.conversation!.revision,
-            claim.commandId,
+        ? await settleKept(controller, commandId)
+        : await sendKept(commandId, () =>
+            controller.intent(
+              target,
+              'conversation.resume',
+              { model_selection: controls?.model_selection },
+              state.conversation!.revision,
+              commandId,
+            ),
           );
       if (
         result.command_id !== claim.commandId ||
@@ -2652,7 +2793,10 @@ export default function Conversation({
       if (current()) {
         const safe = clientError(cause);
         if (cause instanceof ReceiptStorageError) setError(cause.message);
-        else if (claim && neverRan(safe, checking)) {
+        else if (claim && cause instanceof NeverSentError) {
+          dropClaim(scope, claim.commandId);
+          setError(cause.message);
+        } else if (claim && neverRan(safe, checking)) {
           dropClaim(scope, claim.commandId);
           setError(safe);
         } else setError(claim ? '' : safe);
@@ -2661,6 +2805,14 @@ export default function Conversation({
       receiptOperation.current = false;
       if (receiptAlive.current) setBusy(false);
     }
+  }
+  /** The text in the box is a message that arrived after all: it isn't sent again. */
+  async function saysArrived(target: string) {
+    if (!(await controller.arrivedMeanwhile?.(target))) return false;
+    overlay.notify(
+      'Your message had already arrived, so it wasn’t sent again.',
+    );
+    return true;
   }
   async function queueMessage() {
     if (!id || !steeringKey || busy || receiptOperation.current) return;
@@ -2692,6 +2844,7 @@ export default function Conversation({
           setUnknown({ key: submitKey, claim: submission });
           return;
         }
+        if (await saysArrived(target)) return;
         const captured = controller.getDraft(target);
         if (!captured.text.trim() || captured.text.length > 16000) {
           if (current())
@@ -2714,20 +2867,26 @@ export default function Conversation({
       setSteeringClaim({ key: scope, claim });
       setError('');
       const captured = steeringDraft.current;
+      const { commandId, steeringId } = claim;
       const result = checking
-        ? await controller.receipt(claim.commandId)
-        : await controller.intent(
-            target,
-            'conversation.steer',
-            {
-              steering_id: claim.steeringId,
-              text: captured!.value.text,
-              attachment_refs: captured!.value.attachments.map(
-                (item) => item.attachment_ref,
+        ? await settleKept(controller, commandId)
+        : await sendKept(
+            commandId,
+            () =>
+              controller.intent(
+                target,
+                'conversation.steer',
+                {
+                  steering_id: steeringId,
+                  text: captured!.value.text,
+                  attachment_refs: captured!.value.attachments.map(
+                    (item) => item.attachment_ref,
+                  ),
+                },
+                state.conversation!.revision,
+                commandId,
               ),
-            },
-            state.conversation!.revision,
-            claim.commandId,
+            () => sameDraft(controller.getDraft(target), captured!.value),
           );
       if (
         result.command_id !== claim.commandId ||
@@ -2765,7 +2924,10 @@ export default function Conversation({
       if (current()) {
         const safe = clientError(cause);
         if (cause instanceof ReceiptStorageError) setError(cause.message);
-        else if (claim && neverRan(safe, checking)) {
+        else if (claim && cause instanceof NeverSentError) {
+          dropClaim(scope, claim.commandId);
+          setError(cause.message);
+        } else if (claim && neverRan(safe, checking)) {
           dropClaim(scope, claim.commandId);
           setError(safe);
         } else setError(claim ? '' : safe);
@@ -2788,6 +2950,7 @@ export default function Conversation({
       return;
     }
     if (scope === submitKey) {
+      controller.releaseSending?.(id!, commandId);
       setUnknown(null);
       setPending(null);
     }
@@ -3237,6 +3400,7 @@ export default function Conversation({
       )}
       outputs={madeOutputs?.items ?? []}
       workingCount={madeOutputs?.counts?.working ?? 0}
+      attachedFiles={madeOutputs?.added ?? []}
       deletedFiles={madeOutputs?.deleted ?? []}
       outputsRefresh={outputsRefresh}
       completedDesignId={completedDesignId}
@@ -3473,16 +3637,18 @@ export default function Conversation({
   // Retry and Send again resend the last message as it was (its words and
   // its files, never the files' names as text, B136), marked a retry so the server runs it again in place. A follow-up note is
   // the server continuing, not something the person sent. A message sent from a page is the person's: the server runs
-  // it again as it was, from the page (N5).
+  // it again as it was, from the page (N5). One that started Keep going isn't sent again as an ordinary message:
+  // its own row above the message box goes on with it.
   const lastUser = useMemo(() => {
     for (let index = items.length - 1; index >= 0; index -= 1)
       if (
         items[index].row.role === 'user' &&
-        (!items[index].row.note || items[index].row.note === 'page')
+        isPersonsMessage(items[index].row)
       ) {
         const blocks = items[index].row.blocks;
         return {
           fromPage: items[index].row.note === 'page',
+          keepGoing: items[index].row.note === 'keep_going',
           text: blocks
             .filter((block) => block.type !== 'attachment')
             .map(publicBlockText)
@@ -3505,11 +3671,13 @@ export default function Conversation({
       }
     return {
       fromPage: false,
+      keepGoing: false,
       text: '',
       attachments: [] as AttachmentView[],
     };
   }, [items]);
   const lastUserText = lastUser.text;
+  const canSendAgain = Boolean(lastUserText) && !lastUser.keepGoing;
   let lastAssistant = -1;
   for (let index = items.length - 1; index >= 0; index -= 1)
     if (items[index].row.role === 'assistant') {
@@ -3523,7 +3691,7 @@ export default function Conversation({
   for (let index = items.length - 1; index >= 0; index -= 1)
     if (
       items[index].row.role === 'user' &&
-      (!items[index].row.note || items[index].row.note === 'page')
+      isPersonsMessage(items[index].row)
     ) {
       lastOwn = index;
       break;
@@ -3684,7 +3852,7 @@ export default function Conversation({
     generation?.status === 'stopped' &&
     items.at(-1)?.row.role === 'user' &&
     (!items.at(-1)?.row.note || items.at(-1)?.row.note === 'page') &&
-    Boolean(lastUserText) &&
+    canSendAgain &&
     pending?.conversation !== id;
   // A delegated agent's own conversation: its icon, its replies, and the
   // way back to its parent in the header (B242, B271).
@@ -3802,7 +3970,10 @@ export default function Conversation({
         ? 'Not confirmed yet'
         : '';
   const lastRow = items.at(-1)?.row;
-  const lastSpeaker = lastRow && !lastRow.note ? lastRow.role : null;
+  const lastSpeaker =
+    lastRow && (!lastRow.note || lastRow.note === 'keep_going')
+      ? lastRow.role
+      : null;
   const listedTitle = state.conversations.find((item) => item.id === id)?.title;
   const title =
     listedTitle || state.conversation?.title || 'Start a conversation';
@@ -3831,12 +4002,15 @@ export default function Conversation({
   const retryAction = useRef<() => void>(() => undefined);
   useLayoutEffect(() => {
     retryAction.current = () => {
-      if (lastUserText) send(lastUserText, true, lastUser.attachments, true);
+      if (canSendAgain) send(lastUserText, true, lastUser.attachments, true);
     };
   });
   const retryLast = useCallback(() => retryAction.current(), []);
   // Edit and resend, Fork from here (B5): a new conversation from an earlier
   // message; this one stays as it is. A refusal rejects, for the row to say.
+  const forksAsked = useRef(
+    new Map<string, { commandId: string; revision: string }>(),
+  );
   const forkAction = useRef<
     (messageId: string, text?: string) => Promise<void>
   >(async () => undefined);
@@ -3845,17 +4019,31 @@ export default function Conversation({
       if (!id) return;
       const source = id;
       const snapshot = controller.getSnapshot();
-      const receipt = await controller.intent(
-        source,
-        'conversation.fork',
-        {
-          at_message_id: messageId,
-          mode: text === undefined ? 'fork' : 'edit',
-        },
-        snapshot.conversation?.id === source
-          ? snapshot.conversation.revision
-          : '0',
-      );
+      const mode = text === undefined ? 'fork' : 'edit';
+      // Pressed again after its answer was lost, it is the same fork: Row-Bot makes one.
+      const press = `${source} ${messageId} ${mode}`;
+      const identity = forksAsked.current.get(press) ?? {
+        commandId: crypto.randomUUID(),
+        revision:
+          snapshot.conversation?.id === source
+            ? snapshot.conversation.revision
+            : '0',
+      };
+      forksAsked.current.set(press, identity);
+      const receipt = await controller
+        .intent(
+          source,
+          'conversation.fork',
+          { at_message_id: messageId, mode },
+          identity.revision,
+          identity.commandId,
+        )
+        .catch((cause: unknown) => {
+          if (rejectedBeforeRunning(clientError(cause)))
+            forksAsked.current.delete(press);
+          throw cause;
+        });
+      forksAsked.current.delete(press);
       const fork = receipt.forked_conversation_id;
       if (receipt.status !== 'completed' || !fork)
         throw { code: receipt.code ?? 'operation_uncertain' };
@@ -3864,7 +4052,13 @@ export default function Conversation({
           text,
           attachments: receipt.draft_attachments ?? [],
         });
-        setForkPrompt({ conversationId: fork, text });
+        const edited = items.find((item) => item.row.message_id === messageId);
+        setForkPrompt({
+          conversationId: fork,
+          text,
+          at: Date.now(),
+          keepGoing: edited?.row.note === 'keep_going',
+        });
       }
       if (controller.getSnapshot().selectedConversationId !== fork)
         void controller.selectConversation(fork);
@@ -3938,7 +4132,7 @@ export default function Conversation({
     ],
   );
   const canRetry =
-    !turnInFlight && !state.history && Boolean(lastUserText) && sendActionReady;
+    !turnInFlight && !state.history && canSendAgain && sendActionReady;
   const [olderMessages, liveMessages] = useMemo(() => {
     const draw = (older: boolean) =>
       shown.items.map((item, index) =>
@@ -4700,10 +4894,9 @@ export default function Conversation({
                     firstChat
                       ? {
                           prompt: FIRST_MESSAGE,
-                          onSend: (text) => {
-                            clearFirstChat();
-                            send(text);
-                          },
+                          // Its message ends the suggestion; one that
+                          // couldn't go leaves it to press again.
+                          onSend: (text) => send(text),
                         }
                       : undefined
                   }
@@ -4712,6 +4905,9 @@ export default function Conversation({
                   design={resources.some(
                     (item) => item.binding.kind === 'artifact',
                   )}
+                  coordinates={
+                    id && project?.coordinator_id === id ? project.name : ''
+                  }
                 />
               )}
               {id &&
@@ -4813,6 +5009,7 @@ export default function Conversation({
                           generation.status === 'waiting_approval' &&
                           computer.checked && (
                             <ApprovalCard
+                              key={generation.approval_id}
                               id={generation.approval_id}
                               conversationId={id}
                               hint={
@@ -4982,7 +5179,7 @@ export default function Conversation({
                         Resume
                       </Button>
                     )}
-                    {failed && lastUserText && (
+                    {failed && canSendAgain && (
                       <Button
                         disabled={sendBlocked || !sendActionReady}
                         onClick={retryLast}
@@ -5064,7 +5261,11 @@ export default function Conversation({
             {runAnnouncement}
           </p>
           {toCheck && (
-            <div role="alert" className="chat-error chat-check">
+            <div
+              role="alert"
+              className="chat-error chat-check"
+              ref={noticesAbove}
+            >
               <TriangleAlert aria-hidden />
               <span>
                 {stillUnknown
@@ -5084,7 +5285,7 @@ export default function Conversation({
             </div>
           )}
           {error && (
-            <div role="alert" className="chat-error">
+            <div role="alert" className="chat-error" ref={noticesAbove}>
               <TriangleAlert aria-hidden />
               <span>{error.message}</span>
               {error.action && (
@@ -5318,7 +5519,7 @@ export default function Conversation({
                         : INCOGNITO_PLACEHOLDER
                       : keepGoing
                         ? singleLine
-                          ? 'What to keep going on'
+                          ? 'Keep going on…'
                           : 'What should Row-Bot keep going on until it’s done?'
                         : singleLine
                           ? 'Message'
@@ -5399,6 +5600,7 @@ export default function Conversation({
                     // ↑ in an empty composer brings back the last message (one typed, not sent from a page).
                     e.preventDefault();
                     editMessage(lastUserText);
+                    if (lastUser.keepGoing) setKeepGoing(true);
                     return;
                   }
                   if (e.nativeEvent.isComposing) return;

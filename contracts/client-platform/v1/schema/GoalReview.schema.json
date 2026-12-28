@@ -83,6 +83,14 @@
       "title": "Action Digest",
       "type": "string"
     },
+    "attachment_refs": {
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 32,
+      "title": "Attachment Refs",
+      "type": "array"
+    },
     "check": {
       "anyOf": [
         {

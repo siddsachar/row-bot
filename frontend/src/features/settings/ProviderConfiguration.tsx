@@ -254,6 +254,8 @@ export class ProviderConfigurationSession {
   finishRead(abort: AbortController) {
     this.reads.delete(abort);
   }
+  /** No key is typed here, and Row-Bot tells any sign-in of one person what became of a save. */
+  signedOut() {}
   hasRetained() {
     return !!(this.state.dirty || this.state.pending || this.state.busy);
   }
@@ -1400,7 +1402,11 @@ export default function ProviderConfiguration(
                             value={fields[key]}
                             disabled={locked}
                             aria-describedby={
-                              vision ? 'endpoint-vision-help' : undefined
+                              vision
+                                ? 'endpoint-vision-help'
+                                : key === 'tool_mode'
+                                  ? 'endpoint-tools-help'
+                                  : undefined
                             }
                             data-initial-focus={
                               vision && showVision ? '' : undefined
@@ -1426,6 +1432,13 @@ export default function ProviderConfiguration(
                             Auto follows what the server says about each model.
                             If it says nothing, Row-Bot sends no pictures:
                             choose On if your models see images.
+                          </p>
+                        )}
+                        {key === 'tool_mode' && (
+                          <p id="endpoint-tools-help" className="settings-help">
+                            Auto follows Row-Bot&apos;s check of the model. On
+                            uses tools even if the check saw none; Off keeps it
+                            to Chat only.
                           </p>
                         )}
                       </div>

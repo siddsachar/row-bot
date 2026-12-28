@@ -8,6 +8,7 @@ tests/subsystem/client_host/test_macos_menu_bar_launcher.py.
 """
 from __future__ import annotations
 
+import json
 import os
 import plistlib
 import shutil
@@ -50,6 +51,7 @@ case "$ROW_BOT_TEST_MODE" in
     quit) claim; sleep 1; exit 0 ;;
     give_back) claim; sleep 1; rm -f "$ROW_BOT_HOST_MENU_CLAIM"; echo gave_back >> "$ROW_BOT_TEST_RECORD" ;;
     end) exit 1 ;;
+    hand_over) exit 0 ;;
 esac
 while :; do sleep 0.1; done
 '''
@@ -304,3 +306,44 @@ def test_a_terminal_command_never_inherits_a_claim_and_the_app_draws_no_item(app
     started = mac.first_launcher()
     assert "claim= " in started and started.endswith(" ".join(command))
     assert not [line for line in mac.lines() if "menu_bar" in line]
+
+
+def _launcher_state(app: _App, pid: int) -> None:
+    (app.data / "launcher_state.json").write_text(json.dumps({"app": "row-bot", "pid": pid, "port": 1}), encoding="utf-8")
+
+
+def _children(pid: int) -> list[int]:
+    found = subprocess.run(["pgrep", "-P", str(pid)], capture_output=True, text=True, check=False).stdout
+    return [int(line) for line in found.split()]
+
+
+@pytest.mark.slow
+def test_a_second_app_that_showed_the_open_one_ends(app) -> None:
+    """U18: it stayed for good, with a second menu-bar item; opened from a terminal it never returned."""
+    first = app("5.6.0").open("claim")
+    first.wait_for("menu_bar owner=launcher")
+    _launcher_state(first, _children(first.running.pid)[0])
+
+    second = subprocess.Popen([str(first.program)], env={**first.env, "ROW_BOT_TEST_MODE": "hand_over"})
+    try:
+        assert second.wait(timeout=30) == 0
+    finally:
+        second.kill()
+    assert first.running.poll() is None
+    assert any("handed_over" in line for line in first.lines())
+
+
+@pytest.mark.slow
+def test_an_app_that_showed_a_launcher_left_without_its_app_stays_as_its_menu_bar_item(app) -> None:
+    left = subprocess.Popen(["/bin/sleep", "60"])  # started by no Row-Bot app
+    try:
+        made = app("5.6.0")
+        made.data.mkdir()
+        _launcher_state(made, left.pid)
+        made.open("hand_over")
+        made.wait_for("launcher_exited")
+        made.wait_for("menu_bar owner=host")
+        assert made.running.poll() is None
+    finally:
+        left.kill()
+        left.wait()

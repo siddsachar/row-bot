@@ -20,6 +20,19 @@ export const EXAMPLE_LABELS = [
   'Prepare for today',
 ] as const;
 
+/** Suggestions for a project's coordinator: the chat that plans the work and runs the others. */
+export const COORDINATOR_PROMPTS = [
+  'Plan what is left to do in this project, start a chat for each part and bring the results back here',
+  'Read this project’s chats and tell me where each one stands and what is missing',
+  'Split this into parts that can run at the same time, one chat each: ',
+] as const;
+
+export const COORDINATOR_LABELS = [
+  'Plan and start the work',
+  'See where things stand',
+  'Split a task into chats',
+] as const;
+
 /** Suggestions for a new conversation working on a design. */
 export const DESIGN_PROMPTS = [
   'Tighten the copy on every page: shorter headlines and one idea per page',

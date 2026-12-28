@@ -363,7 +363,9 @@ def install_managed_browser_runtime(
     # The longest program it starts: the headless shell, for what runs without a window.
     shell = (browsers_dir / f"chromium_headless_shell-{selected_contract.chromium_revision}"
              / "chrome-headless-shell-win64" / "chrome-headless-shell.exe")
-    reason = refusal("the browser it uses", program=shell.absolute())
+    # Of the libraries beside it (and beside the full browser, in a shorter folder) this has the longest name.
+    reason = refusal("the browser it uses", program=shell.absolute(),
+                     library=shell.with_name("vk_swiftshader.dll").absolute())
     if reason is not None:
         return BrowserRuntimeInstallResult(False, reason)
     browsers_dir.mkdir(parents=True, exist_ok=False)

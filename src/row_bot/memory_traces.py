@@ -64,8 +64,8 @@ def clean_up(*, releasing: str = "") -> bool:
     try:
         # Saved, held, then saved again: a forget or an Undo that runs meanwhile moves a memory from one to the other.
         saved = kg.saved_ids()
-        held = _held(releasing)
-        there = saved | set(held) | kg.saved_ids()
+        kept = held(releasing)
+        there = saved | set(kept) | kg.saved_ids()
     except Exception as error:
         logger.warning("Old records of deleted memories stay until the next sweep (%s)", type(error).__name__)
         return False
@@ -101,7 +101,7 @@ def clean_up(*, releasing: str = "") -> bool:
     for name, forget in _STORES:
         try:
             if _path(name).is_file():  # Nothing of a store that was never used is made, or its code read.
-                forget(lambda identifier: _gone(identifier, there, merged), held)
+                forget(lambda identifier: is_gone(identifier, there, merged), kept)
         except Exception as error:
             logger.warning("%s keeps old text until the next sweep (%s)", name, type(error).__name__)
             done = False
@@ -153,9 +153,15 @@ def _in_lessons(gone: Callable[[str], bool], held: dict[str, dict[str, Any]]) ->
         LearningStore().forget_lesson_words(gone, lessons)
 
 
+def _in_earlier_texts(gone: Callable[[str], bool], held: dict[str, dict[str, Any]]) -> None:
+    from row_bot import earlier_texts
+
+    earlier_texts.forget(gone)
+
+
 #: A lesson in use is one with Learning off, so its proposals' file is what says there may be any.
 _STORES = (("activity.db", _in_activity), ("tasks.db", _in_approvals), ("proactive.db", _in_reminders),
-           ("controlled_evolution.json", _in_lessons))
+           ("controlled_evolution.json", _in_lessons), ("earlier_memory_texts.json", _in_earlier_texts))
 
 
 def tidy_files() -> None:
@@ -178,7 +184,7 @@ def tidy_files() -> None:
             logger.warning("%s keeps deleted words until the next sweep (%s)", name, error)
 
 
-def _held(releasing: str) -> dict[str, dict[str, Any]]:
+def held(releasing: str = "") -> dict[str, dict[str, Any]]:
     """By id, the memories an Undo can still bring back. ``OSError`` when a copy can't be read now: nothing is gone then."""
     found: dict[str, dict[str, Any]] = {}
     folder = kept_copies.folder(kept_copies.FORGOTTEN)
@@ -246,7 +252,16 @@ def _merges(runs: list[Any]) -> dict[str, str]:
             if isinstance(merge, dict) and merge.get("duplicate_id") and merge.get("survivor_id")}
 
 
-def _gone(identifier: Any, there: set[str], merged: dict[str, str]) -> bool:
+def merged_into() -> dict[str, str]:
+    """Which memory each one the Dream Cycle merged away is part of now; empty when its journal can't be read."""
+    try:
+        return _merges(_read(DREAMS))
+    except Exception as error:
+        logger.warning("%s couldn't be read (%s)", DREAMS, type(error).__name__)
+        return {}
+
+
+def is_gone(identifier: Any, there: set[str], merged: dict[str, str]) -> bool:
     identifier = str(identifier)
     seen: set[str] = set()
     while identifier not in there:
@@ -278,7 +293,7 @@ def _blank_dream(run: dict[str, Any], there: set[str], merged: dict[str, str]) -
             if not isinstance(entry, dict):
                 continue
             about = [value for key, value in entry.items() if key.endswith("_id") and key != "relation_id" and value]
-            if not any(_gone(value, there, merged) for value in about):
+            if not any(is_gone(value, there, merged) for value in about):
                 continue
             for key, value in entry.items():
                 if isinstance(value, str) and value and not key.endswith("_id"):
@@ -289,7 +304,7 @@ def _blank_dream(run: dict[str, Any], there: set[str], merged: dict[str, str]) -
 
 def _blank_change(row: dict[str, Any], there: set[str], merged: dict[str, str]) -> bool:
     ids = row.get("entity_ids") if isinstance(row.get("entity_ids"), list) else []
-    if not any(_gone(value, there, merged) for value in (*ids, row.get("entity_id")) if value):
+    if not any(is_gone(value, there, merged) for value in (*ids, row.get("entity_id")) if value):
         return False
     changed = False
     if row.get("reason") and row.get("actor") in _QUOTING_ACTORS:
@@ -307,7 +322,7 @@ def _blank_recall(row: dict[str, Any], there: set[str], merged: dict[str, str]) 
     changed = False
     for key in ("top_scores", "rejected", "selected"):
         for item in row.get(key) if isinstance(row.get(key), list) else ():
-            if isinstance(item, dict) and item.get("subject") and _gone(item.get("id"), there, merged):
+            if isinstance(item, dict) and item.get("subject") and is_gone(item.get("id"), there, merged):
                 del item["subject"]
                 changed = True
     return changed

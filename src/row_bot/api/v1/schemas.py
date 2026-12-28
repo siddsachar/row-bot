@@ -194,6 +194,9 @@ class SubmitPayload(WireModel):
     buy_press: bool = False
     # The sending device's IANA zone ("Europe/London"): "local time" in this turn means it (M10).
     time_zone: str | None = Field(default=None, max_length=64)
+    # The most this turn may run at: the level of the chat it is sent for, from the Row-Bot that made this sandbox.
+    # It only ever narrows the conversation's own.
+    level_limit: Literal["block", "approve", "auto", "full"] | None = None
 
 
 class RenamePayload(WireModel):
@@ -823,6 +826,31 @@ class KnowledgeMemoryProvenance(WireModel):
     last_recalled_at: str = Field(max_length=128)
     uses_availability: Literal["available", "missing", "unavailable", "corrupt"]
     uses: list[KnowledgeMemoryUse] = Field(max_length=5)
+
+
+class KnowledgeEarlierSentence(WireModel):
+    sentence_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    text: str = Field(max_length=4000)
+
+
+class KnowledgeEarlierText(WireModel):
+    """What a copy Row-Bot kept says of a memory and the memory doesn't say any more; no sentences: nothing."""
+
+    schema_version: Literal[1]
+    entity_id: str = Field(pattern=r"^[A-Za-z0-9:_-]{0,128}$")
+    written_at: str = Field(max_length=128)
+    sentences: list[KnowledgeEarlierSentence] = Field(max_length=100)
+
+
+class KnowledgeEarlierRequest(WireModel):
+    action: Literal["add", "undo", "hide", "show"]
+    sentence_ids: list[Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")]] = Field(default_factory=list, max_length=100)
+
+
+class KnowledgeEarlierResult(WireModel):
+    # changed: the memory says something else by now, or the time for Undo is over; nothing was written.
+    status: Literal["added", "undone", "hidden", "shown", "gone", "changed"]
+    message: str = Field(max_length=512)
 
 
 class KnowledgeRecallPage(WireModel):
@@ -4819,6 +4847,8 @@ class GoalCommandPayload(WireModel):
     # A start (B3): what done means, and the command that must exit 0 first. An edit changes one of them.
     done_means: str | None = Field(default=None, max_length=1000)
     check_command: str | None = Field(default=None, max_length=500)
+    # The files sent with a start: they show with the person's message, and the first step reads them.
+    attachment_refs: list[str] = Field(default_factory=list, max_length=32)
 
 
 class GoalReview(GoalCommandPayload):
@@ -7607,6 +7637,8 @@ class SandboxStanding(WireModel):
     waiting: list[SandboxWaiting] = Field(max_length=50)
     # One of those is a real payment.
     payment: bool
+    # The loosest level anything there may run at: new chats, its chats and its workflows.
+    level: Literal["block", "approve", "auto", "full"]
 
 
 class RowBotSignInView(WireModel):
@@ -8319,6 +8351,8 @@ class ChatFileDeleteResult(WireModel):
 class OutputPage(WireModel):
     """A chat's outputs, or every chat's (Library › Media, the phone's Files): newest first."""
     items: list[OutputView] = Field(max_length=500)
+    # One chat's, with what was made in it: the files the person added, newest first.
+    added: list[OutputView] = Field(default_factory=list, max_length=200)
     # One chat's: what was deleted from it and can still be undone, newest first.
     deleted: list[DeletedChatFile] = Field(default_factory=list, max_length=200)
     counts: OutputCounts | None = None
@@ -9106,6 +9140,8 @@ class ApprovalPayload(WireModel):
     # person's input, never an approval of an action.
     answers: list[ApprovalAnswer] | None = Field(default=None, max_length=4)
     edit: XPostEdit | None = None
+    # The most the conversation's turn may go on at, as a message's.
+    level_limit: Literal["block", "approve", "auto", "full"] | None = None
 
 
 class DeckSetupPayload(WireModel):
@@ -9263,6 +9299,9 @@ class ArtifactEditPayload(WireModel):
     notes: str | None = Field(default=None, max_length=32768)
     element_id: str | None = Field(default=None, min_length=1, max_length=256)
     text: str | None = Field(default=None, max_length=32768)
+    # The text when the person began typing over it. While it still reads that, their edit is saved
+    # even if something else in the design was changed meanwhile.
+    expected_text: str | None = Field(default=None, max_length=32768)
     snapshot_id: str | None = Field(
         default=None,
         min_length=1,
@@ -10749,8 +10788,8 @@ class SettingChange(WireModel):
     where: str = Field(default="", max_length=200)
     # The row in the app ("/settings/knowledge#dream-cycle"); "" when it has no row (a chat's own model).
     href: str = Field(default="", max_length=200, pattern=r"^(/settings/[A-Za-z0-9/?=&#._:-]{0,189})?$")
-    before: str = Field(default="", max_length=240)
-    after: str = Field(min_length=1, max_length=240)
+    before: str = Field(default="", max_length=1_000_100)
+    after: str = Field(min_length=1, max_length=1_000_100)
     # Set for an action (run, open, restart), never guessed: its card reads as that action, not "Change …?".
     action: SettingAction | None = None
 
@@ -10839,9 +10878,9 @@ class GenerationActivity(WireModel):
 
 
 class GenerationWait(WireModel):
-    """Before a local model's first word: it is loading into memory, or reading the message (P1-6c)."""
+    """Before a local model's first word: it is being checked, loading into memory, or reading the message (P1-6c)."""
 
-    phase: Literal["loading", "reading"]
+    phase: Literal["checking", "loading", "reading"]
 
 
 class SandboxAsking(WireModel):
@@ -11430,6 +11469,8 @@ class ConversationView(WireModel):
         default_factory=list, max_length=200
     )
     keep_going: ConversationKeepGoing | None = None
+    # How its last turn ended, when it was stopped or didn't finish.
+    last_turn: Literal["stopped", "failed"] | None = None
 
 
 class ConversationPage(WireModel):
@@ -11690,6 +11731,8 @@ class ProjectList(WireModel):
 
 class ProjectCreateRequest(WireModel):
     name: ProjectName
+    # Chosen by the page: the same one again, after a lost answer, makes no second project.
+    project_id: UUID | None = None
     icon: str = Field(default="", max_length=32)
     colour: ProjectColour = ""
     description: str = Field(default="", max_length=200)
@@ -12123,7 +12166,7 @@ class TranscriptRow(WireModel):
     # model finished a turn the personal model got stuck on.
     # "backup_model" is the quiet line where the backup model took over a turn (#140).
     # "watch": Row-Bot's own line that a watch ran out (B4), written without a model turn.
-    note: Literal["continuation", "agent_task", "agent_guidance", "page", "surface", "personal_model_fallback",
+    note: Literal["continuation", "agent_task", "agent_guidance", "page", "surface", "keep_going", "personal_model_fallback",
                   "linked", "backup_model", "watch"] | None = None
     # The person sent it while Row-Bot worked, and that turn read it: it began no turn of its own.
     mid_turn: bool = False
@@ -12593,14 +12636,22 @@ class ApprovalView(WireModel):
     expires_at: str | None = Field(default=None, max_length=80)
     summary: str | None = Field(default=None, max_length=4096)
     action_label: str = Field(default="Requested action", max_length=180)
-    reason: str = Field(default="", max_length=16384)
-    # Every action one yes covers, when several are asked together: the card names each.
-    actions: list[Annotated[str, StringConstraints(min_length=1, max_length=16384)]] = Field(default_factory=list,
-                                                                                             max_length=200)
+    # At most 16,000 characters on a card, and all of it with whole=true.
+    reason: str = Field(default="", max_length=1_000_100)
+    # Every action one yes covers, when several are asked together: the card names each (200, or 5,000 with whole=true).
+    actions: list[Annotated[str, StringConstraints(min_length=1, max_length=1_000_100)]] = Field(
+        default_factory=list, max_length=5000)
     # Asked again because what it asks changed after the person answered.
     changed: bool = False
     # Its reason (or each action) is a file and its difference, line by line: shown as code.
     file_changes: bool = False
+    # Not all that it asks: whole=true gives the rest, and what its files would change. With whole=true, only what
+    # Row-Bot itself had shortened. Nothing is approved where it is cut, but where it was read whole.
+    cut: bool = False
+    # What the files it saves, edits or adds to would become, line by line; with whole=true only, never streamed or
+    # stored.
+    changes: list[Annotated[str, StringConstraints(max_length=1_100_000)]] = Field(default_factory=list,
+                                                                                   max_length=5000)
     risk_class: Literal["low", "medium", "high", "critical", "unknown"] = "unknown"
     scope: str = Field(default="", max_length=1024)
     safe_argument_summary: str = Field(default="", max_length=1024)
@@ -12614,13 +12665,13 @@ class ApprovalView(WireModel):
     # Under Auto: why the reviewer asked the person rather than approving ("The reviewer asked you: …").
     reviewer_reason: str = Field(default="", max_length=240)
     # The card's question in Row-Bot's own words, when the action has one.
-    question: str = Field(default="", max_length=240)
+    question: str = Field(default="", max_length=1_000_100)
     # A one-time download's card: its approve button reads this ("Download", "Install"), the other "Not now".
     approve_verb: Literal["", "Download", "Install"] = ""
     # Row-Bot's questions with options (N4): a question card, answered (approval.resolve with answers) or skipped.
     questions: list[ApprovalQuestion] = Field(default_factory=list, max_length=4)
     # A memory write in an incognito chat (N11): the exact text to save, Save or Don't save, the person's alone.
-    memory_text: str = Field(default="", max_length=4096)
+    memory_text: str = Field(default="", max_length=1_000_100)
     # The folder a command runs in, by its name only, never its path (U7).
     folder: str = Field(default="", max_length=120)
     # A post, reply, quote or delete on X (N7): exactly what goes out, and as which account.
@@ -12848,7 +12899,9 @@ class SlashCommandResult(WireModel):
 class ConversationModelStatus(WireModel):
     """What the composer's model pill says about the conversation's model."""
 
-    state: Literal["ready", "unavailable", "missing"]
+    # "checking": Row-Bot hasn't checked this server's model yet, or is checking it. A message can be sent: its
+    # turn waits for the check.
+    state: Literal["ready", "checking", "unavailable", "missing"]
     reason: str = Field(default="", max_length=256)
     fix: Literal["reconnect", "choose"] | None = None
     # A server the person runs (Ollama, or an endpoint they marked Local/private): its models load on demand

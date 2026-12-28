@@ -86,6 +86,7 @@ it('recovers a lost response by receipt without rendering a second export', asyn
   await expect(exports.create(options, 'version')).rejects.toThrow(
     'lost response',
   );
+  controller.receipt.mockResolvedValueOnce({ status: 'admitting' });
   await expect(
     exports.create({ ...options, pages: '1' }, 'version'),
   ).rejects.toMatchObject({ code: 'operation_uncertain' });
@@ -99,6 +100,22 @@ it('recovers a lost response by receipt without rendering a second export', asyn
   );
   expect(controller.command).toHaveBeenCalledOnce();
   expect(controller.retryCommand).not.toHaveBeenCalled();
+});
+
+it('makes another export after one that never reached Row-Bot (U37)', async () => {
+  const { controller, exports } = fixture();
+  controller.command.mockRejectedValueOnce(new TypeError('lost response'));
+  await expect(exports.create(options, 'version')).rejects.toThrow();
+  controller.receipt.mockRejectedValue({ code: 'not_found' });
+  controller.command.mockResolvedValue({
+    status: 'completed',
+    export_id: 'export',
+  });
+
+  await exports.create({ ...options, pages: '1' }, 'version');
+
+  expect(controller.command).toHaveBeenCalledTimes(2);
+  expect(controller.command.mock.calls[1][1].payload.pages).toBe('1');
 });
 
 it('reconciles an admitting receipt with its original identity', async () => {

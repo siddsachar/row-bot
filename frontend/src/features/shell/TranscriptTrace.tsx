@@ -531,7 +531,7 @@ export type LiveActivity = {
   /** The chat's model runs on this computer (or the user's own server). */
   local?: boolean;
   /** What that model's silent first wait is, when its server says (P1-6c). */
-  modelWait?: 'loading' | 'reading';
+  modelWait?: 'checking' | 'loading' | 'reading';
 };
 
 /** What holds the turn on screen: an approval, or Row-Bot's question. */
@@ -548,6 +548,10 @@ const LOCAL_WAIT = {
   said: 'Waiting for the model',
 };
 const MODEL_WAIT = {
+  checking: {
+    text: 'Checking the model before its first answer…',
+    said: 'Checking the model before its first answer',
+  },
   loading: { text: 'Loading the model…', said: 'Loading the model' },
   reading: { text: 'Reading your message…', said: 'Reading your message' },
 } as const;
@@ -694,7 +698,10 @@ export default function TranscriptTrace({
   const elapsed = useElapsed(thinking ? phase.start : live?.startedAt, running);
   // Before a local model's first word or thought, say it waits on the model.
   const silent =
-    running && Boolean(live?.local) && !live?.thinking && !steps.length
+    running &&
+    Boolean(live?.local || live?.modelWait) &&
+    !live?.thinking &&
+    !steps.length
       ? live?.modelWait
         ? MODEL_WAIT[live.modelWait]
         : LOCAL_WAIT

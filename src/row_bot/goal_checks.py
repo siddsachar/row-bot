@@ -135,7 +135,7 @@ def classification(command: str, place: Place) -> dict[str, Any]:
     if place.workspace_id:
         from row_bot.developer.runtime import classify_command_action
 
-        action = classify_command_action(command)
+        action = classify_command_action(command, folder=place.folder)
         read_only = shell == "safe" and action == "run_safe_command"
     else:
         action = ""

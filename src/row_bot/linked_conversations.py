@@ -39,6 +39,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
 
+from row_bot.turn_limits import stricter as _stricter_than
+
 _LOG = logging.getLogger(__name__)
 MAX_HOPS = 10
 MAX_OWN_HOPS = 40
@@ -464,12 +466,6 @@ def _sending_level(source_id: str) -> str:
     return current_action_level() or normalize_approval_mode(_meta(source_id).get("approval_mode") or "approve")
 
 
-def _stricter_than(limit: str, level: str) -> bool:
-    from row_bot.approval_policy import approval_rank
-
-    return bool(limit) and approval_rank(limit) < approval_rank(level)
-
-
 def _level_for_child(source_id: str, requested: str) -> str:
     """Up to the level the source works at now, never Hands-off: only the person turns that on, in each
     conversation."""
@@ -838,7 +834,7 @@ def _unfinished_goal(conversation_id: str, records: list[dict[str, Any]]) -> str
     if goal is None or goal["status"] in goals.GOAL_ACTIVE_STATUSES | {"completed"}:
         return ""
     began = datetime.fromisoformat(goal["created_at"]).timestamp()
-    return (f"Its goal isn't finished ({goal['status']}): {goal.get('last_reason') or 'no reason given'}"
+    return (f"Keep going isn't finished ({goal['status']}): {goal.get('last_reason') or 'no reason given'}"
             if any(record["created_at"] < began for record in records) else "")
 
 

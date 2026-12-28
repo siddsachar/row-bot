@@ -310,6 +310,72 @@ def test_saving_into_the_workspace_writes_a_new_file_and_replacing_one_asks(stud
     assert not outside.exists()
 
 
+def test_the_card_for_a_saved_video_or_stills_says_what_is_in_them_isnt_shown(studio, monkeypatch):
+    from row_bot import waiting_changes
+    from row_bot.tools import file_change_text
+
+    shown = []
+
+    def interrupt(card):
+        shown.append(waiting_changes.words_of(card["binding"]))
+        return False
+
+    monkeypatch.setattr("langgraph.types.interrupt", interrupt)
+    video = _edit_id(studio.edit(inputs=["demo.mp4"], name="demo"))
+    stills = _edit_id(studio.edit(action="frames", inputs=["demo.mp4"], count=2))
+    one = _edit_id(studio.edit(action="frames", inputs=["demo.mp4"], count=1))
+    names = [f"{Path(studio.edits.get(edit).output_name).stem}-{at:02d}.jpg" for edit, at in
+             ((stills, 1), (stills, 2), (one, 1))]
+    there = studio.workspace / "there"
+    there.mkdir()
+    (there / "demo.mp4").write_bytes(b"theirs")
+    (there / names[0]).write_bytes(b"theirs")
+
+    for edit, path in ((video, "new/demo.mp4"), (video, "there/demo.mp4"), (stills, "new"), (stills, "there"),
+                       (one, "new")):
+        studio.edit(action="save", edit_id=edit, path=path)
+
+    new, replaced, pictures, some, picture = ("".join(words).splitlines() for words in shown)
+    size, still = file_change_text.size(len(MP4)), file_change_text.size(len(_jpeg()))
+    assert new == [f"Creates new/demo.mp4 ({size})", "It's a new video: what's in it isn't shown here."]
+    assert replaced == [f"Changes there/demo.mp4 (6 bytes → {size})", new[1]]
+    assert pictures == ["Creates 2 files", f"Creates new/{names[0]} ({still})", f"Creates new/{names[1]} ({still})",
+                        "They're new pictures: what's in them isn't shown here."]
+    assert some == ["Changes 1 file and creates 1", f"Changes there/{names[0]} (6 bytes → {still})",
+                    f"Creates there/{names[1]} ({still})", pictures[-1]]
+    assert picture == [f"Creates new/{names[2]} ({still})", "It's a new picture: what's in it isn't shown here."]
+    assert not waiting_changes._WAITING and not (studio.workspace / "new").exists()
+
+
+def test_a_file_there_that_cant_be_read_is_left_and_nothing_asks(studio, monkeypatch):
+    from row_bot.tools import file_change_text
+
+    edit_id = _edit_id(studio.edit(inputs=["demo.mp4"], name="demo"))
+    (studio.workspace / "demo.mp4").write_bytes(b"theirs")
+
+    def locked(_path):
+        raise PermissionError("in use")
+
+    monkeypatch.setattr(file_change_text, "mark", locked)
+
+    assert studio.edit(action="save", edit_id=edit_id, path="demo.mp4") == (
+        "demo.mp4 can't be read, so nothing was saved. Choose a new name.")
+    assert studio.asked == [] and (studio.workspace / "demo.mp4").read_bytes() == b"theirs"
+
+
+def test_a_yes_to_replacing_a_video_is_to_the_one_that_was_there(studio):
+    edit_id = _edit_id(studio.edit(inputs=["demo.mp4"], name="demo"))
+    target = studio.workspace / "demo.mp4"
+    studio.answer = False
+
+    for content in (b"theirs", b"theirs", b"changed meanwhile"):
+        target.write_bytes(content)
+        studio.edit(action="save", edit_id=edit_id, path="demo.mp4")
+
+    first, same, changed = (card["binding"] for card in studio.asked)
+    assert first == same != changed
+
+
 def test_a_new_file_in_the_workspace_follows_the_approval_level(studio):
     video = _edit_id(studio.edit(inputs=["demo.mp4"], name="demo"))
     stills = _edit_id(studio.edit(action="frames", inputs=["demo.mp4"], count=3))

@@ -109,6 +109,8 @@ export type ClientState = {
   error: ClientError | null;
   connection: 'none' | 'sse' | 'poll';
   handshake: Omit<Wire.HandshakeView, 'csrf_token'> | null;
+  /** The handshake before the line went down; none once Row-Bot refused this page (`behind-page.ts`). */
+  lastHandshake?: Omit<Wire.HandshakeView, 'csrf_token'> | null;
   conversations: Wire.ConversationView[];
   typedConversations: TypedConversationList | null;
   hasMoreConversations: boolean;
@@ -1103,6 +1105,16 @@ export interface ClientTransport {
     entity: string,
     signal?: AbortSignal,
   ): Promise<Wire.KnowledgeMemoryProvenance>;
+  /** What a copy Row-Bot kept says of a memory and the memory doesn't say any more. */
+  knowledgeEarlierText?(
+    entity: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.KnowledgeEarlierText>;
+  changeKnowledgeEarlierText?(
+    entity: string,
+    body: Wire.KnowledgeEarlierRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.KnowledgeEarlierResult>;
   knowledgeRecalls?(signal?: AbortSignal): Promise<Wire.KnowledgeRecallPage>;
   knowledgeChangeLog?(
     signal?: AbortSignal,
@@ -2453,7 +2465,12 @@ export interface ClientTransport {
     cursor?: string,
     signal?: AbortSignal,
   ): Promise<Wire.WorkspaceChangeSetFiles>;
-  approval?(identity: string, signal?: AbortSignal): Promise<Wire.ApprovalView>;
+  /** `whole`: every word of what it asks, and what its files would change. */
+  approval?(
+    identity: string,
+    signal?: AbortSignal,
+    whole?: boolean,
+  ): Promise<Wire.ApprovalView>;
   content?(
     conversation: string,
     message: string,

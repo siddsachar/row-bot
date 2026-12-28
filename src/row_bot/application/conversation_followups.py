@@ -6,7 +6,7 @@ once that reply has finished, when the new resource is bound for the turn.
 
 A follow-up starts only after a completed turn: never after Stop, an error or
 an approval pause, and a message the person queued goes first. Its prompt is
-stored as an internal input whose public text is a short note ("Goal · turn 3
+stored as an internal input whose public text is a short note ("Keep going · turn 3
 of 10"), so the transcript explains why the assistant continues.
 
 Pending follow-ups live in memory: a restart drops them. A Keep going run left
@@ -305,6 +305,9 @@ class Followup:
     # Which carry-on in a row this is (1 for the first). A repeat needs the check's clear YES (``strict``).
     depth: int = 0
     strict: bool = False
+    # Keep going's first step: ``shown`` is the person's own message, with the files they sent with it.
+    persons: bool = False
+    attachment_refs: tuple[str, ...] = ()
     # The level it is held to, from the turn that started it (a message from a stricter conversation); "" for none.
     level_limit: str = ""
     # The turn this one goes on from: what other conversations asked it is answered by this one's reply.
@@ -435,6 +438,7 @@ def start(service: Any, conversation_id: str, followup: Followup, *, model_ref: 
         "submission_id": submission_id or str(uuid.uuid4()),
         "text": followup.prompt,
         "model_selection": {"provider_id": parsed[0], "model_ref": model},
+        "attachment_refs": _files_still_here(followup.attachment_refs),
     }
     try:
         return service._start(conversation_id, payload, resume=False, followup=followup,
@@ -442,6 +446,20 @@ def start(service: Any, conversation_id: str, followup: Followup, *, model_ref: 
     except ClientPlatformError as error:
         _LOG.info("Follow-up for %s not started: %s", conversation_id, error)
         return None
+
+
+def _files_still_here(references: tuple[str, ...]) -> list[str]:
+    """The files sent with Keep going that the chat still has: one deleted before its first step is left out."""
+    from row_bot.application.attachments import AttachmentError, inspect_attachment
+
+    kept = []
+    for reference in references:
+        try:
+            inspect_attachment(reference)
+        except AttachmentError:
+            continue
+        kept.append(reference)
+    return kept
 
 
 def _conversation_model(service: Any, conversation_id: str) -> str:
@@ -556,7 +574,21 @@ def _carry_on_if_still_working(service: Any, handle: Any, followup: Followup) ->
 def goal_note(goal: dict[str, Any]) -> str:
     used = int(goal.get("turns_used") or 0)
     limit = int(goal.get("max_turns") or 0)
-    return f"Goal · turn {min(used + 1, limit)} of {limit}" if limit else f"Goal · turn {used + 1}"
+    return f"Keep going · turn {min(used + 1, limit)} of {limit}" if limit else f"Keep going · turn {used + 1}"
+
+
+def _message_not_in_chat(conversation_id: str, goal: dict[str, Any]) -> bool:
+    """Whether the run's first step never began (no model was set, or it was paused while waiting its turn), so
+    what the person asked isn't in the chat yet."""
+    if int(goal.get("turns_used") or 0) or goal.get("last_progress"):
+        return False
+    from row_bot import goals, threads
+
+    # The stored prompt names the objective, whichever version wrote it.
+    objective = str(goal.get("objective") or "").strip()
+    return not any(goals.words_in_first_prompt(getattr(message, "content", "")) == objective
+                   for message in threads.get_latest_checkpoint_messages(conversation_id)
+                   if getattr(message, "type", "") == "human")
 
 
 def _goal_waits_on_person(conversation_id: str) -> bool:
@@ -577,7 +609,7 @@ def after_platform_turn(conversation_id: str, *, generation_id: str, status: str
                         assistant_text: str, model_ref: str, goal_id: str = "",
                         error_text: str = "", followup_kind: str = "", service: Any = None,
                         last_reply: str = "", followup_depth: int = 0, used_tools: bool = False,
-                        answered_later: bool = False) -> None:
+                        answered_later: bool = False, level_limit: str = "") -> None:
     """Advance the conversation's goal after one of its turns ended.
 
     Completed turns count toward the goal and may schedule the next step;
@@ -590,8 +622,15 @@ def after_platform_turn(conversation_id: str, *, generation_id: str, status: str
     turn (B3). With ``answered_later`` the turn waits for its agents: the
     answer that comes when they end is the goal's step (``after_agents_ended``).
     So it is while chats it started or messaged still owe it an answer (5.5.2).
+
+    A turn on a stricter conversation's message (*level_limit*) is no step of
+    the goal: nothing it did or said counts, and the goal's own next step follows.
     """
     from row_bot import goals, linked_conversations
+    from row_bot.turn_limits import holds
+    held = holds(level_limit, conversation_id)
+    if held:
+        goal_id = ""
     answered_later = answered_later or linked_conversations.awaits_answer(conversation_id)
     if goal_id:
         try:
@@ -614,6 +653,16 @@ def after_platform_turn(conversation_id: str, *, generation_id: str, status: str
         return
     if status == "completed" and answered_later:
         discard(conversation_id, "goal")  # A step that was due waits for them too: the person's message came first.
+        return
+    if held and status == "completed":
+        goal_goes_on(service, conversation_id)
+        return
+    if held and status == "waiting_approval":
+        discard(conversation_id, "goal")
+        if goal.get("status") == "active":
+            goals.set_goal_status(str(goal["id"]), "waiting_approval", verdict="paused",
+                                  reason="Paused while an approval waits.",
+                                  expected_revision=int(goal.get("revision") or 0))
         return
     try:
         if status == "completed":
@@ -659,15 +708,30 @@ def after_platform_turn(conversation_id: str, *, generation_id: str, status: str
                     expected_revision=int(goal.get("revision") or 0))
                 return
             reason = ("You stopped the reply." if status == "stopped"
-                      else "The provider's rate or usage limit stopped the goal. "
-                           "Resume it once the limit resets." if wait == 0.0
+                      else "The provider's rate or usage limit stopped it. "
+                           "Press Keep going once the limit resets." if wait == 0.0
                       else "The provider ended the reply before it finished, twice (it may have been writing "
-                           "something very long). Resume to try again." if cut
+                           "something very long). Press Keep going to try again." if cut
                       else "The reply didn't finish.")
             goals.set_goal_status(str(goal["id"]), "paused", reason=reason, verdict="paused",
                                   expected_revision=int(goal.get("revision") or 0))
     except Exception:
         _LOG.exception("Goal step after a turn failed for %s", conversation_id)
+
+
+def goal_goes_on(service: Any, conversation_id: str) -> None:
+    """The goal's own next step, after a turn that was no step of it: not while the goal is paused, rests on a wait
+    of its own or its check runs. A step that already waits its turn (the first one, just started) stays."""
+    from row_bot import goals
+
+    due = pending(conversation_id)
+    if due is not None and due.kind == "goal":
+        return
+    goal = live_goal(conversation_id)
+    if (goal is None or goal.get("status") != "active" or goal.get("check_state") == "running"
+            or goals._resting_on(conversation_id)):
+        return
+    start_goal_turn(service, conversation_id, goal, initial=False)
 
 
 def _count_turn_tokens(conversation_id: str, goal_id: str) -> None:
@@ -744,7 +808,7 @@ def _next_goal_turn(service: Any, conversation_id: str, decision: Any, *, after:
         started = start(service, conversation_id, followup, model_ref=model_ref)
     if started is None:
         goals.set_goal_status(str(goal["id"]), "paused",
-                              reason=f"The goal couldn't continue after {after}. Choose a model, then resume it.",
+                              reason=f"It couldn't go on after {after}. Choose a model, then press Keep going.",
                               verdict="paused", expected_revision=int(goal.get("revision") or 0))
 
 
@@ -756,16 +820,21 @@ def start_goal_turn(service: Any, conversation_id: str, goal: dict[str, Any], *,
     if not initial and goal.get("check_state") == "pending":
         start_goal_check(service, conversation_id, goal)
         return
-    prompt = (goals.build_initial_goal_prompt(goal) if initial
-              else goals.build_continuation_prompt(goal))
-    followup = Followup(kind="goal", prompt=prompt, note=note or goal_note(goal),
-                        goal_id=str(goal.get("id") or ""))
+    if initial or _message_not_in_chat(conversation_id, goal):
+        # The person's message, like any other: the chat shows their words and files, and the model reads them
+        # once, in the prompt that holds them.
+        followup = Followup(kind="goal", prompt=goals.build_initial_goal_prompt(goal), note="",
+                            shown=goals.persons_words(goal), persons=True, goal_id=str(goal.get("id") or ""),
+                            attachment_refs=tuple(goal.get("attachment_refs_json") or ()))
+    else:
+        followup = Followup(kind="goal", prompt=goals.build_continuation_prompt(goal), note=note or goal_note(goal),
+                            goal_id=str(goal.get("id") or ""))
     if service.registry.active(conversation_id):
         schedule(conversation_id, followup)
         return
     if start(service, conversation_id, followup) is None:
         goals.set_goal_status(str(goal["id"]), "paused",
-                              reason="The goal couldn't start. Choose a model, then resume it.",
+                              reason="It couldn't start. Choose a model, then press Keep going.",
                               verdict="paused", expected_revision=int(goal.get("revision") or 0))
 
 
@@ -886,13 +955,6 @@ def after_goal_change(service: Any, conversation_id: str, operation: str,
         # The person decides: a check running for the goal stops, a pending one is dropped (B3).
         from row_bot import goal_checks
         goal_checks.stop_conversation(conversation_id)
-    if operation == "start" and goal:
-        from row_bot import threads
-        from row_bot.application.conversation_naming import name_first_message
-
-        if not threads.get_latest_checkpoint_revision(conversation_id):
-            # A goal started in an empty conversation names it, as a first message would (B319).
-            name_first_message(conversation_id, str(goal.get("objective") or ""))
     if operation in {"start", "resume"} and goal and goal.get("status") == "active":
         start_goal_turn(service, conversation_id, goal, initial=operation == "start")
     elif operation in {"pause", "complete", "clear"}:
@@ -913,13 +975,16 @@ def stop_between_steps(conversation_id: str) -> None:
 
 
 def after_approval(conversation_id: str, *, approved: bool) -> None:
-    """A decided approval lets a waiting goal go on, or ends it when denied."""
+    """A decided approval lets a waiting goal go on, or ends it when denied. One a stricter conversation's message
+    needed isn't the goal's: the goal goes on either way."""
     from row_bot import goals
+    from row_bot.application.client_platform import _accepted_config
+    from row_bot.turn_limits import holds
     goal = goals.get_current_goal(conversation_id)
     if not goal or goal.get("status") != "waiting_approval":
         return
-    if approved:
-        goals.set_goal_status(str(goal["id"]), "active", reason="Approved. Continuing.",
+    if approved or holds(str(_accepted_config(conversation_id).get("level_limit") or ""), conversation_id):
+        goals.set_goal_status(str(goal["id"]), "active", reason="Approved. Continuing." if approved else "Continuing.",
                               verdict="continue", expected_revision=int(goal.get("revision") or 0))
     else:
         goals.set_goal_status(str(goal["id"]), "blocked", reason="You denied the approval it needed.",

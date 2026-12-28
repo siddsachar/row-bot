@@ -1,5 +1,6 @@
 import { ProviderSettingsSession } from '../settings/provider-settings-sessions';
 import { useEffect, useState, useSyncExternalStore } from 'react';
+import { MAY_BE_SAVED } from '../../api/behind-page';
 import BuddyControls, {
   type BuddyControlsProps,
   type BuddyPack,
@@ -550,6 +551,29 @@ export function createBuddyPanelSession(
           cancellationJob = null;
         }
       }
+    },
+    /** What was typed stays; a change that waited for its answer is let go of, never sent again by itself. */
+    signedOut() {
+      const unsure = state.pending;
+      epoch += 1;
+      operation = null;
+      observation?.abort();
+      observation = null;
+      reviewed = null;
+      currentAttempt = null;
+      cancellation = null;
+      cancellationJob = null;
+      attempts.clear();
+      hatchEditor.set('review', null);
+      hatchEditor.set('busy', false);
+      preferencesEditor.set('busy', false);
+      emit({
+        result: null,
+        pending: false,
+        busy: false,
+        error: unsure ? MAY_BE_SAVED : '',
+        statusError: '',
+      });
     },
     purge() {
       epoch += 1;

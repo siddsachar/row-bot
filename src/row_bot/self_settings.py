@@ -151,8 +151,9 @@ def _switch(on: bool) -> Value:
 def _change(setting: Setting, before: Value | None, after: Value, apply: Callable[[], str], *,
             title: str = "", description: str = "", cancelled: str = "", action: Action | None = None) -> Change:
     words = f"{before.words} → {after.words}" if before is not None else after.words
+    named = f"t{setting.label[1:]}" if setting.label.startswith("This ") else setting.label
     return Change(setting.id, setting.label, setting.where, setting.href, before, after, setting.tier,
-                  title or f"Change {setting.label}", description or f"{setting.label}: {words}", apply,
+                  title or f"Change {named}", description or f"{setting.label}: {words}", apply,
                   cancelled or f"{setting.label} wasn't changed.", action=action)
 
 
@@ -230,11 +231,12 @@ def _resolve_chat_model(value: str) -> tuple[str, bool]:
             raise SettingRefused(str(starred_error)) from None
         if found.source == "provider_ref":  # Not in any provider's catalog.
             raise SettingRefused(str(starred_error)) from None
+    from row_bot.providers.custom import awaits_check
     from row_bot.providers.readiness import evaluate_agent_readiness
 
     # A catalog outlives a disconnect: the provider must still be set up and the model able to use tools.
     ready = evaluate_agent_readiness(found.ref, refresh_provider_status=False)
-    if not ready.ready:
+    if not ready.ready and not awaits_check(ready.provider_id, ready.model_id):
         raise SettingRefused(ready.user_message())
     return found.ref, False
 

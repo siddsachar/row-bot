@@ -133,6 +133,25 @@ def test_a_python_package_too_deep_to_start_is_refused_before_anything_is_instal
     assert not (data / "mcp_packages").exists() or not any((data / "mcp_packages").iterdir())
 
 
+@pytest.mark.parametrize("config", [
+    {"transport": "stdio", "command": "uvx", "args": ["notes-server==1.0.0"]},
+    {"transport": "stdio", "command": "python", "bundle": {"name": "notes"}},
+])
+def test_a_package_whose_python_would_not_start_is_refused_before_python_downloads(tmp_path, monkeypatch, config):
+    """Its own program would fit at this depth; the Python uv downloads for it wouldn't load its libraries."""
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(_deep(tmp_path, 185)))
+    monkeypatch.setattr(windows_start_paths, "_WINDOWS", True)
+    monkeypatch.setattr(packages, "_uv", lambda: "uv")
+    monkeypatch.setattr(packages, "_run", lambda *a, **k: pytest.fail("a tool ran"))
+    prepare = packages._bundle_python if "bundle" in config else lambda check: packages._pypi_lock(config, check)
+
+    with pytest.raises(windows_start_paths.StartPathTooLong) as refused:
+        prepare(lambda: None)
+
+    assert str(refused.value).startswith("Row-Bot can't start the Python this package needs: its longest file's path is")
+    assert "Move Row-Bot's data folder to a shorter path of" in str(refused.value)
+
+
 def test_a_package_prepared_by_an_earlier_row_bot_still_has_its_folder(tmp_path, monkeypatch):
     """5.5 named a package's folder with 32 hex digits; 5.6 with 12. Both launch; nothing else does."""
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))

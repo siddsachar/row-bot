@@ -157,12 +157,12 @@ def _save(sandbox: Sandbox, folder: Path | None = None) -> None:
 def _read(path: Path) -> str:
     """The file's text. Windows refuses opening sandbox.json for a moment while a save replaces it (Access is
     denied, or in use): read again then, as a save does (a start's wait read it as gone, and a change made then
-    was dropped)."""
+    was dropped). Opening a file reports that as EACCES with no ``winerror``, unlike a move or a delete."""
     for attempt in range(5):
         try:
             return path.read_text(encoding="utf-8")
-        except OSError as exc:
-            if getattr(exc, "winerror", None) not in {5, 32} or attempt == 4:
+        except PermissionError:
+            if sys.platform != "win32" or attempt == 4:
                 raise
             time.sleep(0.05 * (attempt + 1))
     raise AssertionError("unreachable")
@@ -176,7 +176,8 @@ def _load(path: Path) -> Sandbox | None:
     except FileNotFoundError:
         return None
     except OSError as exc:
-        logger.warning("Couldn't read sandbox %s (winerror %s)", path.parent.name, getattr(exc, "winerror", None))
+        logger.warning("Couldn't read sandbox %s (errno %s, winerror %s)", path.parent.name, exc.errno,
+                       getattr(exc, "winerror", None))
         raise
     try:
         data = json.loads(text)

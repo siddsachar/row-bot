@@ -33,6 +33,12 @@ export const AGENT_STATE_WORDS: Record<AgentState, string> = {
   stopped: 'Stopped',
 };
 
+/** A chat's state in words: one whose last turn failed "didn't finish", as its card in the chat says. */
+export const CHAT_STATE_WORDS: Record<AgentState, string> = {
+  ...AGENT_STATE_WORDS,
+  failed: "Didn't finish",
+};
+
 const TONES: Record<AgentState, Tone> = {
   working: 'accent',
   waiting: 'warning',

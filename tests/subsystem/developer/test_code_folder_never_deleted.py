@@ -190,7 +190,10 @@ def test_run_command_and_start_process_refuse_in_the_code_folders_chat_and_in_an
     assert place.untouched()
 
     shell.execute("git clean -fdx", own)  # Ordinary work in its own chat, by the level.
-    assert place.ran == ["git clean -fdx"]
+    named = place.written("git -C '{code}' clean -fdx")
+    shell.execute(named, own)
+    assert place.ran == ["git clean -fdx", named]
+    assert len(place.cards) == (2 if level == "approve" else 0) and len(place.reviews) == (2 if level == "auto" else 0)
 
 
 def test_a_goals_check_and_a_watchs_command_cant_be_set(place, monkeypatch):
@@ -300,7 +303,7 @@ def test_a_command_typed_into_a_terminal_must_name_its_folder(place, monkeypatch
     service = ComputerUseService.__new__(ComputerUseService)
     asked: list[dict] = []
     monkeypatch.setattr(ComputerUseService, "_approve", lambda _self, _session, card, **_kw: asked.append(card))
-    window = SimpleNamespace(asked_as="Terminal")
+    window = SimpleNamespace(asked_as="Terminal", app="Terminal")
 
     with pytest.raises(ComputerError, match="would delete the code folder calc"):
         service._check_command(None, window, place.written("rm -rf '{code}'"))

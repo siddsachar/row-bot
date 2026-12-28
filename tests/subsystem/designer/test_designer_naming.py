@@ -60,7 +60,6 @@ def test_rename_tool_is_offered_and_not_destructive(monkeypatch) -> None:
 
     project = DesignerProject(name="Bound deck")
     monkeypatch.setattr(tool, "get_active_project", lambda: project)
-    monkeypatch.setattr(tool, "get_ui_active_project", lambda: project)
     designer = tool.DesignerTool()
     names = [item.name for item in designer.as_langchain_tools()]
 

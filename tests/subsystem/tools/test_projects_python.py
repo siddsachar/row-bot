@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import json
 import os
+import platform
+import re
 import sys
 from pathlib import Path
 
@@ -325,7 +327,7 @@ def test_removing_uvs_link_never_follows_it_into_the_install(shell, monkeypatch)
 
 
 def test_a_models_folder_too_deep_for_windows_is_said_before_python_downloads(tmp_path, monkeypatch):
-    """uv puts Python in cpython-<version>-windows-<machine>-none: Windows must be able to start it there."""
+    """uv puts Python in cpython-<version>-windows-<machine>-none: Windows must start it there, libraries and all."""
     from row_bot import python_runtime, windows_start_paths
 
     monkeypatch.setattr(windows_start_paths, "_WINDOWS", True)
@@ -337,6 +339,10 @@ def test_a_models_folder_too_deep_for_windows_is_said_before_python_downloads(tm
     with pytest.raises(python_runtime.PythonRuntimeError) as refused:
         python_runtime.install()
 
-    assert str(refused.value).startswith("Row-Bot can't start Python: its program's path is")
-    assert "Choose a models folder with a shorter path of" in str(refused.value)
+    assert str(refused.value).startswith("Row-Bot can't start Python: its longest file's path is")
+    fits = int(re.search(r"Choose a models folder with a shorter path of (\d+) characters", str(refused.value))[1])
+    # Its longest library, 250 characters at most: past that Windows won't load it.
+    library = "\\python\\cpython-3.13.99-windows-x86_64-none\\DLLs\\_multiprocessing.pyd"
+    if platform.machine().lower() in {"amd64", "x86_64"}:
+        assert fits + len(str(python_runtime.install_root().parent)) - len(str(models)) + len(library) == 250
     assert not python_runtime.install_root().exists()

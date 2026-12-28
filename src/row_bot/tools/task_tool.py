@@ -30,6 +30,35 @@ _FULL_AUTONOMY_REFUSAL = (
 )
 
 
+# The messages each chat last saw a workflow send, by (chat, workflow): new ones written from an older read
+# would put back what the person changed in the editor since.
+_messages_seen: dict[tuple[str, str], list[str]] = {}
+
+
+def _saw_messages(task: dict) -> None:
+    from row_bot.tool_outputs import current_thread_id
+
+    _messages_seen[(str(current_thread_id() or ""), str(task["id"]))] = list(task.get("prompts") or [])
+
+
+def _messages_changed(task: dict) -> bool:
+    """Whether the workflow sends something this chat hasn't seen."""
+    from row_bot.tool_outputs import current_thread_id
+
+    now = list(task.get("prompts") or [])
+    return bool(now) and _messages_seen.get((str(current_thread_id() or ""), str(task["id"]))) != now
+
+
+def _not_from_these(task: dict, prompts: list[str] | None) -> str:
+    """The messages as they are, for a chat whose new ones were written without them; "" when it may go on."""
+    if prompts is None or list(prompts) == list(task.get("prompts") or []) or not _messages_changed(task):
+        return ""
+    _saw_messages(task)
+    return ("Nothing was changed: you haven't seen this workflow's messages as they are now; the person may have "
+            f"edited them. They are: {json.dumps(task['prompts'], ensure_ascii=False)}. Make your change to "
+            "these, keep what the person wrote, then call again.")
+
+
 # ── Pydantic schemas ─────────────────────────────────────────────────────────
 
 # An agent never chooses Hands-off for a workflow: only the person does, in the app.
@@ -214,6 +243,7 @@ def _task_create(
         task = tasks_db.get_task(task_id)
         if not task:
             return f"Task created with ID: {task_id}"
+        _saw_messages(task)
 
         parts = ["Task created successfully."]
         parts.append(f"  ID: {task_id}")
@@ -306,6 +336,7 @@ def _task_detail(task_id: str) -> str:
     t = tasks_db.get_task(task_id)
     if not t:
         return f"Task '{task_id}' not found. Use task_list to see available tasks."
+    _saw_messages(t)
     conversation = str(t.get("persistent_thread_id") or "")
     detail = {
         "id": t["id"],
@@ -378,6 +409,8 @@ def _task_update(
     task = tasks_db.get_task(task_id)
     if not task:
         return f"Task '{task_id}' not found. Use task_list to see available tasks."
+    if shown := _not_from_these(task, prompts):
+        return shown
 
     updates: dict = {}
     if name:
@@ -428,6 +461,9 @@ def _task_update(
     refused, yes = workflow_levels.ask("task_update", {**task, **changes}, "change", changes=changes)
     if refused is not None:
         return refused
+    # The reviewer takes a few seconds, in which the person may have edited them.
+    if shown := _not_from_these(tasks_db.get_task(task_id) or task, prompts):
+        return shown
     with workflow_levels.approved(yes):
         return _save_update(task, updates, notes)
 
@@ -450,6 +486,8 @@ def _save_update(task: dict, updates: dict, notes: str | None) -> str:
     try:
         tasks_db.update_task(task_id, **updates)
         task = tasks_db.get_task(task_id)
+        if "prompts" in updates:
+            _saw_messages(task)
         parts = [f"Updated task '{task['icon']} {task['name']}'."]
         if "name" in updates:
             parts.append(f"  Name: {updates['name']}")
