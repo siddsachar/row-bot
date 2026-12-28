@@ -993,7 +993,9 @@ export class HttpTransport implements ClientTransport {
       | 'reset-to-pack'
       | 'save'
       | 'save-restart'
-      | 'stop-use',
+      | 'stop-use'
+      | 'lend-github'
+      | 'stop-github',
   ) {
     return wire.actOnRowBotSandbox(
       this.base,
@@ -1131,6 +1133,9 @@ export class HttpTransport implements ClientTransport {
       request,
       signal,
     );
+  }
+  changeKeptKey(request: wire.KeptKeyRequest, signal?: AbortSignal) {
+    return wire.changeKeptKey(this.base, this.session(), request, signal);
   }
   migrationReceipt(commandId: string, signal?: AbortSignal) {
     return wire.getMigrationReceipt(
@@ -2842,6 +2847,19 @@ export class HttpTransport implements ClientTransport {
   }
   saveDraft(conversation: string, body: wire.DraftSave, signal?: AbortSignal) {
     return wire.saveDraft(
+      this.base,
+      this.session(),
+      conversation,
+      body,
+      signal,
+    );
+  }
+  handOverDraft(
+    conversation: string,
+    body: wire.DraftHandoverRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.handOverDraft(
       this.base,
       this.session(),
       conversation,

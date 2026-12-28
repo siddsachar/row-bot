@@ -2180,6 +2180,7 @@ export type DraftView = {
   "conversation_id": string;
   "revision": string;
   "text": string;
+  "waiting"?: boolean;
 };
 export type DreamCycleSettingsSnapshot = {
   "enabled": boolean;
@@ -2343,7 +2344,7 @@ export type GitHubAccessSnapshot = {
   "cli_authenticated": boolean;
   "cli_installed": boolean;
   "connected": boolean;
-  "credential_source": "none" | "environment" | "github_sign_in" | "keyring" | "github_cli";
+  "credential_source": "none" | "environment" | "github_sign_in" | "keyring" | "github_cli" | "lent";
   "remaining"?: number | null;
   "retry_after_seconds"?: number | null;
   "revision": string;
@@ -2560,6 +2561,7 @@ export type IntegrationBlocker = {
 };
 export type IntegrationEntry = {
   "account_label": string;
+  "account_unchecked"?: boolean;
   "app": AppRef | null;
   "attributions": Array<IntegrationAttribution>;
   "blockers": Array<IntegrationBlocker>;
@@ -2664,6 +2666,12 @@ export type IntegrationWay = {
   "supported": boolean;
   "upkeep"?: IntegrationUpkeep | null;
   "verified": boolean;
+};
+export type KeptKey = {
+  "in_use"?: boolean;
+  "kept_as": string;
+  "kept_at"?: string;
+  "name": string;
 };
 export type KeptOut = {
   "name"?: string;
@@ -4179,6 +4187,7 @@ export type MigrationPreviewSummary = {
   "total": number;
 };
 export type MigrationReplacedKey = {
+  "available"?: boolean;
   "id": string;
   "name": string;
   "restored"?: boolean;
@@ -5153,6 +5162,7 @@ export type ProviderSettingsSnapshot = {
   "configured": boolean;
   "display_name": string;
   "externally_managed": boolean;
+  "kept_keys"?: Array<KeptKey>;
   "provider_id": string;
   "recovery_available": boolean;
   "revision": string;
@@ -5478,6 +5488,7 @@ export type RowBotSandboxItem = {
 };
 export type RowBotSandboxView = {
   "deletes_at"?: number | null;
+  "github"?: "on" | "off" | "none";
   "name": string;
   "needs_model"?: boolean;
   "pack": "empty" | "shop" | "charity" | "paperwork" | "code";
@@ -5697,8 +5708,9 @@ export type SettingsCredentialState = {
   "source": string;
 };
 export type SettingsDownload = {
+  "about"?: boolean;
   "done_bytes": number;
-  "field": "tts.install" | "whisper.install" | "sensevoice.install" | "computer_use.install" | "local_model.download" | "local_model.repair";
+  "field": "tts.install" | "whisper.install" | "sensevoice.install" | "computer_use.install" | "browser.install" | "local_model.download" | "local_model.repair";
   "running": boolean;
   "total_bytes": number;
 };
@@ -8756,6 +8768,17 @@ export type DownloadsMovePlan = {
 export type DownloadsMoveRequest = {
   "folder_grant"?: string | null;
 };
+export type DraftHandover = {
+  "attachments": Array<AttachmentView>;
+  "conversation_id": string;
+  "revision": string;
+  "status": "yours" | "taken" | "elsewhere" | "none";
+  "text": string;
+};
+export type DraftHandoverRequest = {
+  "claim": string;
+  "kept"?: string;
+};
 export type DraftSave = {
   "attachment_refs": Array<string>;
   "expected_revision": string;
@@ -9000,6 +9023,13 @@ export type IntegrationSettleRequest = {
 export type IntegrationSourceList = {
   "items": Array<IntegrationSourceView>;
   "schema_version": 1;
+};
+export type KeptKeyRequest = {
+  "kept_as": string;
+  "operation": "restore" | "delete";
+};
+export type KeptKeys = {
+  "kept_keys"?: Array<KeptKey>;
 };
 export type KnowledgeAtAGlance = {
   "documents"?: number | null;
@@ -9650,6 +9680,7 @@ export type MigrationScanRequest = {
   "target"?: string;
 };
 export type MigrationSources = {
+  "kept_keys"?: Array<KeptKey>;
   "sources": Array<MigrationSource>;
 };
 export type ModelCameraList = {
@@ -15202,6 +15233,7 @@ const wireDefs: Record<string, any> = {
 "conversation_id": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Conversation Id","type":"string"},
 "revision": {"maxLength":128,"title":"Revision","type":"string"},
 "text": {"maxLength":200000,"title":"Text","type":"string"},
+"waiting": {"default":false,"title":"Waiting","type":"boolean"},
 },
 "required": ["attachments","conversation_id","revision","text"],
 "title": "DraftView",
@@ -15493,7 +15525,7 @@ const wireDefs: Record<string, any> = {
 "cli_authenticated": {"title":"Cli Authenticated","type":"boolean"},
 "cli_installed": {"title":"Cli Installed","type":"boolean"},
 "connected": {"title":"Connected","type":"boolean"},
-"credential_source": {"enum":["environment","github_cli","github_sign_in","keyring","none"],"title":"Credential Source","type":"string"},
+"credential_source": {"enum":["environment","github_cli","github_sign_in","keyring","lent","none"],"title":"Credential Source","type":"string"},
 "remaining": {"anyOf":[{"minimum":0,"type":"integer"},{"type":"null"}],"default":null,"title":"Remaining"},
 "retry_after_seconds": {"anyOf":[{"maximum":86400,"minimum":0,"type":"integer"},{"type":"null"}],"default":null,"title":"Retry After Seconds"},
 "revision": {"pattern":"^[0-9a-f]{64}$","title":"Revision","type":"string"},
@@ -15869,6 +15901,7 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "account_label": {"maxLength":128,"title":"Account Label","type":"string"},
+"account_unchecked": {"default":false,"title":"Account Unchecked","type":"boolean"},
 "app": {"anyOf":[{"$ref":"#/$defs/AppRef"},{"type":"null"}]},
 "attributions": {"items":{"$ref":"#/$defs/IntegrationAttribution"},"maxItems":512,"title":"Attributions","type":"array"},
 "blockers": {"items":{"$ref":"#/$defs/IntegrationBlocker"},"maxItems":64,"title":"Blockers","type":"array"},
@@ -16037,6 +16070,19 @@ const wireDefs: Record<string, any> = {
 },
 "required": ["id","method","name","publisher","supported","verified"],
 "title": "IntegrationWay",
+"type": "object",
+},
+"KeptKey": {
+"additionalProperties": false,
+"description": "An old key of the person's that an import replaced, still kept as a backup. Never the key itself.",
+"properties": {
+"in_use": {"default":false,"title":"In Use","type":"boolean"},
+"kept_as": {"maxLength":256,"minLength":1,"title":"Kept As","type":"string"},
+"kept_at": {"default":"","maxLength":64,"title":"Kept At","type":"string"},
+"name": {"maxLength":200,"title":"Name","type":"string"},
+},
+"required": ["kept_as","name"],
+"title": "KeptKey",
 "type": "object",
 },
 "KeptOut": {
@@ -18719,6 +18765,7 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "description": "A key of the person's the import replaced; its old value is kept as a backup it can be put back from.",
 "properties": {
+"available": {"default":true,"title":"Available","type":"boolean"},
 "id": {"maxLength":128,"title":"Id","type":"string"},
 "name": {"maxLength":128,"title":"Name","type":"string"},
 "restored": {"default":false,"title":"Restored","type":"boolean"},
@@ -20460,6 +20507,7 @@ const wireDefs: Record<string, any> = {
 "configured": {"title":"Configured","type":"boolean"},
 "display_name": {"maxLength":256,"title":"Display Name","type":"string"},
 "externally_managed": {"title":"Externally Managed","type":"boolean"},
+"kept_keys": {"items":{"$ref":"#/$defs/KeptKey"},"maxItems":256,"title":"Kept Keys","type":"array"},
 "provider_id": {"maxLength":160,"minLength":1,"title":"Provider Id","type":"string"},
 "recovery_available": {"title":"Recovery Available","type":"boolean"},
 "revision": {"maxLength":64,"minLength":64,"title":"Revision","type":"string"},
@@ -21055,6 +21103,7 @@ const wireDefs: Record<string, any> = {
 "description": "A sandbox (5.3.1 B4): a second Row-Bot on its own data folder, port and workspace, on made-up data.",
 "properties": {
 "deletes_at": {"anyOf":[{"type":"null"},{"type":"number"}],"default":null,"title":"Deletes At"},
+"github": {"default":"none","enum":["none","off","on"],"title":"Github","type":"string"},
 "name": {"maxLength":60,"minLength":1,"title":"Name","type":"string"},
 "needs_model": {"default":false,"title":"Needs Model","type":"boolean"},
 "pack": {"enum":["charity","code","empty","paperwork","shop"],"title":"Pack","type":"string"},
@@ -21086,7 +21135,7 @@ const wireDefs: Record<string, any> = {
 },
 "RowBotSignInView": {
 "additionalProperties": false,
-"description": "One of the person's sign-ins a new sandbox may use (SB4), and how: an API key saved in this Row-Bot,\n``copied``; a ChatGPT or Grok sign-in, ``lent`` while the sandbox runs; or the Claude plan, used through the\nperson's own Claude app and its own sign-in (``own_app``), never copied.",
+"description": "One of the person's sign-ins a new sandbox may use (SB4), and how: an API key saved in this Row-Bot,\n``copied``; a ChatGPT, Grok or GitHub sign-in, ``lent`` while the sandbox runs; or the Claude plan, used through the\nperson's own Claude app and its own sign-in (``own_app``), never copied.",
 "properties": {
 "how": {"default":"copied","enum":["copied","lent","own_app"],"title":"How","type":"string"},
 "name": {"maxLength":80,"minLength":1,"title":"Name","type":"string"},
@@ -21469,8 +21518,9 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "description": "A download one Settings button starts: its size, and how far it is while it runs.",
 "properties": {
+"about": {"default":false,"title":"About","type":"boolean"},
 "done_bytes": {"minimum":0,"title":"Done Bytes","type":"integer"},
-"field": {"enum":["computer_use.install","local_model.download","local_model.repair","sensevoice.install","tts.install","whisper.install"],"title":"Field","type":"string"},
+"field": {"enum":["browser.install","computer_use.install","local_model.download","local_model.repair","sensevoice.install","tts.install","whisper.install"],"title":"Field","type":"string"},
 "running": {"title":"Running","type":"boolean"},
 "total_bytes": {"minimum":1,"title":"Total Bytes","type":"integer"},
 },
@@ -27128,6 +27178,30 @@ const wireSchemas: Record<string, any> = {
 "DownloadsMoveView": {
 "$ref": "#/$defs/DownloadsMoveView",
 },
+"DraftHandover": {
+"additionalProperties": false,
+"description": "``yours``: the text, to keep and confirm; ``taken``: it is this window's alone; ``elsewhere``: another's.",
+"properties": {
+"attachments": {"items":{"$ref":"#/$defs/AttachmentView"},"maxItems":32,"title":"Attachments","type":"array"},
+"conversation_id": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Conversation Id","type":"string"},
+"revision": {"maxLength":128,"title":"Revision","type":"string"},
+"status": {"enum":["elsewhere","none","taken","yours"],"title":"Status","type":"string"},
+"text": {"maxLength":200000,"title":"Text","type":"string"},
+},
+"required": ["attachments","conversation_id","revision","status","text"],
+"title": "DraftHandover",
+"type": "object",
+},
+"DraftHandoverRequest": {
+"additionalProperties": false,
+"properties": {
+"claim": {"format":"uuid","title":"Claim","type":"string"},
+"kept": {"default":"","maxLength":128,"title":"Kept","type":"string"},
+},
+"required": ["claim"],
+"title": "DraftHandoverRequest",
+"type": "object",
+},
 "DraftSave": {
 "additionalProperties": false,
 "properties": {
@@ -27643,6 +27717,27 @@ const wireSchemas: Record<string, any> = {
 },
 "IntegrationWay": {
 "$ref": "#/$defs/IntegrationWay",
+},
+"KeptKey": {
+"$ref": "#/$defs/KeptKey",
+},
+"KeptKeyRequest": {
+"additionalProperties": false,
+"properties": {
+"kept_as": {"maxLength":256,"minLength":1,"title":"Kept As","type":"string"},
+"operation": {"enum":["delete","restore"],"title":"Operation","type":"string"},
+},
+"required": ["kept_as","operation"],
+"title": "KeptKeyRequest",
+"type": "object",
+},
+"KeptKeys": {
+"additionalProperties": false,
+"properties": {
+"kept_keys": {"items":{"$ref":"#/$defs/KeptKey"},"maxItems":256,"title":"Kept Keys","type":"array"},
+},
+"title": "KeptKeys",
+"type": "object",
 },
 "KnowledgeAtAGlance": {
 "additionalProperties": false,
@@ -28884,6 +28979,7 @@ const wireSchemas: Record<string, any> = {
 "MigrationSources": {
 "additionalProperties": false,
 "properties": {
+"kept_keys": {"items":{"$ref":"#/$defs/KeptKey"},"maxItems":256,"title":"Kept Keys","type":"array"},
 "sources": {"items":{"$ref":"#/$defs/MigrationSource"},"maxItems":4,"title":"Sources","type":"array"},
 },
 "required": ["sources"],
@@ -32637,6 +32733,9 @@ export const getSteering = (base: string, proof: SessionProof, conversation: str
   jsonRequest(base, `/conversations/${id(conversation)}/steering` + query({generation_id,cursor}), 'ParentSteeringView', proof, 'GET', undefined, undefined, signal);
 export const saveDraft = (base: string, proof: SessionProof, conversation: string, body: DraftSave, signal?: AbortSignal): Promise<DraftView> =>
   jsonRequest(base, `/conversations/${id(conversation)}/draft`, 'DraftView', proof, 'PUT', body, undefined, signal);
+/** An incognito chat's text from before it stayed in its window: one window takes it, once. */
+export const handOverDraft = (base: string, proof: SessionProof, conversation: string, body: DraftHandoverRequest, signal?: AbortSignal): Promise<DraftHandover> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/draft/handover`, 'DraftHandover', proof, 'POST', body, undefined, signal);
 /** The person's ticks and sent choices on a chat's answer components (F3). */
 export const getAnswerState = (base: string, proof: SessionProof, conversation: string, signal?: AbortSignal): Promise<AnswerStateView> =>
   jsonRequest(base, `/conversations/${id(conversation)}/answer-state`, 'AnswerStateView', proof, 'GET', undefined, undefined, signal);
@@ -32883,7 +32982,7 @@ export const getRowBotSandboxes = (base: string, proof: SessionProof, signal?: A
 export const createRowBotSandbox = (base: string, proof: SessionProof, body: RowBotSandboxCreate, signal?: AbortSignal): Promise<RowBotSandboxView> =>
   jsonRequest(base, '/row-bot-sandboxes', 'RowBotSandboxView', proof, 'POST', validateWire('RowBotSandboxCreate', body), undefined, signal);
 /** Start, stop, reset (to its saved starting point, else its pack), back to its pack, or save its starting point. */
-export const actOnRowBotSandbox = (base: string, proof: SessionProof, sandbox: string, action: 'start' | 'stop' | 'reset' | 'reset-to-pack' | 'save' | 'save-restart' | 'stop-use', signal?: AbortSignal): Promise<RowBotSandboxView> =>
+export const actOnRowBotSandbox = (base: string, proof: SessionProof, sandbox: string, action: 'start' | 'stop' | 'reset' | 'reset-to-pack' | 'save' | 'save-restart' | 'stop-use' | 'lend-github' | 'stop-github', signal?: AbortSignal): Promise<RowBotSandboxView> =>
   jsonRequest(base, `/row-bot-sandboxes/${id(sandbox)}/${action}`, 'RowBotSandboxView', proof, 'POST', undefined, undefined, signal);
 /** Copy diagnostics (X8): its logs and settings without a key, and what that is. */
 export const rowBotSandboxDiagnostics = (base: string, proof: SessionProof, sandbox: string, signal?: AbortSignal): Promise<RowBotSandboxDiagnostics> =>
@@ -33054,6 +33153,8 @@ export const getMigrationReceipt = (base: string, proof: SessionProof, command: 
   jsonRequest(base, `/system/migration/apply/${id(command)}`, 'MigrationApplyReceipt', proof, 'GET', undefined, undefined, signal);
 export const restoreMigrationKey = (base: string, proof: SessionProof, command: string, body: MigrationKeyRestoreRequest, signal?: AbortSignal): Promise<MigrationApplyReceipt> =>
   jsonRequest(base, `/system/migration/apply/${id(command)}/restore-key`, 'MigrationApplyReceipt', proof, 'POST', validateWire('MigrationKeyRestoreRequest', body), undefined, signal);
+export const changeKeptKey = (base: string, proof: SessionProof, body: KeptKeyRequest, signal?: AbortSignal): Promise<KeptKeys> =>
+  jsonRequest(base, '/system/migration/kept-keys', 'KeptKeys', proof, 'POST', validateWire('KeptKeyRequest', body), undefined, signal);
 export const getOnboarding = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<OnboardingSnapshot> =>
   jsonRequest(base, '/setup/onboarding', 'OnboardingSnapshot', proof, 'GET', undefined, undefined, signal);
 export const sendOnboardingCommand = (base: string, proof: SessionProof, command: OnboardingCommand, signal?: AbortSignal): Promise<OnboardingReceipt> =>

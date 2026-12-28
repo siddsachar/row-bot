@@ -180,10 +180,13 @@ test('A keyed custom endpoint opens its credential dialog after Save', async ({
     .click();
   const endpoint = page.getByRole('dialog', { name: 'Add custom endpoint' });
   await endpoint
+    .getByLabel('Name', { exact: true })
+    .fill('Browser keyed endpoint');
+  await endpoint.getByText('Advanced', { exact: true }).click();
+  await endpoint
     .getByLabel('Endpoint id')
     .fill(`browser-keyed-${info.project.name}`);
-  await endpoint.getByLabel('Display name').fill('Browser keyed endpoint');
-  await endpoint.getByLabel('Base URL').fill('http://127.0.0.1:9/v1');
+  await endpoint.getByLabel('Server address').fill('http://127.0.0.1:9/v1');
   await endpoint.getByLabel('API key required').check();
   const created = page.waitForResponse(
     (response) =>

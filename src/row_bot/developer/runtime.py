@@ -687,8 +687,9 @@ def command_environment() -> dict[str, str]:
     On a Mac without Apple's command-line tools, ``python3``/``pip3`` say there is no Python instead of opening
     the tools' install dialog (G17)."""
     from row_bot.api_keys import child_environment
+    from row_bot.sandbox_places import github_variables
 
-    env = child_environment()
+    env = {**child_environment(), **github_variables()}
     key = next((name for name in env if name.upper() == "PATH"), "PATH")
     own = _own_python_folders()
     if own:
@@ -1116,7 +1117,7 @@ def run_workspace_command(
                 root=root,
                 workspace_id=workspace_id,
             )
-    if refused := _outside_refusal(command, workspace, root):
+    if refused := refused_first(command, workspace, root, approval_mode, confirmed=confirmed):
         return refused
     reads, lookalike = action == "run_safe_command", False
     if action == "run_safe_command" and not reviewed_tool and getattr(workspace, "execution_mode", "") != "docker":
@@ -1159,7 +1160,7 @@ def run_workspace_command(
             sandbox_backend=outcome.sandbox_backend,
             sandbox_pending_change_id=outcome.pending_change_id,
         )
-    args = split_command(command)
+    args = local_argv(command, root, own_folder=root if workspace is not None else None)
     try:
         env = _workspace_environment(reads=reads and not reviewed_tool and not (lookalike and confirmed),
                                      lookalike=lookalike)
@@ -1201,11 +1202,34 @@ def run_workspace_command(
     )
 
 
-def _outside_refusal(command: str, workspace: object | None, root: pathlib.Path) -> CommandResult | None:
-    """In a sandbox, a command that reaches the Row-Bot that made it, as the shell tool refuses one."""
-    from row_bot.tools.shell_tool import outside_refusal
+def local_argv(command: str, root: pathlib.Path, *, own_folder: pathlib.Path | None = None,
+               shell: bool = False) -> list[str]:
+    """What runs *command* in *root* on this computer, through its shell or as one program. A command that would
+    delete the workspace or a code folder raises ``DeleteRefused``, whatever was asked before. *own_folder*: the code
+    folder whose own chat runs it."""
+    from row_bot.tools.workspace_delete import refuse_delete
 
-    refused = outside_refusal(command, container=getattr(workspace, "execution_mode", "") == "docker")
+    refuse_delete(command, root, split=not shell, own_folder=own_folder)
+    return _platform_shell_args(command) if shell else split_command(command)
+
+
+def refused_first(command: str, workspace: object | None, root: pathlib.Path, approval_mode: str, *,
+                  confirmed: bool = False, shell: bool = False) -> CommandResult | None:
+    """What never runs, whatever anyone approves, refused before its card: in a sandbox, a command that reaches the
+    Row-Bot that made it; and one that would delete the workspace, a code folder or a folder that holds one. In a
+    container the real folder is out of reach (it works on a copy). On Hands-off, where nobody is asked, a recursive
+    delete whose target can't be read doesn't run either."""
+    from row_bot.approval_policy import normalize_approval_mode
+    from row_bot.tools.shell_tool import outside_refusal
+    from row_bot.tools.workspace_delete import UNREAD_DELETE_REFUSAL, delete_check, split_delete_check
+
+    container = getattr(workspace, "execution_mode", "") == "docker"
+    refused = outside_refusal(command, container=container)
+    if not refused and not container:
+        refused, unread = (delete_check if shell else split_delete_check)(
+            command, root, own_folder=root if workspace is not None else None)
+        if unread and not refused and not confirmed and normalize_approval_mode(approval_mode) == "full":
+            refused = UNREAD_DELETE_REFUSAL
     return CommandResult(command=command, cwd=str(root), returncode=None, stderr=refused,
                          decision=ApprovalDecision("block", refused)) if refused else None
 
@@ -1250,7 +1274,7 @@ def run_workspace_shell_command(
             root=root,
             workspace_id=workspace_id,
         )
-    if refused := _outside_refusal(command, workspace, root):
+    if refused := refused_first(command, workspace, root, approval_mode, confirmed=confirmed, shell=True):
         return refused
     action = classify_workspace_command(command, workspace, root)
     reads, lookalike = action == "run_safe_command", False
@@ -1309,7 +1333,7 @@ def run_workspace_shell_command(
                              decision=ApprovalDecision("block", str(exc)))
     before = _snapshot_changed_files(root)
     completed = run_cancellable_subprocess(
-        _platform_shell_args(command),
+        local_argv(command, root, own_folder=root if workspace is not None else None, shell=True),
         cwd=str(root),
         timeout=timeout,
         text=True,
@@ -1502,12 +1526,7 @@ def start_workspace_process(
     action = classify_command_action(command)
     if action in {"run_safe_command", "run_command"}:
         action = "start_server"
-    decision = decide_action(approval_mode, action)  # type: ignore[arg-type]
-    if decision.requires_approval and confirmed:
-        decision = ApprovalDecision("allow", "User explicitly approved this server command.")
-    if decision.decision != "allow":
-        return CommandResult(command=command, cwd=str(root), returncode=None, stderr=decision.reason, decision=decision)
-
+    workspace = None
     if workspace_id:
         try:
             from row_bot.developer.storage import get_workspace
@@ -1520,26 +1539,30 @@ def start_workspace_process(
                 root=root,
                 workspace_id=workspace_id,
             )
-        if workspace is not None and workspace.execution_mode == "docker":
-            from row_bot.developer.sandbox_runtime import start_docker_sandbox_process
-
-            if refused := _outside_refusal(command, workspace, root):
-                return refused
-            outcome = start_docker_sandbox_process(workspace, command, thread_id=thread_id)
-            return CommandResult(
-                command=command,
-                cwd=outcome.cwd,
-                returncode=outcome.returncode,
-                stdout=outcome.stdout,
-                stderr=outcome.stderr,
-                decision=decision,
-                execution_mode="docker",
-                sandbox_backend=outcome.sandbox_backend,
-            )
-
-    if refused := _outside_refusal(command, None, root):
+    if refused := refused_first(command, workspace, root, approval_mode, confirmed=confirmed):
         return refused
-    state = launch_tracked_process(root, split_command(command), command)
+    decision = decide_action(approval_mode, action)  # type: ignore[arg-type]
+    if decision.requires_approval and confirmed:
+        decision = ApprovalDecision("allow", "User explicitly approved this server command.")
+    if decision.decision != "allow":
+        return CommandResult(command=command, cwd=str(root), returncode=None, stderr=decision.reason, decision=decision)
+    if workspace is not None and workspace.execution_mode == "docker":
+        from row_bot.developer.sandbox_runtime import start_docker_sandbox_process
+
+        outcome = start_docker_sandbox_process(workspace, command, thread_id=thread_id)
+        return CommandResult(
+            command=command,
+            cwd=outcome.cwd,
+            returncode=outcome.returncode,
+            stdout=outcome.stdout,
+            stderr=outcome.stderr,
+            decision=decision,
+            execution_mode="docker",
+            sandbox_backend=outcome.sandbox_backend,
+        )
+
+    argv = local_argv(command, root, own_folder=root if workspace is not None else None)
+    state = launch_tracked_process(root, argv, command)
     return CommandResult(command=command, cwd=str(root), returncode=0 if not state.code else None,
         stdout=f"Started PID {state.process.pid}" if not state.code else "", decision=decision,
         process_id=state.process_id, code=state.code)

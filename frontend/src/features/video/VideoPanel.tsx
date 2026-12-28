@@ -51,6 +51,8 @@ import { keepPlace, type PanelPlace } from './panel-place';
 import { PublishKit } from './PublishKit';
 import { StoryboardCard } from './StoryboardCard';
 import { useVoiceChoices, VideoBrandEditor } from './VideoBrandEditor';
+import { VideoConflict } from './VideoConflict';
+import { keepVideoDraft, readVideoDraft } from './video-drafts';
 import { VideoMusic } from './VideoMusic';
 import { VideoTimeline } from './VideoTimeline';
 import { VoiceAsk, voiceAskWords } from './VoiceAsk';
@@ -93,8 +95,6 @@ function beingMade(view: VideoProjectView): boolean {
 }
 
 type Draft = VideoDraft;
-/** Unsaved edits per project and version, so they outlive the panel moving between side and full screen. */
-const drafts = new Map<string, Draft>();
 /**
  * Each project's open panel, so one made anew at once in its place (from
  * beside the chat to full screen) goes on where it was. Closed, it goes.
@@ -153,9 +153,18 @@ export default function VideoPanel({
     before?.view ?? null,
   );
   const [shown, setShown] = useState<number | undefined>(before?.shown);
-  const [draft, setStoredDraft] = useState<Draft | null>(
-    () => (before && drafts.get(`${projectId}:${before.view.number}`)) ?? null,
-  );
+  // Unsaved changes are the video's, not one version's: a newer version never takes their place unasked.
+  const [held, setHeld] = useState(() => ({
+    projectId,
+    kept: readVideoDraft(projectId),
+  }));
+  if (held.projectId !== projectId)
+    setHeld({ projectId, kept: readVideoDraft(projectId) });
+  const { kept } = held;
+  const draft =
+    view?.project_id === projectId && view.number === view.latest
+      ? (kept?.draft ?? null)
+      : null;
   const [failed, setFailed] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -174,33 +183,45 @@ export default function VideoPanel({
   const wide = useWide();
   const player = useRef<HTMLVideoElement>(null);
 
-  const draftKey = view ? `${projectId}:${view.number}` : '';
-  useEffect(() => {
-    if (draftKey) setStoredDraft(drafts.get(draftKey) ?? null);
-  }, [draftKey]);
-  function setDraft(next: Draft | null) {
+  /** *base*: the version these changes are for from now on; else the one they were first made on. */
+  function setDraft(next: Draft | null, base?: number) {
     if (!next) history.current = [];
-    if (draftKey) {
-      if (next) drafts.set(draftKey, next);
-      else drafts.delete(draftKey);
-    }
-    setStoredDraft(next);
+    if (next && !view) return;
+    const started = kept && dirty ? kept : null;
+    const now = next && {
+      draft: next,
+      base: base ?? started?.base ?? view!.number,
+      was: started?.was ?? draftOf(view!),
+      about:
+        started?.about ??
+        Object.fromEntries(
+          view!.scenes.map(({ scene_id, footage, shows, cue }) => [
+            scene_id,
+            { footage, shows, cue },
+          ]),
+        ),
+    };
+    keepVideoDraft(
+      conversationId,
+      projectId,
+      now && isDirty(view!, now.draft) ? now : null,
+    );
+    setHeld({ projectId, kept: now });
   }
   const status = view?.status;
   const working = status === 'voicing' || status === 'rendering';
-  // A step in the chat may have changed this video (a comment on a card): the panel follows it, unless the person
-  // is in the middle of an edit.
+  // A step in the chat may have changed this video (a comment on a card): the panel follows it. What the person is
+  // in the middle of stays as they have it.
   const revision = useClientSelector((value) =>
     value.projection?.conversation_id === conversationId
       ? value.projection?.checkpoint_revision
       : undefined,
   );
-  const editing = useRef(false);
   const seenRevision = useRef(revision);
   useEffect(() => {
     if (revision === seenRevision.current) return;
     seenRevision.current = revision;
-    if (!editing.current) setAttempt((value) => value + 1);
+    setAttempt((value) => value + 1);
   }, [revision]);
   useEffect(() => {
     if (!visible) return;
@@ -250,6 +271,7 @@ export default function VideoPanel({
   const scenes = view?.scenes ?? [];
   const edited = draft ?? (view ? draftOf(view) : null);
   const dirty = view && draft ? isDirty(view, draft) : false;
+  const conflict = Boolean(view && kept && dirty && kept.base !== view.latest);
   // Save comes over the panel's foot: only a field typed in right there moves, to just above it.
   const saveBar = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -296,7 +318,6 @@ export default function VideoPanel({
   if (projectId !== seen.projectId || (known && known !== seen.shape))
     setSeen({ projectId, shape: known });
   const shape = known ?? seen.shape ?? 16 / 9;
-  editing.current = dirty;
   const changed = useMemo(() => new Set(view?.changed ?? []), [view]);
   const latest = view ? view.number === view.latest : true;
 
@@ -352,7 +373,11 @@ export default function VideoPanel({
       return next;
     } catch (cause) {
       const failure = clientError(cause);
-      setError(failure.message);
+      // A newer version is there: read it, and the person chooses which to keep.
+      if (failure.code === 'video_project_stale')
+        setAttempt((value) => value + 1);
+      if (failure.code !== 'video_project_stale' || !dirty)
+        setError(failure.message);
       // More would go to the cloud voice than was shown: read what it is now, to ask again.
       if (failure.code === 'video_project_asks_voice')
         setAttempt((value) => value + 1);
@@ -413,6 +438,23 @@ export default function VideoPanel({
       }),
     );
   };
+  /** The newer version, or the person's changes, now made on it: saved, they are the version after it. */
+  function choose(mine: boolean) {
+    if (!view || !kept || !mine) return setDraft(null);
+    const there = new Set(view.scenes.map((scene) => scene.scene_id));
+    setDraft(
+      {
+        ...kept.draft,
+        // A scene the newer version no longer has is still what it was.
+        scenes: kept.draft.scenes.map((scene) =>
+          scene.scene_id && !there.has(scene.scene_id)
+            ? { ...kept.about[scene.scene_id], ...scene }
+            : scene,
+        ),
+      },
+      view.latest,
+    );
+  }
   const restore = (number: number) =>
     actThenMake(() => controller.restoreVideoProject(projectId, number));
 
@@ -770,6 +812,8 @@ export default function VideoPanel({
             captions={edited.captions}
             shape={shape}
             storyboard={storyboard}
+            projectId={projectId}
+            version={view.number}
           />
         )}
       </div>
@@ -976,6 +1020,7 @@ export default function VideoPanel({
         {edited.scenes.map((scene, index) => (
           <StoryboardCard
             key={scene.scene_id || `new-${index}`}
+            conversationId={conversationId}
             projectId={projectId}
             title={view.title}
             version={view.number}
@@ -1011,27 +1056,6 @@ export default function VideoPanel({
           />
         ))}
       </ol>
-
-      {dirty && (
-        <div
-          ref={saveBar}
-          className="video-panel-save"
-          role="group"
-          aria-label="Unsaved changes"
-        >
-          <span>Unsaved changes</span>
-          <Button
-            variant="ghost"
-            disabled={busy}
-            onClick={() => setDraft(null)}
-          >
-            Discard
-          </Button>
-          <Button variant="primary" disabled={busy} onClick={() => void save()}>
-            {view.status === 'draft' ? 'Save' : 'Save and make'}
-          </Button>
-        </div>
-      )}
 
       {view.status === 'made' && view.checks.length > 0 && (
         <section className="video-review" aria-label="Review">
@@ -1194,6 +1218,60 @@ export default function VideoPanel({
             `Version ${view.latest} ${view.versions[0].by === 'you' ? 'by you' : 'by Row-Bot'}, ${shortTime(view.versions[0].at)}`)
         )}
       </p>
+      {/* Last in the panel, so it stays at its foot however far the person scrolls. */}
+      {dirty && (
+        <div
+          ref={saveBar}
+          className="video-panel-save"
+          role="group"
+          aria-label="Unsaved changes"
+        >
+          {conflict ? (
+            <>
+              <span role="status">
+                This video was also changed somewhere else. What you changed
+                here is kept.
+              </span>
+              <Button
+                disabled={busy}
+                onClick={() =>
+                  overlay.open({
+                    title: 'Which do you want to keep?',
+                    description: `“${view.title}” has a newer version than the one you were changing.`,
+                    content: (
+                      <VideoConflict
+                        view={view}
+                        kept={kept!}
+                        onChoose={choose}
+                      />
+                    ),
+                  })
+                }
+              >
+                Choose which to keep
+              </Button>
+            </>
+          ) : (
+            <>
+              <span>Unsaved changes</span>
+              <Button
+                variant="ghost"
+                disabled={busy}
+                onClick={() => setDraft(null)}
+              >
+                Discard
+              </Button>
+              <Button
+                variant="primary"
+                disabled={busy}
+                onClick={() => void save()}
+              >
+                {view.status === 'draft' ? 'Save' : 'Save and make'}
+              </Button>
+            </>
+          )}
+        </div>
+      )}
     </section>
   );
 }

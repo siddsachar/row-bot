@@ -450,7 +450,9 @@ def kept() -> list[Copy]:
                  else "Damaged list of documents" if _DAMAGED.fullmatch(copy_id)
                  else document_copies._shown(name) if isinstance(name, str) and name
                  else "Removed document")
-        far = until is None or kept_copies.is_far_ahead(held)
+        # A day that passed while the copy stays (kept_copies.first_days) was a wrong clock's.
+        far = until is None or kept_copies.is_far_ahead(held) or (
+            held.get("before_update") is True and kept_copies.is_over(held))
         # One that stays comes first: only the first of a long list are shown.
         found.append((-math.inf if last is not None else math.inf if until is None else until,
                       Copy(copy_id, words, size, "" if far else time.strftime("%Y-%m-%d", time.localtime(until)),

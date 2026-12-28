@@ -26,6 +26,7 @@ import os
 import re
 import sqlite3
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -142,6 +143,9 @@ def create(conversation_id: str, kind: str, label: str, *, spec: dict[str, Any],
         raise WaitError("Say what it waits for, in a few words: the person sees it.")
     if len(waiting(conversation_id)) >= MAX_PER_CONVERSATION:
         raise WaitError(f"This conversation already waits for {MAX_PER_CONVERSATION} things: stop one first.")
+    agent = sys.modules.get("row_bot.agent")  # A turn sets it; what holds that turn holds the one it wakes too.
+    if limit := agent.current_level_limit() if agent is not None else "":
+        spec = {**spec, "level_limit": limit}
     if kind == "watch":
         return _create_watch(conversation_id, label, spec, every_minutes=every_minutes, hours=hours, now=now)
     every = 0.0
@@ -267,8 +271,8 @@ def _check_command(conversation_id: str, spec: dict[str, Any]) -> Outcome:
             return Outcome(True, "The check stopped: its command no longer only reads here. Set it again.")
         env = {**os.environ, **only_named_repositories()}
     try:
-        done = subprocess.run(shell_argv(command, report_cwd=False), cwd=folder, capture_output=True, env=env,  # noqa: S603
-                              text=True, encoding="utf-8", errors="replace", timeout=CHECK_SECONDS)
+        done = subprocess.run(shell_argv(command, cwd=folder, report_cwd=False), cwd=folder,  # noqa: S603
+                              capture_output=True, env=env, text=True, encoding="utf-8", errors="replace", timeout=CHECK_SECONDS)
         output, code = (done.stdout or "") + (done.stderr or ""), done.returncode
     except subprocess.TimeoutExpired:
         return Outcome(False, "")
@@ -382,7 +386,8 @@ def _start_turn(record: dict[str, Any], words: str, *, ran_out: bool) -> bool:
     if service.registry.active(conversation) or service._approval_waiting(conversation):
         return False
     prompt, note = _prompt(record, words, ran_out=ran_out)
-    receipt = followups.start(service, conversation, followups.Followup(kind="wait", prompt=prompt, note=note))
+    receipt = followups.start(service, conversation, followups.Followup(
+        kind="wait", prompt=prompt, note=note, level_limit=str(record["spec"].get("level_limit") or "")))
     return receipt is not None
 
 
@@ -764,7 +769,8 @@ def _start_watch_turn(record: dict[str, Any], prompt: str, note: str) -> str | N
     conversation = record["conversation_id"]
     if service.registry.active(conversation) or service._approval_waiting(conversation):
         return None
-    receipt = followups.start(service, conversation, followups.Followup(kind="watch", prompt=prompt, note=note))
+    receipt = followups.start(service, conversation, followups.Followup(
+        kind="watch", prompt=prompt, note=note, level_limit=str(record["spec"].get("level_limit") or "")))
     return str(receipt.get("generation_id") or "") or "started" if receipt else None
 
 

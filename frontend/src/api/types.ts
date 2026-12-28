@@ -848,6 +848,12 @@ export interface ClientTransport {
     body: Wire.DraftSave,
     signal?: AbortSignal,
   ): Promise<Wire.DraftView>;
+  /** An incognito chat's text from before it stayed in its window: one window takes it, once. */
+  handOverDraft?(
+    conversation: string,
+    body: Wire.DraftHandoverRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.DraftHandover>;
   search?(
     query: string,
     conversation?: string,
@@ -1540,7 +1546,9 @@ export interface ClientTransport {
       | 'reset-to-pack'
       | 'save'
       | 'save-restart'
-      | 'stop-use',
+      | 'stop-use'
+      | 'lend-github'
+      | 'stop-github',
   ): Promise<Wire.RowBotSandboxView>;
   rowBotSandboxLink?(sandboxId: string): Promise<Wire.RowBotSandboxLink>;
   deleteRowBotSandbox?(sandboxId: string): Promise<Wire.RowBotSandboxPage>;
@@ -1621,6 +1629,10 @@ export interface ClientTransport {
     request: Wire.MigrationKeyRestoreRequest,
     signal?: AbortSignal,
   ): Promise<Wire.MigrationApplyReceipt>;
+  changeKeptKey?(
+    request: Wire.KeptKeyRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.KeptKeys>;
   githubAccess?(signal?: AbortSignal): Promise<Wire.GitHubAccessSnapshot>;
   githubAccessCommand?(
     command: Wire.GitHubAccessCommand,

@@ -30,7 +30,7 @@ import type {
 import { clientError, rejectedBeforeRunning } from '../../api/errors';
 import { usePlace } from '../../api/place';
 import { unbindWithUndo } from './resource-unbind';
-import { deleteWithUndo } from './delete-with-undo';
+import { DELETE_WORDS, deleteWithUndo } from './delete-with-undo';
 import { useClientState, useRuntime } from '../../runtime';
 import type { FilePickerOptions } from '../../platform/types';
 import {
@@ -2129,7 +2129,12 @@ export default function Conversation({
           // run in progress, no model...): nothing can be duplicated, so
           // the request is dropped instead of blocking the composer (B107).
           dropClaim(scope, claim.commandId);
-          setError(safe);
+          // The chat is read again by now, so pressing Send once more is enough.
+          setError(
+            safe.code === 'revision_conflict'
+              ? 'This chat just changed in another window or on another device. Your message is still here: check the chat, then send it again.'
+              : safe,
+          );
         } else setError(claim ? '' : safe);
       }
     } finally {
@@ -2166,6 +2171,45 @@ export default function Conversation({
     );
     return true;
   }
+  /** Whether a file didn't attach, asking first: the message would go without it (U59). */
+  function asksAboutFailedUpload() {
+    const failed = pendingUploads.filter((item) => item.error);
+    if (!failed.length) return false;
+    const one = failed.length === 1;
+    overlay.open({
+      kind: 'alert',
+      title: one
+        ? `Send without ${failed[0].file.name}?`
+        : `Send without ${failed.length} files?`,
+      description: one
+        ? `It isn’t attached: ${failed[0].error} To send it too, go back and press Retry on it.`
+        : 'They aren’t attached. To send them too, go back and press Retry on each.',
+      confirmLabel: one ? 'Send without it' : 'Send without them',
+      cancelLabel: 'Go back',
+      onConfirm: () => {
+        overlay.close();
+        if (!id) return;
+        failed.forEach((item) => uploads.dismiss(item.key));
+        setSendWithout({
+          conversationId: id,
+          text: controller.getDraft(id).text,
+        });
+      },
+    });
+    return true;
+  }
+  /** What was typed while Row-Bot answers waits for it, with the same checks as a send. */
+  function queueTyped() {
+    if (waitsForUpload()) return;
+    if (
+      !pendingSteering &&
+      !pendingSubmit &&
+      !pendingResume &&
+      asksAboutFailedUpload()
+    )
+      return;
+    void queueMessage();
+  }
 
   function send(
     example?: string,
@@ -2182,6 +2226,18 @@ export default function Conversation({
     // A message typed while Row-Bot's turn waits on one question answers it,
     // in the person's own words ("done, signed in"), and the turn goes on.
     const waiting = example || questionChecked ? null : waitingApproval(state);
+    if (
+      !example &&
+      id &&
+      outgoing.text.trim() &&
+      state.status === 'ready' &&
+      (waiting || sendActionReady) &&
+      !pendingSteering &&
+      !pendingSubmit &&
+      !pendingResume &&
+      asksAboutFailedUpload()
+    )
+      return;
     if (
       id &&
       waiting &&
@@ -2362,7 +2418,7 @@ export default function Conversation({
   // after its card was answered goes once the turn has moved on (N59).
   const sendOpeningPrompt = useEffectEvent((questionChecked: boolean) => {
     setOpeningPrompt(null);
-    if (running) void queueMessage();
+    if (running) queueTyped();
     else send(undefined, false, [], false, questionChecked);
   });
   const waitingId = waitingApproval(state);
@@ -2384,6 +2440,33 @@ export default function Conversation({
     }
     sendOpeningPrompt(false);
   }, [openingPrompt, id, draft.text, historyReady, workspaceOpen, waitingId]);
+  // "Send without it" goes as the chat is by then: the turn it was asked in may
+  // have ended, or another begun. Just after a turn it goes once the chat is
+  // ready, unless the message was changed or the person left the chat.
+  const [sendWithout, setSendWithout] = useState<{
+    conversationId: string;
+    text: string;
+  } | null>(null);
+  const sendWithoutReady =
+    state.status === 'ready' &&
+    (running
+      ? !busy
+      : Boolean(waitingId) ||
+        (!busy &&
+          (sendActionReady ||
+            state.workspace?.model_status?.state === 'unavailable')));
+  const sendWithoutFailed = useEffectEvent(() => {
+    if (running) queueTyped();
+    else send();
+  });
+  useEffect(() => {
+    if (!sendWithout) return;
+    const changed =
+      sendWithout.conversationId !== id || draft.text !== sendWithout.text;
+    if (!changed && !sendWithoutReady) return;
+    setSendWithout(null);
+    if (!changed) sendWithoutFailed();
+  }, [sendWithout, id, draft.text, sendWithoutReady]);
   const sendFirstPrompt = useEffectEvent(() => send());
   useEffect(() => {
     if (
@@ -2490,13 +2573,7 @@ export default function Conversation({
   useEffect(() => {
     if (id) setPromptReady(id, promptReady);
   }, [id, promptReady]);
-  async function action(
-    type: 'conversation.stop' | 'conversation.steer' | 'conversation.resume',
-  ) {
-    if (type === 'conversation.steer') {
-      await queueMessage();
-      return;
-    }
+  async function action(type: 'conversation.stop' | 'conversation.resume') {
     if (type === 'conversation.resume') {
       await resume();
       return;
@@ -3012,8 +3089,7 @@ export default function Conversation({
     overlay.open({
       kind: 'alert',
       title: 'Delete conversation?',
-      description:
-        'This removes its history. Bound resources are retained. Running work must stop before deletion completes.',
+      description: DELETE_WORDS,
       confirmLabel: 'Delete conversation',
       onConfirm: () => {
         closeActions?.();
@@ -4257,9 +4333,21 @@ export default function Conversation({
     modelStatus?.state === 'unavailable'
       ? `Unavailable — ${modelStatus.reason || "it isn't ready right now"}`
       : '';
+  const setupWords = reconnect
+    ? 'Reconnect'
+    : modelStatus?.state === 'unavailable'
+      ? 'Choose another model'
+      : anyModel
+        ? 'Choose a model'
+        : 'Set up a model';
+  // Large text leaves room for the first word or two beside the voice buttons.
+  const setupShort = largeText
+    ? setupWords.replace(/ (a|another) model$/, '')
+    : setupWords;
   const setupButton = (
     <Button
       className="composer-setup-model"
+      aria-label={setupShort === setupWords ? undefined : setupWords}
       aria-description={unavailableHint || undefined}
       onClick={() =>
         reconnect
@@ -4269,13 +4357,7 @@ export default function Conversation({
             : navigate('/setup')
       }
     >
-      {reconnect
-        ? 'Reconnect'
-        : modelStatus?.state === 'unavailable'
-          ? 'Choose another model'
-          : anyModel
-            ? 'Choose a model'
-            : 'Set up a model'}
+      {setupShort}
     </Button>
   );
   const setupModelButton = unavailableHint ? (
@@ -5334,7 +5416,7 @@ export default function Conversation({
                       !waitsForUpload() &&
                       !sendBlocked
                     )
-                      void action('conversation.steer');
+                      queueTyped();
                   };
                   if (e.key === 'Escape') {
                     composerTabReleased.current = true;
@@ -5523,7 +5605,7 @@ export default function Conversation({
                       aria-label="Queue message"
                       title="Queue this message for the running response (Enter)"
                       disabled={draft.text.length > 16000 || sendBlocked}
-                      onClick={() => void action('conversation.steer')}
+                      onClick={queueTyped}
                     >
                       <ListPlus size={16} aria-hidden />
                       <span>Queue</span>
@@ -5633,24 +5715,26 @@ export default function Conversation({
                 {state.draftStatus === 'saving'
                   ? 'Saving draft…'
                   : state.draftStatus === 'conflict'
-                    ? 'Draft changed in another client. Your local text is preserved.'
+                    ? 'This message was also changed somewhere else. What you wrote here is kept.'
                     : state.draftStatus === 'failed'
                       ? 'Draft could not be saved. Keep this page open and reconnect.'
-                      : 'Draft saved'}
+                      : incognito
+                        ? 'Unsent text stays in this window'
+                        : 'Draft saved'}
               </small>
               {state.draftStatus === 'conflict' && (
                 <Button
                   variant="ghost"
                   onClick={() =>
                     overlay.open({
-                      title: 'Resolve draft conflict',
+                      title: 'Which text do you want to keep?',
                       description:
-                        'Choose which draft to keep. Messages are unchanged.',
+                        'You wrote this message here and in another window or on another device.',
                       content: <DraftConflict id={id} />,
                     })
                   }
                 >
-                  Resolve draft conflict
+                  Choose which to keep
                 </Button>
               )}
               {state.draftStatus === 'failed' && (

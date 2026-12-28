@@ -27,10 +27,7 @@ test('browser resource setup uses server IDs and never sends client paths', asyn
     .getByRole('textbox', { name: 'Name (optional)', exact: true })
     .fill(deckName);
   await setup.getByRole('button', { name: 'Create Deck', exact: true }).click();
-  await expect(
-    setup.getByText(/^(Design ready|Code folder ready)$/),
-  ).toBeVisible();
-  await page.keyboard.press('Escape');
+  await expect(setup).toBeHidden();
   await expect(
     page.getByRole('region', { name: 'Design preview', exact: true }),
   ).toBeVisible();
@@ -38,21 +35,10 @@ test('browser resource setup uses server IDs and never sends client paths', asyn
   await revealContextControl(page, 'Add resource');
   await page.getByRole('button', { name: 'Add resource', exact: true }).click();
   setup = page.getByRole('dialog', { name: 'Add resource', exact: true });
-  const restart = setup.getByRole('button', {
-    name: 'Create another',
-    exact: true,
-  });
   const resourceType = setup.getByRole('radiogroup', {
     name: 'Resource type',
     exact: true,
   });
-  await expect
-    .poll(
-      async () =>
-        (await restart.isVisible()) || (await resourceType.isVisible()),
-    )
-    .toBe(true);
-  if (await restart.isVisible()) await restart.click();
   await resourceType
     .getByRole('radio', { name: 'Code folder', exact: true })
     .click();
@@ -70,10 +56,7 @@ test('browser resource setup uses server IDs and never sends client paths', asyn
       exact: true,
     })
     .click();
-  await expect(
-    setup.getByText(/^(Design ready|Code folder ready)$/),
-  ).toBeVisible();
-  await page.keyboard.press('Escape');
+  await expect(setup).toBeHidden();
   await expect(
     page.getByRole('region', { name: 'Phase 1 workspace inspector' }),
   ).toBeVisible();

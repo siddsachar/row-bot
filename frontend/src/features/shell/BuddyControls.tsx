@@ -409,8 +409,7 @@ export default function BuddyControls(props: BuddyControlsProps) {
           <SettingsStatus
             tone={draft.visible ? 'success' : 'neutral'}
             more={[
-              selectedPack ? displayPackName(selectedPack.name) : draft.pack_id,
-              selectedPack?.available ? 'alive' : 'look unavailable',
+              `${selectedPack ? displayPackName(selectedPack.name) : draft.pack_id} look${selectedPack?.available ? '' : ' (missing)'}`,
             ]}
           >
             {draft.visible ? 'Shown' : 'Hidden'}
@@ -469,7 +468,11 @@ export default function BuddyControls(props: BuddyControlsProps) {
                   <Button
                     key={pack.id}
                     className="buddy-look"
-                    aria-label={`${displayPackName(pack.name)} · ${pack.available ? 'Ready' : 'Unavailable'}`}
+                    aria-label={
+                      pack.available
+                        ? displayPackName(pack.name)
+                        : `${displayPackName(pack.name)} · Unavailable`
+                    }
                     aria-pressed={chosen}
                     disabled={busy || !pack.available}
                     onClick={() => edit('pack_id', pack.id)}
@@ -491,9 +494,11 @@ export default function BuddyControls(props: BuddyControlsProps) {
                     <span className="settings-buddy-pack-name">
                       {displayPackName(pack.name)}
                     </span>
-                    <small className="settings-buddy-pack-meta">
-                      {pack.available ? 'Ready' : 'Unavailable'}
-                    </small>
+                    {!pack.available && (
+                      <small className="settings-buddy-pack-meta">
+                        Unavailable
+                      </small>
+                    )}
                   </Button>
                 );
               })}

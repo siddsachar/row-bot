@@ -1491,15 +1491,22 @@ class ComputerUseService:
         what they do).
         """
 
-        from row_bot.tools import registry
+        from row_bot.tools import approval_gate, registry
         from row_bot.tools.reading_commands import terminal_shells
         from row_bot.tools.shell_tool import (GIT_UNKNOWN_FOLDER_LINE, GIT_UNKNOWN_FOLDER_RISK, PRIVATE_DATA_REFUSAL,
-                                             classify_command, runs_git)
+                                             UNREAD_DELETE_LINE, classify_command, runs_git)
+        from row_bot.tools.workspace_delete import UNREAD_DELETE_REFUSAL, UNREAD_DELETE_RISK, delete_check
 
         shell = registry.get_tool("shell")
         command = text.strip()
         if policy.searches_user_folder(command):
             raise ComputerError(policy.USER_FOLDER_SEARCH_REFUSAL, code="not_allowed")
+        # Which folder the terminal is in isn't known: a delete there must name its folder in full.
+        # On Windows it may be PowerShell or Git Bash.
+        deletes, unread = delete_check(command)
+        deletes = deletes or delete_check(command, powershell=False)[0]
+        if deletes or (unread and approval_gate.current_approval_mode() == "full"):
+            raise ComputerError(deletes or UNREAD_DELETE_REFUSAL, code="not_allowed")
         shells = terminal_shells(window.app)
         kind = classify_command(command, shell._get_extra_blocked() if shell is not None else None, shells=shells,
                                 typed=True)
@@ -1516,11 +1523,13 @@ class ComputerUseService:
                 session,
                 {"tool": "run_command", "label": "Run shell command",
                  # Whole: the card, Buddy and the chat apps each say when it doesn't fit there.
-                 "description": f"Type into {window.asked_as} and run: {command}{unknown}",
+                 "description": (f"Type into {window.asked_as} and run: {command}"
+                                 + (UNREAD_DELETE_LINE if unread else "") + unknown),
                  "args": {"command": command},
                  # What the person allowed for this chat's other read-only commands doesn't cover it.
                  **({"grant_kind": "git_unknown_folder"} if unknown else {})},
-                risks=("runs a command in a terminal on this computer", *((GIT_UNKNOWN_FOLDER_RISK,) if unknown else ())),
+                risks=("runs a command in a terminal on this computer", *((UNREAD_DELETE_RISK,) if unread else ()),
+                       *((GIT_UNKNOWN_FOLDER_RISK,) if unknown else ())),
                 blocked_message=(f"BLOCKED: This command requires approval and cannot run in Block approval "
                                  f"mode: {command[:200]}"),
                 cancelled_message="The person said no; Row-Bot didn't type that command.",

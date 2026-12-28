@@ -215,6 +215,26 @@ def saved_key_names_for_data_dir(data_dir: pathlib.Path | str) -> set[str]:
     return set(_metadata_keys(_read_key_file_at(path))) | set(_legacy_keys_at(path))
 
 
+def saved_key_times_for_data_dir(data_dir: pathlib.Path | str) -> dict[str, str]:
+    """When each key of an explicit Row-Bot data directory was saved ("" if unknown); never the keyring."""
+    data = _read_key_file_at(pathlib.Path(data_dir) / "api_keys.json")
+    return {name: str(_metadata_entry(data, name).get("updated_at") or "") for name in _metadata_keys(data)}
+
+
+def forget_key_for_data_dir(data_dir: pathlib.Path | str, env_var: str) -> None:
+    """Delete a key from an explicit data directory's secure storage, then from its metadata. A store that
+    refuses raises, and the key stays listed: it is never left behind unseen."""
+    target_dir = pathlib.Path(data_dir)
+    secret_store.delete_secret(env_var, service=secret_store.service_name_for(target_dir))
+    path = target_dir / "api_keys.json"
+    metadata = _read_key_file_at(path)
+    if isinstance(metadata.get("keys"), dict) and metadata["keys"].pop(env_var, None) is not None:
+        _write_metadata_at(path, metadata)
+    if path == KEYS_PATH:
+        _session_keys.pop(env_var, None)
+        _loaded_keys.pop(env_var, None)
+
+
 def _legacy_keys_at(path: pathlib.Path) -> dict[str, str]:
     data = _read_key_file_at(path)
     if _is_legacy_key_file(data):
@@ -287,6 +307,9 @@ def child_environment(environ: Mapping[str, str] | None = None, *, keep: Iterabl
     hidden = {name.upper() for name in saved_key_names() | ROW_BOT_PROCESS_SECRETS}
     hidden -= {str(name).upper() for name in keep}
     env = {name: value for name, value in source.items() if name.upper() not in hidden}
+    from row_bot import sandbox_places
+
+    env.update(sandbox_places.kept(source))  # In a sandbox, GH_TOKEN says that GitHub isn't lent.
     return _with_managed_ffmpeg(env)
 
 

@@ -252,6 +252,8 @@ it('not installed: one button installs Claude Code from Anthropic, then opens Cl
     );
   const { onCheck } = await show(plan({ state: 'not_installed', version: '' }));
 
+  // How big the download is, before the press (U36).
+  expect(screen.getByText(/Installs Claude Code.*about 330 MB/)).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Use my Claude plan' }));
   await settle();
   expect(controller.installClaudeCode).toHaveBeenCalledWith(false);

@@ -53,7 +53,9 @@ Row-Bot uses semantic versioning:
 - **Installer Verify** (`installer-verify.yml`): the unsigned dry run of all
   three packages for any branch, with the same install smokes as a release, a
   background update rehearsal, and the 5.1 bridge: each package installed over
-  the real 5.1.0 release the way 5.1's updater installs it.
+  the real 5.1.0 release the way 5.1's updater installs it. On Windows it also
+  installs over the release before this one, while Row-Bot runs and while it is
+  closed, and checks which version opens (`scripts/smoke_setup_over_published.py`).
 
 Every packaging job builds the React client first (`.github/actions/build-client`,
 Node 24.15.0, `npm ci --ignore-scripts`), and the build scripts stage it into

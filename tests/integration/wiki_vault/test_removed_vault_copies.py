@@ -8,6 +8,7 @@ import shutil
 import pytest
 
 from row_bot import kept_copies, profile_restore, removed_copies, removed_vault_copies, storage_areas
+from tests.helpers.kept_copies import first_days_over
 from tests.subsystem.data.test_document_copies import _plant
 from tests.subsystem.knowledge_graph.test_document_removal import document, stack  # noqa: F401
 from tests.subsystem.knowledge_graph.test_removed_document_expiry import _expire
@@ -52,6 +53,7 @@ def test_copies_an_earlier_version_left_in_the_vault_start_their_30_days_now(sta
     stack["wiki"].set_enabled(False)  # On or off, what is there is still Row-Bot's to clean up.
     removed_copies.sweep()
     assert [kept.before_update for kept in removed_copies.kept()] == [True]
+    first_days_over()
     _expire(monkeypatch, 29.9)
     assert copy.is_file()
     _expire(monkeypatch, 30.1)

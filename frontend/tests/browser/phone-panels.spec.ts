@@ -220,8 +220,7 @@ for (const phone of PHONES)
       await dialog
         .getByRole('button', { name: 'Create draft code folder' })
         .tap();
-      await expect(dialog.getByText('Code folder ready')).toBeVisible();
-      await page.keyboard.press('Escape');
+      await expect(dialog).toBeHidden();
       const conversation = new URL(page.url()).pathname.split('/').at(-1)!;
       const binding = (await conversationState(page, conversation)).conversation
         .resource_bindings[0];

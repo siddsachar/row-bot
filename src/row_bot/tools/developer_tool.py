@@ -90,9 +90,9 @@ def _inside(root: pathlib.Path, rel_path: str) -> pathlib.Path:
     except ValueError as exc:
         raise ValueError(f"Path escapes workspace: {rel_path}") from exc
     if any(target.is_relative_to(folder) for folder in _private_folders(root)):
-        from row_bot.tools.filesystem_tool import PRIVATE_DATA_PATH_REFUSAL
+        from row_bot.tools.filesystem_tool import private_path_refusal
 
-        raise ValueError(PRIVATE_DATA_PATH_REFUSAL)
+        raise ValueError(private_path_refusal())
     return target
 
 
@@ -138,7 +138,7 @@ _DEVELOPER_RISKS = {
 }
 
 
-def _ask(payload: dict) -> object:
+def _ask(payload: dict, *more_risks: str) -> object:
     """The approval a Developer action needs, by the conversation's approval level.
 
     The person under Ask; the reviewer first under Auto (the person when it asks); the level
@@ -148,7 +148,7 @@ def _ask(payload: dict) -> object:
     from row_bot.tools.approval_gate import GIT_IDENTITY_RISK, request_approval
 
     tool = str(payload.get("tool") or "")
-    risks = [CODE_FOLDER_RISK + str(payload.get("label") or tool)]
+    risks = [CODE_FOLDER_RISK + str(payload.get("label") or tool), *more_risks]
     if tool in _DEVELOPER_RISKS:
         risks.append(_DEVELOPER_RISKS[tool])
     if sets_git_identity(str((payload.get("args") or {}).get("command") or "")):
@@ -437,7 +437,11 @@ def _run_command(command: str, timeout: int = 120, approval_reason: str = "") ->
     )
     if result.decision and result.decision.requires_approval:
         from row_bot.tools.approval_gate import decided_by
-        from row_bot.tools.shell_tool import GIT_LOOKALIKE_LINE, git_reads_a_lookalike
+        from row_bot.tools.shell_tool import GIT_LOOKALIKE_LINE, UNREAD_DELETE_LINE, git_reads_a_lookalike
+        from row_bot.tools.workspace_delete import UNREAD_DELETE_RISK, delete_check
+
+        unread = workspace.execution_mode != "docker" and delete_check(command, workspace.path,
+                                                                       own_folder=workspace.path)[1]
 
         reads_files = (workspace.execution_mode != "docker"
                        and classify_workspace_command(command, workspace, _root) == "run_safe_command"
@@ -445,12 +449,13 @@ def _run_command(command: str, timeout: int = 120, approval_reason: str = "") ->
         approval = _ask({
             "tool": "developer_run_command",
             "label": "Run Developer shell command",
-            "description": f"Run in {workspace.name}: {command}" + (GIT_LOOKALIKE_LINE if reads_files else ""),
+            "description": f"Run in {workspace.name}: {command}" + (UNREAD_DELETE_LINE if unread else "")
+                            + (GIT_LOOKALIKE_LINE if reads_files else ""),
             "approval_reason": approval_reason,
             "args": {"workspace": workspace.name, "command": command},
             # Where it runs, for a standing rule's scope (never shown, never to the reviewer).
             "folder_path": str(workspace.path),
-        })
+        }, *((UNREAD_DELETE_RISK,) if unread else ()))
         if not approval:
             return "Command cancelled by user."
         result = run_workspace_shell_command(

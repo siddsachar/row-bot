@@ -2,9 +2,10 @@
 
 There are two: one before each Review memory is applied, and one before the first Dream Cycle that compares every
 memory. Each is a whole database, so it holds the text of memories forgotten since. ``kept_copies.sweep`` deletes
-them by their recorded date, by the rule of every kept copy; the file's own date says nothing. A review's copy has
-its date in its name; the Dream Cycle's has it in a note beside it, and one from before 5.6, which has no note,
-counts from the day this version first saw it. Only these names, directly in the data folder, and never a link.
+them by their recorded date, by the rule of every kept copy; the file's own date says nothing. That date is in a
+note beside the copy. One an earlier version made has no note: whatever date its name has, it counts from the day
+this version first saw it, and stays for ``kept_copies.first_days``, since it can be the only place where a text
+that version lost still is. Only these names, directly in the data folder, and never a link.
 """
 from __future__ import annotations
 
@@ -32,9 +33,10 @@ def stamp(moment: float) -> str:
     return datetime.fromtimestamp(moment).strftime("%Y%m%d-%H%M%S")
 
 
-def write_date(copy: Path) -> None:
-    """Say beside *copy* that it goes 30 days from now."""
-    kept_copies.write(_note(copy), {"undo_until": kept_copies.now() + kept_copies.KEEP_SECONDS})
+def write_date(copy: Path, *, from_before: bool = False) -> None:
+    """Say beside *copy* that it goes 30 days from now; *from_before*: an earlier version made it."""
+    kept_copies.write(_note(copy), {"undo_until": kept_copies.now() + kept_copies.KEEP_SECONDS,
+                                    **({"from_before": True} if from_before else {})})
 
 
 def sweep() -> int:
@@ -81,16 +83,17 @@ def _goes_at(path: Path, moment: float) -> float | None:
     named = _REVIEW.fullmatch(path.name)
     if named:
         try:
-            return datetime.strptime(named[1], "%Y%m%d-%H%M%S").timestamp() + kept_copies.KEEP_SECONDS
-        except (ValueError, OverflowError, OSError):
+            datetime.strptime(named[1], "%Y%m%d-%H%M%S")
+        except ValueError:
             return None  # Not a date, so not a name Row-Bot gives.
     try:
-        until = kept_copies.goes_at(kept_copies.read(_note(path)))
+        noted = kept_copies.read(_note(path)) or {}
     except FileNotFoundError:
-        until = None
+        noted = {}
+    until = kept_copies.goes_at(noted)
     if until is None and moment >= MADE:
-        write_date(path)
-    return until
+        write_date(path, from_before=True)
+    return None if noted.get("from_before") and kept_copies.first_days() else until
 
 
 def _undo_needs(path: Path, moment: float) -> bool:

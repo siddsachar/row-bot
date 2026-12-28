@@ -243,3 +243,29 @@ def test_a_runtime_without_the_shell_keeps_starting_chromium(tmp_path) -> None:
     runtime.install_managed_browser_runtime(tmp_path, contract=CONTRACT, runner=_successful_runner([]),
                                             smoke_validator=lambda executable, browsers: None)
     assert runtime.headless_executable(runtime.check_managed_browser_runtime(tmp_path, contract=CONTRACT)) == ""
+
+
+@pytest.mark.parametrize("system, machine, words", [
+    ("windows", "amd64", "323 MB"), ("windows", "arm64", "323 MB"), ("darwin", "arm64", "288 MB"),
+    ("darwin", "x86_64", "302 MB"), ("linux", "x86_64", "316 MB"), ("linux", "aarch64", "323 MB"),
+    ("freebsd", "amd64", "about 300 MB"),
+])
+def test_the_download_says_its_size_on_each_system(monkeypatch, system, machine, words) -> None:
+    monkeypatch.setattr(runtime, "installed_playwright_contract", lambda: CONTRACT)
+    monkeypatch.setattr(runtime, "_platform_id", lambda: system)
+    monkeypatch.setattr(runtime, "_arch_id", lambda: machine)
+    assert runtime.browser_download().words == words
+
+
+def test_a_new_browser_version_never_keeps_the_old_size(monkeypatch) -> None:
+    newer = runtime.PlaywrightContract("1.63.0", "1250", "152.0.0.0")
+    monkeypatch.setattr(runtime, "installed_playwright_contract", lambda: newer)
+    assert runtime.browser_download().words == "about 300 MB"
+
+
+def test_without_playwright_the_size_is_about(monkeypatch) -> None:
+    def missing():
+        raise runtime.metadata.PackageNotFoundError("playwright")
+
+    monkeypatch.setattr(runtime, "installed_playwright_contract", missing)
+    assert runtime.browser_download().words == "about 300 MB"
