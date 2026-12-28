@@ -25,6 +25,7 @@ import {
   leavePanels,
   openAddResource,
   revealContext,
+  pointOnCanvas,
   settledCanvas,
 } from './unified-helpers';
 
@@ -1279,8 +1280,7 @@ test.describe('text in a design', () => {
       ['touch', 200],
     ] as const) {
       await settledCanvas(region, frame);
-      const box = (await text.boundingBox())!;
-      const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+      const [x, y] = await pointOnCanvas(frame, text);
       await press[by](x, y);
       await page.waitForTimeout(pause);
       await press[by](x, y);
@@ -1298,12 +1298,18 @@ test.describe('text in a design', () => {
 
     // One click: the prompt is there, and typing goes to it straight away.
     await settledCanvas(region, frame);
-    const box = (await text.boundingBox())!;
-    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.click(...(await pointOnCanvas(frame, text)));
     await page.keyboard.type('Shorter', { delay: 60 });
     await expect(prompt).toHaveValue('Shorter');
     await expect(prompt).toBeFocused();
     await expect(text).toHaveText('By touch after 200');
     await screenshot(page, testInfo, 'design-ask-prompt');
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await screenshot(page, testInfo, 'design-ask-prompt-dark');
+    await page.mouse.dblclick(...(await pointOnCanvas(frame, text)));
+    await expect(text).toHaveAttribute('contenteditable', 'true');
+    await screenshot(page, testInfo, 'design-text-editing-dark');
+    await page.emulateMedia({ colorScheme: 'light' });
+    await screenshot(page, testInfo, 'design-text-editing');
   });
 });

@@ -73,6 +73,11 @@ def delete_published_project(project_id: str) -> bool:
     return True
 
 
+def opens_publicly() -> bool:
+    """Whether a link published now would open outside this computer."""
+    return bool(tunnel_manager.get_url(get_app_port()) or tunnel_manager.is_available())
+
+
 def resolve_publish_base_url(ensure_public: bool = True, *, strict: bool = False) -> tuple[str, bool]:
     """Return the base URL for published links and whether it is public."""
     app_port = get_app_port()

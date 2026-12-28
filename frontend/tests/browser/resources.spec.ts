@@ -669,7 +669,7 @@ test('a chat and the person change one design in turn, also while text is being 
 
   // Row-Bot changes the very text being typed: it isn't overwritten, and the
   // person's words are offered back.
-  await ask('design heading fixture hold: Written by Row-Bot');
+  await ask('design text fixture hold: Written by Row-Bot');
   await expect.poll(async () => !!(await working())).toBe(true);
   const same = await type('Typed at the same moment');
   await releaseProducer(page, (await working())!);
