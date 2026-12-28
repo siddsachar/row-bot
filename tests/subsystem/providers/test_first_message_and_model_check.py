@@ -293,6 +293,23 @@ def test_two_first_messages_at_once_share_one_check(server, monkeypatch):
     assert started == ["first"]
 
 
+def test_a_check_that_ends_as_a_message_arrives_is_not_made_again(server, monkeypatch):
+    awaits_check, started = custom.awaits_check, []
+
+    def awaits(provider: str, model: str) -> bool:
+        unknown = awaits_check(provider, model)
+        if unknown:  # The other message's check ends right after this one saw that there was none.
+            custom._store_custom_endpoint_probe(provider, {  # noqa: SLF001
+                "ok": True, "model_id": model, "chat_ok": True, "tool_calling": True, "tool_round_trip": True})
+        return unknown
+
+    monkeypatch.setattr(custom, "awaits_check", awaits)
+    monkeypatch.setattr(custom, "_probe_custom_endpoint", lambda _endpoint, model, **_kwargs: started.append(model))
+
+    assert custom.check_before_first_use(FIRST) is True
+    assert started == [] and custom.awaits_check("custom_openai_found", "first") is False
+
+
 NO_TOOLS = {"model_id": "first", "ok": False, "chat_ok": True, "streaming_ok": True, "tool_calling": False,
             "tool_round_trip": None, "classification": "chat_only"}
 TOOLS = {**NO_TOOLS, "ok": True, "tool_calling": True, "tool_round_trip": True, "classification": "agent_ready"}
