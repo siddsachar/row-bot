@@ -268,7 +268,10 @@ it('says one plain thing about a lost change, whatever becomes of it', async () 
     act(async () =>
       fireEvent.click(screen.getByRole('button', { name: 'Check now' })),
     );
-  vi.mocked(f.owner.receipt).mockRejectedValueOnce(new Error('offline'));
+  vi.mocked(f.owner.receipt).mockRejectedValue(new Error('offline'));
+  await act(async () => f.session.recover(true));
+  // Nobody asked yet.
+  expect(said()).toContain("Row-Bot couldn't confirm your last change");
   await check();
   expect(said()).toContain("still can't tell whether your last change was");
 
