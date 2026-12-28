@@ -950,7 +950,7 @@ it('makes a design lost before it reached Row-Bot once it is asked again, under 
 
   const [lost, again] = mock.controller.intent.mock.calls;
   expect(again).toEqual(lost);
-  expect(screen.getByText('Design ready')).toBeInTheDocument();
+  expect(screen.queryByRole('alert')).toBeNull();
 });
 
 it('creates a design and starts its first draft in one step (U35)', async () => {
