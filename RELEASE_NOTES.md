@@ -554,6 +554,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Fewer "isn't responding" errors** - on a very busy computer, Row-Bot waits longer before an action gives up.
   `row-bot --quit` with no Row-Bot running does nothing, and copies Row-Bot keeps of your files are no longer
   overwritten by another made in the same second.
+- **Quit in the middle of a reply** - open Row-Bot again and the chat says "The response was interrupted", with
+  **Resume** to go on from the words it had. Before, your question stood there with nothing under it.
 - **An invitation on its own** - `row-bot access invite` prints only the invitation.
 - **File edits on Fedora and other SELinux systems** - on Linux with SELinux, Row-Bot refused every file edit, and
   some of its own settings, because of the label SELinux puts on each file. Edits now save; a file whose label was set

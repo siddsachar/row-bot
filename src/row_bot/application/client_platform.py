@@ -739,11 +739,16 @@ class ClientPlatformService:
             if handle.producer_done.is_set():
                 return
             conversation_id = handle.conversation_id
-            status = "stopped" if handle.cancel_scope.is_cancelled() else status
+            cancelled = handle.cancel_scope.is_cancelled()
+            status = "stopped" if cancelled else status
             with _turn_end_step(conversation_id, "keeping what the person sent meanwhile"):
                 self._keep_read_messages(handle)
-            if status == "stopped":
-                self._keep_stopped_reply(handle)
+            if cancelled and handle.cancel_scope.reason == "shutdown" and not self._answered(handle):
+                # Row-Bot closed while it answered: nobody pressed Stop, so the chat offers to go on, as after a
+                # crash (``admissions.recover``).
+                status = "interrupted"
+            if cancelled:
+                self._keep_stopped_reply(handle, cut=status == "interrupted")
             if status not in {"completed", "waiting_approval"}:
                 self._answer_open_calls(conversation_id, status)
             # Clients reset on a checkpoint installed below and resubscribe
@@ -835,7 +840,21 @@ class ClientPlatformService:
                 threads.append_checkpoint_messages(handle.conversation_id, lost)
         handle.read_messages = []
 
-    def _keep_stopped_reply(self, handle: Any) -> None:
+    @staticmethod
+    def _answered(handle: Any) -> bool:
+        """The turn's own answer is already saved: only its wrap-up was cut short."""
+        from row_bot import threads
+        if not handle.segment_committed:
+            return False
+        try:
+            messages = threads.get_latest_checkpoint_messages(handle.conversation_id)
+        except Exception:
+            _LOG.warning("Whether %s was answered could not be read", handle.conversation_id, exc_info=True)
+            return False
+        last = messages[-1] if messages else None
+        return getattr(last, "type", "") == "ai" and not getattr(last, "tool_calls", None)
+
+    def _keep_stopped_reply(self, handle: Any, *, cut: bool = False) -> None:
         """Stop keeps the reply streamed so far (B149).
 
         The model's message is only saved when its step completes, so a stop
@@ -843,10 +862,12 @@ class ClientPlatformService:
         The current segment's text becomes the assistant's reply, marked as
         stopped; a segment whose message was already saved (a tool-calling
         step, or one that finished just before Stop) is left as it is.
+        ``cut``: Row-Bot closed, so Resume goes on from these words (``turn_context.CUT_REPLY_KEY``).
         """
         from langchain_core.messages import AIMessage
         from row_bot import threads
         from row_bot.application.live_content import read_text
+        from row_bot.turn_context import CUT_REPLY_KEY
         conversation_id = handle.conversation_id
         if not handle.segment_id or handle.segment_committed:
             return
@@ -864,7 +885,8 @@ class ClientPlatformService:
             identity = str(uuid.uuid5(uuid.NAMESPACE_URL,
                                       f"row-bot:stopped:{handle.submission_id or handle.pass_id}"))
             threads.append_checkpoint_messages(conversation_id, [AIMessage(
-                id=identity, content=text + _STOPPED_MARKER)])
+                id=identity, content=text + _STOPPED_MARKER,
+                additional_kwargs={CUT_REPLY_KEY: True} if cut else {})])
         except Exception:
             _LOG.warning("A stopped reply could not be kept for %s", conversation_id, exc_info=True)
 
