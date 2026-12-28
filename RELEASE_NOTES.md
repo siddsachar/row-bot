@@ -170,9 +170,10 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   counting what is in it, such as "Delete folder drafts and the 12 items in it?", and deletes it with everything in
   it. On Hands-off it goes without a card, as a file does. A folder with things in it outside the workspace isn't
   deleted whole.
-- **Row-Bot never deletes your workspace or home folder** - a command or file tool that would delete or empty the
-  workspace, a code folder, your home folder or a folder that holds one of them is refused before any card, at every
-  approval level, Hands-off included.
+- **Row-Bot never deletes your workspace, code folders or home folder** - a command or file tool that would delete,
+  empty or move away the workspace, a code folder, your home folder or a folder that holds one of them is refused
+  before any card, at every approval level, Hands-off included. That goes for every chat, a code folder's own too,
+  where `git clean -fdx` still works as ordinary work and asks by your approval level.
 - **Row-Bot asks before a helper works in a folder you haven't added** - the card names the whole folder, and your yes
   adds it to your code folders. It also asks before a helper or a new chat gets its own Git copy of your repository, and
   says where the copy goes; both are one card. Block refuses them. A helper is never given your home folder, a whole
@@ -252,6 +253,11 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   sign-in also shows at once, and no longer holds up the rest of the window.
 - **No false alarm as you leave a page in Safari** - when you left a page that was still opening, "This page couldn't
   load" could show until the next page came. It now shows only when the page really can't load, about 2 seconds later.
+- **Pin a chat and keep writing** - after you pinned, unpinned or moved the chat you had open, its next message was
+  refused with "This changed somewhere else" until a reload. It now sends. If another window really changed the chat
+  first, your message stays in the box to send again.
+- **New design and New code folder close when they're done** - the window no longer stays on top of the chat it opened,
+  and the next one starts fresh.
 
 ### Video And Pictures
 
@@ -270,6 +276,11 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   what was below could move, and a press on **Make** could land beside it, mostly in Safari. The preview is now there
   from the start, and the panel stays in place. Turn your phone or resize the window while you type, and your place
   and cursor stay.
+- **Unsaved changes to a video are kept** - closing the Video panel or reloading the page dropped them without a word.
+  They now stay in the window until you save or discard them, and **Save** stays in sight however far you scroll. If
+  Row-Bot makes a newer version meanwhile, you choose which to keep.
+- **The preview shows your pictures** - before a video was made, a scene from a picture or a workspace clip played as a
+  black screen for 3 seconds. It now shows that picture, or the clip's first, for as long as the scene lasts.
 - **Stop ends a picture or video being made** - Stop waited until the provider had finished, for up to minutes, with
   every provider except ChatGPT. It now ends the request, the wait for a video and its download at once, and the watching
   of a video too. A video the provider has already started may still be finished, and charged, there.
@@ -519,6 +530,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   the answers could be missing for a moment. Row-Bot's own mark now stands there until it comes.
 - **A tap elsewhere wins over a new chat** - on a slow phone, a chat started from Home could still open just after you
   had tapped Chats or another page. You now stay where you went, and Row-Bot answers in the new chat.
+- **No message without its file unnoticed** - when a file couldn't be attached, its tile says why in full, and Send
+  asks before your message goes without it.
 - **A message from Home always starts its own chat** - over a slow connection, a message sent from Home could open a
   chat you were already using, and the message was lost. It now always gets a new chat, or stays on Home with a line
   that says why. If you go elsewhere while the chat is made, the message still goes, and a notice opens it.
@@ -534,7 +547,7 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **No false warning after a restart** - a chat no longer says another client changed your text when nobody did. When
   you did change it somewhere else, Row-Bot asks in plain words which text to keep.
 - **A small Waiting strip** - with more than one wait in a chat, each is one line with its state, and a tap opens its
-  card. With more than two, one line says how many, with **Show**.
+  card. The ones with a time come first, soonest on top. With more than two, one line says how many, with **Show**.
 - **Nothing covers the buttons at the foot of the screen** - on a phone, notices, Buddy's strip and the offer to
   install no longer lie over buttons such as Home's Ask box, and they stay clear of the keyboard and readable with
   large text. A notice waits while an approval or a question is on the screen, and **Close** stays in reach in
@@ -542,6 +555,11 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Buddy's suggestions open on a phone** - **Review draft** opens the draft, and **Open For you** takes you to a list
   on Home, there while something waits. A suggestion is ticked off only once its draft has opened. In 5.5.2 the draft
   didn't open and the suggestion disappeared.
+- **Small things put right** - a picture you open can be zoomed: press it, or **Zoom in**. A model that can't use tools
+  offers **Switch to Chat only** where it says so. A custom endpoint asks for a name and the server's address, with the
+  rest under **Advanced**. In Settings › Skills, a new skill opens once it is saved, **Say to run** is on the skill's
+  page and saves with Enter, and the filters are there before you search. A video or picture no model could look at no
+  longer shows as watched.
 
 ### On The Computer
 

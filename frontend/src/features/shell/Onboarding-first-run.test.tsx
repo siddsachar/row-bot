@@ -2,7 +2,11 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
 import type { OnboardingSnapshot } from '../../api/types';
-import { clearFirstChat, firstChatPending } from './first-chat';
+import {
+  clearFirstChat,
+  firstChatPending,
+  keepImportWaiting,
+} from './first-chat';
 import { OnboardingCenter } from './Onboarding';
 import { WorkspaceActionsContext } from './workspace-actions';
 
@@ -124,6 +128,33 @@ it('keeps the first run on screen while the chosen model is tested, then opens H
       expected_revision: 'b'.repeat(64),
     }),
   );
+});
+
+it('a reload at the import question asks it again, and Not now still opens the first chat (U48)', async () => {
+  clearFirstChat();
+  keepImportWaiting([{ id: 'hermes', label: 'Hermes Agent' }]);
+  const newChat = vi.fn();
+  // What the server says by then: a model is chosen and setup is complete.
+  const done = { ...fresh, needs_model: false, setup_complete: true };
+  render(
+    <WorkspaceActionsContext.Provider value={{ newChat } as never}>
+      <MemoryRouter initialEntries={['/setup']}>
+        <OnboardingCenter
+          owner={{ load: vi.fn(async () => done), send: vi.fn() }}
+        />
+      </MemoryRouter>
+    </WorkspaceActionsContext.Provider>,
+  );
+  expect(
+    await screen.findByRole('heading', {
+      name: 'Bring your Hermes Agent data along?',
+    }),
+  ).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
+  expect(newChat).toHaveBeenCalledOnce();
+  expect(firstChatPending()).toBe(true);
+  clearFirstChat();
+  keepImportWaiting(null);
 });
 
 it('opens the first chat, with its one suggested message, once the chosen model answers (P2-2)', async () => {

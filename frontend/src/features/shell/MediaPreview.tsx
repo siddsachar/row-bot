@@ -18,6 +18,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { clientError } from '../../api/errors';
+import { PictureZoom } from './PictureZoom';
 import { useRuntime } from '../../runtime';
 import { useNotify, useOverlay } from '../../ui/overlays';
 import { announceSaved } from './save-file';
@@ -639,17 +640,19 @@ export const MediaPreview = memo(function MediaPreview({
       className: 'media-lightbox',
       content: (
         <figure className="media-lightbox-figure">
-          {current.copy ? (
-            <FullPicture
-              reference={reference}
-              mime={mime}
-              copy={current.url}
-              density={width && shown ? shown / width : 1}
-              alt={accessibleLabel}
-            />
-          ) : (
-            <img src={current.url} alt={accessibleLabel} />
-          )}
+          <PictureZoom>
+            {current.copy ? (
+              <FullPicture
+                reference={reference}
+                mime={mime}
+                copy={current.url}
+                density={width && shown ? shown / width : 1}
+                alt={accessibleLabel}
+              />
+            ) : (
+              <img src={current.url} alt={accessibleLabel} />
+            )}
+          </PictureZoom>
           <a
             className="button secondary"
             href={current.url}
@@ -673,7 +676,9 @@ export const MediaPreview = memo(function MediaPreview({
       data-fill={fill ? 'true' : undefined}
     >
       {!decodeFailed && current.kind === 'image' && fill && (
-        <img src={current.url} alt={accessibleLabel} onError={onError} />
+        <PictureZoom>
+          <img src={current.url} alt={accessibleLabel} onError={onError} />
+        </PictureZoom>
       )}
       {!decodeFailed && current.kind === 'image' && !fill && (
         <div className="media-image-frame">
@@ -776,8 +781,7 @@ export const MediaPreview = memo(function MediaPreview({
       )}
       {decodeFailed && (
         <div role="alert" className="media-preview-error">
-          This generated result could not be previewed. Download it or retry.{' '}
-          {retry}
+          This file could not be previewed. Download it or retry. {retry}
         </div>
       )}
       {actions && <div className="media-preview-actions">{download}</div>}
