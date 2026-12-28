@@ -198,7 +198,7 @@ test('a plain browser registers a folder chosen in Row-Bot’s workspace folder'
   await dialog
     .getByRole('button', { name: 'Register folder', exact: true })
     .click();
-  await expect(dialog.getByText('Code folder ready')).toBeVisible();
+  await expect(dialog).toBeHidden();
 });
 
 test('Clone from URL clones into Row-Bot’s workspace folder after the download is confirmed', async ({
@@ -237,7 +237,7 @@ test('Clone from URL clones into Row-Bot’s workspace folder after the download
     .locator('.dialog-footer')
     .getByRole('button', { name: 'Clone', exact: true })
     .click();
-  await expect(dialog.getByText('Code folder ready')).toBeVisible();
+  await expect(dialog).toBeHidden();
   const state = await page.request.get('/__s6_fixture/workspace', {
     headers: fixtureHeaders(),
   });
@@ -335,8 +335,7 @@ test('the details card names the folder’s project notes, what was cut and what
   await dialog
     .getByRole('button', { name: 'Create draft code folder', exact: true })
     .click();
-  await expect(dialog.getByText('Code folder ready')).toBeVisible();
-  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
 
   const notes = async (leftOut: boolean) => {
     const written = await page.request.post('/__s6_fixture/project-notes', {

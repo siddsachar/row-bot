@@ -2008,7 +2008,7 @@ class ClientPlatformService:
             raise ClientPlatformError("model_selection_mismatch")
         model_ref = model_choice_value(model_ref, provider_id=provider_id)
         from row_bot import turn_approval
-        from row_bot.approval_policy import normalize_approval_mode
+        from row_bot.approval_policy import normalize_approval_mode, stricter_approval_mode
         from row_bot.full_autonomy import cap_for_conversation
         level_since = turn_approval.number()  # Before the chat's level is read: no later choice is missed.
         row = self._metadata(conversation_id)
@@ -2030,6 +2030,15 @@ class ClientPlatformService:
             if started_by != "" or since is not None:
                 row = {**row, "approval_mode": level}
             level_since = level_since if since is None else since
+        # A turn that works on a stricter conversation's message is held to that one's level, and stays so after a card.
+        level_limit = (followup.level_limit if followup is not None
+                       else str(_accepted_config(conversation_id).get("level_limit") or "") if resume
+                       else str(frozen_config.get("level_limit") or "") if queue_record is None else "")
+        # In a sandbox: the level of the chat that sent this message or answer, beside the one the turn had.
+        if sent_for := str((approval_context or {} if resume else payload).get("level_limit") or ""):
+            level_limit = stricter_approval_mode(level_limit, sent_for) if level_limit else sent_for
+        if level_limit:
+            row = {**row, "approval_mode": stricter_approval_mode(row.get("approval_mode"), level_limit)}
         runtime_mode = row.get("client_runtime_mode") or "agent"
         # Designs and code folders are created by the assistant's own tools
         # when the work needs one (conversation_setup_tool), never from the
@@ -2134,6 +2143,8 @@ class ClientPlatformService:
             config["configurable"]["followup_kind"] = followup.kind
         if started_by is not None:
             config["configurable"]["turn_kind"] = started_by
+        if level_limit:
+            config["configurable"]["level_limit"] = level_limit
         # A workflow's "Always ask me" apps and tools wait for the person in every turn of its
         # conversation, under every approval level (N9).
         if rules := person_rules(conversation_id):
@@ -2881,7 +2892,8 @@ class ClientPlatformService:
             return {"approval_id": approval_id, "conversation_id": str(row["source_thread_id"]),
                     "status": "accepted"}
         if row["resume_kind"] == "conversation" and asked is not None:
-            return self._answer_question_locked(approval_id, row, asked, answer, runtime_surface=runtime_surface)
+            return self._answer_question_locked(approval_id, row, asked, answer, runtime_surface=runtime_surface,
+                                                level_limit=payload.get("level_limit"))
         if row["resume_kind"] == "conversation":
             conversation_id = str(row["source_thread_id"])
             approved = payload.get("decision") == "approve"
@@ -2918,6 +2930,7 @@ class ClientPlatformService:
                         else {"interrupt_ids": context["interrupt_ids"]})
             result = self._go_on(approval_id, conversation_id, context,
                                  approval_context={"approved": approved, **answered,
+                                                   "level_limit": payload.get("level_limit"),
                                                    "pass_id": context.get("pass_id"),
                                                    "paused_generation_id": context.get("generation_id"),
                                                    "generation_id": lease_generation,
@@ -2966,7 +2979,7 @@ class ClientPlatformService:
                      if pass_id and handle.pass_id == pass_id), None)
 
     def _answer_question_locked(self, approval_id: str, row: Any, asked: dict, answer: dict, *,
-                                runtime_surface: str) -> dict:
+                                runtime_surface: str, level_limit: str | None = None) -> dict:
         """The person answered (or skipped) Row-Bot's question in a conversation: only the question goes on (N4).
 
         Never an approval: the turn resumes the question's own interrupt with the answer, and any action asked
@@ -2992,6 +3005,7 @@ class ClientPlatformService:
                "Answered" if answered else "Skipped", approval_id=approval_id)
         result = self._go_on(approval_id, conversation_id, context,
                              approval_context={"approved": True, "interrupt_ids": context["interrupt_ids"],
+                                               "level_limit": level_limit,
                                                "resume_values": resume_values,
                                                "pass_id": context.get("pass_id"),
                                                "paused_generation_id": context.get("generation_id"),

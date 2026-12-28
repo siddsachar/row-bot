@@ -37,9 +37,11 @@ import { usePhone } from '../../ui/on-your-computer';
 import { PhoneBack } from '../projects/PhoneProjects';
 import { PhonePlace, PhonePlaceActions } from '../shell/PhonePlace';
 import { useWorkspaceActions } from '../shell/workspace-actions';
+import SkillPhrases from '../skills/SkillPhrases';
 import AccessSheet, { ToolGroups } from './AccessSheet';
 import { TryInSandbox, useSandboxesOpenHere } from '../settings/TryInSandbox';
 import {
+  canStop,
   ConsentSheet,
   hostOf,
   InputsForm,
@@ -742,12 +744,16 @@ function Detail({
   const menu: MenuAction[] = [];
   if (old && usable && !control.busy)
     menu.push({ label: action.label, onSelect: start });
-  if (about.actions.includes('turn_off'))
+  // While its setup runs or waits for them, the person can stop it here too; its other changes come after.
+  const settingUp = ['running', 'paused'].includes(control.plan?.state ?? '');
+  if (canStop(control.plan) && !control.busy)
+    menu.push({ label: 'Stop', onSelect: () => void control.cancel() });
+  if (!settingUp && about.actions.includes('turn_off'))
     menu.push({
       label: 'Turn off',
       onSelect: () => void control.review('turn_off'),
     });
-  if (about.actions.includes('update'))
+  if (!settingUp && about.actions.includes('update'))
     menu.push({
       label: 'Check for updates',
       onSelect: () => void control.review('update'),
@@ -775,7 +781,7 @@ function Detail({
       label: 'Try in a sandbox…',
       onSelect: () => setTrying(true),
     });
-  if (about.actions.includes('remove'))
+  if (!settingUp && about.actions.includes('remove'))
     menu.push({
       label: 'Remove…',
       danger: true,
@@ -1060,6 +1066,7 @@ function Detail({
                 ? `Also in these agent profiles: ${about.profiles.join(', ')}.`
                 : 'No agent profile includes it yet.'}
             </p>
+            <SkillPhrases skillId={entry.id.replace(/^skill:/, '')} />
             {files.length > 0 && (
               <Disclosure
                 summary="What's inside"

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   ClipboardList,
   ExternalLink,
@@ -50,6 +50,9 @@ function deleteWhen(seconds: number): string {
   })}`;
 }
 
+/** How often a running sandbox with no model is looked at again. */
+const MODEL_CHECK_MS = 10_000;
+
 const CONFIRM = {
   reset: 'Reset it? Its chats and changes go.',
   save: 'Replace its starting point with how it is now?',
@@ -96,6 +99,27 @@ export function SandboxRow({
   >('');
   const [error, setError] = useState('');
   const [items, setItems] = useState<'' | 'bring' | 'use'>('');
+  // Its model is chosen in the sandbox's own window: looked at again while the
+  // row still says it has none.
+  const waitsForModel =
+    sandbox.needs_model === true && sandbox.status === 'running';
+  const reread = useRef(onChanged);
+  useEffect(() => {
+    reread.current = onChanged;
+  });
+  useEffect(() => {
+    if (!waitsForModel) return;
+    const read = () => {
+      if (document.visibilityState !== 'hidden')
+        void reread.current().catch(() => undefined);
+    };
+    const timer = window.setInterval(read, MODEL_CHECK_MS);
+    window.addEventListener('focus', read);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', read);
+    };
+  }, [waitsForModel]);
   const status = STATUS[sandbox.status];
   const id = sandbox.sandbox_id;
   const saved = sandbox.saved_at ?? 0;

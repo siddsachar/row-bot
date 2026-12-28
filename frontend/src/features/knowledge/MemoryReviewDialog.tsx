@@ -966,7 +966,10 @@ function ProposalRow({
   const proposed = choice?.text ?? item.proposed_text ?? '';
   const [draft, setDraft] = useState(proposed);
   const editable = ['rewrite', 'merge', 'split'].includes(item.action);
-  const limit = item.action === 'split' ? PROFILE_LIMIT : TEXT_LIMIT;
+  const limit =
+    item.action === 'split' || item.marks.includes('person_record')
+      ? PROFILE_LIMIT
+      : TEXT_LIMIT;
   const removing = Boolean(choice?.remove);
   const checkable = item.action !== 'keep';
   const longText =

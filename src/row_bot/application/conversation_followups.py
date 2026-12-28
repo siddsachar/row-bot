@@ -180,10 +180,26 @@ def _carry_on(conversation_id: str, *, status: str, assistant_text: str, followu
         if not missing:
             return
         followup = Followup(kind="carry_on", prompt=file_check_prompt(missing), note=FILE_CHECK_NOTE)
+    followup = _held_as_its_turn(conversation_id, followup)
     with _LOCK:
         if conversation_id in _PENDING:
             return
         _PENDING[conversation_id] = followup
+
+
+def _held_as_its_turn(conversation_id: str, followup: Followup) -> Followup:
+    """A follow-up of a turn's own work is held to the level that turn was. A goal's step and a workflow's next
+    message are the person's own work: the conversation's level."""
+    if followup.kind in {"goal", "workflow"} or followup.level_limit:
+        return followup
+    from row_bot.application.client_platform import _accepted_config
+
+    try:
+        limit = str(_accepted_config(conversation_id).get("level_limit") or "")
+    except Exception:  # Not known: it isn't let loose on a guess.
+        _LOG.warning("What held the last turn of %s couldn't be read", conversation_id, exc_info=True)
+        limit = "approve"
+    return replace(followup, level_limit=limit) if limit else followup
 
 
 def _missing_files(conversation_id: str, reply: str) -> list[str]:
@@ -289,6 +305,8 @@ class Followup:
     # Which carry-on in a row this is (1 for the first). A repeat needs the check's clear YES (``strict``).
     depth: int = 0
     strict: bool = False
+    # The level it is held to, from the turn that started it (a message from a stricter conversation); "" for none.
+    level_limit: str = ""
     # The turn this one goes on from: what other conversations asked it is answered by this one's reply.
     goes_on_from: str = ""
 
@@ -371,6 +389,7 @@ def no_next_turn(tool: str) -> str:
 
 def schedule(conversation_id: str, followup: Followup) -> None:
     """Remember the next follow-up; resource work goes before a goal step."""
+    followup = _held_as_its_turn(conversation_id, followup)
     with _LOCK:
         current = _PENDING.get(conversation_id)
         if current is not None and current.kind == "resource" and followup.kind == "goal":
@@ -482,8 +501,34 @@ def after_finish(service: Any, handle: Any, status: str) -> None:
         # The check asks a model, so it runs on its own thread: this one holds the command lock (S1).
         _schedule(0, lambda: _carry_on_if_still_working(service, handle, followup))
         return
+    if followup.kind == "goal":
+        from row_bot import linked_conversations
+        if linked_conversations.waits_for_own_turn(conversation_id):
+            # No step of the goal reads it on its way, so it goes between two. Off this thread, which holds the
+            # command lock; the goal's next step follows that turn.
+            _schedule(0, lambda: _message_before_goal(service, handle, followup))
+            return
     start(service, conversation_id, followup, model_ref=handle.model_ref,
           runtime_surface=handle.runtime_surface)
+
+
+def _message_before_goal(service: Any, handle: Any, followup: Followup) -> None:
+    """A waiting message's turn goes before the goal's next step; the step starts now when none could."""
+    from row_bot import linked_conversations
+    from row_bot.application.client_platform import _COMMAND_LOCK
+
+    conversation_id = handle.conversation_id
+    try:
+        if linked_conversations._deliver(conversation_id):
+            return
+    except Exception:
+        _LOG.warning("A linked message couldn't go before the goal's step in %s", conversation_id, exc_info=True)
+    with _COMMAND_LOCK:
+        if service.registry.active(conversation_id):
+            schedule(conversation_id, followup)
+            return
+        start(service, conversation_id, followup, model_ref=handle.model_ref,
+              runtime_surface=handle.runtime_surface)
 
 
 def _carry_on_if_still_working(service: Any, handle: Any, followup: Followup) -> None:
@@ -817,8 +862,8 @@ def continue_after_computer_use_setup(service: Any) -> str:
     if state.code not in {ReadinessCode.READY, ReadinessCode.DEGRADED}:
         _LOG.info("Computer use isn't ready after the restart (%s): the chat waits", state.code.value)
         return ""
-    receipt = start(service, conversation_id, Followup(
-        kind="setup", prompt=COMPUTER_USE_SETUP_PROMPT, note=COMPUTER_USE_SETUP_NOTE))
+    receipt = start(service, conversation_id, _held_as_its_turn(conversation_id, Followup(
+        kind="setup", prompt=COMPUTER_USE_SETUP_PROMPT, note=COMPUTER_USE_SETUP_NOTE)))
     return conversation_id if receipt is not None else ""
 
 

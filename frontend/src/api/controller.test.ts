@@ -887,6 +887,33 @@ describe('connection and lifecycle ownership', () => {
     await new Promise((resolve) => requestAnimationFrame(resolve));
     expect(listener).toHaveBeenCalledOnce();
   });
+  it('acknowledges once as a subscription opens, then its updates a second later', async () => {
+    vi.useFakeTimers();
+    const transport = new FixtureTransport();
+    const value = client(transport);
+    await value.start();
+    await value.selectConversation('conversation-a');
+    await flush();
+    const acks = transport.counters.acks;
+    expect(acks).toHaveLength(1);
+    transport.emitTextDelta('first');
+    await flush();
+    await vi.advanceTimersByTimeAsync(900);
+    expect(acks).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(acks).toHaveLength(2);
+    // The subscription after a reset starts the same way.
+    transport.emit({ snapshot_required: true, recovery: 'resubscribe' });
+    await flush();
+    expect(transport.counters.subscribes).toBe(2);
+    expect(acks).toHaveLength(3);
+    transport.emitTextDelta('second');
+    await flush();
+    await vi.advanceTimersByTimeAsync(900);
+    expect(acks).toHaveLength(3);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(acks).toHaveLength(4);
+  });
   it('drains the issued ACK and cancels trailing cuts before retiring a reset subscription', async () => {
     vi.useFakeTimers();
     const transport = new FixtureTransport();
@@ -907,7 +934,7 @@ describe('connection and lifecycle ownership', () => {
     await flush();
     transport.emitTextDelta('first');
     await flush();
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(1000);
     expect(calls).toBe(2);
     transport.emitTextDelta('trailing');
     transport.emit({ snapshot_required: true, recovery: 'resubscribe' });
@@ -974,7 +1001,7 @@ describe('connection and lifecycle ownership', () => {
     await flush();
     transport.emitTextDelta('first');
     await flush();
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(1000);
     transport.emitTextDelta('trailing');
     transport.emit({ snapshot_required: true, recovery: 'resubscribe' });
     await flush();
@@ -2987,5 +3014,161 @@ describe('appearance handshake', () => {
     const value = client(transport);
     await value.start();
     expect(value.getSnapshot().handshake?.appearance).toEqual(appearance);
+  });
+});
+
+describe('the open chat after a change to it (U21)', () => {
+  /** A server that keeps revisions as Row-Bot does: any change to a chat moves it on. */
+  class RevisionFixture extends FixtureTransport {
+    submitted: string[] = [];
+    pinGate: Promise<void> = Promise.resolve();
+    row = (id: string | null) =>
+      this.conversations.find((item) => item.id === id)!;
+    /** Changed in another window: this one hears of it, or not. */
+    change(id: string, patch: Partial<ConversationView> = {}) {
+      Object.assign(this.row(id), patch, {
+        revision: String(Number(this.row(id).revision) + 1),
+      });
+    }
+    async getConversation(id: string) {
+      return structuredClone(this.row(id));
+    }
+    async workspace(id: string): Promise<wire.ConversationWorkspace> {
+      return {
+        conversation_id: id,
+        revision: this.row(id).revision,
+      } as wire.ConversationWorkspace;
+    }
+    async executeConversationAction(
+      id: string,
+      command: wire.ConversationActionCommand,
+    ): Promise<wire.ConversationActionReceipt> {
+      await this.pinGate;
+      if (command.expected_revision !== this.row(id).revision)
+        throw { code: 'revision_conflict', status: 409 };
+      if (command.type === 'conversation.pin')
+        this.change(id, { pinned: true });
+      return {
+        command_id: command.command_id,
+        action: command.type,
+        status: 'completed',
+      } as wire.ConversationActionReceipt;
+    }
+    async command(
+      target: string | null,
+      command: Command,
+      identity: string,
+    ): Promise<CommandReceipt> {
+      if (command.type !== 'conversation.submit')
+        return super.command(target, command, identity);
+      if (command.expected_revision !== this.row(target).revision)
+        throw { code: 'revision_conflict', status: 409 };
+      this.submitted.push((command.payload as { text: string }).text);
+      return {
+        command_id: command.command_id,
+        conversation_id: target!,
+        status: 'accepted',
+      };
+    }
+  }
+  async function opened() {
+    vi.stubGlobal('crypto', webcrypto);
+    const transport = new RevisionFixture({ conversationCount: 3 });
+    const value = client(transport);
+    await value.start();
+    await value.selectConversation('conversation-a');
+    await flush();
+    // As the composer sends: after what is still saving, at the revision shown.
+    const send = async (text: string) => {
+      await value.controlsSettled('conversation-a');
+      return value.intent(
+        'conversation-a',
+        'conversation.submit',
+        {
+          submission_id: crypto.randomUUID(),
+          text,
+          attachment_refs: [],
+          model_selection: { provider_id: 'fixture', model_ref: 'fixture' },
+        },
+        value.getSnapshot().conversation!.revision,
+      );
+    };
+    const pin = () => {
+      const revision = transport.row('conversation-a').revision;
+      return value.executeConversationAction(
+        'conversation-a',
+        {
+          command_id: crypto.randomUUID(),
+          type: 'conversation.pin',
+          expected_revision: revision,
+          payload: {
+            pinned: true,
+            checkpoint_revision: 'checkpoint',
+            action_digest: 'a'.repeat(64),
+          },
+        },
+        {
+          conversation_id: 'conversation-a',
+          action: 'conversation.pin',
+          revision,
+          checkpoint_revision: 'checkpoint',
+          action_digest: 'a'.repeat(64),
+          review_id: 'review',
+        },
+      );
+    };
+    return { transport, value, send, pin };
+  }
+
+  it('sends the next message after the person pins it', async () => {
+    const { transport, send, pin } = await opened();
+    await pin();
+    await send('After the pin');
+    expect(transport.submitted).toEqual(['After the pin']);
+  });
+
+  it('holds a message sent while the pin is still saving', async () => {
+    const { transport, send, pin } = await opened();
+    let saved!: () => void;
+    transport.pinGate = new Promise((resolve) => (saved = resolve));
+    const pinning = pin();
+    const sending = send('Quick one');
+    await flush();
+    expect(transport.submitted).toEqual([]);
+    saved();
+    await Promise.all([pinning, sending]);
+    expect(transport.submitted).toEqual(['Quick one']);
+  });
+
+  it('sends the next message after the person moves it to a project', async () => {
+    const { transport, value, send } = await opened();
+    const project = await transport.createProject!({ name: 'Garden' } as never);
+    await value.moveToProject(['conversation-a'], project.id);
+    await send('After the move');
+    expect(transport.submitted).toEqual(['After the move']);
+    expect(value.getSnapshot().conversation?.project_id).toBe(project.id);
+  });
+
+  it('follows a pin made in another window once the list is read', async () => {
+    const { transport, value, send } = await opened();
+    transport.change('conversation-a', { pinned: true });
+    await value.loadMoreConversations(true);
+    await flush();
+    expect(value.getSnapshot().conversation?.pinned).toBe(true);
+    await send('After their pin');
+    expect(transport.submitted).toEqual(['After their pin']);
+  });
+
+  it('still refuses a message over a change it has not seen, then shows that change', async () => {
+    const { transport, value, send } = await opened();
+    transport.change('conversation-a', { title: 'Renamed elsewhere' });
+    await expect(send('Too early')).rejects.toMatchObject({
+      code: 'revision_conflict',
+    });
+    expect(transport.submitted).toEqual([]);
+    await flush();
+    expect(value.getSnapshot().conversation?.title).toBe('Renamed elsewhere');
+    await send('Now');
+    expect(transport.submitted).toEqual(['Now']);
   });
 });

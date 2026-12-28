@@ -1331,6 +1331,7 @@ export default function ComposerControls({
             },
           });
         }}
+        onChatOnly={() => void save({ runtime_mode: 'chat_only' })}
         reasoning={reasoning?.available ? reasoning : null}
         thinkingLabel={thinkingLabel}
         onThinking={(selection) => void chooseThinking(selection)}

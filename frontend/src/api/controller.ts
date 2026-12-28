@@ -135,6 +135,12 @@ const NOTICE_POSITION_KEY = 'row-bot.notices.v1';
  * load) shows once after each start, not in every window opened since;
  * Monitor › Start-up keeps listing it.
  */
+/** Whether a chat's revision is a later one than another of the same chat. */
+function newerRevision(value: string, than: string): boolean {
+  return (
+    /^\d+$/.test(value) && /^\d+$/.test(than) && BigInt(value) > BigInt(than)
+  );
+}
 function readNoticePosition(): { after: number; epoch: string } {
   try {
     const value = JSON.parse(
@@ -1214,6 +1220,7 @@ export class ClientController {
         hasMoreConversations: page.has_more,
         loadingConversations: false,
       });
+      this.followOpenChat(page.items);
     } catch (error) {
       if (
         authentication === this.authenticationNumber &&
@@ -1288,6 +1295,7 @@ export class ClientController {
             loadingConversations: false,
             conversationListError: null,
           });
+          this.followOpenChat(page.items);
           // The open chat left the list's first page: deleted in another
           // window, maybe. Ask the server, so this window goes Home at once
           // instead of keeping a chat that is gone (G37).
@@ -1305,11 +1313,27 @@ export class ClientController {
     this.listRefresh = run;
     return run;
   }
+  /**
+   * The open chat as it was just listed: a newer one was pinned, renamed or
+   * moved since it was read, here or in another window. It is read again with
+   * its controls, so its next message carries what the person now sees (U21).
+   */
+  private followOpenChat(
+    rows: readonly import('./types').ConversationView[],
+  ): void {
+    const open = this.state.conversation;
+    if (!open || open.id !== this.state.selectedConversationId) return;
+    const row = rows.find((item) => item.id === open.id);
+    if (row && newerRevision(row.revision, open.revision))
+      void this.refreshWorkspace();
+  }
   /** The open conversation, read once: one the server no longer has closes. */
   private async confirmOpenConversation(id: string): Promise<void> {
     const ticket = this.selectionNumber;
     try {
-      await this.transport.getConversation(id, this.selection.signal);
+      this.followOpenChat([
+        await this.transport.getConversation(id, this.selection.signal),
+      ]);
     } catch (error) {
       if (aborted(error) || ticket !== this.selectionNumber) return;
       const code = clientError(error).code;
@@ -2239,6 +2263,7 @@ export class ClientController {
                 subscription.snapshot.projection_revision;
             this.install(subscription.snapshot, cursor, !unchangedOpen);
             firstSubscription = false;
+            acknowledgements.opened();
             await this.transport.acknowledge(
               subscription.subscription_id,
               cursor,
@@ -2737,6 +2762,13 @@ export class ClientController {
         this.transport.getConversation(id, this.selection.signal),
       ]);
       if (ticket === this.selectionNumber && !this.selection.signal.aborted) {
+        // A read that began before the chat last changed can come back last.
+        const shown = this.state.conversation;
+        if (
+          shown?.id === conversation.id &&
+          newerRevision(shown.revision, conversation.revision)
+        )
+          return;
         const replace = (row: import('./types').ConversationView) =>
           row.id === conversation.id ? conversation : row;
         const typed = this.state.typedConversations;
@@ -3796,14 +3828,16 @@ export class ClientController {
     });
   /** Move chats into a project, or out of any (`''`); the lists read again. */
   moveToProject = async (conversationIds: string[], project: string) => {
-    const result = await this.authenticatedResult((signal) => {
-      if (!this.transport.moveToProject)
-        throw clientError({ code: 'capability_unavailable' });
-      return this.transport.moveToProject(
-        { conversation_ids: conversationIds, project_id: project },
-        signal,
-      );
-    });
+    const result = await this.changingOpenChat(conversationIds, () =>
+      this.authenticatedResult((signal) => {
+        if (!this.transport.moveToProject)
+          throw clientError({ code: 'capability_unavailable' });
+        return this.transport.moveToProject(
+          { conversation_ids: conversationIds, project_id: project },
+          signal,
+        );
+      }),
+    );
     // The rows say so at once: until the lists are read again they would
     // still show, and carry when dragged, the project each chat left.
     const moved = new Set(conversationIds);
@@ -4304,6 +4338,11 @@ export class ClientController {
         { item_id: itemId },
         signal,
       ),
+    );
+  /** Put an old key back from the backup an import kept, or delete that backup. */
+  changeKeptKey = (keptAs: string, operation: 'restore' | 'delete') =>
+    this.query(() =>
+      this.transport.changeKeptKey?.({ kept_as: keptAs, operation }),
     );
   githubAccess = (signal?: AbortSignal) =>
     this.query(() => this.transport.githubAccess?.(signal));
@@ -4906,15 +4945,20 @@ export class ClientController {
         payload: { ...original.payload, review_id: review.review_id },
       },
     );
-    const result = await this.authenticatedResult((signal) => {
-      if (!this.transport.executeConversationAction)
-        throw clientError({ code: 'unsupported_command' });
-      return this.transport.executeConversationAction(
-        conversation,
-        command,
-        signal,
-      );
-    });
+    const act = () =>
+      this.authenticatedResult((signal) => {
+        if (!this.transport.executeConversationAction)
+          throw clientError({ code: 'unsupported_command' });
+        return this.transport.executeConversationAction(
+          conversation,
+          command,
+          signal,
+        );
+      });
+    // An export changes nothing in the chat.
+    const result = await (original.type === 'conversation.export'
+      ? act()
+      : this.changingOpenChat([conversation], act));
     if (
       result.command_id !== original.command_id ||
       result.action !== original.type
@@ -7237,14 +7281,41 @@ export class ClientController {
       identity,
       options.onReceipt,
     );
-    if (type === 'conversation.controls' && target) {
-      this.controlSaves.set(target, run);
-      const forget = () => {
-        if (this.controlSaves.get(target) === run)
-          this.controlSaves.delete(target);
-      };
-      run.then(forget, forget);
-    }
+    if (type === 'conversation.controls' && target) this.holdSends(target, run);
+    return run;
+  }
+  /** What a send waits for: this change, and any other still saving. */
+  private holdSends(conversation: string, change: Promise<unknown>): void {
+    const all = Promise.allSettled([
+      this.controlSaves.get(conversation),
+      change,
+    ]).then(() => {
+      if (this.controlSaves.get(conversation) === all)
+        this.controlSaves.delete(conversation);
+    });
+    this.controlSaves.set(conversation, all);
+  }
+  /**
+   * The person's own change to chats, sent outside `intent` (pin, rename, move
+   * to a project). When the open chat is one of them it is read again after,
+   * and a message sent meanwhile waits for that: their own change is never
+   * refused as one made somewhere else (U21).
+   */
+  private changingOpenChat<T>(
+    conversations: string[],
+    change: () => Promise<T>,
+  ): Promise<T> {
+    const open = this.state.selectedConversationId;
+    const run = change();
+    if (open && conversations.includes(open))
+      this.holdSends(
+        open,
+        run.then(() =>
+          this.state.selectedConversationId === open
+            ? this.refreshWorkspace()
+            : undefined,
+        ),
+      );
     return run;
   }
   private async runIntent(
@@ -7268,7 +7339,19 @@ export class ClientController {
           : payload,
       expected_revision: revision,
     } as Command;
-    const receipt = await this.command(target, command, identity);
+    let receipt: CommandReceipt;
+    try {
+      receipt = await this.command(target, command, identity);
+    } catch (error) {
+      // It did change somewhere else: nothing was done. The chat is read
+      // again, so the person sees how it is now and can press once more.
+      if (
+        target === this.state.selectedConversationId &&
+        clientError(error).code === 'revision_conflict'
+      )
+        void this.refreshWorkspace();
+      throw error;
+    }
     onReceipt?.(receipt);
     const incognito = Boolean((payload as { incognito?: boolean }).incognito);
     if (type === 'conversation.create' && receipt.conversation_id)
@@ -7298,15 +7381,15 @@ export class ClientController {
     else await listed;
     return receipt;
   }
-  // Model, mode and profile changes still saving, per conversation. A send
+  // The person's changes to a chat that are still saving. A send
   // waits for them so it carries the new choice and the revision it made
   // instead of being refused as out of date (B109).
-  private controlSaves = new Map<string, Promise<CommandReceipt>>();
-  /** Resolves once no conversation-controls change is still saving. */
+  private controlSaves = new Map<string, Promise<void>>();
+  /** Resolves once no change of the person's to this chat is still saving. */
   async controlsSettled(conversation: string): Promise<void> {
     let pending = this.controlSaves.get(conversation);
     while (pending) {
-      await pending.catch(() => undefined);
+      await pending;
       const next = this.controlSaves.get(conversation);
       pending = next === pending ? undefined : next;
     }

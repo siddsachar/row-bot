@@ -3064,6 +3064,18 @@ it('puts a refused send back in the composer, ahead of what was typed since', as
   expect(screen.getByRole('alert')).toBeVisible();
 });
 
+it('keeps a message refused because the chat changed elsewhere, and says to send it again (U21)', async () => {
+  idleConversation();
+  mock.intent.mockRejectedValue({ code: 'revision_conflict', status: 409 });
+  await act(async () => conversation());
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  });
+  expect(mock.drafts.get('conversation-a')?.text).toBe('Original queued draft');
+  expect(screen.getByRole('alert')).toHaveTextContent('send it again');
+  expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled();
+});
+
 it('sends a message Entered while the chat is still opening once it has opened, never dropping it (R2)', async () => {
   idleConversation();
   const opened = mock.state.workspace;
@@ -5191,6 +5203,199 @@ it('keeps a message sent with Enter while its file uploads, and says so (T60)', 
   await act(async () => finish(uploaded(notes)));
   await act(async () => fireEvent.keyDown(box, { key: 'Enter' }));
   expect(mock.intent.mock.calls[0]?.[1]).toBe('conversation.submit');
+});
+
+it('asks before a message goes without a file that failed to attach (U59)', async () => {
+  idleConversation();
+  mock.upload.mockRejectedValueOnce({
+    code: 'network_unavailable',
+  });
+  const notes = new File(['notes'], 'notes.txt', { type: 'text/plain' });
+  const { container } = conversation();
+  await act(async () => {
+    fireEvent.drop(container.querySelector('.composer-field')!, {
+      dataTransfer: { types: ['Files'], files: [notes] },
+    });
+  });
+  const list = screen.getByRole('list', { name: 'Attachments' });
+  expect(
+    within(list).getByText('Not attached. Row-Bot couldn’t be reached.'),
+  ).toBeVisible();
+  const box = screen.getByRole('textbox', { name: 'Message' });
+  const written = mock.drafts.get('conversation-a')!.text;
+  await act(async () => fireEvent.keyDown(box, { key: 'Enter' }));
+  const asked = mock.open.mock.calls.at(-1)![0];
+  expect(asked).toMatchObject({
+    kind: 'alert',
+    title: 'Send without notes.txt?',
+    confirmLabel: 'Send without it',
+  });
+  // Until that is chosen nothing goes, and the message and the tile stay.
+  expect(mock.intent).not.toHaveBeenCalled();
+  expect(mock.drafts.get('conversation-a')?.text).toBe(written);
+  expect(
+    within(list).getByRole('button', { name: 'Retry notes.txt' }),
+  ).toBeVisible();
+
+  await act(async () => asked.onConfirm());
+  expect(mock.intent).toHaveBeenCalledTimes(1);
+  expect(mock.intent.mock.calls[0]?.[1]).toBe('conversation.submit');
+  expect(mock.intent.mock.calls[0]?.[2]).toMatchObject({
+    text: written,
+    attachment_refs: [],
+  });
+  expect(screen.queryByRole('list', { name: 'Attachments' })).toBeNull();
+});
+
+it('sends without asking once a failed file is retried or removed (U59)', async () => {
+  idleConversation();
+  mock.upload
+    .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    .mockImplementationOnce(async (_id: string, file: File) => uploaded(file));
+  const notes = new File(['notes'], 'notes.txt', { type: 'text/plain' });
+  const { container } = conversation();
+  await act(async () => {
+    fireEvent.drop(container.querySelector('.composer-field')!, {
+      dataTransfer: { types: ['Files'], files: [notes] },
+    });
+  });
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'Retry notes.txt' })),
+  );
+  const box = screen.getByRole('textbox', { name: 'Message' });
+  await act(async () => fireEvent.keyDown(box, { key: 'Enter' }));
+  expect(mock.open).not.toHaveBeenCalled();
+  expect(mock.intent.mock.calls[0]?.[2]).toMatchObject({
+    attachment_refs: [uploaded(notes).attachment_ref],
+  });
+});
+
+/** A chat Row-Bot answers in, or not, with a file that failed to attach. */
+async function withFailedFile(answering: boolean) {
+  idleConversation();
+  const running = {
+    rows: [],
+    generation: {
+      generation_id: 'run-a',
+      quiesced: false,
+      can_stop: true,
+      status: 'running',
+    },
+  } as unknown as Snapshot;
+  const setAnswering = (now: boolean) => {
+    mock.state.projection = now ? running : null;
+  };
+  setAnswering(answering);
+  mock.intent.mockImplementation(
+    async (target, _type, payload, _revision, commandId) => ({
+      command_id: commandId,
+      conversation_id: target,
+      submission_id: payload.steering_id ?? payload.submission_id,
+      status: 'accepted',
+    }),
+  );
+  mock.upload.mockRejectedValueOnce({ code: 'network_unavailable' });
+  const notes = new File(['notes'], 'notes.txt', { type: 'text/plain' });
+  const rendered = conversation();
+  await act(async () => {
+    fireEvent.drop(rendered.container.querySelector('.composer-field')!, {
+      dataTransfer: { types: ['Files'], files: [notes] },
+    });
+  });
+  return {
+    enter: () =>
+      act(async () => {
+        fireEvent.keyDown(screen.getByRole('textbox', { name: 'Message' }), {
+          key: 'Enter',
+        });
+      }),
+    /** The turn ends, or another begins. */
+    turn: (now: boolean) =>
+      act(async () => {
+        setAnswering(now);
+        rendered.rerender(<Conversation onPanel={vi.fn()} />);
+      }),
+    rerender: () =>
+      act(async () => rendered.rerender(<Conversation onPanel={vi.fn()} />)),
+    asked: () => mock.open.mock.calls.at(-1)?.[0],
+    sent: () =>
+      mock.intent.mock.calls.map(([, type, payload]) => [
+        type,
+        payload.text,
+        payload.attachment_refs,
+      ]),
+  };
+}
+
+it.each(['Enter', 'Queue'])(
+  'asks about a failed file while Row-Bot answers too, before the message waits (U59, %s)',
+  async (how) => {
+    const chat = await withFailedFile(true);
+    if (how === 'Enter') await chat.enter();
+    else
+      await act(async () =>
+        fireEvent.click(screen.getByRole('button', { name: 'Queue message' })),
+      );
+    expect(chat.asked()).toMatchObject({ title: 'Send without notes.txt?' });
+    // Go back: nothing went, and everything is still here.
+    expect(chat.sent()).toEqual([]);
+    expect(mock.drafts.get('conversation-a')?.text).toBe(
+      'Original queued draft',
+    );
+    expect(
+      screen.getByRole('button', { name: 'Retry notes.txt' }),
+    ).toBeVisible();
+
+    await act(async () => chat.asked().onConfirm());
+    expect(chat.sent()).toEqual([
+      ['conversation.steer', 'Original queued draft', []],
+    ]);
+    expect(mock.drafts.get('conversation-a')?.text).toBe('');
+  },
+);
+
+it('sends without the file as usual when the turn ended while it asked, once the chat is ready (U59)', async () => {
+  const chat = await withFailedFile(true);
+  await chat.enter();
+  // Just after a turn the chat isn't ready to send yet.
+  const action = mock.state.workspace!.actions[0];
+  action.ready = false;
+  await chat.turn(false);
+  await act(async () => chat.asked().onConfirm());
+  expect(chat.sent()).toEqual([]);
+  action.ready = true;
+  await chat.rerender();
+  expect(chat.sent()).toEqual([
+    ['conversation.submit', 'Original queued draft', []],
+  ]);
+  await chat.rerender();
+  expect(chat.sent()).toHaveLength(1);
+});
+
+it('leaves the message waiting when a turn began while it asked (U59)', async () => {
+  const chat = await withFailedFile(false);
+  await chat.enter();
+  await chat.turn(true);
+  await act(async () => chat.asked().onConfirm());
+  expect(chat.sent()).toEqual([
+    ['conversation.steer', 'Original queued draft', []],
+  ]);
+});
+
+it('asks about a failed file for a message Entered while its chat was opening (U59)', async () => {
+  const chat = await withFailedFile(true);
+  const opened = mock.state.workspace;
+  mock.state.workspace = null;
+  mock.state.loadingConversation = true;
+  await chat.turn(false);
+  await chat.enter();
+  expect(chat.asked()).toBeUndefined();
+  // It opens with Row-Bot answering.
+  mock.state.workspace = opened;
+  mock.state.loadingConversation = false;
+  await chat.turn(true);
+  expect(chat.asked()).toMatchObject({ title: 'Send without notes.txt?' });
+  expect(chat.sent()).toEqual([]);
 });
 
 it('cancels an upload when its tile is removed (B232)', async () => {

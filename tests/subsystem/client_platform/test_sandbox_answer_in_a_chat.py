@@ -34,7 +34,7 @@ class _Sandbox:
         return {"id": "appr-1", "revision": "0", "nonce": f"nonce-{self.reads}", "action_digest": "digest",
                 "action_label": "workspace_delete_file", "reason": "Delete file: 'notes-552.txt'", **self.asks}
 
-    def resolve(self, _approval_id: str, view: dict, *, approve: bool, answers=None) -> None:
+    def resolve(self, _approval_id: str, view: dict, *, approve: bool, answers=None, level: str = "") -> None:
         from row_bot.sandbox_chat import NoLongerWaiting
 
         if self.record != "pending":

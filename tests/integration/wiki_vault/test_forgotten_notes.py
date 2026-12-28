@@ -13,6 +13,7 @@ from uuid import uuid4
 
 import pytest
 
+from tests.helpers.kept_copies import first_days_over
 from tests.integration.wiki_vault.test_own_text import NOTE, OWN_TEXT, _before_56, _edit
 
 pytestmark = [pytest.mark.integration, pytest.mark.subsystem, pytest.mark.platform]
@@ -97,6 +98,7 @@ def _thirty_days_later(vault):
     then = time.time() - 40 * 86400
     for path in (vault / "wiki" / ".row-bot-recovery").iterdir():
         os.utime(path, (then, then))
+    first_days_over()
     kept_copies.sweep()
 
 
