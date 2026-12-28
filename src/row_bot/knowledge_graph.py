@@ -1967,6 +1967,7 @@ def write_waiting_vault_work(*, batch: int = 50) -> int:
         for start in range(0, len(work), batch):  # Small steps: saving a memory waits for each.
             done += _write_wiki_work(work[start:start + batch])[0]
         wiki_vault.settle_deletions()
+        wiki_vault.settle_copies()
         documents = document_extraction.copy_waiting_documents(documents)
         if documents:
             wiki_vault.wait_for_folder(documents)
@@ -3250,7 +3251,7 @@ def delete_reviewed_entities(
         try:
             from row_bot import wiki_vault
 
-            wiki_vault.clear_wiki_folder()
+            wiki_vault.clear_wiki_folder(captured)
         except Exception:
             cleanup["wiki"] = "failed"
     else:
@@ -4810,6 +4811,7 @@ def graph_enhanced_recall(
 def delete_all_entities() -> int:
     """Delete every entity and relation.  Returns entity count deleted."""
     conn = _get_conn()
+    deleted = [dict(row) for row in conn.execute("SELECT id, entity_type FROM entities")]
     conn.execute("DELETE FROM relations")
     cur = conn.execute("DELETE FROM entities")
     _empty_old_table(conn)
@@ -4830,7 +4832,7 @@ def delete_all_entities() -> int:
     # Clean wiki vault files
     try:
         import row_bot.wiki_vault as wiki_vault
-        wiki_vault.clear_wiki_folder()
+        wiki_vault.clear_wiki_folder(deleted)
     except Exception as exc:
         logger.debug("Wiki cleanup skipped: %s", exc)
     memory_traces.clean_up()

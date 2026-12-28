@@ -84,6 +84,20 @@ def test_what_waited_is_written_once_the_folder_is_there(vault, chosen_again):
     assert not kg.repair_projections()["pending"]["wiki"] and wiki.what_waits() is None
 
 
+def test_delete_all_meanwhile_reaches_the_folder_once_it_is_back(vault):
+    """Its articles, and their copies, held the deleted memories' text; the person's own page stays."""
+    kg, wiki, away = vault["kg"], vault["wiki_vault"], vault["away"]
+    (away / "wiki/person/My own page.md").write_text("mine", encoding="utf-8")
+    assert kg.delete_all_entities() == 1
+    assert not vault["vault"].exists() and (away / "wiki/person/Ada.md").is_file()
+    away.rename(vault["vault"])
+
+    kg.write_waiting_vault_work()
+
+    left = {name: text for name, text in _files(vault["vault"]).items() if b"bakery" in text}
+    assert left == {} and (vault["vault"] / "wiki/person/My own page.md").read_text() == "mine"
+
+
 def test_work_that_never_waited_for_the_folder_is_left_to_the_usual_repair(wiki_stack):
     """Turning the vault on doesn't write every memory by itself: Rebuild vault files does."""
     kg, wiki = wiki_stack["kg"], wiki_stack["wiki_vault"]

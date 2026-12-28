@@ -263,15 +263,16 @@ def _note_vaults_seen() -> None:
             logger.debug("When the vault folders were last there wasn't written down", exc_info=True)
 
 
-def _owe_deletion(folders: Iterable[pathlib.Path], entity: dict) -> None:
-    """Remember a deleted memory for folders that aren't there now (an unplugged drive): its article goes when they
+def _owe_deletions(folders: Iterable[pathlib.Path], entities: Iterable[dict]) -> None:
+    """Remember deleted memories for folders that aren't there now (an unplugged drive): their articles go when they
     are back."""
     from row_bot.providers.config import provider_config_transaction
     with provider_config_transaction(_CONFIG_PATH):
         cfg = _load_config()
         owed = dict(cfg.get("owed_deletions") or {})
+        new = {str(entity["id"]): _entity_type(entity) for entity in entities}
         for folder in folders:
-            owed[str(folder)] = {**(owed.get(str(folder)) or {}), str(entity["id"]): _entity_type(entity)}
+            owed[str(folder)] = {**(owed.get(str(folder)) or {}), **new}
         _save_config({**cfg, "owed_deletions": owed})
 
 
@@ -286,7 +287,7 @@ def _owe_copies(folders: Iterable[pathlib.Path], identifiers: Collection[str]) -
             _save_config({**cfg, "owed_copies": new})
 
 
-def _settle_copies() -> None:
+def settle_copies() -> None:
     """Delete the copies owed to folders that are back; one that still can't be deleted stays owed."""
     from row_bot.providers.config import provider_config_transaction
     for folder in _vaults_written():
@@ -1194,7 +1195,7 @@ def delete_entity_md(entity: dict, *, only_if_entity_absent: bool = False,
             if kg.get_entity(str(entity["id"])) is not None:
                 return
         if away:
-            _owe_deletion(away, entity)
+            _owe_deletions(away, [entity])
         _note_vaults_seen()
         for folder in folders:
             with _in_vault(folder):
@@ -1723,7 +1724,7 @@ def clean_up_vaults() -> None:
     _note_vaults_seen()
     try:
         settle_deletions()
-        _settle_copies()
+        settle_copies()
     except Exception as error:  # Still owed: tried again at the next sweep.
         logger.warning("Articles of deleted memories couldn't be taken back yet (%s)", type(error).__name__)
     for folder in _vaults_written():
@@ -2072,14 +2073,21 @@ def _own_text_of_copy(text: str) -> wiki_notes.OwnText:
                            strict=False)[1]
 
 
-def clear_wiki_folder() -> int:
+def clear_wiki_folder(deleted: Collection[dict] = ()) -> int:
     """Retire unchanged generated files and their recovery copies; keep external files and edited articles.
 
     Used by Delete all: the text of the deleted memories goes too, except an edited article and a copy whose text
-    can't be told from the person's; their own notes go to the notes folder.
+    can't be told from the person's; their own notes go to the notes folder. In a folder that isn't there now, the
+    articles and copies of the *deleted* memories go once it is back.
     """
     with _export_lock:
         retired = 0
+        away = _vaults_away()
+        if away and deleted:
+            _owe_deletions(away, deleted)
+            _owe_copies(away, {str(entity["id"]) for entity in deleted})
+            if folder_is_away():
+                wait_for_folder()
         if not folder_is_away():
             manifest = _manifest_for_write()
             retired = _retire(manifest, set(manifest["files"]))
