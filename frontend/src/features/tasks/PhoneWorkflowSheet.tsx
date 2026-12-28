@@ -159,7 +159,7 @@ function PhoneSayToRun({
   };
   return (
     <div className="phone-workflow-phrases">
-      <div className="say-to-run-row">
+      <div className="phone-workflow-phrases-row">
         <SayToRunField
           kind="workflow"
           value={draft}

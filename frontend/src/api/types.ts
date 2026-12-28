@@ -1631,6 +1631,10 @@ export interface ClientTransport {
     request: Wire.MigrationKeyRestoreRequest,
     signal?: AbortSignal,
   ): Promise<Wire.MigrationApplyReceipt>;
+  changeKeptKey?(
+    request: Wire.KeptKeyRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.KeptKeys>;
   githubAccess?(signal?: AbortSignal): Promise<Wire.GitHubAccessSnapshot>;
   githubAccessCommand?(
     command: Wire.GitHubAccessCommand,
