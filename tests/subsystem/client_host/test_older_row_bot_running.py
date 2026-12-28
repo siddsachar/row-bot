@@ -5,9 +5,9 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 import pytest
@@ -99,19 +99,23 @@ def test_a_downloaded_version_still_open_under_a_newer_mac_app_counts(tmp_path, 
 def test_a_real_process_whose_file_was_swapped_is_seen(tmp_path):
     """The program a process runs is asked of the system: its command line still names the old path."""
     layout = _mac_app(tmp_path)
-    source = Path(os.path.realpath(sys.executable))
-    copied = layout.version_root / "python" / "bin" / "copied"
-    copied.write_bytes(source.read_bytes())
-    copied.chmod(0o755)
-    process = subprocess.Popen([str(copied), "-I", "-S", "-c", "import time; time.sleep(60)"],
-                               env={**os.environ, "PYTHONHOME": sys.base_prefix}, stderr=subprocess.DEVNULL)
+    program = layout.version_root / "python" / "bin" / "sleep"
+    if sys.platform == "darwin":
+        # Not a copy of this Python: a framework one starts another program, under that one's name. Nor of the
+        # system's own programs, which may refuse to run from elsewhere.
+        if shutil.which("xcrun") is None:
+            pytest.skip("needs the Xcode command line tools")
+        source = tmp_path / "sleep.c"
+        source.write_text("#include <unistd.h>\nint main(void) { sleep(60); return 0; }\n", encoding="utf-8")
+        subprocess.run(["xcrun", "clang", str(source), "-o", str(program)], check=True)
+    else:
+        shutil.copy2(os.path.realpath(shutil.which("sleep") or "/bin/sleep"), program)
+    process = subprocess.Popen([str(program), "60"])
     try:
-        time.sleep(0.3)
-        if process.poll() is not None:
-            pytest.skip("a copied interpreter doesn't start here")
         assert older_running.find(process.pid, layout) is None
-        copied.rename(tmp_path / "moved")
-        copied.write_bytes(b"the new version's")
+        assert Path(older_running._program_file(process.pid)).samefile(program)
+        program.rename(tmp_path / "moved")
+        program.write_bytes(b"the new version's")
         if sys.platform == "darwin":
             assert older_running.find(process.pid, layout) == OlderRunning()
         assert Path(older_running._program_file(process.pid)).samefile(tmp_path / "moved")
