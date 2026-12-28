@@ -50,12 +50,23 @@ def words_of(binding: str, *, incognito: bool = True) -> tuple[str, ...] | None:
         entry = next((entry for (_call, bound), entry in _WAITING.items() if bound == binding), None)
     if entry is None:
         return None
-    if not incognito and entry.conversation:
-        from row_bot.threads import incognito_state
-
-        if incognito_state(entry.conversation).incognito:
-            return None
+    if not incognito and _incognito(entry.conversation):
+        return None
     return entry.words
+
+
+def _incognito(conversation: str) -> bool:
+    """Whether *conversation*, or a chat that started it as its helper, is incognito now."""
+    from row_bot.agent_runs import get_agent_run_for_thread
+    from row_bot.threads import incognito_state
+
+    seen: set[str] = set()
+    while conversation and conversation not in seen:
+        if incognito_state(conversation).incognito:
+            return True
+        seen.add(conversation)
+        conversation = str((get_agent_run_for_thread(conversation) or {}).get("parent_thread_id") or "")
+    return False
 
 
 def done(call: str) -> None:

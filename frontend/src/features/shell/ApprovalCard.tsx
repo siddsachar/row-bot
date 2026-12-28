@@ -769,6 +769,7 @@ export default function ApprovalCard({
         returnFocusTo: from,
         content: (
           <ApprovalCard
+            key={id}
             id={id}
             conversationId={conversationId}
             onAllowInChat={onAllowInChat}

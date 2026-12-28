@@ -4731,6 +4731,7 @@ export default function Conversation({
                           generation.status === 'waiting_approval' &&
                           computer.checked && (
                             <ApprovalCard
+                              key={generation.approval_id}
                               id={generation.approval_id}
                               conversationId={id}
                               hint={

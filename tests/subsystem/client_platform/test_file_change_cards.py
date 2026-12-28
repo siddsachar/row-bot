@@ -339,3 +339,15 @@ def test_nothing_of_an_incognito_chats_file_goes_to_a_chat_app(ask, monkeypatch)
     for words in _chat_app_words(card):
         assert SECRET not in words.text and "Tea" not in words.text and not words.whole
     assert SECRET in ask.view(card)["changes"][0], "the person still reads it in the app"
+
+
+def test_a_helpers_file_stays_out_of_a_chat_app_when_the_chat_that_started_it_is_incognito(ask, monkeypatch):
+    card = ask.start(REPLACE)
+    assert all(SECRET in words.text for words in _chat_app_words(card)), "it is shown while neither is"
+    monkeypatch.setattr("row_bot.agent_runs.get_agent_run_for_thread",
+                        lambda thread: None if thread == "parent" else {"parent_thread_id": "parent"})
+    monkeypatch.setattr("row_bot.threads.incognito_state",
+                        lambda thread: SimpleNamespace(incognito=thread == "parent"))
+
+    for words in _chat_app_words(card):
+        assert SECRET not in words.text and "Tea" not in words.text and not words.whole

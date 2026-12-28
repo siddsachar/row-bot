@@ -698,6 +698,48 @@ it('anchors bounded approval context inline with canonical resolve controls', as
   );
 });
 
+it('a second request right after the first begins with Review again', async () => {
+  activeConversation();
+  const waitsOn = (approval_id: string) => {
+    mock.state.projection = {
+      ...mock.state.projection!,
+      generation: {
+        generation_id: 'run-a',
+        quiesced: true,
+        can_stop: true,
+        status: 'waiting_approval',
+        approval_id,
+      },
+    } as unknown as Snapshot;
+  };
+  mock.approval.mockImplementation(async (id: string) => ({
+    id,
+    status: 'pending',
+    revision: '0',
+    policy_revision: '1',
+    nonce: 'n'.repeat(32),
+    sandbox_keep: {
+      kind: 'skill',
+      item: id,
+      name: 'Shop',
+      new: false,
+      changes: [{ label: 'Step 1', before: '', after: 'word '.repeat(60) }],
+    },
+  }));
+  waitsOn('First');
+  const view = conversation();
+  const first = await screen.findByRole('complementary', { name: /First/ });
+  fireEvent.click(within(first).getByRole('button', { name: 'Review' }));
+  expect(within(first).getByRole('button', { name: 'Use it' })).toBeVisible();
+
+  waitsOn('Second');
+  view.rerender(<Conversation onPanel={vi.fn()} />);
+  expect(screen.queryByRole('button', { name: 'Use it' })).toBeNull();
+  const second = await screen.findByRole('complementary', { name: /Second/ });
+  expect(within(second).getByRole('button', { name: 'Review' })).toBeVisible();
+  expect(within(second).queryByRole('button', { name: 'Use it' })).toBeNull();
+});
+
 it('a message sent while Row-Bot waits on one question answers it in those words', async () => {
   activeConversation();
   mock.state.projection = {

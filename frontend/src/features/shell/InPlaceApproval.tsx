@@ -94,6 +94,7 @@ export function openApprovalSheet(
     returnFocusTo,
     content: (
       <ApprovalCard
+        key={approvalId}
         id={approvalId}
         notice
         review
