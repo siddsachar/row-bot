@@ -577,7 +577,7 @@ def after_platform_turn(conversation_id: str, *, generation_id: str, status: str
                         assistant_text: str, model_ref: str, goal_id: str = "",
                         error_text: str = "", followup_kind: str = "", service: Any = None,
                         last_reply: str = "", followup_depth: int = 0, used_tools: bool = False,
-                        answered_later: bool = False) -> None:
+                        answered_later: bool = False, level_limit: str = "") -> None:
     """Advance the conversation's goal after one of its turns ended.
 
     Completed turns count toward the goal and may schedule the next step;
@@ -590,8 +590,15 @@ def after_platform_turn(conversation_id: str, *, generation_id: str, status: str
     turn (B3). With ``answered_later`` the turn waits for its agents: the
     answer that comes when they end is the goal's step (``after_agents_ended``).
     So it is while chats it started or messaged still owe it an answer (5.5.2).
+
+    A turn on a stricter conversation's message (*level_limit*) is no step of
+    the goal: nothing it did or said counts, and the goal's own next step follows.
     """
     from row_bot import goals, linked_conversations
+    from row_bot.turn_limits import holds
+    held = holds(level_limit, conversation_id)
+    if held:
+        goal_id = ""
     answered_later = answered_later or linked_conversations.awaits_answer(conversation_id)
     if goal_id:
         try:
@@ -614,6 +621,16 @@ def after_platform_turn(conversation_id: str, *, generation_id: str, status: str
         return
     if status == "completed" and answered_later:
         discard(conversation_id, "goal")  # A step that was due waits for them too: the person's message came first.
+        return
+    if held and status == "completed":
+        goal_goes_on(service, conversation_id)
+        return
+    if held and status == "waiting_approval":
+        discard(conversation_id, "goal")
+        if goal.get("status") == "active":
+            goals.set_goal_status(str(goal["id"]), "waiting_approval", verdict="paused",
+                                  reason="Goal paused while approval is pending.",
+                                  expected_revision=int(goal.get("revision") or 0))
         return
     try:
         if status == "completed":
@@ -668,6 +685,21 @@ def after_platform_turn(conversation_id: str, *, generation_id: str, status: str
                                   expected_revision=int(goal.get("revision") or 0))
     except Exception:
         _LOG.exception("Goal step after a turn failed for %s", conversation_id)
+
+
+def goal_goes_on(service: Any, conversation_id: str) -> None:
+    """The goal's own next step, after a turn that was no step of it: not while the goal is paused, rests on a wait
+    of its own or its check runs. A step that already waits its turn (the first one, just started) stays."""
+    from row_bot import goals
+
+    due = pending(conversation_id)
+    if due is not None and due.kind == "goal":
+        return
+    goal = live_goal(conversation_id)
+    if (goal is None or goal.get("status") != "active" or goal.get("check_state") == "running"
+            or goals._resting_on(conversation_id)):
+        return
+    start_goal_turn(service, conversation_id, goal, initial=False)
 
 
 def _count_turn_tokens(conversation_id: str, goal_id: str) -> None:
@@ -913,13 +945,16 @@ def stop_between_steps(conversation_id: str) -> None:
 
 
 def after_approval(conversation_id: str, *, approved: bool) -> None:
-    """A decided approval lets a waiting goal go on, or ends it when denied."""
+    """A decided approval lets a waiting goal go on, or ends it when denied. One a stricter conversation's message
+    needed isn't the goal's: the goal goes on either way."""
     from row_bot import goals
+    from row_bot.application.client_platform import _accepted_config
+    from row_bot.turn_limits import holds
     goal = goals.get_current_goal(conversation_id)
     if not goal or goal.get("status") != "waiting_approval":
         return
-    if approved:
-        goals.set_goal_status(str(goal["id"]), "active", reason="Approved. Continuing.",
+    if approved or holds(str(_accepted_config(conversation_id).get("level_limit") or ""), conversation_id):
+        goals.set_goal_status(str(goal["id"]), "active", reason="Approved. Continuing." if approved else "Continuing.",
                               verdict="continue", expected_revision=int(goal.get("revision") or 0))
     else:
         goals.set_goal_status(str(goal["id"]), "blocked", reason="You denied the approval it needed.",
