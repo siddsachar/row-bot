@@ -4338,6 +4338,11 @@ export class ClientController {
         signal,
       ),
     );
+  /** Put an old key back from the backup an import kept, or delete that backup. */
+  changeKeptKey = (keptAs: string, operation: 'restore' | 'delete') =>
+    this.query(() =>
+      this.transport.changeKeptKey?.({ kept_as: keptAs, operation }),
+    );
   githubAccess = (signal?: AbortSignal) =>
     this.query(() => this.transport.githubAccess?.(signal));
   githubAccessCommand = (command: GitHubAccessCommand, signal?: AbortSignal) =>
