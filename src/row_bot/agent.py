@@ -5248,10 +5248,19 @@ def _post_model_hook(state: dict, config: RunnableConfig | None = None) -> Any:
     return Command(update={**update, "messages": [line]}, goto="pre_model_hook")
 
 
+# Row-Bot closed while it wrote this reply, and the person pressed Resume: the request ends on this note, never on the
+# reply's own words (no assistant prefill), and it is request-only like PROGRESS_NOTE.
+CUT_REPLY_NOTE = ("Row-Bot note, not from the person: Row-Bot closed while you were writing that reply, so it was cut "
+                  "short there. The person sees what you wrote. Carry on from where it stopped, without repeating it.")
+
+
 def _with_progress_note(messages: list, conversation: list) -> list:
     """*messages* (the request) with the progress note at its end when *conversation*'s silent rounds call for
-    one, or with the carry-on note after a progress line or an empty reply the turn went on from."""
+    one, or with the carry-on note after a progress line, an empty reply or a cut one the turn went on from."""
     marks = (conversation[-1].additional_kwargs or {}) if conversation and isinstance(conversation[-1], AIMessage) else {}
+    if turn_context.CUT_REPLY_KEY in marks:
+        return [*messages, HumanMessage(content=CUT_REPLY_NOTE,
+                                        additional_kwargs={"ephemeral": True, "row_bot_note": "cut_reply"})]
     if PROGRESS_LINE_KEY in marks:
         return [*messages, HumanMessage(content=PROGRESS_CONTINUE_NOTE,
                                         additional_kwargs={"ephemeral": True, "row_bot_note": "progress_continue"})]
