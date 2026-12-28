@@ -2012,7 +2012,7 @@ class ClientPlatformService:
             raise ClientPlatformError("model_selection_mismatch")
         model_ref = model_choice_value(model_ref, provider_id=provider_id)
         from row_bot import turn_approval
-        from row_bot.approval_policy import normalize_approval_mode
+        from row_bot.approval_policy import normalize_approval_mode, stricter_approval_mode
         from row_bot.full_autonomy import cap_for_conversation
         level_since = turn_approval.number()  # Before the chat's level is read: no later choice is missed.
         row = self._metadata(conversation_id)
@@ -2034,6 +2034,12 @@ class ClientPlatformService:
             if started_by != "" or since is not None:
                 row = {**row, "approval_mode": level}
             level_since = level_since if since is None else since
+        # A turn that works on a stricter conversation's message is held to that one's level, and stays so after a card.
+        level_limit = (followup.level_limit if followup is not None
+                       else str(_accepted_config(conversation_id).get("level_limit") or "") if resume and started_by != ""
+                       else str(frozen_config.get("level_limit") or "") if queue_record is None else "")
+        if level_limit:
+            row = {**row, "approval_mode": stricter_approval_mode(row.get("approval_mode"), level_limit)}
         runtime_mode = row.get("client_runtime_mode") or "agent"
         # Designs and code folders are created by the assistant's own tools
         # when the work needs one (conversation_setup_tool), never from the
@@ -2138,6 +2144,8 @@ class ClientPlatformService:
             config["configurable"]["followup_kind"] = followup.kind
         if started_by is not None:
             config["configurable"]["turn_kind"] = started_by
+        if level_limit:
+            config["configurable"]["level_limit"] = level_limit
         # A workflow's "Always ask me" apps and tools wait for the person in every turn of its
         # conversation, under every approval level (N9).
         if rules := person_rules(conversation_id):

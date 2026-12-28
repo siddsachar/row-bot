@@ -1532,6 +1532,8 @@ def _with_changed_model(root: Path, config: Mapping[str, Any], index: dict[str, 
     """*index*, unless it was built with another search model: then nothing in it can be searched."""
     from .search_health import CHANGED_MODEL, built_with_another_model
 
+    if index["detail"] == MODEL_GONE and built_with_another_model(root, _active_embedding_metadata(config)):
+        return {**index, "detail": MODEL_NOT_YET}  # The one that built it was here; this one never was.
     if index["state"] in {"not_checked", "pending"} and built_with_another_model(
             root, _active_embedding_metadata(config)):
         return dict(CHANGED_MODEL)
@@ -1592,9 +1594,7 @@ def memory_index_status(path: Path, *, model: Mapping[str, str] | None = None) -
                     "detail": "Row-Bot couldn't read the memory index.",
                 }
             state_row = connection.execute(
-                "SELECT generation, vector_error, "
-                f"{'vector_revision' if 'vector_revision' in state_columns else '1'} "
-                "FROM knowledge_projection_state WHERE singleton = 1"
+                "SELECT generation, vector_error FROM knowledge_projection_state WHERE singleton = 1"
             ).fetchone()
             pending = int(
                 connection.execute(
@@ -1615,9 +1615,10 @@ def memory_index_status(path: Path, *, model: Mapping[str, str] | None = None) -
     if model_state == "partial":
         return {"state": "missing", "detail": MODEL_PARTLY_DOWNLOADED}
     if model_state == "missing" or (model is not None and cause == "local_model_missing"):
-        # Built once with it, it was removed; never built, it was never downloaded. A search before the
-        # first memory leaves an empty index (revision 0), made without the model.
-        built = state_row is not None and bool(state_row[0]) and int(state_row[2] or 0) > 0
+        # Built once with it, it was removed; never built, it was never downloaded.
+        from .search_health import index_holds_memories
+
+        built = state_row is not None and index_holds_memories(path.parent, str(state_row[0] or ""))
         return {"state": "missing", "detail": MODEL_GONE if built else MODEL_NOT_YET}
     if code and code not in _DEFERRED_INDEX_CODES:
         return {

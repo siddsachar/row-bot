@@ -2837,12 +2837,13 @@ it('opens a built-in account as its app, signed in, with no Built in chip', asyn
 });
 
 it.each([
-  [false, 'ready', 'Not signed in'],
-  [true, 'ready', 'Signed in'],
-  [true, 'needs_sign_in', 'Sign-in expired'],
+  [false, 'ready', false, 'Not signed in'],
+  [true, 'ready', false, 'Signed in'],
+  [true, 'ready', true, 'Not checked yet'],
+  [true, 'needs_sign_in', false, 'Sign-in expired'],
 ] as const)(
-  'an account’s page uses its settings’ words: installed %s, %s reads %s',
-  async (installed, readiness, words) => {
+  'an account’s page uses its settings’ words: installed %s, %s, unchecked %s reads %s',
+  async (installed, readiness, account_unchecked, words) => {
     const google = entry({
       id: 'builtin:account:google',
       kind: 'builtin',
@@ -2864,6 +2865,7 @@ it.each([
       enabled: installed,
       lifecycle: installed ? 'installed' : 'available',
       readiness,
+      account_unchecked,
       next_action: { kind: 'none', label: '' },
     });
     show('/settings/apps/item?id=builtin%3Aaccount%3Agoogle', {

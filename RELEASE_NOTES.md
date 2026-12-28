@@ -176,6 +176,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **A no to a sandbox holds for a workflow** - when a workflow's run asks to use one of your sandboxes and you say no,
   its later runs don't ask again. If you write in its chat and your own message needs the sandbox, Row-Bot asks you
   then. A no to one request inside the sandbox is asked again on the next run.
+- **Each answer has its own line in Activity** - when one step asked you two things, Settings › System › Activity kept
+  one line for both, and could say **Not answered** after you had said no. Now each question keeps its own answer.
 
 ### Chats, Tools And Answers
 
@@ -549,6 +551,10 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   Row-Bot's browser and Run on this computer now start, and a chat's own copy of a code folder can be made from deeper
   folders than before. Where a path is still too long, Row-Bot says which folder to move before anything is
   downloaded.
+- **Installing over an open Row-Bot** - the Windows installer now closes Row-Bot and opens the version it installed.
+  Before, the earlier version stayed open, or opened again, until you quit it once more. If Row-Bot can't be closed,
+  the installer says so and changes nothing. Windows' Apps list shows the right version after a background update too.
+  On Linux, `install.sh` says when an earlier Row-Bot is still running.
 - **Links that land where they say** - in the command palette, "Toggle Context" is now **Conversation details**, and
   the **End-of-day wrap** has a time picker for the end of your day.
 - **Fewer "isn't responding" errors** - on a very busy computer, Row-Bot waits longer before an action gives up.
@@ -626,7 +632,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   ask on Hands-off; at Ask, a read-only command that reaches outside the workspace asks, and on Auto the reviewer
   decides; app tools that spend credits ask once per chat; a browser recording Row-Bot starts stops after an hour, or
   after 10 minutes with no change; Row-Bot checks for a newer Claude Code every six hours.
-- **Going back to 5.5.2** - sandbox workflows that moved to the new outboxes don't deliver in 5.5.2.
+- **Going back to 5.5.2** - sandbox workflows that moved to the new outboxes don't deliver in 5.5.2, and **Add to
+  Row-Bot** links on web pages do nothing there.
 - **Row-Bot's browser on Edge no longer signs in to your Microsoft account by itself.** Sign in once in Row-Bot's
   browser if a site needs it.
 - **Telegram's user ID is optional.** An existing set-up keeps working.
