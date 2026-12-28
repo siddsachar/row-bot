@@ -722,6 +722,10 @@
   overflow-x: auto;
   scrollbar-width: none;
 }
+/* Their place, while the projects are read. */
+.phone-projects.is-kept {
+  visibility: hidden;
+}
 .phone-projects::-webkit-scrollbar {
   display: none;
 }

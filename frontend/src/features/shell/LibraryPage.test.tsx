@@ -1,13 +1,21 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { MemoryRouter } from 'react-router-dom';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ClientController } from '../../api/controller';
 import { FixtureTransport } from '../../api/fixtures';
 import { createFakePlatform } from '../../platform/fake';
 import { RuntimeContext } from '../../runtime';
 import { OverlayProvider } from '../../ui/overlays';
+import { projectsStore } from '../projects/projects-store';
 import LibraryPage from './LibraryPage';
 import { WorkspaceActionsContext } from './workspace-actions';
 
@@ -72,7 +80,7 @@ async function renderPage(
       </RuntimeContext.Provider>
     </MemoryRouter>,
   );
-  return { newChat };
+  return { newChat, controller };
 }
 
 it('a phone shows Chats | Files with New chat and ⋯ in the header; ⋯ › Select starts select mode (D10)', async () => {
@@ -208,4 +216,114 @@ it('desktop keeps the Library title and its three segments, and fills no header 
   expect(
     screen.getByRole('group', { name: 'Phone title' }),
   ).toBeEmptyDOMElement();
+});
+
+describe('the projects above a phone’s chats never move one under a finger', () => {
+  const HAD = 'row-bot.had-projects.v1';
+  afterEach(() => {
+    vi.useRealTimers();
+    localStorage.removeItem(HAD);
+  });
+  const chats = () => screen.queryAllByRole('link', { name: /^Sample conv/ });
+  const strip = () => screen.queryByRole('navigation', { name: 'Projects' });
+  const place = () => document.querySelector('.phone-projects');
+  const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+  /** The Chats page, with its read of the projects held until `answer` or `fail`. */
+  async function open(had: 'yes' | 'no' | null) {
+    if (had) localStorage.setItem(HAD, had);
+    else localStorage.removeItem(HAD);
+    onPhone();
+    vi.useFakeTimers();
+    let read = {
+      resolve: (_: { items: { id: string }[] }) => {},
+      reject: (_: Error) => {},
+    };
+    const { controller } = await renderPage('/library', (transport) => {
+      transport.listProjects = () =>
+        new Promise((resolve, reject) => {
+          read = { resolve: resolve as typeof read.resolve, reject };
+        });
+    });
+    await pass(50);
+    const project = { id: 'p1', name: 'Garden club', archived: false };
+    return {
+      controller,
+      answer: (any: boolean) =>
+        act(async () => read.resolve({ items: any ? [project] : [] })),
+      fail: () => act(async () => read.reject(new Error('offline'))),
+    };
+  }
+
+  it('a phone that had projects lists its chats at once, below their place', async () => {
+    const { answer } = await open('yes');
+    expect(chats()).not.toHaveLength(0);
+    expect(place()).not.toBeNull();
+    expect(strip()).toBeNull();
+    await answer(true);
+    expect(strip()).not.toBeNull();
+  });
+
+  it('a phone that can’t know yet waits for the projects, and shows both together', async () => {
+    const { answer } = await open(null);
+    expect(chats()).toHaveLength(0);
+    await answer(true);
+    expect(chats()).not.toHaveLength(0);
+    expect(strip()).not.toBeNull();
+  });
+
+  it('a slow read keeps the chats back a second at most; the projects then come at a calm moment', async () => {
+    const { answer } = await open(null);
+    await pass(900);
+    expect(chats()).toHaveLength(0);
+    await pass(100);
+    expect(chats()).not.toHaveLength(0);
+    expect(place()).toBeNull();
+
+    // Just shown: a finger may be on its way.
+    await answer(true);
+    expect(strip()).toBeNull();
+    // A finger is down for longer than the moment.
+    fireEvent.touchStart(document.body, {
+      touches: [{ clientX: 9, clientY: 9 }],
+    });
+    await pass(5000);
+    expect(strip()).toBeNull();
+    fireEvent.touchEnd(document.body, { touches: [] });
+    await pass(900);
+    expect(strip()).toBeNull();
+    await pass(1100);
+    expect(strip()).not.toBeNull();
+  });
+
+  it('chats come at once when the read of the projects fails', async () => {
+    const { fail } = await open(null);
+    expect(chats()).toHaveLength(0);
+    await fail();
+    expect(chats()).not.toHaveLength(0);
+    expect(place()).toBeNull();
+  });
+
+  it('no empty place stays when the projects are gone, now or next time', async () => {
+    const { controller, answer } = await open('yes');
+    await answer(false);
+    await pass(2000);
+    expect(place()).toBeNull();
+    expect(localStorage.getItem(HAD)).toBe('no');
+
+    // One is made, then deleted, on another device.
+    const { refresh } = projectsStore(controller);
+    void refresh();
+    await pass(0);
+    await answer(true);
+    await pass(2000);
+    expect(strip()).not.toBeNull();
+    expect(localStorage.getItem(HAD)).toBe('yes');
+    void refresh();
+    await pass(0);
+    await answer(false);
+    await pass(2000);
+    expect(place()).toBeNull();
+    expect(localStorage.getItem(HAD)).toBe('no');
+  });
 });

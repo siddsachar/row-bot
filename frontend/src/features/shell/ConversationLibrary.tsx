@@ -365,10 +365,16 @@ export default function ConversationLibrary({
   initialSelectedId,
   selecting = false,
   onSelectingChange,
+  waiting = false,
+  onListed,
 }: {
   initialSelectedId?: string;
   selecting?: boolean;
   onSelectingChange?: (selecting: boolean) => void;
+  /** Holds the chats back a moment, while what stands above them isn't known. */
+  waiting?: boolean;
+  /** The chats have shown. */
+  onListed?: () => void;
 }) {
   const { controller, platform, conversationActionsOwner } = useRuntime();
   const phone = usePhone();
@@ -528,7 +534,12 @@ export default function ConversationLibrary({
   const everyRow = useDeferredValue(true, false);
   const drawn = everyRow ? visible : visible.slice(0, firstRows);
   const list = useRef<HTMLDivElement>(null);
-  useListPlace(list, visit, { filter, page, rows: drawn.length }, left);
+  const rowsShown = waiting ? 0 : drawn.length;
+  useListPlace(list, visit, { filter, page, rows: rowsShown }, left);
+  const anyShown = rowsShown > 0;
+  useEffect(() => {
+    if (anyShown) onListed?.();
+  }, [anyShown, onListed]);
   const selectedRows = (rows ?? []).filter((row) => selected.has(row.id));
   const allSelected =
     matching.length > 0 && matching.every((row) => selected.has(row.id));
@@ -1486,7 +1497,7 @@ export default function ConversationLibrary({
               )}
             </div>
           )}
-          {matching.length === 0 && !whole ? (
+          {waiting || (matching.length === 0 && !whole) ? (
             <ListSkeleton
               label="Loading all conversations"
               rows={phone ? 9 : 14}

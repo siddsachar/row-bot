@@ -525,6 +525,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   second tap on **Send** doesn't turn **Keep going** on.
 - **Buddy's picture doesn't blink out** - back in a chat, after another you left at once, Buddy's small picture beside
   the answers could be missing for a moment. Row-Bot's own mark now stands there until it comes.
+- **Chats hold still while your projects load** - on a phone, the projects above the chats could come a moment after
+  them and push them down, so a tap or a long press landed on something else. Their place is now kept from the start.
 - **A long press counts on a busy phone too** - when the phone was slow just as you pressed and held a message or a chat,
   its menu could stay closed. It now opens as you lift your finger.
 - **A tap elsewhere wins over a new chat** - on a slow phone, a chat started from Home could still open just after you
