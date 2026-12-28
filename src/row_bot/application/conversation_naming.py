@@ -42,21 +42,30 @@ _INSTRUCTION = (
     "Answer with the title only, on one line, without quotes or final punctuation."
 )
 _LABEL = re.compile(r"^title\s*:\s*", re.IGNORECASE)
-_WRAPPING = "\"'`“”‘’«»*_# "
+_WRAPPING = "\"'`“”‘’«»*# "
 _TRAILING = ".!?,;:。！？…"
 # Markdown that starts a line and means nothing in a title: a heading's hashes, a
 # quote, a list item's bullet, number or checkbox. A code fence line goes whole.
 _LINE_MARKUP = re.compile(r"^\s*(?:#{1,6}\s+|>\s*|(?:[-*+]|\d{1,3}[.)])\s+(?:\[[ xX]\]\s+)?)+")
 _FENCE = re.compile(r"^\s*(?:```|~~~)")
-# Markdown inside a line that means nothing in a title (A10): bold and strike-through
-# markers, code's backticks and a link's address; their words stay. A single * or _
-# stays, as it may be part of a word or a sum.
-_INLINE_PAIRED = re.compile(r"(\*\*|__|~~)(?=\S)(.+?)(?<=\S)\1")
-_INLINE_CODE = re.compile(r"`+([^`]+?)`+")
+# Markdown inside a line that means nothing in a title (A10, U24): bold, italic and strike-through markers, code's
+# backticks and a link's address; their words stay. A mark inside a word or a sum stays (snake_case, 2*3, 2**3),
+# and so do *.py, src/* and a name such as __init__.
+_INLINE_CODE = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)")
 _INLINE_LINK = re.compile(r"\[([^\]]+)\]\([^()\s]*\)")
+_INLINE_PAIRED = (
+    re.compile(r"(?<![A-Za-z0-9_)])\*\*(?=\S)(.+?)(?<=\S)\*\*"),
+    re.compile(r"(?<!\w)__(?![a-z0-9_]+__)(?=\S)(.+?)(?<=\S)__(?!\w)"),
+    re.compile(r"~~(?=\S)(.+?)(?<=\S)~~"),
+    re.compile(r"(?<![A-Za-z0-9_)*/\\])\*(?![\s*./\\])([^*]+)(?<![\s/\\])\*(?![A-Za-z0-9_*])"),
+    re.compile(r"(?<![\w/\\])_(?![\s_])([^_]+(?:_+\w[^_]*)*)(?<!\s)_(?!\w)"),
+)
+_MARKUP_LIMIT = 2000  # A name needs only the start of a pasted page.
+_CODE_KEPT = re.compile("\ue000(\\d+)\ue001")
 
-# The first message of each conversation still waiting for its first finished reply.
-_AWAITING_REPLY: dict[str, str] = {}
+# The first message of each conversation still waiting for its first finished reply, and whether its title may
+# use that reply.
+_AWAITING_REPLY: dict[str, tuple[str, bool]] = {}
 
 
 def _at_word(text: str) -> str:
@@ -68,18 +77,35 @@ def _at_word(text: str) -> str:
     return text
 
 
-def _first_words(text: str) -> str:
-    """The instant name: the message's first words, at most 60 characters, without the
-    Markdown that starts its lines ("1. Plan" names it "Plan") or marks words inside them
-    ("**Plan** my trip" names it "Plan my trip")."""
+def _plain(line: str) -> str:
+    """The line without its Markdown marks. What code says is left as it is (`__init__`)."""
+    code: list[str] = []
+
+    def keep(match: re.Match[str]) -> str:
+        code.append(match[2])
+        return f"\ue000{len(code) - 1}\ue001"
+
+    line = _INLINE_LINK.sub(r"\1", _INLINE_CODE.sub(keep, line[:_MARKUP_LIMIT].replace("\ue000", "").replace("\ue001", "")))
+    for marks in _INLINE_PAIRED:
+        line = marks.sub(r"\1", line)
+    return _CODE_KEPT.sub(lambda match: code[int(match[1])], line)
+
+
+def words_for_a_name(text: str) -> str:
+    """The start of a message on one line, not cut yet, without the Markdown that starts its lines ("1. Plan" is
+    "Plan") or marks words inside them ("**Plan** my *trip*" is "Plan my trip"). Chat apps name chats from it too."""
     lines = (_LINE_MARKUP.sub("", line) for line in str(text or "").splitlines() if not _FENCE.match(line))
-    words = _INLINE_LINK.sub(r"\1", _INLINE_CODE.sub(r"\1", " ".join(lines)))
-    return _at_word(_INLINE_PAIRED.sub(r"\2", words)).rstrip(" ,;:-")
+    return " ".join(_plain(" ".join(lines)).split())
+
+
+def _first_words(text: str) -> str:
+    """The instant name: the message's first words, at most 60 characters, without Markdown."""
+    return _at_word(words_for_a_name(text)).rstrip(" ,;:-")
 
 
 def _clean_title(raw: str) -> str:
-    """One line without quotes, a "Title:" label or final punctuation, at most 60 characters."""
-    line = next((part for part in str(raw or "").splitlines() if part.strip()), "")
+    """One line without Markdown, quotes, a "Title:" label or final punctuation, at most 60 characters."""
+    line = _plain(next((part for part in str(raw or "").splitlines() if part.strip()), ""))
     line = _LABEL.sub("", line.strip(_WRAPPING)).strip(_WRAPPING)
     return _at_word(line).rstrip(_TRAILING + _WRAPPING)
 
@@ -111,12 +137,13 @@ def _write(conversation_id: str, name: str, *, replacing: str | None = None) -> 
         return conn.execute(query, params).rowcount == 1
 
 
-def name_first_message(conversation_id: str, text: str) -> None:
-    """Name a conversation from its first admitted message while it is named automatically."""
+def name_first_message(conversation_id: str, text: str, *, reply_too: bool = True) -> None:
+    """Name a conversation from its first admitted message while it is named automatically. ``reply_too`` False:
+    its title comes from the message alone (Keep going, whose first reply tells of a step, not of the task)."""
     try:
         if not _automatic(conversation_id):
             return
-        _AWAITING_REPLY[conversation_id] = text
+        _AWAITING_REPLY[conversation_id] = (text, reply_too)
         name = _first_words(text)
         if name:
             _write(conversation_id, name)
@@ -129,17 +156,19 @@ def after_turn(service: Any, conversation_id: str, *, status: str, reply: str, m
     try:
         if status != "completed" or service.registry.active(conversation_id):
             return
-        message = _AWAITING_REPLY.pop(conversation_id, None)
-        if message is None:
+        waiting = _AWAITING_REPLY.pop(conversation_id, None)
+        if waiting is None:
             return
+        message, reply_too = waiting
         from row_bot.application.client_platform import run_in_background
-        run_in_background(lambda: _smart_name(service, conversation_id, message, reply, model_ref),
+        run_in_background(lambda: _smart_name(service, conversation_id, message, reply, model_ref, reply_too=reply_too),
                           name="conversation-naming")
     except Exception:
         _LOG.warning("The smart name could not start for %s", conversation_id, exc_info=True)
 
 
-def _smart_name(service: Any, conversation_id: str, message: str, reply: str, model_ref: str) -> None:
+def _smart_name(service: Any, conversation_id: str, message: str, reply: str, model_ref: str, *,
+                reply_too: bool = True) -> None:
     from row_bot import threads
 
     try:
@@ -150,9 +179,11 @@ def _smart_name(service: Any, conversation_id: str, message: str, reply: str, mo
             return
         token = _titled_conversation.set(conversation_id)
         try:
-            title = _clean_title(_ask(model_ref, message, reply))
+            title = _clean_title(_ask(model_ref, message, reply if reply_too else ""))
         finally:
             _titled_conversation.reset(token)
+        if not reply_too and title and title == _clean_title(reply):
+            title = ""  # The model answered the task again instead of naming it.
         if not title:
             _LOG.info("Conversation %s keeps its first-words name: the title was empty", conversation_id)
             return
@@ -170,8 +201,10 @@ def _ask(model_ref: str, message: str, reply: str) -> str:
     from row_bot.cancellation import CancellationScope, use_cancellation_scope
     from row_bot.providers.usage_ledger import with_usage_purpose
 
-    prompt = [SystemMessage(content=_INSTRUCTION), HumanMessage(content=(
-        f"User's message:\n{message[:_MESSAGE_LIMIT]}\n\nStart of the reply:\n{reply[:_REPLY_LIMIT]}"))]
+    asked = f"User's message:\n{message[:_MESSAGE_LIMIT]}"
+    if reply:
+        asked += f"\n\nStart of the reply:\n{reply[:_REPLY_LIMIT]}"
+    prompt = [SystemMessage(content=_INSTRUCTION), HumanMessage(content=asked)]
     scope = CancellationScope()
     outcome: list[Any] = []
     conversation_id = _titled_conversation.get()

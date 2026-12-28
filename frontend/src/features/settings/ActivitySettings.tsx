@@ -128,7 +128,7 @@ const WHERE: { value: Where; label: string }[] = [
   { value: 'chat', label: 'Chats' },
   { value: 'workflow', label: 'Workflows' },
   { value: 'agent', label: 'Helpers' },
-  { value: 'goal', label: 'Goals' },
+  { value: 'goal', label: 'Keep going' },
   { value: 'channel', label: 'Channels' },
   { value: 'proactive', label: 'Proactive' },
   { value: 'developer', label: 'Developer' },

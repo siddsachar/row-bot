@@ -2384,6 +2384,7 @@ export type GoalCheckReview = {
   "workspace_id": string;
 };
 export type GoalCommandWirePayload = {
+  "attachment_refs"?: Array<string>;
   "check_command"?: string | null;
   "conversation_id": string;
   "done_means"?: string | null;
@@ -6744,7 +6745,7 @@ export type TranscriptRow = {
   "live_row_id"?: string | null;
   "message_id"?: string | null;
   "mid_turn"?: boolean;
-  "note"?: "continuation" | "agent_task" | "agent_guidance" | "page" | "surface" | "personal_model_fallback" | "linked" | "backup_model" | "watch" | null;
+  "note"?: "continuation" | "agent_task" | "agent_guidance" | "page" | "surface" | "keep_going" | "personal_model_fallback" | "linked" | "backup_model" | "watch" | null;
   "render_revision"?: string | null;
   "role": "user" | "assistant" | "tool";
   "run_failure"?: string | null;
@@ -8875,6 +8876,7 @@ export type GitHubAccessReceipt = {
   "snapshot": GitHubAccessSnapshot;
 };
 export type GoalCommandPayload = {
+  "attachment_refs"?: Array<string>;
   "check_command"?: string | null;
   "conversation_id": string;
   "done_means"?: string | null;
@@ -8910,6 +8912,7 @@ export type GoalReceipt = {
 };
 export type GoalReview = {
   "action_digest": string;
+  "attachment_refs"?: Array<string>;
   "check"?: GoalCheckReview | null;
   "check_command"?: string | null;
   "conversation_id": string;
@@ -9890,6 +9893,7 @@ export type Outcome = {
   "projection_status": "pending" | "finalizing" | "ready" | "degraded";
 };
 export type OutputPage = {
+  "added"?: Array<OutputView>;
   "counts"?: OutputCounts | null;
   "deleted"?: Array<DeletedChatFile>;
   "items": Array<OutputView>;
@@ -15627,6 +15631,7 @@ const wireDefs: Record<string, any> = {
 "GoalCommandWirePayload": {
 "additionalProperties": false,
 "properties": {
+"attachment_refs": {"items":{"type":"string"},"maxItems":32,"title":"Attachment Refs","type":"array"},
 "check_command": {"anyOf":[{"maxLength":500,"type":"string"},{"type":"null"}],"default":null,"title":"Check Command"},
 "conversation_id": {"maxLength":256,"minLength":1,"title":"Conversation Id","type":"string"},
 "done_means": {"anyOf":[{"maxLength":1000,"type":"string"},{"type":"null"}],"default":null,"title":"Done Means"},
@@ -23328,7 +23333,7 @@ const wireDefs: Record<string, any> = {
 "live_row_id": {"anyOf":[{"maxLength":1024,"type":"string"},{"type":"null"}],"default":null,"title":"Live Row Id"},
 "message_id": {"anyOf":[{"maxLength":256,"type":"string"},{"type":"null"}],"default":null,"title":"Message Id"},
 "mid_turn": {"default":false,"title":"Mid Turn","type":"boolean"},
-"note": {"anyOf":[{"enum":["agent_guidance","agent_task","backup_model","continuation","linked","page","personal_model_fallback","surface","watch"],"type":"string"},{"type":"null"}],"default":null,"title":"Note"},
+"note": {"anyOf":[{"enum":["agent_guidance","agent_task","backup_model","continuation","keep_going","linked","page","personal_model_fallback","surface","watch"],"type":"string"},{"type":"null"}],"default":null,"title":"Note"},
 "render_revision": {"anyOf":[{"pattern":"^(0|[1-9][0-9]{0,19})$","type":"string"},{"type":"null"}],"default":null,"title":"Render Revision"},
 "role": {"enum":["assistant","tool","user"],"title":"Role","type":"string"},
 "run_failure": {"anyOf":[{"maxLength":512,"type":"string"},{"type":"null"}],"default":null,"title":"Run Failure"},
@@ -27440,6 +27445,7 @@ const wireSchemas: Record<string, any> = {
 "GoalCommandPayload": {
 "additionalProperties": false,
 "properties": {
+"attachment_refs": {"items":{"type":"string"},"maxItems":32,"title":"Attachment Refs","type":"array"},
 "check_command": {"anyOf":[{"maxLength":500,"type":"string"},{"type":"null"}],"default":null,"title":"Check Command"},
 "conversation_id": {"maxLength":256,"minLength":1,"title":"Conversation Id","type":"string"},
 "done_means": {"anyOf":[{"maxLength":1000,"type":"string"},{"type":"null"}],"default":null,"title":"Done Means"},
@@ -27499,6 +27505,7 @@ const wireSchemas: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "action_digest": {"pattern":"^[0-9a-f]{64}$","title":"Action Digest","type":"string"},
+"attachment_refs": {"items":{"type":"string"},"maxItems":32,"title":"Attachment Refs","type":"array"},
 "check": {"anyOf":[{"$ref":"#/$defs/GoalCheckReview"},{"type":"null"}],"default":null},
 "check_command": {"anyOf":[{"maxLength":500,"type":"string"},{"type":"null"}],"default":null,"title":"Check Command"},
 "conversation_id": {"maxLength":256,"minLength":1,"title":"Conversation Id","type":"string"},
@@ -29443,6 +29450,7 @@ const wireSchemas: Record<string, any> = {
 "additionalProperties": false,
 "description": "A chat's outputs, or every chat's (Library \u203a Media, the phone's Files): newest first.",
 "properties": {
+"added": {"items":{"$ref":"#/$defs/OutputView"},"maxItems":200,"title":"Added","type":"array"},
 "counts": {"anyOf":[{"$ref":"#/$defs/OutputCounts"},{"type":"null"}],"default":null},
 "deleted": {"items":{"$ref":"#/$defs/DeletedChatFile"},"maxItems":200,"title":"Deleted","type":"array"},
 "items": {"items":{"$ref":"#/$defs/OutputView"},"maxItems":500,"title":"Items","type":"array"},

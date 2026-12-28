@@ -424,8 +424,8 @@ def test_after_a_restart_a_goal_that_cannot_go_on_still_answers_who_asked(chats,
         step()
 
     assert goals.get_goal(goal["id"])["status"] == "paused"
-    assert chats.came(HERE) == ["Its goal isn't finished (paused): The goal couldn't start. Choose a model, then "
-                                "resume it." if first == "recovery" else CUT_OFF]
+    assert chats.came(HERE) == ["Keep going isn't finished (paused): It couldn't start. Choose a model, "
+                                "then press Keep going." if first == "recovery" else CUT_OFF]
     settle(chats.platform, HERE, OTHER)
     assert len(chats.came(HERE)) == 1, "once"
 
@@ -530,7 +530,7 @@ def test_a_chat_that_works_on_a_goal_answers_once_when_the_goal_ends(chats, monk
     [said] = chats.came(HERE)
     settle(chats.platform, HERE, part)
     assert said == ("All written." if ends == "done" else
-                    "The outline is there.\n\nIts goal isn't finished (paused): You paused it.")
+                    "The outline is there.\n\nKeep going isn't finished (paused): You paused it.")
     assert len(chats.came(HERE)) == 1, "once"
 
 

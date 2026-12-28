@@ -851,18 +851,21 @@ def _new_agent_graph_input(user_input: str, config: dict, *, agent=None) -> tupl
         # A delegated agent's task (or its parent's messages to it) carries its
         # handoff prompt for the model; the thread shows a short note (B167).
         # A press on an interface's button in a chat app (generative UI) shows
-        # the button's words the same way.
+        # the button's words the same way, and Keep going started there the
+        # person's message and its steps' notes.
         task_note = configurable.get("platform_task_note")
         human = (
             HumanMessage(
                 content=user_input,
                 additional_kwargs={
                     "platform_note": str(task_note.get("kind")),
-                    "platform_public_content": str(task_note.get("text") or "")[:8000],
+                    # The person's own words stay whole; Row-Bot's notes are short.
+                    "platform_public_content": str(task_note.get("text") or "")[
+                        :None if task_note.get("kind") == "keep_going" else 8000],
                 },
             )
             if isinstance(task_note, dict)
-            and task_note.get("kind") in {"agent_task", "agent_guidance", "surface"}
+            and task_note.get("kind") in {"agent_task", "agent_guidance", "surface", "keep_going", "continuation"}
             else None
         )
     return normalized, {

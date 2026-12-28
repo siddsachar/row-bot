@@ -104,7 +104,7 @@ def test_row_bot_status_reports_agents_profiles_and_goals(tmp_path, reload_for_d
     assert "selected tools" not in agent_profiles
 
     goal_status = status_tool._row_bot_status("goals")
-    assert "**Goals**" in goal_status
+    assert "**Keep going**" in goal_status
     assert "Current goals:" in goal_status
     assert "Recent goals:" not in goal_status
     assert "ship status coverage" in goal_status
@@ -636,8 +636,8 @@ def test_row_bot_sets_this_chats_thinking_for_its_model_and_can_put_it_back(
     caps = reasoning.ReasoningCapabilities(supported_efforts=("low", "medium", "high"), can_disable=True,
                                            source="test", revision="1")
     monkeypatch.setattr(reasoning, "resolve_reasoning_capabilities_for_ref", lambda _ref: caps)
-    monkeypatch.setattr("row_bot.self_settings.approve", lambda _change: None)
-    published = []
+    asked, published = [], []
+    monkeypatch.setattr("row_bot.self_settings.approve", asked.append)
     monkeypatch.setattr(client_platform_service.projection, "publish", lambda *args: published.append(args))
     agent._set_active_runtime_context(thread_id=thread_id, runtime_surface="chat")
     try:
@@ -648,6 +648,7 @@ def test_row_bot_sets_this_chats_thinking_for_its_model_and_can_put_it_back(
     finally:
         agent._set_active_runtime_context()
 
+    assert asked[0].title == "Change this chat's thinking"
     assert result.splitlines()[0].startswith("This chat thinks at High")
     assert saved == {"kind": "effort", "effort": "high"}
     assert status == "undone"

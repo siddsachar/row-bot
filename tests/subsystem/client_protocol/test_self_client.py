@@ -150,7 +150,7 @@ def test_status_is_written_for_the_person_without_ids_or_paths(service, monkeypa
     assert text.split("- **Needs you:** ", 1)[1].splitlines()[:4] == [
         "3",
         "  - 1 approval is waiting",
-        "  - Blue heron notes · a goal is waiting for your answer",
+        "  - Blue heron notes · Keep going is waiting for your answer",
         "  - Model needs attention · GPT-6.1 Sol can't run: ChatGPT / Codex isn't connected: "
         "[Choose a model](/settings/models#default-model)",
     ]

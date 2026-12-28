@@ -453,3 +453,15 @@ def test_a_card_says_when_its_question_or_setting_was_cut() -> None:
     change = {"label": "Personality", "before": "a" * 400, "after": "b" * 400}
     card = project_approval_context({"tool": "row_bot_update_setting", "change": change})["setting_change"]
     assert "cut here: 400 characters" in card["before"] and "cut here: 400 characters" in card["after"]
+
+
+@pytest.mark.parametrize(("mode", "says"), [("approve", False), ("full", False), ("auto", True)])
+def test_a_card_names_the_reviewer_only_where_there_is_one(reviewer, mode, says):
+    """A download only the person approves is asked at every level; Ask and Hands-off have no reviewer to ask it."""
+    from row_bot.application.approval_projection import project_approval_context
+
+    asked, callback = _person(True)
+    approval_gate.resolve_approval_line(dict(_PAYLOAD), approval_mode=mode,
+                                        risks=(approval_gate.ASKED_DOWNLOAD_RISK,), approval_callback=callback)
+    [card] = asked
+    assert ("reviewer_reason" in project_approval_context(card)) is says
