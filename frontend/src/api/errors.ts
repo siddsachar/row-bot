@@ -901,6 +901,10 @@ const CATALOG: Record<string, Entry> = {
     'This draft changed in another window. Check the saved draft before replacing it.',
     'review',
   ],
+  draft_incognito: [
+    'This chat is incognito, so its unsent text stays in this window.',
+    'none',
+  ],
   draft_save_failed: [
     "Your draft couldn't be saved. Try again.",
     'retry',
@@ -1304,6 +1308,11 @@ const CATALOG: Record<string, Entry> = {
   ],
   migration_key_restore_failed: [
     "Row-Bot couldn't put your old key back just now. Its backup is still in the key store, so you can try again.",
+    'retry',
+    RETRY,
+  ],
+  migration_key_delete_failed: [
+    "Row-Bot couldn't delete the backup just now. It is still in the key store, so you can try again.",
     'retry',
     RETRY,
   ],

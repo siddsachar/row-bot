@@ -39,6 +39,7 @@ import {
   Skeleton,
 } from '../../ui/primitives';
 import { useWorkspaceActions } from './workspace-actions';
+import { importWaiting } from './first-chat';
 import FirstRun from './FirstRun';
 import { DESKTOP_APP_URL, OWN_MODEL_SERVER_GUIDE } from './hosted-links';
 
@@ -353,7 +354,8 @@ export function OnboardingCenter({ owner }: { owner: Owner }) {
   // model saves the default (so the snapshot stops needing one) while the
   // quick test is still running.
   if (snapshot?.needs_model) firstRunStarted.current = true;
-  if (snapshot && firstRunStarted.current)
+  // Reloaded at its last question: that is still the first run (U48).
+  if (snapshot && (firstRunStarted.current || importWaiting()))
     return (
       <FirstRun
         snapshot={snapshot}

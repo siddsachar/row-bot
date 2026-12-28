@@ -67,7 +67,11 @@ import ConversationActions, {
   conversationActionsDialog,
   runConversationAction,
 } from '../settings/ConversationActions';
-import { deleteWithUndo, useDeletingConversations } from './delete-with-undo';
+import {
+  DELETE_WORDS,
+  deleteWithUndo,
+  useDeletingConversations,
+} from './delete-with-undo';
 import { neverUsed } from './new-chat';
 import ResourceSetup from './ResourceSetup';
 import type {
@@ -898,8 +902,7 @@ export default function Navigation({
     overlay.open({
       kind: 'alert',
       title: `Delete '${title}'?`,
-      description:
-        'This removes the conversation history. Bound designs and workspaces remain. Running work must stop before deletion can finish.',
+      description: DELETE_WORDS,
       confirmLabel: 'Delete conversation',
       returnFocusTo: opener,
       onConfirm: () => {

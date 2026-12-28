@@ -664,6 +664,7 @@ def _gate(server_cfg: dict, info: McpToolInfo, effect: str) -> None:
     costs = bool(info.spends) and effect == "mutation"
     agreed = bool(info.spends) and not costs and (effect != "unknown" or recorded.get("spends") is True)
     approvals, allowed = set(tools_cfg.get("require_approval") or []), set(tools_cfg.get("run_without_asking") or [])
+    allowed |= set(tools_cfg.get("credits_ask_first") or [])  # Allowed too, but for its credits.
     locked = (info.destructive or (effect == "unknown" and not agreed)
               or (bool(recorded) and recorded_locked({**recorded, "spends": agreed})))
     requires = asks_first(info.name, info.destructive, effect, approvals, allowed, spends=agreed, costs=costs,
@@ -778,19 +779,19 @@ def _own_folder(server_name: str) -> str:
     """Where a server that names no folder starts: one of its own in the data folder, made when first needed. Never
     the install, where what it writes would land, nor the home folder, which a server given "." would then serve.
 
-    Its name is 12 digits, short so that Windows can start the server from a deep data folder. A server that had a
-    folder named after it (5.5 and earlier) keeps it, with whatever it wrote there."""
+    It is named after the server, as in 5.5, so that both versions find what the server wrote there. From a deep data
+    folder its name is 12 digits, short so that Windows can start the server in it."""
     from row_bot.data_paths import get_row_bot_data_dir
     from row_bot.mcp_client.safety import sanitize_name_component
-    from row_bot.windows_start_paths import short_name
+    from row_bot.windows_start_paths import leaves_room, short_name
 
     root = get_row_bot_data_dir() / "mcp_servers"
     # Two names can read the same once simplified; the digest keeps their folders apart.
     digest = hashlib.sha256(server_name.encode()).hexdigest()[:8]
-    earlier = root / f"{sanitize_name_component(server_name)[:40]}-{digest}"
-    if earlier.is_dir():
-        return str(earlier)
+    named = root / f"{sanitize_name_component(server_name)[:40]}-{digest}"
     folder = root / short_name("mcp-server", server_name)
+    if named.is_dir() or (not folder.is_dir() and leaves_room(named)):
+        folder = named
     folder.mkdir(parents=True, exist_ok=True)
     return str(folder)
 
@@ -992,11 +993,13 @@ class McpServerRuntime:
                 env = _worker_environment(_run_directory(launch.plugin_id))
                 env.update(launch.declared_env)
             else:
+                from row_bot import sandbox_places
                 from row_bot.api_keys import child_environment
                 # Row-Bot's saved keys and own secrets stay out unless this server names them in inherit_env;
                 # a key it needs is normally given explicitly, in its own variables.
-                env = ({key: value for key, value in os.environ.items() if key.upper() in
-                        {"PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "HOME", "LANG", "LC_ALL"}}
+                env = ({**{key: value for key, value in os.environ.items() if key.upper() in
+                           {"PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "HOME", "LANG", "LC_ALL"}},
+                        **sandbox_places.kept(os.environ)}
                        if self.cfg.get("environment_mode") == "minimal"
                        else child_environment(keep=self.cfg.get("inherit_env") or ()))
                 # The connection's variables with its declared inputs and saved keys filled in, for this launch only.

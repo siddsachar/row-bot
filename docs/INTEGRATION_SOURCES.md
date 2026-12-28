@@ -79,6 +79,12 @@ one at a time, so building it takes no more memory as the Registry grows. A
 snapshot's digest is only known after its last record, so the new index replaces
 the old one only after the whole snapshot was checked.
 
+The index's number (`index.SCHEMA`) and its file names say who can read it. 5.5 has its own index
+(`registry.json`, number 4) and can't read the records 5.6 writes, so 5.6 keeps its index beside it
+(`mirror-5.json`) and leaves 5.5's as it is: going back to 5.5 finds it. An app list the person updated in 5.5
+is taken over when it is the newer one. When the stored shape changes, so does the number
+(`tests/subsystem/integrations/test_catalog_index_versions.py`).
+
 What the Registry may cost a person's computer has a budget, checked with the
 directory (`scripts/catalog_pack.py measure`): megabytes in the installer, index
 size on disk, processor time and peak memory, measured by building the index as at a

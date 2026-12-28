@@ -127,5 +127,5 @@ tags: []
 - To see what happens in a video, when, and what's said, use watch_video.
   action frames saves stills (count, or times) as one contact sheet; to look
   at many pictures at once, use analyze_image with files and contact_sheet.
-  action save copies a finished edit into the workspace (replacing a file
-  there asks first).
+  action save copies a finished edit into the workspace (this may
+  ask first; replacing a file there does).

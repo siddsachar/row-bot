@@ -382,9 +382,8 @@ def build_designer_state_parts(project: DesignerProject) -> dict[str, str]:
     """The project's current values, in three parts that change at different rates.
 
     ``project`` (name, type, canvas size, link, brand, CSS variables, brief, references),
-    ``pages`` (the page list, active page and the user's manual edits since the last turn) and
-    ``canvas`` (the canvas rules for the project's mode and size). The manual-edits log is
-    cleared once included: the model only needs to see it once.
+    ``pages`` (the page list, the active page and which pages someone else changed since this chat read
+    them) and ``canvas`` (the canvas rules for the project's mode and size).
     """
     brand = project.brand
     if brand:
@@ -458,25 +457,23 @@ def build_designer_state_parts(project: DesignerProject) -> dict[str, str]:
         references_block = "AVAILABLE REFERENCES: none saved yet"
 
     # Page list
+    from row_bot.designer.session import changed_by_words, unread_pages
+
+    unread = unread_pages(project)
     page_lines = []
     for i, page in enumerate(project.pages):
         marker = " ← active" if i == project.active_page else ""
         notes_marker = " · notes" if page.notes.strip() else ""
-        page_lines.append(f"  {i}: \"{page.title}\"{notes_marker}{marker}")
-    pages_str = "\n".join(page_lines)
-
-    # Manual edits log — actions the user took via the UI since the last turn
-    edits = project.manual_edits
-    if edits:
-        edits_str = "\n".join(f"  • {e}" for e in edits)
-        edits_block = (
-            f"\nRECENT MANUAL EDITS (user changed the project via the UI):\n"
-            f"{edits_str}"
+        changed_marker = (
+            f" · changed {changed_by_words(project, page.route_id)} since you last read it"
+            if page.route_id in unread else ""
         )
-        # Clear after including — the LLM only needs to see them once
-        project.manual_edits = []
-    else:
-        edits_block = ""
+        page_lines.append(f"  {i}: \"{page.title}\"{notes_marker}{marker}{changed_marker}")
+    pages_str = "\n".join(page_lines)
+    edits_block = (
+        "\nRead a changed page with designer_get_page_html before you rewrite it, and keep what was changed."
+        if unread else ""
+    )
 
     logo_instruction = ""
     if brand and bool((brand.logo_asset_id or "").strip() or brand.logo_b64):

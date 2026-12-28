@@ -307,9 +307,14 @@
   min-width: 0;
   min-height: 56px;
   padding: 6px 10px;
+  border: 0;
   border-radius: var(--radius-control);
+  background: none;
   color: var(--text-primary);
+  font: inherit;
+  text-align: start;
   text-decoration: none;
+  cursor: pointer;
 }
 .media-library-thumb {
   flex: none;

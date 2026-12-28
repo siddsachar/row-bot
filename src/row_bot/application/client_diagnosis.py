@@ -217,6 +217,7 @@ def _record(results: dict[str, dict[str, Any]], *, replace: bool = False, settle
     problems under those prefixes that this run no longer reported."""
     with _lock:
         state = _load()
+        needed = _problems(state["checks"])
         checks = {} if replace else state["checks"]
         for check_id in [check_id for check_id in checks if check_id.startswith(settled) and check_id not in results]:
             del checks[check_id]
@@ -226,6 +227,15 @@ def _record(results: dict[str, dict[str, Any]], *, replace: bool = False, settle
                 checks[check_id] = entry
         state["checks"] = dict(list(checks.items())[-_MAX_CHECKS:])
         _save(state)
+        changed = _problems(state["checks"]) != needed
+    if changed:  # Home and the count of what needs the person follow at once.
+        from row_bot.application.live_updates import publish
+
+        publish("monitor")
+
+
+def _problems(checks: dict[str, dict[str, Any]]) -> dict[str, str]:
+    return {check_id: entry["detail"] for check_id, entry in checks.items() if entry["status"] == "error"}
 
 
 def _fix(kind: str, href: str | None, name: str, target: str | None = None) -> dict[str, Any]:
@@ -456,6 +466,7 @@ def recheck_default_model() -> None:
     from row_bot.application.live_updates import publish
 
     publish("learning")
+    publish("models")  # An open chat on the default model, and every model list, read it again.
     if _scheduler is not None:
         _scheduler.add_job(_recheck_default_model, id=DEFAULT_MODEL_JOB, replace_existing=True)
 

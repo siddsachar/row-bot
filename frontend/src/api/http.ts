@@ -993,7 +993,9 @@ export class HttpTransport implements ClientTransport {
       | 'reset-to-pack'
       | 'save'
       | 'save-restart'
-      | 'stop-use',
+      | 'stop-use'
+      | 'lend-github'
+      | 'stop-github',
   ) {
     return wire.actOnRowBotSandbox(
       this.base,
@@ -1131,6 +1133,9 @@ export class HttpTransport implements ClientTransport {
       request,
       signal,
     );
+  }
+  changeKeptKey(request: wire.KeptKeyRequest, signal?: AbortSignal) {
+    return wire.changeKeptKey(this.base, this.session(), request, signal);
   }
   migrationReceipt(commandId: string, signal?: AbortSignal) {
     return wire.getMigrationReceipt(
@@ -2849,6 +2854,19 @@ export class HttpTransport implements ClientTransport {
       signal,
     );
   }
+  handOverDraft(
+    conversation: string,
+    body: wire.DraftHandoverRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.handOverDraft(
+      this.base,
+      this.session(),
+      conversation,
+      body,
+      signal,
+    );
+  }
   library(
     kind: 'artifact' | 'workspace',
     cursor?: string,
@@ -4274,8 +4292,8 @@ export class HttpTransport implements ClientTransport {
       signal,
     );
   }
-  approval(identity: string, signal?: AbortSignal) {
-    return wire.getApproval(this.base, this.session(), identity, signal);
+  approval(identity: string, signal?: AbortSignal, whole = false) {
+    return wire.getApproval(this.base, this.session(), identity, signal, whole);
   }
   diff(
     conversation: string,

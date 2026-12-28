@@ -1,8 +1,9 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   ClipboardList,
   ExternalLink,
   Flag,
+  GitBranch,
   Hand,
   Import,
   MoreHorizontal,
@@ -49,6 +50,9 @@ function deleteWhen(seconds: number): string {
   })}`;
 }
 
+/** How often a running sandbox with no model is looked at again. */
+const MODEL_CHECK_MS = 10_000;
+
 const CONFIRM = {
   reset: 'Reset it? Its chats and changes go.',
   save: 'Replace its starting point with how it is now?',
@@ -65,8 +69,9 @@ const CONFIRM = {
  * (else to how it began, or there when the person picks that), and Reset, Delete
  * and replacing a starting point ask first. Saving a running sandbox restarts it, so
  * while one of its chats works the person is asked first. Its More menu brings
- * items in, uses one of its own here (X2), and copies its logs and settings
- * without a key (X8), the notice saying what. After each
+ * items in, uses one of its own here (X2), lends it the person's GitHub sign-in
+ * or takes that back, and copies its logs and settings without a key (X8), the
+ * notice saying what. After each
  * action ``onChanged`` reads the sandboxes again.
  */
 export function SandboxRow({
@@ -94,6 +99,27 @@ export function SandboxRow({
   >('');
   const [error, setError] = useState('');
   const [items, setItems] = useState<'' | 'bring' | 'use'>('');
+  // Its model is chosen in the sandbox's own window: looked at again while the
+  // row still says it has none.
+  const waitsForModel =
+    sandbox.needs_model === true && sandbox.status === 'running';
+  const reread = useRef(onChanged);
+  useEffect(() => {
+    reread.current = onChanged;
+  });
+  useEffect(() => {
+    if (!waitsForModel) return;
+    const read = () => {
+      if (document.visibilityState !== 'hidden')
+        void reread.current().catch(() => undefined);
+    };
+    const timer = window.setInterval(read, MODEL_CHECK_MS);
+    window.addEventListener('focus', read);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', read);
+    };
+  }, [waitsForModel]);
   const status = STATUS[sandbox.status];
   const id = sandbox.sandbox_id;
   const saved = sandbox.saved_at ?? 0;
@@ -306,6 +332,30 @@ export function SandboxRow({
                       description: 'See what changes before it’s kept',
                       icon: <Import size={16} />,
                       onSelect: () => setItems('use'),
+                    },
+                  ]
+                : []),
+              ...(sandbox.github === 'on' || sandbox.github === 'off'
+                ? [
+                    {
+                      label:
+                        sandbox.github === 'on'
+                          ? 'Stop lending GitHub'
+                          : 'Lend your GitHub sign-in',
+                      description:
+                        sandbox.github === 'on'
+                          ? 'It works at once, even while it runs'
+                          : 'What it does on GitHub is then real',
+                      icon: <GitBranch size={16} />,
+                      onSelect: () =>
+                        void run(() =>
+                          controller.actOnRowBotSandbox(
+                            id,
+                            sandbox.github === 'on'
+                              ? 'stop-github'
+                              : 'lend-github',
+                          ),
+                        ),
                     },
                   ]
                 : []),

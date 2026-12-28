@@ -3,7 +3,9 @@ import { expect, screenshot, test } from './evidence';
 import {
   blockFixtureServiceWorkers,
   composer,
+  fixtureState,
   newConversation,
+  releaseProducer,
 } from './unified-helpers';
 
 test.use({ serviceWorkers: 'allow' });
@@ -13,6 +15,17 @@ test.beforeEach(async ({ context }) => {
 
 const sentMessage = (page: Page, text: string) =>
   page.getByRole('article', { name: 'You message' }).filter({ hasText: text });
+
+const replies = async (page: Page) => (await fixtureState(page)).calls.length;
+
+/** Lets the reply to the message sent after *before* replies end: held, Buddy would show it in the specs after. */
+async function letReplyEnd(page: Page, before: number): Promise<void> {
+  await expect.poll(() => replies(page)).toBeGreaterThan(before);
+  await releaseProducer(page, (await fixtureState(page)).calls.at(-1)!);
+  await expect(
+    page.getByText('Synthetic stream settled.', { exact: false }),
+  ).toBeVisible();
+}
 
 test.describe('desktop keys', () => {
   test.skip(
@@ -71,6 +84,7 @@ test.describe('desktop keys', () => {
       );
       await screenshot(page, info, `composer-formatting-typed-${theme}`);
 
+      const before = await replies(page);
       await keys.press('ControlOrMeta+Enter');
       const sent = sentMessage(page, 'Release steps:');
       await expect(sent).toHaveCount(1);
@@ -82,6 +96,7 @@ test.describe('desktop keys', () => {
       ).toHaveText(['Draft the notes', 'Review them']);
       await expect(sent.locator('pre')).toContainText("print('shipped')");
       await screenshot(page, info, `composer-formatting-sent-${theme}`);
+      await letReplyEnd(page, before);
     });
   }
 
@@ -143,12 +158,14 @@ test.describe('phone keys', () => {
       await expect(sentMessage(page, 'Pack for the trip:')).toHaveCount(0);
       await screenshot(page, info, `composer-phone-newline-${theme}`);
 
+      const before = await replies(page);
       await page.getByRole('button', { name: 'Send', exact: true }).tap();
       const sent = sentMessage(page, 'Pack for the trip:');
       await expect(sent).toHaveCount(1);
       await expect(sent.locator('ul > li')).toHaveText(['passport', 'charger']);
       await expect(box).toHaveValue('');
       await screenshot(page, info, `composer-phone-sent-${theme}`);
+      await letReplyEnd(page, before);
     });
   }
 });

@@ -10,11 +10,13 @@ import {
   leaveHome,
   neverUsed,
   openHomeDraft,
+  setHomeDraft,
   startVoiceOnOpen,
   takeHomeDraft,
   unusedChat,
   type HomeVoice,
 } from './new-chat';
+import { catchTyping, typedAhead, typedAheadFor } from './typed-ahead';
 import {
   GOES_BY_ITSELF_MS,
   sendKept,
@@ -71,6 +73,11 @@ export default function useNewChat() {
   const operation = useRef(false);
   /** When the message that goes by itself now was asked. */
   const goesSince = useRef<number | null>(null);
+  /**
+   * What was typed for an incognito chat that couldn't be made: only here, never in Home's box or in storage,
+   * where it could go out in an ordinary chat. The next incognito chat gets it.
+   */
+  const typedPrivately = useRef('');
   const lastInstance = useRef(instance);
   /** What the press whose answer never came asked for: the same again goes under its id. */
   const asked = useRef<{ commandId: string; payload: string } | null>(null);
@@ -95,6 +102,7 @@ export default function useNewChat() {
     // A line that dropped isn't another Row-Bot: what it stopped is still said, with Try again.
     if (instance && instance !== lastInstance.current) {
       lastInstance.current = instance;
+      typedPrivately.current = '';
       setError('');
       setWaiting(null);
     }
@@ -290,6 +298,10 @@ export default function useNewChat() {
     if (!key || controller.getSnapshot().status !== 'ready')
       return say("Row-Bot isn't connected right now.", true);
     operation.current = true;
+    const asks = Boolean(message) && send;
+    // What is typed from this press on is for the new chat (U23). After a message sent from Home, Home's box
+    // has the focus and keeps what is written next.
+    const joinsHome = !asks && !voice && catchTyping(incognito);
     // Talk from Home: its playback starts in this tap (Safari and iPhone need one).
     if (voice === 'talk') primeVoicePlayback();
     setFirstPrompt(null);
@@ -313,6 +325,11 @@ export default function useNewChat() {
       if (!now || (message && !stillGoes(at)))
         throw { code: 'operation_uncertain' };
       return now.instance_id === instance;
+    };
+    const takePrivate = () => {
+      const typed = incognito ? typedPrivately.current : '';
+      if (typed) typedPrivately.current = '';
+      return typed;
     };
     /** Still where New chat was pressed: the chat may open over it. */
     const here = () =>
@@ -361,19 +378,33 @@ export default function useNewChat() {
         if (send) setFirstPrompt({ conversationId, text: message, at });
         if (home) leaveHome(message);
       }
+      const kept = takePrivate();
+      if (kept)
+        controller.setDraft(conversationId, { text: kept, attachments: [] });
+      typedAheadFor(conversationId, (typed) => {
+        const draft = controller.getDraft(conversationId);
+        const apart = !message && !joinsHome && draft.text.trim() ? '\n' : '';
+        controller.setDraft(conversationId, {
+          ...draft,
+          text: `${draft.text}${apart}${typed}`,
+        });
+      });
       if (controller.getSnapshot().selectedConversationId !== conversationId)
         void controller.selectConversation(conversationId);
       navigate(`/conversations/${conversationId}`);
     };
     /** The person went elsewhere meanwhile: they stay there, and their message still goes. */
     const madeFromAfar = async (conversationId: string) => {
-      if (!message) return;
-      const outcome = send
-        ? await sendFromAfar(conversationId, message)
-        : 'waits';
+      const text = asks
+        ? message
+        : [takePrivate(), `${firstMessage}${typedAhead()}`]
+            .filter(Boolean)
+            .join('\n');
+      if (!text.trim()) return;
+      const outcome = asks ? await sendFromAfar(conversationId, text) : 'waits';
       // Not sent, or not confirmed: in its chat's composer, as after any send that didn't go through.
       if (outcome !== 'sent')
-        controller.setDraft(conversationId, { text: message, attachments: [] });
+        controller.setDraft(conversationId, { text, attachments: [] });
       if (home) leaveHome(message);
       if (connected())
         notify(
@@ -388,6 +419,25 @@ export default function useNewChat() {
             onAction: () => navigate(`/conversations/${conversationId}`),
           },
         );
+    };
+    /** No chat has what was typed meanwhile: Home's box does, or for an incognito one this window. Says which. */
+    const keepTyped = () => {
+      const typed = typedAhead();
+      const wrote = Boolean(typed.trim());
+      if (!incognito) {
+        if (wrote)
+          setHomeDraft([homeDraft(), typed].filter(Boolean).join('\n'));
+        return wrote ? ' What you typed is kept on Home.' : '';
+      }
+      const now = controller.getSnapshot().handshake;
+      if (now && now.instance_id !== instance) return '';
+      if (wrote)
+        typedPrivately.current = [typedPrivately.current, typed]
+          .filter(Boolean)
+          .join('\n');
+      return typedPrivately.current
+        ? ' What you typed stays in this window only, and is in the new incognito chat once you try again.'
+        : '';
     };
     let creating = false;
     try {
@@ -485,20 +535,24 @@ export default function useNewChat() {
         }
       const now = controller.getSnapshot().handshake;
       if (!alive.current || (now && now.instance_id !== instance)) return;
+      const kept = keepTyped();
       const problem = clientError(cause);
       const known =
         cause instanceof ReceiptStorageError ||
         rejectedBeforeRunning(problem) ||
         problem.recovery === 'authenticate';
       say(
-        cause instanceof ReceiptStorageError
-          ? cause.message
-          : known
-            ? problem.message
-            : "Row-Bot couldn't confirm the new chat was made.",
+        `${
+          cause instanceof ReceiptStorageError
+            ? cause.message
+            : known
+              ? problem.message
+              : "Row-Bot couldn't confirm the new chat was made."
+        }${kept}`,
         !known,
       );
     } finally {
+      keepTyped();
       operation.current = false;
       if (alive.current) setCreatingChat(false);
     }

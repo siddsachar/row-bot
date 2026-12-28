@@ -136,8 +136,15 @@ export default function CustomToolBuilder({
       }
       if (receipt.status !== 'uncertain') remember('');
     } catch (cause) {
-      setError(clientError(cause).message);
-      if (cutShort(cause)) {
+      // Row-Bot tells what became of it only to the sign-in it was made under.
+      const lost =
+        clientError(cause).code === 'custom_tool_receipt_unavailable';
+      setError(
+        lost
+          ? 'Row-Bot can’t tell what became of your last change, so it may already be done. Look at the tools here before you do it again.'
+          : clientError(cause).message,
+      );
+      if (lost || cutShort(cause)) {
         remember('');
         setMessage('');
         void controller

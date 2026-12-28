@@ -349,10 +349,9 @@ def test_a_custom_endpoints_model_counts_ready_only_when_it_can_be_used(saved_st
 
     assert usable is (probe is PROVEN)
     assert (vllm["total"], vllm["ready"]) == (1, int(usable))
-    assert option["available"] is usable
-    if probe is None:
-        assert option["reason"] == "Row-Bot hasn't checked this server yet. Probe it in Settings › Models."
-    elif not usable:
+    # One never checked isn't counted as ready, and can still be chosen: its first message runs the check.
+    assert option["available"] is (usable or probe is None)
+    if not usable and probe is not None:
         assert option["reason"] == "This server didn't pass Row-Bot's check. Probe it again in Settings › Models."
 
 
@@ -369,8 +368,8 @@ def test_the_composer_says_in_plain_words_that_a_custom_endpoint_is_not_checked_
 
     _vllm_endpoint(tmp_path, None)
     status = workspace_setup.model_status(service, controls)
-    assert (status["state"], status["fix"]) == ("unavailable", "choose")
-    assert status["reason"] == "Row-Bot hasn't checked this server yet. Probe it in Settings › Models"
+    assert (status["state"], status["fix"]) == ("checking", None)
+    assert status["reason"] == "Row-Bot checks this model when you first use it"
 
     _vllm_endpoint(tmp_path, {**PROVEN, "ok": False, "chat_ok": False})
     status = workspace_setup.model_status(service, controls)

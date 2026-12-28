@@ -28,3 +28,29 @@ export function clearFirstChat(): void {
     /* Nothing to clear. */
   }
 }
+
+/** The first run's last question, "Bring your … data along?", is on screen: a reload finds it again. */
+const IMPORT_KEY = 'row-bot:first-run-import:v1';
+type ImportSources = { id: string; label: string }[];
+
+export function keepImportWaiting(sources: ImportSources | null): void {
+  try {
+    if (sources) sessionStorage.setItem(IMPORT_KEY, JSON.stringify(sources));
+    else sessionStorage.removeItem(IMPORT_KEY);
+  } catch {
+    /* Without storage a reload goes on without the question. */
+  }
+}
+
+export function importWaiting(): ImportSources | null {
+  try {
+    const sources = JSON.parse(
+      sessionStorage.getItem(IMPORT_KEY) ?? 'null',
+    ) as ImportSources | null;
+    return Array.isArray(sources) && typeof sources[0]?.label === 'string'
+      ? sources
+      : null;
+  } catch {
+    return null;
+  }
+}

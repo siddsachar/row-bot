@@ -528,6 +528,13 @@ def card_was_shown(payload: dict[str, Any] | None = None) -> bool:
     return ledger is _UNKNOWN_LEDGER or (isinstance(ledger, _Ledger) and _person_was_asked(ledger, question))
 
 
+def answers_card(payload: dict[str, Any]) -> bool:
+    """Whether this tool call runs again after putting *payload*'s card to the person. False when that can't be told."""
+
+    ledger = _ledger()
+    return isinstance(ledger, _Ledger) and _person_was_asked(ledger, question_id(payload))
+
+
 def _person_was_asked(ledger: "_Ledger", question: str = "") -> bool:
     return any(_asked_the_person(entry) and question in {"", entry.get(_RECORD_KEY)} for entry in ledger.kept)
 

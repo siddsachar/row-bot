@@ -149,6 +149,7 @@ function Tiles({
                     reference: output.ref,
                     mime: output.mime_type,
                     name: versionName(title, output, output),
+                    fileName: output.file_name,
                     size: output.size,
                     laterParts: output.later_parts,
                   })
@@ -370,6 +371,7 @@ export default function ContextOutputs({
                 reference: version.ref,
                 mime: version.mime_type,
                 name: versionName(title, output, version),
+                fileName: version.file_name,
                 size: version.size,
               }),
           }))

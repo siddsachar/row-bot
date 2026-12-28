@@ -40,20 +40,24 @@ export default function SayToRunField({
   const [text, setText] = useState(() => value.join(', '));
   useEffect(() => {
     setText((current) =>
-      same(phrasesOf(current), value) ? current : value.join(', '),
+      same(phrasesOf(current).slice(0, MAX_PHRASES), value)
+        ? current
+        : value.join(', '),
     );
   }, [value]);
-  const tooMany = phrasesOf(text).length > MAX_PHRASES;
+  // The ones past the most are left out of what is saved: the field names them.
+  const left = phrasesOf(text).slice(MAX_PHRASES);
+  const problem = left.length
+    ? `Three phrases is the most. Not saved: ${left.join(', ')}.`
+    : error;
   return (
     <div className="say-to-run-field">
       <Field
         label="Say to run"
         hint={
-          tooMany
-            ? `Up to ${MAX_PHRASES} phrases.`
-            : kind === 'workflow'
-              ? 'Say it on its own in Talk to start this workflow. Two or three distinct words work best; separate phrases with commas.'
-              : 'Say it on its own in Talk to use this skill. Two or three distinct words work best; separate phrases with commas.'
+          kind === 'workflow'
+            ? 'Say it on its own in Talk to start this workflow. Two or three distinct words work best; separate up to three phrases with commas.'
+            : 'Say it on its own in Talk to use this skill. Two or three distinct words work best; separate up to three phrases with commas.'
         }
       >
         <Input
@@ -64,17 +68,17 @@ export default function SayToRunField({
           autoComplete="off"
           spellCheck={false}
           disabled={disabled}
-          aria-invalid={tooMany || Boolean(error) || undefined}
-          aria-describedby={error ? errorId : undefined}
+          aria-invalid={Boolean(problem) || undefined}
+          aria-describedby={problem ? errorId : undefined}
           onChange={(event) => {
             setText(event.target.value);
             onChange(phrasesOf(event.target.value).slice(0, MAX_PHRASES));
           }}
         />
       </Field>
-      {error && (
+      {problem && (
         <p className="say-to-run-error" id={errorId} role="alert">
-          {error}
+          {problem}
         </p>
       )}
     </div>

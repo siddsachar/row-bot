@@ -1,4 +1,5 @@
 import { useCallback, useRef, useSyncExternalStore } from 'react';
+import { followPerson, lineUp } from '../../api/behind-page';
 import type { ClientController } from '../../api/controller';
 import type {
   TaskEditableFields,
@@ -256,13 +257,6 @@ export function createTaskEditSessions(
     full = false,
     disposed = false,
     refused: TaskEditRefusal | null = null;
-  const auth = () => {
-    const h = controller.getSnapshot().handshake;
-    return h
-      ? JSON.stringify([h.instance_id, h.server_epoch, h.client_session_id])
-      : '';
-  };
-  let authentication = auth();
   type View = {
     selected: ReturnType<typeof open> | null;
     drafts: {
@@ -311,17 +305,23 @@ export function createTaskEditSessions(
     };
     listeners.forEach((listener) => listener());
   }
+  const drop = (all: boolean) => {
+    const old = [...entries].filter(
+      ([key, entry]) => all || (key !== selected && !entry.session.retained()),
+    );
+    old.forEach(([key]) => entries.delete(key));
+    if (selected && !entries.has(selected)) selected = null;
+    full = false;
+    old.forEach(([, entry]) => entry.session.dispose());
+  };
+  // What is written stays for the person who wrote it, over a lost line too.
+  const follow = followPerson(controller.getSnapshot, {
+    again: () => drop(false),
+    other: () => drop(true),
+  });
   function sync() {
     if (disposed) return;
-    const current = auth();
-    if (current !== authentication) {
-      authentication = current;
-      const old = [...entries.values()];
-      entries.clear();
-      selected = null;
-      full = false;
-      old.forEach((entry) => entry.session.dispose());
-    }
+    follow();
     notify();
   }
   const unsubscribe = controller.subscribe(sync);
@@ -344,7 +344,7 @@ export function createTaskEditSessions(
       return null;
     };
     if (disposed) return refuse('closing');
-    if (!authentication) return refuse('disconnected');
+    if (!lineUp(controller.getSnapshot())) return refuse('disconnected');
     if (
       !['task', 'settings'].includes(kind) ||
       taskId.length > 128 ||
@@ -455,7 +455,6 @@ export function createTaskEditSessions(
       entries.clear();
       selected = null;
       full = false;
-      authentication = '';
       disposed = true;
       old.forEach((entry) => entry.session.dispose());
       notify();

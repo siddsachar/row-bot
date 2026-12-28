@@ -581,6 +581,7 @@ def _build_child_config(
     app_scope: Mapping[str, Any] | None = None,
     person_rules: Mapping[str, Any] | None = None,
     turn_kind: str = "",
+    level_limit: str = "",
 ) -> dict[str, Any]:
     configurable = {
         "thread_id": child_thread_id,
@@ -607,6 +608,8 @@ def _build_child_config(
         configurable["person_rules"] = dict(person_rules)
     if turn_kind:  # What a workflow's run starts is the run's too: nobody is there.
         configurable["turn_kind"] = turn_kind
+    if level_limit:  # So is the level another conversation's message holds that turn to.
+        configurable["level_limit"] = level_limit
     return {"configurable": configurable}
 
 
@@ -632,6 +635,16 @@ def _delegating_turn_kind(given: str | None) -> str:
         return str(given)
     reader = getattr(sys.modules.get("row_bot.agent"), "current_turn_kind", None)
     return str(reader() or "") if callable(reader) else ""
+
+
+def _delegating_level_limit(given: str | None) -> str:
+    """The limit of the turn an agent works for: the one given (a retry's own turn), else the running turn's; both,
+    when both have one, is the stricter."""
+    from row_bot.approval_policy import stricter_approval_mode
+
+    reader = getattr(sys.modules.get("row_bot.agent"), "current_level_limit", None)
+    limits = [limit for limit in (str(given or ""), str(reader() or "") if callable(reader) else "") if limit]
+    return stricter_approval_mode(limits[0], limits[-1]) if limits else ""
 
 
 def spawn_agent_run(
@@ -662,6 +675,7 @@ def spawn_agent_run(
     timeout: float | None = None,
     person_rules: Mapping[str, Any] | None = None,
     turn_kind: str | None = None,
+    level_limit: str | None = None,
 ) -> dict[str, Any]:
     """Create and start a single child Agent run. ``app_scope``: what an earlier run of this work left out
     of the apps (a retry or resume), kept as well as anything the chat leaves out now. ``person_rules`` and
@@ -878,6 +892,7 @@ def spawn_agent_run(
         app_scope=app_scope,
         person_rules=_delegating_person_rules(person_rules),
         turn_kind=_delegating_turn_kind(turn_kind),
+        level_limit=_delegating_level_limit(level_limit),
     )
     run = create_agent_run(
         run_id=run_id,

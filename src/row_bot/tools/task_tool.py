@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import sys
+import uuid
 from datetime import datetime
 from typing import Literal
 
@@ -18,6 +19,7 @@ from pydantic import BaseModel, Field
 from row_bot.tools.base import BaseTool, NullMeansUnset
 from row_bot.tools import registry
 import row_bot.tasks as tasks_db
+from row_bot import workflow_levels
 from row_bot.approval_policy import approval_label, legacy_safety_mode_to_approval_mode
 
 logger = logging.getLogger(__name__)
@@ -26,6 +28,35 @@ _FULL_AUTONOMY_REFUSAL = (
     "Hands-off can only be turned on by the person, in the workflow's settings in Row-Bot. "
     "Use approval_mode='auto' (reviewed) or 'approve', or ask the person to turn it on."
 )
+
+
+# The messages each chat last saw a workflow send, by (chat, workflow): new ones written from an older read
+# would put back what the person changed in the editor since.
+_messages_seen: dict[tuple[str, str], list[str]] = {}
+
+
+def _saw_messages(task: dict) -> None:
+    from row_bot.tool_outputs import current_thread_id
+
+    _messages_seen[(str(current_thread_id() or ""), str(task["id"]))] = list(task.get("prompts") or [])
+
+
+def _messages_changed(task: dict) -> bool:
+    """Whether the workflow sends something this chat hasn't seen."""
+    from row_bot.tool_outputs import current_thread_id
+
+    now = list(task.get("prompts") or [])
+    return bool(now) and _messages_seen.get((str(current_thread_id() or ""), str(task["id"]))) != now
+
+
+def _not_from_these(task: dict, prompts: list[str] | None) -> str:
+    """The messages as they are, for a chat whose new ones were written without them; "" when it may go on."""
+    if prompts is None or list(prompts) == list(task.get("prompts") or []) or not _messages_changed(task):
+        return ""
+    _saw_messages(task)
+    return ("Nothing was changed: you haven't seen this workflow's messages as they are now; the person may have "
+            f"edited them. They are: {json.dumps(task['prompts'], ensure_ascii=False)}. Make your change to "
+            "these, keep what the person wrote, then call again.")
 
 
 # ── Pydantic schemas ─────────────────────────────────────────────────────────
@@ -59,7 +90,7 @@ class _TaskCreateInput(NullMeansUnset):
     agent_profile: str = ""
     approval_mode: ApprovalModeChoice | None = Field(
         default=None,
-        description="block (default: reads only), approve (asks the person) or auto (a reviewer approves).",
+        description="block (reads only), approve (asks) or auto (reviewed). Default: this chat's level.",
     )
     timezone: str = Field(default="", description="IANA zone.")
 
@@ -167,31 +198,52 @@ def _task_create(
                                    if approval_mode or safety_mode else "")
         if effective_approval_mode == "full":
             return _FULL_AUTONOMY_REFUSAL
+        effective_approval_mode = effective_approval_mode or workflow_levels.default_level()
+        # What would be refused anyway is refused before anyone is asked about it.
+        tasks_db.check_schedule(schedule or None)
+        tasks_db._validate_delivery(delivery_channel or None, delivery_target or None)
 
-        task_id = tasks_db.create_task(
-            name=name,
-            prompts=prompts or [],
-            description=description,
-            icon=icon,
-            schedule=schedule or None,
-            at=at,
-            delay_minutes=delay_minutes or None,
-            notify_only=notify_only,
-            notify_label=notify_label,
-            delivery_channel=delivery_channel or None,
-            delivery_target=delivery_target or None,
-            model_override=model or None,
-            safety_mode=effective_approval_mode,
-            agent_profile_id=agent_profile or tasks_db.DEFAULT_WORKFLOW_AGENT_PROFILE_ID,
-            apply_default_skills=False,
+        fields = {
+            "name": name,
+            "prompts": prompts or [],
+            "description": description,
+            "schedule": schedule or None,
+            "at": at,
+            "notify_only": notify_only,
+            "delivery_channel": delivery_channel or None,
+            "delivery_target": delivery_target or None,
+            "model_override": tasks_db._canonicalize_workflow_model_override(model or None),
+            "safety_mode": effective_approval_mode,
+            "agent_profile_id": tasks_db._canonicalize_agent_profile_reference(
+                agent_profile or tasks_db.DEFAULT_WORKFLOW_AGENT_PROFILE_ID),
             # A schedule keeps the person's own time: their device's zone unless they named one (M10).
-            timezone=timezone or (_device_zone() if schedule else "") or None,
-            chat_project_id=_project_here(),
-        )
+            "timezone": timezone or (_device_zone() if schedule else "") or None,
+        }
+    except ValueError as exc:
+        return f"Error creating task: {exc}"
+    # Outside any except: a card pauses this call here, and runs it again from the start once it is answered.
+    refused, yes = workflow_levels.ask(
+        "task_create", fields, "make",
+        when=f"once, {delay_minutes:g} minute{'' if delay_minutes == 1 else 's'} after it's made" if delay_minutes else "")
+    if refused is not None:
+        return refused
+    try:
+        new_id = uuid.uuid4().hex[:12]
+        with workflow_levels.approved({new_id: effective_approval_mode} if yes else {}):
+            task_id = tasks_db.create_task(
+                **fields,
+                task_id=new_id,
+                icon=icon,
+                delay_minutes=delay_minutes or None,
+                notify_label=notify_label,
+                apply_default_skills=False,
+                chat_project_id=_project_here(),
+            )
 
         task = tasks_db.get_task(task_id)
         if not task:
             return f"Task created with ID: {task_id}"
+        _saw_messages(task)
 
         parts = ["Task created successfully."]
         parts.append(f"  ID: {task_id}")
@@ -284,6 +336,7 @@ def _task_detail(task_id: str) -> str:
     t = tasks_db.get_task(task_id)
     if not t:
         return f"Task '{task_id}' not found. Use task_list to see available tasks."
+    _saw_messages(t)
     conversation = str(t.get("persistent_thread_id") or "")
     detail = {
         "id": t["id"],
@@ -356,15 +409,9 @@ def _task_update(
     task = tasks_db.get_task(task_id)
     if not task:
         return f"Task '{task_id}' not found. Use task_list to see available tasks."
+    if shown := _not_from_these(task, prompts):
+        return shown
 
-    noted = ""
-    if notes is not None:
-        from row_bot import workflow_turns
-
-        kept = workflow_turns.save_notes(task_id, notes)
-        noted = (f"  Notes: {len(kept):,} characters kept for the next run"
-                 + (f" (cut to {workflow_turns.NOTES_LIMIT:,})" if len(notes.strip()) > len(kept) else "")
-                 if kept else "  Notes: cleared")
     updates: dict = {}
     if name:
         updates["name"] = name
@@ -399,7 +446,37 @@ def _task_update(
         if timezone and not schedule_zones.is_zone(timezone):
             return f"Error updating task: timezone must be an IANA zone such as Europe/London, not {timezone!r}."
         updates["timezone"] = timezone
+    try:  # What would be refused anyway is refused before anyone is asked about it.
+        tasks_db.check_schedule(updates.get("schedule"), task_id)
+        if updates.get("model_override"):
+            updates["model_override"] = tasks_db._canonicalize_workflow_model_override(updates["model_override"])
+        if "agent_profile_id" in updates:
+            updates["agent_profile_id"] = tasks_db._canonicalize_agent_profile_reference(updates["agent_profile_id"])
+    except ValueError as exc:
+        return f"Error updating task: {exc}"
 
+    from row_bot import workflow_turns
+
+    changes = {**updates, **({} if notes is None else {"notes": notes.strip()[:workflow_turns.NOTES_LIMIT]})}
+    refused, yes = workflow_levels.ask("task_update", {**task, **changes}, "change", changes=changes)
+    if refused is not None:
+        return refused
+    # The reviewer takes a few seconds, in which the person may have edited them.
+    if shown := _not_from_these(tasks_db.get_task(task_id) or task, prompts):
+        return shown
+    with workflow_levels.approved(yes):
+        return _save_update(task, updates, notes)
+
+
+def _save_update(task: dict, updates: dict, notes: str | None) -> str:
+    from row_bot import workflow_turns
+
+    task_id, noted = str(task["id"]), ""
+    if notes is not None:
+        kept = workflow_turns.save_notes(task_id, notes)
+        noted = (f"  Notes: {len(kept):,} characters kept for the next run"
+                 + (f" (cut to {workflow_turns.NOTES_LIMIT:,})" if len(notes.strip()) > len(kept) else "")
+                 if kept else "  Notes: cleared")
     if not updates:
         if noted:
             return f"Updated task '{task['icon']} {task['name']}'.\n{noted}"
@@ -409,6 +486,8 @@ def _task_update(
     try:
         tasks_db.update_task(task_id, **updates)
         task = tasks_db.get_task(task_id)
+        if "prompts" in updates:
+            _saw_messages(task)
         parts = [f"Updated task '{task['icon']} {task['name']}'."]
         if "name" in updates:
             parts.append(f"  Name: {updates['name']}")
@@ -468,9 +547,13 @@ def _task_run_now(task_id: str) -> str:
     if not task:
         return f"Task '{task_id}' not found. Use task_list to see available tasks."
 
-    thread_id = tasks_db._prepare_task_thread(task)
-    enabled = [t.name for t in tool_registry.get_enabled_tools()]
-    tasks_db.run_task_background(task_id, thread_id, enabled, trigger="Run now")
+    refused, yes = workflow_levels.ask("task_run_now", task, "start")
+    if refused is not None:
+        return refused
+    with workflow_levels.approved(yes):
+        thread_id = tasks_db._prepare_task_thread(task)
+        enabled = [t.name for t in tool_registry.get_enabled_tools()]
+        tasks_db.run_task_background(task_id, thread_id, enabled, trigger="Run now")
 
     started = f"Task '{task['icon']} {task['name']}' started in its own conversation.\n"
     if not task.get("notify_only") and _report_back(task, thread_id):

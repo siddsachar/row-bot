@@ -187,6 +187,7 @@ export default function AppViewFrame({
         )}
       {approval?.approval_id && (
         <ApprovalCard
+          key={approval.approval_id}
           id={approval.approval_id}
           conversationId={conversation}
           hint={approval}

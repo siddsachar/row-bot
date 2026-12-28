@@ -11,7 +11,7 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field, model_validator
 
-from row_bot import agent_runner
+from row_bot import agent_runner, workflow_levels
 from row_bot.approval_policy import stricter_approval_mode
 from row_bot.agent_profiles import (
     duplicate_agent_profile,
@@ -27,6 +27,7 @@ from row_bot.agent_runs import (
     get_agent_run,
     list_agent_runs,
 )
+from row_bot.refusals import BLOCKED_PREFIX
 from row_bot.tool_outputs import compact_json, drop_empty
 from row_bot.tools import registry
 from row_bot.tools.base import BaseTool
@@ -56,6 +57,7 @@ _PARENT_CONFIGURABLE_KEYS = {
     "developer_workspace_id",
     "external_discovery_active",
     "generation_id",
+    "level_limit",
     "model_override",
     "person_rules",
     "plugin_id",
@@ -803,7 +805,33 @@ def _agent_profile_save(
     return _json_response({"ok": True, "profile": _public_profile(profile)})
 
 
+def _saves_a_looser_workflows_agent(given: dict[str, Any]) -> tuple[str, str, str] | None:
+    """The person's own card when a workflow looser than this chat works as the agent being changed."""
+    said = workflow_levels.agent_card(str(given.get("slug") or given.get("display_name") or ""), given)
+    return (*said, "A workflow looser than this chat works as this agent, so only you can say yes.") if said else None
+
+
+_agent_profile_save.row_bot_asks_person = _saves_a_looser_workflows_agent
+
+
+def _too_strict_to_message(run_id: str, orchestration_id: str) -> bool:
+    """Whether an agent this message is for runs at a looser level than this turn may pass words on to."""
+    from row_bot.agent_orchestrator import list_members
+    from row_bot.turn_limits import too_strict_for
+
+    wanted = [run_id] if not orchestration_id else [
+        str(member["run_id"]) for member in list_members(orchestration_id, include_runs=False)
+        if not run_id or member["run_id"] == run_id]
+    runs = [run for run in map(get_agent_run, wanted) if run and run.get("status") not in TERMINAL_STATUSES]
+    return any(too_strict_for(str(run.get("approval_mode") or ""), str(run.get("parent_thread_id") or ""))
+               for run in runs)
+
+
 def _agent_message(run_id: str = "", message: str = "", orchestration_id: str = "") -> str:
+    if (run_id or orchestration_id) and _too_strict_to_message(run_id, orchestration_id):
+        return (f"{BLOCKED_PREFIX}that agent runs at a looser level than this turn, so this turn doesn't message it. "
+                "Don't try for it in another way. Say in your reply what it should know, or start an agent of your own "
+                "with delegate_work: it runs at this turn's level.")
     if orchestration_id:
         try:
             from row_bot.agent_orchestrator import message_orchestration
@@ -897,21 +925,27 @@ def _agent_promote(run_id: str, target: str = "profile") -> str:
             "",
             "Produce a fresh result for the same kind of request. Preserve the source run's safety and profile constraints.",
         ])
-        task_id = tasks_db.create_task(
-            name=f"Promoted {run.get('display_name') or run_id}",
-            description=(
-                "Promoted from completed Agent Run "
-                f"{run_id}. Review before enabling or scheduling."
-            ),
-            icon="hub",
-            prompts=["\n".join(prompt_lines)],
-            model_override=str(run.get("model_override") or "") or None,
-            # A promoted workflow runs on Auto at most: Hands-off is the person's choice.
-            safety_mode=stricter_approval_mode(run.get("approval_mode") or "block", "auto"),
-            agent_profile_id=profile_ref or None,
-            enabled=False,
-            apply_default_skills=False,
-        )
+        # At most the run's own level, this chat's and Auto: Hands-off is the person's choice.
+        level = stricter_approval_mode(run.get("approval_mode") or "block",
+                                       stricter_approval_mode(workflow_levels.chat_level() or "auto", "auto"))
+        new_id = uuid.uuid4().hex[:12]
+        # Made switched off: nothing runs until it is switched on or started, which is asked about by itself.
+        with workflow_levels.approved({new_id: level}):
+            task_id = tasks_db.create_task(
+                task_id=new_id,
+                name=f"Promoted {run.get('display_name') or run_id}",
+                description=(
+                    "Promoted from completed Agent Run "
+                    f"{run_id}. Review before enabling or scheduling."
+                ),
+                icon="hub",
+                prompts=["\n".join(prompt_lines)],
+                model_override=str(run.get("model_override") or "") or None,
+                safety_mode=level,
+                agent_profile_id=profile_ref or None,
+                enabled=False,
+                apply_default_skills=False,
+            )
         task = tasks_db.get_task(task_id)
         workflow = _public_workflow(task)
         # The message quotes the child's summary: shown fenced, as data for review.

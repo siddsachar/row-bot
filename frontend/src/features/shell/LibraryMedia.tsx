@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   LayoutGrid,
+  MessageSquare,
   MoreHorizontal,
   RefreshCw,
   Search,
@@ -22,10 +23,12 @@ import {
   Segmented,
 } from '../../ui/primitives';
 import { absoluteTime } from '../../ui/format';
+import { useOverlay } from '../../ui/overlays';
 import { KeepInKnowledgeButton } from '../knowledge/KeepInKnowledge';
-import { formatBytes } from './MediaPreview';
+import { formatBytes, openMediaViewer } from './MediaPreview';
 import { shortTime } from './conversation-groups';
 import { useDeleteFile } from './deleted-files';
+import { opensAsText, TEXT_LIMIT } from './text-files';
 import {
   OUTPUT_ICONS,
   OUTPUT_KIND_WORDS,
@@ -37,6 +40,33 @@ import {
 } from './outputs';
 
 type Kind = '' | OutputView['kind'];
+
+/**
+ * How a list of outputs opens a text file: in the viewer, its conversation one
+ * press away there. Undefined for any other file, which opens in its
+ * conversation.
+ */
+export function openTextFile(
+  overlay: ReturnType<typeof useOverlay>,
+  item: OutputView,
+  title: string,
+) {
+  if (
+    item.size > TEXT_LIMIT ||
+    item.later_parts?.length ||
+    !opensAsText(item.file_name, item.mime_type)
+  )
+    return undefined;
+  return () =>
+    openMediaViewer(overlay, {
+      reference: item.ref,
+      mime: item.mime_type,
+      name: title,
+      fileName: item.file_name,
+      size: item.size,
+      chat: item.conversation_id,
+    });
+}
 
 /**
  * A picture's own thumbnail; anything else its kind's icon. A picture is
@@ -197,11 +227,14 @@ const EMPTY: Record<OutputShow, { title: string; body: string }> = {
  * Library › Media (5.3.1 B3, W3): what the chats made, from the one outputs
  * list the Outputs pane and the phone's Files show too. Finished items by
  * default; Uploads and Working files on request. Search, a kind filter and
- * tags; each opens its chat, and Row-Bot finds them too (media_find).
+ * tags; each opens its chat, or a text file the viewer, and Row-Bot finds them
+ * too (media_find).
  */
 export default function LibraryMedia() {
   const { controller } = useRuntime();
   const deleteFile = useDeleteFile();
+  const overlay = useOverlay();
+  const navigate = useNavigate();
   const [items, setItems] = useState<OutputView[] | null>(null);
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
@@ -329,37 +362,56 @@ export default function LibraryMedia() {
           {items.map((item) => {
             const title = titleOf(item);
             const chat = item.conversation_title || 'a chat';
+            const conversation = `/conversations/${encodeURIComponent(item.conversation_id)}`;
+            const open = openTextFile(overlay, item, title);
+            const about = (
+              <>
+                <Thumb item={item} />
+                <span className="media-library-text">
+                  <span className="media-library-name">
+                    {title}
+                    {item.role === 'draft' && (
+                      <span className="media-library-draft">Draft</span>
+                    )}
+                  </span>
+                  <span className="media-library-meta">
+                    {[
+                      OUTPUT_KIND_WORDS[item.kind],
+                      versionWords(item),
+                      partsWords(item),
+                      formatBytes(item.size),
+                      `In ${chat}`,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </span>
+                </span>
+              </>
+            );
             return (
               <li
                 key={`${item.conversation_id}:${item.id}`}
                 className="media-library-row"
               >
-                <Link
-                  className="media-library-link"
-                  to={`/conversations/${encodeURIComponent(item.conversation_id)}`}
-                  aria-label={`${title}, in ${chat}`}
-                >
-                  <Thumb item={item} />
-                  <span className="media-library-text">
-                    <span className="media-library-name">
-                      {title}
-                      {item.role === 'draft' && (
-                        <span className="media-library-draft">Draft</span>
-                      )}
-                    </span>
-                    <span className="media-library-meta">
-                      {[
-                        OUTPUT_KIND_WORDS[item.kind],
-                        versionWords(item),
-                        partsWords(item),
-                        formatBytes(item.size),
-                        `In ${chat}`,
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </span>
-                  </span>
-                </Link>
+                {open ? (
+                  <button
+                    type="button"
+                    className="media-library-link"
+                    aria-label={`Open ${title}, in ${chat}`}
+                    aria-haspopup="dialog"
+                    onClick={open}
+                  >
+                    {about}
+                  </button>
+                ) : (
+                  <Link
+                    className="media-library-link"
+                    to={conversation}
+                    aria-label={`${title}, in ${chat}`}
+                  >
+                    {about}
+                  </Link>
+                )}
                 {show === 'uploads' && (
                   <KeepInKnowledgeButton
                     reference={item.ref}
@@ -390,6 +442,15 @@ export default function LibraryMedia() {
                   variant="ghost"
                   className="icon-action icon-action-sm media-library-menu"
                   actions={[
+                    ...(open
+                      ? [
+                          {
+                            label: 'Open conversation',
+                            icon: <MessageSquare size={16} />,
+                            onSelect: () => navigate(conversation),
+                          },
+                        ]
+                      : []),
                     {
                       label: 'Delete…',
                       icon: <Trash2 size={16} />,

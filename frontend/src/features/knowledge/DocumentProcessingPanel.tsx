@@ -1,5 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import { humanizeToken } from '../../ui/format';
+import { personBehind, someoneElse } from '../../api/behind-page';
 import type { ClientController } from '../../api/controller';
 import { clientError } from '../../api/errors';
 import { currentPlace, usePlace } from '../../api/place';
@@ -138,16 +139,7 @@ export function createDocumentProcessingSession(
   let disposed = false;
   let notifiedCommand: string | null = null;
   const listeners = new Set<() => void>();
-  const identity = () => {
-    const value = controller.getSnapshot().handshake;
-    return value
-      ? JSON.stringify([
-          value.instance_id,
-          value.server_epoch,
-          value.client_session_id,
-        ])
-      : '';
-  };
+  const identity = () => personBehind(controller.getSnapshot());
   const authentication = identity();
   const emit = (patch: Partial<State>) => {
     state = { ...state, ...patch };
@@ -162,12 +154,16 @@ export function createDocumentProcessingSession(
   };
   const guard = () => {
     if (!authentication || disposed || identity() !== authentication) {
-      purge();
+      if (
+        !authentication ||
+        someoneElse(controller.getSnapshot(), authentication)
+      )
+        purge();
       throw new Error('authentication_required');
     }
   };
   const unsubscribe = controller.subscribe(() => {
-    if (identity() !== authentication) purge();
+    if (someoneElse(controller.getSnapshot(), authentication)) purge();
   });
   async function run(
     operation: () => Promise<void>,

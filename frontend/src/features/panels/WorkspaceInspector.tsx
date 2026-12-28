@@ -11,6 +11,7 @@ import * as Popover from '@radix-ui/react-popover';
 import {
   ArrowLeft,
   ChevronRight,
+  Code,
   Columns2,
   File as FileIcon,
   Folder,
@@ -62,6 +63,8 @@ import {
   type WorkspaceEditScopeState,
 } from './workspace-edit-sessions';
 import CodeView from '../developer/CodeView';
+import { FileMarkdown } from '../shell/FileMarkdown';
+import { languageForFile, resolveLanguage } from '../shell/syntax-languages';
 import DiffView, { type DiffMode } from '../developer/DiffView';
 import { parseTracking } from '../developer/git-status';
 import { suggestCommit, type Suggestion } from '../developer/commit-suggestion';
@@ -330,6 +333,8 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
   const [filter, setFilter] = useState('');
   const [preview, setPreview] = useState<WorkspaceFile | null>(null);
   const [filePath, setFilePath] = useState('');
+  // The Markdown file shown as its text; any other opens formatted.
+  const [textPath, setTextPath] = useState('');
   const [fileOffsets, setFileOffsets] = useState<number[]>([]);
   const [fileOffset, setFileOffset] = useState(0);
   const [diffPreview, setDiffPreview] = useState<WorkspaceDiff | null>(null);
@@ -1477,6 +1482,11 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
     );
   }
   const fileChanged = !!filePath && !!stats[filePath];
+  const markdown =
+    preview?.status === 'text' &&
+    resolveLanguage(languageForFile(splitPath(filePath).name, '')) ===
+      'markdown';
+  const asText = !markdown || textPath === filePath;
   const filesTab = (
     <div
       className="dev-split"
@@ -1583,6 +1593,16 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
                 {preview.size_bytes.toLocaleString()} bytes
               </span>
             )}
+            {markdown && (
+              <IconButton
+                size="sm"
+                label="Show as text"
+                pressed={asText}
+                onClick={() => setTextPath(asText ? '' : filePath)}
+              >
+                <Code size={15} aria-hidden />
+              </IconButton>
+            )}
             {fileChanged && (
               <Button
                 variant="ghost"
@@ -1667,13 +1687,24 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
           )}
           {preview?.status === 'text' && (
             <>
-              <div className="dev-code-scroll">
-                <CodeView
-                  path={filePath}
-                  text={preview.text ?? ''}
-                  firstLine={fileOffset === 0 ? 1 : 0}
-                />
-              </div>
+              {asText ? (
+                <div className="dev-code-scroll">
+                  <CodeView
+                    path={filePath}
+                    text={preview.text ?? ''}
+                    firstLine={fileOffset === 0 ? 1 : 0}
+                  />
+                </div>
+              ) : (
+                <div
+                  className="dev-markdown message-text"
+                  role="region"
+                  aria-label="File text"
+                  tabIndex={0}
+                >
+                  <FileMarkdown text={preview.text ?? ''} />
+                </div>
+              )}
               {(fileOffset > 0 || preview.next_offset != null) && (
                 <div className="dev-pager">
                   {fileOffsets.length > 0 && (

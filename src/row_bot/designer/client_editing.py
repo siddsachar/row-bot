@@ -336,13 +336,19 @@ def apply_edit(project_id: str, *, expected_revision: str, operation: str,
                page_id: str | None = None, name: str | None = None, title: str | None = None,
                notes: str | None = None, element_id: str | None = None, text: str | None = None,
                snapshot_id: str | None = None, aspect_ratio: str | None = None,
+               expected_text: str | None = None,
                validate: Callable[[], None] | None = None) -> DesignerProject:
-    """Apply an explicit captured edit under the existing document save owner."""
+    """Apply an explicit captured edit under the existing document save owner.
+
+    A design saved since *expected_revision* refuses the edit, except text typed over *expected_text*: the
+    person was typing while something else was changed, and it is saved while that text is still there.
+    """
     supplied = {key for key, value in {"page_id": page_id, "name": name, "title": title, "notes": notes,
                 "element_id": element_id, "text": text, "snapshot_id": snapshot_id,
-                "aspect_ratio": aspect_ratio}.items() if value is not None}
+                "aspect_ratio": aspect_ratio,
+                "expected_text": expected_text}.items() if value is not None}
     allowed = {"project_properties": {"name"}, "page_properties": {"page_id", "title", "notes"},
-               "text": {"page_id", "element_id", "text"}, "restore": {"snapshot_id"},
+               "text": {"page_id", "element_id", "text", "expected_text"}, "restore": {"snapshot_id"},
                "page_add": {"page_id"}, "page_delete": {"page_id"}, "canvas_size": {"aspect_ratio"}}
     if operation not in allowed or supplied - allowed[operation] or not supplied:
         raise ArtifactError("invalid_edit")
@@ -352,7 +358,8 @@ def apply_edit(project_id: str, *, expected_revision: str, operation: str,
         project = read_artifact(project_id)
         if project.mode not in DESIGNER_MODES:
             raise ArtifactError("artifact_type_unavailable")
-        if not isinstance(expected_revision, str) or project.updated_at != expected_revision:
+        moved_on = not isinstance(expected_revision, str) or project.updated_at != expected_revision
+        if moved_on and expected_text is None:
             raise ArtifactError("resource_revision_conflict", project.updated_at)
         updated = deepcopy(project)
         updated._row_bot_persisted_updated_at = project.updated_at
@@ -394,7 +401,14 @@ def apply_edit(project_id: str, *, expected_revision: str, operation: str,
             else:
                 replacement = _plain(text, maximum=_MAX_TEXT)
                 soup, targets = _text_targets(page)
-                target: Tag | None = next((tag for key, tag, old in targets if key == element_id and len(old) <= _MAX_TEXT), None)
+                target: Tag | None = next((tag for key, tag, old in targets if key == element_id and len(old) <= _MAX_TEXT
+                                           and (not moved_on or old == expected_text)), None)
+                if target is None and moved_on:
+                    # A section added above moves every element's place on the page.
+                    same = [tag for _key, tag, old in targets if old == expected_text]
+                    if len(same) != 1:
+                        raise ArtifactError("resource_revision_conflict", project.updated_at)
+                    target = same[0]
                 if target is None:
                     raise ArtifactError("element_unavailable")
                 # BeautifulSoup escapes text nodes. No user HTML, fuzzy content
@@ -414,7 +428,8 @@ def apply_edit(project_id: str, *, expected_revision: str, operation: str,
         try:
             if validate:
                 validate()
-            storage.save_project(updated)
+            # A blank page holds nothing of the person's yet, so a chat may fill it without reading it.
+            storage.save_project(updated, by="" if operation == "page_add" else storage.PERSON)
         except storage.StaleDesignerProjectError:
             raise ArtifactError("resource_revision_conflict", read_artifact(project_id).updated_at) from None
         return updated

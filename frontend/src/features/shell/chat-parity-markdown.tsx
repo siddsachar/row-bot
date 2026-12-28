@@ -1,4 +1,11 @@
-import { Fragment, useState, type JSX, type ReactNode } from 'react';
+import {
+  createContext,
+  Fragment,
+  useContext,
+  useState,
+  type JSX,
+  type ReactNode,
+} from 'react';
 import { KeyRound, Settings } from 'lucide-react';
 import { AppLink } from '../../ui/app-link';
 import { Hint } from '../../ui/primitives';
@@ -157,6 +164,23 @@ function mathToken(part: string): { tex: string; display: boolean } | null {
   return null;
 }
 
+/** Set while the text is a file's, not a message's (`FileMarkdown`). */
+export const ReadingFile = createContext(false);
+
+/**
+ * A link that isn't to the web: to a place in Row-Bot, or relative to the
+ * page. A file never leads there, so in one it is only its words.
+ */
+function InMessage({
+  words,
+  children,
+}: {
+  words: ReactNode;
+  children: ReactNode;
+}) {
+  return <>{useContext(ReadingFile) ? words : children}</>;
+}
+
 function inline(text: string, links = true): ReactNode[] {
   return text.split(INLINE).map((part, index) => {
     if (!part) return null;
@@ -170,12 +194,18 @@ function inline(text: string, links = true): ReactNode[] {
       return <Fragment key={index}>{inline(link[1], false)}</Fragment>;
     if (link) {
       const place = inAppLink(link[1], link[2], index);
-      if (place) return place;
+      if (place)
+        return (
+          <InMessage key={index} words={inline(link[1], false)}>
+            {place}
+          </InMessage>
+        );
       const href = safeHref(link[2]);
       const citation = CITATION.exec(link[1].trim());
       if (href && citation && /^https?:/i.test(href))
         return <Citation key={index} number={citation[1]} href={href} />;
-      return href ? (
+      if (!href) return <Fragment key={index}>{part}</Fragment>;
+      const anchor = (
         <a
           key={index}
           href={href}
@@ -185,8 +215,13 @@ function inline(text: string, links = true): ReactNode[] {
         >
           {inline(link[1], false)}
         </a>
+      );
+      return /^(?:https?:\/\/|mailto:)/i.test(href) ? (
+        anchor
       ) : (
-        <Fragment key={index}>{part}</Fragment>
+        <InMessage key={index} words={inline(link[1], false)}>
+          {anchor}
+        </InMessage>
       );
     }
     if (links && /^https?:\/\//i.test(part)) {

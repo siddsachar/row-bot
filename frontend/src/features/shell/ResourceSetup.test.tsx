@@ -6,14 +6,14 @@ import {
   screen,
 } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import type {
   CommandReceipt,
   ResourceChoice,
   ResourceChoicePage,
 } from '../../api/types';
 import ResourceSetup, { type ResourceSetupEntry } from './ResourceSetup';
-import { setupSessions } from './setup-state';
+import { SetupSessions, setupSessions } from './setup-state';
 
 const mock = vi.hoisted(() => ({
   controller: {
@@ -35,6 +35,8 @@ const mock = vi.hoisted(() => ({
   routeKey: 'opening-route',
   selectionVersion: 1,
   handshake: { instance_id: '', client_session_id: 'session' },
+  status: undefined as string | undefined,
+  lineDown: false,
   overlay: { notify: vi.fn(), open: vi.fn(), close: vi.fn() },
 }));
 vi.mock('react-router-dom', async (original) => ({
@@ -44,7 +46,11 @@ vi.mock('react-router-dom', async (original) => ({
 }));
 vi.mock('../../runtime', () => ({
   useRuntime: () => ({ controller: mock.controller, platform: mock.platform }),
-  useClientState: () => ({ handshake: mock.handshake }),
+  useClientState: () => ({
+    handshake: mock.lineDown ? null : mock.handshake,
+    lastHandshake: mock.handshake,
+    status: mock.status,
+  }),
 }));
 vi.mock('../../ui/overlays', () => ({ useOverlay: () => mock.overlay }));
 const result = (id: string): CommandReceipt => ({
@@ -191,6 +197,7 @@ beforeEach(() => {
   sessionStorage.clear();
   mock.platform.discover.mockResolvedValue(discovered('pywebview'));
   mock.handshake.instance_id = crypto.randomUUID();
+  mock.status = undefined;
   mock.routeKey = 'opening-route';
   mock.selectionVersion = 1;
   mock.controller.getSelectionVersion.mockImplementation(
@@ -497,9 +504,9 @@ it('continues an unregistered folder using renewed authority without an undefine
   expect(mock.controller.intent.mock.calls[0][2]).not.toHaveProperty(
     'expected_resource_revision',
   );
-  expect(
-    screen.getByText(/^(Design ready|Code folder ready|Ready)$/),
-  ).toBeVisible();
+  // Finished: the window closes on the folder, and the next one is new.
+  expect(mock.overlay.close).toHaveBeenCalledOnce();
+  expect(setupSessions.read(key).commandId).toBeNull();
 });
 
 it('says a created design is ready without listing internal stages', async () => {
@@ -950,8 +957,65 @@ it('makes a design lost before it reached Row-Bot once it is asked again, under 
 
   const [lost, again] = mock.controller.intent.mock.calls;
   expect(again).toEqual(lost);
-  expect(screen.getByText('Design ready')).toBeInTheDocument();
+  expect(screen.queryByRole('alert')).toBeNull();
 });
+
+it('lets a design be made when its press was lost and the page never saw the line go (U37)', async () => {
+  mock.status = 'ready';
+  mock.controller.intent.mockRejectedValueOnce(new TypeError('Failed'));
+  mock.controller.receipt.mockRejectedValue({ code: 'not_found' });
+  vi.useFakeTimers();
+  onTestFinished(() => void vi.useRealTimers());
+  await act(async () => view(null, { kind: 'artifact', mode: 'create' }));
+  fireEvent.change(screen.getByLabelText('Name (optional)'), {
+    target: { value: 'Garden' },
+  });
+  const create = () => screen.getByRole('button', { name: 'Create Deck' });
+  await act(async () => fireEvent.click(create()));
+
+  await act(async () => vi.advanceTimersByTimeAsync(1_100));
+
+  expect(create()).toBeEnabled();
+  expect(screen.getByRole('alert')).toHaveTextContent('nothing was made');
+  expect(screen.getByLabelText('Name (optional)')).toHaveValue('Garden');
+  mock.controller.intent.mockImplementation(async (...args: unknown[]) =>
+    result(args[4] as string),
+  );
+  await act(async () => fireEvent.click(create()));
+  const [lost, again] = mock.controller.intent.mock.calls;
+  expect(again).toEqual(lost);
+  await act(async () => vi.advanceTimersByTimeAsync(60_000));
+  expect(mock.controller.intent).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  ['New design', 'artifact', 'Create Deck'],
+  ['New code folder', 'workspace', 'Create draft code folder'],
+] as const)(
+  'opens %s after a reload when the setup before it never reached Row-Bot (U37)',
+  async (_name, kind, button) => {
+    // What a page that is gone left in this tab.
+    const scope = setupSessions.scope(mock.handshake.instance_id, null);
+    const gone = new SetupSessions(() => sessionStorage);
+    gone.update(scope, { name: 'Garden' });
+    gone.reserve(scope, 'lost-command');
+    mock.status = 'ready';
+    mock.controller.receipt.mockRejectedValue({ code: 'not_found' });
+    mock.controller.intent.mockImplementation(async (...args: unknown[]) =>
+      result(args[4] as string),
+    );
+
+    await act(async () => view(null, { kind, mode: 'create' }));
+
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByText(/earlier setup/i)).toBeNull();
+    expect(screen.getByLabelText(/^Name/)).toHaveValue('Garden');
+    const create = screen.getByRole('button', { name: button });
+    expect(create).toBeEnabled();
+    await act(async () => fireEvent.click(create));
+    expect(mock.controller.intent).toHaveBeenCalledOnce();
+  },
+);
 
 it('creates a design and starts its first draft in one step (U35)', async () => {
   let rendered!: ReturnType<typeof view>;
@@ -993,21 +1057,68 @@ it('creates a design and starts its first draft in one step (U35)', async () => 
   });
   // The dialog closes: the panel shows the draft being written.
   expect(mock.overlay.close).toHaveBeenCalled();
-  const key = setupSessions.scope(mock.handshake.instance_id, 'conversation-a'),
-    saved = setupSessions.read(key);
-  expect(saved.receipt?.resource_id).toBe('deck-a');
-  expect(saved.generationReceipt?.status).toBe('accepted');
-  mock.controller.receipt.mockImplementation(async (id: string) =>
-    id === saved.generationId ? saved.generationReceipt : saved.receipt,
-  );
+  // Opened again, it's ready for another design, not still on this one (U22).
   rendered.unmount();
   await act(async () => {
     view();
   });
   expect(mock.controller.intent).toHaveBeenCalledTimes(2);
-  expect(
-    screen.queryByRole('button', { name: 'Generate first draft' }),
-  ).not.toBeInTheDocument();
+  expect(screen.queryByText('Design ready')).toBeNull();
+  expect(screen.getByLabelText('Brief (optional)')).toHaveValue('');
+  expect(screen.getByRole('button', { name: 'Create Deck' })).toBeEnabled();
+});
+
+it('keeps what was written while the line is down, then closes and starts fresh once the design is made', async () => {
+  onTestFinished(() => void (mock.lineDown = false));
+  let made!: (receipt: CommandReceipt) => void;
+  mock.controller.intent.mockReturnValueOnce(
+    new Promise((resolve) => (made = resolve)),
+  );
+  const again = () => (
+    <MemoryRouter>
+      <ResourceSetup conversationId="conversation-a" onPanel={vi.fn()} />
+    </MemoryRouter>
+  );
+  const rendered = render(again());
+  await act(async () => {});
+  fireEvent.change(screen.getByLabelText('Name (optional)'), {
+    target: { value: 'Garden' },
+  });
+  const line = async (down: boolean) => {
+    mock.lineDown = down;
+    await act(async () => rendered.rerender(again()));
+  };
+  await line(true);
+  expect(screen.getByLabelText('Name (optional)')).toHaveValue('Garden');
+  await line(false);
+
+  // And once more while the design is being made.
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'Create Deck' })),
+  );
+  await line(true);
+  await line(false);
+  await act(async () => made(result(mock.controller.intent.mock.calls[0][4])));
+
+  expect(mock.overlay.close).toHaveBeenCalledOnce();
+  expect(mock.overlay.open).not.toHaveBeenCalled();
+  rendered.unmount();
+  await act(async () => view());
+  expect(screen.getByLabelText('Name (optional)')).toHaveValue('');
+  expect(screen.getByRole('button', { name: 'Create Deck' })).toBeEnabled();
+});
+
+it('starts fresh after a design that was finished in a closed window (U22)', async () => {
+  const scope = setupSessions.scope(mock.handshake.instance_id, null);
+  setupSessions.reserve(scope, 'made-earlier');
+  setupSessions.confirm(scope, 'made-earlier', result('made-earlier'));
+  await act(async () => view(null, { kind: 'workspace', mode: 'create' }));
+  expect(screen.queryByText(/Check the earlier setup/)).toBeNull();
+  expect(setupSessions.read(scope)).toMatchObject({
+    kind: 'workspace',
+    commandId: null,
+    receipt: null,
+  });
 });
 
 it('creates without drafting when Draft it now is off', async () => {
@@ -1022,7 +1133,7 @@ it('creates without drafting when Draft it now is off', async () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create Deck' }));
   });
   expect(mock.controller.intent).toHaveBeenCalledTimes(1);
-  expect(mock.overlay.close).not.toHaveBeenCalled();
+  expect(mock.overlay.close).toHaveBeenCalledOnce();
 });
 
 it('keeps the dialog, with the reason, when no model is ready to draft', async () => {
@@ -1198,7 +1309,7 @@ it.each(['global completion', 'explicit open'])(
   },
 );
 
-it('opens an already selected outcome without selecting it again', async () => {
+it('opens an already selected outcome without selecting it again, and closes (U22)', async () => {
   await act(async () => {
     view(null);
   });
@@ -1206,8 +1317,8 @@ it('opens an already selected outcome without selecting it again', async () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create Deck' }));
   });
   expect(mock.navigate).toHaveBeenCalledWith('/conversations/conversation-a');
-  fireEvent.click(screen.getByRole('button', { name: 'Open conversation' }));
   expect(mock.controller.selectConversation).not.toHaveBeenCalled();
+  expect(mock.overlay.close).toHaveBeenCalledOnce();
 });
 
 it('does not navigate or select when a late global completion belongs to an earlier focus', async () => {

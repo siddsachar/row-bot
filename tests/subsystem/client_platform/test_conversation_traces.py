@@ -48,6 +48,9 @@ pytestmark = pytest.mark.subsystem
         # A turn that ended early answers its open calls (B234).
         ({"content": "Cancelled: stopped before it finished."}, "cancelled"),
         ({"content": "Error: the turn ended before it finished."}, "failed"),
+        # No model could look: nothing was watched, whatever the step's own words.
+        ({"content": "Couldn't watch the video: Row-Bot can't tell if the chat model sees images."}, "failed"),
+        ({"content": "Couldn't look at the images: Vision is disabled."}, "failed"),
     ],
 )
 def test_result_classification_is_closed_and_truthful(value, expected):

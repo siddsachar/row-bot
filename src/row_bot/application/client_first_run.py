@@ -33,6 +33,8 @@ RECOMMENDED_PICKS = 3
 # Variants with their safety training removed are never suggested (N16); they stay under "Show all".
 _UNSUGGESTED_MARKERS = ("abliterated", "uncensored")
 _PARAMETERS = re.compile(r"(?<![a-z0-9.])(\d+(?:\.\d+)?)b(?![a-z])")
+# A family and its version: qwen3.8, llama3.3, gemma4.
+_FAMILY = re.compile(r"([a-z][a-z-]*?)-?(\d+(?:\.\d+)?)(?![\w.])")
 
 
 def _parameters_in_billions(name: str) -> float:
@@ -80,6 +82,23 @@ def local_models() -> list[str]:
     return list_local_models()
 
 
+def _newer_first(picks: list[dict[str, Any]], default: str | None) -> list[dict[str, Any]]:
+    """*picks* with each family's models of one size newest first (qwen3.8 before qwen3.6), in the places they
+    had: families keep their order among each other, and the saved default stays first."""
+    places: dict[tuple[str, float], list[int]] = {}
+    versions: dict[int, tuple[int, ...]] = {}
+    for index, row in enumerate(picks):
+        family = _FAMILY.match(row["name"].lower())
+        if family and row["model_ref"] != default:
+            places.setdefault((family[1], _parameters_in_billions(row["name"])), []).append(index)
+            versions[index] = tuple(int(part) for part in family[2].split("."))
+    ordered = list(picks)
+    for spots in places.values():
+        for spot, index in zip(spots, sorted(spots, key=versions.__getitem__, reverse=True)):
+            ordered[spot] = picks[index]
+    return ordered
+
+
 def _recommend(models: list[dict[str, Any]], *, default: str | None, skip: set[str]) -> list[dict[str, Any]]:
     """Mark Row-Bot's suggested first picks (F10).
 
@@ -87,7 +106,7 @@ def _recommend(models: list[dict[str, Any]], *, default: str | None, skip: set[s
     "Chat only"), not an embedding model, not an "abliterated" or "uncensored"
     variant, and not already a favourite or hidden. The saved default comes
     first, then the larger models (the most capable one installed), then the
-    runtime's order (N16). The models come back with the picks first, in that order, so a list shows the
+    runtime's order (N16), with a newer version of the same family before an older one of its size (U48). The models come back with the picks first, in that order, so a list shows the
     strongest first (U3); the rest keep the runtime's order.
     """
     from row_bot.providers.ollama import is_ollama_chat_candidate
@@ -96,7 +115,7 @@ def _recommend(models: list[dict[str, Any]], *, default: str | None, skip: set[s
              and is_ollama_chat_candidate(row["name"])
              and not any(marker in row["name"].lower() for marker in _UNSUGGESTED_MARKERS)]
     picks.sort(key=lambda row: (row["model_ref"] != default, -_parameters_in_billions(row["name"])))
-    chosen = picks[:RECOMMENDED_PICKS]
+    chosen = _newer_first(picks, default)[:RECOMMENDED_PICKS]
     for row in chosen:
         row["recommended"] = True
     return [*chosen, *(row for row in models if row not in chosen)]

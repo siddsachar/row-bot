@@ -38,6 +38,10 @@ _ACCOUNT_STATES = {"connected": None, "saved_unchecked": None, "configured_unche
                    "unavailable": "connection_failed"}
 
 
+# Saved, but the service hasn't been asked: the account's own settings say "Not checked yet" (U32).
+_UNCHECKED = {"saved_unchecked", "configured_unchecked", "offline"}
+
+
 def only_a_sign_in(item_id: str) -> bool:
     """Whether a way is one of Row-Bot's accounts that brings no chat tools: GitHub's, which skills and Developer use."""
     account = str(item_id).removeprefix("builtin:account:")
@@ -98,6 +102,12 @@ def _accounts(only: str = "") -> list[dict]:
                 if getattr(status, "source", "") == "github_sign_in":
                     from row_bot import github_sign_in
                     signed_in_as = github_sign_in.login()
+                elif state == "connected" and getattr(status, "source", "") == "github_cli":
+                    # Not one made in Row-Bot: a first start says where it found it.
+                    from row_bot.hosting import on_server
+                    signed_in_as = f"{getattr(status, 'user', '') or 'the account'}, through the GitHub CLI {on_server()}"
+                elif state == "connected" and getattr(status, "source", "") == "lent":
+                    signed_in_as = f"{getattr(status, 'user', '') or 'the account'}, lent by your own Row-Bot"
             else:
                 auth = read_account_auth(account=account)
                 state = auth["state"]
@@ -121,6 +131,7 @@ def _accounts(only: str = "") -> list[dict]:
                                              "x": "Read and post on X through your own app.",
                                              "microsoft": "Outlook mail and calendar through your Microsoft "
                                                           "sign-in."}[account])
+        row["account_unchecked"] = state in _UNCHECKED
         if account == "github":
             from row_bot import github_sign_in
             # With Row-Bot's own GitHub app the one step is GitHub's sign-in, so the page says so (GH1).

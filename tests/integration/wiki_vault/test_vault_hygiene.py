@@ -8,6 +8,8 @@ import time
 
 import pytest
 
+from tests.helpers.kept_copies import first_days_over
+
 pytestmark = [pytest.mark.integration, pytest.mark.subsystem]
 
 
@@ -42,6 +44,8 @@ def test_old_unedited_copies_are_pruned_and_edited_ones_kept(wiki_stack):
         _age(copy, 40)
 
     with wiki._export_lock:
+        assert wiki.prune_recovery_copies() == 0  # 5.5.2 could lose a text its earlier article still has.
+        first_days_over()
         removed = wiki.prune_recovery_copies()
 
     assert removed >= 1

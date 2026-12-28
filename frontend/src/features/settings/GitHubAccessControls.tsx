@@ -5,7 +5,11 @@ import type {
   GitHubAccessSnapshot,
 } from '../../api/types';
 import { clientError } from '../../api/errors';
-import { useOnThisComputer, useRuntime } from '../../runtime';
+import {
+  useClientSelector,
+  useOnThisComputer,
+  useRuntime,
+} from '../../runtime';
 import { Button } from '../../ui/primitives';
 
 type Owner = {
@@ -40,6 +44,8 @@ export type GitHubAccess = {
    * runs on, so only the desktop app there offers it.
    */
   onThisComputer: boolean;
+  /** This is a sandbox: the person's own sign-in is its Row-Bot's to lend. */
+  sandbox?: boolean;
   /** An action is running or its outcome is still being checked. */
   locked: boolean;
   send: (action: GitHubAccessCommand['action']) => void;
@@ -228,11 +234,14 @@ export default function ConnectedGitHubAccess({
 }) {
   const { controller } = useRuntime();
   const onThisComputer = useOnThisComputer();
+  const sandbox = useClientSelector(
+    (state) => state.handshake?.sandbox === true,
+  );
   const owner = useRef<Owner>({
     load: () => controller.githubAccess(),
     send: (command) => controller.githubAccessCommand(command),
     receipt: (commandId) => controller.githubAccessReceipt(commandId),
   });
   const access = useGitHubAccess(owner.current, onChanged, onThisComputer);
-  return children(access);
+  return children({ ...access, sandbox });
 }

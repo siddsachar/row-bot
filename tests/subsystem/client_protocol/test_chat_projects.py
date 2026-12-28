@@ -143,6 +143,33 @@ def test_chats_move_in_and_out_and_the_list_shows_one_project_or_none(service):
         assert again.json() == {"moved": 0, "was": {essay: garden["id"]}}
 
 
+@pytest.mark.parametrize("change", ["pin", "rename", "move"])
+def test_the_list_says_when_a_chat_changed_so_its_next_command_goes_through(service, change):
+    """A window that has the chat open reads its new revision from the list; one that hasn't yet is refused (U21)."""
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        [chat] = _chats("Roses")
+
+        def listed() -> str:
+            items = client.get("/api/v1/conversations", headers=headers, params={"limit": 200}).json()["items"]
+            return next(item["revision"] for item in items if item["id"] == chat)
+
+        before = listed()
+        if change == "move":
+            assert _move(client, headers, [chat], _project(client, headers, "Garden")["id"]) == 1
+        else:
+            done = _command(client, headers, f"conversation.{change}",
+                            {"pinned": True} if change == "pin" else {"title": "Tulips"}, target=chat, revision=before)
+            assert done.status_code == 200 and done.json()["revision"] == listed()
+        assert int(listed()) > int(before)
+
+        late = _command(client, headers, "conversation.rename", {"title": "Over it"}, target=chat, revision=before)
+        assert late.status_code == 409 and late.json()["code"] == "revision_conflict"
+        assert client.get(f"/api/v1/conversations/{chat}", headers=headers).json()["title"] != "Over it"
+        after = _command(client, headers, "conversation.rename", {"title": "Seen"}, target=chat, revision=listed())
+        assert after.status_code == 200, after.text
+
+
 def test_five_hundred_chats_move_in_one_request(service):
     from row_bot import threads
 

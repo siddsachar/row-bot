@@ -6,7 +6,6 @@ import {
   useSyncExternalStore,
 } from 'react';
 import {
-  Check,
   ChevronRight,
   FileUp,
   MoreHorizontal,
@@ -17,8 +16,7 @@ import {
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { humanizeToken } from '../../ui/format';
-import { clientError } from '../../api/errors';
-import SayToRunField from '../voice/SayToRunField';
+import { MAY_BE_SAVED } from '../../api/behind-page';
 import {
   ChatSkillReview,
   chatSource,
@@ -37,7 +35,6 @@ import {
   EmptyState,
   ErrorState,
   Field,
-  IconButton,
   Input,
   Menu,
   Select,
@@ -160,6 +157,8 @@ type State = {
   pending: Attempt | null;
   busy: string;
   message: string;
+  /** Goes up when the page needs reading again. */
+  refresh: number;
 };
 
 // The server accepts only these names; say so before the review, not after.
@@ -212,49 +211,7 @@ function reviewFailure(cause: unknown) {
     return 'Check the fields: a display name, icon and instructions are required, and each value must fit its limit.';
   if (code === 'invalid_skill_target')
     return 'Choose another skill name: it is not valid or is already in use.';
-  // Say to run: a phrase Talk already listens for, or one another item uses.
-  if (typeof code === 'string' && code.startsWith('say_to_run'))
-    return clientError(cause).message;
   return 'This change could not be reviewed. Reload and try again.';
-}
-
-const NO_PHRASES: readonly string[] = [];
-
-/** Say to run on a skill's page: its phrases, saved with a tick once changed. */
-function SkillSayToRun({
-  saved,
-  disabled,
-  onSave,
-}: {
-  saved: readonly string[];
-  disabled: boolean;
-  onSave: (phrases: string[]) => void;
-}) {
-  const [draft, setDraft] = useState<string[]>([...saved]);
-  useEffect(() => setDraft([...saved]), [saved]);
-  const changed =
-    draft.length !== saved.length ||
-    draft.some((phrase, index) => phrase !== saved[index]);
-  return (
-    <div className="settings-skill-phrases">
-      <SayToRunField
-        kind="skill"
-        value={draft}
-        disabled={disabled}
-        onChange={setDraft}
-      />
-      {changed && (
-        <IconButton
-          label="Save Say to run"
-          variant="primary"
-          disabled={disabled}
-          onClick={() => onSave(draft)}
-        >
-          <Check size={18} aria-hidden />
-        </IconButton>
-      )}
-    </div>
-  );
 }
 
 const blankFields = (): SkillFields => ({
@@ -284,6 +241,7 @@ export function createSkillsSettingsSession() {
     pending: null,
     busy: '',
     message: '',
+    refresh: 0,
   };
   const listeners = new Set<() => void>();
   const reads = new Set<AbortController>();
@@ -315,6 +273,19 @@ export function createSkillsSettingsSession() {
         state.reviewed ||
         state.pending,
       ),
+    signedOut: () => {
+      reads.forEach((abort) => abort.abort());
+      reads.clear();
+      update({
+        page: null,
+        proposals: null,
+        reviewed: null,
+        pending: null,
+        busy: '',
+        message: state.pending ? MAY_BE_SAVED : '',
+        refresh: state.refresh + 1,
+      });
+    },
     dispose: () => {
       reads.forEach((abort) => abort.abort());
       reads.clear();
@@ -377,10 +348,13 @@ function skillSourceLabel(skill: SkillSummary) {
 
 export default function SkillsSettings({
   integrationId,
+  onMade,
   session,
   io,
 }: {
   integrationId?: string;
+  /** A new skill, or a copy, was saved: open its page. */
+  onMade?: (skillId: string) => void;
   session: SkillsSettingsSession;
   io: SkillsSettingsIO;
 }) {
@@ -461,10 +435,18 @@ export default function SkillsSettings({
   }, [session, io]);
 
   useEffect(() => {
-    if (!session.getSnapshot().page && !session.getSnapshot().busy) void load();
+    const current = session.getSnapshot();
+    if (!current.page && !current.busy) {
+      // Reading the list clears the message; what a lost answer left stays.
+      const unsure = current.message === MAY_BE_SAVED;
+      void load().then(() => {
+        if (unsure && !session.getSnapshot().message)
+          session.update({ message: MAY_BE_SAVED });
+      });
+    }
     if (!session.getSnapshot().proposals) void loadProposals();
     return () => undefined;
-  }, [session, io, load, loadProposals]);
+  }, [session, io, load, loadProposals, state.refresh]);
 
   const open = async (id: string) => {
     if (session.getSnapshot().busy) return;
@@ -494,6 +476,8 @@ export default function SkillsSettings({
     )
       return;
     if (integrationId === 'create') {
+      // One already being written stays as it is.
+      if (state.editor?.mode === 'create') return;
       session.update({
         editor: { mode: 'create', name: '', fields: blankFields() },
         detail: null,
@@ -587,6 +571,14 @@ export default function SkillsSettings({
             ? 'Skill removed. Previous bytes are retained for recovery.'
             : 'Skill change saved.',
       });
+      if (
+        onMade &&
+        result.skill_id &&
+        ['skill.create', 'skill.duplicate'].includes(result.action)
+      ) {
+        session.update({ message: '' });
+        onMade(result.skill_id);
+      }
       await load();
       await loadProposals();
       session.update({
@@ -596,6 +588,7 @@ export default function SkillsSettings({
             : 'Skill change saved.',
       });
     } catch {
+      if (session.getSnapshot().pending !== attempt) return;
       session.update({
         busy: '',
         message:
@@ -692,6 +685,12 @@ export default function SkillsSettings({
     });
   };
   const locked = !state.active || Boolean(state.busy || state.pending);
+  // A new skill left half-written is not part of another skill's page.
+  const editing =
+    !integrationId ||
+    (state.editor?.mode === 'create'
+      ? integrationId === 'create'
+      : state.editor?.name === integrationId);
 
   function changeList(patch: Partial<State>) {
     session.update(patch);
@@ -1093,21 +1092,6 @@ export default function SkillsSettings({
               </Button>
             </div>
           )}
-          {integrationId && !state.detail.skill.tool_guide && (
-            <SkillSayToRun
-              key={state.detail.skill.id}
-              saved={state.detail.skill.say_to_run ?? NO_PHRASES}
-              disabled={locked}
-              onSave={(phrases) =>
-                void requestReview('skill.preference', {
-                  revision,
-                  name: state.detail!.skill.id,
-                  preference: 'say_to_run',
-                  value: phrases,
-                })
-              }
-            />
-          )}
           <pre className="text-preview settings-skill-instructions">
             {state.detail.skill.instructions}
           </pre>
@@ -1174,7 +1158,7 @@ export default function SkillsSettings({
         </Surface>
       )}
 
-      {state.editor && (
+      {editing && state.editor && (
         <Surface elevated>
           <h2>
             {state.editor.mode === 'create' ? 'Create skill' : 'Edit skill'}

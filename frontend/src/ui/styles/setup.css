@@ -408,6 +408,10 @@
   font-weight: var(--weight-semibold);
   letter-spacing: -0.02em;
 }
+/* It takes the focus when a step opens; there is nothing to press on it. */
+.first-run-header h1:focus {
+  outline: none;
+}
 .first-run-header p {
   margin: 6px 0 0;
   color: var(--text-secondary);

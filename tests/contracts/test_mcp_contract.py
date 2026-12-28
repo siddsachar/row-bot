@@ -194,7 +194,9 @@ def test_a_change_that_uses_credits_follows_both_rules_in_every_access(monkeypat
     assert under("read_only", paid)[0] is False
     assert under("ask", paid)[:3] == (True, True, False)
     *full, saved = under("full", paid)
-    assert name in saved["run_without_asking"] and full == [True, True, True]
+    assert full == [True, True, True]
+    # 5.5 runs what is listed there with no card, credits or not: after going back it asks every time instead.
+    assert name not in saved["run_without_asking"]
     assert presets.current(saved) == "full" and presets.actual(saved, name) == "first"
     assert under("full", paid, choice="use")[:3] == (True, False, False)
     # Full access given before its way said so: the same, from now on.

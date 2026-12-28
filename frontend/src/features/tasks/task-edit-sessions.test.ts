@@ -158,7 +158,7 @@ it('never evicts dirty or uncertain sessions at capacity and exposes explicit re
   owner.dispose();
 });
 
-it('purges private drafts and pending command holders on authentication loss and denies late settlement', async () => {
+it('purges private drafts and pending command holders for another Row-Bot and denies late settlement', async () => {
   const { owner, controller, state, emit } = fixture();
   const entry = owner.open('task')!;
   entry.session.get('draft', '');
@@ -168,16 +168,17 @@ it('purges private drafts and pending command holders on authentication loss and
   const operation = entry.session.run(() => entry.edits.create(fields));
   state.handshake = null;
   emit();
+  expect(entry.session.get('draft', '')).toBe('Private draft');
+  state.handshake = {
+    client_session_id: 'next',
+    server_epoch: 'epoch',
+    instance_id: 'another-instance',
+  };
+  emit();
   expect(entry.session.get('draft', '')).toBe('');
   expect(entry.session.getMeta().active).toBe(false);
   expect(owner.hasRetained()).toBe(false);
   expect(owner.getSnapshot().drafts).toEqual([]);
-  state.handshake = {
-    client_session_id: 'next',
-    server_epoch: 'epoch',
-    instance_id: 'instance',
-  };
-  emit();
   response.resolve({ status: 'completed', task_id: 'task', task_saved: true });
   await expect(operation).rejects.toMatchObject({
     code: 'authentication_required',

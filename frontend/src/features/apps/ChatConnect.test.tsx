@@ -172,6 +172,58 @@ it('connects only through the app’s own consent sheet, as the catalog names it
   );
 });
 
+it('shows a sign-in left waiting again when the person comes back to the chat, with Stop (U46)', async () => {
+  const waiting: InstallPlan = {
+    ...review,
+    plan_id: 'c1c1c1c1-0000-4000-8000-000000000046',
+    state: 'paused',
+    pause: 'sign_in',
+    current_step: 'sign_in',
+    steps: [
+      { ...review.steps[0], state: 'done' },
+      {
+        id: 'sign_in',
+        type: 'sign_in',
+        state: 'waiting',
+        title: 'Sign in to Notion',
+        message: '',
+        sign_in: {
+          method: 'oauth_dcr',
+          authorization_url: null,
+          delivery: 'device',
+          received: false,
+          device: {
+            user_code: 'WDJB-MJHT',
+            verification_uri: 'https://auth.example.test/device',
+            verification_uri_complete: '',
+          },
+          expires_in: 200,
+        },
+      },
+    ],
+  };
+  const { controller } = show({
+    integrationDetail: vi.fn(async () => ({
+      ...detail(entry()),
+      plan: waiting,
+    })),
+    reviewInstallPlan: vi.fn(async () => waiting),
+    installPlan: vi.fn(async () => waiting),
+    cancelInstallPlan: vi.fn(async () => ({
+      ...waiting,
+      state: 'cancelled',
+      pause: null,
+    })),
+  });
+  expect(
+    await screen.findByText('Enter this code when it asks, then allow access.'),
+  ).toBeVisible();
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' })),
+  );
+  expect(controller.cancelInstallPlan).toHaveBeenCalledWith(waiting.plan_id);
+});
+
 it('offers Continue once the app is ready, and the request goes on in this chat', async () => {
   const { onContinue } = show({
     integrationDetail: vi.fn(async () =>

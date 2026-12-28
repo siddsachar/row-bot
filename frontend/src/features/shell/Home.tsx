@@ -46,7 +46,7 @@ import { PhonePlace } from './PhonePlace';
 import '../../ui/styles/phone-home.css';
 import ForYou from '../proactive/ForYou';
 import ResourceSetup from './ResourceSetup';
-import { setupDeferred } from './setup-later';
+import { setupDeferred, setupDone } from './setup-later';
 import { loadedPage } from './loaded-page';
 import { saveProblem, useSaveFile } from './save-file';
 import KnowledgeEditorDialog from '../knowledge/KnowledgeEditorDialog';
@@ -274,7 +274,7 @@ export default function Home({
   // Until a default model exists, opening Row-Bot opens Setup (decision 10).
   // Only the plain Home address does: a deep link, a Home tab or "Set up
   // later" always lands where it points, on phones and remote devices too.
-  const gated = !requestedTab && !setupDeferred();
+  const gated = !requestedTab && !setupDeferred(state.handshake?.instance_id);
   const [gateChecked, setGateChecked] = useState(
     !gated || (identity !== null && setUp.get(controller) === identity),
   );
@@ -347,7 +347,10 @@ export default function Home({
       (value) => {
         if (value) setSetup(value);
         if (value?.needs_model) setUp.delete(controller);
-        else if (value) setUp.set(controller, identity);
+        else if (value) {
+          setUp.set(controller, identity);
+          setupDone();
+        }
         if (value?.needs_model && gated) navigate('/setup', { replace: true });
         else setGateChecked(true);
       },

@@ -7,7 +7,7 @@ import {
   Import,
   Layers,
   ListFilter,
-  MoreVertical,
+  MoreHorizontal,
   Network,
   Rows3,
   Settings,
@@ -276,7 +276,7 @@ export default function PhoneKnowledge(
             className="icon-action icon-action-sm"
             actions={more}
           >
-            <MoreVertical size={20} aria-hidden />
+            <MoreHorizontal size={20} aria-hidden />
           </Menu>
         </PhonePlaceActions>
       )}

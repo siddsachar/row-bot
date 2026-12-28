@@ -64,13 +64,14 @@ def _fetch(url: str, token: str, provider_id: str) -> dict[str, Any]:
     return answer if isinstance(answer, dict) else {}
 
 
-def borrow(provider_id: str) -> tuple[dict[str, str], dict[str, Any]]:
+def borrow(provider_id: str, *, keep: float = _KEEP_SECONDS) -> tuple[dict[str, str], dict[str, Any]]:
     """The lender's current access token for *provider_id*, with who it's for, and when it ends: never its refresh
-    or ID token. Raises ``SignInUnavailable`` when it isn't lending it now."""
+    or ID token. One asked for within *keep* seconds is given again. Raises ``SignInUnavailable`` when it isn't lending
+    it now."""
     now = time.monotonic()
     with _LOCK:
         kept = _BORROWED.get(provider_id)
-        if kept and now - kept[0] < _KEEP_SECONDS:
+        if kept and now - kept[0] < keep:
             return dict(kept[1]), dict(kept[2])
     lending = _lending()
     url, token = str(lending.get("url") or ""), str(lending.get("token") or "")

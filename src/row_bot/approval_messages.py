@@ -456,7 +456,27 @@ def _memory_says(memory: Mapping[str, Any]) -> tuple[list[str], bool]:
     return [text], whole and bool(text)
 
 
-_PARTS = {"memory_save": _memory_says, "price": _price_says, "change": _change_says, "sandbox_keep": _keep_says, "x_post": _post_says,
+def _file_change_says(change: Mapping[str, Any]) -> tuple[list[str], bool]:
+    """How much a file changes: what the stored card knows. Its text comes from memory (``_file_change_text``)."""
+    _counts, whole = _take(change, "added", "removed")
+    parts = [f"{verb} {count:,} line{'' if count == 1 else 's'}" for verb, key in (("adds", "added"), ("removes", "removed"))
+             if isinstance(count := change.get(key), int) and count > 0]
+    counted = all(isinstance(change.get(key, 0), int) for key in ("added", "removed"))
+    return [f"It {' and '.join(parts)}."] if parts else [], whole and counted
+
+
+def _file_change_text(item: Mapping[str, Any]) -> tuple[list[str], bool]:
+    """What a waiting card's file would change, as commands' text goes to a chat app: all of it, or there is no
+    Approve there. Nothing of an incognito chat's file is sent, nor is there any after Row-Bot restarted."""
+    from row_bot import waiting_changes
+
+    words = waiting_changes.words_of(str(item.get("binding") or ""), incognito=False)
+    if words is None:
+        return ["What changes in the file can't be shown here."], False
+    return ["\n\n".join(words)], True
+
+
+_PARTS = {"file_change": _file_change_says, "memory_save": _memory_says, "price": _price_says, "change": _change_says, "sandbox_keep": _keep_says, "x_post": _post_says,
           "payment": _payment_says, "sandbox": _sandbox_says, "setup": _setup_says, "card": _rule_card_says}
 
 
@@ -473,6 +493,9 @@ def _beside(item: Mapping[str, Any]) -> tuple[list[str], bool]:
             continue
         if key in _PARTS and isinstance(value, Mapping):
             said, all_there = _PARTS[key](value)
+            if key == "file_change":
+                text, shown = _file_change_text(item)
+                said, all_there = [*said, *text], all_there and shown
         elif key == "changed":
             said, all_there = ["This changed since you were last asked."], value is True
         elif key == "file_changes":  # Only that the description is a file's difference.
@@ -490,13 +513,42 @@ def _beside(item: Mapping[str, Any]) -> tuple[list[str], bool]:
     return [line for line in lines if line], whole
 
 
-def _item_words(item: Mapping[str, Any]) -> tuple[list[str], bool]:
-    """What one action does, in all its words, and whether they are all there."""
+def _said(item: Mapping[str, Any]) -> tuple[str, Mapping[str, object]]:
+    """An action's own words, an app's call with every field in full, and its arguments."""
     raw = item.get("args")
     args: Mapping[str, object] = raw if isinstance(raw, Mapping) else {"input": raw} if raw else {}
     said = str(item.get("description") or item.get("reason") or "").strip()
     if args and (short := approval_fields(args)) and short in said:  # An app's call: every field, none shortened.
         said = said.replace(short, approval_fields(args, max_chars=sum(map(len, _strings(args))) * 2 + 100_000))
+    return said, args
+
+
+# A text the action carries that its card must not leave out unsaid: longer than any name, path or setting.
+_LONG_TEXT = 180
+
+
+def said_in_full(item: Mapping[str, Any]) -> tuple[str, bool]:
+    """An action's own words for Review in the app, and whether nothing is missing from them. When Row-Bot shortened
+    them (an email's body, a long argument), or they leave out a long text the action carries, that follows in full."""
+    said, args = _said(item)
+    if is_cut(said):
+        return "\n".join([said, *_unnamed(said, args)]), not _cut_text(said, args)
+    if item.get("file_change"):  # Its text is shown as the change.
+        return said, True
+    card = "\n".join([said, *_strings({key: value for key, value in item.items() if key != "args"})])
+    if any(len(value) > _LONG_TEXT and not _names(card, value) for value in _strings(args)):
+        return "\n".join([said, *_unnamed(card, args)]), True
+    return said, True
+
+
+def is_cut(text: str) -> bool:
+    """Whether *text* shows a sign that Row-Bot shortened it. Dots of the person's own only mean one tap more."""
+    return bool(_BY_NAME_ONLY.search(text) or _CUT.search(text))
+
+
+def _item_words(item: Mapping[str, Any]) -> tuple[list[str], bool]:
+    """What one action does, in all its words, and whether they are all there."""
+    said, args = _said(item)
     question = str(item.get("question") or "").strip()
     lines = [question] if question and not _names(said, question) else []
     if said:

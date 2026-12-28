@@ -537,6 +537,10 @@ def test_a_watch_command_is_approved_once_when_set_and_runs_without_asking_again
     assert asked[0]["description"] == (f"Run `npm test` every 10 minutes in Row-Bot's workspace "
                                        f"({display_path(workspace_folder(create=False))}) while it watches "
                                        "(up to 24 h)")
+    from row_bot.application.approval_projection import project_approval_context
+
+    # The card asks in words, never "Allow Wait for?" (U32).
+    assert project_approval_context(asked[0])["question"] == "Run a command every 10 minutes to watch for a change?"
     record = _only(waits)
     assert record["spec"]["approval"]["approved_by"] == "approval"
     assert record["spec"]["approval"]["classification"]["read_only"] is False
@@ -564,8 +568,9 @@ def test_a_blocked_or_private_data_command_is_refused_at_every_level(waits, monk
 
     monkeypatch.setattr(approval_gate, "approval_check", lambda payload, **_: (None, ""))
     threads._set_thread_approval_mode(CHAT, level)
-    for refused in ("rm -rf /", f"Get-Content {os.environ['ROW_BOT_DATA_DIR']}/memory.db"):
-        assert _set(kind="watch", label="x", command=refused).startswith("BLOCKED: That command can't run here.")
+    for refused, words in (("rm -rf /", "That command would delete or empty a folder Row-Bot never deletes."),
+                           (f"Get-Content {os.environ['ROW_BOT_DATA_DIR']}/memory.db", "That command can't run here.")):
+        assert _set(kind="watch", label="x", command=refused).startswith(f"BLOCKED: {words}")
     assert waits.waiting(CHAT) == []
 
 

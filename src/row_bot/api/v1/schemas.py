@@ -194,6 +194,9 @@ class SubmitPayload(WireModel):
     buy_press: bool = False
     # The sending device's IANA zone ("Europe/London"): "local time" in this turn means it (M10).
     time_zone: str | None = Field(default=None, max_length=64)
+    # The most this turn may run at: the level of the chat it is sent for, from the Row-Bot that made this sandbox.
+    # It only ever narrows the conversation's own.
+    level_limit: Literal["block", "approve", "auto", "full"] | None = None
 
 
 class RenamePayload(WireModel):
@@ -1568,7 +1571,8 @@ class GitHubAccessSnapshot(WireModel):
         "secondary_limited",
         "offline",
     ]
-    credential_source: Literal["none", "environment", "github_sign_in", "keyring", "github_cli"]
+    # ``lent``: in a sandbox, by the Row-Bot that made it.
+    credential_source: Literal["none", "environment", "github_sign_in", "keyring", "github_cli", "lent"]
     connected: bool
     anonymous_ok: bool
     cli_installed: bool
@@ -2900,7 +2904,26 @@ class MigrationSource(WireModel):
     place: str | None = Field(default=None, max_length=64)
 
 
-class MigrationSources(WireModel):
+class KeptKey(WireModel):
+    """An old key of the person's that an import replaced, still kept as a backup. Never the key itself."""
+
+    kept_as: str = Field(min_length=1, max_length=256)
+    name: str = Field(max_length=200)
+    kept_at: str = Field(default="", max_length=64)
+    # The same key is the one in use now: only its backup can still be deleted.
+    in_use: bool = False
+
+
+class KeptKeys(WireModel):
+    kept_keys: list[KeptKey] = Field(default_factory=list, max_length=256)
+
+
+class KeptKeyRequest(WireModel):
+    kept_as: str = Field(min_length=1, max_length=256)
+    operation: Literal["restore", "delete"]
+
+
+class MigrationSources(KeptKeys):
     sources: list[MigrationSource] = Field(max_length=4)
 
 
@@ -2990,6 +3013,8 @@ class MigrationReplacedKey(WireModel):
     id: str = Field(max_length=128)
     name: str = Field(max_length=128)
     restored: bool = False
+    # Its backup is still in the key store. When it isn't, the old key can't be put back.
+    available: bool = True
 
 
 class MigrationKeyRestoreRequest(WireModel):
@@ -3284,10 +3309,12 @@ class SettingsDownload(WireModel):
     """A download one Settings button starts: its size, and how far it is while it runs."""
 
     field: Literal["tts.install", "whisper.install", "sensevoice.install", "computer_use.install",
-                   "local_model.download", "local_model.repair"]
+                   "browser.install", "local_model.download", "local_model.repair"]
     total_bytes: int = Field(ge=1)
     done_bytes: int = Field(ge=0)
     running: bool
+    # The size isn't known to the megabyte: "about 300 MB".
+    about: bool = False
 
 
 class SettingsDownloadsView(WireModel):
@@ -7554,6 +7581,9 @@ class RowBotSandboxView(WireModel):
     needs_model: bool = False
     # The person's sign-ins it may use, by name (SB4): copied into its own keychain entry when it was made.
     sign_ins: list[str] = Field(max_length=64)
+    # The person's GitHub sign-in: lent to it (``on``), or not (``off``), which its menu switches at any time; ``none``
+    # when this Row-Bot has none to lend.
+    github: Literal["on", "off", "none"] = "none"
     # Those lent to it that it can't use now, and why.
     sign_in_problems: list[RowBotSignInProblem] = Field(default_factory=list, max_length=64)
     # When it was saved as its starting point (X3), where Reset goes back to; none: Reset goes back to how it began.
@@ -7580,11 +7610,13 @@ class SandboxStanding(WireModel):
     waiting: list[SandboxWaiting] = Field(max_length=50)
     # One of those is a real payment.
     payment: bool
+    # The loosest level anything there may run at: new chats, its chats and its workflows.
+    level: Literal["block", "approve", "auto", "full"]
 
 
 class RowBotSignInView(WireModel):
     """One of the person's sign-ins a new sandbox may use (SB4), and how: an API key saved in this Row-Bot,
-    ``copied``; a ChatGPT or Grok sign-in, ``lent`` while the sandbox runs; or the Claude plan, used through the
+    ``copied``; a ChatGPT, Grok or GitHub sign-in, ``lent`` while the sandbox runs; or the Claude plan, used through the
     person's own Claude app and its own sign-in (``own_app``), never copied."""
     provider_id: str = Field(min_length=1, max_length=80)
     name: str = Field(min_length=1, max_length=80)
@@ -7601,8 +7633,8 @@ class RowBotSignInProblem(WireModel):
 
 class RowBotSandboxPage(WireModel):
     items: list[RowBotSandboxView] = Field(max_length=500)
-    # The person's sign-ins a new one may use: keys copied, ChatGPT or Grok lent, the Claude plan through their own
-    # Claude app (no Claude credential is ever read or copied).
+    # The person's sign-ins a new one may use: keys copied, ChatGPT, Grok or GitHub lent, the Claude plan through
+    # their own Claude app (no Claude credential is ever read or copied).
     sign_ins: list[RowBotSignInView] = Field(max_length=64)
     # False inside a sandbox: a sandbox starts no sandboxes of its own.
     available: bool
@@ -8543,6 +8575,8 @@ class ProviderCredentialState(WireModel):
 
 class ProviderSettingsSnapshot(ProviderCredentialState):
     display_name: str = Field(max_length=256)
+    # Older keys of this provider's that an import replaced, each still kept as a backup.
+    kept_keys: list[KeptKey] = Field(default_factory=list, max_length=256)
 
 
 class ProviderSettingsReviewRequest(WireModel):
@@ -9077,6 +9111,8 @@ class ApprovalPayload(WireModel):
     # person's input, never an approval of an action.
     answers: list[ApprovalAnswer] | None = Field(default=None, max_length=4)
     edit: XPostEdit | None = None
+    # The most the conversation's turn may go on at, as a message's.
+    level_limit: Literal["block", "approve", "auto", "full"] | None = None
 
 
 class DeckSetupPayload(WireModel):
@@ -9234,6 +9270,9 @@ class ArtifactEditPayload(WireModel):
     notes: str | None = Field(default=None, max_length=32768)
     element_id: str | None = Field(default=None, min_length=1, max_length=256)
     text: str | None = Field(default=None, max_length=32768)
+    # The text when the person began typing over it. While it still reads that, their edit is saved
+    # even if something else in the design was changed meanwhile.
+    expected_text: str | None = Field(default=None, max_length=32768)
     snapshot_id: str | None = Field(
         default=None,
         min_length=1,
@@ -10720,8 +10759,8 @@ class SettingChange(WireModel):
     where: str = Field(default="", max_length=200)
     # The row in the app ("/settings/knowledge#dream-cycle"); "" when it has no row (a chat's own model).
     href: str = Field(default="", max_length=200, pattern=r"^(/settings/[A-Za-z0-9/?=&#._:-]{0,189})?$")
-    before: str = Field(default="", max_length=240)
-    after: str = Field(min_length=1, max_length=240)
+    before: str = Field(default="", max_length=1_000_100)
+    after: str = Field(min_length=1, max_length=1_000_100)
     # Set for an action (run, open, restart), never guessed: its card reads as that action, not "Change …?".
     action: SettingAction | None = None
 
@@ -10810,9 +10849,9 @@ class GenerationActivity(WireModel):
 
 
 class GenerationWait(WireModel):
-    """Before a local model's first word: it is loading into memory, or reading the message (P1-6c)."""
+    """Before a local model's first word: it is being checked, loading into memory, or reading the message (P1-6c)."""
 
-    phase: Literal["loading", "reading"]
+    phase: Literal["checking", "loading", "reading"]
 
 
 class SandboxAsking(WireModel):
@@ -12566,14 +12605,22 @@ class ApprovalView(WireModel):
     expires_at: str | None = Field(default=None, max_length=80)
     summary: str | None = Field(default=None, max_length=4096)
     action_label: str = Field(default="Requested action", max_length=180)
-    reason: str = Field(default="", max_length=16384)
-    # Every action one yes covers, when several are asked together: the card names each.
-    actions: list[Annotated[str, StringConstraints(min_length=1, max_length=16384)]] = Field(default_factory=list,
-                                                                                             max_length=200)
+    # At most 16,000 characters on a card, and all of it with whole=true.
+    reason: str = Field(default="", max_length=1_000_100)
+    # Every action one yes covers, when several are asked together: the card names each (200, or 5,000 with whole=true).
+    actions: list[Annotated[str, StringConstraints(min_length=1, max_length=1_000_100)]] = Field(
+        default_factory=list, max_length=5000)
     # Asked again because what it asks changed after the person answered.
     changed: bool = False
     # Its reason (or each action) is a file and its difference, line by line: shown as code.
     file_changes: bool = False
+    # Not all that it asks: whole=true gives the rest, and what its files would change. With whole=true, only what
+    # Row-Bot itself had shortened. Nothing is approved where it is cut, but where it was read whole.
+    cut: bool = False
+    # What the files it saves, edits or adds to would become, line by line; with whole=true only, never streamed or
+    # stored.
+    changes: list[Annotated[str, StringConstraints(max_length=1_100_000)]] = Field(default_factory=list,
+                                                                                   max_length=5000)
     risk_class: Literal["low", "medium", "high", "critical", "unknown"] = "unknown"
     scope: str = Field(default="", max_length=1024)
     safe_argument_summary: str = Field(default="", max_length=1024)
@@ -12587,13 +12634,13 @@ class ApprovalView(WireModel):
     # Under Auto: why the reviewer asked the person rather than approving ("The reviewer asked you: …").
     reviewer_reason: str = Field(default="", max_length=240)
     # The card's question in Row-Bot's own words, when the action has one.
-    question: str = Field(default="", max_length=240)
+    question: str = Field(default="", max_length=1_000_100)
     # A one-time download's card: its approve button reads this ("Download", "Install"), the other "Not now".
     approve_verb: Literal["", "Download", "Install"] = ""
     # Row-Bot's questions with options (N4): a question card, answered (approval.resolve with answers) or skipped.
     questions: list[ApprovalQuestion] = Field(default_factory=list, max_length=4)
     # A memory write in an incognito chat (N11): the exact text to save, Save or Don't save, the person's alone.
-    memory_text: str = Field(default="", max_length=4096)
+    memory_text: str = Field(default="", max_length=1_000_100)
     # The folder a command runs in, by its name only, never its path (U7).
     folder: str = Field(default="", max_length=120)
     # A post, reply, quote or delete on X (N7): exactly what goes out, and as which account.
@@ -12821,7 +12868,9 @@ class SlashCommandResult(WireModel):
 class ConversationModelStatus(WireModel):
     """What the composer's model pill says about the conversation's model."""
 
-    state: Literal["ready", "unavailable", "missing"]
+    # "checking": Row-Bot hasn't checked this server's model yet, or is checking it. A message can be sent: its
+    # turn waits for the check.
+    state: Literal["ready", "checking", "unavailable", "missing"]
     reason: str = Field(default="", max_length=256)
     fix: Literal["reconnect", "choose"] | None = None
     # A server the person runs (Ollama, or an endpoint they marked Local/private): its models load on demand
@@ -12906,6 +12955,23 @@ class DelegatedActivityView(WireModel):
 
 class DraftView(WireModel):
     conversation_id: OpaqueId
+    revision: str = Field(max_length=128)
+    text: str = Field(max_length=200000)
+    attachments: list[AttachmentView] = Field(max_length=32)
+    # An incognito chat's text from before it stayed in its window: one window may take it (``DraftHandover``).
+    waiting: bool = False
+
+
+class DraftHandoverRequest(WireModel):
+    claim: UUID
+    # The revision this window now holds; empty asks for the text.
+    kept: str = Field(default="", max_length=128)
+
+
+class DraftHandover(WireModel):
+    """``yours``: the text, to keep and confirm; ``taken``: it is this window's alone; ``elsewhere``: another's."""
+    conversation_id: OpaqueId
+    status: Literal["yours", "taken", "elsewhere", "none"]
     revision: str = Field(max_length=128)
     text: str = Field(max_length=200000)
     attachments: list[AttachmentView] = Field(max_length=32)
@@ -13616,6 +13682,7 @@ class IntegrationEntry(WireModel):
     enabled: bool
     required: bool = True
     account_label: str = Field(max_length=128)
+    account_unchecked: bool = False
     compatibility: Literal["supported", "partial", "unsupported", "not_inspected"]
     evidence: Literal["listed", "inspected"]
     tested_with_row_bot: bool
