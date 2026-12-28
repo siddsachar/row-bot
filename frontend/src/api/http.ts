@@ -993,7 +993,9 @@ export class HttpTransport implements ClientTransport {
       | 'reset-to-pack'
       | 'save'
       | 'save-restart'
-      | 'stop-use',
+      | 'stop-use'
+      | 'lend-github'
+      | 'stop-github',
   ) {
     return wire.actOnRowBotSandbox(
       this.base,

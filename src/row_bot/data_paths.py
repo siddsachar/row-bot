@@ -155,7 +155,8 @@ def display_path(path: Path | str) -> str:
 
 def private_data_dirs() -> list[Path]:
     """Row-Bot's data folder, and the server secrets folder when one is in use (a self-hosted install's keys);
-    in a sandbox (5.3.1 B4), the real data folder it was started from too."""
+    in a sandbox (5.3.1 B4), the real data folder it was started from too, and where this computer's tools keep the
+    person's sign-ins (``sandbox_places.login_places``)."""
     from row_bot.secret_store import server_secrets_dir
 
     folders = [get_row_bot_data_dir(create=False)]
@@ -164,7 +165,9 @@ def private_data_dirs() -> list[Path]:
         folders.append(secrets_dir)
     parent = str(os.environ.get("ROW_BOT_SANDBOX_OF") or "").strip()
     if parent:
-        folders.append(Path(parent))
+        from row_bot.sandbox_places import login_places
+
+        folders += [Path(parent), *login_places()]
     return folders
 
 

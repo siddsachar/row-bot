@@ -85,7 +85,10 @@ def _frame(value: Any) -> bytes:
 
 def _worker_environment(directory: Path) -> dict[str, str]:
     allowed = {"SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "PATH", "SYSTEMDRIVE"}
+    from row_bot import sandbox_places
+
     environment = {key: value for key, value in os.environ.items() if key.upper() in allowed}
+    environment.update(sandbox_places.kept(os.environ))  # In a sandbox: signed in to nothing there either.
     environment.update({"HOME": str(directory), "USERPROFILE": str(directory),
         "APPDATA": str(directory), "LOCALAPPDATA": str(directory), "TEMP": str(directory),
         "TMP": str(directory), "PYTHONNOUSERSITE": "1", "PYTHONDONTWRITEBYTECODE": "1",

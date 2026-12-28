@@ -962,6 +962,27 @@ it('saves a server on this computer under its own free id and checks it at once'
   expect(await screen.findByText('Endpoint probe finished.')).toBeVisible();
 });
 
+it('says its link is used up once the form is saved or closed, not while it is filled in', async () => {
+  for (const close of ['Save', 'Cancel']) {
+    const onAutoAdded = vi.fn();
+    const { unmount } = render(
+      <ProviderConfiguration
+        {...options()}
+        compact
+        autoAdd
+        addProfile="vllm"
+        onAutoAdded={onAutoAdded}
+      />,
+    );
+    await screen.findByLabelText('Endpoint id');
+    expect(onAutoAdded).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: close }));
+    await waitFor(() => expect(onAutoAdded).toHaveBeenCalledOnce());
+    expect(screen.queryByLabelText('Endpoint id')).toBeNull();
+    unmount();
+  }
+});
+
 it('opens a plain form for a type it doesn’t know, and no guide on a computer', async () => {
   const props = options();
   render(

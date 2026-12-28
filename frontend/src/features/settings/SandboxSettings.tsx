@@ -99,7 +99,8 @@ export function SandboxSettings() {
  * The sign-ins section's line (SB4): copied keys go on Delete; each switch
  * says how its sign-in reaches the sandbox (a key is copied in, a ChatGPT or
  * Grok sign-in is lent while it runs, the Claude plan is the person's own
- * Claude app with its own sign-in).
+ * Claude app with its own sign-in). GitHub's says that it reaches a real
+ * account; it can also be lent later, from the sandbox's More menu.
  */
 const SIGN_IN_HOW = {
   copied: 'Key copied in',
@@ -244,7 +245,11 @@ export function SandboxPanel({
                 key={item.provider_id}
                 layout="inline"
                 label={item.name}
-                help={SIGN_IN_HOW[item.how ?? 'copied']}
+                help={
+                  item.provider_id === 'github'
+                    ? 'Lent while it runs, never copied. What it does on GitHub is real.'
+                    : SIGN_IN_HOW[item.how ?? 'copied']
+                }
                 control={
                   <Toggle
                     label={`Lend ${item.name}`}

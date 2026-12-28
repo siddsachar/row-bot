@@ -171,6 +171,30 @@ def test_a_silent_provider_still_times_out_when_it_should() -> None:
             cancellable_http_client(timeout=0.8).post(url, json={})
 
 
+@pytest.mark.parametrize("mid_stream", [False, True], ids=["waiting for headers", "mid-stream"])
+def test_stop_doesnt_wait_for_a_server_too_busy_to_notice(mid_stream: bool) -> None:
+    """A local model server working on the prompt never looks at its connection, so it doesn't hang up on Stop."""
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        first, scope = threading.Event(), CancellationScope()
+        worker, outcome = _under_scope(lambda: _read_stream(
+            cancellable_http_client(timeout=30), f"http://127.0.0.1:{server.getsockname()[1]}/v1/chat", first), scope)
+        connection, _address = server.accept()
+        with connection:
+            assert connection.recv(65536)
+            if mid_stream:
+                connection.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\ndata: first\n\n")
+                assert first.wait(PROMPTLY)
+
+            scope.cancel("user")
+            worker.join(PROMPTLY)
+
+            assert not worker.is_alive()
+            if mid_stream:  # An error on Windows; elsewhere a stream without a length just ends.
+                assert outcome.get("result") == [b"data: first\n\n"] or isinstance(outcome.get("error"), httpx.TransportError)
+            else:
+                assert isinstance(outcome.get("error"), RequestStopped)
+
+
 def test_a_request_stopped_before_it_is_sent_raises_the_clients_own_error() -> None:
     class SdkStopped(RequestStopped):
         pass

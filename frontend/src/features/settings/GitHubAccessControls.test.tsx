@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { ClientController } from '../../api/controller';
@@ -244,6 +250,41 @@ it('keeps the token field in the folded guide when connected through the CLI', a
   fireEvent.click(screen.getByText('How to set up GitHub'));
   expect(
     screen.getByRole('button', { name: 'Add GitHub token' }),
+  ).toBeVisible();
+});
+
+it('in a sandbox says how to lend it GitHub, and whose sign-in it uses once lent', async () => {
+  const inSandbox = (controller: ReturnType<typeof fake>) => {
+    const state = {
+      handshake: { authentication_kind: 'local_owner', sandbox: true },
+    };
+    controller.getSnapshot = () => state;
+  };
+  page(
+    {},
+    {
+      credential_source: 'none',
+      state: 'not_configured',
+      cli_installed: false,
+    },
+    inSandbox,
+  );
+  expect(
+    await within(githubRow()).findByText(
+      /isn’t lent to this sandbox\. To lend it, open Settings › Data › Sandboxes/,
+    ),
+  ).toBeVisible();
+  expect(
+    screen.queryByRole('button', { name: 'Sign in with the GitHub CLI' }),
+  ).toBeNull();
+  cleanup();
+  page(
+    { configured: true, authentication_state: 'connected' },
+    { credential_source: 'lent', connected: true, state: 'connected' },
+    inSandbox,
+  );
+  expect(
+    await within(githubRow()).findByText('Lent by your own Row-Bot'),
   ).toBeVisible();
 });
 
