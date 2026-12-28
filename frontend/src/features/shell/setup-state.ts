@@ -4,6 +4,7 @@ import type {
   ResourceChoice,
 } from '../../api/types';
 import { isCommandReceipt } from '../../api/types';
+import { clientError } from '../../api/errors';
 
 export type SetupDraft = {
   kind: 'artifact' | 'workspace';
@@ -198,6 +199,18 @@ export class SetupSessions {
       return;
     this.update(key, generation ? { generationReceipt: receipt } : { receipt });
   }
+  /** Row-Bot has no record of this one: nothing was made, and what was filled in can go again. */
+  release(key: string, command: string, generation = false): void {
+    const current = this.read(key);
+    if ((generation ? current.generationId : current.commandId) !== command)
+      return;
+    this.update(
+      key,
+      generation
+        ? { generationId: null, generationReceipt: null }
+        : { commandId: null, receipt: null },
+    );
+  }
   reset(key: string): void {
     const current = this.read(key);
     if (
@@ -218,3 +231,53 @@ export class SetupSessions {
   }
 }
 export const setupSessions = new SetupSessions(() => window.sessionStorage);
+
+type AskedSetup = {
+  commandId: string;
+  submissionId: string;
+  content: string;
+  lost: boolean;
+};
+const asked = new Map<string, AskedSetup>();
+/** On their way now: having no record of one of these says nothing yet. */
+export const setupsOut = new Set<string>();
+
+/** The ids for a setup. One lost on its way goes again under the same ones, so it can't be made twice. */
+export function askSetup(
+  scope: string,
+  content: string,
+  generation = false,
+): AskedSetup {
+  const place = `${scope} ${generation}`;
+  const before = asked.get(place);
+  const now =
+    before?.lost && before.content === content
+      ? { ...before, lost: false }
+      : {
+          commandId: crypto.randomUUID(),
+          submissionId: crypto.randomUUID(),
+          content,
+          lost: false,
+        };
+  asked.set(place, now);
+  return now;
+}
+
+/** Lets go of a setup Row-Bot never got; whether it did. */
+export function letGo(
+  scope: string,
+  command: string,
+  cause: unknown,
+  generation = false,
+): boolean {
+  if (clientError(cause).code !== 'not_found' || setupsOut.has(command))
+    return false;
+  try {
+    setupSessions.release(scope, command, generation);
+  } catch {
+    return false;
+  }
+  const mine = asked.get(`${scope} ${generation}`);
+  if (mine?.commandId === command) mine.lost = true;
+  return true;
+}

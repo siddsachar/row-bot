@@ -250,6 +250,8 @@ BROWSER_NIGHTLY_SPECS = (
     "home-overview", "learning-jobs", "learning-practice", "learning-runs-in", "library-loading", "local-model-sheet",
     "memory-import", "memory-review", "narration", "pasted-keys", "payments", "sandbox-outbox", "voice-cloud-speech",
     "evidence-safety", "copy-diagnostics", "text-files",
+    # Presses whose request or answer the line lost, on the computer and a phone (sets its own sizes).
+    "lost-line",
 )
 # Apps in chat connect fake apps and run fake turns: a backend of their own, so no other spec sees them.
 BROWSER_APPS_SPECS = ("apps-in-chat", "app-views")

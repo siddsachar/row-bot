@@ -11700,6 +11700,8 @@ class ProjectList(WireModel):
 
 class ProjectCreateRequest(WireModel):
     name: ProjectName
+    # Chosen by the page: the same one again, after a lost answer, makes no second project.
+    project_id: UUID | None = None
     icon: str = Field(default="", max_length=32)
     colour: ProjectColour = ""
     description: str = Field(default="", max_length=200)

@@ -28,8 +28,16 @@ import type {
   WriteTarget,
 } from '../../api/types';
 import { clientError, rejectedBeforeRunning } from '../../api/errors';
+import { networkFailure } from '../../api/network-failure';
 import { usePlace } from '../../api/place';
 import { unbindWithUndo } from './resource-unbind';
+import {
+  NeverSentError,
+  sendKept,
+  settleKept,
+  stillGoes,
+  useOnceBack,
+} from './unanswered';
 import { DELETE_WORDS, deleteWithUndo } from './delete-with-undo';
 import { useClientState, useRuntime } from '../../runtime';
 import type { FilePickerOptions } from '../../platform/types';
@@ -423,6 +431,13 @@ const signInFrom = (reason: string) =>
 const neverRan = (error: ClientError, checking: boolean) =>
   rejectedBeforeRunning(error) && !(checking && error.code === 'not_found');
 
+/** Whether the box still says what was sent from it: only then may it go again by itself. */
+const sameDraft = (now: SentDraft, then: SentDraft) =>
+  now.text === then.text &&
+  now.attachments.map((item) => item.attachment_ref).join() ===
+    then.attachments.map((item) => item.attachment_ref).join();
+type SentDraft = { text: string; attachments: { attachment_ref: string }[] };
+
 export default function Conversation({
   onPanel,
   completedDesignId,
@@ -452,7 +467,7 @@ export default function Conversation({
   newChatOpening?: boolean;
   focusConversationId?: string | null;
   onComposerFocused?: () => void;
-  firstPrompt?: { conversationId: string; text: string } | null;
+  firstPrompt?: { conversationId: string; text: string; at: number } | null;
   onFirstPromptConsumed?: (conversationId: string) => void;
   /** Legacy alias for contextPlacement="compact". */
   compactContext?: boolean;
@@ -679,6 +694,7 @@ export default function Conversation({
   const [openingPrompt, setOpeningPrompt] = useState<{
     conversationId: string;
     text: string;
+    at: number;
     /** An approval just answered: the message goes once the turn has moved on from it. */
     answered?: string;
   } | null>(null);
@@ -686,6 +702,7 @@ export default function Conversation({
   const [forkPrompt, setForkPrompt] = useState<{
     conversationId: string;
     text: string;
+    at: number;
   } | null>(null);
   useEffect(() => {
     receiptAlive.current = true;
@@ -1082,6 +1099,15 @@ export default function Conversation({
           }
         : null;
   const stillUnknown = toCheck?.claim.commandId === checked;
+  // Lost on its way: found out once Row-Bot can be reached. One this page sent goes again; one from before a
+  // reload is only asked about.
+  useOnceBack(
+    state.status === 'ready',
+    toCheck ? toCheck.claim.commandId : '',
+    () => {
+      if (toCheck && !busy && !receiptOperation.current) void check(toCheck);
+    },
+  );
   const composerStateReason = checkSteering
     ? 'Checking whether your waiting message went through before another message can be sent.'
     : checkSubmit
@@ -1406,6 +1432,27 @@ export default function Conversation({
     });
   }
 
+  const skillReceipt = (claim: PendingCommand) =>
+    controller.receipt(claim.commandId).catch((cause: unknown) => {
+      if (clientError(cause).code === 'not_found') return null;
+      throw cause;
+    });
+  // Back after a lost line, what became of a skill change is found out without a press.
+  useOnceBack(
+    state.status === 'ready',
+    pendingSkill && !composerBusy ? pendingSkill.commandId : '',
+    () => {
+      if (!pendingSkill) return;
+      void skillReceipt(pendingSkill).then(
+        (receipt) => {
+          if (receipt?.status === 'admitting') return;
+          commandReceipts.clear(skillKey, pendingSkill.commandId);
+          void controller.refreshWorkspace();
+        },
+        () => undefined,
+      );
+    },
+  );
   async function skillAction(
     skillActionName: 'activate' | 'remove' | 'reset',
     skillId = '',
@@ -1421,25 +1468,31 @@ export default function Conversation({
     setComposerBusy(true);
     try {
       let claim: PendingCommand | null = commandReceipts.read(skillKey);
-      const checking = Boolean(claim);
+      // Whether the last change went through. One Row-Bot never got is let go: this press counts.
+      const known = claim && (await skillReceipt(claim));
+      const checking = Boolean(known);
+      if (claim && !known) {
+        commandReceipts.clear(skillKey, claim.commandId);
+        claim = null;
+      }
       if (!claim) {
         claim = { commandId: crypto.randomUUID(), steeringId: null };
         commandReceipts.reserve(skillKey, claim);
         setSkillClaim({ key: skillKey, claim });
       }
-      const receipt = checking
-        ? await controller.receipt(claim.commandId)
-        : await controller.intent(
-            id,
-            'conversation.skills',
-            {
-              action: skillActionName,
-              composer_revision: composerSnapshot.composer_revision,
-              skill_id: skillId,
-            },
-            state.conversation.revision,
-            claim.commandId,
-          );
+      const receipt =
+        known ||
+        (await controller.intent(
+          id,
+          'conversation.skills',
+          {
+            action: skillActionName,
+            composer_revision: composerSnapshot.composer_revision,
+            skill_id: skillId,
+          },
+          state.conversation.revision,
+          claim.commandId,
+        ));
       if (receipt.command_id !== claim.commandId)
         throw { code: 'operation_uncertain' };
       if (receipt.status !== 'completed' && receipt.status !== 'accepted') {
@@ -1964,9 +2017,15 @@ export default function Conversation({
       receiptAlive.current &&
       controller.getSelectionVersion() === selectedVersion &&
       controller.getSnapshot().handshake?.instance_id === instance;
+    // The line went just after the press: kept like a message lost on its way, not dropped or refused.
+    const lineLost = () => {
+      const now = controller.getSnapshot();
+      return !now.handshake && now.status !== 'unauthorized';
+    };
     receiptOperation.current = true;
     setBusy(true);
     setError('');
+    const pressedAt = Date.now();
     let claim: PendingCommand | null = null;
     let checking = false;
     let sendControls = controls;
@@ -1980,7 +2039,17 @@ export default function Conversation({
         // A model or mode change that is still saving goes first, so this
         // message carries it and the revision it made (B109).
         await controller.controlsSettled?.(target);
-        if (!current()) return;
+        if (
+          !(
+            current() ||
+            (lineLost() &&
+              receiptAlive.current &&
+              controller.getSelectionVersion() === selectedVersion)
+          ) ||
+          !stillGoes(pressedAt)
+        )
+          return;
+        if (!tapped && (await saysArrived(target))) return;
         const latest = controller.getSnapshot();
         if (latest.workspace?.conversation_id === target)
           sendControls = latest.workspace.controls;
@@ -2044,6 +2113,7 @@ export default function Conversation({
           return;
         left = true;
         cleared = false;
+        controller.messageArrived?.(target, sent.commandId);
         const captured = submittedDraft.current;
         if (
           captured?.commandId === sent.commandId &&
@@ -2069,35 +2139,47 @@ export default function Conversation({
           }
         }
       };
+      // What didn't come from the box (Retry, a reply's button) can't have been changed in it.
+      const fromBox = cleared;
+      const submit = async () => {
+        if (lineLost()) throw networkFailure();
+        return controller.intent(
+          target,
+          'conversation.submit',
+          {
+            submission_id: sent.steeringId,
+            text,
+            attachment_refs: capturedDraft!.attachments.map(
+              (a) => a.attachment_ref,
+            ),
+            model_selection: sendControls!.model_selection,
+            write_targets: targets,
+            // Retry runs the last message again in place, never a second copy of it.
+            ...(retry ? { retry: true } : {}),
+            // A reply button's words: marked as the person's tap on that reply (never a note from Row-Bot).
+            // A surface's button: Row-Bot writes the message from that surface (never approval).
+            // A product card's Buy: the browser stops at the shop's payment with the basket ready.
+            ...(tapped
+              ? 'surface' in tapped
+                ? { surface_action: tapped.surface }
+                : 'buy' in tapped
+                  ? { buy_press: true }
+                  : { tapped_choice: tapped }
+              : {}),
+          },
+          sendRevision,
+          sent.commandId,
+          { onReceipt: leaveComposer },
+        );
+      };
       const receipt = checking
-        ? await controller.receipt(claim.commandId)
-        : await controller.intent(
-            target,
-            'conversation.submit',
-            {
-              submission_id: claim.steeringId,
-              text,
-              attachment_refs: capturedDraft!.attachments.map(
-                (a) => a.attachment_ref,
-              ),
-              model_selection: sendControls!.model_selection,
-              write_targets: targets,
-              // Retry runs the last message again in place, never a second copy of it.
-              ...(retry ? { retry: true } : {}),
-              // A reply button's words: marked as the person's tap on that reply (never a note from Row-Bot).
-              // A surface's button: Row-Bot writes the message from that surface (never approval).
-              // A product card's Buy: the browser stops at the shop's payment with the basket ready.
-              ...(tapped
-                ? 'surface' in tapped
-                  ? { surface_action: tapped.surface }
-                  : 'buy' in tapped
-                    ? { buy_press: true }
-                    : { tapped_choice: tapped }
-                : {}),
-            },
-            sendRevision,
-            claim.commandId,
-            { onReceipt: leaveComposer },
+        ? await settleKept(controller, sent.commandId)
+        : await sendKept(
+            sent.commandId,
+            submit,
+            () =>
+              !fromBox ||
+              sameDraft(controller.getDraft(target), capturedDraft!),
           );
       if (
         receipt.command_id !== claim.commandId ||
@@ -2124,7 +2206,10 @@ export default function Conversation({
       if (current()) {
         const safe = clientError(cause);
         if (cause instanceof ReceiptStorageError) setError(cause.message);
-        else if (claim && neverRan(safe, checking)) {
+        else if (claim && cause instanceof NeverSentError) {
+          dropClaim(scope, claim.commandId);
+          setError(cause.message);
+        } else if (claim && neverRan(safe, checking)) {
           // The server refused before anything ran (a message waiting, a
           // run in progress, no model...): nothing can be duplicated, so
           // the request is dropped instead of blocking the composer (B107).
@@ -2140,7 +2225,9 @@ export default function Conversation({
     } finally {
       // Not taken: back in its conversation's composer, even after switching away.
       restoreComposer();
-      if (claim) controller.releaseSending?.(target, claim.commandId);
+      // Still in doubt, a page opened after this one finds out, and takes the text out again.
+      if (claim && commandReceipts.read(scope)?.commandId !== claim.commandId)
+        controller.releaseSending?.(target, claim.commandId);
       receiptOperation.current = false;
       if (receiptAlive.current) setBusy(false);
     }
@@ -2160,6 +2247,7 @@ export default function Conversation({
             }
           : captured.value,
       );
+      controller.sendingBack?.(target, claim.commandId);
     }
   }
   /** Whether a file is still on its way, saying so: the message would go without it. */
@@ -2256,7 +2344,11 @@ export default function Conversation({
       outgoing.text.trim() &&
       (!historyReady || state.workspace?.conversation_id !== id)
     ) {
-      setOpeningPrompt({ conversationId: id, text: outgoing.text });
+      setOpeningPrompt({
+        conversationId: id,
+        text: outgoing.text,
+        at: Date.now(),
+      });
       return;
     }
     // "/goal Ship the docs", "/reasoning high", "/profile writer",
@@ -2404,6 +2496,7 @@ export default function Conversation({
         setOpeningPrompt({
           conversationId: target,
           text: controller.getDraft(target).text,
+          at: Date.now(),
           answered: approvalId,
         });
       else setError(problem.message);
@@ -2433,6 +2526,11 @@ export default function Conversation({
       return;
     }
     if (!historyReady || !workspaceOpen) return;
+    // Pressed too long ago: it stays in the box.
+    if (!stillGoes(openingPrompt.at)) {
+      setOpeningPrompt(null);
+      return;
+    }
     if (openingPrompt.answered && openingPrompt.answered === waitingId) {
       // A card that ran out of time leaves its turn waiting: the message takes its place.
       const late = setTimeout(() => sendOpeningPrompt(true), 3000);
@@ -2488,7 +2586,7 @@ export default function Conversation({
       return;
     firstPromptSent.current = id;
     onFirstPromptConsumed?.(id);
-    sendFirstPrompt();
+    if (stillGoes(firstPrompt.at)) sendFirstPrompt();
   }, [
     firstPrompt,
     id,
@@ -2524,7 +2622,7 @@ export default function Conversation({
     )
       return;
     setForkPrompt(null);
-    sendForkPrompt();
+    if (stillGoes(forkPrompt.at)) sendForkPrompt();
   }, [
     forkPrompt,
     id,
@@ -2620,14 +2718,17 @@ export default function Conversation({
       }
       setResumeClaim({ key: scope, claim });
       setError('');
+      const { commandId } = claim;
       const result = checking
-        ? await controller.receipt(claim.commandId)
-        : await controller.intent(
-            target,
-            'conversation.resume',
-            { model_selection: controls?.model_selection },
-            state.conversation!.revision,
-            claim.commandId,
+        ? await settleKept(controller, commandId)
+        : await sendKept(commandId, () =>
+            controller.intent(
+              target,
+              'conversation.resume',
+              { model_selection: controls?.model_selection },
+              state.conversation!.revision,
+              commandId,
+            ),
           );
       if (
         result.command_id !== claim.commandId ||
@@ -2652,7 +2753,10 @@ export default function Conversation({
       if (current()) {
         const safe = clientError(cause);
         if (cause instanceof ReceiptStorageError) setError(cause.message);
-        else if (claim && neverRan(safe, checking)) {
+        else if (claim && cause instanceof NeverSentError) {
+          dropClaim(scope, claim.commandId);
+          setError(cause.message);
+        } else if (claim && neverRan(safe, checking)) {
           dropClaim(scope, claim.commandId);
           setError(safe);
         } else setError(claim ? '' : safe);
@@ -2661,6 +2765,14 @@ export default function Conversation({
       receiptOperation.current = false;
       if (receiptAlive.current) setBusy(false);
     }
+  }
+  /** The text in the box is a message that arrived after all: it isn't sent again. */
+  async function saysArrived(target: string) {
+    if (!(await controller.arrivedMeanwhile?.(target))) return false;
+    overlay.notify(
+      'Your message had already arrived, so it wasn’t sent again.',
+    );
+    return true;
   }
   async function queueMessage() {
     if (!id || !steeringKey || busy || receiptOperation.current) return;
@@ -2692,6 +2804,7 @@ export default function Conversation({
           setUnknown({ key: submitKey, claim: submission });
           return;
         }
+        if (await saysArrived(target)) return;
         const captured = controller.getDraft(target);
         if (!captured.text.trim() || captured.text.length > 16000) {
           if (current())
@@ -2714,20 +2827,26 @@ export default function Conversation({
       setSteeringClaim({ key: scope, claim });
       setError('');
       const captured = steeringDraft.current;
+      const { commandId, steeringId } = claim;
       const result = checking
-        ? await controller.receipt(claim.commandId)
-        : await controller.intent(
-            target,
-            'conversation.steer',
-            {
-              steering_id: claim.steeringId,
-              text: captured!.value.text,
-              attachment_refs: captured!.value.attachments.map(
-                (item) => item.attachment_ref,
+        ? await settleKept(controller, commandId)
+        : await sendKept(
+            commandId,
+            () =>
+              controller.intent(
+                target,
+                'conversation.steer',
+                {
+                  steering_id: steeringId,
+                  text: captured!.value.text,
+                  attachment_refs: captured!.value.attachments.map(
+                    (item) => item.attachment_ref,
+                  ),
+                },
+                state.conversation!.revision,
+                commandId,
               ),
-            },
-            state.conversation!.revision,
-            claim.commandId,
+            () => sameDraft(controller.getDraft(target), captured!.value),
           );
       if (
         result.command_id !== claim.commandId ||
@@ -2765,7 +2884,10 @@ export default function Conversation({
       if (current()) {
         const safe = clientError(cause);
         if (cause instanceof ReceiptStorageError) setError(cause.message);
-        else if (claim && neverRan(safe, checking)) {
+        else if (claim && cause instanceof NeverSentError) {
+          dropClaim(scope, claim.commandId);
+          setError(cause.message);
+        } else if (claim && neverRan(safe, checking)) {
           dropClaim(scope, claim.commandId);
           setError(safe);
         } else setError(claim ? '' : safe);
@@ -2788,6 +2910,7 @@ export default function Conversation({
       return;
     }
     if (scope === submitKey) {
+      controller.releaseSending?.(id!, commandId);
       setUnknown(null);
       setPending(null);
     }
@@ -3837,6 +3960,9 @@ export default function Conversation({
   const retryLast = useCallback(() => retryAction.current(), []);
   // Edit and resend, Fork from here (B5): a new conversation from an earlier
   // message; this one stays as it is. A refusal rejects, for the row to say.
+  const forksAsked = useRef(
+    new Map<string, { commandId: string; revision: string }>(),
+  );
   const forkAction = useRef<
     (messageId: string, text?: string) => Promise<void>
   >(async () => undefined);
@@ -3845,17 +3971,31 @@ export default function Conversation({
       if (!id) return;
       const source = id;
       const snapshot = controller.getSnapshot();
-      const receipt = await controller.intent(
-        source,
-        'conversation.fork',
-        {
-          at_message_id: messageId,
-          mode: text === undefined ? 'fork' : 'edit',
-        },
-        snapshot.conversation?.id === source
-          ? snapshot.conversation.revision
-          : '0',
-      );
+      const mode = text === undefined ? 'fork' : 'edit';
+      // Pressed again after its answer was lost, it is the same fork: Row-Bot makes one.
+      const press = `${source} ${messageId} ${mode}`;
+      const identity = forksAsked.current.get(press) ?? {
+        commandId: crypto.randomUUID(),
+        revision:
+          snapshot.conversation?.id === source
+            ? snapshot.conversation.revision
+            : '0',
+      };
+      forksAsked.current.set(press, identity);
+      const receipt = await controller
+        .intent(
+          source,
+          'conversation.fork',
+          { at_message_id: messageId, mode },
+          identity.revision,
+          identity.commandId,
+        )
+        .catch((cause: unknown) => {
+          if (rejectedBeforeRunning(clientError(cause)))
+            forksAsked.current.delete(press);
+          throw cause;
+        });
+      forksAsked.current.delete(press);
       const fork = receipt.forked_conversation_id;
       if (receipt.status !== 'completed' || !fork)
         throw { code: receipt.code ?? 'operation_uncertain' };
@@ -3864,7 +4004,7 @@ export default function Conversation({
           text,
           attachments: receipt.draft_attachments ?? [],
         });
-        setForkPrompt({ conversationId: fork, text });
+        setForkPrompt({ conversationId: fork, text, at: Date.now() });
       }
       if (controller.getSnapshot().selectedConversationId !== fork)
         void controller.selectConversation(fork);

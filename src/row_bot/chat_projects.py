@@ -260,15 +260,17 @@ def memberships() -> dict[str, str]:
 
 @_publishes_live("projects")
 def create_project(name: str, *, icon: str = "", colour: str = "", description: str = "",
-                   instructions: str = "", defaults: dict | None = None) -> dict[str, Any]:
+                   instructions: str = "", defaults: dict | None = None,
+                   project_id: str | None = None) -> dict[str, Any]:
+    """Make a project. ``project_id``: the id its page chose, so asked again after a lost answer it is still one."""
     clean = _text(name, NAME_MAX)
     if not clean or colour not in COLOURS:
         raise ChatProjectError("invalid_command")
     now = _now()
-    project_id = str(uuid.uuid4())
+    project_id = str(uuid.UUID(str(project_id)) if project_id else uuid.uuid4())
     with closing(_connect()) as conn, conn:
         conn.execute(
-            "INSERT INTO chat_projects (id, name, icon, colour, description, instructions, defaults_json, "
+            "INSERT OR IGNORE INTO chat_projects (id, name, icon, colour, description, instructions, defaults_json, "
             "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (project_id, clean, _text(icon, ICON_MAX), colour, _text(description, DESCRIPTION_MAX),
              _text(instructions, INSTRUCTIONS_MAX, multiline=True),
