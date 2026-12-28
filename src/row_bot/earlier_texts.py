@@ -5,18 +5,19 @@ copies of memory.db that were made before a review or the first Dream Cycle (``m
 rest. For one memory, :func:`find` gives the sentences such a copy has and the memory lacks; the person picks the ones
 to put back, and :func:`add` puts them after what it says now. Nothing is ever replaced, and nothing happens by itself.
 
-Left out: what another memory says now, what a deleted memory said, and every sentence that went by a change made
-since (:func:`changed`): 5.6 loses none by itself, so somebody wanted that one gone. What went before that can't be
-told from a loss, so the page says it may include things the person removed.
+Left out: what another memory says now, what a deleted memory said (:func:`deleted`), and every sentence that went by
+a change made since, from this memory or another (:func:`changed`): 5.6 loses none by itself, so somebody wanted that
+one gone. What went before that can't be told from a loss, so the page says it may include things the person removed.
 
-``earlier_memory_texts.json`` in the data folder has the sentences that were dropped since, as hashes, and the
+``earlier_memory_texts.json`` in the data folder has the sentences of the copies that went since, as hashes, and the
 memories whose line the person doesn't want to see. Copies are read, never written, and only from this computer.
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import closing
 from dataclasses import dataclass
+from functools import lru_cache
 import hashlib
 import re
 import sqlite3
@@ -116,13 +117,44 @@ def _state() -> dict[str, Any]:
         value = kept_copies.read(kept_copies.folder(STATE)) or {}
     except FileNotFoundError:
         value = {}
-    dropped, hidden = value.get("dropped"), value.get("hidden")
+    dropped, hidden, gone = value.get("dropped"), value.get("hidden"), value.get("gone")
     return {"dropped": {key: list(ids) for key, ids in dropped.items() if isinstance(ids, list)}
-            if isinstance(dropped, dict) else {}, "hidden": list(hidden) if isinstance(hidden, list) else []}
+            if isinstance(dropped, dict) else {}, "hidden": list(hidden) if isinstance(hidden, list) else [],
+            "gone": list(gone) if isinstance(gone, list) else []}
 
 
 def _save(state: dict[str, Any]) -> None:
     kept_copies.write(kept_copies.folder(STATE), {"schema_version": 1, **state})
+
+
+@lru_cache(maxsize=1)
+def _all_sentences(_copies: tuple) -> dict[str, frozenset[str]]:
+    """The words of every sentence the copies have, by id. Kept, since copies never change and deletes come in runs."""
+    texts = {str(text or "") for (text,) in _in_copies("SELECT DISTINCT description FROM entities", ())}
+    said = {_id(sentence): _words(sentence) for text in texts for sentence in _sentences(text)}
+    return {key: words for key, words in said.items() if words}
+
+
+def _went(texts: Iterable[str]) -> None:
+    """What *texts* said is gone: no memory is offered a sentence that says only that."""
+    copies = tuple((path.name, path.stat().st_mtime_ns, path.stat().st_size) for path in memory_backups.copies())
+    texts = [_words(text) for text in texts]
+    if not copies or not texts:
+        return
+    went = {key for key, words in _all_sentences(copies).items() if any(words <= said for said in texts)}
+    if went:
+        with _LOCK:
+            state = _state()
+            if not went <= set(state["gone"]):
+                _save({**state, "gone": sorted({*state["gone"], *went})})
+
+
+def deleted(entities: Iterable[Any]) -> None:
+    """These memories were deleted. A copy may be older than one of them, so what it said is noted now. Never raises."""
+    try:
+        _went([f"{entity['subject']} {entity['description']}" for entity in entities])
+    except Exception as error:
+        logger.warning("What deleted memories said couldn't be noted (%s)", type(error).__name__)
 
 
 def changed(entity_id: str, said: str, now_says: str) -> None:
@@ -139,6 +171,7 @@ def changed(entity_id: str, said: str, now_says: str) -> None:
                 state = _state()
                 state["dropped"][entity_id] = sorted({*state["dropped"].get(entity_id, []), *went})
                 _save(state)
+        _went([sentence for sentence, _at in _missing([(said, "")], now_says).values()])
     except Exception as error:
         logger.warning("What was taken out of a memory couldn't be noted (%s)", type(error).__name__)
 
@@ -147,8 +180,9 @@ def forget(gone: Callable[[str], bool]) -> None:
     """Drop what is noted of memories that are gone, and of dropped sentences once no copy has them."""
     with _LOCK:
         state = _state()
-        kept = {"dropped": {key: ids for key, ids in state["dropped"].items() if not gone(key)}
-                if memory_backups.copies() else {}, "hidden": [key for key in state["hidden"] if not gone(key)]}
+        copies = memory_backups.copies()
+        kept = {"dropped": {key: ids for key, ids in state["dropped"].items() if copies and not gone(key)},
+                "hidden": [key for key in state["hidden"] if not gone(key)], "gone": state["gone"] if copies else []}
         if kept != state:
             _save(kept)
 
@@ -184,7 +218,8 @@ def _found(entity: dict | None) -> dict[str, tuple[str, str]]:
     if not earlier:
         return {}
     missing = _missing(earlier, f"{entity['subject']} {entity['aliases']} {entity['description']}")
-    for sentence_id in _state()["dropped"].get(entity["id"], []):
+    state = _state()
+    for sentence_id in (*state["dropped"].get(entity["id"], []), *state["gone"]):
         missing.pop(sentence_id, None)
     if missing:
         says = {key: _words(text) for key, (text, _at) in missing.items()}
@@ -265,6 +300,7 @@ def undo(entity_id: str, *, validate: Callable[[], None] | None = None) -> str:
         # They can be picked again: taking them out was the Undo, not a wish to be rid of them.
         state = _state()
         state["dropped"][entity_id] = [key for key in state["dropped"].get(entity_id, []) if key not in held.ids]
+        state["gone"] = [key for key in state["gone"] if key not in held.ids]
         _save(state)
         evolution.append_journal("user_modified", entity_id=entity_id, actor="manual", reason="add_back_undone",
                                  source=entity.get("source", ""))

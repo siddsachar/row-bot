@@ -151,6 +151,80 @@ def test_what_a_forgotten_memory_said_is_never_offered_while_undo_can_bring_it_b
     assert _texts(user) == ["Grows beans on Mill Lane.", "Is allergic to penicillin."]
 
 
+def _by_hand(stack, memory: dict) -> None:
+    stack.kg.delete_entity(memory["id"])
+
+
+def _in_knowledge(stack, memory: dict) -> None:
+    from row_bot.knowledge_views import read_saved_entity_detail
+
+    revision = read_saved_entity_detail(memory["id"]).revision
+    result = stack.kg.delete_reviewed_entities({memory["id"]: revision}, validate=lambda: None)
+    assert [item for item in result["deleted"]] == [memory["id"]]
+
+
+def _with_its_document(stack, _memory: dict) -> None:
+    assert stack.kg.delete_entities_by_source("document:cello.pdf") == 1
+
+
+def _with_forget(stack, _memory: dict) -> None:
+    from row_bot import knowledge_views
+
+    with closing(stack.kg._get_conn()) as conn:
+        revision = knowledge_views.source_selection(conn, "document", "cello.pdf").revision
+    stack.kg.forget_reviewed_source(
+        "document", "cello.pdf", selection_revision=revision, hold_id="a" * 32, validate=lambda: None)
+
+
+@pytest.mark.parametrize("delete", [_by_hand, _in_knowledge, _with_its_document, _with_forget])
+def test_a_memory_deleted_while_the_list_is_open_isnt_brought_back(stack, delete) -> None:
+    """The other memory is newer than the copy, so only its delete can say that its words went."""
+    user = _user(stack)
+    _copy(stack)
+    _lost(stack, user)
+    listed = _ids(user, "cello", "beans")
+    assert len(listed) == 2
+    cello = stack.kg.save_entity("skill", "Cello", "Plays the cello on Tuesdays.", source="document:cello.pdf")
+    delete(stack, cello)
+    assert stack.kg.get_entity(cello["id"]) is None
+
+    assert earlier_texts.add(user, listed) == "changed"
+    assert stack.kg.get_entity(user)["description"] == NOW
+    assert _texts(user) == ["Grows beans on Mill Lane.", "Is allergic to penicillin."]
+    for path in stack.data.glob("knowledge_forget/*.json"):
+        path.unlink()  # Its Undo is over: the words stay unoffered.
+    assert _texts(user) == ["Grows beans on Mill Lane.", "Is allergic to penicillin."]
+    assert b"cello" not in (stack.data / earlier_texts.STATE).read_bytes()
+
+
+def test_the_memory_itself_deleted_while_the_list_is_open_stays_deleted(stack) -> None:
+    user = _user(stack)
+    _copy(stack)
+    _lost(stack, user)
+    listed = _ids(user, "cello")
+    stack.kg.delete_entity(user)
+    assert earlier_texts.add(user, listed) == "gone"
+    assert stack.kg.get_entity(user) is None and stack.kg.list_entities() == []
+
+
+def test_the_memory_deleted_after_adding_isnt_brought_back_by_undo(stack) -> None:
+    user = _user(stack)
+    _copy(stack)
+    _lost(stack, user)
+    earlier_texts.add(user, _ids(user, "cello"))
+    stack.kg.delete_entity(user)
+    assert earlier_texts.undo(user) == "gone" and stack.kg.get_entity(user) is None
+
+
+def test_what_was_taken_out_of_another_memory_isnt_offered(stack) -> None:
+    user = _user(stack)
+    _copy(stack)
+    _lost(stack, user)
+    cello = stack.kg.save_entity("skill", "Music", "Plays the cello on Tuesdays. Sings bass.")["id"]
+    stack.kg.update_entity(cello, "Sings bass.")
+    assert _texts(user) == ["Grows beans on Mill Lane.", "Is allergic to penicillin."]
+
+
 def test_what_another_memory_says_now_isnt_offered(stack) -> None:
     user = _user(stack)
     _copy(stack)

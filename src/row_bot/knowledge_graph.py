@@ -2892,6 +2892,15 @@ def update_entity_properties_pair(first: tuple[dict, dict], second: tuple[dict, 
     return rows
 
 
+def _memories_deleted(entities: Iterable[Any] = (), *, everything: bool = False) -> None:
+    """What every delete tells others, with the rows as they were. Never raises into the deletion."""
+    from row_bot import earlier_texts
+
+    rows = [entity for entity in entities if entity]
+    earlier_texts.deleted(rows)
+    _learning_memories_deleted(rows, everything=everything)
+
+
 def _learning_memories_deleted(entities: Iterable[Any] = (), *, everything: bool = False) -> None:
     """Mark Learning's lessons whose ``self_knowledge`` memory was deleted (E5).
 
@@ -3040,7 +3049,7 @@ def delete_entity(entity_id: str, *, expected_updated_at: str | None = None) -> 
         # Wiki vault cleanup. The memory is deleted already, so a vault failure is logged, not raised: its
         # work row stays and the vault catches up.
         if entity_data:
-            _learning_memories_deleted([entity_data])
+            _memories_deleted([entity_data])
             try:
                 _wiki_delete_entity(entity_data)
                 _wiki_drop_from_indexes()
@@ -3186,7 +3195,7 @@ def delete_reviewed_entities(
     global _graph_ready
     with _graph_lock:
         _graph_ready = False
-    _learning_memories_deleted(captured, everything=delete_all)
+    _memories_deleted(captured, everything=delete_all)
     cleanup = {"lexical_index": "completed", "vector_index": "completed", "wiki": "completed"}
     if delete_all:
         try:
@@ -3318,7 +3327,7 @@ def forget_reviewed_source(kind: str, source_id: str, *, selection_revision: str
     with _graph_lock:
         _graph_ready = False
     captured = list(selection.entities)
-    _learning_memories_deleted(captured)
+    _memories_deleted(captured)
     cleanup = _cleanup_deleted(captured)
     try:
         from row_bot import memory_evolution
@@ -3527,7 +3536,7 @@ def delete_entities_by_source(source: str, *, retry_entities: list[dict] | None 
         conn.commit()
     finally:
         conn.close()
-    _learning_memories_deleted(rows)
+    _memories_deleted(rows)
 
 
     if validate is None:
@@ -4774,7 +4783,7 @@ def delete_all_entities() -> int:
     with _graph_lock:
         _graph = nx.MultiDiGraph()
         _graph_ready = True
-    _learning_memories_deleted(everything=True)
+    _memories_deleted(everything=True)
 
     if count:
         rebuild_index()
