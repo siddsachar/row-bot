@@ -165,6 +165,20 @@
   gap: 8px;
   min-width: 0;
 }
+.phone-workflow-phrases-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+.phone-workflow-phrases-row > .say-to-run-field {
+  flex: 1;
+  min-width: 0;
+}
+.phone-workflow-phrases-row > .icon-action {
+  flex: none;
+  margin-bottom: 26px;
+}
 /* Its Project (P11): the editor's picker, with the same tick to save it. */
 .phone-workflow-project {
   display: flex;

@@ -4174,35 +4174,6 @@
   border-color: var(--status-danger-text);
 }
 
-/* With a tick to save it: the tick beside the box itself, at its height. The
-   hint and any message take the rows below, so neither moves it. */
-.say-to-run-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  column-gap: 8px;
-  min-width: 0;
-}
-.say-to-run-row > .say-to-run-field,
-.say-to-run-row > .say-to-run-field > .field {
-  display: contents;
-}
-.say-to-run-row .field-label {
-  grid-row: 1;
-  margin-bottom: 4px;
-}
-.say-to-run-row .input {
-  grid-area: 2 / 1;
-}
-.say-to-run-row > .icon-action {
-  grid-area: 2 / 2;
-  align-self: center;
-}
-.say-to-run-row small,
-.say-to-run-row .say-to-run-error {
-  grid-column: 1 / -1;
-  margin-top: 4px;
-}
-
 /* Home › Knowledge's header (B2): scope, search, Add, more, the search
    status, and the views over the stage. */
 .knowledge-home:not(.phone-memory) {
