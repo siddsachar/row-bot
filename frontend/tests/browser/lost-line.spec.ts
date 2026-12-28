@@ -199,6 +199,38 @@ for (const phone of [undefined, PHONES[1]])
       ).toHaveCount(0, { timeout: 30_000 });
     });
 
+    test('a message from Home goes to the empty chat its closed window left, not to another', async ({
+      page,
+    }) => {
+      const closed = await page.context().newPage();
+      if (phone) await asPairedPhone(closed);
+      await openHome(closed);
+      // Row-Bot makes the chat; the window is gone before it hears of it.
+      let made = '';
+      await closed.route(commands, async (route) => {
+        const answer = await route.fetch();
+        made = ((await answer.json()) as { conversation_id: string })
+          .conversation_id;
+      });
+      await askFromHome(closed);
+      await expect.poll(() => made).not.toBe('');
+      const gone = closed.waitForEvent('close');
+      // As a person closes it: the page still hears that it goes.
+      await closed.close({ runBeforeUnload: true });
+      await gone;
+
+      await openHome(page);
+      await expect(ask(page)).toHaveValue(MESSAGE);
+      if (onPhoneWidth(page))
+        await page
+          .getByRole('button', { name: 'Start chat', exact: true })
+          .tap();
+      else await ask(page).press('Enter');
+
+      await expect(page).toHaveURL(new RegExp(`/conversations/${made}$`));
+      await expect(said(page)).toHaveCount(1);
+    });
+
     test('Try again starts the chat without a reload, and a message changed meanwhile is left alone', async ({
       page,
     }, info) => {

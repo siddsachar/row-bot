@@ -2384,6 +2384,7 @@ export type GoalCheckReview = {
   "workspace_id": string;
 };
 export type GoalCommandWirePayload = {
+  "attachment_refs"?: Array<string>;
   "check_command"?: string | null;
   "conversation_id": string;
   "done_means"?: string | null;
@@ -2706,6 +2707,10 @@ export type KnowledgeDraftInput = {
   "entity_id": string | null;
   "fields"?: KnowledgeFields | null;
   "revision": string;
+};
+export type KnowledgeEarlierSentence = {
+  "sentence_id": string;
+  "text": string;
 };
 export type KnowledgeEditCommand = {
   "client_session_id": string;
@@ -6740,7 +6745,7 @@ export type TranscriptRow = {
   "live_row_id"?: string | null;
   "message_id"?: string | null;
   "mid_turn"?: boolean;
-  "note"?: "continuation" | "agent_task" | "agent_guidance" | "page" | "surface" | "personal_model_fallback" | "linked" | "backup_model" | "watch" | null;
+  "note"?: "continuation" | "agent_task" | "agent_guidance" | "page" | "surface" | "keep_going" | "personal_model_fallback" | "linked" | "backup_model" | "watch" | null;
   "render_revision"?: string | null;
   "role": "user" | "assistant" | "tool";
   "run_failure"?: string | null;
@@ -8871,6 +8876,7 @@ export type GitHubAccessReceipt = {
   "snapshot": GitHubAccessSnapshot;
 };
 export type GoalCommandPayload = {
+  "attachment_refs"?: Array<string>;
   "check_command"?: string | null;
   "conversation_id": string;
   "done_means"?: string | null;
@@ -8906,6 +8912,7 @@ export type GoalReceipt = {
 };
 export type GoalReview = {
   "action_digest": string;
+  "attachment_refs"?: Array<string>;
   "check"?: GoalCheckReview | null;
   "check_command"?: string | null;
   "conversation_id": string;
@@ -9041,6 +9048,20 @@ export type KnowledgeAtAGlance = {
   "memories"?: number | null;
   "schema_version": 1;
   "search"?: SearchHealthView | null;
+};
+export type KnowledgeEarlierRequest = {
+  "action": "add" | "undo" | "hide" | "show";
+  "sentence_ids"?: Array<string>;
+};
+export type KnowledgeEarlierResult = {
+  "message": string;
+  "status": "added" | "undone" | "hidden" | "shown" | "gone" | "changed";
+};
+export type KnowledgeEarlierText = {
+  "entity_id": string;
+  "schema_version": 1;
+  "sentences": Array<KnowledgeEarlierSentence>;
+  "written_at": string;
 };
 export type KnowledgeEditorState = {
   "entity": KnowledgeEntity | null;
@@ -9872,6 +9893,7 @@ export type Outcome = {
   "projection_status": "pending" | "finalizing" | "ready" | "degraded";
 };
 export type OutputPage = {
+  "added"?: Array<OutputView>;
   "counts"?: OutputCounts | null;
   "deleted"?: Array<DeletedChatFile>;
   "items": Array<OutputView>;
@@ -15609,6 +15631,7 @@ const wireDefs: Record<string, any> = {
 "GoalCommandWirePayload": {
 "additionalProperties": false,
 "properties": {
+"attachment_refs": {"items":{"type":"string"},"maxItems":32,"title":"Attachment Refs","type":"array"},
 "check_command": {"anyOf":[{"maxLength":500,"type":"string"},{"type":"null"}],"default":null,"title":"Check Command"},
 "conversation_id": {"maxLength":256,"minLength":1,"title":"Conversation Id","type":"string"},
 "done_means": {"anyOf":[{"maxLength":1000,"type":"string"},{"type":"null"}],"default":null,"title":"Done Means"},
@@ -16158,6 +16181,16 @@ const wireDefs: Record<string, any> = {
 },
 "required": ["entity_id","revision"],
 "title": "KnowledgeDraftInput",
+"type": "object",
+},
+"KnowledgeEarlierSentence": {
+"additionalProperties": false,
+"properties": {
+"sentence_id": {"pattern":"^[a-f0-9]{32}$","title":"Sentence Id","type":"string"},
+"text": {"maxLength":4000,"title":"Text","type":"string"},
+},
+"required": ["sentence_id","text"],
+"title": "KnowledgeEarlierSentence",
 "type": "object",
 },
 "KnowledgeEditCommand": {
@@ -23300,7 +23333,7 @@ const wireDefs: Record<string, any> = {
 "live_row_id": {"anyOf":[{"maxLength":1024,"type":"string"},{"type":"null"}],"default":null,"title":"Live Row Id"},
 "message_id": {"anyOf":[{"maxLength":256,"type":"string"},{"type":"null"}],"default":null,"title":"Message Id"},
 "mid_turn": {"default":false,"title":"Mid Turn","type":"boolean"},
-"note": {"anyOf":[{"enum":["agent_guidance","agent_task","backup_model","continuation","linked","page","personal_model_fallback","surface","watch"],"type":"string"},{"type":"null"}],"default":null,"title":"Note"},
+"note": {"anyOf":[{"enum":["agent_guidance","agent_task","backup_model","continuation","keep_going","linked","page","personal_model_fallback","surface","watch"],"type":"string"},{"type":"null"}],"default":null,"title":"Note"},
 "render_revision": {"anyOf":[{"pattern":"^(0|[1-9][0-9]{0,19})$","type":"string"},{"type":"null"}],"default":null,"title":"Render Revision"},
 "role": {"enum":["assistant","tool","user"],"title":"Role","type":"string"},
 "run_failure": {"anyOf":[{"maxLength":512,"type":"string"},{"type":"null"}],"default":null,"title":"Run Failure"},
@@ -27412,6 +27445,7 @@ const wireSchemas: Record<string, any> = {
 "GoalCommandPayload": {
 "additionalProperties": false,
 "properties": {
+"attachment_refs": {"items":{"type":"string"},"maxItems":32,"title":"Attachment Refs","type":"array"},
 "check_command": {"anyOf":[{"maxLength":500,"type":"string"},{"type":"null"}],"default":null,"title":"Check Command"},
 "conversation_id": {"maxLength":256,"minLength":1,"title":"Conversation Id","type":"string"},
 "done_means": {"anyOf":[{"maxLength":1000,"type":"string"},{"type":"null"}],"default":null,"title":"Done Means"},
@@ -27471,6 +27505,7 @@ const wireSchemas: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "action_digest": {"pattern":"^[0-9a-f]{64}$","title":"Action Digest","type":"string"},
+"attachment_refs": {"items":{"type":"string"},"maxItems":32,"title":"Attachment Refs","type":"array"},
 "check": {"anyOf":[{"$ref":"#/$defs/GoalCheckReview"},{"type":"null"}],"default":null},
 "check_command": {"anyOf":[{"maxLength":500,"type":"string"},{"type":"null"}],"default":null,"title":"Check Command"},
 "conversation_id": {"maxLength":256,"minLength":1,"title":"Conversation Id","type":"string"},
@@ -27761,6 +27796,39 @@ const wireSchemas: Record<string, any> = {
 },
 "required": ["schema_version"],
 "title": "KnowledgeAtAGlance",
+"type": "object",
+},
+"KnowledgeEarlierRequest": {
+"additionalProperties": false,
+"properties": {
+"action": {"enum":["add","hide","show","undo"],"title":"Action","type":"string"},
+"sentence_ids": {"items":{"pattern":"^[a-f0-9]{32}$","type":"string"},"maxItems":100,"title":"Sentence Ids","type":"array"},
+},
+"required": ["action"],
+"title": "KnowledgeEarlierRequest",
+"type": "object",
+},
+"KnowledgeEarlierResult": {
+"additionalProperties": false,
+"properties": {
+"message": {"maxLength":512,"title":"Message","type":"string"},
+"status": {"enum":["added","changed","gone","hidden","shown","undone"],"title":"Status","type":"string"},
+},
+"required": ["message","status"],
+"title": "KnowledgeEarlierResult",
+"type": "object",
+},
+"KnowledgeEarlierText": {
+"additionalProperties": false,
+"description": "What a copy Row-Bot kept says of a memory and the memory doesn't say any more; no sentences: nothing.",
+"properties": {
+"entity_id": {"pattern":"^[A-Za-z0-9:_-]{0,128}$","title":"Entity Id","type":"string"},
+"schema_version": {"const":1,"title":"Schema Version","type":"integer"},
+"sentences": {"items":{"$ref":"#/$defs/KnowledgeEarlierSentence"},"maxItems":100,"title":"Sentences","type":"array"},
+"written_at": {"maxLength":128,"title":"Written At","type":"string"},
+},
+"required": ["entity_id","schema_version","sentences","written_at"],
+"title": "KnowledgeEarlierText",
 "type": "object",
 },
 "KnowledgeEditorState": {
@@ -29382,6 +29450,7 @@ const wireSchemas: Record<string, any> = {
 "additionalProperties": false,
 "description": "A chat's outputs, or every chat's (Library \u203a Media, the phone's Files): newest first.",
 "properties": {
+"added": {"items":{"$ref":"#/$defs/OutputView"},"maxItems":200,"title":"Added","type":"array"},
 "counts": {"anyOf":[{"$ref":"#/$defs/OutputCounts"},{"type":"null"}],"default":null},
 "deleted": {"items":{"$ref":"#/$defs/DeletedChatFile"},"maxItems":200,"title":"Deleted","type":"array"},
 "items": {"items":{"$ref":"#/$defs/OutputView"},"maxItems":500,"title":"Items","type":"array"},
@@ -32591,7 +32660,7 @@ async function pace(proof: SessionProof | undefined, path: string, method: strin
   if (!proof) return;
   // What the person is looking at never waits behind background reads. The server counts exactly these as
   // views too (VIEW_READS and VIEW_POSTS in the generator).
-  const view = method === 'GET' && /^(?:\/conversations\/[^\/?]+|\/conversations\/[^\/?]+\/open|\/conversations\/[^\/?]+\/workspace|\/conversations\/[^\/?]+\/delegated|\/conversations\/[^\/?]+\/answer\-state|\/conversations\/[^\/?]+\/links|\/conversations\/[^\/?]+\/documents|\/conversations\/[^\/?]+\/used\-memories|\/conversations\/[^\/?]+\/text\/[^\/?]+|\/conversations\/[^\/?]+\/products\/[^\/?]+|\/conversations\/[^\/?]+\/goals|\/conversations\/[^\/?]+\/goals\/items\/[^\/?]+|\/conversations\/[^\/?]+\/goals\/commands\/[^\/?]+|\/conversations\/[^\/?]+\/actions|\/conversations\/[^\/?]+\/actions\/commands\/[^\/?]+|\/conversations\/[^\/?]+\/browser|\/conversations\/[^\/?]+\/browser\/demo|\/conversations\/[^\/?]+\/browser\/local\-addresses|\/browser\/sites|\/approvals\/[^\/?]+|\/deliveries\/[^\/?]+|\/deleted\-files\/[^\/?]+|\/guides\/page|\/pages\/[^\/?]+|\/waits|\/outputs|\/video\-edits|\/video\-edits\/[^\/?]+|\/video\-projects\/[^\/?]+|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/preview|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/editing|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/palette|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/lifecycle|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/design\-controls|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/design\-review|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/presentation|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/publication|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/exports\/[^\/?]+|\/sharing\/channels|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/directory|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/file|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/diff|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/change\-sets\/[^\/?]+|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/processes|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/processes\/recovery|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/processes\/[^\/?]+\/output|\/workspace\-folders|\/boards|\/monitor\/scheduled\-posts|\/proactive\/moments\/[^\/?]+|\/buddy|\/buddy\/packs|\/buddy\/packs\/[^\/?]+|\/conversations\/[^\/?]+\/buddy|\/conversations\/[^\/?]+\/buddy\/packs|\/conversations\/[^\/?]+\/buddy\/packs\/[^\/?]+|\/tasks\/[^\/?]+\/run\-review|\/tasks\/[^\/?]+\/runs|\/tasks\/[^\/?]+\/editing|\/tasks\/[^\/?]+\/settings|\/tasks\/[^\/?]+\/webhook\-configuration|\/knowledge\/entities\/[^\/?]+|\/knowledge\/entities\/[^\/?]+\/provenance|\/knowledge\/entities\/editor|\/knowledge\/at\-a\-glance|\/knowledge\/relations|\/knowledge\/review\/overview|\/knowledge\/import\/sources|\/knowledge\/documents\/[^\/?]+|\/knowledge\/documents\/[^\/?]+\/passage|\/knowledge\/forget\-copies|\/knowledge\/maintenance\/commands\/[^\/?]+\/copy|\/integrations\/detail|\/integrations\/icons|\/settings\/snapshot|\/settings\/models\/local\-model|\/settings\/profiles|\/settings\/profiles\/items\/[^\/?]+|\/settings\/profiles\/items\/[^\/?]+\/instructions|\/settings\/profiles\/[^\/?]+\/receipts\/[^\/?]+|\/storage\/areas\/[^\/?]+\/free\-up|\/row\-bot\-sandboxes|\/row\-bot\-sandboxes\/[^\/?]+\/items|\/sandbox\-standing)(?:\?|$)/.test(path)
+  const view = method === 'GET' && /^(?:\/conversations\/[^\/?]+|\/conversations\/[^\/?]+\/open|\/conversations\/[^\/?]+\/workspace|\/conversations\/[^\/?]+\/delegated|\/conversations\/[^\/?]+\/answer\-state|\/conversations\/[^\/?]+\/links|\/conversations\/[^\/?]+\/documents|\/conversations\/[^\/?]+\/used\-memories|\/conversations\/[^\/?]+\/text\/[^\/?]+|\/conversations\/[^\/?]+\/products\/[^\/?]+|\/conversations\/[^\/?]+\/goals|\/conversations\/[^\/?]+\/goals\/items\/[^\/?]+|\/conversations\/[^\/?]+\/goals\/commands\/[^\/?]+|\/conversations\/[^\/?]+\/actions|\/conversations\/[^\/?]+\/actions\/commands\/[^\/?]+|\/conversations\/[^\/?]+\/browser|\/conversations\/[^\/?]+\/browser\/demo|\/conversations\/[^\/?]+\/browser\/local\-addresses|\/browser\/sites|\/approvals\/[^\/?]+|\/deliveries\/[^\/?]+|\/deleted\-files\/[^\/?]+|\/guides\/page|\/pages\/[^\/?]+|\/waits|\/outputs|\/video\-edits|\/video\-edits\/[^\/?]+|\/video\-projects\/[^\/?]+|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/preview|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/editing|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/palette|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/lifecycle|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/design\-controls|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/design\-review|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/presentation|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/publication|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/exports\/[^\/?]+|\/sharing\/channels|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/directory|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/file|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/diff|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/change\-sets\/[^\/?]+|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/processes|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/processes\/recovery|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/processes\/[^\/?]+\/output|\/workspace\-folders|\/boards|\/monitor\/scheduled\-posts|\/proactive\/moments\/[^\/?]+|\/buddy|\/buddy\/packs|\/buddy\/packs\/[^\/?]+|\/conversations\/[^\/?]+\/buddy|\/conversations\/[^\/?]+\/buddy\/packs|\/conversations\/[^\/?]+\/buddy\/packs\/[^\/?]+|\/tasks\/[^\/?]+\/run\-review|\/tasks\/[^\/?]+\/runs|\/tasks\/[^\/?]+\/editing|\/tasks\/[^\/?]+\/settings|\/tasks\/[^\/?]+\/webhook\-configuration|\/knowledge\/entities\/[^\/?]+|\/knowledge\/entities\/[^\/?]+\/provenance|\/knowledge\/entities\/[^\/?]+\/earlier|\/knowledge\/entities\/editor|\/knowledge\/at\-a\-glance|\/knowledge\/relations|\/knowledge\/review\/overview|\/knowledge\/import\/sources|\/knowledge\/documents\/[^\/?]+|\/knowledge\/documents\/[^\/?]+\/passage|\/knowledge\/forget\-copies|\/knowledge\/maintenance\/commands\/[^\/?]+\/copy|\/integrations\/detail|\/integrations\/icons|\/settings\/snapshot|\/settings\/models\/local\-model|\/settings\/profiles|\/settings\/profiles\/items\/[^\/?]+|\/settings\/profiles\/items\/[^\/?]+\/instructions|\/settings\/profiles\/[^\/?]+\/receipts\/[^\/?]+|\/storage\/areas\/[^\/?]+\/free\-up|\/row\-bot\-sandboxes|\/row\-bot\-sandboxes\/[^\/?]+\/items|\/sandbox\-standing)(?:\?|$)/.test(path)
     || method === 'POST' && /^(?:\/conversations\/[^\/?]+\/surface\-data|\/conversations\/[^\/?]+\/composer\/query|\/conversations\/[^\/?]+\/composer\/command|\/conversations\/[^\/?]+\/attachments\/fit|\/conversations\/[^\/?]+\/files\/delete\-plan|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/document\-import\-preview|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/review\-draft|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/preset\-review|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/sharing\-review|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/processes\/review|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/imports\/review|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/imports\/commands\/[^\/?]+\/review|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/undo\/review|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/undo\/commands\/[^\/?]+\/review)(?:\?|$)/.test(path);
   const read = method === 'GET' || method === 'POST' && /^(?:\/approval\-rules\/dry\-run|\/storage\/downloads\/plan|\/tasks\/[^\/?]+\/settings\-review)(?:\?|$)/.test(path);
   // Following a computer-use session (about once a second) is observation.
@@ -33216,6 +33285,10 @@ export const getSavedEntityDetail = (base: string, proof: SessionProof, entity: 
   jsonRequest(base, `/knowledge/entities/${id(entity)}`, 'KnowledgeEntityDetail', proof, 'GET', undefined, undefined, signal);
 export const getSavedEntityProvenance = (base: string, proof: SessionProof, entity: string, signal?: AbortSignal): Promise<KnowledgeMemoryProvenance> =>
   jsonRequest(base, `/knowledge/entities/${id(entity)}/provenance`, 'KnowledgeMemoryProvenance', proof, 'GET', undefined, undefined, signal);
+export const getEarlierMemoryText = (base: string, proof: SessionProof, entity: string, signal?: AbortSignal): Promise<KnowledgeEarlierText> =>
+  jsonRequest(base, `/knowledge/entities/${id(entity)}/earlier`, 'KnowledgeEarlierText', proof, 'GET', undefined, undefined, signal);
+export const changeEarlierMemoryText = (base: string, proof: SessionProof, entity: string, body: KnowledgeEarlierRequest, signal?: AbortSignal): Promise<KnowledgeEarlierResult> =>
+  jsonRequest(base, `/knowledge/entities/${id(entity)}/earlier`, 'KnowledgeEarlierResult', proof, 'POST', validateWire<KnowledgeEarlierRequest>('KnowledgeEarlierRequest', body), undefined, signal);
 export const getKnowledgeRecalls = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<KnowledgeRecallPage> =>
   jsonRequest(base, '/knowledge/recalls', 'KnowledgeRecallPage', proof, 'GET', undefined, undefined, signal);
 export const getKnowledgeChangeLog = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<KnowledgeMemoryChangePage> =>

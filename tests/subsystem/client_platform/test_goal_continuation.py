@@ -119,7 +119,7 @@ def test_a_goal_keeps_going_past_many_turns_until_it_is_done(goal_setup):
     assert (latest["status"], latest["turns_used"], latest["last_reason"]) == (
         "completed", 12, "All notes are written.")
     notes = [row for row in platform.snapshot(CONVERSATION)["rows"] if row.get("note") == "continuation"]
-    assert [row["blocks"][0]["text"] for row in notes] == [f"Goal · turn {turn}" for turn in range(1, 13)]
+    assert [row["blocks"][0]["text"] for row in notes] == [f"Keep going · turn {turn}" for turn in range(2, 13)]
     assert all("Goal mode" not in str(row) for row in notes), "the prompt never shows in the transcript"
 
 
@@ -174,7 +174,7 @@ def test_a_usage_limit_without_a_reset_time_pauses_and_says_so(goal_setup, monke
     wait_idle(platform, fake, 1)
     latest = goals.get_goal(goal["id"])
     assert (latest["status"], latest["last_reason"]) == (
-        "paused", "The provider's rate or usage limit stopped the goal. Resume it once the limit resets.")
+        "paused", "The provider's rate or usage limit stopped it. Press Keep going once the limit resets.")
     assert waits == [] and len(fake.calls) == 1
 
 
@@ -374,8 +374,8 @@ def test_the_agent_graph_input_keeps_the_follow_up_note(goal_setup):
     wait_idle(platform, fake, 1)
     human = graph_inputs[0]["messages"][0]
     assert human.content.startswith("[Goal mode started]")
-    assert human.additional_kwargs["platform_note"] == "continuation"
-    assert human.additional_kwargs["platform_public_content"] == "Goal · turn 1"
+    assert human.additional_kwargs["platform_note"] == "keep_going"
+    assert human.additional_kwargs["platform_public_content"] == "Write one synthetic note"
 
 
 def test_the_turn_that_finishes_a_goal_counts(goal_setup):

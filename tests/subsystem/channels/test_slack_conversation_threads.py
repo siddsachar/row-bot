@@ -120,6 +120,17 @@ def test_each_slack_thread_in_a_channel_is_its_own_conversation(slack) -> None:
     assert _name(slack.threads, "slack_C1_100_1") == "💬 Slack – what's the plan for the launch"
 
 
+@pytest.mark.parametrize(("text", "expected"), [
+    ("*Launch plan* for `May` with _everyone_", "Launch plan for May with everyone"),
+    # The marks go before the cut, so it is never left with half a pair (U24).
+    ("**Launch plan** for `May` with **every team we have in the building**", "Launch plan for May with every team we have in…"),
+    ("```\nmy_app.py fails at 2*3\n```", "my_app.py fails at 2*3"),
+])
+def test_a_slack_thread_is_named_without_markdown(slack, text, expected) -> None:
+    _mention(slack, text, "100.1")
+    assert _name(slack.threads, "slack_C1_100_1") == f"💬 Slack – {expected}"
+
+
 def test_a_plain_reply_continues_only_a_thread_row_bot_is_part_of(slack) -> None:
     _mention(slack, "start here", "100.1")
 

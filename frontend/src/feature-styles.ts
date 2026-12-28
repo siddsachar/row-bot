@@ -17,6 +17,7 @@ import './ui/styles/phone-home.css';
 import './features/knowledge/memory-review.css';
 import './features/knowledge/search-health.css';
 import './features/home/memory-provenance.css';
+import './features/home/earlier-version.css';
 import './ui/styles/phone-composer.css';
 import './ui/styles/phone-conversation.css';
 import './ui/styles/phone-panels.css';

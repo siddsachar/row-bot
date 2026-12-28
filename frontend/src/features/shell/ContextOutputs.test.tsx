@@ -256,6 +256,31 @@ it('draws a picture and a video from their small thumbnails, and a document by i
   expect(runtime.download).not.toHaveBeenCalled();
 });
 
+it('reads no thumbnail in closed details, and each once they open', async () => {
+  let seen: (entries: { isIntersecting: boolean }[]) => void = () => {};
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      constructor(callback: typeof seen) {
+        seen = callback;
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  try {
+    const { container } = renderOutputs([output(1)]);
+    // As the browser reports a tile in a hidden panel.
+    act(() => seen([{ isIntersecting: false }]));
+    expect(runtime.attachmentThumbnail).not.toHaveBeenCalled();
+    act(() => seen([{ isIntersecting: true }]));
+    await waitFor(() => expect(container.querySelector('img')).not.toBeNull());
+    expect(runtime.attachmentThumbnail).toHaveBeenCalledOnce();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it('keeps the play mark alone for a video with no poster', async () => {
   runtime.attachmentThumbnail.mockRejectedValue(new Error('not_found'));
   const { container } = renderOutputs([output(1, 'video')]);

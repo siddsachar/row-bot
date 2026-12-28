@@ -121,7 +121,7 @@ _NOT_USED = {
     "not_owner": "Chats with other people are never used.",
     "unknown_source": "Learning can’t tell who this chat is with, so it isn’t used.",
     "my_chats_off": "Learning from your chats is off in Settings › Learning.",
-    "workflows_and_goals_off": "Learning from workflows and goals is off in Settings › Learning.",
+    "workflows_and_goals_off": "Learning from workflows and Keep going is off in Settings › Learning.",
     "incognito_chat": "Learning doesn’t use chats that are or were incognito.",
     "payment_chat": "Learning doesn’t use a chat from the moment a payment is asked about in it.",
     "google_chat": "Learning doesn’t use a chat from the moment Google’s mail, events, files or tasks come into it.",
