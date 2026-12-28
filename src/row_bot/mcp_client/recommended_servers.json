@@ -198,7 +198,12 @@
     "overlaps_native": [],
     "last_reviewed": "2026-04-27",
     "notes": ["Prefer read-only database credentials. Review query/write tools before enabling."],
-    "install": {"transport": "stdio", "command": "npx", "args": ["-y", "@bytebase/dbhub"]}
+    "install": {
+      "transport": "stdio", "command": "npx", "args": ["-y", "@bytebase/dbhub"], "env": {"DSN": "{dsn}"},
+      "inputs": [
+        {"key": "dsn", "label": "Database address", "description": "For example postgres://user:password@localhost:5432/shop, mysql://user:password@localhost:3306/shop, or sqlite:///C:/Data/shop.db for a file. A user that can only read is safest.", "secret": true, "required": true, "target": "env", "name": "DSN", "default": "", "choices": [], "help_url": "https://dbhub.ai/docs/config/command-line", "format": "string", "flag": ""}
+      ]
+    }
   },
   {
     "id": "getsentry-sentry-mcp",
@@ -1307,14 +1312,12 @@
       "Read-only: Row-Bot starts it without --allow-write. Google labels it experimental."
     ],
     "install": {
-      "transport": "stdio",
-      "command": "uvx",
-      "args": [
-        "analytics-mcp"
-      ],
-      "env": {
-        "GOOGLE_CLOUD_PROJECT": ""
-      }
+      "transport": "stdio", "command": "uvx", "args": ["analytics-mcp"],
+      "env": {"GOOGLE_CLOUD_PROJECT": "{google_cloud_project}", "GOOGLE_APPLICATION_CREDENTIALS": "{credentials_file}"},
+      "inputs": [
+        {"key": "google_cloud_project", "label": "Project ID", "description": "The ID of the Google Cloud project with the Google Analytics Admin and Data APIs turned on.", "secret": false, "required": true, "target": "env", "name": "GOOGLE_CLOUD_PROJECT", "default": "", "choices": [], "help_url": "", "format": "string", "flag": ""},
+        {"key": "credentials_file", "label": "Credentials file", "description": "The full path of the file gcloud named when you signed in: \"Credentials saved to file\". It ends in application_default_credentials.json.", "secret": false, "required": true, "target": "env", "name": "GOOGLE_APPLICATION_CREDENTIALS", "default": "", "choices": [], "help_url": "", "format": "filepath", "flag": ""}
+      ]
     }
   },
   {

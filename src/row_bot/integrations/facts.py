@@ -265,10 +265,14 @@ def mcp_blockers(setup: dict, runtime: dict, *, enabled: bool) -> list[dict]:
     if setup["auth_mode"] == "unsupported":
         found.append(blocker("auth_unsupported"))
     elif setup["auth_mode"] in {"oauth", "api_key"} and not setup["credential_configured"]:
-        found.append(blocker("sign_in_required" if setup["auth_mode"] == "oauth" else "key_required"))
+        from row_bot.integrations import inputs
+        secret = [item for item in setup["inputs"] if item["secret"] and item["required"]]
+        address = len(secret) == len(setup["bindings"]) and any(map(inputs.an_address, secret))
+        found.append(blocker("sign_in_required" if setup["auth_mode"] == "oauth" else
+                             "inputs_required" if address else "key_required"))
     elif setup["credential_configured"] and state in _FAILED | {"disconnected"} and runtime.get("sign_in_failed"):
         found.append(blocker("key_refused" if setup["auth_mode"] == "api_key" else "expired"))
-    if setup.get("inputs_missing"):
+    if setup.get("inputs_missing") and not any(b["code"] == "inputs_required" for b in found):
         found.append(blocker("inputs_required"))
     if state == "connecting" and runtime.get("checking") is not None:
         found.append(blocker("checking_files", checking(runtime["checking"])))

@@ -5252,7 +5252,7 @@ class DownloadsMovePlan(WireModel):
     started: bool
 
 
-StorageAreaId = Literal["chats", "models", "learning", "sandboxes", "videos", "backups", "logs", "documents",
+StorageAreaId = Literal["chats", "models", "apps", "learning", "sandboxes", "videos", "backups", "logs", "documents",
                         "duplicates"]
 
 
@@ -5261,7 +5261,7 @@ class StorageAreaView(WireModel):
     area_id: StorageAreaId
     label: str = Field(max_length=80)
     explanation: str = Field(max_length=300)
-    action: Literal["free_up", "move", "open", "learning", "sandboxes"]
+    action: Literal["free_up", "move", "open", "apps", "learning", "sandboxes"]
     size_bytes: int | None = Field(default=None, ge=0)
     folder: str = Field(max_length=4096)
 
@@ -13795,6 +13795,8 @@ class PlanReview(WireModel):
     summary: str = Field(max_length=256)
     lines: list[Annotated[str, StringConstraints(max_length=256)]] = Field(max_length=8)
     items: list[PlanReviewItem] = Field(max_length=200)
+    # How many there are, when ITEMS leaves some out.
+    total: int | None = Field(default=None, ge=0)
     digest: str = Field(max_length=80)
 
 

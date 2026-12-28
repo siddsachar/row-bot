@@ -369,8 +369,11 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   ID, so a service that refuses unnamed programs, such as Algolia, now connects.
 - **Large apps install and start** - DBHub and Firebase now install, big apps install in about half the time, and
   setup shows progress with **Stop** while an app installs or checks its files before it starts.
+- **Setup asks for what an app needs** - DBHub asks for your database's address before it starts, and keeps it in the
+  system keychain because it can hold a password. Google Analytics asks for its credentials file.
 - **Removing an app frees its space** - **Remove** deletes the package downloaded for the app, and folders no app uses
-  any more are cleared a day later.
+  any more are cleared a day later. What npm and uv kept goes with the last app that used it, **Settings › Storage**
+  has a line for **Apps**, and **Remove** also works while an app's setup waits for you.
 - **An app's card always has a way on** - a card that can't load its app says so with **Open in Apps** and **Try
   again**, and an app still starting says **Connecting…**. The apps screens say what each approval level does to a
   change.

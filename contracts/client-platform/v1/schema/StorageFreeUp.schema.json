@@ -120,6 +120,7 @@
       "enum": [
         "chats",
         "models",
+        "apps",
         "learning",
         "sandboxes",
         "videos",
