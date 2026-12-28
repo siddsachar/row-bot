@@ -33,6 +33,7 @@ import DeveloperRepositoryPanel, {
 } from '../developer/DeveloperRepositoryPanel';
 import CustomToolBuilder from '../developer/CustomToolBuilder';
 import { sendPrompt } from '../shell/composer-bridge';
+import { useOnceBack } from '../shell/unanswered';
 import { requestResourcePanel } from './panel-requests';
 import { draftingKey, draftingOf } from './design-drafting';
 import type { AskOutcome } from './DesignSelection';
@@ -45,6 +46,26 @@ const noSnapshot = () => null;
 const noNews = () => false;
 
 type ResourceApi = ReturnType<typeof resourceApi>;
+
+/** A design change lost with the connection: once Row-Bot is back, how it went is found out without a press. */
+function LostDesignChange({
+  session,
+  ready,
+}: {
+  session: ArtifactDesignSession;
+  ready: boolean;
+}) {
+  const { attempt, revoked } = useSyncExternalStore(
+    session.subscribe,
+    session.getSnapshot,
+  );
+  useOnceBack(
+    ready && !revoked,
+    attempt?.status === 'uncertain' ? attempt.commandId : '',
+    () => void session.recover(true).catch(() => undefined),
+  );
+  return null;
+}
 
 function resourceApi(
   controller: ClientController,
@@ -440,6 +461,7 @@ function ResourcePanel({
   const workspace = useClientSelector((state) => state.workspace);
   const selected = useClientSelector((state) => state.selectedConversationId);
   const loading = useClientSelector((state) => state.loadingConversation);
+  const ready = useClientSelector((state) => state.status === 'ready');
   const saveFile = useSaveFile();
   if (import.meta.env.VITE_ENABLE_FIXTURES === '1')
     resourcePanelMetrics.renders++;
@@ -602,44 +624,50 @@ function ResourcePanel({
     });
   };
   return (
-    <Preview
-      title={resource.title}
-      drafting={draftingOf(drafting)}
-      onAsk={askDesign}
-      duplicate={duplicateDesign}
-      deleteDesign={deleteDesign}
-      resourceId={resource.binding.resource_id}
-      resourceRevision={resource.resource_revision}
-      visible={visible}
-      load={api.preview}
-      loadEditing={api.editing}
-      loadPalette={api.palette}
-      onDraftText={designSession ? draftDesignText : undefined}
-      edit={api.edit}
-      createExport={api.exports.create}
-      downloadExport={
-        saveFile
-          ? (exportId) =>
-              saveFile({
-                kind: 'design_export',
-                conversation_id: conversation,
-                binding_id: binding,
-                export_id: exportId,
-              })
-          : undefined
-      }
-      sharing={api.sharing}
-      presentation={api.presentation}
-      lifecycle={api.lifecycle}
-      design={
-        designSession
-          ? {
-              session: designSession,
-              onDraftText: draftDesignText,
-            }
-          : undefined
-      }
-    />
+    <>
+      {designSession && (
+        <LostDesignChange session={designSession} ready={ready} />
+      )}
+      <Preview
+        title={resource.title}
+        drafting={draftingOf(drafting)}
+        onAsk={askDesign}
+        duplicate={duplicateDesign}
+        deleteDesign={deleteDesign}
+        resourceId={resource.binding.resource_id}
+        resourceRevision={resource.resource_revision}
+        visible={visible}
+        load={api.preview}
+        loadEditing={api.editing}
+        loadPalette={api.palette}
+        onDraftText={designSession ? draftDesignText : undefined}
+        edit={api.edit}
+        createExport={api.exports.create}
+        downloadExport={
+          saveFile
+            ? (exportId) =>
+                saveFile({
+                  kind: 'design_export',
+                  conversation_id: conversation,
+                  binding_id: binding,
+                  export_id: exportId,
+                })
+            : undefined
+        }
+        sharing={api.sharing}
+        presentation={api.presentation}
+        lifecycle={api.lifecycle}
+        design={
+          designSession
+            ? {
+                session: designSession,
+                offline: !ready,
+                onDraftText: draftDesignText,
+              }
+            : undefined
+        }
+      />
+    </>
   );
 }
 export default memo(ResourcePanel);

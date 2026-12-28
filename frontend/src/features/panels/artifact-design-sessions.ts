@@ -38,6 +38,12 @@ export type DesignFormState = {
   dirtyFields: string[];
   reviewPage: boolean;
 };
+/** Row-Bot never got the change: said in place of the lost press's own words. */
+export const NEVER_ARRIVED =
+  'The connection was lost before that change reached Row-Bot, so nothing was changed.';
+/** Row-Bot refused it before it wrote anything. */
+export const NOT_ACCEPTED =
+  "Row-Bot didn't accept that change, so nothing was changed.";
 const blank = (): DesignFormState => ({
   state: null,
   brand: null,
@@ -254,6 +260,8 @@ export type DesignSessionState = {
   revoked: boolean;
   attempt: DesignAttempt | null;
   recovering: boolean;
+  /** The person had it looked up, and how it went is still not known. */
+  stillUnknown: boolean;
   notice: string;
 };
 
@@ -271,6 +279,7 @@ export function createArtifactDesignSessions(owner: DesignSessionOwner) {
       revoked: false,
       attempt: null,
       recovering: false,
+      stillUnknown: false,
       notice: '',
     };
     const update = (patch: Partial<DesignSessionState>) => {
@@ -285,7 +294,13 @@ export function createArtifactDesignSessions(owner: DesignSessionOwner) {
       queries.clear();
       if (purge) {
         form.dispose();
-        value = { revoked: true, attempt: null, recovering: false, notice: '' };
+        value = {
+          revoked: true,
+          attempt: null,
+          recovering: false,
+          stillUnknown: false,
+          notice: '',
+        };
         dead = true;
       } else value = { ...value, revoked: true };
       listeners.forEach((listener) => listener());
@@ -385,7 +400,11 @@ export function createArtifactDesignSessions(owner: DesignSessionOwner) {
         receipt.binding_revision === scope.binding_revision &&
         (outcome.status === 'saved' || outcome.status === 'unchanged')
       ) {
-        update({ attempt: null, notice: 'Original design command confirmed.' });
+        // An ordinary save says "Saved." below the controls; this one was asked about.
+        update({
+          attempt: null,
+          notice: value.recovering ? 'Your last change was saved.' : '',
+        });
         form.committed(outcome.operation);
         form.set('reload', (prior) => prior + 1);
         return outcome;
@@ -463,7 +482,7 @@ export function createArtifactDesignSessions(owner: DesignSessionOwner) {
       // conversation_id belongs to admission context, never to the strict WriteTarget.
       delete (attempt.payload.target as Record<string, unknown>)
         .conversation_id;
-      update({ attempt, notice: '' });
+      update({ attempt, stillUnknown: false, notice: '' });
       if (prepare) {
         try {
           attempt.payload = {
@@ -636,7 +655,8 @@ export function createArtifactDesignSessions(owner: DesignSessionOwner) {
           preset_id: outcome.preset_id ?? options.preset_id ?? '',
         };
       },
-      recover: async () => {
+      /** `byItself`: only finds out; what Row-Bot has begun is finished by a press. */
+      recover: async (byItself = false) => {
         guard();
         const attempt = value.attempt;
         if (
@@ -651,28 +671,30 @@ export function createArtifactDesignSessions(owner: DesignSessionOwner) {
           guard();
           if (receipt && accept(receipt, attempt)) return;
           if (
+            !byItself &&
             receipt?.artifact_design?.status === 'partial' &&
             receipt.artifact_design.code === 'artifact_design_unconfirmed'
           )
             await dispatch(attempt);
-          else if (!receipt)
-            update({
-              notice:
-                "Row-Bot can't find what happened to that change. Nothing was done twice.",
-            });
+          else if (receipt) {
+            if (!byItself) update({ stillUnknown: true });
+          } else {
+            update({ attempt: null, notice: '' });
+            form.set('error', NEVER_ARRIVED);
+          }
         } catch {
           guard();
-          update({
-            notice:
-              'The original command remains unconfirmed. Review the current design and retained recovery files.',
-          });
+          if (!byItself) update({ stillUnknown: true });
         } finally {
           update({ recovering: false });
         }
       },
       dismissRejection: () => {
         guard();
-        if (value.attempt?.status === 'rejected') update({ attempt: null });
+        if (value.attempt?.status !== 'rejected') return;
+        update({ attempt: null });
+        // What was chosen is still in the controls: it can be sent again or dropped.
+        form.set('error', form.getSnapshot().dirtySource ? NOT_ACCEPTED : '');
       },
     };
     return entry;

@@ -100,7 +100,25 @@ it('checks a lost response by receipt without repeating delivery', async () => {
   );
 });
 
-it('keeps uncertain delivery inert and rejects changed intent', async () => {
+it('shares again, once reviewed, after a share that never reached Row-Bot (U37)', async () => {
+  const { controller, sharing, reviewed, outcome } = fixture();
+  await sharing.prepare(options);
+  controller.command.mockRejectedValueOnce(new TypeError('Lost response'));
+  await expect(
+    sharing.execute(options, reviewed.review_id, 'version'),
+  ).rejects.toThrow();
+  controller.receipt.mockRejectedValue({ code: 'not_found' });
+  const next = { ...reviewed, review_id: 'next-review' };
+  controller.prepareArtifactShare.mockResolvedValue(next);
+  await sharing.prepare(options);
+
+  expect(await sharing.execute(options, 'next-review', 'version')).toEqual(
+    outcome,
+  );
+  expect(controller.command).toHaveBeenCalledTimes(2);
+});
+
+it('keeps uncertain delivery inert and asks for a review of its own for another share', async () => {
   const { controller, sharing, reviewed } = fixture();
   await sharing.prepare(options);
   controller.command.mockResolvedValueOnce({
@@ -114,7 +132,7 @@ it('keeps uncertain delivery inert and rejects changed intent', async () => {
       reviewed.review_id,
       'version',
     ),
-  ).rejects.toMatchObject({ code: 'operation_uncertain' });
+  ).rejects.toMatchObject({ code: 'approval_expired' });
   expect(controller.command).toHaveBeenCalledOnce();
 });
 
