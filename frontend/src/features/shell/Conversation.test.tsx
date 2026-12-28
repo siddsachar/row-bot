@@ -5151,6 +5151,71 @@ it('keeps a message sent with Enter while its file uploads, and says so (T60)', 
   expect(mock.intent.mock.calls[0]?.[1]).toBe('conversation.submit');
 });
 
+it('asks before a message goes without a file that failed to attach (U59)', async () => {
+  idleConversation();
+  mock.upload.mockRejectedValueOnce({
+    code: 'network_unavailable',
+  });
+  const notes = new File(['notes'], 'notes.txt', { type: 'text/plain' });
+  const { container } = conversation();
+  await act(async () => {
+    fireEvent.drop(container.querySelector('.composer-field')!, {
+      dataTransfer: { types: ['Files'], files: [notes] },
+    });
+  });
+  const list = screen.getByRole('list', { name: 'Attachments' });
+  expect(
+    within(list).getByText('Not attached. Row-Bot couldn’t be reached.'),
+  ).toBeVisible();
+  const box = screen.getByRole('textbox', { name: 'Message' });
+  const written = mock.drafts.get('conversation-a')!.text;
+  await act(async () => fireEvent.keyDown(box, { key: 'Enter' }));
+  const asked = mock.open.mock.calls.at(-1)![0];
+  expect(asked).toMatchObject({
+    kind: 'alert',
+    title: 'Send without notes.txt?',
+    confirmLabel: 'Send without it',
+  });
+  // Until that is chosen nothing goes, and the message and the tile stay.
+  expect(mock.intent).not.toHaveBeenCalled();
+  expect(mock.drafts.get('conversation-a')?.text).toBe(written);
+  expect(
+    within(list).getByRole('button', { name: 'Retry notes.txt' }),
+  ).toBeVisible();
+
+  await act(async () => asked.onConfirm());
+  expect(mock.intent).toHaveBeenCalledTimes(1);
+  expect(mock.intent.mock.calls[0]?.[1]).toBe('conversation.submit');
+  expect(mock.intent.mock.calls[0]?.[2]).toMatchObject({
+    text: written,
+    attachment_refs: [],
+  });
+  expect(screen.queryByRole('list', { name: 'Attachments' })).toBeNull();
+});
+
+it('sends without asking once a failed file is retried or removed (U59)', async () => {
+  idleConversation();
+  mock.upload
+    .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    .mockImplementationOnce(async (_id: string, file: File) => uploaded(file));
+  const notes = new File(['notes'], 'notes.txt', { type: 'text/plain' });
+  const { container } = conversation();
+  await act(async () => {
+    fireEvent.drop(container.querySelector('.composer-field')!, {
+      dataTransfer: { types: ['Files'], files: [notes] },
+    });
+  });
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'Retry notes.txt' })),
+  );
+  const box = screen.getByRole('textbox', { name: 'Message' });
+  await act(async () => fireEvent.keyDown(box, { key: 'Enter' }));
+  expect(mock.open).not.toHaveBeenCalled();
+  expect(mock.intent.mock.calls[0]?.[2]).toMatchObject({
+    attachment_refs: [uploaded(notes).attachment_ref],
+  });
+});
+
 it('cancels an upload when its tile is removed (B232)', async () => {
   idleConversation();
   let signal!: AbortSignal;

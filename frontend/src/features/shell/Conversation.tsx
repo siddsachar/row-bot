@@ -2166,6 +2166,29 @@ export default function Conversation({
     );
     return true;
   }
+  /** Whether a file didn't attach, asking first: the message would go without it (U59). */
+  function asksAboutFailedUpload() {
+    const failed = pendingUploads.filter((item) => item.error);
+    if (!failed.length) return false;
+    const one = failed.length === 1;
+    overlay.open({
+      kind: 'alert',
+      title: one
+        ? `Send without ${failed[0].file.name}?`
+        : `Send without ${failed.length} files?`,
+      description: one
+        ? `It isn’t attached: ${failed[0].error} To send it too, go back and press Retry on it.`
+        : 'They aren’t attached. To send them too, go back and press Retry on each.',
+      confirmLabel: one ? 'Send without it' : 'Send without them',
+      cancelLabel: 'Go back',
+      onConfirm: () => {
+        overlay.close();
+        failed.forEach((item) => uploads.dismiss(item.key));
+        setSendWithout(id ?? null);
+      },
+    });
+    return true;
+  }
 
   function send(
     example?: string,
@@ -2182,6 +2205,18 @@ export default function Conversation({
     // A message typed while Row-Bot's turn waits on one question answers it,
     // in the person's own words ("done, signed in"), and the turn goes on.
     const waiting = example || questionChecked ? null : waitingApproval(state);
+    if (
+      !example &&
+      id &&
+      outgoing.text.trim() &&
+      state.status === 'ready' &&
+      (waiting || sendActionReady) &&
+      !pendingSteering &&
+      !pendingSubmit &&
+      !pendingResume &&
+      asksAboutFailedUpload()
+    )
+      return;
     if (
       id &&
       waiting &&
@@ -2384,6 +2419,16 @@ export default function Conversation({
     }
     sendOpeningPrompt(false);
   }, [openingPrompt, id, draft.text, historyReady, workspaceOpen, waitingId]);
+  // "Send without it": sent as the chat is by then, once the failed files are gone.
+  const [sendWithout, setSendWithout] = useState<string | null>(null);
+  const sendWithoutFailed = useEffectEvent(() => {
+    if (sendWithout === id) send();
+  });
+  useEffect(() => {
+    if (!sendWithout) return;
+    sendWithoutFailed();
+    setSendWithout(null);
+  }, [sendWithout]);
   const sendFirstPrompt = useEffectEvent(() => send());
   useEffect(() => {
     if (

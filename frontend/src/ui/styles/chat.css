@@ -4533,9 +4533,21 @@ button.attachment-tile-face:hover {
 .attachment-tile[data-cut] .attachment-tile-face {
   max-width: 280px;
 }
+/* Why it isn't attached is read in full. */
+.attachment-tile[data-state='failed'] {
+  min-width: 0;
+}
 .attachment-tile[data-state='failed'] .attachment-tile-face {
+  max-width: min(100%, 340px);
+  height: auto;
+  min-height: 56px;
+  padding-block: 8px;
   padding-inline-end: 44px;
   background: var(--status-danger-background);
+}
+.attachment-tile[data-state='failed'] .attachment-tile-text small {
+  overflow: visible;
+  white-space: normal;
 }
 .attachment-tile[data-state='failed'] .attachment-tile-icon,
 .attachment-tile[data-state='failed'] .attachment-tile-text small {
@@ -4628,6 +4640,13 @@ button.attachment-tile-face:hover {
   }
   .attachment-tile[data-keep] {
     --tile-keep-room: 84px;
+  }
+  /* Retry stands clear of ×, as Keep in Knowledge does. */
+  .attachment-tile[data-state='failed'] .attachment-tile-face {
+    padding-inline-end: 80px;
+  }
+  .attachment-tile-retry.button.icon-action {
+    right: calc(var(--icon-action-size) - var(--tile-remove-overhang));
   }
 }
 @media (hover: none), (pointer: coarse) {
