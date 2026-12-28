@@ -940,7 +940,9 @@ def _join_check(provider_id: str, model_id: str) -> _RunningCheck:
 
     def run() -> None:
         try:
-            _probe_custom_endpoint(provider_id, model_id, keep_timed_out=False)
+            # A check that ended just before this one was listed has answered already.
+            if awaits_check(provider_id, model_id):
+                _probe_custom_endpoint(provider_id, model_id, keep_timed_out=False)
         except Exception:  # noqa: BLE001 - what the model can do stays unknown; the turn says so
             logger.warning("The check of a model before its first use didn't finish", exc_info=True)
         finally:
