@@ -12,7 +12,7 @@ import sys
 import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
 from row_bot.developer import change_ledger
@@ -62,18 +62,15 @@ class ManagedProcess:
 
 
 _SHELL_CONTROL_OPERATORS = ("&&", "||", "|", ">", "<")
-# Outside quotes these chain, redirect or (in PowerShell arguments) evaluate; inside double quotes sh and
-# PowerShell still run "$(...)" and backticks, so those count anywhere.
-_UNQUOTED_METACHARACTERS = ("&", "|", ";", "<", ">", "(", ")")
-_SUBSTITUTIONS = ("$(", "`", "\n", "\r")
-# Read-only commands that run without approval. Everything else that executes is "run_command".
+# Read-only commands that run without approval, with the options ``tools.reading_commands`` lists for them.
+# Everything else that executes is "run_command".
 _READ_ONLY_COMMANDS = {"ls", "dir", "pwd", "cat", "type", "get-content", "gc", "rg", "grep", "findstr",
                        "head", "tail", "wc", "tree"}
 _READ_ONLY_GIT = {"status", "log", "diff", "show", "branch"}
-_GIT_BRANCH_LISTING_FLAGS = {"-a", "-r", "-v", "-vv", "-l", "--all", "--remotes", "--list", "--show-current"}
-_WRITING_FLAGS = ("--output", "--pre", "--ext-diff", "--textconv")
 _VERSION_COMMANDS = {"node", "python", "python3", "py", "npm", "pnpm", "yarn", "bun", "git", "cargo", "go",
                      "deno", "uv", "rustc", "java", "dotnet"}
+# "version" is a command of these; the others would run or build a file of that name, or change the project's version.
+_VERSION_WORD_COMMANDS = {"npm", "pnpm", "git", "cargo", "go", "uv"}
 _ACTIVE_PROCESSES: dict[str, list[subprocess.Popen]] = {}
 _PROCESS_LOCK = threading.RLock()
 _PROCESS_LIMIT = 32
@@ -779,34 +776,52 @@ def split_command(command: str) -> list[str]:
     return shlex.split(command, posix=True)
 
 
-def _unquoted_text(command: str) -> str:
-    chars: list[str] = []
-    in_single = False
-    in_double = False
-    escaped = False
+def _command_shells() -> tuple[str, ...]:
+    """The shells a command for a code folder may run in: this computer's, and sh in the container (which also splits
+    words as a command run without a shell gets them)."""
+    from row_bot.tools.reading_commands import SH, shells_here
+
+    return tuple(dict.fromkeys((*shells_here(), SH)))
+
+
+def _marked(command: str, shell: str = "sh") -> list[tuple[str, str]]:
+    """Each character of *command* and how *shell* reads it: "" as it is, "quoted", "escaped", or "mark" for the
+    quotes themselves. In a line whose quotes don't end, what follows the last one counts as it is."""
+    escape = "`" if shell == "powershell" else "\\"
+    marked: list[tuple[str, str]] = []
+    quote, opened, escaped = "", 0, False
     for char in command:
         if escaped:
             escaped = False
-            if not in_single and not in_double:
-                chars.append(char)
-            continue
-        if char == "\\" and in_double:
+            marked.append((char, "quoted" if quote else "escaped"))
+        elif char == escape and quote != "'":
             escaped = True
-            continue
-        if char == "'" and not in_double:
-            in_single = not in_single
-            continue
-        if char == '"' and not in_single:
-            in_double = not in_double
-            continue
-        if not in_single and not in_double:
-            chars.append(char)
-    return "".join(chars)
+            marked.append((char, "quoted" if quote else ""))
+        elif quote:
+            marked.append((char, "mark" if char == quote else "quoted"))
+            quote = "" if char == quote else quote
+        elif char in "'\"":
+            quote, opened = char, len(marked)
+            marked.append((char, "mark"))
+        else:
+            marked.append((char, ""))
+    if quote:
+        marked[opened + 1:] = [(char, "") for char, _how in marked[opened + 1:]]
+    return marked
 
 
-def has_shell_control_operator(command: str) -> bool:
-    text = _unquoted_text(command)
-    return any(operator in text for operator in _SHELL_CONTROL_OPERATORS)
+def _unquoted_text(command: str, shell: str = "sh") -> str:
+    return "".join(char for char, how in _marked(command, shell) if how in ("", "escaped"))
+
+
+def has_shell_control_operator(command: str, shells: Iterable[str] | None = None) -> bool:
+    """Whether *command* chains, pipes or redirects, as any of *shells* reads it: ("sh",) for one that runs without a
+    shell, whose words are split as sh splits them."""
+    for shell in shells or _command_shells():
+        text = "".join(char for char, how in _marked(command, shell) if not how)
+        if any(operator in text for operator in _SHELL_CONTROL_OPERATORS):
+            return True
+    return False
 
 
 def detect_project_commands(workspace_path: str) -> list[CommandSpec]:
@@ -863,56 +878,59 @@ _ACTION_SEVERITY = ("run_install", "run_network", "git_push", "git_pr", "git_com
                     "start_server", "run_command", "run_safe_command")
 
 
-def _command_parts(command: str) -> list[str]:
-    """The commands a line chains with ``&&``, ``||``, ``|``, ``;`` or a new line, outside quotes."""
+def _command_parts(command: str, shell: str = "sh") -> list[str]:
+    """The commands a line chains with ``&&``, ``||``, ``|``, ``;``, ``&`` or a new line, outside quotes."""
     parts: list[str] = []
     current: list[str] = []
-    in_single = in_double = escaped = False
-    index = 0
-    while index < len(command):
-        char = command[index]
-        if escaped:
-            escaped = False
-        elif char == "\\" and in_double:
-            escaped = True
-        elif char == "'" and not in_double:
-            in_single = not in_single
-        elif char == '"' and not in_single:
-            in_double = not in_double
-        elif not in_single and not in_double and char in "&|;\n":
-            if char in "&|" and command[index:index + 2] in ("&&", "||"):
-                index += 1
-            elif char == "&":
-                current.append(char)
-                index += 1
-                continue
+    marked = _marked(command, shell)
+    for index, (char, how) in enumerate(marked):
+        # An "&" beside a "<" or ">" belongs to a redirect ("2>&1").
+        joins = char == "&" and (index > 0 and marked[index - 1][0] in "<>" or marked[index + 1:index + 2] == [(">", "")])
+        if not how and char in "&|;\n" and not joins:
             parts.append("".join(current))
             current = []
-            index += 1
-            continue
-        current.append(char)
-        index += 1
+        else:
+            current.append(char)
     parts.append("".join(current))
     return [part.strip() for part in parts if part.strip()]
 
 
-def classify_command_action(command: str) -> str:
+def classify_command_action(command: str, shells: Iterable[str] | None = None,
+                            folder: str | os.PathLike[str] | None = None) -> str:
+    """What *command* does, as the most serious reading of the *shells* that may run it (any that can when not given):
+    a chained command counts for its most serious part. *folder* is where it runs, when that is known."""
     raw_text = str(command or "")
-    if has_shell_control_operator(raw_text):
+    shells = tuple(shells or _command_shells())
+    actions: set[str] = set()
+    for shell in shells:
         # Each chained command for what it does (5.3.1 A1): "pytest | tee out.txt" is not network use.
         # A redirect can write, so the chain is at least an ordinary command.
-        parts = _command_parts(raw_text)
-        actions = {_classify_one_action(part) for part in parts} if len(parts) > 1 else {
-            _classify_one_action(raw_text, chained=True)}
-        actions.add("run_command")
-        return next(action for action in _ACTION_SEVERITY if action in actions)
-    return _classify_one_action(raw_text)
+        parts = _command_parts(raw_text, shell)
+        operator = any(sign in "".join(char for char, how in _marked(raw_text, shell) if not how)
+                       for sign in _SHELL_CONTROL_OPERATORS)
+        if len(parts) > 1 or operator:
+            actions |= {_classify_one_action(part, shell) for part in parts}
+            actions.add("run_command")
+        else:
+            actions.add(_classify_one_action(parts[0] if parts else raw_text, shell))
+    if actions == {"run_safe_command"} and not _is_read_only_command(raw_text, shells, folder):
+        return "run_command"
+    return next(action for action in _ACTION_SEVERITY if action in actions)
 
 
-def _classify_one_action(command: str, *, chained: bool = False) -> str:
-    raw_text = str(command or "")
-    text = raw_text.lower()
-    unquoted = _unquoted_text(raw_text).lower()
+def classify_workspace_command(command: str, workspace: object | None, root: pathlib.Path) -> str:
+    """``classify_command_action`` for a command as ``run_workspace_shell_command`` runs it: in this computer's shell,
+    or in the container's sh."""
+    from row_bot.tools.reading_commands import SH, shells_here
+
+    in_container = getattr(workspace, "execution_mode", "") == "docker"
+    return classify_command_action(command, (SH,) if in_container else shells_here(), root)
+
+
+def _classify_one_action(command: str, shell: str) -> str:
+    """What one command does; "run_safe_command" when nothing here says it does more than read."""
+    text = command.lower()
+    unquoted = _unquoted_text(command, shell).lower()
     try:
         tokens = [token.lower() for token in shlex.split(unquoted, posix=True)]
     except ValueError:
@@ -957,9 +975,7 @@ def _classify_one_action(command: str, *, chained: bool = False) -> str:
         return "run_network"
     if any(token in unquoted for token in (" run dev", " start", "serve", "uvicorn", "flask run")):
         return "start_server"
-    if not chained and _is_read_only_command(raw_text):
-        return "run_safe_command"
-    return "run_command"
+    return "run_safe_command"
 
 
 _GIT_IDENTITY_KEYS = ("user.name", "user.email", "author.name", "author.email", "committer.name", "committer.email")
@@ -981,11 +997,13 @@ _SYSTEM_INSTALLERS = {
 def installs_system_software(command: str) -> bool:
     """Whether a command installs software on the computer for everyone (winget, Homebrew, apt, an MSI…): only
     the person may decide that. A project's own packages (pip, npm into the project) are not that."""
-    for part in _command_parts(str(command or "")) or [str(command or "")]:
+    text = str(command or "")
+    for shell, part in [(shell, part) for shell in _command_shells() for part in _command_parts(text, shell) or [text]]:
+        unquoted = _unquoted_text(part, shell).lower()
         try:
-            tokens = [token.lower() for token in shlex.split(_unquoted_text(part), posix=True)]
+            tokens = shlex.split(unquoted, posix=True)
         except ValueError:
-            tokens = _unquoted_text(part).lower().split()
+            tokens = unquoted.split()
         tokens = [token.removesuffix(".exe") for token in tokens if token not in {"sudo", "doas"}]
         for index, token in enumerate(tokens):
             verbs = _SYSTEM_INSTALLERS.get(token)
@@ -1001,7 +1019,7 @@ def sets_git_identity(command: str) -> bool:
     GIT_AUTHOR_*/GIT_COMMITTER_* variables all choose who a commit says it is from: only the
     person can choose that. Reading them (``git config --get user.name``) does not.
     """
-    text = _unquoted_text(str(command or "")).lower()
+    text = " ".join(_unquoted_text(str(command or ""), shell) for shell in _command_shells()).lower()
     try:
         tokens = [token.lower() for token in shlex.split(str(command or ""), posix=True)]
     except ValueError:
@@ -1029,29 +1047,22 @@ def reviewed_command_action(command: str) -> str:
     return "run_safe_command" if action == "run_command" else action
 
 
-def _is_read_only_command(raw_text: str) -> bool:
-    unquoted = _unquoted_text(raw_text)
-    if any(char in unquoted for char in _UNQUOTED_METACHARACTERS) or any(
-            char in raw_text for char in _SUBSTITUTIONS):
-        return False
-    try:
-        tokens = [token.lower() for token in shlex.split(raw_text, posix=True)]
-    except ValueError:
-        return False
-    if not tokens:
-        return False
-    if any(token.startswith(_WRITING_FLAGS) for token in tokens):
-        return False
-    first, rest = tokens[0], tokens[1:]
-    if first in _READ_ONLY_COMMANDS:
-        return True
-    if rest in (["--version"], ["-v"], ["version"]) and first in _VERSION_COMMANDS:
-        return True
-    if first == "git" and rest and rest[0] in _READ_ONLY_GIT:
-        if rest[0] == "branch":
-            return all(flag in _GIT_BRANCH_LISTING_FLAGS for flag in rest[1:])
-        return True
-    return False
+def _is_read_only_command(command: str, shells: Iterable[str], folder: str | os.PathLike[str] | None = None) -> bool:
+    from row_bot.tools.reading_commands import only_reads, pipeline
+
+    for shell in shells:
+        parts = pipeline(command, shell, folders=True)
+        if not parts or len(parts) > 1:
+            return False
+        first, rest = parts[0][0].lower(), parts[0][1:]
+        if first in _VERSION_COMMANDS and (rest in (["--version"], ["-v"], ["-V"]) or (
+                rest == ["version"] and first in _VERSION_WORD_COMMANDS)):
+            continue
+        if first not in _READ_ONLY_COMMANDS and not (first == "git" and rest and rest[0] in _READ_ONLY_GIT):
+            return False
+        if not only_reads(command, shells=(shell,), folder=folder, folders=True):
+            return False
+    return True
 
 
 def _records_checks(func):
@@ -1092,7 +1103,7 @@ def run_workspace_command(
     root = pathlib.Path(workspace_path).expanduser().resolve()
     if not root.exists() or not root.is_dir():
         raise ValueError(f"Workspace folder does not exist: {workspace_path}")
-    action = reviewed_command_action(command) if reviewed_tool else classify_command_action(command)
+    action = reviewed_command_action(command) if reviewed_tool else classify_command_action(command, folder=root)
     workspace = None
     if workspace_id:
         try:
@@ -1250,7 +1261,6 @@ def run_workspace_shell_command(
     if not root.exists() or not root.is_dir():
         raise ValueError(f"Workspace folder does not exist: {workspace_path}")
 
-    action = classify_command_action(command)
     workspace = None
     if workspace_id:
         try:
@@ -1266,6 +1276,7 @@ def run_workspace_shell_command(
         )
     if refused := refused_first(command, workspace, root, approval_mode, confirmed=confirmed, shell=True):
         return refused
+    action = classify_workspace_command(command, workspace, root)
     reads, lookalike = action == "run_safe_command", False
     if getattr(workspace, "execution_mode", "") != "docker":
         reach = Reach.NO if is_private_data_path(root) else private_data_reach(command, root)

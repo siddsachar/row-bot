@@ -29,7 +29,7 @@ from row_bot.developer.github import create_pull_request, push_current_branch, r
 from row_bot.developer.sandbox import ApprovalDecision, decide_action
 from row_bot.developer.review import get_file_diff, get_file_diff_stats, list_changed_files
 from row_bot.developer.runtime import (
-    classify_command_action,
+    classify_workspace_command,
     detect_project_commands,
     run_workspace_command,
     run_workspace_shell_command,
@@ -443,7 +443,8 @@ def _run_command(command: str, timeout: int = 120, approval_reason: str = "") ->
         unread = workspace.execution_mode != "docker" and delete_check(command, workspace.path,
                                                                        own_folder=workspace.path)[1]
 
-        reads_files = (workspace.execution_mode != "docker" and classify_command_action(command) == "run_safe_command"
+        reads_files = (workspace.execution_mode != "docker"
+                       and classify_workspace_command(command, workspace, _root) == "run_safe_command"
                        and git_reads_a_lookalike(command, workspace.path))
         approval = _ask({
             "tool": "developer_run_command",
