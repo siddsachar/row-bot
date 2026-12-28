@@ -801,7 +801,7 @@ def test_idle_event_stream_flushes_acceptance_before_replay_or_heartbeat():
 
 def test_approval_response_uses_control_reserve_after_mutation_saturation():
     service = Service()
-    service.get_approval = lambda _: {"id": "fixture-approval", "status": "pending", "revision": "0",
+    service.get_approval = lambda _, **_more: {"id": "fixture-approval", "status": "pending", "revision": "0",
                                      "expires_at": None, "policy_revision": "1", "action_digest": "fixture-digest"}
     def missing(*args):
         raise ProtocolError("not_found", 404)
@@ -825,7 +825,7 @@ def test_approval_response_uses_control_reserve_after_mutation_saturation():
 def test_the_card_reads_its_approval_after_background_reads_use_up_their_budget():
     """A reply sets off many reads at once; the new card still loads what it asks."""
     service = Service()
-    service.get_approval = lambda _: {"id": "fixture-approval", "status": "pending", "revision": "0",
+    service.get_approval = lambda _, **_more: {"id": "fixture-approval", "status": "pending", "revision": "0",
                                      "expires_at": None, "policy_revision": "1", "action_digest": "fixture-digest"}
     security = ClientSecurity("fixture-instance", clock=lambda: 10)
     app = create_client_platform_app(service, security=security, choices=lambda: {"models": [], "capabilities": []}, session_authenticator=person_window)

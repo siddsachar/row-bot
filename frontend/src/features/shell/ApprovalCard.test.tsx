@@ -16,6 +16,7 @@ const approval = vi.fn();
 const intent = vi.fn();
 const pendingApprovals = vi.fn();
 const open = vi.fn();
+const dismiss = vi.fn(() => true);
 const createApprovalRule = vi.fn();
 const dryRunApprovalRule = vi.fn();
 const browserLive = vi.fn(async function* (
@@ -57,7 +58,7 @@ vi.mock('../../runtime', () => ({
   }),
 }));
 vi.mock('../../ui/overlays', () => ({
-  useOverlay: () => ({ open, notify: vi.fn(), close: vi.fn() }),
+  useOverlay: () => ({ open, notify: vi.fn(), close: vi.fn(), dismiss }),
 }));
 
 const view = {
@@ -80,6 +81,8 @@ beforeEach(() => {
   approval.mockResolvedValue(view);
   intent.mockResolvedValue({ status: 'completed' });
 });
+
+const MORE = 'There’s more to read. Review shows all of it.';
 
 async function renderCard(approve = 'Approve') {
   render(<ApprovalCard id="approval-a" />);
@@ -820,7 +823,8 @@ it('asks to post on X as the named account with the full text, the reply link an
       ],
     },
   });
-  await renderCard();
+  // A post this long scrolls in its box here, so it is approved in its Review.
+  await renderCard('Review');
   const card = screen.getByRole('complementary', {
     name: 'Approval required: Reply on X as @rowbot_ai?',
   });
@@ -1355,7 +1359,8 @@ it('shows a one-line change whole, and says when a longer one goes on', async ()
     <ApprovalCard id="approval-a" conversationId="conversation-a" />,
   );
   expect(await screen.findAllByText('Changes a.py (+1 −1)')).toHaveLength(2);
-  expect(screen.queryByText(/There’s more than fits here/)).toBeNull();
+  expect(screen.queryByText(MORE)).toBeNull();
+  expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled();
   unmount();
 
   approval.mockResolvedValue({
@@ -1365,12 +1370,156 @@ it('shows a one-line change whole, and says when a longer one goes on', async ()
     safe_argument_summary: '',
   });
   render(<ApprovalCard id="approval-a" conversationId="conversation-a" />);
-  expect(
-    await screen.findByText(
-      'There’s more than fits here. Read it all in Details.',
-    ),
-  ).toBeVisible();
+  expect(await screen.findByText(MORE)).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
 });
+
+const POST = {
+  account_id: '1',
+  username: 'rowbot',
+  name: 'Row-Bot',
+  action: 'post',
+  text: '',
+  target_id: '',
+  target_url: '',
+  target_text: '',
+  media: [],
+  limit: 280,
+  post_at: '',
+};
+
+/** What pressing Review opened, on its own. */
+function showReview() {
+  return within(render(open.mock.calls[0][0].content).container);
+}
+
+const LONG = `Run shell command: echo ${'a'.repeat(1500)} && rm -rf notes`;
+
+it.each([
+  ['a computer', false],
+  ['a phone', true],
+])(
+  'a request that doesn’t fit has Review in Approve’s place, and Review all of it with Approve, on %s',
+  async (_where, phone) => {
+    if (phone) onPhone();
+    try {
+      approval.mockResolvedValue({
+        ...view,
+        reason: LONG,
+        repeatable: true,
+        rule_eligible: true,
+      });
+      render(
+        <ApprovalCard
+          id="approval-a"
+          conversationId="conversation-a"
+          onAllowInChat={vi.fn()}
+        />,
+      );
+
+      expect(await screen.findByText(MORE)).toBeVisible();
+      expect(screen.getByRole('button', { name: 'Deny' })).toBeEnabled();
+      // Nothing here approves it: not Approve, and none of the other choices that do.
+      expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'More choices' })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Review' }));
+
+      const review = showReview();
+      expect(await review.findByText(/rm -rf notes$/)).not.toHaveAttribute(
+        'data-long',
+      );
+      expect(approval).toHaveBeenLastCalledWith(
+        'approval-a',
+        expect.anything(),
+        true,
+      );
+      expect(
+        review.getByRole('button', { name: 'More choices' }),
+      ).toBeVisible();
+      fireEvent.click(review.getByRole('button', { name: 'Approve' }));
+      await waitFor(() => expect(intent).toHaveBeenCalledTimes(1));
+      expect(intent.mock.calls[0][2]).toMatchObject({ decision: 'approve' });
+      await waitFor(() => expect(dismiss).toHaveBeenCalled());
+    } finally {
+      offPhone();
+    }
+  },
+);
+
+it('Ctrl+Enter opens Review for a request that doesn’t fit, and approves nothing', async () => {
+  approval.mockResolvedValue({ ...view, reason: LONG });
+  render(<ApprovalCard id="approval-a" conversationId="conversation-a" />);
+  await screen.findByText(MORE);
+
+  fireEvent.keyDown(document.body, { key: 'Enter', ctrlKey: true });
+
+  expect(open).toHaveBeenCalledTimes(1);
+  expect(intent).not.toHaveBeenCalled();
+});
+
+it('Deny answers a request that doesn’t fit from its card', async () => {
+  approval.mockResolvedValue({ ...view, reason: LONG });
+  render(<ApprovalCard id="approval-a" conversationId="conversation-a" />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Deny' }));
+  await waitFor(() => expect(intent).toHaveBeenCalledTimes(1));
+  expect(intent.mock.calls[0][2]).toMatchObject({ decision: 'reject' });
+});
+
+it.each([
+  ['a computer', false],
+  ['a phone', true],
+])(
+  'shows what a file would change in Review, and Approve once all of a long one is open, on %s',
+  async (_where, phone) => {
+    const asked = {
+      ...view,
+      question: 'Create long.txt in the workspace?',
+      reason: 'Row-Bot will save a new file in the workspace.',
+      safe_argument_summary: '',
+      cut: true,
+    };
+    const lines = Array.from({ length: 300 }, (_, line) => `+line ${line + 1}`);
+    if (phone) onPhone();
+    try {
+      approval.mockImplementation(async (_id, _signal, whole) =>
+        whole
+          ? {
+              ...asked,
+              cut: false,
+              changes: [
+                ['Creates long.txt (+300)', '@@ -0,0 +1,300 @@', ...lines].join(
+                  '\n',
+                ),
+              ],
+            }
+          : asked,
+      );
+      render(<ApprovalCard id="approval-a" conversationId="conversation-a" />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Review' }));
+
+      const review = showReview();
+      const changes = within(
+        await review.findByRole('region', { name: 'What changes' }),
+      );
+      expect(changes.getByText('+line 1')).toHaveAttribute(
+        'data-line',
+        'added',
+      );
+      expect(changes.getByText('and 102 more lines')).toBeVisible();
+      expect(changes.queryByText('+line 300')).toBeNull();
+      expect(review.queryByRole('button', { name: 'Approve' })).toBeNull();
+      expect(review.getByRole('button', { name: 'Deny' })).toBeEnabled();
+
+      fireEvent.click(review.getByRole('button', { name: 'Show all of it' }));
+      expect(changes.getByText('+line 300')).toBeVisible();
+      expect(changes.queryByText(/more line/)).toBeNull();
+      expect(review.getByRole('button', { name: 'Approve' })).toBeEnabled();
+      expect(intent).not.toHaveBeenCalled();
+    } finally {
+      offPhone();
+    }
+  },
+);
 
 it('lists every action that one yes covers', async () => {
   approval.mockResolvedValue({
@@ -1391,39 +1540,41 @@ it('lists every action that one yes covers', async () => {
 });
 
 it.each([
+  [{ reason: 'echo ' + 'a'.repeat(900) }],
+  [{ actions: ['Run shell command: npm test', 'b'.repeat(500)] }],
+  [{ cut: true }],
+  [{ x_post: { ...POST, text: 'c'.repeat(900) } }],
   [
-    'echo ' + 'a'.repeat(900),
-    'There’s more than fits here. Read it all in Details.',
+    {
+      reason: 'Delete it.',
+      safe_argument_summary: JSON.stringify({ command: 'd'.repeat(600) }),
+    },
   ],
-  [
-    'echo ' + 'a'.repeat(900) + '… (cut here: 20,039 characters in all)',
-    'This is 20,039 characters long, too long to show in full. Details shows how it starts.',
-  ],
-])('says when a text goes on past what it shows', async (reason, line) => {
-  approval.mockResolvedValue({ ...view, reason });
+])('offers no Approve where some of it isn’t shown: %#', async (parts) => {
+  approval.mockResolvedValue({ ...view, ...parts });
   render(<ApprovalCard id="approval-a" conversationId="conversation-a" />);
-  expect(await screen.findByText(line)).toBeVisible();
+  expect(await screen.findByText(MORE)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Review' })).toBeEnabled();
+  expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
 });
 
 it.each([
-  ['', 'There’s more than fits here. Read it all in Details.'],
   [
-    '… (cut here: 9,000 characters in all)',
-    'Some of these are too long to show in full. Details shows how each starts, and how long it is.',
+    'Type aaa… (cut here: 20,039 characters in all) in Notes',
+    'This is 20,039 characters long, too long to show in full. You see how it starts.',
   ],
-])('says when some of several actions go on past it', async (end, line) => {
-  approval.mockResolvedValue({
-    ...view,
-    question: 'Allow these 3 actions?',
-    actions: [
-      'Run shell command: npm test',
-      'b'.repeat(500),
-      'c'.repeat(500) + end,
-    ],
-  });
-  render(<ApprovalCard id="approval-a" conversationId="conversation-a" />);
-  expect(await screen.findByText(line)).toBeVisible();
-});
+  [
+    'Type aaa…',
+    'Where this ends in “…”, there may be more than Row-Bot can show.',
+  ],
+])(
+  'Review says when Row-Bot itself doesn’t have all of it',
+  async (reason, line) => {
+    approval.mockResolvedValue({ ...view, reason, cut: true });
+    render(<ApprovalCard id="approval-a" notice review />);
+    expect(await screen.findByText(line)).toBeVisible();
+  },
+);
 
 it('says what a one-time download does on its buttons: Download and Not now', async () => {
   approval.mockResolvedValue({

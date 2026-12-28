@@ -131,11 +131,12 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Downloads ask in plain words** - when Row-Bot needs to download something once, its card says what for and how big,
   such as "To transcribe this, Row-Bot needs a one-time 486 MB speech download.", with **Download** and **Not now**.
   Where it comes from and its licence are still on the card. Cards in chat apps keep Approve and Deny.
-- **You approve only what you can read** - on your phone's Home and in Buddy's window, **Approve** is there while the
-  whole request is on screen: what will run, in which folder, and why the reviewer asked you. When some of it doesn't
-  fit, **Review** opens all of it. While Row-Bot uses your computer, Buddy's bar grows to show the whole request with
-  **Approve** and **Deny**, clear of what it asks about, and goes back once you answer; one that needs more than a third
-  of the screen is approved in Row-Bot. An approval card no longer cuts a long command to one line.
+- **You approve only what you can read** - in a chat, on your phone's Home and in Buddy's window, **Approve** is there
+  while the card shows the whole request: what will run, in which folder, and why the reviewer asked you. When some of
+  it doesn't fit, **Review** stands in its place and opens all of it, with **Approve** at the end; Ctrl+Enter opens
+  Review too. **Deny** is always there. While Row-Bot uses your computer, Buddy's bar grows to show the whole request
+  with **Approve** and **Deny**, clear of what it asks about, and goes back once you answer; one that needs more than a
+  third of the screen is approved in Row-Bot.
 - **See what changes in a code folder** - the card to apply container changes lists each file and shows the change
   itself, and Row-Bot asks again if a file changed before you answered. Cards for commits, pushes, merges and pull
   requests list what goes in them. Ask and Auto now say that Row-Bot edits files in a code folder without asking.
@@ -163,6 +164,15 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   copies over a file in the workspace, and Block refuses it. On Auto, new files are saved and the reviewer looks at
   changes to files that are there; Hands-off runs them. A code folder is different: Ask and Auto still let Row-Bot
   edit files there without asking.
+- **See what changes in a file before you approve** - the card for saving, replacing, editing or adding to a file has
+  **Review**, which shows the change: the lines that go and the lines that come, also on the phone and for a sandbox's
+  card. A long change shows its first lines, and **Approve** comes once **Show all of it** has opened the rest. A
+  picture, a PDF, a copied file or a very large file gives its size instead. If the file changed before you answered,
+  Row-Bot asks again with the new change. The text is kept only while the card waits. A chat app gets the change with
+  the request, as it gets a command, or has only **Deny** when it can't show all of it.
+- **Moving never replaces a file** - when a file is already at the new place, Row-Bot moves nothing and says so.
+  The card for creating a Custom Tool names the settings file it saves in the tool's folder, and says when it replaces
+  one.
 - **Read-only commands outside the workspace ask** - at Ask, a command that only reads, such as listing a folder, runs
   at once inside the workspace and asks when it reaches outside it, such as the folder above or your home folder. On
   Auto the reviewer decides, Hands-off runs it and Block refuses it.
