@@ -380,6 +380,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   provider** in Settings › Models, instead of the top of the page. A few other links to Settings had the same fault.
 - **Stop ends a Gemini reply at once** - with a Gemini model, Stop did nothing until Google answered. It now ends the
   request straight away, as with the other providers.
+- **A chat puts its helpers' work together** - in a chat with a code folder, Row-Bot can change files there again when it
+  goes on after its helpers have finished. Before, it could only say what they had done.
 - **Stop ends the helper a chat waits for** - when Row-Bot waited for a helper, Stop left the helper working. Now both
   end at once. And Row-Bot no longer waits a minute for a helper that can't start before the reply ends, because both
   write in the same folder.
