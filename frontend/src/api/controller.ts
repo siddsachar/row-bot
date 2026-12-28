@@ -2239,6 +2239,7 @@ export class ClientController {
                 subscription.snapshot.projection_revision;
             this.install(subscription.snapshot, cursor, !unchangedOpen);
             firstSubscription = false;
+            acknowledgements.opened();
             await this.transport.acknowledge(
               subscription.subscription_id,
               cursor,
