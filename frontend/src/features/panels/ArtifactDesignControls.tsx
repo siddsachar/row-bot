@@ -9,6 +9,7 @@ import {
   DesignFormSession,
   type DesignFormState,
   NEVER_ARRIVED,
+  NOT_ACCEPTED,
 } from './artifact-design-sessions';
 import {
   Image as ImageGlyph,
@@ -194,6 +195,14 @@ export type DesignControlsProps = {
 
 const UNREACHABLE =
   'Row-Bot can’t be reached, so nothing was changed. Your choice is kept here: apply it again once it’s back.';
+// Said here only once nothing waits for the change: until then the panel says it.
+const UNCONFIRMED =
+  "That change wasn't confirmed. Reload the design before trying again.";
+const UPLOAD_UNCONFIRMED =
+  "The upload wasn't confirmed. The file is kept for recovery; reload the design before trying again.";
+const PRESET_UNCONFIRMED =
+  "The style change wasn't confirmed. The previous copy is kept; check the saved styles before trying again.";
+const NOTHING_CHANGED = [NEVER_ARRIVED, NOT_ACCEPTED];
 const colors = [
   ['primary_color', 'Primary colour'],
   ['secondary_color', 'Secondary colour'],
@@ -289,7 +298,7 @@ export default function ArtifactDesignControls(props: DesignControlsProps) {
     scope,
     action,
     target,
-    error,
+    error: failed,
     notice,
     loading,
     saving,
@@ -298,6 +307,11 @@ export default function ArtifactDesignControls(props: DesignControlsProps) {
     presetReview,
     reload,
   } = retained;
+  const error =
+    props.blocked &&
+    [UNCONFIRMED, UPLOAD_UNCONFIRMED, PRESET_UNCONFIRMED].includes(failed)
+      ? ''
+      : failed;
   const sourceKey = JSON.stringify([
     resourceId,
     resourceRevision,
@@ -465,9 +479,7 @@ export default function ArtifactDesignControls(props: DesignControlsProps) {
         current.current.resourceId === sourceId &&
         current.current.resourceRevision === sourceRevision
       )
-        setError(
-          "The style change wasn't confirmed. The previous copy is kept; check the saved styles before trying again.",
-        );
+        setError(PRESET_UNCONFIRMED);
     } finally {
       if (operation.current === token) {
         operation.current = null;
@@ -517,10 +529,7 @@ export default function ArtifactDesignControls(props: DesignControlsProps) {
         current.current.onReload();
       }
     } catch {
-      if (current.current.resourceId === sourceId)
-        setError(
-          "The upload wasn't confirmed. The file is kept for recovery; reload the design before trying again.",
-        );
+      if (current.current.resourceId === sourceId) setError(UPLOAD_UNCONFIRMED);
     } finally {
       if (operation.current === token) {
         operation.current = null;
@@ -574,7 +583,7 @@ export default function ArtifactDesignControls(props: DesignControlsProps) {
       setError(
         failure(reason).code === 'network_unavailable'
           ? UNREACHABLE
-          : "That change wasn't confirmed. Reload the design before trying again.",
+          : UNCONFIRMED,
       );
     } finally {
       if (operation.current === token) {
@@ -824,7 +833,7 @@ export default function ArtifactDesignControls(props: DesignControlsProps) {
   );
   // Nothing was changed, and the choice is still here: one press sends it.
   const kept =
-    [NEVER_ARRIVED, UNREACHABLE].includes(error) &&
+    [...NOTHING_CHANGED, UNREACHABLE].includes(error) &&
     pendingFields.length > 0 &&
     !staleDraft &&
     !props.blocked;
@@ -899,7 +908,7 @@ export default function ArtifactDesignControls(props: DesignControlsProps) {
           }
         >
           {error}
-          {error === NEVER_ARRIVED &&
+          {NOTHING_CHANGED.includes(error) &&
             (kept ? ' Your choice is kept here.' : ' Make it again.')}
         </ErrorState>
       )}

@@ -3,11 +3,38 @@ import { Button, ErrorState } from '../../ui/primitives';
 import ArtifactDesignControls, {
   type DesignControlsView,
 } from './ArtifactDesignControls';
-import type { ArtifactDesignSession } from './artifact-design-sessions';
+import {
+  NOT_ACCEPTED,
+  type ArtifactDesignSession,
+  type DesignSessionState,
+} from './artifact-design-sessions';
 import type { DesignLook } from './artifact-design-values';
+
+/** What is known about a change Row-Bot hasn't confirmed, and what happens next. */
+function words(
+  { attempt, stillUnknown }: DesignSessionState,
+  offline: boolean,
+): string {
+  if (attempt?.status === 'preparing' || attempt?.status === 'pending')
+    return 'Your last change is still being saved.';
+  if (attempt?.status === 'rejected') return NOT_ACCEPTED;
+  if (attempt?.status === 'partial')
+    return 'Your last change may be only partly saved. Check now finishes it; new changes wait until then.';
+  return `${
+    stillUnknown
+      ? "Row-Bot still can't tell whether your last change was saved."
+      : "Row-Bot couldn't confirm your last change."
+  } ${
+    offline
+      ? 'It checks by itself once the connection is back; new changes wait until then.'
+      : 'New changes wait until it can.'
+  }`;
+}
 
 export type ArtifactDesignPanelProps = {
   session: ArtifactDesignSession;
+  /** Row-Bot can't be reached: a lost change is looked up once it can. */
+  offline?: boolean;
   resourceRevision: string;
   pageId: string;
   selectedElementId?: string;
@@ -51,34 +78,23 @@ export default function ArtifactDesignPanel(props: ArtifactDesignPanelProps) {
         <div
           className="inspector-callout"
           role="group"
-          aria-label="Original design command"
+          aria-label="Your last change"
         >
-          <p>
-            {['preparing', 'pending'].includes(attempt.status)
-              ? 'The original design change is still in progress.'
-              : 'The original design change is not confirmed. New changes wait so the saved design stays safe.'}{' '}
-            Checking looks up this exact change; it is never repeated
-            automatically.
-          </p>
-          <p className="muted">Change {attempt.commandId}</p>
-          <div className="action-cluster">
-            <Button
-              disabled={
-                state.recovering ||
-                ['preparing', 'pending'].includes(attempt.status)
-              }
-              onClick={() => {
-                void session.recover().catch(() => undefined);
-              }}
-            >
-              Check original design command
-            </Button>
-            {attempt.status === 'rejected' && (
-              <Button onClick={session.dismissRejection}>
-                Dismiss rejected command
+          <p role="status">{words(state, Boolean(props.offline))}</p>
+          {attempt.status === 'rejected' ? (
+            <Button onClick={session.dismissRejection}>OK</Button>
+          ) : (
+            ['uncertain', 'partial'].includes(attempt.status) && (
+              <Button
+                disabled={state.recovering}
+                onClick={() => {
+                  void session.recover().catch(() => undefined);
+                }}
+              >
+                {state.recovering ? 'Checking…' : 'Check now'}
               </Button>
-            )}
-          </div>
+            )
+          )}
         </div>
       )}
       <ArtifactDesignControls

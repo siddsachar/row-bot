@@ -193,10 +193,11 @@ it('retains pending original command through remount and accepts its late comple
   const id = f.session.getSnapshot().attempt!.commandId;
   first.unmount();
   render(<ArtifactDesignPanel {...f.props} />);
-  await screen.findByText(/The original design change is still in progress/);
+  await screen.findByText('Your last change is still being saved.');
   expect(screen.getByLabelText('Primary colour')).toBeDisabled();
   await act(async () => finish(f.success(id)));
-  await screen.findByText('Original design command confirmed.');
+  await screen.findByText('Saved.');
+  expect(screen.queryByText(/last change/)).toBeNull();
   expect(f.owner.execute).toHaveBeenCalledTimes(1);
 });
 
@@ -213,12 +214,10 @@ it('keeps uncertainty visible across remount and only explicitly checks the orig
   );
   first.unmount();
   render(<ArtifactDesignPanel {...f.props} />);
-  await screen.findByText(/New changes wait so the saved design stays safe/);
+  await screen.findByText(/New changes wait until it can/);
   expect(f.owner.receipt).not.toHaveBeenCalled();
   await act(async () =>
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Check original design command' }),
-    ),
+    fireEvent.click(screen.getByRole('button', { name: 'Check now' })),
   );
   expect(f.owner.receipt).toHaveBeenCalledTimes(1);
   expect(f.owner.execute).toHaveBeenCalledTimes(1);
@@ -231,11 +230,12 @@ it('says once that a lost change never arrived, and one press applies the kept c
   const colour = await screen.findByLabelText('Primary colour');
   fireEvent.change(colour, { target: { value: '#445566' } });
   await act(async () => fireEvent.blur(colour));
-  expect(screen.getByText(/That change wasn't confirmed/)).toBeVisible();
+  expect(screen.getByText(/couldn't confirm your last change/)).toBeVisible();
+  expect(screen.queryByText("That didn't work")).toBeNull();
 
   await act(async () => f.session.recover(true));
 
-  expect(screen.queryByText(/wasn't confirmed/)).toBeNull();
+  expect(screen.queryByText(/your last change/)).toBeNull();
   expect(screen.getAllByText(/nothing was changed/)).toHaveLength(1);
   expect(colour).toHaveValue('#445566');
   await act(async () =>
@@ -246,6 +246,55 @@ it('says once that a lost change never arrived, and one press applies the kept c
   expect(again[1]).not.toBe(lost[1]);
   expect(again[3]).toEqual(lost[3]);
   expect(screen.queryByText(/nothing was changed/)).toBeNull();
+});
+
+it('says one plain thing about a lost change, whatever becomes of it', async () => {
+  const f = fixture();
+  vi.mocked(f.owner.execute).mockRejectedValueOnce(new Error('Lost response'));
+  const view = render(<ArtifactDesignPanel {...f.props} offline />);
+  const colour = await screen.findByLabelText('Primary colour');
+  fireEvent.change(colour, { target: { value: '#445566' } });
+  await act(async () => fireEvent.blur(colour));
+  const id = f.session.getSnapshot().attempt!.commandId;
+  const said = () =>
+    screen.getByRole('group', { name: 'Your last change' }).textContent;
+  // It promises a look by itself only while the lost connection makes for one.
+  expect(said()).toContain('It checks by itself once the connection is back');
+  expect(said()).not.toContain(id);
+  view.rerender(<ArtifactDesignPanel {...f.props} />);
+  expect(said()).not.toContain('by itself');
+
+  const check = async () =>
+    act(async () =>
+      fireEvent.click(screen.getByRole('button', { name: 'Check now' })),
+    );
+  vi.mocked(f.owner.receipt).mockRejectedValueOnce(new Error('offline'));
+  await check();
+  expect(said()).toContain("still can't tell whether your last change was");
+
+  vi.mocked(f.owner.receipt).mockResolvedValueOnce({
+    command_id: id,
+    status: 'rejected',
+    code: 'artifact_busy',
+  });
+  await check();
+  expect(said()).toContain('so nothing was changed');
+  expect(screen.queryByText("That didn't work")).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'OK' }));
+  expect(colour).toHaveValue('#445566');
+  expect(f.owner.execute).toHaveBeenCalledOnce();
+
+  // The choice is still there; this time it is saved, but the answer is lost.
+  vi.mocked(f.owner.execute).mockRejectedValueOnce(new Error('Lost response'));
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'Apply it again' })),
+  );
+  vi.mocked(f.owner.receipt).mockImplementationOnce(async (_scope, again) =>
+    f.success(again),
+  );
+  await check();
+  expect(await screen.findByText('Your last change was saved.')).toBeVisible();
+  expect(f.owner.execute).toHaveBeenCalledTimes(2);
 });
 
 it('does not resurrect a private draft or pending command after auth loss and late success', async () => {
