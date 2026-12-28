@@ -1,4 +1,5 @@
 import { useEffect, useSyncExternalStore } from 'react';
+import { MAY_BE_SAVED } from '../../api/behind-page';
 import { cutShort } from '../../api/errors';
 import { Button, Field, Input, Select, Toggle } from '../../ui/primitives';
 import { humanizeToken } from '../../ui/format';
@@ -113,6 +114,8 @@ type State = {
   pending: Attempt | null;
   busy: string;
   message: string;
+  /** Goes up when the page needs reading again. */
+  refresh: number;
 };
 
 export function createPluginSettingsSession() {
@@ -128,6 +131,7 @@ export function createPluginSettingsSession() {
     pending: null,
     busy: '',
     message: '',
+    refresh: 0,
   };
   const listeners = new Set<() => void>();
   const reads = new Set<AbortController>();
@@ -158,6 +162,19 @@ export function createPluginSettingsSession() {
         Object.keys(state.settings).length ||
         Object.keys(state.secrets).length,
       ),
+    signedOut: () => {
+      reads.forEach((controller) => controller.abort());
+      reads.clear();
+      update({
+        page: null,
+        secrets: {},
+        reviewed: null,
+        pending: null,
+        busy: '',
+        message: state.pending ? MAY_BE_SAVED : '',
+        refresh: state.refresh + 1,
+      });
+    },
     dispose: () => {
       reads.forEach((controller) => controller.abort());
       reads.clear();
@@ -173,6 +190,7 @@ export function createPluginSettingsSession() {
         pending: null,
         busy: '',
         message: 'Sign in again to manage plugins.',
+        refresh: 0,
       };
       listeners.forEach((listener) => listener());
     },
@@ -247,7 +265,7 @@ export default function PluginSettings({
           });
       })
       .finally(() => session.endRead(abort));
-  }, [load, session]);
+  }, [load, session, state.refresh]);
 
   const select = async (pluginId: string, preserveMessage = false) => {
     if (locked) return null;
@@ -433,6 +451,7 @@ export default function PluginSettings({
         });
       }
     } catch (cause) {
+      if (session.getSnapshot().pending !== attempt) return;
       const ended = cutShort(cause);
       if (ended) await showSaved(ended);
       else

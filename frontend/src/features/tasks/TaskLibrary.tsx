@@ -30,6 +30,7 @@ import type {
   TaskSummary,
   TaskSummaryPage,
 } from '../../api/types';
+import { lastKnown } from '../../api/behind-page';
 import { clientError } from '../../api/errors';
 import { useClientState, useRuntime } from '../../runtime';
 import TaskEditor from './TaskEditor';
@@ -1149,7 +1150,9 @@ export default function TaskLibrary() {
     return result.status === 'ok';
   };
   const reach = useMemo(() => webhookReach(controller), [controller]);
-  const state = useClientState('handshake');
+  const state = useClientState('handshake', 'lastHandshake');
+  // An open editor and the list stay while the line is down.
+  const known = lastKnown(state);
   const navigate = useNavigate();
   const overlay = useOverlay();
   // A phone lists workflows as rows with a sheet each; the editor and
@@ -1316,7 +1319,7 @@ export default function TaskLibrary() {
     return () => abort.abort();
   }, [controller, settingsOpen, state.handshake, phone]);
   const modelOptions = favouritesFirst(
-    (state.handshake?.models ?? []).filter((model) => model.available),
+    (known?.models ?? []).filter((model) => model.available),
   ).map((model) => ({
     id: model.model_ref,
     label: model.label,
@@ -1399,7 +1402,7 @@ export default function TaskLibrary() {
     void controller.selectConversation(id);
     navigate(`/conversations/${encodeURIComponent(id)}`);
   };
-  if (!state.handshake) return <Skeleton label="Connecting to workflows" />;
+  if (!known) return <Skeleton label="Connecting to workflows" />;
   if (!taskEditSessions)
     return (
       <EmptyState title="Workflow editing is unavailable">
@@ -1513,7 +1516,7 @@ export default function TaskLibrary() {
       <>
         {refusal}
         <PhoneWorkflows
-          key={state.handshake?.client_session_id ?? ''}
+          key={known.client_session_id}
           refreshToken={reload}
           load={controller.savedTasks}
           onToggleEnabled={toggleEnabled}
@@ -1616,7 +1619,7 @@ export default function TaskLibrary() {
         </section>
       )}
       <SavedTasks
-        key={state.handshake?.client_session_id ?? ''}
+        key={known.client_session_id}
         refreshToken={reload}
         createButtonRef={createButton}
         load={controller.savedTasks}
@@ -1640,7 +1643,7 @@ export default function TaskLibrary() {
         deliveryOptions={delivery?.channels ?? []}
         onSetDeliveryDefaults={saveDeliveryDefaults}
         onSettings={(id, name) => taskEditSessions.open('settings', id, name)}
-        tryInSandbox={sandboxesOpenHere(state.handshake)}
+        tryInSandbox={sandboxesOpenHere(known)}
       />
       <AppTemplates
         load={controller.workflowTemplates}

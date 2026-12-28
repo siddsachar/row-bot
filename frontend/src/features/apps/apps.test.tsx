@@ -1600,6 +1600,31 @@ it('renders a step type it has never seen as title, state and message', async ()
   expect(screen.getByRole('button', { name: 'Continue' })).toBeVisible();
 });
 
+it('says one file, not one files, inside a skill', async () => {
+  show('/settings/skills/pdf-helper', {
+    integrationDetail: vi.fn(async () =>
+      detail({
+        entry: entry({
+          id: 'skill:pdf-helper',
+          kind: 'skill',
+          name: 'pdf-helper',
+          method: '',
+          installed: true,
+          lifecycle: 'installed',
+          readiness: 'ready',
+        }),
+        plan: null,
+        about: {
+          ...detail().about,
+          files: [{ path: 'SKILL.md', size_bytes: 10, executable: false }],
+        },
+      }),
+    ),
+  });
+  const inside = await screen.findByText("What's inside");
+  expect(inside.closest('summary')).toHaveTextContent(/1 file$/);
+});
+
 it('shows what is inside a skill, its chat command, and Try it only drafts a new chat', async () => {
   const skill = entry({
     id: 'skill:pdf-helper',

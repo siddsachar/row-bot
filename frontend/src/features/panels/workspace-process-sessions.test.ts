@@ -244,7 +244,29 @@ it('Stop settles independently while Start is pending and late Start cannot undo
   expect(controller.command).toHaveBeenCalledTimes(2);
 });
 
-it('purges authentication state permanently and rejects late pending results', async () => {
+it('keeps a typed command over a lost line, and for the same person after a restart', async () => {
+  const { entry, state, emit, owner } = fixture();
+  entry.session.update((current) => ({ ...current, draft: 'npm test' }));
+  const before = state.handshake!;
+  state.handshake = null;
+  emit();
+  expect(entry.session.getSnapshot().draft).toBe('npm test');
+  state.handshake = before;
+  emit();
+  expect(owner.forResource('chat', state.workspace.resources[0])).toBe(entry);
+  // The processes ended with the Row-Bot that ran them; the typed text didn't.
+  state.handshake = { ...before, server_epoch: 'restarted' };
+  emit();
+  const next = owner.forResource('chat', state.workspace.resources[0]);
+  expect(next).not.toBe(entry);
+  expect(next?.session.getSnapshot()).toMatchObject({
+    draft: 'npm test',
+    attempt: null,
+  });
+  owner.dispose();
+});
+
+it('purges everything permanently for another Row-Bot and rejects late pending results', async () => {
   const { entry, controller, reviewed, state, emit, owner } = fixture();
   const { value, evidence } = await reviewed();
   entry.session.update((current) => ({
@@ -256,7 +278,11 @@ it('purges authentication state permanently and rejects late pending results', a
   controller.command.mockReturnValueOnce(pending.promise);
   const start = entry.api.start(value, evidence);
   const original = controller.command.mock.calls[0][1];
-  state.handshake = null;
+  state.handshake = {
+    instance_id: 'another',
+    server_epoch: 'epoch',
+    client_session_id: 'session',
+  };
   emit();
   pending.resolve(outcome(original));
   await expect(start).rejects.toMatchObject({

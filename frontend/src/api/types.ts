@@ -109,6 +109,8 @@ export type ClientState = {
   error: ClientError | null;
   connection: 'none' | 'sse' | 'poll';
   handshake: Omit<Wire.HandshakeView, 'csrf_token'> | null;
+  /** The handshake before the line went down; none once Row-Bot refused this page (`behind-page.ts`). */
+  lastHandshake?: Omit<Wire.HandshakeView, 'csrf_token'> | null;
   conversations: Wire.ConversationView[];
   typedConversations: TypedConversationList | null;
   hasMoreConversations: boolean;

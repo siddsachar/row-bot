@@ -5,6 +5,7 @@ import ArtifactEditor, {
   historyLabel,
   type ArtifactEditorProps,
 } from './ArtifactEditor';
+import { DesignFormSession } from './artifact-design-sessions';
 
 function view(
   overrides: Partial<ArtifactEditingState> = {},
@@ -230,6 +231,31 @@ it('never writes over text Row-Bot changed since the field was read', async () =
   expect(screen.getByLabelText('Element text')).toHaveValue(
     'Written by Row-Bot',
   );
+});
+
+it('keeps what is written when Row-Bot can’t be reached, also after the panel opens again', async () => {
+  const form = new DesignFormSession();
+  const edit = vi
+    .fn(props().edit)
+    .mockRejectedValueOnce({ code: 'network_unavailable' });
+  const current = props({ form, edit });
+  const first = render(<ArtifactEditor {...current} />);
+  await screen.findByLabelText('Page notes');
+  await commit('Page notes', 'Notes I wrote');
+  expect(screen.getByLabelText('Page notes')).toHaveValue('Notes I wrote');
+  expect(screen.getByRole('alert')).toHaveTextContent('can’t be reached');
+  expect(form.retained()).toBe(true);
+  // A new sign-in closes the panel and opens it again.
+  first.unmount();
+  render(<ArtifactEditor {...current} />);
+  const notes = await screen.findByLabelText('Page notes');
+  expect(notes).toHaveValue('Notes I wrote');
+  await act(async () => fireEvent.blur(notes));
+  expect(edit).toHaveBeenLastCalledWith(
+    expect.objectContaining({ notes: 'Notes I wrote' }),
+    'r1',
+  );
+  expect(form.retained()).toBe(false);
 });
 
 it('clears revoked saved content and cannot send another edit', async () => {

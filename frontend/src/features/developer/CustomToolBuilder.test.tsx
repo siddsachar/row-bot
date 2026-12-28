@@ -183,6 +183,36 @@ it('stops waiting for an action that was cut short and shows the tool as it is n
   expect(await screen.findByDisplayValue('Example')).toBeVisible();
 });
 
+it('lets go of an action another sign-in made, and shows the tools as they are now', async () => {
+  const customTools = vi
+    .fn()
+    .mockResolvedValueOnce(empty)
+    .mockResolvedValue(inspected);
+  const executeCustomTool = vi.fn().mockRejectedValue({ code: 'offline' });
+  render(
+    <CustomToolBuilder
+      controller={
+        {
+          customTools,
+          executeCustomTool,
+          customToolReceipt: vi
+            .fn()
+            .mockRejectedValue({ code: 'custom_tool_receipt_unavailable' }),
+        } as unknown as ClientController
+      }
+      conversation="conversation"
+      binding="binding"
+      visible
+    />,
+  );
+  fireEvent.click(await screen.findByRole('button', { name: 'Inspect tool' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Check outcome' }));
+  expect(await screen.findByText(/it may already be done/)).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Check outcome' })).toBeNull();
+  expect(await screen.findByDisplayValue('Example')).toBeTruthy();
+  expect(executeCustomTool).toHaveBeenCalledOnce();
+});
+
 it('allows another explicit inspection after a failed proposal saved no draft', async () => {
   const customTools = vi.fn().mockResolvedValue(empty);
   const executeCustomTool = vi

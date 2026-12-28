@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import type { ClientController } from '../../api/controller';
+import { networkFailure } from '../../api/network-failure';
 import type { ClientPlatform } from '../../platform';
 import { RuntimeContext } from '../../runtime';
 import SkillPhrases from './SkillPhrases';
@@ -11,7 +12,12 @@ function show(skill: Record<string, unknown> = {}) {
     skill: vi.fn(async () => ({
       schema_version: 1,
       library_revision: 'a'.repeat(64),
-      skill: { id: 'trip', tool_guide: false, say_to_run: [], ...skill },
+      skill: {
+        id: 'trip',
+        tool_guide: false,
+        say_to_run: [] as string[],
+        ...skill,
+      },
     })),
     reviewSkill: vi.fn(
       async (_action: string, payload: { value: string[] }) => {
@@ -96,6 +102,56 @@ it('says why a phrase is refused, keeps it, and saves other words with the tick'
       saved(['plan my trip']),
     ),
   );
+});
+
+it.each(['reviewSkill', 'executeSkill'] as const)(
+  'keeps a phrase whose save found no Row-Bot at %s, and saves the same one at the next press',
+  async (lost) => {
+    const controller = show();
+    controller[lost].mockRejectedValueOnce(networkFailure());
+    const field = await screen.findByLabelText('Say to run', {
+      selector: 'input',
+    });
+    fireEvent.change(field, { target: { value: 'plan my trip' } });
+    const press = () =>
+      fireEvent.click(screen.getByRole('button', { name: 'Save Say to run' }));
+    press();
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'couldn’t confirm this was saved. Your words stay here',
+    );
+    expect(field).toHaveValue('plan my trip');
+
+    press();
+
+    expect(await screen.findByText('Say to run saved.')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(controller.executeSkill).toHaveBeenLastCalledWith(
+      saved(['plan my trip']),
+    );
+  },
+);
+
+it('doesn’t save a phrase twice when only the answer to the first save was lost', async () => {
+  const controller = show();
+  controller.executeSkill.mockRejectedValueOnce(networkFailure());
+  const field = await screen.findByLabelText('Say to run', {
+    selector: 'input',
+  });
+  fireEvent.change(field, { target: { value: 'plan my trip' } });
+  const press = () =>
+    fireEvent.click(screen.getByRole('button', { name: 'Save Say to run' }));
+  press();
+  await screen.findByRole('alert');
+  controller.skill.mockResolvedValue({
+    schema_version: 1,
+    library_revision: 'b'.repeat(64),
+    skill: { id: 'trip', tool_guide: false, say_to_run: ['plan my trip'] },
+  });
+
+  press();
+
+  expect(await screen.findByText('Say to run saved.')).toBeInTheDocument();
+  expect(controller.executeSkill).toHaveBeenCalledOnce();
 });
 
 it("offers none on a tool's own guide", async () => {

@@ -1,5 +1,6 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
+import { watchSignIn } from '../../api/behind-page';
 import type { PlanInput } from '../../api/types';
 import { InputsForm } from './SetupFlow';
 
@@ -76,4 +77,26 @@ it('names each choice in words and sends the value behind it', () => {
   fireEvent.change(select, { target: { value: 'api.eu.residency' } });
   fireEvent.submit(select.closest('form')!);
   expect(submit).toHaveBeenCalledWith({ region: 'api.eu.residency' });
+});
+
+it('drops a typed key once Row-Bot refuses the page, and keeps the rest', () => {
+  let state = { handshake: { client_session_id: 'first' } as never };
+  let notify = () => {};
+  const stop = watchSignIn({
+    getSnapshot: () => state,
+    subscribe: (listener) => {
+      notify = listener;
+      return () => {};
+    },
+  });
+  show([KEY, REGION]);
+  const key = screen.getByLabelText(/API key/);
+  const region = screen.getByLabelText(/Region/);
+  fireEvent.change(key, { target: { value: 'private-key' } });
+  fireEvent.change(region, { target: { value: 'eu' } });
+  state = { handshake: null as never };
+  act(() => notify());
+  expect(key).toHaveValue('');
+  expect(region).toHaveValue('eu');
+  stop();
 });

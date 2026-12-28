@@ -170,7 +170,18 @@ it.each(['partial', 'rejected', 'mismatched'] as const)(
   },
 );
 
-it.each(['instance_id', 'server_epoch', 'client_session_id'] as const)(
+it('keeps the chosen files through a new sign-in to the same Row-Bot', () => {
+  const f = fixture();
+  f.owner.session.select([file()]);
+  f.state.handshake.client_session_id = 'other';
+  f.state.handshake.server_epoch = 'other';
+  f.notify();
+  expect(f.owner.session.getSnapshot().files).toHaveLength(1);
+  expect(f.owner.hasRetained()).toBe(true);
+  f.owner.dispose();
+});
+
+it.each(['instance_id'] as const)(
   'purges files and late upload results when %s changes',
   async (field) => {
     const f = fixture();
@@ -221,7 +232,7 @@ it('rechecks authority even without a controller notification before queue refre
   f.owner.session.select([file()]);
   await f.owner.session.review();
   await f.owner.session.confirm();
-  f.state.handshake.client_session_id = 'other';
+  f.state.handshake.instance_id = 'other';
   render(<DocumentUploadPanel owner={f.owner} onStaged={onStaged} />);
   expect(onStaged).not.toHaveBeenCalled();
   expect(f.owner.session.getSnapshot().files).toEqual([]);

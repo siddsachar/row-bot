@@ -36,6 +36,7 @@ const mock = vi.hoisted(() => ({
   selectionVersion: 1,
   handshake: { instance_id: '', client_session_id: 'session' },
   status: undefined as string | undefined,
+  lineDown: false,
   overlay: { notify: vi.fn(), open: vi.fn(), close: vi.fn() },
 }));
 vi.mock('react-router-dom', async (original) => ({
@@ -45,7 +46,11 @@ vi.mock('react-router-dom', async (original) => ({
 }));
 vi.mock('../../runtime', () => ({
   useRuntime: () => ({ controller: mock.controller, platform: mock.platform }),
-  useClientState: () => ({ handshake: mock.handshake, status: mock.status }),
+  useClientState: () => ({
+    handshake: mock.lineDown ? null : mock.handshake,
+    lastHandshake: mock.handshake,
+    status: mock.status,
+  }),
 }));
 vi.mock('../../ui/overlays', () => ({ useOverlay: () => mock.overlay }));
 const result = (id: string): CommandReceipt => ({
@@ -1060,6 +1065,46 @@ it('creates a design and starts its first draft in one step (U35)', async () => 
   expect(mock.controller.intent).toHaveBeenCalledTimes(2);
   expect(screen.queryByText('Design ready')).toBeNull();
   expect(screen.getByLabelText('Brief (optional)')).toHaveValue('');
+  expect(screen.getByRole('button', { name: 'Create Deck' })).toBeEnabled();
+});
+
+it('keeps what was written while the line is down, then closes and starts fresh once the design is made', async () => {
+  onTestFinished(() => void (mock.lineDown = false));
+  let made!: (receipt: CommandReceipt) => void;
+  mock.controller.intent.mockReturnValueOnce(
+    new Promise((resolve) => (made = resolve)),
+  );
+  const again = () => (
+    <MemoryRouter>
+      <ResourceSetup conversationId="conversation-a" onPanel={vi.fn()} />
+    </MemoryRouter>
+  );
+  const rendered = render(again());
+  await act(async () => {});
+  fireEvent.change(screen.getByLabelText('Name (optional)'), {
+    target: { value: 'Garden' },
+  });
+  const line = async (down: boolean) => {
+    mock.lineDown = down;
+    await act(async () => rendered.rerender(again()));
+  };
+  await line(true);
+  expect(screen.getByLabelText('Name (optional)')).toHaveValue('Garden');
+  await line(false);
+
+  // And once more while the design is being made.
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'Create Deck' })),
+  );
+  await line(true);
+  await line(false);
+  await act(async () => made(result(mock.controller.intent.mock.calls[0][4])));
+
+  expect(mock.overlay.close).toHaveBeenCalledOnce();
+  expect(mock.overlay.open).not.toHaveBeenCalled();
+  rendered.unmount();
+  await act(async () => view());
+  expect(screen.getByLabelText('Name (optional)')).toHaveValue('');
   expect(screen.getByRole('button', { name: 'Create Deck' })).toBeEnabled();
 });
 

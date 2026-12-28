@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useEffectEvent,
   useRef,
   useState,
   type FormEvent,
@@ -17,6 +18,7 @@ import {
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useRuntime } from '../../runtime';
+import { onSignedOut } from '../../api/behind-page';
 import { clientError } from '../../api/errors';
 import { usePlace, type PlaceWords } from '../../api/place';
 import type {
@@ -376,6 +378,16 @@ export function InputsForm({
   const [values, setValues] = useState<Record<string, string>>({});
   const place = usePlace();
   const inputs = step.inputs ?? [];
+  const forgetSecrets = useEffectEvent(() =>
+    setValues((typed) =>
+      Object.fromEntries(
+        inputs
+          .filter((input) => !input.secret && input.key in typed)
+          .map((input) => [input.key, typed[input.key]]),
+      ),
+    ),
+  );
+  useEffect(() => onSignedOut(() => forgetSecrets()), []);
   const submit = (event: FormEvent) => {
     event.preventDefault();
     onSubmit(

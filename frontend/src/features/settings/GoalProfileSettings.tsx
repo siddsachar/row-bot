@@ -46,6 +46,7 @@ import {
   Toggle,
 } from '../../ui/primitives';
 import { humanizeToken } from '../../ui/format';
+import { MAY_BE_SAVED } from '../../api/behind-page';
 import { cutShort } from '../../api/errors';
 import { ProfileChecklist, type ChecklistOption } from './ProfileChecklist';
 import { TryInSandbox } from './TryInSandbox';
@@ -307,6 +308,18 @@ export function createGoalProfileSettingsSession() {
         state.profileMode ||
         state.profileDraft.instructions,
       ),
+    signedOut: () => {
+      reads.forEach((controller) => controller.abort());
+      reads.clear();
+      update({
+        profilePage: null,
+        reviewed: null,
+        pending: null,
+        busy: '',
+        message: state.pending ? MAY_BE_SAVED : '',
+        profilesRefresh: state.profilesRefresh + 1,
+      });
+    },
     dispose: () => {
       reads.forEach((controller) => controller.abort());
       reads.clear();
@@ -834,7 +847,7 @@ export default function GoalProfileSettings(props: GoalProfileSettingsProps) {
         });
       }
     } catch (cause) {
-      if (!session.getSnapshot().active) return;
+      if (session.getSnapshot().pending !== attempt) return;
       const ended = cutShort(cause);
       session.update({
         busy: '',

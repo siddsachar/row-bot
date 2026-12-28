@@ -187,11 +187,35 @@ for (const phone of PHONES)
         name: 'Say to run',
         exact: true,
       });
-      await field.fill('morning brief');
       const save = opened.getByRole('button', {
         name: 'Save Say to run',
         exact: true,
       });
+      // The tick is beside the box itself, whatever stands under it.
+      const besideField = async () => {
+        // Both read at once: the sheet may still be sliding up.
+        const apart = await save.evaluate(
+          (tick, box) => {
+            const [a, b] = [
+              box!.getBoundingClientRect(),
+              tick.getBoundingClientRect(),
+            ];
+            return {
+              middles: Math.abs(a.top + a.bottom - b.top - b.bottom) / 2,
+              gap: b.left - a.right,
+            };
+          },
+          await field.elementHandle(),
+        );
+        expect(apart.middles).toBeLessThanOrEqual(1);
+        expect(apart.gap).toBeGreaterThanOrEqual(0);
+      };
+      await field.fill('one plan, two plans, three plans, four plans');
+      await expect(opened.getByRole('alert')).toContainText('four plans');
+      await besideField();
+      await field.fill('morning brief');
+      await expect(opened.getByRole('alert')).toHaveCount(0);
+      await besideField();
       await save.tap();
       await expect(save).toHaveCount(0);
       await expect(field).toHaveValue('morning brief');
