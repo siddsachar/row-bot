@@ -73,23 +73,28 @@ def _check_approval(command: str, every_minutes: float, label: str) -> str | Non
     """A check's command is classified as run_command classifies it, once, when the wait is set; the refusal or None."""
     from row_bot.data_paths import workspace_folder
     from row_bot.tools import approval_gate
-    from row_bot.tools.shell_tool import classify_command
+    from row_bot.tools.shell_tool import UNREAD_DELETE_LINE, classify_command
+    from row_bot.tools.workspace_delete import UNREAD_DELETE_REFUSAL, UNREAD_DELETE_RISK, delete_check
     from row_bot.utils.times import interval_words
 
     # A check runs in the person's workspace folder (waits.py): a relative path counts from there (F5).
     kind = classify_command(command, cwd=workspace_folder())
+    deletes, unread = delete_check(command, workspace_folder())
     if kind == "blocked":
-        return f"{BLOCKED_PREFIX}that command can't run: {command}"
+        return deletes or f"{BLOCKED_PREFIX}that command can't run: {command}"
     if kind == "private_data":
         return f"{BLOCKED_PREFIX}a check can't read Row-Bot's private data folder."
     if kind == "safe":
         return None
+    if unread and approval_gate.current_approval_mode() == "full":
+        return UNREAD_DELETE_REFUSAL  # Nobody is asked there.
     refusal, _line = approval_gate.approval_check(
         {"tool": "wait_for", "label": "Check repeatedly",
          "question": f"Run a command {interval_words(every_minutes)} while this chat waits?",
-         "description": f"Run `{command}` {interval_words(every_minutes)} until “{label}”",
+         "description": f"Run `{command}` {interval_words(every_minutes)} until “{label}”"
+                        + (UNREAD_DELETE_LINE if unread else ""),
          "args": {"command": command, "every_minutes": every_minutes}},
-        risks=("runs a command repeatedly while it waits",),
+        risks=("runs a command repeatedly while it waits", *((UNREAD_DELETE_RISK,) if unread else ())),
         blocked_message=f"{BLOCKED_PREFIX}checking with a command needs approval, and this chat is on Block: {command}",
         cancelled_message="The person didn't allow that check; nothing waits.",
     )
@@ -103,6 +108,8 @@ def _watch_approval(here: str, command: str, every_minutes: float, hours: float)
     reads. One that just reads needs no card; anything else asks by the approval level."""
     from row_bot import goal_checks, waits
     from row_bot.tools import approval_gate
+    from row_bot.tools.shell_tool import UNREAD_DELETE_LINE
+    from row_bot.tools.workspace_delete import UNREAD_DELETE_REFUSAL, UNREAD_DELETE_RISK
 
     try:
         approval = waits.command_approval(here, command, "read_only")
@@ -110,13 +117,16 @@ def _watch_approval(here: str, command: str, every_minutes: float, hours: float)
         return f"{BLOCKED_PREFIX}{refused.words} {command}", {}
     if approval["classification"].get("read_only"):
         return None, approval
+    unread = goal_checks.deletes_unread(here, command)
+    if unread and approval_gate.current_approval_mode() == "full":
+        return UNREAD_DELETE_REFUSAL, {}
     refusal, _line = approval_gate.approval_check(
         {"tool": "wait_for", "label": "Watch with a command",
          "question": f"Run a command {waits.how_often(every_minutes)} to watch for a change?",
          "description": (f"Run `{command}` {waits.how_often(every_minutes)} in {approval['runs_in']} while it watches "
-                         f"(up to {hours or waits.WATCH_HOURS:g} h)"),
+                         f"(up to {hours or waits.WATCH_HOURS:g} h)" + (UNREAD_DELETE_LINE if unread else "")),
          "args": {"command": command, "every_minutes": every_minutes}},
-        risks=("runs a command again and again while it watches",),
+        risks=("runs a command again and again while it watches", *((UNREAD_DELETE_RISK,) if unread else ())),
         blocked_message=f"{BLOCKED_PREFIX}watching with a command needs approval, and this chat is on Block: {command}",
         cancelled_message="The person didn't allow that watch; nothing watches.",
     )

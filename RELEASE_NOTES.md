@@ -170,9 +170,10 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   counting what is in it, such as "Delete folder drafts and the 12 items in it?", and deletes it with everything in
   it. On Hands-off it goes without a card, as a file does. A folder with things in it outside the workspace isn't
   deleted whole.
-- **Row-Bot never deletes your workspace or home folder** - a command or file tool that would delete or empty the
-  workspace, a code folder, your home folder or a folder that holds one of them is refused before any card, at every
-  approval level, Hands-off included.
+- **Row-Bot never deletes your workspace, code folders or home folder** - a command or file tool that would delete,
+  empty or move away the workspace, a code folder, your home folder or a folder that holds one of them is refused
+  before any card, at every approval level, Hands-off included. That goes for every chat, a code folder's own too,
+  where `git clean -fdx` still works as ordinary work and asks by your approval level.
 - **A no to a sandbox holds for a workflow** - when a workflow's run asks to use one of your sandboxes and you say no,
   its later runs don't ask again. If you write in its chat and your own message needs the sandbox, Row-Bot asks you
   then. A no to one request inside the sandbox is asked again on the next run.
