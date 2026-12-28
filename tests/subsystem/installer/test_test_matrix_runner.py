@@ -11,6 +11,12 @@ import scripts.run_test_matrix as matrix
 pytestmark = [pytest.mark.subsystem, pytest.mark.installer]
 
 
+@pytest.fixture(autouse=True)
+def _no_shard_of_ci(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests run in one of CI's Python shards, whose number must not reach the tiers they ask for."""
+    monkeypatch.delenv("ROW_BOT_TEST_SHARD", raising=False)
+
+
 def test_the_pr_lane_runs_every_app_test_once() -> None:
     pytest_runs = [spec for spec in matrix.commands_for_tier("pr") if "pytest" in spec.argv]
 
