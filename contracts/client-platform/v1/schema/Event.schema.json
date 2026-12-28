@@ -1615,10 +1615,11 @@
     },
     "GenerationWait": {
       "additionalProperties": false,
-      "description": "Before a local model's first word: it is loading into memory, or reading the message (P1-6c).",
+      "description": "Before a local model's first word: it is being checked, loading into memory, or reading the message (P1-6c).",
       "properties": {
         "phase": {
           "enum": [
+            "checking",
             "loading",
             "reading"
           ],

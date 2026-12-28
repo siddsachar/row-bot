@@ -6,6 +6,7 @@ import {
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
+import { flushSync } from 'react-dom';
 import * as TabsPrimitive from '@radix-ui/react-tabs';
 import {
   Check,
@@ -49,6 +50,7 @@ import {
 } from '../../ui/primitives';
 import { DesignRow } from './ArtifactDesignStyles';
 import type { DesignLook } from './artifact-design-values';
+import { copyText } from '../../platform/clipboard';
 import { useNoticeClearance } from '../../ui/notice-clearance';
 import { ModalTask } from '../../ui/overlays';
 import ArtifactEditor, { type ArtifactEditorProps } from './ArtifactEditor';
@@ -79,6 +81,7 @@ import { registerDesignCommands } from './design-commands';
 import DesignSelection, {
   askText,
   type AskOutcome,
+  type DesignAskHandle,
   type DesignSelectionState,
 } from './DesignSelection';
 import {
@@ -88,6 +91,12 @@ import {
   undoTarget,
   type UndoChain,
 } from './design-history';
+
+/** A page as shown, with the identity its frame answers with. */
+type ShownPreview = Preview & { identity?: ArtifactAuthoring };
+
+const UNCONFIRMED_TEXT =
+  'Your text may not have been saved. The preview shows the saved design.';
 
 export type ArtifactPreviewProps = {
   resourceId: string;
@@ -177,6 +186,12 @@ function structureFailure(reason: unknown) {
 const COMPACT = 460;
 const noLifecycle = () => new Promise<never>(() => {});
 
+function failureCode(error: unknown): string {
+  return typeof error === 'object' && error !== null && 'code' in error
+    ? String(error.code)
+    : '';
+}
+
 function failureText(error: unknown): string {
   const code =
     typeof error === 'object' && error !== null && 'code' in error
@@ -246,7 +261,7 @@ export default function ArtifactPreview({
   deleteDesign,
   drafting,
 }: ArtifactPreviewProps) {
-  const [preview, setPreview] = useState<Preview | null>(null);
+  const [preview, setPreview] = useState<ShownPreview | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState('');
@@ -315,6 +330,11 @@ export default function ArtifactPreview({
     count: number;
   } | null>(null);
   const [notice, setNotice] = useState('');
+  // Text the person typed that couldn't be saved, offered with its notice.
+  const [unsaved, setUnsaved] = useState<{
+    notice: string;
+    text: string;
+  } | null>(null);
   const [chain, setChain] = useState<UndoChain | null>(null);
   const [historyBusy, setHistoryBusy] = useState(false);
   const [nameDraft, setNameDraft] = useState<string | null>(null);
@@ -335,7 +355,12 @@ export default function ArtifactPreview({
     if (renamed) setRenamed(null);
   }
   const frame = useRef<HTMLIFrameElement>(null);
-  const inlineOperation = useRef(false);
+  const askPrompt = useRef<DesignAskHandle>(null);
+  const inlineSaves = useRef<Promise<unknown>>(Promise.resolve());
+  // While text is typed in the page, a newer version waits here: showing it
+  // would take the page, and what is typed, away.
+  const typing = useRef(false);
+  const waiting = useRef<ShownPreview | null>(null);
   const historyOperation = useRef(false);
   const [viewport, setViewport] = useState({ width: 400, height: 225 });
   const measured = useRef(viewport);
@@ -350,7 +375,7 @@ export default function ArtifactPreview({
   const [fullscreen, setFullscreen] = useState(false);
   const enteredFullscreen = useRef(false);
   const frameHost = useRef<HTMLDivElement>(null);
-  const latest = useRef<Preview | null>(null);
+  const latest = useRef<ShownPreview | null>(null);
   const loader = useRef(load);
   const request = useRef(0);
   const pageId =
@@ -379,7 +404,11 @@ export default function ArtifactPreview({
 
   useEffect(() => {
     const epoch = ++request.current;
-    if (!visible) return;
+    if (!visible) {
+      typing.current = false;
+      waiting.current = null;
+      return;
+    }
     const abort = new AbortController();
     const previous = latest.current;
     const known =
@@ -399,18 +428,26 @@ export default function ArtifactPreview({
           setLoading(false);
           return;
         }
-        const next = result.unchanged
+        const next: ShownPreview | null = result.unchanged
           ? previous?.resource_id === result.resource_id &&
             previous.page_id === result.page_id &&
             previous.preview_revision === result.preview_revision
-            ? { ...result, html: previous.html }
+            ? { ...result, html: previous.html, identity: previous.identity }
             : null
-          : result;
+          : { ...result, identity: authoringIdentity };
         if (!next?.html) {
           setError(
             'The preview needs a fresh copy. Reload the design to continue.',
           );
+        } else if (
+          typing.current &&
+          latest.current?.resource_id === next.resource_id &&
+          (pageId === undefined || latest.current.page_id === pageId)
+        ) {
+          waiting.current = next;
         } else {
+          typing.current = false;
+          waiting.current = null;
           latest.current = next;
           setPreview(next);
         }
@@ -421,6 +458,8 @@ export default function ArtifactPreview({
         setError(failureText(reason));
         // Revoked or missing content must not remain readable behind an error.
         latest.current = null;
+        typing.current = false;
+        waiting.current = null;
         setPreview(null);
         setLoading(false);
       },
@@ -528,9 +567,11 @@ export default function ArtifactPreview({
     (!!authoringIdentity ||
       ['landing', 'app_mockup', 'storyboard'].includes(current.mode));
   const editCallback = useRef(edit);
+  const shownResource = useRef(resourceId);
   useEffect(() => {
     editCallback.current = edit;
-  }, [edit]);
+    shownResource.current = resourceId;
+  }, [edit, resourceId]);
   // A picked element belongs to the preview it was picked on.
   const pickedCurrent =
     picked &&
@@ -542,35 +583,61 @@ export default function ArtifactPreview({
       : null;
   const shortcut = useRef<(kind: 'undo' | 'redo') => void>(() => undefined);
   useEffect(() => {
-    if (!visible || !authoringIdentity || !current || !canEdit) return;
-    let active = true;
+    // The page answers with the identity it was loaded with, also while a
+    // newer version is on its way.
+    const identity = current?.identity;
+    if (!visible || !authoring || !identity || !current || !canEdit) return;
     const receive = (event: MessageEvent) => {
       const message = artifactBridgeMessage(
         event,
         frame.current?.contentWindow ?? null,
-        authoringIdentity,
+        identity,
         current.preview_revision,
       );
       if (!message) return;
+      if (message.type === 'typing') {
+        typing.current = message.active;
+        if (message.active) {
+          // The keyboard belongs to the text now, never to the ask prompt.
+          flushSync(() => setPicked(null));
+          if (document.activeElement !== frame.current) frame.current?.focus();
+        }
+        const next = waiting.current;
+        if (message.active || !next) return;
+        waiting.current = null;
+        latest.current = next;
+        setPreview(next);
+        return;
+      }
       if (message.type === 'undo' || message.type === 'redo') {
         shortcut.current(message.type);
         return;
       }
       if (message.type === 'unavailable') {
+        typing.current = false;
+        setRefresh((value) => value + 1);
         setNotice(
           'This inline edit is too large. Use the text field in Properties.',
         );
         return;
       }
+      if (message.type === 'ask') {
+        if (!typing.current) askPrompt.current?.take(message.text);
+        return;
+      }
       if (message.type === 'select') {
-        setPicked({
-          elementId: message.elementId,
-          tag: message.tag,
-          text: message.text,
-          rect: message.rect,
-          pageId: current.page_id,
-          revision: current.preview_revision,
-        });
+        // The prompt is there before the page's next message, which may bring
+        // the first letter typed for it.
+        flushSync(() =>
+          setPicked({
+            elementId: message.elementId,
+            tag: message.tag,
+            text: message.text,
+            rect: message.rect,
+            pageId: current.page_id,
+            revision: current.preview_revision,
+          }),
+        );
         if (message.elementId) {
           setSelectedElementId(message.elementId);
           setLook({ elementId: message.elementId, values: message.look });
@@ -581,51 +648,49 @@ export default function ArtifactPreview({
         return;
       }
       setSelectedElementId(message.elementId);
-      if (inlineOperation.current) {
-        setNotice(
-          'A design edit is still saving. Check the saved version before editing again.',
-        );
-        return;
-      }
-      inlineOperation.current = true;
+      typing.current = false;
+      waiting.current = null;
       setNotice('');
-      void editCallback
-        .current?.(
-          {
-            operation: 'text',
-            page_id: current.page_id,
-            element_id: message.elementId,
-            text: message.text,
-          },
-          current.resource_revision,
-        )
-        .then(
-          (receipt) => {
-            if (!active) return;
-            if (receipt.status !== 'completed')
-              setNotice(
-                'The inline edit was not confirmed. The preview shows the saved design.',
-              );
-            setRefresh((value) => value + 1);
-          },
-          () => {
-            if (!active) return;
-            setNotice(
-              'The inline edit was not confirmed. The preview shows the saved design.',
-            );
-            setRefresh((value) => value + 1);
-          },
-        )
-        .finally(() => {
-          inlineOperation.current = false;
-        });
+      const keep = (words: string) => {
+        setUnsaved({ notice: words, text: message.text });
+        setNotice(words);
+      };
+      // One at a time: text typed while the last edit saves is saved after it.
+      const save = async () => {
+        try {
+          const receipt = await editCallback.current?.(
+            {
+              operation: 'text',
+              page_id: current.page_id,
+              element_id: message.elementId,
+              text: message.text,
+              ...(message.before === undefined
+                ? {}
+                : { expected_text: message.before }),
+            },
+            current.resource_revision,
+          );
+          if (shownResource.current !== current.resource_id) return;
+          if (receipt?.status !== 'completed') keep(UNCONFIRMED_TEXT);
+        } catch (reason) {
+          if (shownResource.current !== current.resource_id) return;
+          keep(
+            [
+              'resource_revision_conflict',
+              'element_unavailable',
+              'page_unavailable',
+            ].includes(failureCode(reason))
+              ? 'This text was changed while you were typing, so yours wasn’t saved.'
+              : UNCONFIRMED_TEXT,
+          );
+        }
+        setRefresh((value) => value + 1);
+      };
+      inlineSaves.current = inlineSaves.current.then(save);
     };
     window.addEventListener('message', receive);
-    return () => {
-      active = false;
-      window.removeEventListener('message', receive);
-    };
-  }, [visible, authoringIdentity, current, canEdit]);
+    return () => window.removeEventListener('message', receive);
+  }, [visible, authoring, current, canEdit]);
   useEffect(() => {
     if (!visible || !frameHost.current) return;
     const element = frameHost.current;
@@ -790,7 +855,9 @@ export default function ArtifactPreview({
   function loseSelection(elementId: string) {
     if (selectedElementId !== elementId) return;
     setSelectedElementId(undefined);
-    setNotice('Selection cleared.');
+    setNotice((now) =>
+      now && now === unsaved?.notice ? now : 'Selection cleared.',
+    );
   }
   const refreshPreview = () => setRefresh((value) => value + 1);
 
@@ -1711,6 +1778,7 @@ export default function ArtifactPreview({
                     </div>
                     {pickedCurrent && (
                       <DesignSelection
+                        ref={askPrompt}
                         selection={pickedCurrent}
                         scale={scale}
                         offset={offset}
@@ -1758,10 +1826,27 @@ export default function ArtifactPreview({
                   {current.font_notice}
                 </p>
               )}
-              {(notice || (authoring && !pickedCurrent && current)) && (
+              {/* It stays while something is selected: without its line the page
+                  would move under the second click of a double-click. */}
+              {(notice || (authoring && current)) && (
                 <p className="design-hint" role="status">
                   {notice ||
                     'Click an element to ask Row-Bot about it. Double-click text to edit it.'}
+                  {unsaved && notice === unsaved.notice && (
+                    <Button
+                      variant="ghost"
+                      className="design-hint-action"
+                      onClick={() =>
+                        void copyText(unsaved.text).then((copied) => {
+                          if (!copied) return;
+                          setUnsaved(null);
+                          setNotice('Copied.');
+                        })
+                      }
+                    >
+                      Copy my text
+                    </Button>
+                  )}
                   {notice && undoOffer && canHistory && (
                     <Button
                       variant="ghost"

@@ -1279,12 +1279,14 @@ class _Talk:
         self.waits = [Waiting("appr-1", "approval", "Send an email", "To customer@example.test", "chat-1")]
         self.connections = {"model:ollama": "Ollama"}
         self.payment = False
+        self.level, self.levels = "approve", []  # The loosest there, and what each message or answer came with.
         self.view = view or {"revision": "4", "question": "", "action_label": "Send an email",
                              "reason": "To customer@example.test", "questions": []}
         self._exchange, self._waiting = Exchange, Waiting
 
-    def send(self, text, model, chat=""):
+    def send(self, text, model, chat="", *, level=""):
         self.sent.append((text, model, chat))
+        self.levels.append(level)
         return self._exchange("chat-1", self.reply, list(self.waits))
 
     def follow(self, chat, seconds=0):
@@ -1299,13 +1301,15 @@ class _Talk:
 
     def standing(self):
         return {"connections": [{"id": key, "name": name} for key, name in self.connections.items()],
-                "waiting": [{"id": wait.approval_id, "what": wait.what} for wait in self.waits], "payment": self.payment}
+                "waiting": [{"id": wait.approval_id, "what": wait.what} for wait in self.waits], "payment": self.payment,
+                "level": self.level}
 
     def approval(self, approval_id):
         return {**self.view, "nonce": uuid.uuid4().hex}  # New on every read, as its real route gives it.
 
-    def resolve(self, approval_id, view, *, approve, answers=None):
+    def resolve(self, approval_id, view, *, approve, answers=None, level=""):
         self.resolved.append((approval_id, approve, answers))
+        self.levels.append(level)
 
 
 @pytest.fixture
@@ -1392,10 +1396,10 @@ def test_send_goes_on_in_the_chat_it_last_used_there_unless_told_to_start_anothe
 
     sent = talk.send
 
-    def reset_cleared_its_chats(text, model, chat=""):
+    def reset_cleared_its_chats(text, model, chat="", *, level=""):
         if chat:
             raise sandbox_chat.NoSuchChat("The sandbox has no such chat or approval (any more).")
-        return sent(text, model, chat)
+        return sent(text, model, chat, level=level)
 
     talk.send = reset_cleared_its_chats
     said = browser_tool.sandbox("send", sandbox=box, message="Hello again.")

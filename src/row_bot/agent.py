@@ -1290,6 +1290,25 @@ def _readiness_refusal(provider_id: str) -> list[tuple] | None:
     return None
 
 
+def _checked_before_first_use(model_label: str, runtime_mode: str, stop_event: threading.Event | None) -> str:
+    """A server's model not checked yet is checked before its first turn, which waits for it. Why the turn can't
+    go on after that check, in the chat's words; "" when it can, and for a model already checked."""
+    from row_bot.providers.custom import check_before_first_use
+
+    if not check_before_first_use(model_label, stop_event):
+        return ""
+    from row_bot.application.workspace_setup import unavailable_reason
+    from row_bot.providers.readiness import evaluate_runtime_readiness
+    from row_bot.providers.selection import provider_id_from_choice_value
+
+    found = evaluate_runtime_readiness(model_label, probe_ollama_tools=False, refresh_provider_status=False)
+    if found.agent.ready or (runtime_mode in {"chat_only", "auto"} and found.chat.ready):
+        return ""
+    reason, _fix = unavailable_reason(model_label, provider_id_from_choice_value(model_label), found,
+                                      "chat_only" if runtime_mode == "chat_only" else "agent")
+    return f"{backup_model.model_name(model_label)} can't answer: {reason}."
+
+
 def _notify_api_error(friendly_msg: str) -> None:
     """Fire a persistent desktop notification for an API error."""
     if backup_model.hold_notice(friendly_msg):
@@ -2521,8 +2540,10 @@ def _gather_turn_context_values(messages: list, *, shown_skill_ids: frozenset[st
         project = get_active_project()
         if project is not None:
             from row_bot.designer.prompt import build_designer_state_parts
+            from row_bot.designer.session import mark_pages_listed
 
             designer = build_designer_state_parts(project)
+            mark_pages_listed(project)
     except Exception:
         logger.debug("Designer state skipped (non-fatal)", exc_info=True)
     fields.extend([
@@ -5229,10 +5250,19 @@ def _post_model_hook(state: dict, config: RunnableConfig | None = None) -> Any:
     return Command(update={**update, "messages": [line]}, goto="pre_model_hook")
 
 
+# Row-Bot closed while it wrote this reply, and the person pressed Resume: the request ends on this note, never on the
+# reply's own words (no assistant prefill), and it is request-only like PROGRESS_NOTE.
+CUT_REPLY_NOTE = ("Row-Bot note, not from the person: Row-Bot closed while you were writing that reply, so it was cut "
+                  "short there. The person sees what you wrote. Carry on from where it stopped, without repeating it.")
+
+
 def _with_progress_note(messages: list, conversation: list) -> list:
     """*messages* (the request) with the progress note at its end when *conversation*'s silent rounds call for
-    one, or with the carry-on note after a progress line or an empty reply the turn went on from."""
+    one, or with the carry-on note after a progress line, an empty reply or a cut one the turn went on from."""
     marks = (conversation[-1].additional_kwargs or {}) if conversation and isinstance(conversation[-1], AIMessage) else {}
+    if turn_context.CUT_REPLY_KEY in marks:
+        return [*messages, HumanMessage(content=CUT_REPLY_NOTE,
+                                        additional_kwargs={"ephemeral": True, "row_bot_note": "cut_reply"})]
     if PROGRESS_LINE_KEY in marks:
         return [*messages, HumanMessage(content=PROGRESS_CONTINUE_NOTE,
                                         additional_kwargs={"ephemeral": True, "row_bot_note": "progress_continue"})]
@@ -8054,6 +8084,11 @@ def _invoke_agent_graph(user_input: str, enabled_tool_names: list[str], config: 
     runtime_surface = str(configurable.get("runtime_surface") or "agent")
     runtime_mode = str(configurable.get("runtime_mode") or "agent")
     model_label, _ = _selected_model_label_from_config(config)
+    refusal = _checked_before_first_use(model_label, runtime_mode, stop_event)
+    if stop_event is not None and stop_event.is_set():
+        raise TaskStoppedError("Task stopped by user")
+    if refusal:
+        raise ValueError(refusal)
     _set_active_runtime_context(
         thread_id=_thread_id,
         runtime_surface=runtime_surface,
@@ -9640,6 +9675,14 @@ def stream_agent_without_backup(user_input: str, enabled_tool_names: list[str], 
         "generation.runtime_surface": runtime_surface,
         "generation.model_ref": model_label,
     }
+    refusal = _checked_before_first_use(model_label, runtime_mode, stop_event)
+    if stop_event is not None and stop_event.is_set():
+        yield ("done", "")
+        return
+    if refusal:
+        backup_model.note_failure(backup_model.MainModelNotReady(refusal))
+        yield ("error", refusal)
+        return
     _set_active_runtime_context(
         thread_id=str(configurable.get("thread_id") or ""),
         runtime_surface=runtime_surface,

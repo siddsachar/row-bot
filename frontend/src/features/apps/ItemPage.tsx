@@ -1066,7 +1066,10 @@ function Detail({
                 ? `Also in these agent profiles: ${about.profiles.join(', ')}.`
                 : 'No agent profile includes it yet.'}
             </p>
-            <SkillPhrases skillId={entry.id.replace(/^skill:/, '')} />
+            {/* A skill that came with an app has no words of its own to run it. */}
+            {entry.id.startsWith('skill:') && (
+              <SkillPhrases skillId={entry.id.replace(/^skill:/, '')} />
+            )}
             {files.length > 0 && (
               <Disclosure
                 summary="What's inside"

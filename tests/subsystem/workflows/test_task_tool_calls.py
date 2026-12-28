@@ -139,3 +139,20 @@ def test_a_message_carries_its_devices_zone_into_its_turn(platform):  # noqa: F8
         assert platform.registry.get(receipt["execution_id"]).producer_done.wait(10)
 
     assert zones == ["Europe/London", None]
+
+
+def test_messages_the_person_edited_are_not_replaced_from_an_older_read(tools):
+    tasks, by_name = tools
+    task = _created(tasks, by_name["task_create"].invoke({
+        "name": "Briefing", "schedule": "daily:08:00", "prompts": ["Brief me."]}))
+    update = by_name["task_update"].invoke
+    assert update({"task_id": task["id"], "prompts": ["Brief me in five lines."]}).startswith("Updated task")
+    tasks.update_task(task["id"], prompts=["Brief me in five lines. Only the UK."])  # In the workflow's editor.
+
+    refused = update({"task_id": task["id"], "prompts": ["Brief me in three lines."]})
+
+    assert refused.startswith("Nothing was changed") and "Only the UK." in refused
+    assert tasks.get_task(task["id"])["prompts"] == ["Brief me in five lines. Only the UK."]
+    # It has the person's words now; a change to anything else never needed them.
+    assert update({"task_id": task["id"], "schedule": "daily:09:00"}).startswith("Updated task")
+    assert update({"task_id": task["id"], "prompts": ["Brief me in three lines. Only the UK."]}).startswith("Updated")

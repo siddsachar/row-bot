@@ -1335,7 +1335,9 @@ def test_a_terminal_takes_commands_checked_as_the_shell_tool_checks_them(turn, d
     assert turn.call("type", text="ls -la dir").startswith("Typed 10 characters.")  # Read-only: no card.
     assert "didn't type that command" in turn.call("type", text="npm install left-pad\n")
     assert turn.call("type", text="npm test\n").startswith("Typed 9 characters.")
-    assert turn.call("type", text="rm -rf /").startswith("Blocked: BLOCKED: that command matches a blocked")
+    assert turn.call("type", text="rm -rf /").startswith("Blocked: BLOCKED: this command would delete the root")
+    assert turn.call("type", text="rm -r /").startswith("Blocked: BLOCKED: this command would delete the root")
+    assert turn.call("type", text="mkfs /dev/sda1").startswith("Blocked: BLOCKED: that command matches a blocked")
     assert turn.call("key", keys="ctrl+v").startswith("Blocked: In a terminal Row-Bot types each command")
     assert turn.call("key", keys="Enter").startswith("Pressed Enter.")
 

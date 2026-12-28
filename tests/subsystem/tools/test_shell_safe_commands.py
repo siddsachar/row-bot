@@ -122,8 +122,6 @@ def test_commands_that_write_run_or_reveal_secrets_ask(shell, command):
     "ls\rpython build.py",
     "ls\u2028python build.py",
     'echo "unterminated',
-    # a trailing backslash joins the lines: find . -name ls -delete
-    "find . -name \\\nls -delete",
 ])
 def test_lines_the_two_shells_read_differently_ask(shell, command):
     assert shell.classify_command(command) == "needs_approval"

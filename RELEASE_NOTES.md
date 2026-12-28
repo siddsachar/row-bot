@@ -170,9 +170,10 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   counting what is in it, such as "Delete folder drafts and the 12 items in it?", and deletes it with everything in
   it. On Hands-off it goes without a card, as a file does. A folder with things in it outside the workspace isn't
   deleted whole.
-- **Row-Bot never deletes your workspace or home folder** - a command or file tool that would delete or empty the
-  workspace, a code folder, your home folder or a folder that holds one of them is refused before any card, at every
-  approval level, Hands-off included.
+- **Row-Bot never deletes your workspace, code folders or home folder** - a command or file tool that would delete,
+  empty or move away the workspace, a code folder, your home folder or a folder that holds one of them is refused
+  before any card, at every approval level, Hands-off included. That goes for every chat, a code folder's own too,
+  where `git clean -fdx` still works as ordinary work and asks by your approval level.
 - **A no to a sandbox holds for a workflow** - when a workflow's run asks to use one of your sandboxes and you say no,
   its later runs don't ask again. If you write in its chat and your own message needs the sandbox, Row-Bot asks you
   then. A no to one request inside the sandbox is asked again on the next run.
@@ -248,6 +249,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **A steadier chat** - an answer is no longer drawn again from scratch as it finishes, so a video doesn't load twice
   and the chat doesn't jump. A chat that is opening no longer jumps down and back, a reply's first words no longer
   blink, and the docked Buddy shows a turn's progress as it happens.
+- **Quit in the middle of a reply** - open Row-Bot again and the chat says "The response was interrupted", with
+  **Resume** to go on from the words it had. Before, your question stood there with nothing under it.
 - **Tidier names, tables and charts** - a new chat's first name no longer shows Markdown marks such as `**`, a table's
   pinned first column has a visible edge, and an untitled chart with several series no longer heads itself with their
   names.
@@ -377,6 +380,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Importing keeps your own API keys** - an import from Hermes or OpenClaw no longer replaces a key you already have.
   To use the imported one, turn on **Replace what you already have**: **Restore my old key** puts yours back. Ticking
   a session, log or cron row copies it into the import's report.
+- **Chat at once with a server you just added** - a first message to a model Row-Bot has not checked yet waits for the
+  check instead of being refused, and the server shows everywhere without a reload. **Tool calling: On** or **Off** now
+  counts over what the check saw.
 - **A clearer first run** - choosing a model at first run opens your first chat with one suggestion, "What can you do
   for me?", and Setup Center says "Every area is optional." The **On this computer** card names Ollama only when it is
   installed or running.
@@ -534,6 +540,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   second tap on **Send** doesn't turn **Keep going** on.
 - **Buddy's picture doesn't blink out** - back in a chat, after another you left at once, Buddy's small picture beside
   the answers could be missing for a moment. Row-Bot's own mark now stands there until it comes.
+- **A long press counts on a busy phone too** - when the phone was slow just as you pressed and held a message or a chat,
+  its menu could stay closed. It now opens as you lift your finger.
 - **A tap elsewhere wins over a new chat** - on a slow phone, a chat started from Home could still open just after you
   had tapped Chats or another page. You now stay where you went, and Row-Bot answers in the new chat.
 - **No message without its file unnoticed** - when a file couldn't be attached, its tile says why in full, and Send
@@ -590,6 +598,10 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Fewer "isn't responding" errors** - on a very busy computer, Row-Bot waits longer before an action gives up.
   `row-bot --quit` with no Row-Bot running does nothing, and copies Row-Bot keeps of your files are no longer
   overwritten by another made in the same second.
+- **An earlier Row-Bot still open after an install** - on a Mac, **Move to Applications** now closes the open Row-Bot
+  before it replaces it. Before, the earlier one went on with the new version's files, and its chats and settings
+  failed. On every system, opening a newly installed Row-Bot while an earlier one still runs asks to restart into the
+  new one. If you drag the new app into Applications yourself, quit Row-Bot before you replace the app.
 - **An invitation on its own** - `row-bot access invite` prints only the invitation.
 - **File edits on Fedora and other SELinux systems** - on Linux with SELinux, Row-Bot refused every file edit, and
   some of its own settings, because of the label SELinux puts on each file. Edits now save; a file whose label was set

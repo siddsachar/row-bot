@@ -4851,10 +4851,9 @@ export default function Conversation({
                     firstChat
                       ? {
                           prompt: FIRST_MESSAGE,
-                          onSend: (text) => {
-                            clearFirstChat();
-                            send(text);
-                          },
+                          // Its message ends the suggestion; one that
+                          // couldn't go leaves it to press again.
+                          onSend: (text) => send(text),
                         }
                       : undefined
                   }

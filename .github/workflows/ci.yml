@@ -173,8 +173,9 @@ jobs:
   browser-smoke:
     name: Browser smoke (${{ matrix.shard }})
     runs-on: ubuntu-24.04
-    # The whole set takes about 50 minutes on one runner; three shards take about 15 each (at most 19 in December),
-    # after about 3 of setup. The steps below have limits of their own inside this one.
+    # The whole set takes about 66 minutes on one runner; three shards share it by how long each spec takes
+    # (tests/browser_spec_weights.json), 22 each and 27 on a slow runner, after about 2 of setup. The steps below
+    # have limits of their own inside this one.
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -240,10 +241,10 @@ jobs:
         timeout-minutes: 30
         env:
           ROW_BOT_TEST_SHARD: ${{ matrix.shard }}
-          # The run stops itself two minutes before the step's limit and says which tests were running.
+          # The run stops itself two minutes before the step's limit and says which test was running.
           ROW_BOT_BROWSER_TIMEOUT: "1680"
-          # The first shard also runs the nightly specs that look for words this pull request removed from the
-          # client, and says which and why (scripts/browser_affected_specs.py).
+          # The shards also share the nightly specs that look for words this pull request removed from the
+          # client, and say which and why (scripts/browser_affected_specs.py).
           ROW_BOT_SMOKE_DIFF_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
         run: uv run python scripts/run_test_matrix.py browser-smoke
 

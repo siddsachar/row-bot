@@ -18,6 +18,20 @@ it('coalesces a thousand offered cuts without delaying rendering or growing work
   queue.close();
   expect(vi.getTimerCount()).toBe(0);
 });
+it('waits a second after the acknowledgement its observer opened with', async () => {
+  vi.useFakeTimers();
+  const send = vi.fn(async (_cursor: string) => undefined);
+  const queue = new Acknowledgements(send, vi.fn());
+  queue.opened();
+  queue.offer('1');
+  await vi.advanceTimersByTimeAsync(400);
+  queue.offer('2');
+  await vi.advanceTimersByTimeAsync(599);
+  expect(send).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(send).toHaveBeenCalledExactlyOnceWith('2', expect.any(AbortSignal));
+  queue.close();
+});
 it('has one in-flight request and drops all trailing work and errors after close', async () => {
   vi.useFakeTimers();
   let reject!: (cause: unknown) => void;

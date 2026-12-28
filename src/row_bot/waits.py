@@ -266,13 +266,13 @@ def _check_command(conversation_id: str, spec: dict[str, Any]) -> Outcome:
     folder = str(spec.get("folder") or "") or str(workspace_folder())
     env = None
     # Set without a card because it only reads: that is checked again, since the folder's files may have changed.
-    if spec.get("reads", classify_command(command) == "safe"):
+    if spec.get("reads", classify_command(command, files_in=folder) == "safe"):
         if classify_command(command, cwd=folder) != "safe":
             return Outcome(True, "The check stopped: its command no longer only reads here. Set it again.")
         env = {**os.environ, **only_named_repositories()}
     try:
-        done = subprocess.run(shell_argv(command, report_cwd=False), cwd=folder, capture_output=True, env=env,  # noqa: S603
-                              text=True, encoding="utf-8", errors="replace", timeout=CHECK_SECONDS)
+        done = subprocess.run(shell_argv(command, cwd=folder, report_cwd=False), cwd=folder,  # noqa: S603
+                              capture_output=True, env=env, text=True, encoding="utf-8", errors="replace", timeout=CHECK_SECONDS)
         output, code = (done.stdout or "") + (done.stderr or ""), done.returncode
     except subprocess.TimeoutExpired:
         return Outcome(False, "")

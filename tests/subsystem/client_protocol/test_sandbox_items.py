@@ -86,7 +86,8 @@ def test_bring_makes_each_item_there_through_its_own_commands_and_a_second_bring
         box = _sandbox(client)
         refs = ["workflow:Email replies", "skill:order_notes", "agent:shop_helper", "channel:mailer"]
         assert sandbox_items.bring(BOX, refs, lambda _id, act: act(box)) == [
-            'Brought workflow "Email replies" (paused there: send "run the Email replies workflow now" to try it).',
+            'Brought workflow "Email replies" (paused there: to try it, send "switch the Email replies workflow on, '
+            'run it now, then switch it off again").',
             'Brought skill "Order notes".',
             'Brought agent "Shop helper".',
             'channel:mailer: "channel:mailer" isn\'t one of: workflow:<name>, skill:<name>, agent:<name>, '
@@ -106,6 +107,7 @@ def test_bring_makes_each_item_there_through_its_own_commands_and_a_second_bring
         host["workflow"] = _host_workflow(("Read the new orders.", "Draft a reply to each, signed by the shop."))
         host["agent"] = _host_agent("Answer from the order list; never promise a refund.")
         host_skill.instructions = "One line per order."
+        box = _sandbox(client)  # Each bring signs in afresh, so its commands have their own lane.
         assert sandbox_items.bring(BOX, refs[:3], lambda _id, act: act(box)) == [
             'Workflow "Email replies" was there already: updated it to this Row-Bot\'s copy.',
             'Skill "Order notes" was there already: updated it to this Row-Bot\'s copy.',
@@ -124,7 +126,7 @@ def test_bring_makes_each_item_there_through_its_own_commands_and_a_second_bring
                           expected_revision=get_task_editor(again["id"]).revision, validate=lambda: None)
         assert skills.update_skill("order_notes", instructions="Changed in the sandbox.") is not None
         agent_profiles.save_agent_profile({**agent, "instructions": "Changed in the sandbox."})
-        box = _sandbox(client)  # Each bring signs in afresh, so its commands have their own lane.
+        box = _sandbox(client)
         assert sandbox_items.bring(BOX, refs[:3], lambda _id, act: act(box)) == [
             'Workflow "Email replies" was there already, with changes of its own: replaced them with this '
             "Row-Bot's copy.",
@@ -199,6 +201,33 @@ def test_a_skill_proposed_here_or_a_skill_folder_in_the_workspace_is_brought_wit
         # Kept back while its proposal still waits here: the card says so, so it isn't used twice.
         keep = sandbox_items.keep_preview(BOX, "skill:order_notes", lambda _id, act: act(_sandbox(client)))
         assert "The proposal for it is still waiting here; dismiss it if this replaces it." in keep.notes
+
+
+@pytest.mark.parametrize(("own", "sandbox_starts_at", "there", "says"), [
+    ("approve", "auto", "approve", ""), ("block", "auto", "block", ""), ("auto", "approve", "auto", ""),
+    ("", "auto", "block", ""),
+    ("full", "approve", "auto", " Its approval level in the sandbox: Auto (yours stays at Hands-off)."),
+])
+def test_a_workflow_is_brought_at_its_own_level(
+        service, library, monkeypatch, own, sandbox_starts_at, there, says):  # noqa: F811
+    from row_bot import full_autonomy, tasks
+
+    monkeypatch.setattr(tasks, "get_global_approval_mode", lambda: "block")
+    monkeypatch.setattr(full_autonomy, "new_level", lambda: sandbox_starts_at)
+    monkeypatch.setattr(sandbox_items, "_host_workflow", lambda _name: replace(_host_workflow(), approval_mode=own))
+    with _client(service) as client:
+        box = _sandbox(client)
+        [said] = sandbox_items.bring(BOX, ["workflow:Email replies"], lambda _id, act: act(box))
+        [made] = tasks.list_tasks()
+        assert said.startswith("Brought workflow") and said.endswith('off again").' + says)
+        assert (made["safety_mode"], made["enabled"]) == (there, False)
+
+        # A level chosen in the sandbox since stays, and bring says it isn't the one here.
+        tasks.update_task(made["id"], safety_mode="approve" if there != "approve" else "block")
+        box = _sandbox(client)
+        [again] = sandbox_items.bring(BOX, ["workflow:Email replies"], lambda _id, act: act(box))
+        kept = "Ask" if there != "approve" else "Block"
+        assert again.startswith("Workflow") and f" Its approval level in the sandbox: {kept} (yours stays at" in again
 
 
 def test_text_with_a_key_in_it_is_never_brought_or_kept(service, library, monkeypatch):  # noqa: F811

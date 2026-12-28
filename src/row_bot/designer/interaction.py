@@ -41,6 +41,15 @@ BRIDGE_JS = r"""
     var highlightOutline = '2px solid rgba(37,99,235,0.6)';
     var selectOutline = '2px solid #2563EB';
     var origOutlineMap = new WeakMap();
+    // Two presses on one text within this time edit it, whatever the browser makes of them: touch and a
+    // browser whose focus moved in between may give no dblclick. As slow as systems let a double-click be.
+    var DOUBLE_PRESS_MS = 900;
+    // The ask box shows at once, but takes the keyboard only when no second press followed.
+    var ASK_AFTER_MS = 500;
+    var lastPress = null;
+    var askTimer = 0;
+    // A second tap is ours, not the browser's zoom.
+    document.documentElement.style.touchAction = 'manipulation';
 
     // ── Helpers ───────────────────────────────────────────────────
     function getXPath(el) {
@@ -150,14 +159,36 @@ BRIDGE_JS = r"""
         el.style.outline = origOutlineMap.get(el) || '';
     }, true);
 
+    // ── The ask box ───────────────────────────────────────────────
+    function ask(text) {
+        clearTimeout(askTimer);
+        askTimer = 0;
+        window.parent.postMessage({type: 'element-ask', detail: {text: text || ''}}, '*');
+    }
+
+    // A press begins: wait again, it may be the second one of a double-click.
+    document.addEventListener('pointerdown', function() {
+        if (!askTimer) return;
+        clearTimeout(askTimer);
+        askTimer = setTimeout(ask, ASK_AFTER_MS);
+    }, true);
+
     // ── Click → select + send info ───────────────────────────────
     document.addEventListener('click', function(e) {
         if (editingEl) return;  // don't interfere with editing
         e.preventDefault();
         e.stopPropagation();
         var el = e.target;
+        clearTimeout(askTimer);
+        askTimer = 0;
+        var again = lastPress && lastPress.el === el && e.timeStamp - lastPress.at <= DOUBLE_PRESS_MS;
+        lastPress = {el: el, at: e.timeStamp};
         if (el === document.body || el === document.documentElement) {
             clearSelection();
+            return;
+        }
+        if (again && isEditable(el)) {
+            startEdit(el);
             return;
         }
         selectElement(el);
@@ -165,11 +196,20 @@ BRIDGE_JS = r"""
             type: 'element-click',
             detail: getElementInfo(el)
         }, '*');
+        if (isEditable(el)) askTimer = setTimeout(ask, ASK_AFTER_MS);
+        else ask();
     }, true);
 
     // ── Keyboard shortcuts outside inline editing ─────────────────
     document.addEventListener('keydown', function(e) {
         if (editingEl) return;
+        // Typed before the ask box has the keyboard: it is the start of the request.
+        if (selectedEl && e.key && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+            e.preventDefault();
+            e.stopPropagation();
+            ask(e.key);
+            return;
+        }
         if (e.repeat) return;
         if (!(e.ctrlKey || e.metaKey)) return;
 
@@ -185,12 +225,18 @@ BRIDGE_JS = r"""
 
     // ── Double-click → inline text edit ──────────────────────────
     document.addEventListener('dblclick', function(e) {
+        if (editingEl) return;  // the second click started it; inside the text it selects a word
         var el = e.target;
         if (!isEditable(el)) return;
         e.preventDefault();
         e.stopPropagation();
+        startEdit(el);
+    }, true);
 
-        // Start editing
+    function startEdit(el) {
+        clearTimeout(askTimer);
+        askTimer = 0;
+        lastPress = null;
         editingEl = el;
         var oldHTML = el.innerHTML;
         var oldPlainText = el.textContent || '';
@@ -249,7 +295,7 @@ BRIDGE_JS = r"""
 
         el.addEventListener('blur', finishEdit);
         el.addEventListener('keydown', onKey);
-    }, true);
+    }
 
 })();
 </script>
@@ -407,6 +453,12 @@ def _matches_old_content(tag: Tag, tag_name: str, old_text: str) -> bool:
 
     old_plain_text = BeautifulSoup(old_text, "html.parser").get_text(" ", strip=True)
     return bool(old_plain_text) and _normalized_html_text(tag.get_text(" ", strip=True)) == _normalized_html_text(old_plain_text)
+
+def has_text_element(html: str, tag: str, text: str) -> bool:
+    """Whether a page still has a *tag* element that reads exactly *text*."""
+    soup = BeautifulSoup(html, "html.parser")
+    return any(_matches_old_content(candidate, tag, text) for candidate in soup.find_all(tag))
+
 
 def patch_html_text(html: str, xpath: str, tag: str,
                     old_text: str, new_text: str) -> str:

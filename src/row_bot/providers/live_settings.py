@@ -23,6 +23,12 @@ def read_live_provider_cards() -> dict:
         probe = card.get("last_runtime_probe") or {}
         if not isinstance(probe, dict):
             probe = {}
+        if str(card["provider_id"]).startswith("custom_openai_"):
+            from row_bot.providers.custom import get_custom_endpoint
+
+            # A server of the person's: as Your servers says, from its last check.
+            found = str(((get_custom_endpoint(card["provider_id"]) or {}).get("last_probe") or {}).get("classification") or "")
+            probe = {"ok": found != "unavailable"} if found else {}
         cards.append({
             "provider_id": card["provider_id"],
             "display_name": card["display_name"],
