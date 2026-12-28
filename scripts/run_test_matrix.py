@@ -248,8 +248,8 @@ BROWSER_NIGHTLY_SPECS = (
     "terminal", "theme", "visual-alignment", "voice", "workflows", "hosted-first-run", "place-words",
     "memory-guidance", "hosted-settings", "backup-model", "hermes-import", "storage", "conversation-reconnect",
     "home-overview", "learning-jobs", "learning-practice", "learning-runs-in", "library-loading", "local-model-sheet",
-    "memory-import", "memory-review", "narration", "pasted-keys", "payments", "sandbox-outbox", "voice-cloud-speech",
-    "evidence-safety", "copy-diagnostics", "text-files",
+    "earlier-version", "memory-import", "memory-review", "narration", "pasted-keys", "payments", "sandbox-outbox",
+    "voice-cloud-speech", "evidence-safety", "copy-diagnostics", "text-files",
     # Presses whose request or answer the line lost, on the computer and a phone (sets its own sizes).
     "lost-line",
 )

@@ -53,7 +53,7 @@ LOCAL_ENTRIES = frozenset({
     "runtimes", "learning_models", "local_models", "piper", "kokoro", "logs", "plugin_logs", "crashes", "feedback_reports",
     "recovery", "evolution_backups", "migration-backups", "migration_reports", "backups",
     "doc_staging", "stale_plugins", "document_ingestion", "document_removals", ".checkpoint-locks", PENDING_DIR, UPLOADS_DIR,
-    "memory_import", "memory_review", "kept_copies_first_days.json",
+    "memory_import", "memory_review", "kept_copies_first_days.json", "earlier_memory_texts.json",
     "backup_state.json", RESULT_FILE, "launcher_state.json",
 })
 LOCAL_NAMES = re.compile(

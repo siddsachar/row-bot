@@ -1,0 +1,28 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "message": {
+      "maxLength": 512,
+      "title": "Message",
+      "type": "string"
+    },
+    "status": {
+      "enum": [
+        "added",
+        "undone",
+        "hidden",
+        "shown",
+        "gone",
+        "changed"
+      ],
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "status",
+    "message"
+  ],
+  "title": "KnowledgeEarlierResult",
+  "type": "object"
+}
