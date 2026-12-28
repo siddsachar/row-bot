@@ -131,11 +131,12 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Downloads ask in plain words** - when Row-Bot needs to download something once, its card says what for and how big,
   such as "To transcribe this, Row-Bot needs a one-time 486 MB speech download.", with **Download** and **Not now**.
   Where it comes from and its licence are still on the card. Cards in chat apps keep Approve and Deny.
-- **You approve only what you can read** - on your phone's Home and in Buddy's window, **Approve** is there while the
-  whole request is on screen: what will run, in which folder, and why the reviewer asked you. When some of it doesn't
-  fit, **Review** opens all of it. While Row-Bot uses your computer, Buddy's bar grows to show the whole request with
-  **Approve** and **Deny**, clear of what it asks about, and goes back once you answer; one that needs more than a third
-  of the screen is approved in Row-Bot. An approval card no longer cuts a long command to one line.
+- **You approve only what you can read** - in a chat, on your phone's Home and in Buddy's window, **Approve** is there
+  while the card shows the whole request: what will run, in which folder, and why the reviewer asked you. When some of
+  it doesn't fit, **Review** stands in its place and opens all of it, with **Approve** at the end; Ctrl+Enter opens
+  Review too. **Deny** is always there. While Row-Bot uses your computer, Buddy's bar grows to show the whole request
+  with **Approve** and **Deny**, clear of what it asks about, and goes back once you answer; one that needs more than a
+  third of the screen is approved in Row-Bot.
 - **See what changes in a code folder** - the card to apply container changes lists each file and shows the change
   itself, and Row-Bot asks again if a file changed before you answered. Cards for commits, pushes, merges and pull
   requests list what goes in them. Ask and Auto now say that Row-Bot edits files in a code folder without asking.
@@ -163,6 +164,15 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   copies over a file in the workspace, and Block refuses it. On Auto, new files are saved and the reviewer looks at
   changes to files that are there; Hands-off runs them. A code folder is different: Ask and Auto still let Row-Bot
   edit files there without asking.
+- **See what changes in a file before you approve** - the card for saving, replacing, editing or adding to a file has
+  **Review**, which shows the change: the lines that go and the lines that come, also on the phone and for a sandbox's
+  card. A long change shows its first lines, and **Approve** comes once **Show all of it** has opened the rest. A
+  picture, a PDF, a copied file or a very large file gives its size instead. If the file changed before you answered,
+  Row-Bot asks again with the new change. The text is kept only while the card waits. A chat app gets the change with
+  the request, as it gets a command, or has only **Deny** when it can't show all of it.
+- **Moving never replaces a file** - when a file is already at the new place, Row-Bot moves nothing and says so.
+  The card for creating a Custom Tool names the settings file it saves in the tool's folder, and says when it replaces
+  one.
 - **Read-only commands outside the workspace ask** - at Ask, a command that only reads, such as listing a folder, runs
   at once inside the workspace and asks when it reaches outside it, such as the folder above or your home folder. On
   Auto the reviewer decides, Hands-off runs it and Block refuses it.
@@ -538,8 +548,12 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **A tap does what you saw** - when an answer ends just as you press **Stop**, your unfinished message is no longer
   sent, on the computer too. On a phone, a tap on **Keep going** as you type the first letter doesn't send it, and a
   second tap on **Send** doesn't turn **Keep going** on.
+- **Buddy knows when a reply has failed** - when a provider went away or a sign-in ran out in the middle of a reply,
+  the chat said so, but Buddy could go on saying "Thinking" for up to two minutes. Now it stops at once.
 - **Buddy's picture doesn't blink out** - back in a chat, after another you left at once, Buddy's small picture beside
   the answers could be missing for a moment. Row-Bot's own mark now stands there until it comes.
+- **Chats hold still while your projects load** - on a phone, the projects above the chats could come a moment after
+  them and push them down, so a tap or a long press landed on something else. Their place is now kept from the start.
 - **A long press counts on a busy phone too** - when the phone was slow just as you pressed and held a message or a chat,
   its menu could stay closed. It now opens as you lift your finger.
 - **A tap elsewhere wins over a new chat** - on a slow phone, a chat started from Home could still open just after you

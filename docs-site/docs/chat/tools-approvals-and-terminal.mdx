@@ -103,7 +103,11 @@ Before approving, check:
 
 Approving lets Row-Bot continue that action. Denying stops that action and returns control to the conversation.
 
-An approval card offers **Deny** and **Approve** (⌘/Ctrl+Enter), with **Details** beside them. A high or critical risk is named on the card; any other is in the details. In a chat, **More** holds the other choices, each with a line saying what it does:
+An approval card offers **Deny** and **Approve** (⌘/Ctrl+Enter), with **Details** beside them. A high or critical risk is named on the card; any other is in the details.
+
+**You approve only what you can read.** When a card doesn't show the whole request, such as a long command, a long email or a change to a file, **Review** stands where **Approve** and **Details** were. It opens all of the request, with **Approve** and the other choices at the end; the shortcut opens it too. **Deny** is always on the card. If Row-Bot itself couldn't get all of a text, Review says so.
+
+In a chat, **More** holds the other choices, each with a line saying what it does:
 
 - **Allow in this chat**: approves this, and later actions of the same kind in this conversation, without asking again (commands count by what they do, so allowing `npm test` doesn't allow `git push`). It also covers the conversation's helper agents and, in a workflow's own chat, the workflow's later runs, and under **Auto** those actions skip the reviewer. It ends when the conversation is deleted or Row-Bot restarts. Sending, posting, sharing, deleting, paying, pushing or opening a pull request, reading Row-Bot's private data, high-risk app actions and anything only you can approve always ask.
 - **Always allow…**: approves this now and from now on, in any of your chats, until you turn it off. Before you save it, the sheet shows what the rule would have covered in the last 30 days, with any action you said no to first.
@@ -115,7 +119,7 @@ An Always allow rule is offered only for three kinds of action, decided by Row-B
 
 - **An app's routine change**, such as **Notion › Create a page**: one tool of one app, and only a tool Row-Bot sees as an ordinary change (never one that deletes, sends or that it can't place).
 - **One exact command in one folder**, such as `npm test` in **row-bot**: that text exactly, with no other command joined to it, and never an install, network use, a delete, a commit, a push, a pull request or a server.
-- **Moving and renaming files** inside your workspace folder.
+- **Moving and renaming files** inside your workspace folder. A move never replaces a file, at any level: when one is already at the new place, nothing is moved.
 
 A rule applies under **Ask** and **Auto** (it skips the reviewer), never under **Block**, never in a chat other people share (a Slack or Discord channel thread, a group chat) and never to an action only you can approve. The step shows **Your rule**, and Settings › System › Activity shows **Allowed by your rule**.
 
@@ -132,6 +136,8 @@ Row-Bot changes part of a text file in place: it replaces exact text and leaves 
 Writing a whole file says how many lines it had and has now. A write that would drop more than a third of a long file (and at least 50 lines, or about 8,000 characters) stops and leaves the file alone, unless Row-Bot says the file is meant to be that short. Both come with **Write files**, one of the file tools' allowed operations in **Settings › System**.
 
 Changing a file that is already there goes through your approval level, inside the workspace too: replacing it, editing it, adding to it, copying another file over it, or exporting a PDF over it. Its card says what happens, such as **Replace thesis.txt in the workspace?** with "What is there now is replaced." Under **Auto** the reviewer decides first, so a web page that tells Row-Bot to overwrite a file doesn't get its way. A new file asks only under **Ask**. Under **Block**, nothing is saved or changed. **Allow in this chat** on a new file's card never covers replacing or editing one.
+
+**Review** on such a card shows what changes in the file, line by line: a new file's text, the text that is added, or the lines that go and the lines that come. A long change shows its first lines, and **Approve** comes once **Show all of it** has opened the rest. A picture, a PDF, a copied file or a very large file has no text to show, so the card gives its size. What you approve is what is written: if the file changes before you answer, Row-Bot asks again with the new change. An edit is asked again only when the lines it changes are different ones. The text is kept in memory only while the card waits; after a restart the card says that it can't show the change, and approving it asks you again before anything is written. A chat app gets the change with the request, as it gets a command, so those lines of the file go to that service. When they don't fit there, or the chat is incognito, the request has only **Deny** there and none of an incognito chat's text is sent.
 
 ### Files Outside The Workspace
 

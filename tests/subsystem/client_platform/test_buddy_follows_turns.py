@@ -56,6 +56,38 @@ def test_buddy_sees_a_turn_wait_for_approval(platform):
     assert events == ["generation.started", "approval.needed"]
 
 
+def _signed_out() -> Exception:
+    from row_bot.providers.runtime import ProviderSignInRequired
+
+    return ProviderSignInRequired("claude_subscription", "Claude", "Claude Code is signed out.")
+
+
+class _BreaksOff:
+    """A reply whose stream ends in an exception, part-way through."""
+
+    def __init__(self, failure: Exception) -> None:
+        self.failure = failure
+
+    def stream(self, *_args, **_kwargs):
+        yield "token", "Half a"
+        raise self.failure
+
+    resume = stream
+
+
+@pytest.mark.parametrize("failure", [lambda: TimeoutError("the provider went away"), _signed_out],
+                         ids=["lost provider", "signed out"])
+def test_buddy_sees_a_reply_break_off(platform, failure):
+    """Buddy went on "Thinking" for up to two minutes after the chat had said the reply failed."""
+    start = _latest_id()
+
+    accepted = submit(platform, _BreaksOff(failure()), "buddy-broke-off")
+    assert platform.registry.get(accepted["execution_id"]).producer_done.wait(10)
+
+    events = [kind for kind, thread in _events_after(start) if thread == "conversation-a"]
+    assert events == ["generation.started", "generation.error"]
+
+
 def test_buddy_sees_a_failed_turn(platform):
     start = _latest_id()
     fake = ScriptedAgentStream((("error", "Synthetic provider failure"),))

@@ -4292,8 +4292,8 @@ export class HttpTransport implements ClientTransport {
       signal,
     );
   }
-  approval(identity: string, signal?: AbortSignal) {
-    return wire.getApproval(this.base, this.session(), identity, signal);
+  approval(identity: string, signal?: AbortSignal, whole = false) {
+    return wire.getApproval(this.base, this.session(), identity, signal, whole);
   }
   diff(
     conversation: string,

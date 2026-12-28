@@ -1873,8 +1873,10 @@ class ClientPlatformService:
                 return {"conversation_id": target, "status": "DeleteCompleted"}
             result = delete_thread(target)
             if result.deleted:
+                from row_bot import waiting_changes
                 from row_bot.application import approval_grants
                 approval_grants.end_chat(target)
+                waiting_changes.end_chat(target)
             return {
                 "conversation_id": target,
                 "status": "DeleteCompleted" if result.deleted else "DeleteBlocked",
@@ -2317,6 +2319,7 @@ class ClientPlatformService:
             answered_later = False  # By the turn that waits for its agents.
             error_text = ""  # A provider limit here makes a goal wait (B244).
             sign_in = ""  # Why, when its model isn't signed in: trying again can't help.
+            broke_off = False  # It ended in an exception, which no event told Buddy.
             started_goal = None
             _buddy(conversation_id, "generation.started", "Thinking")
 
@@ -2464,6 +2467,7 @@ class ClientPlatformService:
             except InterruptedError:
                 status = "stopped"
             except Exception as exc:
+                broke_off = True
                 from row_bot.providers.runtime import ProviderSignInRequired
                 if isinstance(exc, ProviderSignInRequired):
                     # Not just "interrupted · Resume": resuming fails the same way until the person signs in again.
@@ -2480,6 +2484,9 @@ class ClientPlatformService:
                 if handle.cancel_scope.is_cancelled():
                     status = "stopped"
                     _buddy(conversation_id, "generation.stopped", "Stopped")
+                elif broke_off and status == "interrupted":
+                    # Or Buddy goes on "Thinking" for minutes after the chat has said it failed.
+                    _buddy(conversation_id, "generation.error", "Error")
                 try:
                     from row_bot.application.client_computer_controls import release_after_turn
                     release_after_turn(conversation_id, generation_id, status)
@@ -2786,8 +2793,11 @@ class ClientPlatformService:
             self.projection.publish(conversation_id, "generation.error", handle.refusal or {
                 "code": "generation_failed", "message": handle.failure_reason})
 
-    def get_approval(self, approval_id: str) -> dict:
-        from row_bot.application.approval_projection import project_approval_context
+    def get_approval(self, approval_id: str, *, whole: bool = False) -> dict:
+        """A waiting approval as its card shows it, and whether that is ``cut``. *whole*: with every word of what it
+        asks and what its files would change, for Review; ``cut`` is then only what Row-Bot itself doesn't have."""
+        from row_bot.application.approval_projection import (
+            SHORTENED, project_approval_context, waiting_file_changes, whole_cut)
         from row_bot.tasks import _get_conn
         with closing(_get_conn()) as conn:
             row = conn.execute("SELECT * FROM approval_requests WHERE id=?", (approval_id,)).fetchone()
@@ -2802,10 +2812,13 @@ class ClientPlatformService:
         # A delegated agent's request keeps its interrupts as a list, with the
         # reason in words beside them (B162).
         agent_request = row["resume_kind"] == "agent_run"
-        public_context = project_approval_context(
-            context.get("interrupts") if agent_request else context.get("interrupt"),
-            fallback_reason=str((context.get("reason") if agent_request else "") or row["message"] or ""),
-        )
+        interrupt = context.get("interrupts") if agent_request else context.get("interrupt")
+        fallback = str((context.get("reason") if agent_request else "") or row["message"] or "")
+        full = project_approval_context(interrupt, fallback_reason=fallback, whole=True)
+        public_context = full if whole else project_approval_context(interrupt, fallback_reason=fallback)
+        changes = waiting_file_changes(interrupt)
+        cut = whole_cut(interrupt, full) or not whole and (
+            bool(changes) or any(public_context.get(key) != full.get(key) for key in SHORTENED))
         from row_bot.application.approval_grants import approval_kinds
         asked = context.get("interrupt")
         # Approving an app tool that uses credits already covers it for the chat: there is nothing more to allow.
@@ -2820,6 +2833,10 @@ class ClientPlatformService:
                 "requested_at": row["requested_at"], "repeatable": repeatable, "rule_eligible": rule_eligible,
                 "expires_at": row["timeout_at"], "summary": str(row["message"] or "Review the pending action.")[:4096],
                 "policy_revision": "1", "action_digest": admissions.keyed_digest(dict(row)),
+                # Said only when there is something to say: a page still open from before an update takes no field it
+                # doesn't know, so it goes on answering every request that its card shows whole.
+                **({"changes": changes} if whole and changes else {}),
+                **({"cut": True} if cut else {}),
                 **public_context}
 
     @staticmethod
