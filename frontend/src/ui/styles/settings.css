@@ -5801,6 +5801,15 @@ a.settings-row-open:hover {
   .settings-page-content .settings-model-row-list > li > .model-billing {
     display: none;
   }
+  /* A model with a Check button has four: they take their own line, so its name shows whole. */
+  .settings-page-content
+    .settings-model-row-list
+    > li:has(.settings-model-check) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .settings-page-content .settings-model-check {
+    margin-inline-end: auto;
+  }
   .settings-page-content .document-dropzone {
     flex-wrap: wrap;
   }
