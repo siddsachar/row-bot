@@ -86,16 +86,23 @@ function start(pressed: Element | null, chat: Catch['chat'] = null): Catch {
       field.focus({ preventScroll: true });
     },
     stop() {
-      window.removeEventListener('popstate', leave);
+      window.removeEventListener('popstate', back);
       document.removeEventListener('keydown', keydown, true);
       document.removeEventListener('pointerdown', pointerdown, true);
     },
   };
+  const page = window.location.href;
   const leave = () => {
     caught.away = true;
     field.remove();
     // Its chat is there and they went on: nothing waits for the field any more.
     if (caught.chat) finish();
+  };
+  /** The browser's Back. A drawer or menu that closes with the press steps back too, on the same page. */
+  const back = () => {
+    const { href, pathname } = window.location;
+    const id = caught.chat?.id;
+    if (id ? !pathname.endsWith(`/${id}`) : href !== page) leave();
   };
   const keydown = (event: KeyboardEvent) => {
     const at = document.activeElement;
@@ -138,8 +145,7 @@ function start(pressed: Element | null, chat: Catch['chat'] = null): Catch {
   };
   document.addEventListener('keydown', keydown, true);
   document.addEventListener('pointerdown', pointerdown, true);
-  // The browser's Back.
-  window.addEventListener('popstate', leave);
+  window.addEventListener('popstate', back);
   current = caught;
   return caught;
 }

@@ -425,6 +425,28 @@ for (const delay of [0, 300, 1_000]) {
   });
 }
 
+test('every letter typed right after New chat in the drawer of a narrow window is in its field, on a slow line (U23)', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 800 });
+  await newConversation(page);
+  await composer(page).fill('Waits in the first chat');
+  const before = page.url();
+  await slowLine(page, 300);
+  await page
+    .getByRole('button', { name: 'Toggle navigation', exact: true })
+    .click();
+  await page
+    .getByRole('dialog', { name: 'Conversations' })
+    .getByRole('button', { name: 'New chat', exact: true })
+    .click();
+  await page.keyboard.type(PLAN, { delay: 110 });
+  await expect(page).not.toHaveURL(before);
+  await expect(opening(page)).toHaveCount(0);
+  await expect(composer(page)).toBeFocused();
+  await expect(composer(page)).toHaveValue(PLAN);
+});
+
 test('a paste and dictated words right after New chat are in its field once, on a slow line (U23)', async ({
   page,
 }) => {

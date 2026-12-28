@@ -573,7 +573,7 @@ it('keeps what was typed on Home while a slow New chat opens (M12)', async () =>
 
 describe('typing from the press on New chat on, over a slow line (U23)', () => {
   /** Row-Bot whose next new chat is made once `arrive` is called. */
-  async function slowNewChat(entry: string, refusals = 0) {
+  async function slowNewChat(entry: string, refusals = 0, width = 1440) {
     // A press in the list is followed by the window's own address.
     const before = window.location.href;
     window.history.replaceState(null, '', entry);
@@ -581,7 +581,7 @@ describe('typing from the press on New chat on, over a slow line (U23)', () => {
       window.history.replaceState(null, '', before);
       setHomeDraft('');
     });
-    vi.stubGlobal('innerWidth', 1440);
+    vi.stubGlobal('innerWidth', width);
     vi.stubGlobal('innerHeight', 900);
     const transport = new FixtureTransport({ conversationCount: 2 });
     let arrive!: () => void;
@@ -609,8 +609,14 @@ describe('typing from the press on New chat on, over a slow line (U23)', () => {
         </RuntimeContext.Provider>
       </BrowserRouter>,
     );
+    const user = userEvent.setup();
+    // A narrow window has the list in a drawer, which closes with the press.
+    if (width < 1000)
+      await user.click(
+        await screen.findByRole('button', { name: 'Toggle navigation' }),
+      );
     const newChat = await screen.findByRole('button', { name: 'New chat' });
-    return { controller, transport, arrive, newChat, user: userEvent.setup() };
+    return { controller, transport, arrive, newChat, user };
   }
   const made = () =>
     waitFor(
@@ -713,6 +719,20 @@ describe('typing from the press on New chat on, over a slow line (U23)', () => {
   /** Everything this browser stores, as text. */
   const stored = () =>
     JSON.stringify([{ ...localStorage }, { ...sessionStorage }]);
+
+  it('from the drawer of a narrow window, every letter is in the new chat', async () => {
+    const { arrive, newChat, user } = await slowNewChat('/library', 0, 900);
+    await user.click(newChat);
+    // The drawer's own step in the history comes back now.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    await user.keyboard('Plan a sm');
+    await act(async () => arrive());
+    await user.keyboard('all garden');
+    await made();
+    const box = screen.getByRole('textbox', { name: 'Message' });
+    await waitFor(() => expect(box).toHaveFocus());
+    expect(box).toHaveValue('Plan a small garden');
+  });
 
   it('keeps what was typed for an incognito chat out of Home and storage when it can’t be made, and Try again puts it in it', async () => {
     const { controller, arrive, user } = await slowNewChat('/', 2);
