@@ -2393,7 +2393,21 @@ describe('text typed in the page while Row-Bot changes the design', () => {
         resourceRevision={`resource-${version}`}
         visible
         load={load}
-        loadEditing={vi.fn(async () => editing())}
+        loadEditing={vi.fn(async () => {
+          const state = editing();
+          return {
+            ...state,
+            resource_revision: `resource-${version}`,
+            elements: [
+              {
+                tag: 'h1',
+                editable: true,
+                id: heading,
+                text: `Launch day ${version}`,
+              },
+            ],
+          };
+        })}
         edit={edit}
       />
     );
@@ -2470,6 +2484,8 @@ describe('text typed in the page while Row-Bot changes the design', () => {
     );
     expect(writeText).toHaveBeenCalledWith('Launch week');
     expect(screen.getByText('Copied.')).toBeInTheDocument();
+    // The panel's own field has the text the design has now.
+    expect(await screen.findByDisplayValue('Launch day 2')).toBeVisible();
     vi.unstubAllGlobals();
   });
 });

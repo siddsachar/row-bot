@@ -682,6 +682,9 @@ test('a chat and the person change one design in turn, also while text is being 
   await expect(
     region.getByRole('button', { name: 'Copy my text' }),
   ).toBeVisible();
+  await expect(
+    region.getByRole('textbox', { name: 'Element text' }),
+  ).toHaveValue('Written by Row-Bot');
   await screenshot(page, info, 'design-chat-and-hand-edits');
   await page.emulateMedia({ colorScheme: 'dark' });
   await screenshot(page, info, 'design-chat-and-hand-edits-dark');
