@@ -803,19 +803,127 @@ def _execute_saved_change(
         return complete(result, ids, list(names))
 
 
+_LEGACY_SAVE = "mcp.configuration.legacy_save"
+_LEGACY_OWNER = "mcp:legacy-settings"
+
+
+def _superseded_first_save(saved, proof: dict, command_id: str) -> bool:
+    """An abandoned first create has no predecessor or runtime cleanup to restore.
+
+    Require both its retained candidate and an independently proven, completed
+    standalone replacement. Neither proves that the first save ever published.
+    """
+    from row_bot.developer.edits import FileEditRecovery, file_edit_metadata_digest
+    from row_bot.runtime import admissions
+
+    old = FileEditRecovery(**proof)
+    path = config.CONFIG_PATH
+    root = path.parent.stat()
+    if (old.command_id != command_id or old.relative_path != path.name
+            or old.root_identity != f"{root.st_dev}:{root.st_ino}"
+            or old.before_digest != "missing" or old.original_identity != ""
+            or not saved.exists or saved.identity == old.candidate_identity):
+        return False
+    folder = path.parent / ".row-bot-edit-recovery" / command_id
+    try:
+        (folder / "previous").lstat()
+    except FileNotFoundError:
+        pass
+    else:
+        return False
+    candidate = folder / "candidate"
+    retained = config.read_saved_document(candidate)
+    if (not retained.exists or retained.identity != old.candidate_identity
+            or retained.digest != old.after_digest or candidate.lstat().st_nlink != 1
+            or file_edit_metadata_digest(candidate) != old.metadata_digest
+            or retained.document.get("_client_publication") != {
+                "owner_id": _LEGACY_OWNER, "key": command_id, "command_id": command_id}):
+        return False
+    marker = saved.document["_client_publication"]
+    owner, key, current = marker["owner_id"], marker["key"], marker["command_id"]
+    if (not all(isinstance(v, str) and 0 < len(v) <= 1024 for v in (owner, key, current))
+            or owner == _LEGACY_OWNER or current == command_id):
+        return False
+    metadata = admissions.read_command_metadata(owner, current)
+    if (not metadata or metadata["key"] != key or metadata["target"] != "settings:mcp"
+            or metadata["status"] != "completed" or metadata["type"] not in {
+                "mcp.configuration.control", "mcp.configuration.save", "mcp.catalog.accept"}):
+        return False
+    raw = admissions.later_completed_receipt(_LEGACY_OWNER, command_id, "settings:mcp", owner, current)
+    if not raw:
+        return False
+    result = json.loads(raw, object_pairs_hook=config._strict_object)
+    private = result["_mcp_configuration"]
+    publication = private["publication"]
+    return (result["command_id"] == current and result["status"] == "completed"
+            and private["target"] is None
+            and re.fullmatch(r"[0-9a-f]{64}", publication["before_digest"]) is not None
+            and re.fullmatch(r"[0-9]+:[1-9][0-9]*", publication["original_identity"]) is not None
+            and publication["original_identity"] != saved.identity
+            and publication["before_digest"] != saved.digest
+            and result["mcp_configuration"]["status"] == "saved"
+            and _confirmed_publication(saved, publication, owner, key, current))
+
+
+def _reconcile_legacy_save(command_id: str, validate: Callable[[], None], pending: dict) -> dict:
+    from uuid import UUID
+    from row_bot.runtime import admissions
+
+    identity = (_LEGACY_OWNER, command_id, _LEGACY_SAVE, "settings:mcp")
+    with config.configuration_transaction():
+        validate()
+        try:
+            if str(UUID(command_id, version=4)) != command_id or config.configuration_recovery_required():
+                return pending
+            raw = admissions.closed_checkpoint(*identity)
+            if not raw:
+                return pending
+            receipt = json.loads(raw, object_pairs_hook=config._strict_object)
+            proof = receipt["_mcp_configuration"]["publication"]
+            if receipt != {"command_id": command_id, "status": "admitting",
+                           "_mcp_configuration": {"publication": proof, "server_ids": []}}:
+                return pending
+            saved = config.read_saved_configuration()
+            direct = _confirmed_publication(saved, proof, _LEGACY_OWNER, command_id, command_id)
+            if not direct and not _superseded_first_save(saved, proof, command_id):
+                return pending
+        except (OSError, ValueError, TypeError, KeyError, RecursionError):
+            return pending
+        validate()
+        if admissions.closed_checkpoint(*identity) != raw or config.configuration_recovery_required():
+            return pending
+        if not direct:
+            try:
+                if config.read_saved_configuration() != saved or not _superseded_first_save(saved, proof, command_id):
+                    return pending
+            except (OSError, ValueError, TypeError, KeyError, RecursionError):
+                return pending
+            return {**pending, "superseded": True,
+                    "message": "A verified replacement is current. The first save remains unconfirmed."}
+        if (_confirmed_publication(saved, proof, _LEGACY_OWNER, command_id, command_id)
+                and admissions.complete_closed_checkpoint(*identity, raw)):
+            return {**pending, "settled": True, "message": "The original settings publication was verified."}
+        return pending
+
+
 def reconcile_mcp_configuration_operation(*, owner_id: str, command_id: str, validate: Callable[[], None]) -> dict:
     """Explicitly settle exact publication proof, without repeating a save."""
     from row_bot.runtime import admissions
     import psutil
     validate()
     metadata = admissions.read_command_metadata(owner_id, command_id)
-    if metadata is None or metadata["type"] not in {"mcp.configuration.save", "mcp.configuration.control", "mcp.catalog.accept", "mcp.package.prepare"}:
+    legacy = (metadata is not None and metadata["type"] == _LEGACY_SAVE and owner_id == _LEGACY_OWNER
+              and metadata["target"] == "settings:mcp" and metadata["key"] == command_id)
+    if not legacy and (metadata is None or metadata["type"] not in {
+            "mcp.configuration.save", "mcp.configuration.control", "mcp.catalog.accept", "mcp.package.prepare"}):
         raise CapabilityConfigurationError("not_found")
-    result = admissions.read_command_receipt(owner_id, command_id) or {}
     pending = {"command_id": command_id, "settled": False,
         "message": "The original configuration outcome is unconfirmed. No save or connection was repeated; keep the current files and inspect Advanced connection settings."}
     if metadata["status"] in {"completed", "rejected"}:
         return {**pending, "settled": True, "message": "The original operation is complete."}
+    if legacy:
+        return _reconcile_legacy_save(command_id, validate, pending)
+    result = admissions.read_command_receipt(owner_id, command_id) or {}
     private = result.get("_mcp_configuration", {})
     process = private.get("process", {})
     if not process:

@@ -692,22 +692,26 @@ def _reconcile(row: dict, validate: Callable[[], None], pending: dict, *, connec
                 # Settling package operations stays with the local owner's explicit recovery.
                 found.append(blocker("change_unconfirmed"))
                 continue
-            if target == "settings:mcp":
+            identity = (command["owner_id"], command["command_id"])
+            if target == "settings:mcp" and command["type"] != "mcp.configuration.legacy_save":
                 # Every connection's settings are one file: a change to another connection isn't this one's.
-                if command["command_id"] not in pending["about"]:
-                    pending["about"][command["command_id"]] = _servers_of(command)
-                about = pending["about"][command["command_id"]]
+                if identity not in pending["about"]:
+                    pending["about"][identity] = _servers_of(command)
+                about = pending["about"][identity]
                 if about is not None and row["owner_ref"] not in about and pending["known"].intersection(about):
                     continue
-            settled = pending["settled"].get(command["command_id"])
-            if command["command_id"] not in pending["settled"]:
+            settled = pending["settled"].get(identity)
+            if identity not in pending["settled"]:
                 try:
                     checked = reconcile_command(command["owner_id"], command["command_id"], kind, validate,
                                                 explicit=connected and command["type"] == "mcp.auth.start")
                     settled = None if checked.get("running") else checked["settled"]
+                    if command["type"] == "mcp.configuration.legacy_save" and checked.get("superseded"):
+                        # Only this inventory snapshot can rely on the verified replacement.
+                        settled = True
                 except Exception as error:  # An owner still running reports itself busy.
                     settled = None if getattr(error, "code", str(error)) in {"operation_pending", "skill_install_pending"} else False
-                pending["settled"][command["command_id"]] = settled
+                pending["settled"][identity] = settled
             if settled is None:
                 found.append(blocker("change_in_progress"))
             elif not settled:

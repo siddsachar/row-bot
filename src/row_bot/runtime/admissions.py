@@ -419,6 +419,48 @@ def _read_command_connection() -> Iterator[sqlite3.Connection | None]:
         raise AdmissionError("command_metadata_unavailable") from None
 
 
+def closed_checkpoint(owner_id: str, key: str, command_type: str, target: str) -> str | None:
+    """Read a bounded checkpoint only after startup has closed the writer."""
+    with _read_command_connection() as conn:
+        if conn is None or "owner_birth" not in _columns(conn):
+            return None
+        row = conn.execute(
+            "SELECT result_json FROM client_commands WHERE owner_id=? AND key=? AND command_id=? "
+            "AND type=? AND target=? AND status='admitting' AND owner_birth=? AND cut_short='' "
+            "AND length(CAST(result_json AS BLOB))<=4096",
+            (owner_id, key, key, command_type, target, _CLOSED),
+        ).fetchone()
+        return row[0] if row and isinstance(row[0], str) else None
+
+
+def later_completed_receipt(owner_id: str, key: str, target: str, successor: str, command_id: str) -> str | None:
+    """Extra ordering guard only. The caller must prove the current publication independently."""
+    with _read_command_connection() as conn:
+        if conn is None:
+            return None
+        row = conn.execute(
+            "SELECT newer.result_json FROM client_commands old JOIN client_commands newer ON old.target=newer.target "
+            "WHERE old.owner_id=? AND old.key=? AND old.target=? AND old.owner_pid=0 "
+            "AND old.owner_birth=? AND old.status='admitting' AND newer.owner_id=? "
+            "AND newer.command_id=? AND newer.status='completed' AND newer.rowid>old.rowid "
+            "AND length(CAST(newer.result_json AS BLOB))<=262144",
+            (owner_id, key, target, _CLOSED, successor, command_id),
+        ).fetchone()
+        return row[0] if row and isinstance(row[0], str) else None
+
+
+def complete_closed_checkpoint(owner_id: str, key: str, command_type: str, target: str, checkpoint: str) -> bool:
+    """A late completion or a changed checkpoint wins over reconciliation."""
+    with transaction() as conn:
+        return conn.execute(
+            "UPDATE client_commands SET status='completed',result_json=? WHERE owner_id=? AND key=? "
+            "AND command_id=? AND type=? AND target=? AND status='admitting' AND owner_birth=? "
+            "AND cut_short='' AND result_json=?",
+            (json.dumps({"command_id": key, "status": "completed"}), owner_id, key, key,
+             command_type, target, _CLOSED, checkpoint),
+        ).rowcount == 1
+
+
 def read_command_metadata(owner_id: str, command_id: str) -> dict | None:
     """Private receipt lookup; never exposes result JSON or mutates admissions."""
     with _read_command_connection() as conn:
