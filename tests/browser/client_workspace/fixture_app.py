@@ -7757,9 +7757,6 @@ class _FirstCheckServer:
         await _dummy_model_server(scope["method"], scope["path"], body)(scope, receive, send)
 
 
-app.add_middleware(_FirstCheckServer)
-
-
 @app.post("/__check_fixture/{state}")
 def first_check(state: str, x_fixture_token: str = Header(default="")) -> dict:
     predecessor._authorize(x_fixture_token)
@@ -8749,7 +8746,7 @@ def main() -> None:
     # The middleware stack is built on the first request. Wrap the completed
     # stack so the middlewares' own exceptions are observed too.
     build_middleware_stack = app.build_middleware_stack
-    app.build_middleware_stack = lambda: SyntheticRequestDiagnostics(build_middleware_stack())
+    app.build_middleware_stack = lambda: _FirstCheckServer(SyntheticRequestDiagnostics(build_middleware_stack()))
 
     notifications._desktop_notify = predecessor._suppress_desktop_notification
     notifications._play_sound = predecessor._suppress_notification_sound
