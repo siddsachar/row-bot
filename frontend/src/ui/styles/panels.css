@@ -358,6 +358,10 @@
   background: var(--surface-overlay);
   box-shadow: var(--shadow-overlay);
 }
+/* Shown with the first click; the second one of a double-click is the page's. */
+.design-ask[data-ready='false'] {
+  pointer-events: none;
+}
 .design-ask-input {
   min-width: 0;
   height: 28px;

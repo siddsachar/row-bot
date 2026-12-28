@@ -121,10 +121,7 @@ async function createResource(
       .getByRole('button', { name: 'Create Deck', exact: true })
       .click();
   }
-  await expect(
-    dialog.getByText(/^(Design ready|Code folder ready)$/),
-  ).toBeVisible();
-  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
   return (
     await conversationState(
       page,
@@ -698,10 +695,7 @@ test('Design lifecycle opens presentation, export, and sharing inside the unifie
   await dialog
     .getByRole('button', { name: 'Create Deck', exact: true })
     .click();
-  await expect(
-    dialog.getByText(/^(Design ready|Code folder ready)$/),
-  ).toBeVisible();
-  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
 
   const preview = page.getByRole('region', {
     name: 'Design preview',

@@ -110,9 +110,10 @@ def update_memory(
     aliases: str | None = None,
     source: str | None = None,
     properties: dict | None = None,
+    expected_updated_at: str | None = None,
     validate=None,
 ) -> dict | None:
-    """Update an existing memory (entity)."""
+    """Update an existing memory (entity). With *expected_updated_at*, only if nothing changed it since; else None."""
     entity = _kg.update_entity(
         memory_id,
         description=content,
@@ -122,6 +123,7 @@ def update_memory(
         tags=tags,
         source=source,
         properties=properties,
+        **({"expected_updated_at": expected_updated_at} if expected_updated_at is not None else {}),
         **({"validate":validate} if validate is not None else {}),
     )
     return _entity_to_memory(entity) if entity else None

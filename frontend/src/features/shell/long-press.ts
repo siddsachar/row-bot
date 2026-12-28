@@ -36,7 +36,9 @@ function swallowLift() {
  * Call `onPress` when a finger rests on `target` (D10). Touch only: a mouse
  * keeps its right-click and the visible buttons. Moving, lifting early or a
  * second finger cancels it, so scrolling never opens anything. The lift that
- * ends the press chooses nothing in what it opened.
+ * ends the press chooses nothing in what it opened. How long the finger rested
+ * goes by the touches' own times: on a busy page the timer runs late, and the
+ * lift can come first.
  */
 export function useLongPress(
   target: RefObject<HTMLElement | null>,
@@ -49,22 +51,23 @@ export function useLongPress(
     const element = target.current;
     if (!enabled || !element) return;
     let timer = 0;
-    let start: { x: number; y: number } | null = null;
+    let start: { x: number; y: number; at: number } | null = null;
     let swallowed: ReturnType<typeof swallowLift> | null = null;
     const cancel = () => {
       window.clearTimeout(timer);
       start = null;
     };
+    const press = () => {
+      cancel();
+      swallowed = swallowLift();
+      latest.current();
+    };
     const begin = (event: TouchEvent) => {
       cancel();
       if (event.touches.length !== 1) return;
       const touch = event.touches[0];
-      start = { x: touch.clientX, y: touch.clientY };
-      timer = window.setTimeout(() => {
-        start = null;
-        swallowed = swallowLift();
-        latest.current();
-      }, LONG_PRESS_MS);
+      start = { x: touch.clientX, y: touch.clientY, at: event.timeStamp };
+      timer = window.setTimeout(press, LONG_PRESS_MS);
     };
     const move = (event: TouchEvent) => {
       if (!start) return;
@@ -79,16 +82,20 @@ export function useLongPress(
       cancel();
       swallowed?.lifted();
     };
+    const end = (event: TouchEvent) => {
+      if (start && event.timeStamp - start.at >= LONG_PRESS_MS) press();
+      lift();
+    };
     element.addEventListener('touchstart', begin, { passive: true });
     element.addEventListener('touchmove', move, { passive: true });
-    element.addEventListener('touchend', lift);
+    element.addEventListener('touchend', end);
     element.addEventListener('touchcancel', lift);
     return () => {
       cancel();
       swallowed?.end();
       element.removeEventListener('touchstart', begin);
       element.removeEventListener('touchmove', move);
-      element.removeEventListener('touchend', lift);
+      element.removeEventListener('touchend', end);
       element.removeEventListener('touchcancel', lift);
     };
   }, [target, enabled]);

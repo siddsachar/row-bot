@@ -8,6 +8,8 @@ from typing import Any
 
 import pytest
 
+from tests.fixtures.memory_stack import chat_turn
+
 
 pytestmark = [pytest.mark.integration, pytest.mark.subsystem]
 
@@ -130,6 +132,36 @@ def test_wiki_vault_config_export_search_read_delete_and_stats(wiki_stack: dict[
 
     wiki_vault.delete_entity_md(entity)
     assert not md_path.exists()
+
+
+def test_an_exported_conversation_replaces_only_its_own_earlier_export(wiki_stack: dict[str, Any]) -> None:
+    wiki_vault = wiki_stack["wiki_vault"]
+    wiki_vault.set_enabled(True)
+    first = [{"role": "user", "content": "Hello"}]
+    more = [*first, {"role": "assistant", "content": "Hi there"}]
+
+    path = wiki_vault.export_conversation("thread-1", first, "Plans")
+    assert wiki_vault.export_conversation("thread-1", more, "Plans") == path
+    assert "Hi there" in path.read_text(encoding="utf-8")
+
+    # Another conversation of the same name.
+    other = wiki_vault.export_conversation("thread-2", first, "Plans")
+    assert other.name == "Plans (2).md" and "thread-1" in path.read_text(encoding="utf-8")
+
+    # A page of the person's own, and an export they wrote in.
+    page = path.with_name("Garden.md")
+    page.write_text("My own notes", encoding="utf-8")
+    assert wiki_vault.export_conversation("thread-1", first, "Garden").name == "Garden (2).md"
+    assert page.read_text(encoding="utf-8") == "My own notes"
+    path.write_text(path.read_text(encoding="utf-8") + "\nMy remark", encoding="utf-8")
+    kept = path.read_text(encoding="utf-8")
+    assert wiki_vault.export_conversation("thread-1", more, "Plans").name == "Plans (3).md"
+    assert path.read_text(encoding="utf-8") == kept
+
+    # An export with messages the chat no longer has.
+    assert wiki_vault.export_conversation("thread-1", first, "Plans").name == "Plans (4).md"
+    assert "Hi there" in path.with_name("Plans (3).md").read_text(encoding="utf-8")
+    assert not list(path.parent.glob("*.part"))
 
 
 def test_wiki_vault_indexes_rebuild_and_orphan_cleanup(wiki_stack: dict[str, Any]) -> None:
@@ -365,14 +397,15 @@ def test_knowledge_editability_and_hybrid_search(wiki_stack: dict[str, Any]) -> 
     recall_hits = kg.graph_enhanced_recall("NeedleAlias", top_k=10, threshold=0.0)
     assert any(hit["id"] == entity_id for hit in recall_hits)
 
-    update_result = memory_tool._update_memory(
-        entity_id,
-        "HybridKeywordNeedle updated via memory tool.",
-        subject="HybridKeywordNeedleTooled",
-        entity_type="concept",
-        aliases="ToolAlias",
-        tags="tool_tag",
-    )
+    with chat_turn(memory_tool._search_memory("HybridKeywordNeedleRenamed")):
+        update_result = memory_tool._update_memory(
+            entity_id,
+            "HybridKeywordNeedle updated via memory tool.",
+            subject="HybridKeywordNeedleTooled",
+            entity_type="concept",
+            aliases="ToolAlias",
+            tags="tool_tag",
+        )
     assert "updated successfully" in update_result.lower()
     after_tool = kg.get_entity(entity_id)
     assert after_tool["subject"] == "HybridKeywordNeedleTooled"

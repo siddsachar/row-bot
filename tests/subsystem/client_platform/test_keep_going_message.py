@@ -5,6 +5,8 @@ Real admission, checkpoint, goal and reading owners; the model is scripted, so n
 # ruff: noqa: F401, F811 -- imported pytest fixtures are requested by name.
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 from langchain_core.messages import AIMessage, HumanMessage
 import pytest
 
@@ -234,3 +236,72 @@ def test_a_chat_apps_keep_going_shows_the_message_too(goal_setup):
             for message in stored] == [("keep_going", TASK), ("continuation", "Keep going · turn 2")]
     assert goals.words_in_first_prompt(stored[0].content) == TASK
     assert "platform_task_note" not in config["configurable"], "the person's next message is its own"
+
+
+@pytest.mark.parametrize("by_itself", [True, False], ids=["goes on by itself", "Resume"])
+def test_after_a_quit_it_goes_on_with_one_note(goal_setup, monkeypatch, by_itself):
+    """Row-Bot closed while the first step answered. The next step brings Keep going's own message and no note about
+    the cut reply; Resume brings that note, for the model only, and no message."""
+    from langgraph.prebuilt import create_react_agent
+    from langgraph.types import Command
+
+    from row_bot import agent, threads
+    from row_bot.application import conversation_followups
+    from tests.helpers.client_platform_fakes import fixture_id
+    from tests.subsystem.client_platform import test_quit_while_answering as quitting
+
+    platform, verdicts = goal_setup
+    monkeypatch.setattr(agent, "_collect_agent_preparation_inputs",
+                        lambda state, config=None: SimpleNamespace(execution_budget=None, messages=state["messages"]))
+    monkeypatch.setattr(agent, "_prepare_with_compaction", lambda inputs: SimpleNamespace(messages=inputs.messages))
+    model = quitting.Recording(responses=[AIMessage(content="All listed.", id="rest")], requests=[])
+    barrier = StreamBarrier(release_on_cancel=True)
+    closing = True
+
+    def hook(state, config=None):
+        prepared = {"llm_input_messages": agent._pre_model_trim(state, config)["llm_input_messages"]}
+        if closing:
+            raise InterruptedError("the model was still answering")
+        return prepared
+
+    graph = create_react_agent(model=model, tools=[], checkpointer=threads.checkpointer, pre_model_hook=hook)
+
+    def stream(text, enabled_tools, config, *, stop_event=None):
+        submission = config["configurable"]["platform_submission_id"]
+        asked_for = {"messages": [HumanMessage(content=text, id=submission, additional_kwargs=(
+            threads.admitted_human_metadata(CONVERSATION, submission)))]}
+        if not closing:
+            yield from agent._stream_graph(graph, asked_for, config, stop_event=stop_event)
+            return
+        with pytest.raises(InterruptedError):
+            for _ in graph.stream(asked_for, config):
+                pass
+        yield ("token", "Sorted the first")
+        barrier.wait(stop_event)
+
+    def resume(enabled_tools, config, approved, *, interrupt_ids=None, stop_event=None):
+        yield from agent._stream_graph(graph, Command(resume=approved), config, stop_event=stop_event)
+
+    begin(platform, SimpleNamespace(stream=stream, resume=resume))
+    assert barrier.entered.wait(10)
+    quitting._quit(platform)
+    quitting._start_again(platform)
+    closing = False
+    verdicts.append({"progress": "done", "reason": "All listed."})
+
+    if by_itself:
+        assert conversation_followups.continue_goals_after_restart(platform) == 1
+    else:
+        platform.execute(owner_id="owner", idempotency_key="go-on", target=CONVERSATION, command=command(
+            "conversation.resume", "go-on", {"submission_id": fixture_id("go-on"), "model_selection": {
+                "provider_id": "fixture", "model_ref": "fixture/model"}}))
+    for handle in platform.registry.active(CONVERSATION):
+        assert handle.producer_done.wait(10)
+
+    [request] = model.requests
+    said = next(index for index, message in enumerate(request) if "Sorted the first" in str(message.content))
+    after = [str(message.content) for message in request[said + 1:]]
+    assert len(after) == 1
+    assert after[0].startswith("[Goal continuation]" if by_itself else "Row-Bot note")
+    assert asked(platform) == [("keep_going", TASK), *(
+        [("continuation", conversation_followups.CARRIED_ON_NOTE)] if by_itself else [])]

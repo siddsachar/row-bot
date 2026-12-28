@@ -283,10 +283,9 @@ def test_published_secret_survives_lost_completion_and_explicit_recovery(isolate
 
 @pytest.mark.parametrize("change", ["cancelled", "expired", "configuration", "revoked"])
 def test_cancelled_expired_changed_or_revoked_callback_cannot_publish(isolated, monkeypatch, change):
-    page = configuration.read_mcp_configuration()
     cfg = config.read_saved_configuration().document["servers"]["Work"]
-    flow = owner.Flow("owner", str(uuid4()), configuration._server_id("Work"), "Work", None, page.revision,
-        cfg, "http://127.0.0.1:4321/callback", lambda: None)
+    flow = owner.Flow("owner", str(uuid4()), configuration._server_id("Work"), "Work", None,
+        cfg, "http://127.0.0.1:4321/callback", lambda: None, held=cfg)
     flow.state, flow.oauth_state = "waiting", "s" * 40
     owner._FLOWS[(flow.owner_id, flow.command_id)] = flow
     if change == "cancelled":
@@ -305,7 +304,7 @@ def test_cancelled_expired_changed_or_revoked_callback_cannot_publish(isolated, 
 def test_callback_can_be_used_only_once(isolated):
     cfg = config.read_saved_configuration().document["servers"]["Work"]
     flow = owner.Flow("owner", str(uuid4()), configuration._server_id("Work"), "Work", None,
-        configuration.read_mcp_configuration().revision, cfg, "http://127.0.0.1:4321/callback", lambda: None)
+        cfg, "http://127.0.0.1:4321/callback", lambda: None, held=cfg)
     flow.state, flow.oauth_state = "waiting", "s" * 40
     owner._FLOWS[(flow.owner_id, flow.command_id)] = flow
     owner.accept_callback(state=flow.oauth_state, code="first")

@@ -14,7 +14,9 @@ import {
   fixtureState,
   markWorkspaceIdentity,
   newConversation,
+  releaseProducer,
   revealContextControl,
+  settledCanvas,
 } from './unified-helpers';
 import type { Locator, Page } from '@playwright/test';
 import { captureBrowserDownload } from './download-helpers';
@@ -92,10 +94,7 @@ test('Phase 4 reviewed sharing submits once to an isolated fake channel and pres
     .getByRole('combobox', { name: 'Design type', exact: true })
     .selectOption('deck');
   await setup.getByRole('button', { name: 'Create Deck', exact: true }).click();
-  await expect(
-    setup.getByText(/^(Design ready|Code folder ready)$/),
-  ).toBeVisible();
-  await page.keyboard.press('Escape');
+  await expect(setup).toBeHidden();
   const preview = page.getByRole('region', {
     name: 'Design preview',
     exact: true,
@@ -247,12 +246,9 @@ for (const [mode, label] of [
     await setup
       .getByRole('button', { name: `Create ${label}`, exact: true })
       .click();
-    await expect(
-      setup.getByText(/^(Design ready|Code folder ready)$/),
-    ).toBeVisible();
+    await expect(setup).toBeHidden();
     const state = await conversationState(page, conversation);
     expect(state.conversation.resource_bindings).toHaveLength(1);
-    await page.keyboard.press('Escape');
     await expect(page).toHaveURL(new RegExp(`/conversations/${conversation}$`));
     const region = page.getByRole('region', {
       name: 'Design preview',
@@ -591,24 +587,96 @@ async function designAction(
     .click();
 }
 
-/** The canvas has shown the saved design and stopped reloading. */
-async function settledCanvas(region: Locator, frame: Locator) {
-  let seen: string | null = null;
-  await expect
-    .poll(
-      async () => {
-        const now = await frame.getAttribute('srcdoc');
-        const updating = await region
-          .getByText('Updating preview…', { exact: true })
-          .count();
-        const settled = now !== null && now === seen && updating === 0;
-        seen = now;
-        return settled;
-      },
-      { intervals: [300] },
-    )
-    .toBe(true);
-}
+test('a chat and the person change one design in turn, also while text is being typed', async ({
+  page,
+}, info) => {
+  info.annotations.push({
+    type: 'expected-console-error',
+    description: JSON.stringify({
+      signature:
+        'Failed to load resource: the server responded with a status of 409 (Conflict)',
+      count: 4,
+      upTo: true,
+      owner: 'Design panel reads',
+      fixture:
+        'A panel read for the version before a save answers 409 and the panel reads the new one',
+    }),
+  });
+  const conversation = await newConversation(page);
+  await revealContextControl(page, 'Add resource');
+  await page.getByRole('button', { name: 'Add resource', exact: true }).click();
+  const setup = page.getByRole('dialog', { name: 'Add resource', exact: true });
+  await setup
+    .getByRole('combobox', { name: 'Design type', exact: true })
+    .selectOption('deck');
+  await setup.getByRole('button', { name: 'Create Deck', exact: true }).click();
+  await expect(setup).toBeHidden();
+  const region = page.getByRole('region', {
+    name: 'Design preview',
+    exact: true,
+  });
+  const frame = region.locator('iframe[title*=" preview: "]');
+  const artwork = frame.contentFrame();
+  await region.getByRole('radio', { name: 'Edit', exact: true }).click();
+  await expect(frame).toHaveAttribute('sandbox', 'allow-scripts');
+  const ask = async (words: string) => {
+    await composer(page).fill(words);
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+  };
+  const type = async (text: string) => {
+    await settledCanvas(region, frame);
+    const target = artwork.locator('[data-row-bot-text]').first();
+    await target.dispatchEvent('dblclick');
+    await target.fill(text);
+    return target;
+  };
+
+  // The chat, the person, then the chat again: each builds on the other.
+  await ask('design section fixture: From the chat first');
+  await expect(frame).toHaveAttribute('srcdoc', /From the chat first/);
+  await (await type('Typed by hand')).press('Enter');
+  await expect(frame).toHaveAttribute('srcdoc', /Typed by hand/);
+  await ask('design section fixture: From the chat again');
+  await expect(frame).toHaveAttribute('srcdoc', /From the chat again/);
+  await expect(frame).toHaveAttribute('srcdoc', /Typed by hand/);
+  await expect(page.getByText('Added “From the chat again”.')).toBeVisible();
+
+  // Row-Bot saves while the person is still typing: the page stays as typed.
+  await ask('design section fixture hold: Added while typing');
+  const working = async () =>
+    (await fixtureState(page)).calls.find(
+      (call) => call.conversation_id === conversation && !call.quiesced,
+    );
+  await expect.poll(async () => !!(await working())).toBe(true);
+  const target = await type('Typed while Row-Bot worked');
+  await releaseProducer(page, (await working())!);
+  await expect(page.getByText('Added “Added while typing”.')).toBeVisible();
+  await expect(target).toHaveText('Typed while Row-Bot worked');
+  await expect(target).toHaveAttribute('contenteditable', 'true');
+  await target.press('Enter');
+  await expect(frame).toHaveAttribute('srcdoc', /Typed while Row-Bot worked/);
+  await expect(frame).toHaveAttribute('srcdoc', /Added while typing/);
+  await expect(region.getByRole('alert')).toHaveCount(0);
+
+  // Row-Bot changes the very text being typed: it isn't overwritten, and the
+  // person's words are offered back.
+  await ask('design text fixture hold: Written by Row-Bot');
+  await expect.poll(async () => !!(await working())).toBe(true);
+  const same = await type('Typed at the same moment');
+  await releaseProducer(page, (await working())!);
+  await expect(page.getByText('Added “Written by Row-Bot”.')).toBeVisible();
+  await same.press('Enter');
+  await expect(
+    region.getByText(/This text was changed while you were typing/),
+  ).toBeVisible();
+  await expect(frame).toHaveAttribute('srcdoc', /Written by Row-Bot/);
+  await expect(
+    region.getByRole('button', { name: 'Copy my text' }),
+  ).toBeVisible();
+  await screenshot(page, info, 'design-chat-and-hand-edits');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await screenshot(page, info, 'design-chat-and-hand-edits-dark');
+});
 
 // A 1×1 PNG, the logo uploaded below.
 const LOGO_PNG =
@@ -637,10 +705,7 @@ test('Design inline edits in a row keep the selection, and colour, font and logo
     .getByRole('combobox', { name: 'Design type', exact: true })
     .selectOption('deck');
   await setup.getByRole('button', { name: 'Create Deck', exact: true }).click();
-  await expect(
-    setup.getByText(/^(Design ready|Code folder ready)$/),
-  ).toBeVisible();
-  await page.keyboard.press('Escape');
+  await expect(setup).toBeHidden();
   const region = page.getByRole('region', {
     name: 'Design preview',
     exact: true,
@@ -786,10 +851,7 @@ for (const place of ['this computer', 'a container'] as const)
     await setup
       .getByRole('button', { name: 'Create empty workspace', exact: true })
       .click();
-    await expect(
-      setup.getByText(/^(Design ready|Code folder ready)$/),
-    ).toBeVisible();
-    await page.keyboard.press('Escape');
+    await expect(setup).toBeHidden();
     const bindings = (await conversationState(page, conversation)).conversation
       .resource_bindings;
     const resource = bindings[0].resource_id;
@@ -1042,9 +1104,7 @@ test('Phase 4 one-shot empty workspace save failure requires renewed parent and 
   await dialog
     .getByRole('button', { name: 'Continue setup', exact: true })
     .click();
-  await expect(
-    dialog.getByText(/^(Design ready|Code folder ready)$/),
-  ).toBeVisible();
+  await expect(dialog).toBeHidden();
   const completed = await resourceState(page, resource);
   expect(completed).toMatchObject({
     registered: true,
@@ -1055,7 +1115,6 @@ test('Phase 4 one-shot empty workspace save failure requires renewed parent and 
     git_present: false,
   });
   expect(completed.directory_identity).toBe(partial.directory_identity);
-  await page.keyboard.press('Escape');
   await assertWorkspaceIdentity(page);
   await returnToChat(page);
   await expect(composer(page)).toHaveValue('Retained recovery draft');

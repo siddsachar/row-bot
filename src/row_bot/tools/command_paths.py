@@ -36,6 +36,10 @@ _HOME = re.compile(r"(\$env:userprofile|\$env:home|%userprofile%|\$\{home\}|\$ho
 _DRIVE = re.compile(r"^([A-Za-z]:)(/?)")
 _PROVIDER = re.compile(r"^.*filesystem::", re.IGNORECASE)
 _WILDCARD = re.compile(r"[*?]|\[.*\]")
+# Windows' device names of a path ("\\?\D:\x", "\??\D:\x"; "?" as sh's quotes keep it too).
+_DEVICE = re.compile(r"[\\/]{1,2}(?:[?.\ue001]|(?<=[\\/])[?\ue001]{2})[\\/]")
+_DEVICE_SHARE = re.compile(_DEVICE.pattern + r"unc[\\/]+", re.IGNORECASE)
+_SHARED_DRIVE = re.compile(r"([A-Za-z])\$(?=[\\/]|$)[\\/]*")
 _FOLDER_CHANGES = frozenset({"cd", "chdir", "pushd", "set-location", "sl", "push-location"})
 # PowerShell reads these as quotes.
 _QUOTES = str.maketrans("\u2018\u2019\u201a\u201b\u201c\u201d\u201e\u201f", "''''\"\"\"\"")
@@ -80,7 +84,8 @@ def command_words(command: str, *, powershell: bool) -> list[tuple[str, list[str
         char = text[i]
         if char == escape and i + 1 < end:
             if text[i + 1] != "\n":
-                word = [*(word or []), text[i + 1] if powershell else text[i + 1].translate(_PLAIN)]
+                word = word or []
+                word.append(text[i + 1] if powershell else text[i + 1].translate(_PLAIN))
             i += 2
             continue
         if char in "'\"":
@@ -102,7 +107,8 @@ def command_words(command: str, *, powershell: bool) -> list[tuple[str, list[str
             piped = char == "|" and text[i:i + 1] != "|" and text[max(i - 2, 0):i - 1] != "|"
             parts.append(("|" if piped else "{" if char in "{}" else "", []))
         else:
-            word = [*(word or []), char]
+            word = word or []
+            word.append(char)
     end_word()
     return [part for part in (*parts, *inner) if part[1]]
 
@@ -169,6 +175,35 @@ def _first_braces(word: str) -> list[str] | None:
                     break
         start = word.find("{", start + 1)
     return None
+
+
+def usual_path(path: str) -> str:
+    """*path* by its drive letter when it is written as a device or through this computer's own share of the drive:
+    ``\\\\?\\D:\\x`` and ``\\\\localhost\\D$\\x`` are ``D:/x``."""
+    if path[:1] not in {"/", "\\"}:
+        return path
+    path = _DEVICE_SHARE.sub("//", path, count=1) if _DEVICE_SHARE.match(path) else path
+    if device := _DEVICE.match(path):
+        rest = path[device.end():]
+        return (rest if len(rest) > 2 else rest + "/") if _DRIVE.match(rest) else path
+    share = _own_share(path)
+    drive = _SHARED_DRIVE.match(share) if share else None
+    return f"{drive[1]}:/{share[drive.end():]}" if share and drive else path
+
+
+def _own_share(path: str) -> str | None:
+    """What follows this computer's own name in a network path; None for any other path."""
+    named = re.match(r"[\\/]{1,2}([^\\/]+)[\\/]+", path)
+    own = {"localhost", "::1", "[::1]", (os.environ.get("COMPUTERNAME") or "localhost").lower()}
+    if named and (named[1].lower() in own or re.fullmatch(r"127(?:\.\d+){3}", named[1])):
+        return path[named.end():]
+    return None
+
+
+def unusual_path(path: str) -> bool:
+    """Whether *path* is on this computer by a name that doesn't say where: a volume's own, or a share's."""
+    path = usual_path(path)
+    return re.match(r"[\\/]{2}", path) is not None and (_DEVICE.match(path) or _own_share(path)) is not None
 
 
 def _on_another_computer(path: str) -> bool:
@@ -304,6 +339,7 @@ class CommandPaths:
             for path in [value] if self.powershell else _without_braces(value):
                 if self.powershell:
                     path = _PROVIDER.sub("", path.replace("\\", "/"))
+                path = usual_path(path)
                 if path and "\0" not in path:
                     yield path
 
@@ -320,7 +356,10 @@ class CommandPaths:
         drive = _DRIVE.match(path)
         rest = path[drive.end():] if drive else path
         if path.startswith("/") or (drive and drive[2]):
-            starts = [(drive[1] if drive else os.path.splitdrive(places[0])[0] if places else "") + "/"]
+            if drive or places:
+                starts = [(drive[1] if drive else os.path.splitdrive(places[0])[0]) + "/"]
+            else:  # Which drive it is on isn't known: each one with a folder to look for (none has a letter off Windows).
+                starts = sorted({(folder[:2] if folder[1:2] == ":" else "") + "/" for folder in self.folders})
         else:
             starts = places
         if not ("/" in path or path in {".", ".."} or _WILDCARD.search(path)):

@@ -159,8 +159,8 @@ def test_approved_changes_are_made_after_a_backup_and_undo_puts_back_exactly_wha
     assert kg.get_entity(seeded["register"]["id"])["description"] == REGISTER
 
     # The backup was taken first, with SQLite's own backup: it reads as memory did before.
-    [copy] = Path(kg.DB_PATH).parent.glob("memory.db.pre-review-*")
-    assert copy.name == receipt["backup"]
+    copy, date = sorted(Path(kg.DB_PATH).parent.glob("memory.db.pre-review-*"))
+    assert (copy.name, date.name) == (receipt["backup"], receipt["backup"] + ".date")
     assert snapshot(str(copy)) == before
     [entry] = [row for row in stack.evolution.get_journal(200) if row["action"] == "review"]
     assert entry["actor"] == "review" and entry["details"]["merged"] == 1
@@ -249,6 +249,88 @@ def test_the_person_record_becomes_a_short_profile_and_separate_memories_with_co
 
     stack.service.undo(view["run_id"])
     assert snapshot(kg.DB_PATH) == before
+
+
+def _older(outdated, replaced_by) -> dict:
+    return {"outdated": outdated, "replaced_by": replaced_by}
+
+
+def test_an_old_statement_beside_the_one_that_replaced_it_is_offered_in_a_short_record_too(stack) -> None:
+    """A new fact is added to the person's record rather than put in place of the old one, so nothing is lost."""
+    kg = stack.kg
+    said = ("Name is Sam Rivers. Works for Anvil in Leeds.\nEmail address is sam@rivers-audio.net. "
+            "Prefers  tea. Now works for Beacon in London.")
+    user = kg.save_entity("person", "User", said)["id"]
+    before = snapshot(kg.DB_PATH)
+    stack.model.replaced = [_older(2, 4)]
+    assert stack.service.overview()["model_calls"] == 1
+
+    view, found = _review(stack.service)
+    offer = found[user]
+    assert (offer["action"], offer["selected"]) == ("rewrite", False)  # Theirs to choose.
+    assert offer["proposed_text"] == said.replace("Works for Anvil in Leeds.\n", "")
+    assert "Works for Anvil in Leeds." in offer["reason"] and "Now works for Beacon in London." in offer["reason"]
+    assert not any("sam@rivers-audio.net" in prompt for prompt in stack.model.prompts)
+
+    receipt = _apply(stack.service, view, [{"proposal_id": offer["proposal_id"]}])
+    assert (receipt["rewritten"], receipt["failed"]) == (1, 0)
+    assert kg.get_entity(user)["description"] == offer["proposed_text"]
+    stack.service.undo(view["run_id"])
+    assert snapshot(kg.DB_PATH) == before
+
+
+@pytest.mark.parametrize("answer", [
+    [], [_older(3, 1)], [_older(2, 2)], [_older(0, 2)], [_older(1, 9)], [_older("1", "2")], [_older(True, 2)],
+    [_older(1, 3)], ["1"]])
+def test_only_an_older_sentence_with_a_certain_place_can_go_from_the_persons_record(stack, answer) -> None:
+    said = "Likes tea. Lives in Leeds. Likes tea. Lives in York."
+    user = stack.kg.save_entity("person", "User", said)["id"]
+    stack.model.replaced = answer
+    _view, found = _review(stack.service)
+    assert found[user]["action"] == "keep"
+
+
+def test_the_persons_record_stays_when_the_model_doesnt_answer(stack) -> None:
+    user = stack.kg.save_entity("person", "User", "Lives in Leeds. Lives in York.")["id"]
+    stack.model.fail = True
+    view, found = _review(stack.service)
+    assert found[user]["action"] == "keep" and "couldn't be checked" in " ".join(view["warnings"])
+
+
+def test_undoing_a_split_keeps_what_the_persons_record_learned_since(stack) -> None:
+    kg = stack.kg
+    said = " ".join(["Name is Sam Rivers.", "Lives in Leeds.",
+                     *[f"Has a project number {n} on the allotment shed." for n in range(40)]])
+    user = kg.save_entity("person", "User", said)["id"]
+    view, found = _review(stack.service)
+    _apply(stack.service, view, [{"proposal_id": found[user]["proposal_id"]}])
+    assert kg.get_entity(user)["description"] != said
+    kg.save_entity("person", "User", "Is allergic to penicillin.")
+
+    stack.service.undo(view["run_id"])
+
+    assert kg.get_entity(user)["description"] == f"{said} Is allergic to penicillin."
+
+
+def test_a_split_never_writes_over_the_record_when_it_was_edited_meanwhile(stack, monkeypatch) -> None:
+    import row_bot.memory_reconcile as reconcile
+
+    kg = stack.kg
+    said = " ".join(["Name is Sam Rivers.", *[f"Has a project number {n} on the allotment shed." for n in range(40)]])
+    user = kg.save_entity("person", "User", said)["id"]
+    view, found = _review(stack.service)
+    apply = reconcile.apply
+
+    def edited_meanwhile(planned, **how):
+        if "Is allergic" not in kg.get_entity(user)["description"]:
+            kg.save_entity("person", "User", "Is allergic to penicillin.")
+        return apply(planned, **how)
+
+    monkeypatch.setattr(reconcile, "apply", edited_meanwhile)
+    receipt = _apply(stack.service, view, [{"proposal_id": found[user]["proposal_id"]}])
+
+    assert (receipt["split"], receipt["failed"]) == (0, 1)
+    assert kg.get_entity(user)["description"] == f"{said} Is allergic to penicillin."
 
 
 def test_tidying_up_after_an_import_reads_only_that_import_and_its_closest_memories(stack) -> None:

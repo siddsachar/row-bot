@@ -211,7 +211,7 @@ def test_a_pasted_address_never_finishes_another_sign_in(hosted):
     server = hosted(dcr=True)
     ctx = phone()
     plan_id = start(ctx)
-    other = client_mcp_auth.Flow("someone-else", str(uuid4()), "server", "Notes", None, "r", {}, PASTE, lambda: None,
+    other = client_mcp_auth.Flow("someone-else", str(uuid4()), "server", "Notes", None, {}, PASTE, lambda: None,
                                  delivery="paste", state="waiting", oauth_state="o" * 43)
     with client_mcp_auth._LOCK:
         client_mcp_auth._FLOWS[(other.owner_id, other.command_id)] = other

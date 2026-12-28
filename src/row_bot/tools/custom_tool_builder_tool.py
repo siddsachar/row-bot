@@ -152,11 +152,17 @@ def _approve_running_code(action: str, draft_id: str, command_name: str, enable:
     except KeyError:
         return ""
     decision = decide_action(_active_approval_mode(), "run_command")
-    if decision.allowed:
-        return ""
-    if not decision.requires_approval:
+    if not decision.allowed and not decision.requires_approval:
         return decision.reason
     commands = [item for item in draft.commands if not command_name or item.get("name") == command_name]
+    from row_bot.tools.workspace_delete import split_delete_check
+
+    for item in commands:  # Never asked about: it can never run.
+        refused, _unread = split_delete_check(str(item.get("command", "")), draft.installed_path)
+        if refused:
+            return refused
+    if decision.allowed:
+        return ""
     listed = "; ".join(str(item.get("command", "")) for item in commands) or "no commands"
     from row_bot.tools.approval_gate import request_approval
 

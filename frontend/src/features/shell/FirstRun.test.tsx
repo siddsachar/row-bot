@@ -10,6 +10,7 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { OnboardingSnapshot } from '../../api/types';
 import { setPlace } from '../../api/place';
+import { importWaiting } from './first-chat';
 import FirstRun from './FirstRun';
 import { SETUP_LATER_KEY } from './setup-later';
 
@@ -391,6 +392,28 @@ it('offers an import only when another assistant was found', async () => {
   ).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
   expect(location()).toBe('/');
+  expect(importWaiting()).toBeNull();
+});
+
+it('Tab goes on from the step on screen, not from the top of the page (U48)', async () => {
+  mock.controller.localRuntime.mockResolvedValue(
+    runtime('running', ['qwen3.8:27b']),
+  );
+  show({ import_sources: [{ id: 'hermes', label: 'Hermes Agent' }] });
+  expect(
+    screen.getByRole('heading', { name: 'How should Row-Bot think?' }),
+  ).toHaveFocus();
+  const local = screen.getByRole('button', { name: /On this computer/ });
+  local.focus();
+  fireEvent.click(local);
+  expect(local).toHaveFocus();
+  const model = await screen.findByRole('button', { name: /qwen3\.8:27b/ });
+  model.focus();
+  fireEvent.click(model);
+  const question = await screen.findByRole('heading', {
+    name: 'Bring your Hermes Agent data along?',
+  });
+  expect(question).toHaveFocus();
 });
 
 it('explains a stopped Ollama and keeps watching', async () => {
@@ -505,7 +528,7 @@ it('never traps the person: Set up later and the custom endpoint link', () => {
   show();
   expect(
     screen.getByRole('link', { name: 'Other (custom endpoint)' }),
-  ).toHaveAttribute('href', '/settings/models?add=custom-endpoint');
+  ).toHaveAttribute('href', '/settings/models?add=custom-endpoint&from=setup');
   fireEvent.click(screen.getByRole('button', { name: 'Set up later' }));
   expect(sessionStorage.getItem(SETUP_LATER_KEY)).toBe('1');
   // A new window of this browser doesn't start at Setup again.

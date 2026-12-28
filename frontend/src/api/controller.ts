@@ -56,6 +56,9 @@ import type {
   ContextUsageView,
 } from './types';
 
+/** When Row-Bot is asked again about a message a page closed on. */
+const SENDING_CHECKS_MS = [1_000, 4_000, 15_000];
+
 const INITIAL: ClientState = {
   status: 'loading',
   error: null,
@@ -118,6 +121,8 @@ const NOTICE_READ_MS = 30000;
  * one read a second, and never more than a second late.
  */
 export const LIST_SIGNAL_WINDOW_MS = 1000;
+/** One check, or one provider connected, tells of itself more than once: read once. */
+export const MODELS_SIGNAL_WINDOW_MS = 300;
 /**
  * Reads the first screen doesn't show (Monitor's counts, Buddy, Proactive,
  * voice, profiles) start this long after it is up: the list is read and the
@@ -135,6 +140,12 @@ const NOTICE_POSITION_KEY = 'row-bot.notices.v1';
  * load) shows once after each start, not in every window opened since;
  * Monitor › Start-up keeps listing it.
  */
+/** Whether a chat's revision is a later one than another of the same chat. */
+function newerRevision(value: string, than: string): boolean {
+  return (
+    /^\d+$/.test(value) && /^\d+$/.test(than) && BigInt(value) > BigInt(than)
+  );
+}
 function readNoticePosition(): { after: number; epoch: string } {
   try {
     const value = JSON.parse(
@@ -198,8 +209,9 @@ function intentVerifier(
   target: string | null,
   command: Command,
 ): Promise<string> {
+  // As Row-Bot compares them: not by the session, which can change while the line is down.
   const canonical = JSON.stringify(
-    [target, command],
+    [target, { ...command, client_session_id: '' }],
     (_key, value: unknown) => {
       if (value && typeof value === 'object' && !Array.isArray(value)) {
         return Object.fromEntries(
@@ -395,6 +407,9 @@ export class ClientController {
     // A run started in the background, a conversation named, pinned or
     // deleted elsewhere: the sidebar shows it within a second.
     this.live.subscribe('conversations', () => this.conversationsChanged());
+    // A model's check ended, or a provider or server was added: the pickers
+    // and the open chat know its model can answer without a reload.
+    this.live.subscribe('models', () => this.modelsChanged());
     // "Row-Bot sent you …" shows at once where no conversation stream carries it.
     this.live.subscribe('notices', () => void this.readNotices());
   }
@@ -1214,6 +1229,7 @@ export class ClientController {
         hasMoreConversations: page.has_more,
         loadingConversations: false,
       });
+      this.followOpenChat(page.items);
     } catch (error) {
       if (
         authentication === this.authenticationNumber &&
@@ -1239,6 +1255,19 @@ export class ClientController {
       this.listSignal = null;
       void this.refreshConversationList();
     }, LIST_SIGNAL_WINDOW_MS);
+  }
+  private modelsSignal: ReturnType<typeof setTimeout> | null = null;
+  private modelsAt = '';
+  private modelsChanged(): void {
+    // A reconnect tells every topic: read again only when the models moved on.
+    const at = this.live.at('models');
+    if (at === this.modelsAt || this.modelsSignal || this.disposed) return;
+    this.modelsSignal = setTimeout(() => {
+      this.modelsSignal = null;
+      this.modelsAt = this.live.at('models');
+      void this.refreshChoices().catch(() => undefined);
+      void this.refreshWorkspace();
+    }, MODELS_SIGNAL_WINDOW_MS);
   }
   private listRefresh: Promise<void> | null = null;
   private listRefreshAgain = false;
@@ -1288,6 +1317,7 @@ export class ClientController {
             loadingConversations: false,
             conversationListError: null,
           });
+          this.followOpenChat(page.items);
           // The open chat left the list's first page: deleted in another
           // window, maybe. Ask the server, so this window goes Home at once
           // instead of keeping a chat that is gone (G37).
@@ -1305,11 +1335,27 @@ export class ClientController {
     this.listRefresh = run;
     return run;
   }
+  /**
+   * The open chat as it was just listed: a newer one was pinned, renamed or
+   * moved since it was read, here or in another window. It is read again with
+   * its controls, so its next message carries what the person now sees (U21).
+   */
+  private followOpenChat(
+    rows: readonly import('./types').ConversationView[],
+  ): void {
+    const open = this.state.conversation;
+    if (!open || open.id !== this.state.selectedConversationId) return;
+    const row = rows.find((item) => item.id === open.id);
+    if (row && newerRevision(row.revision, open.revision))
+      void this.refreshWorkspace();
+  }
   /** The open conversation, read once: one the server no longer has closes. */
   private async confirmOpenConversation(id: string): Promise<void> {
     const ticket = this.selectionNumber;
     try {
-      await this.transport.getConversation(id, this.selection.signal);
+      this.followOpenChat([
+        await this.transport.getConversation(id, this.selection.signal),
+      ]);
     } catch (error) {
       if (aborted(error) || ticket !== this.selectionNumber) return;
       const code = clientError(error).code;
@@ -2239,6 +2285,7 @@ export class ClientController {
                 subscription.snapshot.projection_revision;
             this.install(subscription.snapshot, cursor, !unchangedOpen);
             firstSubscription = false;
+            acknowledgements.opened();
             await this.transport.acknowledge(
               subscription.subscription_id,
               cursor,
@@ -2546,8 +2593,10 @@ export class ClientController {
   private keepOnDevice(id: string): void {
     const instance = this.state.handshake?.instance_id;
     if (!this.device || !instance) return;
-    const draft = this.dirtyDrafts.has(id) ? this.getDraft(id) : null;
     const sending = this.sending.get(id) ?? null;
+    // Text back from a message still in doubt is kept with it, saved or not: it leaves together with it.
+    const draft =
+      this.dirtyDrafts.has(id) || sending?.back ? this.getDraft(id) : null;
     const handover = this.handovers.get(id) ?? null;
     if (!draft && !sending && !handover)
       return this.device.forget(instance, id);
@@ -2594,25 +2643,67 @@ export class ClientController {
     }
     return onTheirWay;
   }
-  /** A message this page closed on: Row-Bot has it, or its text goes back in the chat's composer. */
+  /**
+   * A message this page closed on: Row-Bot has it, or its text goes back in the
+   * chat's composer. Closed right after Send, Row-Bot can still be taking it in
+   * and not know it yet: it is asked again, and the text leaves the composer
+   * once the message is there after all, not to be sent a second time.
+   */
   private async settleSending(
     id: string,
     message: NonNullable<KeptDraft['sending']>,
+    tried = 0,
   ): Promise<void> {
-    const status = await this.receipt(message.commandId).then(
-      (receipt) => receipt.status,
-      (error) =>
-        clientError(error).code === 'not_found' ? 'rejected' : 'uncertain',
-    );
-    if (this.sending.get(id)?.commandId !== message.commandId) return;
-    if (status === 'rejected') {
+    const status = await this.messageStatus(message);
+    if (this.disposed || this.sending.get(id) !== message) return;
+    if (status === 'accepted' || status === 'completed')
+      return this.messageArrived(id, message.commandId);
+    const again = status !== 'rejected' && tried < SENDING_CHECKS_MS.length;
+    if (!message.back && (status === 'rejected' || status === 'not_found')) {
       const now = this.getDraft(id);
+      message.back = true;
       this.setDraft(id, {
         text: [message.text, now.text].filter(Boolean).join('\n\n'),
         attachments: [...message.attachments, ...now.attachments],
       });
-    } else if (status !== 'accepted' && status !== 'completed') return; // Not known yet: the text stays kept.
-    this.releaseSending(id, message.commandId);
+    }
+    if (again)
+      setTimeout(
+        () => void this.settleSending(id, message, tried + 1),
+        SENDING_CHECKS_MS[tried],
+      );
+    // Not known yet: the text stays kept.
+    else if (message.back) this.releaseSending(id, message.commandId);
+  }
+  private messageStatus = (message: { commandId: string }): Promise<string> =>
+    this.receipt(message.commandId).then(
+      (receipt) => receipt.status,
+      (error) =>
+        clientError(error).code === 'not_found' ? 'not_found' : 'uncertain',
+    );
+  /** Row-Bot has this message after all: its text, back in the composer meanwhile, leaves it. */
+  messageArrived(id: string, commandId: string): void {
+    const message = this.sending.get(id);
+    if (message?.commandId !== commandId) return;
+    const now = this.getDraft(id);
+    if (message.back && now.text.startsWith(message.text)) {
+      const sent = new Set(message.attachments.map((a) => a.attachment_ref));
+      this.setDraft(id, {
+        text: now.text.slice(message.text.length).trimStart(),
+        attachments: now.attachments.filter((a) => !sent.has(a.attachment_ref)),
+      });
+    }
+    this.releaseSending(id, commandId);
+  }
+  /** Before the composer's text is sent: whether it is a message back from a closed page that has arrived meanwhile. */
+  async arrivedMeanwhile(id: string): Promise<boolean> {
+    const message = this.sending.get(id);
+    if (!message?.back || !this.getDraft(id).text.startsWith(message.text))
+      return false;
+    const status = await this.messageStatus(message);
+    if (status !== 'accepted' && status !== 'completed') return false;
+    this.messageArrived(id, message.commandId);
+    return true;
   }
   /** This text is leaving the composer: this browser keeps it until Row-Bot has the message. */
   holdSending(
@@ -2623,7 +2714,14 @@ export class ClientController {
     this.sending.set(id, { commandId, ...draft });
     this.keepOnDevice(id);
   }
-  /** Row-Bot has the message, or its text is back in the composer. */
+  /** Its text is in the composer again, but nobody can say yet whether Row-Bot has the message. */
+  sendingBack(id: string, commandId: string): void {
+    const message = this.sending.get(id);
+    if (message?.commandId !== commandId) return;
+    this.sending.set(id, { ...message, back: true });
+    this.keepOnDevice(id);
+  }
+  /** Row-Bot has the message, or never will. */
   releaseSending(id: string, commandId: string): void {
     if (this.sending.get(id)?.commandId !== commandId) return;
     this.sending.delete(id);
@@ -2737,6 +2835,13 @@ export class ClientController {
         this.transport.getConversation(id, this.selection.signal),
       ]);
       if (ticket === this.selectionNumber && !this.selection.signal.aborted) {
+        // A read that began before the chat last changed can come back last.
+        const shown = this.state.conversation;
+        if (
+          shown?.id === conversation.id &&
+          newerRevision(shown.revision, conversation.revision)
+        )
+          return;
         const replace = (row: import('./types').ConversationView) =>
           row.id === conversation.id ? conversation : row;
         const typed = this.state.typedConversations;
@@ -3796,14 +3901,16 @@ export class ClientController {
     });
   /** Move chats into a project, or out of any (`''`); the lists read again. */
   moveToProject = async (conversationIds: string[], project: string) => {
-    const result = await this.authenticatedResult((signal) => {
-      if (!this.transport.moveToProject)
-        throw clientError({ code: 'capability_unavailable' });
-      return this.transport.moveToProject(
-        { conversation_ids: conversationIds, project_id: project },
-        signal,
-      );
-    });
+    const result = await this.changingOpenChat(conversationIds, () =>
+      this.authenticatedResult((signal) => {
+        if (!this.transport.moveToProject)
+          throw clientError({ code: 'capability_unavailable' });
+        return this.transport.moveToProject(
+          { conversation_ids: conversationIds, project_id: project },
+          signal,
+        );
+      }),
+    );
     // The rows say so at once: until the lists are read again they would
     // still show, and carry when dragged, the project each chat left.
     const moved = new Set(conversationIds);
@@ -4304,6 +4411,11 @@ export class ClientController {
         { item_id: itemId },
         signal,
       ),
+    );
+  /** Put an old key back from the backup an import kept, or delete that backup. */
+  changeKeptKey = (keptAs: string, operation: 'restore' | 'delete') =>
+    this.query(() =>
+      this.transport.changeKeptKey?.({ kept_as: keptAs, operation }),
     );
   githubAccess = (signal?: AbortSignal) =>
     this.query(() => this.transport.githubAccess?.(signal));
@@ -4906,15 +5018,20 @@ export class ClientController {
         payload: { ...original.payload, review_id: review.review_id },
       },
     );
-    const result = await this.authenticatedResult((signal) => {
-      if (!this.transport.executeConversationAction)
-        throw clientError({ code: 'unsupported_command' });
-      return this.transport.executeConversationAction(
-        conversation,
-        command,
-        signal,
-      );
-    });
+    const act = () =>
+      this.authenticatedResult((signal) => {
+        if (!this.transport.executeConversationAction)
+          throw clientError({ code: 'unsupported_command' });
+        return this.transport.executeConversationAction(
+          conversation,
+          command,
+          signal,
+        );
+      });
+    // An export changes nothing in the chat.
+    const result = await (original.type === 'conversation.export'
+      ? act()
+      : this.changingOpenChat([conversation], act));
     if (
       result.command_id !== original.command_id ||
       result.action !== original.type
@@ -7237,14 +7354,41 @@ export class ClientController {
       identity,
       options.onReceipt,
     );
-    if (type === 'conversation.controls' && target) {
-      this.controlSaves.set(target, run);
-      const forget = () => {
-        if (this.controlSaves.get(target) === run)
-          this.controlSaves.delete(target);
-      };
-      run.then(forget, forget);
-    }
+    if (type === 'conversation.controls' && target) this.holdSends(target, run);
+    return run;
+  }
+  /** What a send waits for: this change, and any other still saving. */
+  private holdSends(conversation: string, change: Promise<unknown>): void {
+    const all = Promise.allSettled([
+      this.controlSaves.get(conversation),
+      change,
+    ]).then(() => {
+      if (this.controlSaves.get(conversation) === all)
+        this.controlSaves.delete(conversation);
+    });
+    this.controlSaves.set(conversation, all);
+  }
+  /**
+   * The person's own change to chats, sent outside `intent` (pin, rename, move
+   * to a project). When the open chat is one of them it is read again after,
+   * and a message sent meanwhile waits for that: their own change is never
+   * refused as one made somewhere else (U21).
+   */
+  private changingOpenChat<T>(
+    conversations: string[],
+    change: () => Promise<T>,
+  ): Promise<T> {
+    const open = this.state.selectedConversationId;
+    const run = change();
+    if (open && conversations.includes(open))
+      this.holdSends(
+        open,
+        run.then(() =>
+          this.state.selectedConversationId === open
+            ? this.refreshWorkspace()
+            : undefined,
+        ),
+      );
     return run;
   }
   private async runIntent(
@@ -7268,7 +7412,19 @@ export class ClientController {
           : payload,
       expected_revision: revision,
     } as Command;
-    const receipt = await this.command(target, command, identity);
+    let receipt: CommandReceipt;
+    try {
+      receipt = await this.command(target, command, identity);
+    } catch (error) {
+      // It did change somewhere else: nothing was done. The chat is read
+      // again, so the person sees how it is now and can press once more.
+      if (
+        target === this.state.selectedConversationId &&
+        clientError(error).code === 'revision_conflict'
+      )
+        void this.refreshWorkspace();
+      throw error;
+    }
     onReceipt?.(receipt);
     const incognito = Boolean((payload as { incognito?: boolean }).incognito);
     if (type === 'conversation.create' && receipt.conversation_id)
@@ -7298,15 +7454,15 @@ export class ClientController {
     else await listed;
     return receipt;
   }
-  // Model, mode and profile changes still saving, per conversation. A send
+  // The person's changes to a chat that are still saving. A send
   // waits for them so it carries the new choice and the revision it made
   // instead of being refused as out of date (B109).
-  private controlSaves = new Map<string, Promise<CommandReceipt>>();
-  /** Resolves once no conversation-controls change is still saving. */
+  private controlSaves = new Map<string, Promise<void>>();
+  /** Resolves once no change of the person's to this chat is still saving. */
   async controlsSettled(conversation: string): Promise<void> {
     let pending = this.controlSaves.get(conversation);
     while (pending) {
-      await pending.catch(() => undefined);
+      await pending;
       const next = this.controlSaves.get(conversation);
       pending = next === pending ? undefined : next;
     }
@@ -7429,7 +7585,11 @@ export class ClientController {
     }
   }
 
-  /** Caller supplies stable command/key identities. No queued or automatic mutation replay. */
+  /**
+   * Caller supplies stable command/key identities. No queued or automatic mutation replay: the same call
+   * while one is on its way shares its answer. After one that failed it goes to Row-Bot again, which runs an
+   * identity once; the page's own memory of the failure kept every later press from arriving (U37).
+   */
   command(
     target: string | null,
     command: Command,
@@ -7455,7 +7615,10 @@ export class ClientController {
         ([expected, actual]) => {
           if (expected !== actual)
             throw clientError({ code: 'idempotency_mismatch' });
-          return previous.result;
+          if (!previous.failed) return previous.result;
+          if (this.commandClaims.get(key) === previous)
+            this.commandClaims.delete(key);
+          return this.command(target, command, key);
         },
       );
     if (this.commandClaims.size >= 256) {
@@ -7689,6 +7852,8 @@ export class ClientController {
     this.noticeTimer = null;
     if (this.listSignal) clearTimeout(this.listSignal);
     this.listSignal = null;
+    if (this.modelsSignal) clearTimeout(this.modelsSignal);
+    this.modelsSignal = null;
     if (this.firstScreenTimer) clearTimeout(this.firstScreenTimer);
     this.firstScreenTimer = null;
     this.noticeListeners.clear();

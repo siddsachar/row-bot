@@ -198,3 +198,15 @@ def test_redo_leaves_a_memory_saved_again_under_the_same_id(service, kg):
     assert (redone["status"], redone["message"]) == (
         "unavailable", "'Vegetarian' is already saved again, so nothing was brought back.")
     assert kg.get_entity(memory["id"])["description"] == "Put back from elsewhere."
+
+
+def test_undo_never_deletes_the_persons_record_a_save_was_added_to(service, kg):
+    """Versions before 5.6 said "saved" of it too; the record holds what other chats said."""
+    kg.save_entity("person", "User", "The person grows beans.", properties={"status": "active"})
+    record = kg.save_entity("person", "User", "Is allergic to penicillin.")
+    conversation = _conversation(_result(record))
+
+    undone = _post(service, conversation, "undo")
+
+    assert undone.json()["status"] == "unavailable"
+    assert "beans" in kg.get_entity(record["id"])["description"]

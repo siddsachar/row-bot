@@ -99,6 +99,19 @@
       "minLength": 1,
       "title": "Name",
       "type": "string"
+    },
+    "project_id": {
+      "anyOf": [
+        {
+          "format": "uuid",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Project Id"
     }
   },
   "required": [

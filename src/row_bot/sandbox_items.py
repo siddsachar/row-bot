@@ -4,8 +4,9 @@ Both ways copy only what an item says and does: never keys, chats, memory, run h
 secrets, and text with what looks like a key isn't copied at all. Into a sandbox, the host reads the item with its
 own functions and makes it there through the sandbox's own commands (``task.create``, ``skill.import``,
 ``profile.mutate``), as its window would, with the reviews and checks it has there; one the sandbox has already is
-updated, never doubled. A workflow arrives paused, so its schedule never runs there by itself. A file is copied into
-its workspace.
+updated, never doubled. A workflow arrives paused, so its schedule never runs there by itself, and at its own
+approval level; a copy there already keeps the level it has there, and bring says when that isn't the same. A file is
+copied into its workspace.
 
 Back out, the host reads the item from the sandbox the same way and works out what would change here, line by line,
 in full. What decides what an item may do stays this Row-Bot's own (its approval level, what an agent can do, a
@@ -219,6 +220,46 @@ def _there_workflow(client: SandboxClient, name: str) -> dict[str, Any] | None:
                      _WORKFLOW_FIELDS) if task_id else None
 
 
+def _set_level(client: SandboxClient, task_id: str, level: str) -> None:
+    """A new copy's level: the workflow's own here, but Hands-off arrives as Auto. Only the person turns Hands-off on,
+    in each Row-Bot."""
+    level = "auto" if level == "full" else level
+    path = f"/api/v1/tasks/{quote(task_id)}/settings"
+    fields = client.get(path)["fields"]
+    if fields.get("approval_mode") == level:
+        return
+    fields = {**fields, "approval_mode": level}
+    try:
+        reviewed = client.review(f"{path}-review", fields)
+        client.command("/api/v1/tasks/commands", "task.settings.update", {
+            "task_id": task_id, "task_revision": reviewed["revision"], "fields": fields,
+            "profile_revision": reviewed["profile_revision"]})
+    except SandboxChatError:
+        logger.warning("The level of a workflow brought into a sandbox couldn't be set", exc_info=True)
+
+
+def _level_line(client: SandboxClient, task_id: str, level: str) -> str:
+    """What bring says when the sandbox's copy runs at another level than the workflow here."""
+    from row_bot.approval_policy import approval_label
+
+    there = client.get(f"/api/v1/tasks/{quote(task_id)}/settings")["fields"].get("approval_mode")
+    if not there or there == level:
+        return ""
+    return f" Its approval level in the sandbox: {approval_label(there)} (yours stays at {approval_label(level)})."
+
+
+def _runs_looser(client: SandboxClient, task_id: str) -> bool:
+    """Whether the sandbox's workflow runs at a looser level than the chat that brings a change to it."""
+    from row_bot.approval_policy import approval_rank, known_approval_mode
+    from row_bot.workflow_levels import chat_level
+
+    here = chat_level()
+    if not here:
+        return False  # The person's own press.
+    there = client.get(f"/api/v1/tasks/{quote(task_id)}/settings")["fields"].get("approval_mode")
+    return approval_rank(known_approval_mode(there) or "full") > approval_rank(here)
+
+
 def _bring_workflow(client: SandboxClient, sandbox_id: str, name: str) -> str:
     snapshot = _host_workflow(name)
     if snapshot is None:
@@ -228,6 +269,9 @@ def _bring_workflow(client: SandboxClient, sandbox_id: str, name: str) -> str:
     fields.pop("chat_project_id", None)
     title = fields["name"]
     _no_keys("workflow", title, fields["prompts"], fields["description"], fields["notify_label"], verb="brought")
+    from row_bot import sandbox_outbox, tasks
+
+    level = tasks.get_task_approval_mode({"safety_mode": snapshot.approval_mode})
     there = _sandbox_workflow_id(client, title)
     if there:  # The sandbox's copy becomes this one; it stays as paused, and delivers, as it was there.
         current = client.get(f"/api/v1/tasks/{quote(there)}/editing")
@@ -235,6 +279,9 @@ def _bring_workflow(client: SandboxClient, sandbox_id: str, name: str) -> str:
                          _compared(_workflow_fields(current["fields"]), _WORKFLOW_FIELDS),
                          _compared(fields, _WORKFLOW_FIELDS))
         fields.update(enabled=current["fields"]["enabled"], channels=current["fields"]["channels"])
+        if fields["enabled"] and _runs_looser(client, there):
+            fields["enabled"] = False  # Its schedule would run what this chat brought at a looser level.
+            said += " It's paused there now, as it runs at a looser approval level than this chat."
         if "chat_project_id" in current["fields"]:
             fields["chat_project_id"] = current["fields"]["chat_project_id"]
         client.command("/api/v1/tasks/commands", "task.update",
@@ -242,12 +289,14 @@ def _bring_workflow(client: SandboxClient, sandbox_id: str, name: str) -> str:
     else:
         # Paused, so its schedule never runs there by itself. Where it delivers here becomes the sandbox's
         # matching made-up target (its outbox, X5), never one of this Row-Bot's.
-        from row_bot import sandbox_outbox, tasks
-
         delivers = tasks.get_effective_task_channel_names({"channels": fields["channels"]})
         client.command("/api/v1/tasks/commands", "task.create", {"fields": {
             **fields, "enabled": False, "channels": sandbox_outbox.made_up_channels(delivers)}})
-        said = f'Brought workflow "{title}" (paused there: send "run the {title} workflow now" to try it).'
+        said = (f'Brought workflow "{title}" (paused there: to try it, send "switch the {title} workflow on, run it '
+                'now, then switch it off again").')
+        there = _sandbox_workflow_id(client, title)
+        _set_level(client, there, level)
+    said += _level_line(client, there, level)
     _remember(sandbox_id, "workflow", title, _compared(_workflow_fields(snapshot.fields), _WORKFLOW_FIELDS),
               _there_workflow(client, title))
     return said

@@ -61,8 +61,7 @@ async function sandboxChat(page: Page, imagePresent = true, gateFails = false) {
   await dialog
     .getByRole('button', { name: 'Create draft code folder', exact: true })
     .click();
-  await expect(dialog.getByText('Code folder ready')).toBeVisible();
-  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
   const prepared = await page.request.post('/__s6_fixture/sandbox', {
     headers: fixtureHeaders(),
     data: {

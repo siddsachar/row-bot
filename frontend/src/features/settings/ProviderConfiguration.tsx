@@ -79,6 +79,23 @@ const blank = (): ProviderEndpointFields => ({
   model_names: [],
 });
 
+/** An endpoint's id, made from its name ("Home GPU" → home-gpu); the server accepts only these letters. */
+const endpointIdFrom = (name: string) =>
+  name
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, '-')
+    .replace(/^[-_]+|[-_]+$/g, '')
+    .slice(0, 60)
+    .replace(/[-_]+$/, '') || 'server';
+/** That id, or the next free one: home-gpu-2. */
+function uniqueId(id: string, taken: ReadonlySet<string>) {
+  let free = id;
+  for (let n = 2; taken.has(free); n++) free = `${id}-${n}`;
+  return free;
+}
+
 /** Ollama has no server type of its own: Row-Bot talks to its OpenAI-compatible
  * API at its `/v1` address, so the choice saves as OpenAI-compatible. */
 const OLLAMA = 'ollama';
@@ -351,9 +368,7 @@ export default function ProviderConfiguration(
     const server = localServer(props.addProfile, inDocker);
     // Its id is the server's own name, made unique among the endpoints here.
     const taken = new Set(page.items.map((item) => item.fields.endpoint_id));
-    let endpointId = props.addProfile ?? '';
-    for (let n = 2; taken.has(endpointId); n++)
-      endpointId = `${props.addProfile}-${n}`;
+    const endpointId = uniqueId(props.addProfile ?? '', taken);
     const usual =
       server && !props.hostName
         ? {
@@ -517,6 +532,24 @@ export default function ProviderConfiguration(
       fields: next,
       ...(name === 'execution_location' ? { placeChosen: true } : {}),
     });
+  }
+  /** A new server's id follows its name until the person types one. */
+  function rename(name: string) {
+    const follows =
+      !state.existing &&
+      (!fields.endpoint_id ||
+        fields.endpoint_id === freeId(fields.display_name));
+    changed({
+      fields: {
+        ...fields,
+        display_name: name,
+        ...(follows ? { endpoint_id: name.trim() ? freeId(name) : '' } : {}),
+      },
+    });
+  }
+  function freeId(name: string) {
+    const taken = new Set(page?.items.map((item) => item.fields.endpoint_id));
+    return uniqueId(endpointIdFrom(name), taken);
   }
   const hostName = props.hostName ?? null;
   const addressOf = (captured: Fields) => {
@@ -1240,7 +1273,7 @@ export default function ProviderConfiguration(
             title={
               state.existing ? 'Edit custom endpoint' : 'Add custom endpoint'
             }
-            description="Review the endpoint details before saving local provider configuration."
+            description="A model server you run, or an address your company gives you."
             ariaLabel={
               state.existing ? 'Edit custom endpoint' : 'Add custom endpoint'
             }
@@ -1257,66 +1290,27 @@ export default function ProviderConfiguration(
             }}
           >
             <div className="stack settings-provider-dialog-content">
-              {!state.existing && (
-                <Field label="Endpoint id">
-                  <Input
-                    value={fields.endpoint_id}
-                    disabled={locked}
-                    onChange={(event) =>
-                      field('endpoint_id', event.target.value)
-                    }
-                  />
-                </Field>
-              )}
-              <Field label="Display name">
+              <Field label="Name">
                 <Input
                   value={fields.display_name}
+                  placeholder="Home GPU"
                   disabled={locked}
-                  onChange={(event) =>
-                    field('display_name', event.target.value)
-                  }
+                  onChange={(event) => rename(event.target.value)}
                 />
               </Field>
-              <Field label="Base URL" hint={movedNote}>
+              <Field label="Server address" hint={movedNote}>
                 <Input
                   value={fields.base_url}
+                  placeholder="http://192.168.1.20:8000/v1"
+                  inputMode="url"
+                  autoCapitalize="none"
+                  spellCheck={false}
                   disabled={locked}
                   onChange={(event) => field('base_url', event.target.value)}
                 />
               </Field>
               {allowedNote}
-              {!state.existing && (
-                <div className="field-row">
-                  {apiFormat}
-                  {!speaksAnthropic(fields) && serverType}
-                  <Field label="Execution location">
-                    <Select
-                      value={fields.execution_location}
-                      disabled={locked}
-                      onChange={(event) =>
-                        field(
-                          'execution_location',
-                          event.target
-                            .value as ProviderEndpointFields['execution_location'],
-                        )
-                      }
-                    >
-                      <option value="local">Local/private</option>
-                      <option value="remote">Remote/proxy</option>
-                    </Select>
-                  </Field>
-                </div>
-              )}
               {ollamaHint}
-              <label className="actions">
-                <Toggle
-                  label="Enable endpoint"
-                  checked={fields.enabled}
-                  disabled={locked}
-                  onChange={(event) => field('enabled', event.target.checked)}
-                />{' '}
-                Enable endpoint
-              </label>
               <label className="actions">
                 <Toggle
                   label="API key required"
@@ -1328,16 +1322,62 @@ export default function ProviderConfiguration(
                 />{' '}
                 API key required
               </label>
-              {keyHeader}
               {!state.existing && fields.auth_required && (
-                <p>
-                  After saving, add the API key before refreshing this
-                  endpoint's models.
+                <p className="settings-help">
+                  Row-Bot asks for the key after you save.
                 </p>
               )}
               <details open={showVision || undefined}>
                 <summary>Advanced</summary>
                 <div className="stack">
+                  <label className="actions">
+                    <Toggle
+                      label="Enable endpoint"
+                      checked={fields.enabled}
+                      disabled={locked}
+                      onChange={(event) =>
+                        field('enabled', event.target.checked)
+                      }
+                    />{' '}
+                    Enable endpoint
+                  </label>
+                  {keyHeader}
+                  {!state.existing && (
+                    <>
+                      {apiFormat}
+                      {!speaksAnthropic(fields) && serverType}
+                      <Field label="Where it runs">
+                        <Select
+                          value={fields.execution_location}
+                          disabled={locked}
+                          onChange={(event) =>
+                            field(
+                              'execution_location',
+                              event.target
+                                .value as ProviderEndpointFields['execution_location'],
+                            )
+                          }
+                        >
+                          <option value="local">On your own network</option>
+                          <option value="remote">Over the internet</option>
+                        </Select>
+                      </Field>
+                      <Field label="Endpoint id">
+                        <Input
+                          value={fields.endpoint_id}
+                          disabled={locked}
+                          autoCapitalize="none"
+                          spellCheck={false}
+                          onChange={(event) =>
+                            field('endpoint_id', event.target.value)
+                          }
+                        />
+                      </Field>
+                      <p className="settings-help">
+                        Made from the name: lowercase letters, numbers, - and _.
+                      </p>
+                    </>
+                  )}
                   {modelNames}
                   {modes.map((key) => {
                     const vision = key === 'vision_mode';
@@ -1360,7 +1400,11 @@ export default function ProviderConfiguration(
                             value={fields[key]}
                             disabled={locked}
                             aria-describedby={
-                              vision ? 'endpoint-vision-help' : undefined
+                              vision
+                                ? 'endpoint-vision-help'
+                                : key === 'tool_mode'
+                                  ? 'endpoint-tools-help'
+                                  : undefined
                             }
                             data-initial-focus={
                               vision && showVision ? '' : undefined
@@ -1386,6 +1430,13 @@ export default function ProviderConfiguration(
                             Auto follows what the server says about each model.
                             If it says nothing, Row-Bot sends no pictures:
                             choose On if your models see images.
+                          </p>
+                        )}
+                        {key === 'tool_mode' && (
+                          <p id="endpoint-tools-help" className="settings-help">
+                            Auto follows Row-Bot&apos;s check of the model. On
+                            uses tools even if the check saw none; Off keeps it
+                            to Chat only.
                           </p>
                         )}
                       </div>

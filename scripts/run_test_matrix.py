@@ -72,6 +72,7 @@ APP_LANES = ("tests", "--ignore=tests/docs", "--ignore=tests/marketing")
 # for things to improve with the changes it drafted, testing and using those changes, how Row-Bot
 # learns (its learning methods, their comparisons and Undo), and training on Hugging Face (sign in, the
 # quote, a run at each stage, lost contact, done).
+# The order means nothing: CI's jobs share these by how long each takes (smoke_shard).
 BROWSER_SMOKE_SPECS = (
     "bootstrap",
     "setup-first-run",
@@ -249,6 +250,8 @@ BROWSER_NIGHTLY_SPECS = (
     "home-overview", "learning-jobs", "learning-practice", "learning-runs-in", "library-loading", "local-model-sheet",
     "memory-import", "memory-review", "narration", "pasted-keys", "payments", "sandbox-outbox", "voice-cloud-speech",
     "evidence-safety", "copy-diagnostics", "text-files",
+    # Presses whose request or answer the line lost, on the computer and a phone (sets its own sizes).
+    "lost-line",
 )
 # Apps in chat connect fake apps and run fake turns: a backend of their own, so no other spec sees them.
 BROWSER_APPS_SPECS = ("apps-in-chat", "app-views")
@@ -338,16 +341,33 @@ def smoke_extras() -> tuple[str, ...]:
     return extras
 
 
-def smoke_shard(shard: str) -> tuple[str, ...]:
-    """The browser smoke specs one CI job runs for ROW_BOT_TEST_SHARD=k/N.
+def browser_spec_weights() -> dict[str, float]:
+    """Each browser spec's seconds in CI (``scripts/shard_weights.py --browser`` refreshes them)."""
+    return json.loads((REPO_ROOT / "tests/browser_spec_weights.json").read_text(encoding="utf-8"))
 
-    Dealt round-robin in listed order, so the slow Learning specs at the end are
-    spread across the jobs. Every spec lands in exactly one shard.
+
+def smoke_shard(shard: str, specs: tuple[str, ...] = BROWSER_SMOKE_SPECS,
+                weights: dict[str, float] | None = None) -> tuple[str, ...]:
+    """The browser specs one CI job runs for ROW_BOT_TEST_SHARD=k/N.
+
+    Dealt by their seconds in CI, the longest first, each to the job with the least so far, so the jobs finish
+    together. A spec new since the weights were taken comes after them, as a typical one, so it moves no other.
+    Every spec lands in exactly one job.
     """
     index, _, total = shard.partition("/")
     if not (index.isdigit() and total.isdigit() and 1 <= int(index) <= int(total)):
         raise ValueError(f"ROW_BOT_TEST_SHARD must look like 1/2, not {shard!r}")
-    return BROWSER_SMOKE_SPECS[int(index) - 1::int(total)]
+    weights = browser_spec_weights() if weights is None else weights
+    known = sorted(weights[spec] for spec in specs if spec in weights)
+    typical = known[len(known) // 2] if known else 1.0
+    loads = [0.0] * int(total)
+    kept: set[str] = set()
+    for spec in sorted(specs, key=lambda spec: (spec not in weights, -weights.get(spec, typical), spec)):
+        lightest = loads.index(min(loads))
+        loads[lightest] += weights.get(spec, typical)
+        if lightest == int(index) - 1:
+            kept.add(spec)
+    return tuple(spec for spec in specs if spec in kept)
 
 
 # pytest-xdist: one worker per CPU; a file's tests stay on one worker (module
@@ -611,9 +631,12 @@ def commands_for_tier(tier: str, changed_files: list[str] | None = None) -> list
     # CI splits the browser smoke set across jobs, as it splits the python tier, on every engine.
     shard = os.environ.get("ROW_BOT_TEST_SHARD", "").strip()
     if tier == "browser-smoke" and shard:
-        specs = smoke_shard(shard)
-        # The first shard also runs the nightly specs this change may break.
-        return [_browser_smoke(specs + smoke_extras() if shard.startswith("1/") else specs)]
+        # With the nightly specs this change may break: one alone can take 4 minutes, so the jobs share them too.
+        extras = smoke_extras()
+        specs = smoke_shard(shard, BROWSER_SMOKE_SPECS + extras)
+        if extras:
+            print(f"browser-smoke: of those, this job runs {', '.join(set(extras) & set(specs)) or 'none'}", flush=True)
+        return [_browser_smoke(specs)]
     if tier == "browser-smoke" and (extras := smoke_extras()):
         return [_browser_smoke(BROWSER_SMOKE_SPECS + extras)]
     if shard and tier in {"browser-firefox", "browser-webkit"}:

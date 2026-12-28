@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 
+from tests.fixtures.memory_stack import chat_turn
+
 
 def _fresh_modules(tmp_path, monkeypatch, reload_for_data_dir):
 
@@ -113,7 +115,7 @@ def test_memory_tool_contrary_fact_supersedes_and_keeps_the_old_one(tmp_path, mo
     assert kg.get_entity(props["superseded_by"])["description"] == "User lives in Paris."
 
 
-def test_memory_tool_update_marks_manual_authority_and_search_shows_status(tmp_path, monkeypatch, reload_for_data_dir):
+def test_a_chats_correction_settles_a_doubt_and_search_shows_status(tmp_path, monkeypatch, reload_for_data_dir):
     kg, _evo = _fresh_modules(tmp_path, monkeypatch, reload_for_data_dir)
     import row_bot.tools.memory_tool as memory_tool
 
@@ -127,13 +129,15 @@ def test_memory_tool_update_marks_manual_authority_and_search_shows_status(tmp_p
     )
     monkeypatch.setattr(kg, "retrieve_memory_candidates", lambda *args, **kwargs: [kg.get_entity(entity["id"])])
 
-    update_result = memory_tool._update_memory(entity["id"], "User lives in Paris.")
+    with chat_turn(memory_tool._search_memory("Current city")):
+        update_result = memory_tool._update_memory(entity["id"], "User lives in Paris.")
     search_result = memory_tool._search_memory("Current city")
     props = _props(kg.get_entity(entity["id"]))
 
     assert "Memory updated successfully" in update_result
     assert props["status"] == "active"
-    assert props["source_context"]["actor"] == "manual"
+    # Rewritten by Row-Bot in a chat: not "edited by you", and it says nothing new about where it came from.
+    assert "last_user_modified_at" not in props and "source_context" not in props
     rows = json.loads(search_result)
     # "active" is the default status and is left out, as are empty fields; any other status is shown.
     assert "status" not in rows[0]

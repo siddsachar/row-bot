@@ -12,8 +12,10 @@ import pytest
 
 pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
 
-DELETE_REFUSAL = "BLOCKED: You can't delete the whole workspace; delete the files you mean by name."
-MOVE_REFUSAL = "BLOCKED: You can't move the whole workspace; move the files you mean by name."
+DELETE_REFUSAL = ("BLOCKED: You can't delete the whole workspace. Don't look for another way to do it: tell "
+                  "the person, who can delete it themselves in their file manager.")
+MOVE_REFUSAL = ("BLOCKED: You can't move the whole workspace. Don't look for another way to do it: tell "
+                  "the person, who can move it themselves in their file manager.")
 
 
 @pytest.fixture(params=["approve", "auto", "full"])

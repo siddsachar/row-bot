@@ -51,18 +51,37 @@
   flex: none;
   white-space: nowrap;
 }
-/* A note (the backup model answers, the model can't see images) is read in
-   full: its row is as wide as the composer and wraps instead of scrolling it
-   out of sight. */
-.composer[data-single-line] .composer-field:has(.composer-vision-note) {
+/* A note (the backup model answers, the model can't see images, a file didn't
+   attach) is read in full: its row is as wide as the composer and wraps
+   instead of scrolling it out of sight. */
+.composer[data-single-line]
+  .composer-field:has(
+    .composer-vision-note,
+    .attachment-tile[data-state='failed']
+  ) {
   grid-template-areas:
     'text text text'
     'chips chips chips'
     'plus . actions';
 }
-.composer[data-single-line] .composer-chips:has(.composer-vision-note) {
+.composer[data-single-line]
+  .composer-chips:has(
+    .composer-vision-note,
+    .attachment-tile[data-state='failed']
+  ) {
   flex-wrap: wrap;
   overflow-x: visible;
+}
+.composer[data-single-line]
+  .composer-chips
+  .composer-attachments:has(.attachment-tile[data-state='failed']) {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+.composer[data-single-line]
+  .composer-chips
+  .attachment-tile[data-state='failed'] {
+  flex: 1 1 100%;
 }
 .composer[data-single-line] .composer-chips .composer-vision-note {
   flex: 1 1 100%;

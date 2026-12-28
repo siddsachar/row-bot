@@ -88,7 +88,7 @@ def _model_line(conversation_id: str) -> str:
     model = _get_thread_model_override(conversation_id) or get_current_model()
     if not model:
         return "- **Model:** none chosen yet: [Main model](/settings/models#default-model)"
-    from row_bot.application.workspace_setup import unavailable_reason
+    from row_bot.application.workspace_setup import checking_words, unavailable_reason, waits_for_check
     from row_bot.providers.backup import model_name
     from row_bot.providers.selection import provider_id_from_choice_value
 
@@ -97,6 +97,8 @@ def _model_line(conversation_id: str) -> str:
         words = "ready, can use tools"
     elif readiness.selected_mode == "chat_only":
         words = "can only chat: tools and actions are off"
+    elif waits_for_check(model, readiness):
+        words = checking_words(model)
     else:
         # The composer's words for why (W3), never the readiness check's own text.
         reason, _fix = unavailable_reason(model, provider_id_from_choice_value(model), readiness, "agent")

@@ -27,6 +27,7 @@ from row_bot.agent_runs import (
     get_agent_run,
     list_agent_runs,
 )
+from row_bot.refusals import BLOCKED_PREFIX
 from row_bot.tool_outputs import compact_json, drop_empty
 from row_bot.tools import registry
 from row_bot.tools.base import BaseTool
@@ -813,7 +814,24 @@ def _saves_a_looser_workflows_agent(given: dict[str, Any]) -> tuple[str, str, st
 _agent_profile_save.row_bot_asks_person = _saves_a_looser_workflows_agent
 
 
+def _too_strict_to_message(run_id: str, orchestration_id: str) -> bool:
+    """Whether an agent this message is for runs at a looser level than this turn may pass words on to."""
+    from row_bot.agent_orchestrator import list_members
+    from row_bot.turn_limits import too_strict_for
+
+    wanted = [run_id] if not orchestration_id else [
+        str(member["run_id"]) for member in list_members(orchestration_id, include_runs=False)
+        if not run_id or member["run_id"] == run_id]
+    runs = [run for run in map(get_agent_run, wanted) if run and run.get("status") not in TERMINAL_STATUSES]
+    return any(too_strict_for(str(run.get("approval_mode") or ""), str(run.get("parent_thread_id") or ""))
+               for run in runs)
+
+
 def _agent_message(run_id: str = "", message: str = "", orchestration_id: str = "") -> str:
+    if (run_id or orchestration_id) and _too_strict_to_message(run_id, orchestration_id):
+        return (f"{BLOCKED_PREFIX}that agent runs at a looser level than this turn, so this turn doesn't message it. "
+                "Don't try for it in another way. Say in your reply what it should know, or start an agent of your own "
+                "with delegate_work: it runs at this turn's level.")
     if orchestration_id:
         try:
             from row_bot.agent_orchestrator import message_orchestration

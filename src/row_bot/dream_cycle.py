@@ -469,8 +469,9 @@ _LESSON_NEAR_IDENTICAL = 0.9
 
 def _is_user(entity: dict) -> bool:
     """The canonical User record (by subject or alias), which Dream never pairs."""
-    names = [entity.get("subject") or "", *(entity.get("aliases") or "").split(",")]
-    return any(" ".join(name.lower().split()) == "user" for name in names)
+    import row_bot.knowledge_graph as kg
+
+    return kg.is_the_person(entity)
 
 
 def _active(entity: dict) -> bool:
@@ -626,12 +627,22 @@ def _decide_pairs(pairs: list[tuple[dict, dict, float]]) -> list[tuple[dict, dic
     return decided
 
 
+def _changed_since(entity: dict) -> bool:
+    """Whether a memory was edited or deleted since *entity* was read (a model may have answered in between)."""
+    import row_bot.knowledge_graph as kg
+
+    now = kg.get_entity(entity["id"])
+    return now is None or now["updated_at"] != entity["updated_at"]
+
+
 def _supersede(older: dict, newer: dict, similarity: float) -> dict | None:
     """The newer memory changes the older one: the older is kept, marked superseded."""
     from row_bot import memory_evolution
 
     if not project_memory.Scopes().may_merge(older, newer):
         return None  # Their document has joined or left a project since they were paired.
+    if _changed_since(older) or _changed_since(newer):
+        return None
     old, new = memory_evolution.mark_superseded(
         older["id"], newer["id"], reason="A newer memory changes this one (Dream Cycle)", actor="dream_cycle")
     if not old or not new:
@@ -742,6 +753,8 @@ def merge_into(survivor: dict, duplicate: dict, merged_desc: str) -> dict | None
         return None
     if not project_memory.Scopes().may_merge(survivor, duplicate):
         return None  # Their document has joined or left a project since they were paired.
+    if _changed_since(survivor) or _changed_since(duplicate):
+        return None  # Edited while the model wrote: nothing is merged or deleted.
     dup_subj = duplicate.get("subject", "").strip()
     surv_subj = survivor.get("subject", "").strip()
 
@@ -752,6 +765,22 @@ def merge_into(survivor: dict, duplicate: dict, merged_desc: str) -> dict | None
     if dup_subj.lower() != surv_subj.lower():
         b_aliases.add(dup_subj)
     merged_aliases = ", ".join(sorted(a_aliases | b_aliases))
+
+    # Update survivor with merged description + aliases (a lesson is left exactly as it is)
+    if not all(lessons):
+        try:
+            if kg.update_entity(
+                survivor["id"],
+                merged_desc,
+                aliases=merged_aliases if merged_aliases else None,
+                expected_updated_at=survivor["updated_at"],
+            ) is None:
+                return None  # Edited or deleted since it was compared.
+        except Exception as exc:
+            logger.warning("Dream merge update failed: %s", exc)
+            return None
+    else:
+        merged_aliases = str(survivor.get("aliases") or "")
 
     # Re-point all relations from duplicate to survivor
     try:
@@ -775,20 +804,6 @@ def merge_into(survivor: dict, duplicate: dict, merged_desc: str) -> dict | None
     except Exception as exc:
         logger.debug("Re-pointing relations failed: %s", exc)
 
-    # Update survivor with merged description + aliases (a lesson is left exactly as it is)
-    if not all(lessons):
-        try:
-            kg.update_entity(
-                survivor["id"],
-                merged_desc,
-                aliases=merged_aliases if merged_aliases else None,
-            )
-        except Exception as exc:
-            logger.warning("Dream merge update failed: %s", exc)
-            return None
-    else:
-        merged_aliases = str(survivor.get("aliases") or "")
-
     # A lesson in use that was the duplicate moves to the survivor (O7), before the delete marks it gone.
     if str(duplicate.get("entity_type") or "") == "self_knowledge":
         from row_bot import learning
@@ -797,7 +812,7 @@ def merge_into(survivor: dict, duplicate: dict, merged_desc: str) -> dict | None
 
     # Delete the duplicate
     try:
-        deleted = kg.delete_entity(duplicate["id"])
+        deleted = kg.delete_entity(duplicate["id"], expected_updated_at=duplicate["updated_at"])
         if not deleted:
             logger.warning(
                 "Dream merge: delete_entity(%s) returned False — zombie entity",
@@ -1182,7 +1197,8 @@ def _enrich_entity(
     if not memory_switch.memory_on():
         return None  # Switched off while the model answered.
     try:
-        kg.update_entity(entity["id"], enriched)
+        if kg.update_entity(entity["id"], enriched, expected_updated_at=entity["updated_at"]) is None:
+            return None  # Edited or deleted while the model wrote: another night reads what it says then.
     except Exception as exc:
         logger.warning("Dream enrich update failed: %s", exc)
         return None

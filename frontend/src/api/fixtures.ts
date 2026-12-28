@@ -275,6 +275,10 @@ export class FixtureTransport implements ClientTransport {
     signal?: AbortSignal,
   ): Promise<wire.ProjectView> {
     this.available(signal);
+    // Asked again under the id its page chose, it is the one made before.
+    const made = this.projectIds.get(body.project_id ?? '');
+    const before = this.projectsData.find((item) => item.id === made);
+    if (before) return this.projectView(before);
     const now = new Date(this.clock.now()).toISOString();
     const project: wire.ProjectView = {
       id: `project-${this.projectsData.length + this.heldProjects.size + 1}`,
@@ -292,8 +296,10 @@ export class FixtureTransport implements ClientTransport {
       last_used_at: now,
     };
     this.projectsData.unshift(project);
+    if (body.project_id) this.projectIds.set(body.project_id, project.id);
     return this.projectView(project);
   }
+  private readonly projectIds = new Map<string, string>();
   async updateProject(
     id: string,
     body: wire.ProjectUpdateRequest,

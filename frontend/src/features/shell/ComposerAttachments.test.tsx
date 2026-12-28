@@ -159,7 +159,9 @@ it('says a failed upload on its tile and offers Retry', async () => {
   expect(within(list).getByRole('alert')).toHaveTextContent(
     'Couldn’t upload notes.txt. Row-Bot lost the connection.',
   );
-  expect(within(list).getByText('Row-Bot lost the connection.')).toBeVisible();
+  expect(
+    within(list).getByText('Not attached. Row-Bot lost the connection.'),
+  ).toBeVisible();
   expect(within(list).queryByRole('progressbar')).toBeNull();
   const user = userEvent.setup();
   await user.click(

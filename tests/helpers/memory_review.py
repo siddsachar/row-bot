@@ -30,6 +30,7 @@ class FakeReviewModel:
     def __init__(self) -> None:
         self.prompts: list[str] = []
         self.fail = False
+        self.replaced: list[dict] = []
 
     def __call__(self, purpose, messages, *, answer=None, **_how) -> str:
         assert purpose == "dream"  # the default chat model's unattended purpose
@@ -40,6 +41,8 @@ class FakeReviewModel:
         if "Memories (JSON):\n" in prompt:
             return json.dumps({"decisions": [self._decide(item) for item in json.loads(
                 _between(prompt, "Memories (JSON):\n", "\n\nReply with only"))]})
+        if "\nSentences:\n" in prompt:  # the person's short record: what a later sentence replaced, by number
+            return json.dumps({"replaced": self.replaced})
         if "\nLines:\n" in prompt:  # the profile written once: each line once, in order
             lines = _between(prompt, "\nLines:\n", "\n\nReply with only").splitlines()
             return json.dumps({"profile": list(dict.fromkeys(line.removeprefix("- ") for line in lines))})

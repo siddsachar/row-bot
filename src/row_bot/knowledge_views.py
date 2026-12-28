@@ -1593,7 +1593,7 @@ class SourceSelection:
     ``entities`` and ``links`` are full rows. A chat's memories are those first learned in it; its ``links`` are
     links learned only in it between memories that stay. A document's are the facts read from it, never its own
     memory in the graph (the hub that stands for it while it is in the library), with the links read from it
-    that don't touch the hub. ``kept_elsewhere``: memories learned elsewhere and only updated here, which stay.
+    that don't touch the hub. ``kept_elsewhere``: memories that also hold what was learned elsewhere, which stay.
     ``unrecorded``: for a chat, memories Row-Bot saved before 5.6, which record no chat at all.
     """
 
@@ -1612,14 +1612,17 @@ def source_selection(conn: sqlite3.Connection, kind: str, source_id: str) -> Sou
     if kind not in {"chat", "document"} or not isinstance(source_id, str) or not _FORGET_SOURCE_ID.fullmatch(
             source_id):
         raise KnowledgeViewError("invalid_knowledge_query")
+    from row_bot.knowledge_graph import SHARED_RECORD
+
     conn.row_factory = sqlite3.Row
     if kind == "chat":
         entities = conn.execute(
-            f"SELECT * FROM entities WHERE {_prop('$.source_thread_id')}=? ORDER BY id LIMIT ?",
-            (source_id, FORGET_LIMIT + 1)).fetchall()
+            f"SELECT * FROM entities WHERE {_prop('$.source_thread_id')}=? AND NOT {SHARED_RECORD}"
+            f" ORDER BY id LIMIT ?", (source_id, FORGET_LIMIT + 1)).fetchall()
         kept = conn.execute(
-            f"SELECT COUNT(*) FROM entities WHERE {_prop('$.source_context.thread_id')}=?"
-            f" AND COALESCE({_prop('$.source_thread_id')},'')<>?", (source_id, source_id)).fetchone()[0]
+            f"SELECT COUNT(*) FROM entities WHERE ({_prop('$.source_context.thread_id')}=?"
+            f" AND COALESCE({_prop('$.source_thread_id')},'')<>?) OR ({_prop('$.source_thread_id')}=? AND {SHARED_RECORD})",
+            (source_id, source_id, source_id)).fetchone()[0]
         unrecorded = conn.execute(
             f"SELECT COUNT(*) FROM entities WHERE source IN ('live','manual','chat') AND"
             f" {_prop('$.source_thread_id')} IS NULL AND {_prop('$.source_context.actor')}='manual'"
@@ -1632,14 +1635,16 @@ def source_selection(conn: sqlite3.Connection, kind: str, source_id: str) -> Sou
         hub = "(entity_type='media' AND " + _prop("$.source_context.kind") + "='document')"
         learned = f"(source='document:'||? OR {_prop('$.source_context.document_id')}=?)"
         entities = conn.execute(
-            f"SELECT * FROM entities WHERE {learned} AND NOT {hub} ORDER BY id LIMIT ?",
+            f"SELECT * FROM entities WHERE {learned} AND NOT {hub} AND NOT {SHARED_RECORD} ORDER BY id LIMIT ?",
             (source_id, source_id, FORGET_LIMIT + 1)).fetchall()
         hubs = {row[0] for row in conn.execute(f"SELECT id FROM entities WHERE {learned} AND {hub}",
                                                (source_id, source_id))}
         links = [row for row in conn.execute(
             "SELECT * FROM relations WHERE source='document:'||? ORDER BY id LIMIT ?",
             (source_id, FORGET_LIMIT * 4 + 1)) if row["source_id"] not in hubs and row["target_id"] not in hubs]
-        kept, unrecorded = 0, 0
+        kept = conn.execute(f"SELECT COUNT(*) FROM entities WHERE {learned} AND NOT {hub} AND {SHARED_RECORD}",
+                            (source_id, source_id)).fetchone()[0]
+        unrecorded = 0
     if len(entities) > FORGET_LIMIT or len(links) > FORGET_LIMIT * 4:
         raise KnowledgeViewError("knowledge_forget_too_many")
     rows = tuple(dict(row) for row in entities)

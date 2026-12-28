@@ -155,7 +155,7 @@ def _snapshot(raw: dict) -> ProviderEndpointSnapshot:
         "anthropic_key_header": "Authorization" if endpoint.get("key_as_bearer") else "x-api-key",
         "model_names": endpoint.get("model_names", [])})
     probe = endpoint.get("last_probe", {})
-    classification = probe.get("classification")
+    classification = custom.with_tool_choice(endpoint, probe).get("classification") if isinstance(probe, dict) else None
     summary = custom.custom_probe_summary(probe if isinstance(probe, dict) else {})
     components = tuple({
         "name": str(item.get("name") or item.get("id") or "Check")[:80],

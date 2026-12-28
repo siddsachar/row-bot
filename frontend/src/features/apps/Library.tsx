@@ -32,6 +32,7 @@ import { installAddress, installKind } from './install-link';
 import SkillDrafts from '../skills/SkillDrafts';
 import { SettingsAdvanced } from '../settings/anatomy';
 import {
+  activeFilters,
   FilterBar,
   FiltersOn,
   filterQuery,
@@ -181,7 +182,9 @@ export default function Library({
     for (const name of ['add', 'kind', 'add_refused']) next.delete(name);
     setParams(next, { replace: true });
   }, [kind, params, setParams]);
-  const searching = Boolean(query);
+  // The Skills page has its filters from the start: narrowed, it lists results as a search does.
+  const filtering = kind === 'skill' && activeFilters(filters, kind) > 0;
+  const searching = Boolean(query) || filtering;
   const [one, many, yours] = NOUN[kind];
   useEffect(() => {
     const at = window.location.href;
@@ -238,8 +241,8 @@ export default function Library({
       .integrationItems(
         {
           scope: 'catalog',
-          // Filters narrow a search; browsing shows everything of the page's own kind.
-          ...(query ? filterQuery(filters) : { kind }),
+          // Not narrowed, browsing shows everything of the page's own kind.
+          ...(searching ? filterQuery(filters) : { kind }),
           query,
           ...(everything ? { all: 'true' as const } : {}),
         },
@@ -254,7 +257,7 @@ export default function Library({
           !abort.signal.aborted && setError(clientError(cause).message),
       );
     return () => abort.abort();
-  }, [controller, kind, query, retry, look, everything, filters]);
+  }, [controller, kind, query, retry, look, everything, filters, searching]);
   useEffect(() => setEverything(false), [query]);
   useEffect(() => {
     if (!preparing) return;
@@ -296,7 +299,7 @@ export default function Library({
     try {
       const next = await controller.integrationItems({
         scope: 'catalog',
-        ...(query ? filterQuery(filters) : { kind }),
+        ...(searching ? filterQuery(filters) : { kind }),
         query,
         cursor: page.next_cursor,
         ...(everything ? { all: 'true' as const } : {}),
@@ -352,7 +355,7 @@ export default function Library({
       ? entry.source === 'featured_skills'
       : Boolean(entry.app?.featured_rank);
   const featured =
-    query || category ? [] : shown.filter(isFeatured).slice(0, 8);
+    searching || category ? [] : shown.filter(isFeatured).slice(0, 8);
   const rest = shown.filter((entry) => !featured.includes(entry));
   // A category with nothing on the pages read so far: the next pages (or the catalog still being
   // prepared) may hold it, so it reads on with a loading sign, not "No apps here yet" (G24).
@@ -374,7 +377,12 @@ export default function Library({
     Boolean(page) && !leading.length && community.length > 0;
   // Everything found is already among yours: no "nothing matches" below it.
   const onlyYours =
-    Boolean(page) && !rest.length && !featured.length && mine.length > 0;
+    Boolean(page) &&
+    !rest.length &&
+    !featured.length &&
+    mine.length > 0 &&
+    // Yours are listed whatever the filters say: that nothing else fits them is said.
+    Boolean(query || !filtering);
   const nothing =
     Boolean(page) && !filling && !rest.length && !featured.length && !onlyYours;
   const about = ABOUT[kind];
@@ -409,7 +417,7 @@ export default function Library({
     else next.delete('category');
     setParams(next, { replace: true });
   };
-  const filterBar = searching && (
+  const filterBar = (searching || kind === 'skill') && (
     <FilterBar
       filters={filters}
       pageKind={kind}
@@ -641,7 +649,11 @@ export default function Library({
             aria-busy={!page || filling}
           >
             <h3 id={`${headingId}-all`}>
-              {query ? `Results for “${query}”` : `All ${many}`}
+              {query
+                ? `Results for “${query}”`
+                : filtering
+                  ? 'Results'
+                  : `All ${many}`}
             </h3>
             {(!page || filling) && !error && (
               <Skeleton label={`Loading ${many}`} />
@@ -649,13 +661,19 @@ export default function Library({
             {page && !filling && !rest.length && !featured.length && (
               <EmptyState
                 title={
-                  query ? `No ${many} match “${query}”` : `No ${many} here yet`
+                  query
+                    ? `No ${many} match “${query}”`
+                    : filtering
+                      ? 'Nothing matches these filters'
+                      : `No ${many} here yet`
                 }
                 action={actions}
               >
                 {query
                   ? `Try another word, ${beyond.hint}, or add ${one} from a link.`
-                  : `Add ${one} from a link or a file.`}
+                  : filtering
+                    ? 'Clear a filter to see more.'
+                    : `Add ${one} from a link or a file.`}
               </EmptyState>
             )}
             <Cards groups={single(leading)} revision={page?.revision} />

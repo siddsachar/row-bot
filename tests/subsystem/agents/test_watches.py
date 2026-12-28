@@ -568,8 +568,9 @@ def test_a_blocked_or_private_data_command_is_refused_at_every_level(waits, monk
 
     monkeypatch.setattr(approval_gate, "approval_check", lambda payload, **_: (None, ""))
     threads._set_thread_approval_mode(CHAT, level)
-    for refused in ("rm -rf /", f"Get-Content {os.environ['ROW_BOT_DATA_DIR']}/memory.db"):
-        assert _set(kind="watch", label="x", command=refused).startswith("BLOCKED: That command can't run here.")
+    for refused, words in (("rm -rf /", "That command would delete or empty a folder Row-Bot never deletes."),
+                           (f"Get-Content {os.environ['ROW_BOT_DATA_DIR']}/memory.db", "That command can't run here.")):
+        assert _set(kind="watch", label="x", command=refused).startswith(f"BLOCKED: {words}")
     assert waits.waiting(CHAT) == []
 
 
