@@ -15,7 +15,7 @@ A [company gateway](#a-company-gateway) is a custom endpoint too, whether it spe
 
 ## What You Need
 
-- A model server with an OpenAI-compatible address, whose base URL ends in `/v1`, or a gateway with an Anthropic-compatible one.
+- A model server with an OpenAI-compatible address, ending in `/v1`, or a gateway with an Anthropic-compatible one.
 - A model that can call tools. Agents, workflows and Row-Bot's own tools work through tool calls; a model without them can only chat.
 - Enough context. When the server doesn't say how much a model has, Row-Bot assumes 32,768 tokens, so start the server with at least that much if your graphics card has room.
 
@@ -59,7 +59,7 @@ When you add a picture to a chat and Row-Bot can't tell, a line above the messag
 
 ## Start Your Model Server
 
-Each server's base URL below is for the Row-Bot desktop app on the same computer. From another computer on your network, use the model server's network address instead of `127.0.0.1`, such as `http://192.168.1.20:11434/v1`. From outside your network, read [Reach It From Anywhere](#reach-it-from-anywhere).
+Each server's address below is for the Row-Bot desktop app on the same computer. From another computer on your network, use the model server's network address instead of `127.0.0.1`, such as `http://192.168.1.20:11434/v1`. From outside your network, read [Reach It From Anywhere](#reach-it-from-anywhere).
 
 ### Ollama
 
@@ -102,7 +102,7 @@ vllm serve Qwen/Qwen3-8B --host 127.0.0.1 --port 8000 --max-model-len 32768 --ap
 
 ### Rapid-MLX and oMLX
 
-- Choose **Rapid-MLX** for a Rapid-MLX server, which runs on an Apple Silicon Mac and starts with `rapid-mlx serve <model>` (usual base URL `http://localhost:8000/v1`), or **oMLX** for the oMLX server. The Rapid-MLX profile sends messages as OpenAI content parts, so images reach vision models; the oMLX profile sends plain text.
+- Choose **Rapid-MLX** for a Rapid-MLX server, which runs on an Apple Silicon Mac and starts with `rapid-mlx serve <model>` (usual address `http://localhost:8000/v1`), or **oMLX** for the oMLX server. The Rapid-MLX profile sends messages as OpenAI content parts, so images reach vision models; the oMLX profile sends plain text.
 - Turn on **API key required** if you started Rapid-MLX with `--api-key`. Rapid-MLX sets the model's context size on the server.
 - For a thinking model, start Rapid-MLX with its reasoning parser, for example `--reasoning-parser qwen3`. Row-Bot then shows the model's thinking apart from its answer. Row-Bot also asks Rapid-MLX how many tokens each reply used, so the counts come from the server itself.
 
@@ -184,7 +184,7 @@ models.example.com {
 }
 ```
 
-For llama.cpp, vLLM or LM Studio, use their port instead of `11434` and leave out the `header_up` lines. In Row-Bot, the base URL is `https://models.example.com/v1`.
+For llama.cpp, vLLM or LM Studio, use their port instead of `11434` and leave out the `header_up` lines. In Row-Bot, the **Server address** is `https://models.example.com/v1`.
 
 ### Cloudflare Tunnel
 
@@ -192,7 +192,7 @@ For llama.cpp, vLLM or LM Studio, use their port instead of `11434` and leave ou
 
 - **To try it:** `cloudflared tunnel --url http://localhost:8090` prints a temporary `https://….trycloudflare.com` address. It changes every time it starts.
 - **To keep it:** create a tunnel in Cloudflare's Zero Trust dashboard, install its connector on the model server, and route a name on your domain, such as `models.example.com`, to `http://localhost:8090`. For llama.cpp, vLLM or LM Studio started with a key, route it to their own port.
-- In Row-Bot, the base URL is `https://models.example.com/v1`.
+- In Row-Bot, the **Server address** is `https://models.example.com/v1`.
 
 Row-Bot sends its key in one header, so it can't use Cloudflare Access service tokens, which need two of their own (`CF-Access-Client-Id` and `CF-Access-Client-Secret`). Leave the address outside Cloudflare Access, and let the key check on your model server do the job.
 
@@ -203,7 +203,7 @@ Cloudflare decrypts the traffic on its way through, so it can read your prompts 
 Funnel gives a computer on your tailnet a public HTTPS address, `https://<computer>.<tailnet>.ts.net`, and passes requests to a port on it. The encryption ends on your computer, so Tailscale's relays can't read the traffic.
 
 - On the model server, run `tailscale funnel 8090` for Ollama behind the key check; for llama.cpp, vLLM or LM Studio started with a key, use their port instead. Add `--bg` to keep it running after you close the terminal. The first time, Tailscale asks you to turn on HTTPS and Funnel for your tailnet.
-- In Row-Bot, the base URL is `https://<computer>.<tailnet>.ts.net/v1`.
+- In Row-Bot, the **Server address** is `https://<computer>.<tailnet>.ts.net/v1`.
 - Funnel is open to the whole internet: anyone with the address reaches the port, so the key check matters just as much.
 
 If your Row-Bot runs on a computer in the same tailnet, such as the desktop app on your laptop or your own server, you don't need Funnel: use the model server's tailnet name, such as `http://<computer>:11434/v1`, with the server listening on the network (for Ollama, `OLLAMA_HOST=0.0.0.0`). A hosted Row-Bot isn't on your tailnet, so it needs Funnel.
@@ -225,7 +225,7 @@ Every request sends your prompt, files you attach and tool results to your model
 
 ## Troubleshooting
 
-- **"Row-Bot couldn't reach https://…":** check that the base URL ends in `/v1`, the server is running, and it can be reached from where your Row-Bot runs (from the internet, for a hosted Row-Bot). Try the [`curl` check](#check-it-from-outside). The row says **Unavailable** until a refresh works.
+- **"Row-Bot couldn't reach https://…":** check that the **Server address** ends in `/v1`, the server is running, and it can be reached from where your Row-Bot runs (from the internet, for a hosted Row-Bot). Try the [`curl` check](#check-it-from-outside). The row says **Unavailable** until a refresh works.
 - **"The model server refused the API key":** the server turned the key down. Choose **Enter API key**, paste the key again, and Row-Bot refreshes the endpoint. **"This endpoint needs an API key"** means none is saved yet.
 - **Ollama refuses the key although it's right:** Ollama answers 403 Forbidden when a request reaches it under your public name. Send it through [the key check](#a-key-check-in-front-of-ollama), which rewrites the name.
 - **The row says Chat only:** the model or the server isn't set up for tool calls. Choose a model that supports tools, start `llama-server` with `--jinja`, or start vLLM with `--enable-auto-tool-choice` and the right `--tool-call-parser`, then **Probe** again. If you know its tool calls work, open **Edit** > **Advanced** and set **Tool calling** to **On**: your choice counts over the check.
