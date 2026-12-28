@@ -59,32 +59,32 @@ def agent_run_terminal_summary(run_row: Mapping[str, Any] | None) -> str:
 
 
 def goal_run_terminal_summary(run_row: Mapping[str, Any] | None) -> str:
-    """Return a compact terminal notice for channel-started Goal Mode runs."""
+    """Return a compact terminal notice for Keep going runs started in a chat app."""
 
     if not run_row:
         return ""
     status = str(run_row.get("status") or "").strip().lower()
     if status not in TERMINAL_STATUSES:
         return ""
-    objective = _clean_text(run_row.get("prompt") or run_row.get("display_name") or "Goal")
-    if objective.lower().startswith("goal:"):
-        objective = objective.split(":", 1)[1].strip() or "Goal"
+    objective = _clean_text(run_row.get("prompt") or run_row.get("display_name") or "your task")
+    if objective.lower().startswith(("goal:", "keep going:")):  # A run from before 5.6 is named "Goal: …".
+        objective = objective.split(":", 1)[1].strip() or "your task"
     if len(objective) > 180:
         objective = objective[:177].rstrip() + "..."
 
     if status in {"completed", "completed_delivery_failed"}:
-        return f"Goal completed: {objective}"
+        return f"Keep going finished: {objective}"
     detail = _clean_text(run_row.get("error") or run_row.get("status_message") or "")
     if status == "blocked":
-        prefix = f"Goal blocked: {objective}"
+        prefix = f"Keep going needs you: {objective}"
     elif status == "stopped":
-        prefix = f"Goal stopped: {objective}"
+        prefix = f"Keep going stopped: {objective}"
     elif status == "cancelled":
-        prefix = f"Goal cancelled: {objective}"
+        prefix = f"Keep going was cancelled: {objective}"
     elif status == "timed_out":
-        prefix = f"Goal timed out: {objective}"
+        prefix = f"Keep going ran out of time: {objective}"
     else:
-        prefix = f"Goal failed: {objective}"
+        prefix = f"Keep going failed: {objective}"
     return f"{prefix}\n\n{detail}" if detail else prefix
 
 

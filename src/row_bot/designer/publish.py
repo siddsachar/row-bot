@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timezone
 import logging
 import pathlib
@@ -12,7 +13,7 @@ from starlette.responses import Response
 from starlette.staticfiles import StaticFiles
 from starlette.types import Scope
 
-from row_bot.designer.export import build_html_export
+from row_bot.designer.export import _selected_pages, build_html_export
 from row_bot.designer.preview import (
     INTERACTIVE_MODES,
     get_preview_chrome,
@@ -103,6 +104,8 @@ def build_publish_bytes(project: DesignerProject, pages: str | None = None, *, i
     """
     mode = getattr(project, "mode", "deck")
     if mode in INTERACTIVE_MODES:
+        if pages and project.pages:
+            project = replace(project, pages=[page for _index, page in _selected_pages(project, pages)], active_page=0)
         html = render_multi_route_html(project)
         if isolated:
             from row_bot.designer.preview import isolate_preview_html
@@ -161,7 +164,9 @@ def _wrap_in_phone_bezel(html: str, chrome: dict, project: DesignerProject, *, i
         "html,body{margin:0;padding:0;background:#0B1220;color:#F8FAFC;"
         "font-family:Inter,system-ui,sans-serif;min-height:100vh;}"
         ".row-bot-stage{display:flex;align-items:center;justify-content:center;"
-        "min-height:100vh;padding:40px;}"
+        "min-height:100vh;padding:min(40px,2vw);box-sizing:border-box;}"
+        # Never wider than the window: what a centered box has too much on the left can't be scrolled to.
+        ".row-bot-stage>div{max-width:100%;box-sizing:border-box;}"
         ".row-bot-screen{width:" + str(cw) + "px;height:" + str(ch) + "px;"
         "max-width:100%;}"
         "iframe{border:0;width:100%;height:100%;display:block;background:#000;}"

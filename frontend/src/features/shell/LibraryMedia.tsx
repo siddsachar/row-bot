@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   LayoutGrid,
@@ -23,6 +23,7 @@ import {
   Segmented,
 } from '../../ui/primitives';
 import { absoluteTime } from '../../ui/format';
+import { useNearScreen } from '../../ui/near-screen';
 import { useOverlay } from '../../ui/overlays';
 import { KeepInKnowledgeButton } from '../knowledge/KeepInKnowledge';
 import { formatBytes, openMediaViewer } from './MediaPreview';
@@ -76,24 +77,7 @@ export function openTextFile(
 export function Thumb({ item }: { item: Pick<OutputView, 'ref' | 'kind'> }) {
   const { controller } = useRuntime();
   const [src, setSrc] = useState('');
-  const [near, setNear] = useState(false);
-  const holder = useRef<HTMLSpanElement>(null);
-  useEffect(() => {
-    const element = holder.current;
-    if (item.kind !== 'image' || near || !element) return;
-    if (typeof IntersectionObserver === 'undefined') {
-      setNear(true);
-      return;
-    }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) setNear(true);
-      },
-      { rootMargin: '200px' },
-    );
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [item.kind, near]);
+  const [holder, near] = useNearScreen<HTMLSpanElement>(item.kind === 'image');
   useEffect(() => {
     if (item.kind !== 'image' || !near) return;
     const abort = new AbortController();

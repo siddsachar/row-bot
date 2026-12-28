@@ -267,7 +267,7 @@ def test_channel_goal_terminal_notification_waits_until_answer_send(tmp_path, mo
     assert result.status == "completed"
     assert send_order == ["final answer"]
     assert [(msg.target, msg.text) for msg in channel.messages] == [
-        ("conversation-1", "Goal completed: ship streaming")
+        ("conversation-1", "Keep going finished: ship streaming")
     ]
 
 

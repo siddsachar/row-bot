@@ -205,7 +205,7 @@ it('the setup sheet fills in the saved choices, turns on with one tap and never 
   const sheet = await screen.findByRole('dialog', { name: 'Turn on Learning' });
   for (const name of [
     /^My chats/,
-    'Workflows and goals',
+    'Workflows and Keep going',
     'Also learn from the last 30 days of chats',
   ])
     expect(within(sheet).getByRole('checkbox', { name })).toBeChecked();

@@ -259,7 +259,7 @@ it('the … menu pauses, opens settings and deletes learning data after a confir
     name: 'Delete learning data?',
   });
   expect(dialog).toHaveTextContent(
-    'everything Learning recorded from your chats, workflows and goals',
+    'everything Learning recorded from your chats, workflows and Keep going',
   );
   expect(dialog).toHaveTextContent('chats you switched off stay switched off.');
   // No personal-model versions exist yet, so none are listed (never "0").

@@ -11,7 +11,8 @@ export function DeleteLearningDataDetails({ bytes }: { bytes: number }) {
       <p>This deletes, from this computer:</p>
       <ul>
         <li>
-          everything Learning recorded from your chats, workflows and goals;
+          everything Learning recorded from your chats, workflows and Keep
+          going;
         </li>
         <li>what you taught Row-Bot;</li>
         <li>its test results and the tasks it tests with.</li>

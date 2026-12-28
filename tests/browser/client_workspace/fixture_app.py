@@ -499,6 +499,31 @@ def published_probe(x_fixture_token: str = Header(default="")) -> dict:
     return {"path": "/published/isolation-probe.html"}
 
 
+# A design with screens, exported as HTML as the panel and the chat export it, served where a page can open it.
+@app.post("/__published_fixture/screens/{mode}")
+def exported_screens(mode: str, x_fixture_token: str = Header(default="")) -> dict:
+    predecessor._authorize(x_fixture_token)
+    from row_bot.designer.export import build_html_export, strict_export
+    from row_bot.designer.publish import ensure_published_dir
+    from row_bot.designer.state import DESIGNER_MODES, DesignerPage, DesignerProject
+
+    def screen(title: str, body: str) -> DesignerPage:
+        return DesignerPage(title=title, route_id=title.lower(), html=(
+            "<html><head><style>body { background: #fff; color: #111; font: 20px sans-serif } "
+            "button { font: inherit }</style></head>" f"<body><h1>{title}</h1>{body}</body></html>"))
+
+    shape = DESIGNER_MODES[mode]["default_aspect"]
+    design = DesignerProject(id=f"screens-{mode}", name="Orbit", mode=mode, aspect_ratio=shape, pages=[
+        screen("Home", '<button data-row-bot-action="navigate:plans">See plans</button>'
+                       '<button data-row-bot-action="toggle_state:cart">Cart</button>'
+                       '<aside data-row-bot-when="cart" style="display:flex">Your cart is empty</aside>'),
+        screen("Plans", '<button data-row-bot-action="navigate:home" data-row-bot-transition="slide_left">Back</button>'),
+        screen("Contact", "<p>Write to us</p>")])
+    with strict_export(lambda: None):
+        (ensure_published_dir() / f"{design.id}.html").write_bytes(build_html_export(design))
+    return {"path": f"/published/{design.id}.html"}
+
+
 @app.post("/__pay4_fixture/preview")
 def pay4_preview(body: dict, x_fixture_token: str = Header(default="")) -> dict:
     """Turn the Payments preview on with a fresh payments folder, history and (optionally) Link; or off."""
@@ -12095,6 +12120,42 @@ def mr_seed(x_fixture_token: str = Header(default="")) -> dict:
     kg.semantic_search = semantic_search
     background.invoke_background = invoke_background
     memory_review._model = lambda: {"name": "qwen3:8b", "provider": "Local", "execution_location": "local"}
+    return {"ok": True}
+
+
+# U50 an earlier version of a memory: one new fact took the place of all a memory said, as 5.5.2 could do, and the
+# copy made before the first Dream Cycle still has the rest. "removed" takes the memory and the copy away.
+@app.post("/__earlier_fixture/{state}")
+def earlier_version(state: str, x_fixture_token: str = Header(default="")) -> dict:
+    predecessor._authorize(x_fixture_token)
+    import sqlite3
+    from contextlib import closing
+    from pathlib import Path as _Path
+    from row_bot.data_paths import get_row_bot_data_dir
+    if get_row_bot_data_dir(create=False).resolve() != predecessor.DATA.resolve():
+        raise HTTPException(status_code=403, detail="Synthetic data scope required")
+    from row_bot import earlier_texts, knowledge_graph as kg, memory_backups
+
+    kg._skip_reindex = True
+    copy = _Path(kg.DB_PATH).parent / memory_backups.WHOLE_GRAPH
+    copy.unlink(missing_ok=True)
+    with closing(sqlite3.connect(kg.DB_PATH)) as conn:
+        conn.execute("DELETE FROM entities WHERE id='earlier-ida'")
+        conn.commit()
+        if state == "seeded":
+            conn.execute(
+                "INSERT INTO entities (id,entity_type,subject,description,aliases,tags,properties,source,created_at,"
+                "updated_at) VALUES ('earlier-ida','person','Ida Fenwick',?,'','','{}','live','2025-10-01T09:00:00',"
+                "'2025-12-03T09:12:00')",
+                ("Lives on Mill Lane and grows runner beans. Is allergic to penicillin. Plays the viola in a small "
+                 "orchestra on Tuesday evenings. Is planning a cycling trip along the Danube in May.",))
+            conn.commit()
+            with closing(sqlite3.connect(copy)) as made:
+                conn.backup(made)
+            conn.execute("UPDATE entities SET description='Works in London now.', updated_at='2025-12-20T10:00:00' "
+                         "WHERE id='earlier-ida'")
+            conn.commit()
+    earlier_texts.hide("earlier-ida", hidden=False)
     return {"ok": True}
 
 

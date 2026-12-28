@@ -74,6 +74,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **What you write in the Markdown copy stays** - after **Sync vault edits**, the next export could replace text you
   had written in an article. Your text now stays. An article with an edit Row-Bot can't save is left exactly as you
   wrote it, not synced, and the sync says why.
+- **Exports that never replace your files** - exporting a conversation to your Markdown copy never replaces another
+  file of the same name, and saving a finished video into the workspace asks first on **Ask**.
 - **Rebuild the wiki vault in Settings** - asked to rebuild your wiki vault, Row-Bot now points you to **Rebuild vault
   files** in Settings › Memory & documents, which keeps files you wrote or edited, instead of rebuilding it during a
   chat, where it couldn't be stopped. Asked how many articles you have, it still answers. A wiki vault search puts the
@@ -194,8 +196,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 
 - **Keep going until it's done** - press **∞** beside Send, or type `/keepgoing` and what to do, and Row-Bot keeps
   working until it's done. One row above the message box shows how long it has run, its tokens and what it costs, with
-  **Stop**. In a chat with a code folder it offers a check, such as **Check with `npm test`**, and asks before it runs
-  it. This replaces goal mode: see **Before You Upgrade**.
+  **Stop**. What you asked shows as your message, with its files. In a chat with a code folder it offers a
+  check, such as **Check with `npm test`**, and asks before it runs it. This replaces goal mode: see **Before You Upgrade**.
 - **Local models say why you're waiting** - before a model on this computer gives its first word, the chat says
   **Loading the model…** or **Reading your message…** instead of Waiting for the model….
 - **Row-Bot links to your other chats** - ask it to find a chat, and its answer has a link that opens it, under the
@@ -246,6 +248,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   goes by itself any more: your message stays in the box for you to send. A message in a chat, a new design or code folder,
   a fork, a skill, a project and a workflow recover too, and nothing is made or sent twice.
   When the page closes or reloads right after you press Send, the message no longer also waits in the box once it arrived.
+  If its chat was made but the message never got there, your next new chat opens that one, so no empty
+  "New conversation" is left behind.
 - **A press that found no connection says what happened** - a chat that couldn't be deleted says so and is back in the
   list, a name that couldn't be saved says why, and **Disconnected** beside **Approve**, **Deny** or **Stop** goes once
   Row-Bot can be reached again.
@@ -271,6 +275,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Tidier names, tables and charts** - a new chat's first name no longer shows Markdown marks such as `**`, a table's
   pinned first column has a visible edge, and an untitled chart with several series no longer heads itself with their
   names.
+- **Mockups you can click through** - in the chat of a landing page, app mockup or storyboard, ask Row-Bot to add
+  screens and link them. Exported as HTML, the links work, and a small **Screens** menu leads to screens no link
+  reaches. A shared app mockup now fits a phone's window instead of being cut off at the left.
 - **Design pages fill their frame** - slides and pages Row-Bot wrote no longer show scroll bars at their edges or sit
   8 px off in exports; a page that sets its own margin looks as before. An export whose pictures are all the design's
   own no longer warns that some couldn't be included offline.
@@ -417,7 +424,7 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   and each one may be paid for. It now waits up to 10 minutes for the answer.
 - **Company gateways that speak Anthropic's API** - a custom endpoint in Settings › Models has an **API format**,
   OpenAI or Anthropic. If a server doesn't list its models, type their names under **Advanced › Model names**. A new
-  endpoint's **Execution location** follows its address until you choose it.
+  endpoint's **Where it runs** follows its address until you choose it.
 - **A provider's saved key goes only to that provider** - Row-Bot sends it to the provider's own address, whatever
   other address is set on your computer. OpenAI chats now work through a proxy set in `OPENAI_PROXY`; before, they
   failed.

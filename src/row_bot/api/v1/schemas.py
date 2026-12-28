@@ -828,6 +828,31 @@ class KnowledgeMemoryProvenance(WireModel):
     uses: list[KnowledgeMemoryUse] = Field(max_length=5)
 
 
+class KnowledgeEarlierSentence(WireModel):
+    sentence_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    text: str = Field(max_length=4000)
+
+
+class KnowledgeEarlierText(WireModel):
+    """What a copy Row-Bot kept says of a memory and the memory doesn't say any more; no sentences: nothing."""
+
+    schema_version: Literal[1]
+    entity_id: str = Field(pattern=r"^[A-Za-z0-9:_-]{0,128}$")
+    written_at: str = Field(max_length=128)
+    sentences: list[KnowledgeEarlierSentence] = Field(max_length=100)
+
+
+class KnowledgeEarlierRequest(WireModel):
+    action: Literal["add", "undo", "hide", "show"]
+    sentence_ids: list[Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")]] = Field(default_factory=list, max_length=100)
+
+
+class KnowledgeEarlierResult(WireModel):
+    # changed: the memory says something else by now, or the time for Undo is over; nothing was written.
+    status: Literal["added", "undone", "hidden", "shown", "gone", "changed"]
+    message: str = Field(max_length=512)
+
+
 class KnowledgeRecallPage(WireModel):
     schema_version: Literal[1]
     availability: Literal["available", "missing", "unavailable", "corrupt"]
@@ -4822,6 +4847,8 @@ class GoalCommandPayload(WireModel):
     # A start (B3): what done means, and the command that must exit 0 first. An edit changes one of them.
     done_means: str | None = Field(default=None, max_length=1000)
     check_command: str | None = Field(default=None, max_length=500)
+    # The files sent with a start: they show with the person's message, and the first step reads them.
+    attachment_refs: list[str] = Field(default_factory=list, max_length=32)
 
 
 class GoalReview(GoalCommandPayload):
@@ -8324,6 +8351,8 @@ class ChatFileDeleteResult(WireModel):
 class OutputPage(WireModel):
     """A chat's outputs, or every chat's (Library › Media, the phone's Files): newest first."""
     items: list[OutputView] = Field(max_length=500)
+    # One chat's, with what was made in it: the files the person added, newest first.
+    added: list[OutputView] = Field(default_factory=list, max_length=200)
     # One chat's: what was deleted from it and can still be undone, newest first.
     deleted: list[DeletedChatFile] = Field(default_factory=list, max_length=200)
     counts: OutputCounts | None = None
@@ -12135,7 +12164,7 @@ class TranscriptRow(WireModel):
     # model finished a turn the personal model got stuck on.
     # "backup_model" is the quiet line where the backup model took over a turn (#140).
     # "watch": Row-Bot's own line that a watch ran out (B4), written without a model turn.
-    note: Literal["continuation", "agent_task", "agent_guidance", "page", "surface", "personal_model_fallback",
+    note: Literal["continuation", "agent_task", "agent_guidance", "page", "surface", "keep_going", "personal_model_fallback",
                   "linked", "backup_model", "watch"] | None = None
     # The person sent it while Row-Bot worked, and that turn read it: it began no turn of its own.
     mid_turn: bool = False

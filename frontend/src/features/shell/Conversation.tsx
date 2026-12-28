@@ -207,6 +207,7 @@ import {
   carriedOnAfterSetup,
   foldLive,
   finishedLiveSteps,
+  isPersonsMessage,
   keepUnchanged,
   liveMedia,
   liveTurn,
@@ -705,6 +706,8 @@ export default function Conversation({
   const [forkPrompt, setForkPrompt] = useState<{
     conversationId: string;
     text: string;
+    /** The edited message started Keep going: so does the new one. */
+    keepGoing?: boolean;
     at: number;
   } | null>(null);
   useEffect(() => {
@@ -1539,9 +1542,18 @@ export default function Conversation({
   async function runSlashArgument({ command, argument }: SlashArgument) {
     if (!id || !state.workspace || !controls || !state.conversation) return;
     const target = id;
-    const clear = () => {
+    // The files in the message box when it was sent: Keep going takes them.
+    const files =
+      command.handler_kind === 'goal'
+        ? controller.getDraft(target).attachments
+        : [];
+    const clear = (sent: typeof files = []) => {
       const current = controller.getDraft(target);
-      controller.setDraft(target, { ...current, text: '' });
+      controller.setDraft(target, {
+        ...current,
+        text: '',
+        attachments: current.attachments.filter((item) => !sent.includes(item)),
+      });
     };
     // The chat's own thinking levels, for /reasoning and a helper on its model.
     const chatReasoning =
@@ -1643,6 +1655,10 @@ export default function Conversation({
           objective: start ? objective : null,
           reason: start ? null : '',
           ...(check ? { check_command: check } : {}),
+          // They show with the person's message, and the first step reads them.
+          ...(start && files.length
+            ? { attachment_refs: files.map((item) => item.attachment_ref) }
+            : {}),
         };
         const review = await controller.reviewGoal(target, payload);
         if (!review) throw { code: 'capability_unavailable' };
@@ -1657,7 +1673,7 @@ export default function Conversation({
             return;
           }
           resetKeepGoing(target);
-          clear();
+          clear(start ? files : []);
           // Starting needs no notice: the Keep going row shows it at once.
           if (start) setKeepGoing(false);
           else
@@ -2319,6 +2335,7 @@ export default function Conversation({
     retry = false,
     questionChecked = false,
     tapped?: Tapped,
+    keepsGoing = false,
   ) {
     const outgoing = example ? { text: example, attachments } : draft;
     // New chat is opening: what was typed goes with it, not into this chat (F17).
@@ -2366,9 +2383,15 @@ export default function Conversation({
     }
     // "/goal Ship the docs", "/reasoning high", "/profile writer",
     // "/agent <task>" run here instead of reaching the model as text (B112).
+    // A message brought from Home can go as the chat opens, before the snapshot
+    // below has caught up with what the chat just read.
+    const opened = state.workspace?.composer;
+    const commands =
+      (composerSnapshot ?? (opened?.conversation_id === id ? opened : null))
+        ?.commands ?? [];
     const withArgument = example
       ? null
-      : slashArgument(outgoing.text, composerSnapshot?.commands ?? []);
+      : slashArgument(outgoing.text, commands);
     // A watch on a public page or a command needs no model (W8): it is set
     // even while the chat's model can't answer. One the model must set (a
     // question, or a command that needs approval) still waits for it.
@@ -2420,11 +2443,11 @@ export default function Conversation({
       return;
     }
     // With ∞ on, the message is what to keep going on (5.6 K1).
-    const keepGoingCommand = composerSnapshot?.commands.find(
+    const keepGoingCommand = commands.find(
       (command) => command.handler_kind === 'goal',
     );
     if (
-      keepGoing &&
+      (keepGoing || keepsGoing) &&
       keepGoingCommand &&
       !outgoing.text.trim().startsWith('/')
     ) {
@@ -2617,7 +2640,9 @@ export default function Conversation({
   ]);
   // Edit and resend (B5) sends the edited text through the normal send, in
   // the new conversation, with the edited message's files.
-  const sendForkPrompt = useEffectEvent(() => send());
+  const sendForkPrompt = useEffectEvent((keepsGoing: boolean) =>
+    send(undefined, false, [], false, false, undefined, keepsGoing),
+  );
   useEffect(() => {
     if (
       !forkPrompt ||
@@ -2635,7 +2660,9 @@ export default function Conversation({
     )
       return;
     setForkPrompt(null);
-    if (stillGoes(forkPrompt.at)) sendForkPrompt();
+    if (stillGoes(forkPrompt.at)) sendForkPrompt(Boolean(forkPrompt.keepGoing));
+    // Too long ago to go by itself: it waits in the box, still to keep going on.
+    else if (forkPrompt.keepGoing) setKeepGoing(true);
   }, [
     forkPrompt,
     id,
@@ -3373,6 +3400,7 @@ export default function Conversation({
       )}
       outputs={madeOutputs?.items ?? []}
       workingCount={madeOutputs?.counts?.working ?? 0}
+      attachedFiles={madeOutputs?.added ?? []}
       deletedFiles={madeOutputs?.deleted ?? []}
       outputsRefresh={outputsRefresh}
       completedDesignId={completedDesignId}
@@ -3609,16 +3637,18 @@ export default function Conversation({
   // Retry and Send again resend the last message as it was (its words and
   // its files, never the files' names as text, B136), marked a retry so the server runs it again in place. A follow-up note is
   // the server continuing, not something the person sent. A message sent from a page is the person's: the server runs
-  // it again as it was, from the page (N5).
+  // it again as it was, from the page (N5). One that started Keep going isn't sent again as an ordinary message:
+  // its own row above the message box goes on with it.
   const lastUser = useMemo(() => {
     for (let index = items.length - 1; index >= 0; index -= 1)
       if (
         items[index].row.role === 'user' &&
-        (!items[index].row.note || items[index].row.note === 'page')
+        isPersonsMessage(items[index].row)
       ) {
         const blocks = items[index].row.blocks;
         return {
           fromPage: items[index].row.note === 'page',
+          keepGoing: items[index].row.note === 'keep_going',
           text: blocks
             .filter((block) => block.type !== 'attachment')
             .map(publicBlockText)
@@ -3641,11 +3671,13 @@ export default function Conversation({
       }
     return {
       fromPage: false,
+      keepGoing: false,
       text: '',
       attachments: [] as AttachmentView[],
     };
   }, [items]);
   const lastUserText = lastUser.text;
+  const canSendAgain = Boolean(lastUserText) && !lastUser.keepGoing;
   let lastAssistant = -1;
   for (let index = items.length - 1; index >= 0; index -= 1)
     if (items[index].row.role === 'assistant') {
@@ -3659,7 +3691,7 @@ export default function Conversation({
   for (let index = items.length - 1; index >= 0; index -= 1)
     if (
       items[index].row.role === 'user' &&
-      (!items[index].row.note || items[index].row.note === 'page')
+      isPersonsMessage(items[index].row)
     ) {
       lastOwn = index;
       break;
@@ -3820,7 +3852,7 @@ export default function Conversation({
     generation?.status === 'stopped' &&
     items.at(-1)?.row.role === 'user' &&
     (!items.at(-1)?.row.note || items.at(-1)?.row.note === 'page') &&
-    Boolean(lastUserText) &&
+    canSendAgain &&
     pending?.conversation !== id;
   // A delegated agent's own conversation: its icon, its replies, and the
   // way back to its parent in the header (B242, B271).
@@ -3938,7 +3970,10 @@ export default function Conversation({
         ? 'Not confirmed yet'
         : '';
   const lastRow = items.at(-1)?.row;
-  const lastSpeaker = lastRow && !lastRow.note ? lastRow.role : null;
+  const lastSpeaker =
+    lastRow && (!lastRow.note || lastRow.note === 'keep_going')
+      ? lastRow.role
+      : null;
   const listedTitle = state.conversations.find((item) => item.id === id)?.title;
   const title =
     listedTitle || state.conversation?.title || 'Start a conversation';
@@ -3967,7 +4002,7 @@ export default function Conversation({
   const retryAction = useRef<() => void>(() => undefined);
   useLayoutEffect(() => {
     retryAction.current = () => {
-      if (lastUserText) send(lastUserText, true, lastUser.attachments, true);
+      if (canSendAgain) send(lastUserText, true, lastUser.attachments, true);
     };
   });
   const retryLast = useCallback(() => retryAction.current(), []);
@@ -4017,7 +4052,13 @@ export default function Conversation({
           text,
           attachments: receipt.draft_attachments ?? [],
         });
-        setForkPrompt({ conversationId: fork, text, at: Date.now() });
+        const edited = items.find((item) => item.row.message_id === messageId);
+        setForkPrompt({
+          conversationId: fork,
+          text,
+          at: Date.now(),
+          keepGoing: edited?.row.note === 'keep_going',
+        });
       }
       if (controller.getSnapshot().selectedConversationId !== fork)
         void controller.selectConversation(fork);
@@ -4091,7 +4132,7 @@ export default function Conversation({
     ],
   );
   const canRetry =
-    !turnInFlight && !state.history && Boolean(lastUserText) && sendActionReady;
+    !turnInFlight && !state.history && canSendAgain && sendActionReady;
   const [olderMessages, liveMessages] = useMemo(() => {
     const draw = (older: boolean) =>
       shown.items.map((item, index) =>
@@ -5135,7 +5176,7 @@ export default function Conversation({
                         Resume
                       </Button>
                     )}
-                    {failed && lastUserText && (
+                    {failed && canSendAgain && (
                       <Button
                         disabled={sendBlocked || !sendActionReady}
                         onClick={retryLast}
@@ -5556,6 +5597,7 @@ export default function Conversation({
                     // ↑ in an empty composer brings back the last message (one typed, not sent from a page).
                     e.preventDefault();
                     editMessage(lastUserText);
+                    if (lastUser.keepGoing) setKeepGoing(true);
                     return;
                   }
                   if (e.nativeEvent.isComposing) return;

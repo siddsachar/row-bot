@@ -136,8 +136,10 @@ def test_publishing_goes_through_the_level(world, monkeypatch, level, verdict, c
 @pytest.mark.parametrize("public, before, pages, says_so", [
     (True, False, None, "all 2 pages of “Deck two” as a web page. Anyone who has the link can open it while Row-Bot "
                         "is running."),
-    (False, True, "2", "1 of 2 pages of “Deck two” as a web page. Only this computer can open the link. It replaces "
-                       "what is published at its link now."),
+    (False, True, "2", "1 of 2 pages of “Deck two” as a web page. Only this computer can open the link. What is at "
+                       "the link now is replaced."),
+    (True, True, "1", "1 of 2 pages of “Deck two” as a web page. Anyone who has the link can open it while Row-Bot is "
+                      "running. What people with the link see now is replaced."),
 ])
 def test_the_card_says_who_can_open_the_link_and_what_it_replaces(world, monkeypatch, public, before, pages, says_so):
     monkeypatch.setattr(publish, "opens_publicly", lambda: public)
@@ -150,6 +152,30 @@ def test_the_card_says_who_can_open_the_link_and_what_it_replaces(world, monkeyp
     assert card["question"] == "Publish “Deck two” as a link?"
     assert card["description"] == f"Row-Bot will publish {says_so}"
     assert not before or world["published"].read_bytes() == MINE
+
+
+@pytest.mark.parametrize("change, asked", [("text", 2), ("published", 2), ("other page", 1)])
+def test_a_yes_to_publishing_holds_only_for_what_the_card_was_about(world, monkeypatch, change, asked):
+    project = tool.get_active_project()
+    model = ScriptedModel(responses=[asks(call("designer_publish_link", "c1", pages="1")), says("Done.")], seen=[])
+    turns = AgentTurns(monkeypatch, model, world["tools"], approval_mode="approve")
+    events, cards = turns.send("Put it online."), 0
+
+    while [payload for kind, payload in events if kind == "interrupt"]:
+        cards += 1
+        if cards == 1:  # While the first card waits.
+            if change == "published":
+                world["published"].parent.mkdir(exist_ok=True)
+                world["published"].write_bytes(MINE)
+            else:
+                page = project.pages[0 if change == "text" else 1]
+                page.html = page.html.replace("</h1>", ", changed by hand</h1>")
+        else:
+            assert not world["published"].exists() or world["published"].read_bytes() == MINE
+        events = turns.answer(True, events)
+
+    assert cards == asked
+    assert (b"changed by hand" in world["published"].read_bytes()) is (change == "text")
 
 
 @pytest.mark.parametrize("name, args", [("designer_export", {"format": "html"}), ("designer_publish_link", {})])

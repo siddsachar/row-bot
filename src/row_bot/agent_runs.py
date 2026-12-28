@@ -380,6 +380,8 @@ _COLUMN_DEFINITIONS: dict[str, dict[str, str]] = {
         # that recorded nothing new counts as no progress without a model call.
         "done_claimed": "INTEGER DEFAULT 0",
         "progress_mark": "TEXT DEFAULT ''",
+        # The files the person sent with it: they go with their message when the first step puts it in the chat.
+        "attachment_refs_json": "TEXT DEFAULT '[]'",
     },
     "agent_orchestrations": {
         "id": "TEXT PRIMARY KEY",

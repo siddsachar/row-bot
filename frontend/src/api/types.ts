@@ -1105,6 +1105,16 @@ export interface ClientTransport {
     entity: string,
     signal?: AbortSignal,
   ): Promise<Wire.KnowledgeMemoryProvenance>;
+  /** What a copy Row-Bot kept says of a memory and the memory doesn't say any more. */
+  knowledgeEarlierText?(
+    entity: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.KnowledgeEarlierText>;
+  changeKnowledgeEarlierText?(
+    entity: string,
+    body: Wire.KnowledgeEarlierRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.KnowledgeEarlierResult>;
   knowledgeRecalls?(signal?: AbortSignal): Promise<Wire.KnowledgeRecallPage>;
   knowledgeChangeLog?(
     signal?: AbortSignal,

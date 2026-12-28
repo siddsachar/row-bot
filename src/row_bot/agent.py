@@ -851,18 +851,21 @@ def _new_agent_graph_input(user_input: str, config: dict, *, agent=None) -> tupl
         # A delegated agent's task (or its parent's messages to it) carries its
         # handoff prompt for the model; the thread shows a short note (B167).
         # A press on an interface's button in a chat app (generative UI) shows
-        # the button's words the same way.
+        # the button's words the same way, and Keep going started there the
+        # person's message and its steps' notes.
         task_note = configurable.get("platform_task_note")
         human = (
             HumanMessage(
                 content=user_input,
                 additional_kwargs={
                     "platform_note": str(task_note.get("kind")),
-                    "platform_public_content": str(task_note.get("text") or "")[:8000],
+                    # The person's own words stay whole; Row-Bot's notes are short.
+                    "platform_public_content": str(task_note.get("text") or "")[
+                        :None if task_note.get("kind") == "keep_going" else 8000],
                 },
             )
             if isinstance(task_note, dict)
-            and task_note.get("kind") in {"agent_task", "agent_guidance", "surface"}
+            and task_note.get("kind") in {"agent_task", "agent_guidance", "surface", "keep_going", "continuation"}
             else None
         )
     return normalized, {
@@ -3314,7 +3317,8 @@ def _collect_agent_complete_input(state: dict, *, policy: Any = None, pressure: 
         _dp = get_active_project()
         if _dp is not None:
             from row_bot.designer.prompt import build_designer_guide
-            _section = stable_section("designer.guide", build_designer_guide(_dp.mode), source="designer")
+            _section = stable_section("designer.guide", build_designer_guide(
+                _dp.mode, offered=lambda name: tool_offered(name, parent="designer")), source="designer")
             if _section is not None:
                 _stable_injection_sections.append(_section)
     except Exception:
@@ -7641,9 +7645,11 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
     # project a client currently shows.
     if "designer" in enabled_tool_names:
         from row_bot.conversation_resources import current_execution_context
+        from row_bot.designer.session import get_active_project
         resources = current_execution_context()
         has_design = bool(resources and any(item.kind == "artifact" for item in resources.bindings))
-        cache_key |= frozenset({f"designer_binding:{has_design}"})
+        design = get_active_project()  # Its kind too: a design with screens has the tools for them.
+        cache_key |= frozenset({f"designer_binding:{has_design}:{design.mode if design is not None else ''}"})
     if normalized_allowlist is not None:
         cache_key = cache_key | frozenset(
             f"tool_allow:{name}" for name in sorted(normalized_allowlist)

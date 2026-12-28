@@ -514,7 +514,7 @@ def cmd_goal(channel_name: str, arg: str = "", *, thread_id: str | None = None) 
         return handle_goal_command(thread_id, arg)
     except Exception as exc:
         log.warning("/goal failed: %s", exc)
-        return f"Could not update Goal Mode: {exc}"
+        return f"Keep going couldn't change: {exc}"
 
 
 def cmd_help(channel_name: str) -> str:

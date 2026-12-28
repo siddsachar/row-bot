@@ -369,8 +369,8 @@ const EXACT: Record<string, Verb> = {
   x_post: verb('Posted on X', 'Posting on X', Globe),
   x_read: verb('Read X', 'Reading X', Globe),
   x_engage: verb('Engaged on X', 'Engaging on X', Globe),
-  goal_status: verb('Checked the goal', 'Checking the goal', Zap),
-  goal_update: verb('Updated the goal', 'Updating the goal', Zap),
+  goal_status: verb('Checked its progress', 'Checking its progress', Zap),
+  goal_update: verb('Noted its progress', 'Noting its progress', Zap),
   developer_git_status: verb(
     'Checked git status',
     'Checking git status',

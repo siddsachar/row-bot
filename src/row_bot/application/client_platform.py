@@ -41,6 +41,8 @@ _COMMAND_LOCK = threading.RLock()
 _MODEL_OUTPUT = frozenset({"thinking", "thinking_token", "token", "tool_call", "tool_start", "tool_writing", "done",
                            "error", "interrupt", "provider_refusal"})
 _SENDING: set[str] = set()  # Messages whose request is still running: only that request may decide them.
+# A setup receipt's own notes, never in an answer (receipt() leaves out every "_..." one).
+_SETUP_PRIVATE = frozenset({"_empty_workspace", "_clone_workspace", "_named_by_person", "draft_workspace"})
 # A chat's approval nobody answered for this long is withdrawn (G2): its turn is long over, and an answer
 # days later would act on what the chat has since moved past.
 STALE_APPROVAL = timedelta(days=1)
@@ -655,7 +657,10 @@ class ClientPlatformService:
                 # The person's message from a page (N5): the chat shows its decisions in words, the model reads
                 # them with their structured list. Its note keeps it from counting as the person's request when
                 # the Auto reviewer decides an approval: a page's decision never approves a tool call.
-                public_metadata = {"platform_public_content": shown["text"], "platform_note": shown["note"]}
+                # Keep going's first message (``keep_going``) is the same: the person's words shown, the model
+                # reads them in its own prompt, and its files show with it.
+                public_metadata = {**public_metadata, "platform_public_content": shown["text"],
+                                   "platform_note": shown["note"]}
             elif configurable.get("voice_still") in {"camera", "screen"} and attachments:
                 # A spoken turn carrying a live still of the camera or screen (V6): marked for Learning, which
                 # keeps the words and the description but not the picture. Metadata only: never sent to a model.
@@ -693,7 +698,8 @@ class ClientPlatformService:
             if first_message:
                 # Named before the cut is published, so pages re-reading it see the name (B230).
                 from row_bot.application.conversation_naming import name_first_message
-                name_first_message(conversation_id, text)
+                keep_going = bool(shown) and shown["note"] == "keep_going"
+                name_first_message(conversation_id, shown["text"] if keep_going else text, reply_too=not keep_going)
             # Admission is already durable at this point. Publish that exact
             # checkpoint cut before exposing the running generation so every
             # client can adopt the submitted user row without waiting for the
@@ -1485,7 +1491,7 @@ class ClientPlatformService:
                 replay = admissions.claim_command(owner_id, idempotency_key, command, target,
                     initial_result={"_submission_id": str(submission)} if sending and submission else None)
                 if replay is not None:
-                    return {key: value for key, value in replay.items() if key not in {"_empty_workspace", "_clone_workspace", "draft_workspace"}}
+                    return {key: value for key, value in replay.items() if key not in _SETUP_PRIVATE}
                 claimed = True
                 if validate:
                     validate()
@@ -1514,7 +1520,7 @@ class ClientPlatformService:
                     )
                 result["command_id"] = command["command_id"]
                 admissions.complete_command(owner_id, idempotency_key, result)
-                return {key: value for key, value in result.items() if key not in {"_empty_workspace", "_clone_workspace", "draft_workspace"}}
+                return {key: value for key, value in result.items() if key not in _SETUP_PRIVATE}
             except admissions.AdmissionError as exc:
                 if str(exc) == "operation_uncertain" and command["type"] == "conversation.create":
                     recovered = self.receipt(owner_id, command["command_id"])
@@ -2244,6 +2250,8 @@ class ClientPlatformService:
             # A press on a surface's button: like a page's Send, the chat shows the button's words and the agent
             # reads A2UI's action message; its note keeps it from ever approving a tool call.
             text, shown = pressed[0], {"text": pressed[1], "note": "surface"}
+        if followup is not None and followup.persons:
+            shown = {"text": followup.shown, "note": "keep_going"}
         if page_id:
             # The person's Send to Row-Bot under a page (N5): its decisions, written by Row-Bot from the page
             # (never the client's words), move to sent now and come back if the message isn't admitted.
