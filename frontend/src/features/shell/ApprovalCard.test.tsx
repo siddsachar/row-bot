@@ -7,7 +7,8 @@ import {
   within,
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, onTestFinished, vi } from 'vitest';
+import { networkFailure } from '../../api/network-failure';
 import { clientError } from '../../api/errors';
 import ApprovalCard from './ApprovalCard';
 import { usePendingApprovals } from './pending-approvals';
@@ -18,6 +19,7 @@ const pendingApprovals = vi.fn();
 const open = vi.fn();
 const createApprovalRule = vi.fn();
 const dryRunApprovalRule = vi.fn();
+const getSnapshot = vi.fn(() => ({ status: 'ready' }));
 const browserLive = vi.fn(async function* (
   _conversation: string,
   _view: string,
@@ -53,6 +55,7 @@ vi.mock('../../runtime', () => ({
       browserLive,
       createApprovalRule,
       dryRunApprovalRule,
+      getSnapshot: () => getSnapshot(),
     },
   }),
 }));
@@ -104,6 +107,30 @@ it('answers a card left open past its five-minute nonce, with a fresh one, only 
   expect(intent.mock.calls[1][3]).toBe('3');
   expect(await screen.findByText('Approval submitted.')).toBeVisible();
 });
+
+it.each(['Approve', 'Deny'])(
+  '%s with no line says so only until Row-Bot can be reached again (U59)',
+  async (press) => {
+    await renderCard();
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+      getSnapshot.mockReturnValue({ status: 'ready' });
+    });
+    getSnapshot.mockReturnValue({ status: 'reconnecting' });
+    intent.mockRejectedValueOnce(networkFailure());
+    const button = screen.getByRole('button', { name: press });
+    await act(async () => fireEvent.click(button));
+    await act(async () => vi.advanceTimersByTimeAsync(30_000));
+    expect(screen.getByRole('alert')).toHaveTextContent('Disconnected');
+
+    getSnapshot.mockReturnValue({ status: 'ready' });
+    await act(async () => vi.advanceTimersByTimeAsync(4_100));
+
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(button).toBeEnabled();
+  },
+);
 
 it('never re-sends an answer to an approval that changed after the person read it (#631)', async () => {
   await renderCard();

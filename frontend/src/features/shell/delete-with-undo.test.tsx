@@ -5,6 +5,7 @@ import {
   OverlayProvider,
   useOverlay,
 } from '../../ui/overlays';
+import { networkFailure } from '../../api/network-failure';
 import { deleteWithUndo, useDeletingConversations } from './delete-with-undo';
 
 beforeEach(() => vi.useFakeTimers());
@@ -19,6 +20,7 @@ function owner(
     getSnapshot: () =>
       ({ handshake: { client_session_id: 'session-a' } }) as never,
     command: vi.fn(command) as never as ReturnType<typeof vi.fn>,
+    receipt: vi.fn(),
     forgetConversation: vi.fn(),
     loadMoreConversations: vi.fn(async () => {}),
   };
@@ -101,6 +103,42 @@ it('deletes a confirmed conversation at once, so a page closed during Undo canno
   expect(screen.queryByText("Deleted 'Tides'.")).toBeNull();
 });
 
+const lostLine = async () => {
+  throw networkFailure();
+};
+
+it('says that a chat was not deleted when Row-Bot never got the request, and shows it again (U59)', async () => {
+  const controller = owner(lostLine);
+  controller.receipt
+    .mockImplementationOnce(lostLine)
+    .mockRejectedValue({ code: 'not_found' });
+  setup(controller);
+  fireEvent.click(screen.getByRole('button', { name: 'Delete Tides' }));
+
+  await act(async () => vi.advanceTimersByTimeAsync(2_100));
+
+  expect(
+    screen.getByText("'Tides' wasn't deleted. Row-Bot couldn't be reached."),
+  ).toBeVisible();
+  expect(leaving()).toHaveTextContent('');
+  expect(controller.command).toHaveBeenCalledOnce();
+});
+
+it('offers Undo when the chat was deleted and only the answer was lost (U59)', async () => {
+  const controller = owner(lostLine);
+  controller.receipt.mockResolvedValue({ status: 'DeleteCompleted' });
+  setup(controller);
+  fireEvent.click(screen.getByRole('button', { name: 'Delete Tides' }));
+
+  await act(async () => vi.advanceTimersByTimeAsync(100));
+
+  expect(
+    notice("Deleted 'Tides'.").getByRole('button', { name: 'Undo' }),
+  ).toBeVisible();
+  await act(async () => vi.advanceTimersByTimeAsync(ACTION_NOTICE_MS + 100));
+  expect(leaving()).toHaveTextContent('');
+});
+
 it('Undo asks the server to restore the conversation and shows it again', async () => {
   const controller = setup();
   fireEvent.click(screen.getByRole('button', { name: 'Delete Tides' }));
@@ -181,7 +219,7 @@ it('shows the conversation again and says why when the delete is refused', async
   expect(screen.queryByText("Deleted 'Tides'.")).toBeNull();
   expect(
     screen.getByText(
-      'This changed somewhere else. Load it again, then make your change.',
+      "'Tides' wasn't deleted. This changed somewhere else. Load it again, then make your change.",
     ),
   ).toBeInTheDocument();
 });

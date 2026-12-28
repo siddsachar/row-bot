@@ -9,6 +9,7 @@ import {
 import userEvent from '@testing-library/user-event';
 import type { ReactElement } from 'react';
 import { expect, it, vi } from 'vitest';
+import { networkFailure } from '../../api/network-failure';
 import { OverlayProvider, useOverlay } from '../../ui/overlays';
 import ConversationActions, {
   conversationActionsDialog,
@@ -251,6 +252,23 @@ it('keeps the switch where it was moved while the pin is saved, and moves it bac
     'The conversation changed or this action is unavailable.',
   );
   expect(props.execute).not.toHaveBeenCalled();
+});
+
+it('says why a name was not saved, and saves it at the next press (U59)', async () => {
+  const props = options();
+  props.review.mockRejectedValueOnce(networkFailure());
+  const { user, dialog } = await openDialog(props);
+  const name = within(dialog).getByRole('textbox', { name: 'Name' });
+  await user.clear(name);
+  await user.type(name, 'Tide tables');
+  const save = within(dialog).getByRole('button', { name: 'Save' });
+  await user.click(save);
+  expect(within(dialog).getByRole('status')).toHaveTextContent(
+    "Row-Bot can't be reached, so nothing was changed.",
+  );
+  expect(name).toHaveValue('Tide tables');
+  await user.click(save);
+  await waitFor(() => expect(props.execute).toHaveBeenCalledOnce());
 });
 
 it('saves a Markdown export in one click, then closes and confirms it (B237)', async () => {

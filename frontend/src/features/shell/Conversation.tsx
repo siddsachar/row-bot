@@ -39,6 +39,7 @@ import {
   useOnceBack,
 } from './unanswered';
 import { DELETE_WORDS, deleteWithUndo } from './delete-with-undo';
+import { useClearsOnceBack } from './lost-line-error';
 import { useClientState, useRuntime } from '../../runtime';
 import type { FilePickerOptions } from '../../platform/types';
 import {
@@ -644,6 +645,7 @@ export default function Conversation({
       ),
     [],
   );
+  useClearsOnceBack(controller, error?.message, () => setError(''));
   const [pending, setPending] = useState<{
     conversation: string;
     id: string;

@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from 'react';
 import { FileDown, FileText, Trash2 } from 'lucide-react';
+import { clientError } from '../../api/errors';
 import type { ConversationView } from '../../api/types';
 import type { CapabilityResult, SavedFile } from '../../platform';
 import { parseTimestamp, relativeTime } from '../../ui/format';
@@ -366,6 +367,16 @@ export function conversationActionsDialog(
   };
 }
 
+/** Nothing was sent yet: a check came first, and it failed. */
+function whyNotChanged(cause: unknown): string {
+  const safe = clientError(cause);
+  if (safe.code === 'network_unavailable')
+    return "Row-Bot can't be reached, so nothing was changed. Try again once it's back.";
+  return cause instanceof Error || safe.code === 'revision_conflict'
+    ? 'The conversation changed or this action is unavailable. Refresh and try again.'
+    : safe.message;
+}
+
 export default function ConversationActions({
   conversationId,
   session,
@@ -471,13 +482,9 @@ export default function ConversationActions({
         });
         void apply(attempt);
       }
-    } catch {
+    } catch (cause) {
       if (!abort.signal.aborted)
-        session.update({
-          busy: '',
-          message:
-            'The conversation changed or this action is unavailable. Refresh and try again.',
-        });
+        session.update({ busy: '', message: whyNotChanged(cause) });
     } finally {
       session.endRead(abort);
     }
