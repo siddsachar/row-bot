@@ -15,6 +15,7 @@ tools, driven by the headless run's own turn loop (``headless.run.drive``):
 from __future__ import annotations
 
 import json
+import threading
 
 import pytest
 from langchain_core.tools import tool
@@ -375,8 +376,8 @@ def test_the_time_limit_ends_a_run_that_still_waits_with_a_plain_reason(monkeypa
     timers: list[_Timer] = []
     monkeypatch.setattr(run_module, "threading", SimpleNamespace(Event=__import__("threading").Event, Timer=_Timer))
     real = waits.next_turn
-    monkeypatch.setattr(waits, "next_turn", lambda conversation_id, now=None: timers[0].run_out()
-                        or real(conversation_id, now))
+    monkeypatch.setattr(waits, "next_turn", lambda conversation_id, now=None: (timers[0].run_out(),
+                                                                                       real(conversation_id, now))[1])
     turns, _ = _turns(monkeypatch, asks(BUILD_WAIT), says("I'll carry on once the build finishes."), says("unused"))
     options = RunOptions(task="Build it", workspace=tmp_path, model="test-model", approval="ask", timeout=600)
 
@@ -506,6 +507,44 @@ def test_a_run_with_a_timeout_ends_a_commands_wait_before_the_run_does(monkeypat
 
     assert len(given) == 1 and 230 < given[0] <= 240, "it waits until a minute before the run's five are up"
     assert shell_tool._wait_seconds(shell_tool.MAX_WAIT_MINUTES) == 600, "after the run, as before"
+
+
+def test_the_time_limit_ends_a_request_the_model_has_not_answered(monkeypatch, tmp_path):
+    """U52: the run waited for the answer, however late, and a model that never answers was asked again and again."""
+    from types import SimpleNamespace
+
+    from row_bot.cancellation import current_cancellation_scope
+    from row_bot.headless import run as run_module
+
+    ended: list[str] = []
+    timers: list = []
+
+    def timer(_seconds, run_out):
+        """--timeout's timer, run out by hand while the request waits."""
+        timers.append(run_out)
+        return SimpleNamespace(daemon=False, start=lambda: None, cancel=lambda: None)
+
+    class SilentModel(ScriptedModel):
+        """What a provider's request does: it waits for the answer, or for the Stop it registered with."""
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            scope = current_cancellation_scope()
+            threading.Timer(0.05, timers[0]).start()
+            if scope is None or not scope.stop_event.wait(20):
+                ended.append("waited it out")
+            else:
+                ended.append(scope.reason)
+            raise InterruptedError("execution_cancelled")
+
+    monkeypatch.setattr(run_module, "threading", SimpleNamespace(Event=threading.Event, Timer=timer))
+    turns = AgentTurns(monkeypatch, SilentModel(responses=[], seen=[]), TOOLS, approval_mode=APPROVALS["ask"])
+    options = RunOptions(task="Delete old.txt", workspace=tmp_path, model="test-model", approval="ask", timeout=60)
+
+    result = drive(turns.thread_id, turns.model_ref, options)
+
+    assert set(ended) == {"time_limit"}
+    assert (result.status, result.exit_code) == ("budget", EXIT_BUDGET)
+    assert result.reason == "the run's --timeout of 60 seconds ran out"
 
 
 def test_sigterm_stops_a_run_that_still_writes_what_it_did(monkeypatch, tmp_path):
