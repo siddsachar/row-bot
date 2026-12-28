@@ -1577,7 +1577,12 @@ def prune_recovery_copies(*, everything: bool = False, manifest: dict | None = N
     with each save and kept the text of deleted memories (memory audit, Nov 2026).
     """
     manifest = manifest if manifest is not None else _read_manifest()
+    from row_bot import kept_copies
+
     cutoff = time.time() - RECOVERY_KEEP_DAYS * 86400
+    # Versions before 5.6 could lose part of a memory's text, and its earlier article may be all that has it. What
+    # the person deleted isn't such a text: that copy goes by its date.
+    saved_stay = kept_copies.first_days()
     removed = 0
     copies = list(_copies())
     if not copies:
@@ -1610,7 +1615,8 @@ def prune_recovery_copies(*, everything: bool = False, manifest: dict | None = N
         try:
             if f".row-bot-recovery/{copy.path.name}" in named:
                 continue
-            due = everything or copy.entity_id in only or bool(only and copy.kind) or copy.aside <= cutoff
+            due = everything or copy.entity_id in only or bool(only and copy.kind) or (
+                copy.aside <= cutoff and not (saved_stay and copy.entity_id in saved))
             if copy.entity_id is not None and copy.entity_id not in saved:
                 changed |= _set_notes_aside(manifest, copy)
             elif not due or not copy.nothing_lost(now(copy)):

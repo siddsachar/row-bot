@@ -41,7 +41,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from row_bot import file_replace, memory_traces
+from row_bot import file_replace, kept_copies, memory_traces
 from row_bot.application.client_platform import ClientPlatformError
 from row_bot.log_redaction import memory_logger
 
@@ -242,7 +242,8 @@ def sweep() -> None:
                     continue
                 for name in _STAGED:
                     _remove(entry / name)
-                if now - float(receipt.get("applied_ts") or 0) > KEEP_SECONDS:
+                if (now - float(receipt.get("applied_ts") or 0) > KEEP_SECONDS
+                        and not kept_copies.held_from_before(f"memory_import/{entry.name}")):
                     _remove(entry)
     except OSError:
         logger.warning("Memory imports could not be swept", exc_info=True)

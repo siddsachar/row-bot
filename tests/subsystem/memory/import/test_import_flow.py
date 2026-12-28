@@ -11,6 +11,7 @@ import pytest
 
 from row_bot.application.client_platform import ClientPlatformError
 from tests.fixtures.memory_exports import chatgpt_conversation, chatgpt_simple, zip_bytes
+from tests.helpers.kept_copies import first_days_over
 from tests.helpers.memory_import import settle
 
 pytestmark = pytest.mark.subsystem
@@ -291,6 +292,7 @@ def test_discarded_abandoned_and_old_batches_leave_nothing_behind(stack, monkeyp
     service = stack.service
     clock = [1_000_000.0]
     monkeypatch.setattr(service, "_now", lambda: clock[0])
+    first_days_over()
 
     discarded = _scanned(service)
     service.discard(SESSION, discarded)
