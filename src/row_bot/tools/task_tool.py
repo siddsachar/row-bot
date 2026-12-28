@@ -49,6 +49,16 @@ def _messages_changed(task: dict) -> bool:
     return bool(now) and _messages_seen.get((str(current_thread_id() or ""), str(task["id"]))) != now
 
 
+def _not_from_these(task: dict, prompts: list[str] | None) -> str:
+    """The messages as they are, for a chat whose new ones were written without them; "" when it may go on."""
+    if prompts is None or list(prompts) == list(task.get("prompts") or []) or not _messages_changed(task):
+        return ""
+    _saw_messages(task)
+    return ("Nothing was changed: you haven't seen this workflow's messages as they are now; the person may have "
+            f"edited them. They are: {json.dumps(task['prompts'], ensure_ascii=False)}. Make your change to "
+            "these, keep what the person wrote, then call again.")
+
+
 # ── Pydantic schemas ─────────────────────────────────────────────────────────
 
 # An agent never chooses Hands-off for a workflow: only the person does, in the app.
@@ -399,11 +409,8 @@ def _task_update(
     task = tasks_db.get_task(task_id)
     if not task:
         return f"Task '{task_id}' not found. Use task_list to see available tasks."
-    if prompts is not None and list(prompts) != list(task.get("prompts") or []) and _messages_changed(task):
-        _saw_messages(task)
-        return ("Nothing was changed: you haven't seen this workflow's messages as they are now; the person may have "
-                f"edited them. They are: {json.dumps(task['prompts'], ensure_ascii=False)}. Make your change to "
-                "these, keep what the person wrote, then call again.")
+    if shown := _not_from_these(task, prompts):
+        return shown
 
     updates: dict = {}
     if name:
@@ -454,6 +461,9 @@ def _task_update(
     refused, yes = workflow_levels.ask("task_update", {**task, **changes}, "change", changes=changes)
     if refused is not None:
         return refused
+    # The reviewer takes a few seconds, in which the person may have edited them.
+    if shown := _not_from_these(tasks_db.get_task(task_id) or task, prompts):
+        return shown
     with workflow_levels.approved(yes):
         return _save_update(task, updates, notes)
 

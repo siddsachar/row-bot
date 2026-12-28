@@ -5,6 +5,8 @@ and runs the call again once it is answered. These are approval tests: they stay
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
@@ -387,6 +389,26 @@ def test_an_edit_the_person_makes_while_the_card_waits_stays_after_their_yes(cha
     assert "never the invoices" in rewritten.card["description"]
     assert "Updated task" in rewritten.answer(True).result
     assert chat.tasks.get_task(loose)["prompts"] == ["Tidy the desktop, never the invoices."]
+
+
+def test_an_edit_the_person_makes_while_the_reviewer_reads_stays(chat, loose, monkeypatch):
+    from row_bot import workflow_turns
+
+    def review(_payload, **_kwargs):
+        with ThreadPoolExecutor(1) as editor:  # The person, in the workflow's editor: no chat's tool call.
+            editor.submit(chat.tasks.update_task, loose, prompts=["Tidy my downloads, never the invoices."]).result()
+        return ReviewVerdict("approve", "Checked against what you asked for.")
+
+    monkeypatch.setattr(approval_review, "review", review)
+    change = {"task_id": loose, "prompts": ["Tidy the desktop."], "schedule": "daily:09:00", "notes": "Start there."}
+    told = chat.on("auto").call("task_update", **change)
+
+    assert told.result.startswith("Nothing was changed") and "never the invoices" in told.result
+    task = chat.tasks.get_task(loose)
+    assert (task["prompts"], task["schedule"]) == (["Tidy my downloads, never the invoices."], "daily:08:00")
+    assert not workflow_turns.notes(loose), "nothing of the change is written"
+    # It has seen them now, and they stay as they are during this review.
+    assert "Updated task" in Call(chat, "task_update", change).result
 
 
 def test_a_yes_after_a_restart_writes_nothing_the_chat_has_not_read_since(chat, loose):
