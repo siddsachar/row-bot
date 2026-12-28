@@ -442,6 +442,15 @@ def _listening_program(port: int) -> str:
     return out.stdout.strip()
 
 
+def _version_in_apps() -> str:
+    import winreg
+
+    app_id = "{A1B2C3D4-E5F6-7890-ABCD-EF1234567890}_is1"  # installer/row_bot_setup.iss
+    entry = rf"Software\Microsoft\Windows\CurrentVersion\Uninstall\{app_id}"
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, entry) as key:
+        return str(winreg.QueryValueEx(key, "DisplayVersion")[0])
+
+
 def _check_server_program(root: Path, version_root: Path, before: str, after: str) -> str:
     """A version that has the signed Row-Bot Server.exe runs the server from R\\versions, a path every
     update keeps, so Windows Firewall asks once (B365). One older than that runs it beside its python."""
@@ -588,6 +597,9 @@ def run(root: Path, kind: str, version_root: Path, port: int, command: list[str]
                 return False
 
         _wait("the restart to count as Row-Bot's own", counted_as_row_bots_own, 60, launcher)
+        if kind == "windows":
+            # Setup never runs for a background update: the new version corrects its entry in Apps itself.
+            _wait(f"Windows' Apps list to show {version}", lambda: _version_in_apps() == version, 60, launcher)
         results.append(f"Restart now: {version} answered {restart_seconds:.0f}s later, verified, "
                        f"previous={previous}, counted as Row-Bot's own restart")
     except BaseException:
