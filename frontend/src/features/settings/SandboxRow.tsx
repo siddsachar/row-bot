@@ -3,6 +3,7 @@ import {
   ClipboardList,
   ExternalLink,
   Flag,
+  GitBranch,
   Hand,
   Import,
   MoreHorizontal,
@@ -65,8 +66,9 @@ const CONFIRM = {
  * (else to how it began, or there when the person picks that), and Reset, Delete
  * and replacing a starting point ask first. Saving a running sandbox restarts it, so
  * while one of its chats works the person is asked first. Its More menu brings
- * items in, uses one of its own here (X2), and copies its logs and settings
- * without a key (X8), the notice saying what. After each
+ * items in, uses one of its own here (X2), lends it the person's GitHub sign-in
+ * or takes that back, and copies its logs and settings without a key (X8), the
+ * notice saying what. After each
  * action ``onChanged`` reads the sandboxes again.
  */
 export function SandboxRow({
@@ -306,6 +308,30 @@ export function SandboxRow({
                       description: 'See what changes before it’s kept',
                       icon: <Import size={16} />,
                       onSelect: () => setItems('use'),
+                    },
+                  ]
+                : []),
+              ...(sandbox.github === 'on' || sandbox.github === 'off'
+                ? [
+                    {
+                      label:
+                        sandbox.github === 'on'
+                          ? 'Stop lending GitHub'
+                          : 'Lend your GitHub sign-in',
+                      description:
+                        sandbox.github === 'on'
+                          ? 'It works at once, even while it runs'
+                          : 'What it does on GitHub is then real',
+                      icon: <GitBranch size={16} />,
+                      onSelect: () =>
+                        void run(() =>
+                          controller.actOnRowBotSandbox(
+                            id,
+                            sandbox.github === 'on'
+                              ? 'stop-github'
+                              : 'lend-github',
+                          ),
+                        ),
                     },
                   ]
                 : []),

@@ -114,10 +114,10 @@ def _approve_cloning(source: str, target: Path) -> str:
     from row_bot.data_paths import is_private_data_path
     from row_bot.developer.edits import GIT_FOLDER_REFUSAL, in_git_folder
     from row_bot.tools.approval_gate import approval_check
-    from row_bot.tools.filesystem_tool import PRIVATE_DATA_PATH_REFUSAL
+    from row_bot.tools.filesystem_tool import private_path_refusal
 
     if is_private_data_path(target):
-        return PRIVATE_DATA_PATH_REFUSAL
+        return private_path_refusal()
     if in_git_folder("", target):
         return GIT_FOLDER_REFUSAL
     refusal, _line = approval_check(
@@ -155,11 +155,17 @@ def _approve_running_code(action: str, draft_id: str, command_name: str, enable:
     except KeyError:
         return ""
     decision = decide_action(_active_approval_mode(), "run_command")
-    if decision.allowed:
-        return ""
-    if not decision.requires_approval:
+    if not decision.allowed and not decision.requires_approval:
         return decision.reason
     commands = [item for item in draft.commands if not command_name or item.get("name") == command_name]
+    from row_bot.tools.workspace_delete import split_delete_check
+
+    for item in commands:  # Never asked about: it can never run.
+        refused, _unread = split_delete_check(str(item.get("command", "")), draft.installed_path)
+        if refused:
+            return refused
+    if decision.allowed:
+        return ""
     listed = "; ".join(str(item.get("command", "")) for item in commands) or "no commands"
     from row_bot.tools.approval_gate import call_binding, request_approval
     from row_bot.tools.file_change_text import mark

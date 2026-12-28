@@ -97,7 +97,9 @@ def own_git_environment(folder: str | os.PathLike[str], *, reads: bool = True) -
     """The environment for a Git call Row-Bot makes itself in *folder*. An older Git doesn't know the setting: it is
     held to the folder's own ``.git``, and without one says that this isn't a repository. A call that isn't one that
     *reads* may start the project's hooks, whose own tools can use bare repositories: the setting isn't theirs."""
-    env = {**os.environ, **(only_named_repositories() if reads else {})}
+    from row_bot.sandbox_places import github_variables
+
+    env = {**os.environ, **github_variables(), **(only_named_repositories() if reads else {})}
     if finds_a_lookalike(folder):
         env["GIT_DIR"] = str(pathlib.Path(folder).resolve() / ".git")
     return env

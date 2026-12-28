@@ -85,7 +85,8 @@ def _model_sign_ins() -> list[tuple[str, str]]:
     key = (str(CONFIG_PATH), saved, secret_store.change_count(), int(time.monotonic() // 60))
     if _models is not None and _models[0] == key:
         return _models[1]
-    found = [(f"model:{item['provider_id']}", str(item["name"])) for item in sandboxes.offered_sign_ins()]
+    found = [(f"model:{item['provider_id']}", str(item["name"])) for item in sandboxes.offered_sign_ins()
+             if item["provider_id"] != sandboxes.GITHUB]
     for endpoint in load_provider_config().get("custom_endpoints") or []:
         if isinstance(endpoint, dict):
             where = str(endpoint.get("base_url") or "")

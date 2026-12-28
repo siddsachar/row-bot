@@ -901,6 +901,10 @@ const CATALOG: Record<string, Entry> = {
     'This draft changed in another window. Check the saved draft before replacing it.',
     'review',
   ],
+  draft_incognito: [
+    'This chat is incognito, so its unsent text stays in this window.',
+    'none',
+  ],
   draft_save_failed: [
     "Your draft couldn't be saved. Try again.",
     'retry',

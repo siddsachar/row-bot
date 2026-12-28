@@ -267,8 +267,8 @@ def _check_command(conversation_id: str, spec: dict[str, Any]) -> Outcome:
             return Outcome(True, "The check stopped: its command no longer only reads here. Set it again.")
         env = {**os.environ, **only_named_repositories()}
     try:
-        done = subprocess.run(shell_argv(command, report_cwd=False), cwd=folder, capture_output=True, env=env,  # noqa: S603
-                              text=True, encoding="utf-8", errors="replace", timeout=CHECK_SECONDS)
+        done = subprocess.run(shell_argv(command, cwd=folder, report_cwd=False), cwd=folder,  # noqa: S603
+                              capture_output=True, env=env, text=True, encoding="utf-8", errors="replace", timeout=CHECK_SECONDS)
         output, code = (done.stdout or "") + (done.stderr or ""), done.returncode
     except subprocess.TimeoutExpired:
         return Outcome(False, "")
@@ -344,6 +344,8 @@ def _check_video(record: dict[str, Any]) -> Outcome:
         return Outcome(False, "")
     # Stopped before its edit: nothing starts it again (its lines may cost credits) but the person.
     quiet = version.status == "stopped" and not spec.get("shape")
+    if not quiet:
+        video_projects.show_chat(project, version.number)
     return Outcome(True, "It was stopped." if quiet else video_projects.summary(project, version.number), quiet)
 
 

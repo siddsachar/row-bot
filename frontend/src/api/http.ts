@@ -993,7 +993,9 @@ export class HttpTransport implements ClientTransport {
       | 'reset-to-pack'
       | 'save'
       | 'save-restart'
-      | 'stop-use',
+      | 'stop-use'
+      | 'lend-github'
+      | 'stop-github',
   ) {
     return wire.actOnRowBotSandbox(
       this.base,
@@ -2842,6 +2844,19 @@ export class HttpTransport implements ClientTransport {
   }
   saveDraft(conversation: string, body: wire.DraftSave, signal?: AbortSignal) {
     return wire.saveDraft(
+      this.base,
+      this.session(),
+      conversation,
+      body,
+      signal,
+    );
+  }
+  handOverDraft(
+    conversation: string,
+    body: wire.DraftHandoverRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.handOverDraft(
       this.base,
       this.session(),
       conversation,
