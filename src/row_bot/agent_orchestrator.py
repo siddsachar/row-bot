@@ -2543,32 +2543,18 @@ def _as_folder_writer(
     go_on: Callable[[], str | dict[str, Any]],
 ) -> str | dict[str, Any]:
     """Go on with the parent's turn as its code folder's writer, which it stopped being when it ended, so it can put its
-    helpers' work together there. While someone else writes in the folder it goes on without."""
-    from row_bot.agent_runs import TERMINAL_STATUSES, get_agent_run, get_agent_write_lock
+    helpers' work together there. While someone else works in the folder it goes on without."""
     from row_bot.application.conversation_writer import writer_run
 
     configurable = config.setdefault("configurable", {})
     workspace_id = str(configurable.get("developer_workspace_id") or "")
     if not workspace_id or not str(configurable.get("agent_run_id") or "").startswith("chat-"):
         return go_on()
-    holder = get_agent_write_lock(f"developer:{workspace_id}")
-    if holder and str((get_agent_run(str(holder["run_id"])) or {}).get("status") or "") not in TERMINAL_STATUSES:
-        return go_on()
     outcome = "completed"
     # The helper whose end woke the parent lets the folder go a moment later.
-    waited_enough = threading.Event()
-    limit = threading.Timer(10, waited_enough.set)
-    limit.daemon = True
-    limit.start()
-    with contextlib.ExitStack() as writing:
-        try:
-            configurable["agent_run_id"] = writing.enter_context(writer_run(
-                str(orchestration["parent_thread_id"]), workspace_id, uuid.uuid4().hex, waited_enough,
-                final_status=lambda: outcome))
-        except RuntimeError:  # Someone else came first.
-            return go_on()
-        finally:
-            limit.cancel()
+    with writer_run(str(orchestration["parent_thread_id"]), workspace_id, uuid.uuid4().hex, threading.Event(),
+                    final_status=lambda: outcome, patience=10) as run_id:
+        configurable["agent_run_id"] = run_id
         result = go_on()
         if isinstance(result, Mapping) and result.get("type") == "interrupt":
             outcome = "waiting_approval"

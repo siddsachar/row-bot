@@ -258,7 +258,7 @@ def test_a_command_without_a_draft_name_keeps_its_stored_shape():
 
 
 def test_two_chat_writers_queue_and_cancel_without_releasing_owner(creation):
-    from row_bot.application.conversation_writer import writer_run
+    from row_bot.application.conversation_writer import hold_folder, writer_run
     from row_bot.agent_runs import get_agent_write_lock
 
     _, conversation, _ = creation
@@ -267,13 +267,15 @@ def test_two_chat_writers_queue_and_cancel_without_releasing_owner(creation):
 
     def owner():
         with writer_run(conversation, workspace_id, str(uuid4()), Event()) as run_id:
+            assert hold_folder(run_id)
             owner_entered.set()
             assert owner_release.wait(5)
             assert get_agent_write_lock(f"developer:{workspace_id}")["run_id"] == run_id
 
     def waiter(cancel: Event):
         waiter_started.set()
-        with writer_run(conversation, workspace_id, str(uuid4()), cancel):
+        with writer_run(conversation, workspace_id, str(uuid4()), cancel) as run_id:
+            hold_folder(run_id)
             waiter_entered.set()
 
     with ThreadPoolExecutor(max_workers=2) as pool:
