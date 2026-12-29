@@ -415,6 +415,7 @@ function Lessons({ io }: { io: LearningIO }) {
             return (
               <EntityRow
                 key={item.id}
+                className="learning-change-row learning-lesson-row"
                 title={item.title}
                 icon={<BookOpen size={16} />}
                 status={status}

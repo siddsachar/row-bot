@@ -379,11 +379,8 @@ test('a lesson turned off is turned on again in one press (U95)', async ({
   await used.click();
   await page.getByRole('menuitem', { name: 'Turn off' }).click();
   await expect(lessons.getByText('Off', { exact: true })).toBeVisible();
-  await used.click();
-  await expect(
-    page.getByRole('menuitem', { name: 'Turn on again' }),
-  ).toBeVisible();
   await shoot(page, info, 'lessons-turned-off');
+  await used.click();
   await page.getByRole('menuitem', { name: 'Turn on again' }).click();
   await expect(notice(page, 'In use again.')).toBeVisible();
   await expect(lessons.getByText('In use', { exact: true })).toBeVisible();
