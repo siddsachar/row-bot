@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import unicodedata
 from functools import lru_cache
 from pathlib import Path
 
@@ -218,6 +219,22 @@ def sandbox_files(path: str | os.PathLike[str]) -> bool:
         parts[1:1 + len(files)] == files for files in _SANDBOX_FILES)
 
 
+def _spelled(name: str) -> str:
+    return unicodedata.normalize("NFC", name).casefold()
+
+
+def lies_in(path: Path, folder: Path) -> bool:
+    """Whether *path* is *folder* or in it, both resolved. A disk that takes ``.Row-Bot`` for ``.row-bot`` (a Mac's)
+    keeps the case it was asked with, so another spelling of the folder is looked up there."""
+    if path == folder or folder in path.parents:
+        return True
+    above = Path(*path.parts[:len(folder.parts)])
+    try:
+        return _spelled(str(above)) == _spelled(str(folder)) and os.path.samefile(above, folder)
+    except OSError:
+        return False
+
+
 def is_private_data_path(path: str | os.PathLike[str]) -> bool:
     """True when *path* is Row-Bot's data folder or the server secrets folder, or inside one of them; an own
     workspace (``own_workspaces``) inside one of them is not, nor a sandbox's made-up files (``sandbox_files``)."""
@@ -230,12 +247,32 @@ def is_private_data_path(path: str | os.PathLike[str]) -> bool:
     if sandbox_files(resolved):
         return False
 
-    def inside(child: Path, parent: Path) -> bool:
-        return child == parent or parent in child.parents
-
-    return any(inside(resolved, folder)
-               and not any(inside(resolved, workspace) and folder in workspace.parents for workspace in workspaces)
+    return any(lies_in(resolved, folder)
+               and not any(lies_in(resolved, workspace) and folder in workspace.parents for workspace in workspaces)
                for folder in folders)
+
+
+def private_data_in(folder: Path) -> list[Path]:
+    """Row-Bot's private folders beneath *folder* (resolved), such as a code folder opened on the whole home folder.
+    Each is written as *folder* is, and beneath it as on the disk, so it compares with what is listed there."""
+    found = []
+    for private in (item.expanduser().resolve() for item in private_data_dirs()):
+        if lies_in(private, folder) and not lies_in(folder, private):
+            place = folder
+            for name in private.parts[len(folder.parts):]:
+                place /= _name_on_disk(place, name)
+            found.append(place)
+    return found
+
+
+def _name_on_disk(folder: Path, name: str) -> str:
+    try:
+        names = os.listdir(folder)
+        return name if name in names else next(
+            (found for found in names if _spelled(found) == _spelled(name)
+             and os.path.samefile(folder / found, folder / name)), name)
+    except OSError:
+        return name
 
 
 # Parts of the data folder that hold tools Row-Bot downloaded and results it made, not conversations,

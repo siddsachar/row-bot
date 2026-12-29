@@ -65,6 +65,8 @@ def _start(title: str, message: str, mode: str = "fresh", report: bool = True, p
     try:
         card = linked.start(title, message, mode=mode, propose=propose, approval_mode=approval_mode, report=report,
                             own_copy=own_copy)
+    except linked.NotAllowed as refused:
+        return str(refused)
     except linked.LinkError as error:
         return f"Not started: {error}"
     if card["proposed"]:
