@@ -10,7 +10,7 @@ import pytest
 from row_bot import secret_store
 from row_bot.application import client_integrations as api
 from row_bot.integrations import facts, index, inputs, plans
-from row_bot.mcp_client import auth, config, marketplace
+from row_bot.mcp_client import auth, config, marketplace, packages
 from row_bot.runtime import admissions
 from tests.helpers import install_plans
 from tests.subsystem.mcp.test_capability_catalog_controls import owner  # noqa: F401
@@ -502,7 +502,7 @@ def test_a_whole_host_is_never_left_open(choices):
 
 def test_redis_is_started_with_the_host_and_port_the_person_chose_and_its_password_out_of_sight(monkeypatch):
     """Redis's program ignores its host and port variables: only its command line decides where it connects."""
-    from row_bot.mcp_client import packages, runtime
+    from row_bot.mcp_client import runtime
     install = next(e.install for e in marketplace.CURATED_STARTER_CATALOG if e.id == "redis-mcp")
     chosen = {**install, "input_values": {"host": "redis.example.test", "port": "6390"}}
     filled = inputs.resolve(chosen, {"password": "fixture-password"})
@@ -567,6 +567,10 @@ def test_connecting_shows_settings_it_could_do_without_before_it_uses_their_defa
 def test_continuing_a_setup_that_stopped_before_its_settings_still_shows_them(owner, monkeypatch):
     """Redis's setup stopped at what it would install. Continue setup called its settings done, then used this
     computer's own address, which nobody had been shown."""
+    # What it would install, without asking PyPI: uv would, in a process of its own that no test guard sees.
+    package = {"name": "redis-mcp-server", "version": "1.0.0", "integrity": "sha256:x"}
+    lock = {**package, "kind": "pypi", "digest": "sha256:lock", "items": [{**package, "path": ""}]}
+    monkeypatch.setattr(packages, "resolve", lambda cfg, check=None: lock)
     secret_store._set_backend_for_tests(MemoryKeyring())
     try:
         facts.invalidate()
