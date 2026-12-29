@@ -367,6 +367,29 @@ def _left_out_note(scopes: project_memory.Scopes, project_id: str | None) -> str
     return ""
 
 
+def _readable(scopes: project_memory.Scopes, project_id: str | None):
+    """What this chat's searches and lists may take: a memory its project may recall (P5) that isn't held for the
+    person's review."""
+    return lambda memory: not memory_evo.on_hold(memory) and not scopes.left_out(memory, project_id)
+
+
+def _held_named(name: str) -> list[dict]:
+    """The memories held for review that have this very name (or alias), among those this chat may recall. The person
+    can still have one changed or deleted by saying its name; the model never reads it here."""
+    wanted = kg._normalize_subject(str(name or ""))  # noqa: SLF001
+    if not wanted:
+        return []
+    return [memory for memory in kg.held_for_review(accept=project_memory.Scopes().accept(_chat_project()))
+            if wanted in {kg._normalize_subject(said)  # noqa: SLF001
+                          for said in (memory["subject"], *(memory.get("aliases") or "").split(","))}]
+
+
+_MORE_HELD = ("Nothing changed: more than one memory held for review has that name. The person can change or delete them "
+              "in Knowledge › Review.")
+_HELD_HERE = "That memory is held for the person's review, so this can't use it until they decide in Knowledge › Review."
+_STAYS_HELD = "It stays held for review, so it isn't recalled until the person decides in Knowledge.\n"
+
+
 def _saved_in_chat() -> str:
     """The chat this save runs in, or ``""``; never an incognito one, which no memory names."""
     from row_bot.threads import incognito_state
@@ -430,6 +453,9 @@ def _save_memory(category: str, subject: str, content: str, tags: str = "") -> s
             ),
             "skip": "Already saved: nothing changed.",
         }[outcome.action]
+        if memory_evo.on_hold(kg.get_entity(outcome.entity_id)):
+            # What it says besides these words, or is called, waits for the person's review: the name is this call's.
+            return f"{heading}\n{_STAYS_HELD}ID: {outcome.entity_id}\nSubject: {subject.strip()}"
         return (
             f"{heading}\n"
             f"ID: {result.get('id', outcome.entity_id)}\n"
@@ -451,7 +477,14 @@ def _search_memory(query: str, category: str | None = None) -> str:
     # The category is chosen in the search too, so closer memories of other categories don't hide the one asked for.
     wanted = (lambda memory: memory.get("category", memory.get("entity_type", "")) == cat) if cat else None
     results = kg.retrieve_memory_candidates(query, top_k=10, threshold=0.3, diagnostics=how,
-                                            accept=scopes.accept(project_id), wanted=wanted)
+                                            accept=_readable(scopes, project_id), wanted=wanted)
+    # Said only when one held for review would have been found too: this search again, among those alone.
+    in_review = kg.held_for_review(cat, scopes.accept(project_id))
+    held = ""
+    if in_review:
+        ids = {memory["id"] for memory in in_review}
+        if kg.retrieve_memory_candidates(query, top_k=1, threshold=0.3, hops=0, accept=lambda m: m["id"] in ids):
+            held = f"\n{memory_evo.HELD_LEFT_OUT}"
     unsearched = ""
     if how.get("semantic_status") == "fallback":
         # The search by meaning failed, which the person can fix (T34): "nothing found" would be wrong, and matches
@@ -461,12 +494,12 @@ def _search_memory(query: str, category: str | None = None) -> str:
 
         unsearched = recall_fallback_words(how)
         # Only a memory this search covers (its category, this chat's project) can have been missed.
-        if not results and any(not scopes.left_out(saved, project_id)
+        if not results and any(_readable(scopes, project_id)(saved)
                                for saved in kg.iter_entities_snapshot(category or None)):
             return ("Error: Row-Bot couldn't search the saved memories by meaning, so one may exist that doesn't have "
-                    f"these words. {unsearched}")
+                    f"these words. {unsearched}{held}")
     if not results:
-        return "No memories found matching that query." + _left_out_note(scopes, project_id)
+        return "No memories found matching that query." + held + _left_out_note(scopes, project_id)
     kg.touch_recalled([m["id"] for m in results if m.get("id")])
     entries = []
     for m in results:
@@ -505,7 +538,7 @@ def _search_memory(query: str, category: str | None = None) -> str:
     found = compact_json(entries)
     if unsearched:
         found += f"\n\nFound by their words only, so others may be missing: {unsearched}"
-    return found + _left_out_note(scopes, project_id)
+    return found + held + _left_out_note(scopes, project_id)
 
 
 def _list_memories(category: str | None = None) -> str:
@@ -514,10 +547,11 @@ def _list_memories(category: str | None = None) -> str:
     project_id = _chat_project()
     # As in a search: another project's memories stay out of a project's chat (P5).
     scopes = project_memory.Scopes()
-    results = memory_db.list_memories(category=cat, accept=scopes.accept(project_id))
+    results = memory_db.list_memories(category=cat, accept=_readable(scopes, project_id))
+    held = f"\n{memory_evo.HELD_LEFT_OUT}" if kg.held_for_review(cat, scopes.accept(project_id)) else ""
     if not results:
-        return ("No memories stored yet." if not cat else f"No memories in category '{cat}'.") + _left_out_note(
-            scopes, project_id)
+        return ("No memories to list." if held else "No memories stored yet." if not cat
+                else f"No memories in category '{cat}'.") + held + _left_out_note(scopes, project_id)
     entries = []
     for m in results:
         entries.append({
@@ -528,8 +562,8 @@ def _list_memories(category: str | None = None) -> str:
             "tags": m["tags"],
             "updated": m["updated_at"][:16],
         })
-    return bounded(compact_json(entries), tool_name="list_memories", max_chars=_LIST_MEMORIES_CHARS) + _left_out_note(
-        scopes, project_id)
+    return bounded(compact_json(entries), tool_name="list_memories", max_chars=_LIST_MEMORIES_CHARS) + (
+        held + _left_out_note(scopes, project_id))
 
 
 def _update_memory(
@@ -541,9 +575,15 @@ def _update_memory(
     tags: str | None = None,
 ) -> str:
     """Replace a memory's text with *content*, and only text this chat was shown whole: a recall line can be a part
-    of it, and the person may have edited it since. Otherwise nothing changes, and the answer gives the whole text."""
+    of it, and the person may have edited it since. Otherwise nothing changes, and the answer gives the whole text.
+
+    One held for review is never shown, so what a chat says of it is added to it, and the person sees both there."""
     not_found = f"Memory '{memory_id}' not found. Use search_memory or list_memories to find the correct ID."
-    asked = False
+    if memory_db.get_memory(memory_id) is None and (held_ones := _held_named(memory_id)):
+        if len(held_ones) > 1:
+            return _MORE_HELD
+        memory_id = held_ones[0]["id"]
+    asked, said = False, content
     for _attempt in range(3):
         existing = memory_db.get_memory(memory_id)
         if existing is None:
@@ -553,10 +593,17 @@ def _update_memory(
             # As in a search: another project's memory isn't this chat's to read or change (P5).
             return not_found if project_id is not None else (
                 f"{not_found} Row-Bot couldn't read which project this chat is in just now.")
-        if _masks_added(content, existing["content"]):
+        whole = _was_shown_whole(existing)
+        unread = memory_evo.on_hold(existing) and not whole
+        if unread:
+            if _masks_added(said, ""):
+                return "Error: nothing was changed. [phone] and [email] stand for words recall leaves out."
+            content = existing["content"] if said.strip().lower() in existing["content"].lower() else kg.joined_text(
+                existing["content"], said.strip())
+        elif _masks_added(content, existing["content"]):
             return _not_changed(existing, "[phone] and [email] stand for words that were left out of what recall "
                                           "showed, and would have replaced them.")
-        if not _was_shown_whole(existing):
+        if not whole and not unread:
             return _not_changed(existing, "this chat hasn't been shown all of what it says now, and the update would "
                                           "have replaced all of it.")
         if not asked:
@@ -578,7 +625,7 @@ def _update_memory(
             named = "" if subject is None or memory_reconcile.is_user_subject(subject) else subject
             aliases = memory_reconcile.merged_aliases(existing.get("aliases") or "", f"{named},{aliases or ''}")
             subject = None
-        props = memory_evo.changed_in_chat_properties(existing, entity_type=entity_type)
+        props = memory_evo.changed_in_chat_properties(existing, entity_type=entity_type, unread=unread)
         result = memory_db.update_memory(memory_id, content, subject=subject, category=entity_type, aliases=aliases,
                                          tags=tags, properties=props, expected_updated_at=existing["updated_at"])
         if result is not None:
@@ -588,8 +635,11 @@ def _update_memory(
     old_status = memory_evo.normalize_status(memory_evo.get_properties(existing).get("status"))
     memory_evo.append_journal("changed_in_chat", entity_id=memory_id, actor="chat", reason="memory_tool_update",
                               source=result.get("source", "live"), old_status=old_status, new_status=props["status"])
+    if unread:
+        return (f"Memory updated successfully.\n{_STAYS_HELD}This was added to what it said, which isn't shown here "
+                f"until then.\nID: {result['id']}")
     waits = {"archived": "It stays archived, so it isn't recalled until the person restores it in Knowledge.\n",
-             "needs_review": "It stays held for review, so it isn't recalled until the person decides in Knowledge.\n"}
+             "needs_review": _STAYS_HELD}
     return (
         f"Memory updated successfully.\n{waits.get(props['status'], '')}"
         f"ID: {result['id']}\n"
@@ -599,21 +649,32 @@ def _update_memory(
     )
 
 
+def _settle_delete(arguments: dict) -> dict:
+    """The call with the ID of the one memory held for review that it names, so that its card shows the person which
+    one goes and the approval's record goes with it."""
+    given = str(arguments.get("memory_id") or "")
+    if memory_db.get_memory(given) is None and len(held_ones := _held_named(given)) == 1:
+        return {**arguments, "memory_id": held_ones[0]["id"]}
+    return arguments
+
+
 def _delete_memory(memory_id: str) -> str:
-    """Delete a memory by ID."""
+    """Delete a memory by ID, or one held for review by its name."""
+    memory_id = _settle_delete({"memory_id": memory_id})["memory_id"]
     if memory_db.delete_memory(memory_id):
         from row_bot.memory_traces import STAYS_IN_CHAT
 
         return f"Memory '{memory_id}' deleted. {STAYS_IN_CHAT}"
-    return f"Memory '{memory_id}' not found."
+    return _MORE_HELD if _held_named(memory_id) else f"Memory '{memory_id}' not found."
+
+
+_delete_memory.row_bot_settles = _settle_delete  # type: ignore[attr-defined]
 
 
 def _resolve_entity(name_or_id: str) -> dict | None:
-    """Resolve an entity by subject name (preferred) or hex ID, among those this chat may recall (P5)."""
-    project_id, scopes = _chat_project(), project_memory.Scopes()
-
-    def recallable(entity: dict) -> bool:
-        return not scopes.left_out(entity, project_id)
+    """Resolve an entity by subject name (preferred) or hex ID, among those this chat may recall (P5) that aren't
+    held for review."""
+    recallable = _readable(project_memory.Scopes(), _chat_project())
 
     # Try by name first (most common path for the agent)
     entity = kg.find_by_subject(entity_type=None, subject=name_or_id, accept=recallable)
@@ -624,6 +685,13 @@ def _resolve_entity(name_or_id: str) -> dict | None:
     if entity and recallable(entity):
         return entity
     return None
+
+
+def _not_resolved(name_or_id: str, what: str) -> str:
+    """Why an entity can't be used: held for review, or not found."""
+    if _held_named(name_or_id) or memory_evo.on_hold(kg.get_entity(name_or_id)):
+        return _HELD_HERE
+    return f"{what} '{name_or_id}' not found. Use search_memory or list_memories to find the correct name or ID."
 
 
 # Names for the person themselves. Linking to one links to the canonical "User" entity, made the first
@@ -658,14 +726,14 @@ def _link_memories(source_id: str, target_id: str, relation_type: str) -> str:
             time.sleep(0.5)
             source_entity = _resolve_end(source_id)
         if not source_entity:
-            return f"Error: source entity '{source_id}' not found. Use search_memory or list_memories to find the correct name or ID."
+            return f"Error: {_not_resolved(source_id, 'source entity')}"
         if not target_entity:
             # Retry once after a short delay — the entity may have been
             # created by a parallel tool call in the same batch.
             time.sleep(0.5)
             target_entity = _resolve_end(target_id)
         if not target_entity:
-            return f"Error: target entity '{target_id}' not found. Use search_memory or list_memories to find the correct name or ID."
+            return f"Error: {_not_resolved(target_id, 'target entity')}"
 
         rel = kg.add_relation(source_entity['id'], target_entity['id'], relation_type)
         if rel:
@@ -684,15 +752,16 @@ def _explore_connections(entity_id: str, hops: int = 1) -> str:
     try:
         entity = _resolve_entity(entity_id)
         if not entity:
-            return f"Entity '{entity_id}' not found. Use search_memory or list_memories to find the correct name or ID."
+            return _not_resolved(entity_id, "Entity")
 
         resolved_id = entity['id']
         hops = max(1, min(hops, 3))  # cap at 3 to prevent huge traversals
         neighbors = kg.get_neighbors(resolved_id, hops=hops)
         relations = kg.get_relations(resolved_id)
-        # As in a search: another project's memories stay out of a project's chat (P5).
+        # As in a search: another project's memories stay out of a project's chat (P5), and those held for review.
         project_id, scopes = _chat_project(), project_memory.Scopes()
-        hidden = {n["id"] for n in neighbors if scopes.left_out(n, project_id)}
+        held = any(memory_evo.on_hold(n) and not scopes.left_out(n, project_id) for n in neighbors)
+        hidden = {n["id"] for n in neighbors if not _readable(scopes, project_id)(n)}
         neighbors = [n for n in neighbors if n["id"] not in hidden]
         relations = [rel for rel in relations if rel["peer_id"] not in hidden]
 
@@ -721,6 +790,8 @@ def _explore_connections(entity_id: str, hops: int = 1) -> str:
 
         if not relations and not neighbors:
             parts.append("\nNo connections found. Use link_memories to create relationships.")
+        if held:
+            parts.append(f"\n{memory_evo.HELD_LEFT_OUT}")
 
         # Include Mermaid diagram for visual context
         mermaid = kg.to_mermaid(resolved_id, hops=hops, max_nodes=15, leave_out=hidden)

@@ -36,7 +36,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 
 - **See what Row-Bot remembers, as it happens** - when Row-Bot saves a memory in a chat, the chat shows
   **Remembered** with its name, **Edit** and **Undo**. A reply lists the memories it used; **Hold for review** stops
-  one being recalled until you check it.
+  one being recalled until you check it. Until then the model only hears that something is held when it searches your
+  memories, never the memory's name or words. You still see it in Knowledge, and can ask for it to be changed or deleted
+  by its name.
 - **Forget what a chat taught** - a chat's **⋯** menu has **Forget what Row-Bot learned from this chat…**. It counts
   the memories before you decide, and you can bring them back for 30 days or delete the copy sooner. Some memories
   saved before 5.6 don't record their chat, and the review says how many. The chat itself, earlier backups and notes you

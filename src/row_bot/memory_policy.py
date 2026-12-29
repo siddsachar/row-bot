@@ -529,6 +529,7 @@ def build_auto_recall(
     try:
         import row_bot.knowledge_graph as kg
         from row_bot import project_memory
+        from row_bot.memory_evolution import on_hold
 
         retrieve_started = perf_counter()
         if kg.count_entities() <= 0:
@@ -550,6 +551,11 @@ def build_auto_recall(
             diagnostics=retrieval_diagnostics,
             accept=scopes.accept(project_id),
         )
+        # One held for review is turned down below, with its reason; no link names it either.
+        held = {candidate.get("subject", "") for candidate in candidates if on_hold(candidate)}
+        for candidate in candidates if held else ():
+            candidate["relations"] = [link for link in candidate.get("relations") or []
+                                      if not held & {link.get("from"), link.get("to")}]
         retrieve_ms = (perf_counter() - retrieve_started) * 1000.0
         trace.update(retrieval_diagnostics)
         if retrieval_diagnostics.get("semantic_status") in {"used", "no_matches"}:

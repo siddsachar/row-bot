@@ -921,10 +921,12 @@ def _dedup_and_save(
                     # merging.  Reuse the same LLM-based check that the live
                     # memory tool uses to prevent conflicting facts.
                     try:
+                        from row_bot.memory_evolution import on_hold
                         from row_bot.tools.memory_tool import _check_contradiction
                         # Without ``invoke`` this runs on the extraction worker,
                         # outside any turn, so the check uses the default model (D1).
-                        conflict = _check_contradiction(old_content, content, subject,
+                        # One held for review is read by no model: both stand in it until the person decides.
+                        conflict = None if on_hold(existing) else _check_contradiction(old_content, content, subject,
                             **strict, **({"invoke":invoke} if invoke is not None else {}))
                         if conflict:
                             try:

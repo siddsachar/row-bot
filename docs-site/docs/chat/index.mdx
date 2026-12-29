@@ -44,7 +44,7 @@ A chat shows when Row-Bot saves a memory and which saved memories a reply brough
 - **Remembered** appears when Row-Bot saves a memory while it answers, with the memory's name. **Edit** opens the memory. **Undo** forgets it at once, and **Redo** brings it back for up to 10 minutes, unless Row-Bot restarts.
 - **Updated memory** means the save changed a memory you already had, and **Already remembered** that nothing changed. Both offer **Edit** only, because Undo would remove more than the chat added.
 - **Used 3 memories**, under a reply, opens the list of memories Row-Bot recalled for it. When an earlier reply in the chat had already recalled some, it says **Recalled 3 memories this turn** and lists only the new ones.
-- In that list, **Hold for review** stops a memory being recalled in any chat until you check it in Knowledge › **Review**; the notice offers **Undo**. **Open** shows the memory, so you can edit it.
+- In that list, **Hold for review** stops a memory being recalled in any chat until you check it in Knowledge › **Review**; the notice offers **Undo**. When Row-Bot searches your memories meanwhile, the model hears only that one is held, not its name or what it says. You can still ask it to change or delete that memory by its name: a change is added to what the memory says, and it stays held. **Open** shows the memory, so you can edit it.
 
 Row-Bot also reads your chats for useful facts later, while you're away. Those saves show no **Remembered** in the chat; find them in [Knowledge](/docs/knowledge/).
 

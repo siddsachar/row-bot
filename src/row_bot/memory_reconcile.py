@@ -146,6 +146,12 @@ def _comparable(memory: NewMemory) -> Callable[[dict], bool]:
     return comparable
 
 
+def _on_hold(entity: dict) -> bool:
+    from row_bot.memory_evolution import on_hold
+
+    return on_hold(entity)
+
+
 def candidates_for(memory: NewMemory) -> list[dict]:
     """The saved memories a new fact is compared with: the one with its name, then the closest in meaning.
 
@@ -402,7 +408,12 @@ def plan(memories: list[NewMemory], *, invoke: Callable[[str], str] | None = Non
         elif not candidates and not is_user_subject(memory.subject):
             planned.append(("add", memory, None, memory.subject.strip()))
         else:
-            pending.append((memory, candidates))
+            # What waits for the person's review is compared here, by its words, and never shown to a model.
+            candidates = [entity for entity in candidates if not _on_hold(entity)]
+            if candidates or is_user_subject(memory.subject):
+                pending.append((memory, candidates))
+            else:
+                planned.append(("add", memory, None, memory.subject.strip()))
     for start in range(0, len(pending), RECONCILE_BATCH):
         batch = pending[start:start + RECONCILE_BATCH]
         decisions = _decide(batch, invoke=invoke, purpose=purpose, today=today)
@@ -536,6 +547,9 @@ def apply(planned: list[tuple[str, NewMemory, dict | None, str]], *, actor: str 
                 high_authority=actor == "manual",
             )
             project_memory.keep_scope(properties, target)
+            if _on_hold(target):  # Saying it again, or more of it, is not the review it waits for.
+                properties.update({key: kept for key, kept in memory_evo.get_properties(target).items()
+                                   if key in ("status", "review_reason", "review_candidate")})
             text = value if action == "update" else (target.get("description") or "")
             # A memory known only from Google that the person (or another source) now states too is theirs from now
             # on: disconnecting Google no longer deletes it (A1).
