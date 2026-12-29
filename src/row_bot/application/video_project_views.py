@@ -66,7 +66,8 @@ def change_video_project(project_id: str, body: dict[str, Any]) -> dict[str, Any
         version = video_projects.change(project, by="you", base=int(body["base"]), scenes=list(body["scenes"]),
                                         title=body.get("title") or None, music=music,
                                         music_volume=body.get("music_volume"),
-                                        captions=body.get("captions"), brand=body.get("brand"),
+                                        captions=body.get("captions"), silent=body.get("silent"),
+                                        brand=body.get("brand"),
                                         voice=body.get("voice"), note=body.get("note") or "Edited in the panel",
                                         cast=None if body.get("cast") is None
                                         else {item["name"]: item["voice"] for item in body["cast"]},

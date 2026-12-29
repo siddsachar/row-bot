@@ -14,6 +14,7 @@ import {
   Square,
   StepBack,
   StepForward,
+  VolumeX,
 } from 'lucide-react';
 import { clientError } from '../../api/errors';
 import type {
@@ -416,15 +417,18 @@ export default function VideoPanel({
   const save = () => {
     if (!view || !edited) return undefined;
     // Only the voices the person changed: each is kept with its character in Library › Media.
-    const before = draftOf(view).cast;
+    const before = draftOf(view);
     const cast = Object.entries(edited.cast)
-      .filter(([name, voice]) => voice && before[name] !== voice)
+      .filter(([name, voice]) => voice && before.cast[name] !== voice)
       .map(([name, voice]) => ({ name, voice }));
     return actThenMake(() =>
       controller.changeVideoProject(projectId, {
         base: view.number,
         scenes: edited.scenes,
         captions: edited.captions,
+        ...((edited.silent ?? before.silent) !== before.silent
+          ? { silent: edited.silent }
+          : {}),
         brand: edited.brand,
         voice: edited.voice,
         ...(edited.musicFrom
@@ -575,9 +579,10 @@ export default function VideoPanel({
     : null;
   const makes = scenes.map((scene) => scene.made ?? '');
   const speakers = speakersOf(edited);
+  const silent = edited.silent ?? false;
   const speakerList = `video-speakers-${projectId}`;
   const music = musicWords(view);
-  const sections = view.music === 'fit' ? musicSections(scenes) : [];
+  const sections = music && view.music === 'fit' ? musicSections(scenes) : [];
   const partial = view.status === 'made' && makes.includes('reused');
   // Footage still to make (an AI shot) is Row-Bot's: Make asks it in the chat.
   const make = () =>
@@ -655,6 +660,12 @@ export default function VideoPanel({
               {total !== null && ` · about ${clockWords(total)}`}
               {` · ${approved} of ${scenes.length} approved`}
             </span>
+            {view.silent && (
+              <span className="video-storyboard-music">
+                <VolumeX size={12} aria-hidden />
+                No sound
+              </span>
+            )}
             {music && (
               <span className="video-storyboard-music">
                 <Music size={12} aria-hidden />
@@ -810,6 +821,7 @@ export default function VideoPanel({
             scenes={edited.scenes}
             shown={scenes}
             captions={edited.captions}
+            silent={silent}
             shape={shape}
             storyboard={storyboard}
             projectId={projectId}
@@ -886,7 +898,7 @@ export default function VideoPanel({
           aria-label="Voice for this video"
           className="video-voice"
           value={edited.voice}
-          disabled={!latest}
+          disabled={!latest || silent}
           onChange={(event) => edit({ ...edited, voice: event.target.value })}
         >
           <option value="">Brand kit's voice</option>
@@ -949,8 +961,10 @@ export default function VideoPanel({
         conversationId={conversationId}
         value={edited.music}
         from={edited.musicFrom}
+        silent={silent}
         disabled={!latest}
         onChange={(music, from) => edit({ ...edited, music, musicFrom: from })}
+        onSilent={(next) => edit({ ...edited, silent: next })}
         onError={setError}
       />
       {speakers.length > 0 && (
@@ -962,7 +976,7 @@ export default function VideoPanel({
               <Select
                 aria-label={`${name}'s voice`}
                 value={edited.cast[name] ?? ''}
-                disabled={!latest}
+                disabled={!latest || silent}
                 onChange={(event) =>
                   edit({
                     ...edited,
@@ -990,7 +1004,7 @@ export default function VideoPanel({
         <VideoTimeline
           scenes={edited.scenes}
           made={scenes}
-          narration={view.narration}
+          narration={view.silent ? '' : view.narration}
           music={music}
           sections={sections}
           url={url}

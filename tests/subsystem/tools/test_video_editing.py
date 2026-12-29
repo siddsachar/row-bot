@@ -247,6 +247,14 @@ def test_voice_lines_and_ducked_music_are_mixed_on_the_made_picture_at_one_loudn
     assert final[-1] == "file:output.mp4" and "aac" in final
 
 
+def test_a_muted_video_is_made_with_no_sound_track_not_even_its_own():
+    plan = build_plan([InputVideo(path="input-1.mp4", info=HD)], parse_steps([{"op": "trim", "start": 1}]),
+                      "output.mp4", mute=True)
+    assert HD.has_audio and not plan.has_audio and plan.mix is None
+    assert "-an" in plan.args and plan.args.count("-map") == 1
+    assert plan.graph.rstrip("\n").count("anullsink") == 1, "its own sound is read and dropped"
+
+
 def test_a_projects_scenes_are_cut_in_order_with_speed_zoom_card_caption_and_their_voice_at_each_start():
     """5.3.1 B3: a video project renders in one run; each scene is a piece of one of the inputs."""
     from row_bot.video_editing import SceneCut, Step

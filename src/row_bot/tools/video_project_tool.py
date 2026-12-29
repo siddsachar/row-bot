@@ -77,6 +77,8 @@ class _VideoInput(BaseModel):
                                                             "lines; '' none.")
     captions: bool | None = None
     voice_lines: bool | None = None
+    silent: bool | None = Field(default=None, description="No sound at all. Set true when they ask for a silent video "
+                                                          "or for no voice and no music.")
     aspect: Literal["", "16:9", "1:1", "9:16", "4:5"] | None = None
     brand: bool | None = Field(default=None, description="Use the brand kit (default true).")
     voice: str | None = Field(default=None, description="One of Row-Bot's own voices, e.g. af_heart; '' the kit's, "
@@ -358,7 +360,8 @@ def _publish(project, platforms: list[str], number: int | None, title: str, desc
 def _video(action: str = "status", project: str = "", title: str = "", scenes: list | None = None,
            recording: str = "",
            music: str | None = None, music_volume: float | None = None, narration: str | None = None,
-           captions: bool | None = None, voice_lines: bool | None = None, note: str = "", version: int | None = None, aspect: str | None = None,
+           captions: bool | None = None, voice_lines: bool | None = None, silent: bool | None = None,
+           note: str = "", version: int | None = None, aspect: str | None = None,
            shape: str | None = None, brand: bool | None = None, voice: str | None = None,
            voice_speed: float | None = None, framing: str | None = None, caption_style: str | None = None,
            music_mood: str | None = None, logline: str | None = None, cast: dict | None = None,
@@ -391,7 +394,7 @@ def _video(action: str = "status", project: str = "", title: str = "", scenes: l
             found = video_projects.create(conversation, title, raw, music=music or "",
                                           music_volume=0.3 if music_volume is None else music_volume,
                                           narration=narration or "",
-                                          captions=captions, voice_lines=voice_lines is not False,
+                                          captions=captions, voice_lines=voice_lines is not False, silent=bool(silent),
                                           aspect=aspect or "", brand=brand is not False, by="row-bot",
                                           note=note, voice=voice or "", voice_speed=voice_speed,
                                           logline=logline or "", approvals=(approved := []), cast=cast,
@@ -403,12 +406,14 @@ def _video(action: str = "status", project: str = "", title: str = "", scenes: l
             return _make(found, None, approved) + _kept(kept)
         found = video_projects.get(project, conversation)
         if found is None:
-            return f"{project or 'That'} isn't a video project in this chat: use action create."
+            here = [f'{item.project_id} "{item.title}"' for item in video_projects.list_projects(conversation)[:5]]
+            return (f"{project or 'That'} isn't a video project in this chat: "
+                    + (f"here are {', '.join(here)}." if here else "use action create."))
         if action == "change":
             storyboard = video_projects.storyboard(found.latest)
             changed = video_projects.change(found, by="row-bot", note=note, scenes=raw if scenes is not None else None,
                                             title=title or None, music=music, music_volume=music_volume, narration=narration,
-                                            captions=captions, voice_lines=voice_lines, aspect=aspect,
+                                            captions=captions, voice_lines=voice_lines, silent=silent, aspect=aspect,
                                             brand=brand, voice=voice, voice_speed=voice_speed, logline=logline,
                                             approvals=(approved := []), cast=cast, music_mood=music_mood,
                                             on_beat=on_beat, kept=(kept := []), look=look)

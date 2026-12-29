@@ -304,7 +304,11 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   edit, and a model that sees images watches it as frames with their times, and hears what's said with the speech
   model on this computer. The speech model downloads only after you agree.
 - **The finished-video check watches motion** - when Row-Bot makes or edits a video, its check also looks at a few
-  short stretches with your vision model for stutter, freezes, jumps and words on screen too briefly to read.
+  short stretches with your vision model for stutter, freezes and words on screen too briefly to read. A jump is
+  measured from the frames and named at its exact time.
+- **No sound is a choice** - ask for a silent video, or turn on **No sound** beside the music in the Video panel. The
+  video is made without any sound, its check takes that as wished, and its lines and music are kept for when you turn
+  it off.
 - **Titles and captions no longer cover each other** - in a tall, square or 4:5 video, a scene's title could sit under
   its caption, so neither could be read. The title now moves up to make room, and the check of a finished video says
   so if the two ever meet.

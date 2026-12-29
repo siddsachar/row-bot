@@ -13,7 +13,7 @@ import pytest
 
 from row_bot import video_check
 from row_bot.video_check import Footage, Measures, Render
-from row_bot.video_editing import InputVideo, SceneCut, Step, VideoInfo, build_plan
+from row_bot.video_editing import InputVideo, SceneCut, Step, TextBox, VideoInfo, build_plan
 from tests.helpers.media_files import video
 
 pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
@@ -65,6 +65,12 @@ def test_one_read_measures_loudness_and_true_peak_black_still_and_jumping_stretc
         "[scdet @ 000001c62f4dd980] lavfi.scd.score: 36.256, lavfi.scd.time: 3\n" + _ebur128("-21.8", "-17.6")
         + "black_start:2 black_end:4 black_duration:2\n", MINUTE)
     assert (read.loudness, read.peak, read.black, read.jumps) == (-21.8, -17.6, [(2.0, 4.0)], [(3.0, 36.256)])
+
+
+def test_the_read_says_how_much_each_frame_differs_from_the_one_before_it():
+    printed = ("frame:0    pts:0       pts_time:0\nlavfi.scd.mafd=0.000\n"
+               "frame:1    pts:512     pts_time:0.0333333\nlavfi.scd.mafd=0.042\n")
+    assert video_check.read_measures("", WIDE, steps=printed).steps == [(0.0, 0.0), (0.0333333, 0.042)]
 
 
 def test_a_quiet_mix_a_loud_one_and_peaks_that_clip_need_fixing():
@@ -311,6 +317,96 @@ def test_pictures_and_recordings_arent_watched_moving_and_a_video_with_no_scenes
     assert video_check.motion_stretches(None, FINE, 30.0) == [], "a video with no scenes: only what was flagged"
 
 
+def _steps(sizes) -> Measures:
+    """A read of a video at 30 frames a second whose frames differ by these sizes."""
+    return Measures(loudness=None, peak=None, steps=[(round(index / 30, 4), size) for index, size in enumerate(sizes)])
+
+
+@pytest.mark.parametrize(("sizes", "at"), [
+    ([0.04] * 150, None),  # Rolling evenly.
+    ([0.04] * 60 + [0.56] + [0.04] * 60, 60),  # One leap.
+    ([0.0] * 60 + [0.6] * 60, None),  # It starts to move.
+    ([0.0, 0.6] * 60, None),  # Drawn at half the rate: every second frame is held.
+    ([0.0] * 60 + [0.5, 0.6, 0.5] + [0.0] * 60, None),  # A quick move.
+    ([0.001] * 60 + [0.1] + [0.001] * 60, None),  # Too small to see.
+], ids=["even", "leap", "start", "held", "quick", "tiny"])
+def test_a_skip_is_one_step_far_larger_than_those_around_it(sizes, at):
+    expected = [] if at is None else [(round((at - 1) / 30, 4), round(at / 30, 4))]
+    assert video_check.skips(None, _steps(sizes)) == expected
+
+
+def test_a_skip_at_a_cut_on_a_card_or_in_a_recording_isnt_one():
+    sizes = [0.04] * 360
+    for frame in (90, 120, 200):  # At the cut to the card (3 s), on the card (4 s), in scene 3 (6.7 s).
+        sizes[frame] = 5.0
+    render = _render(FIVE, FIVE_SCENES)
+    assert video_check.skips(render, _steps(sizes)) == [(round(199 / 30, 4), round(200 / 30, 4))]
+    recorded = replace(render, footage=[Footage(actions=((1.0, 1.4, "click", 0.1, 0.1, 0.1, 0.1, "link"),))] * 5)
+    assert video_check.skips(recorded, _steps(sizes)) == [], "a recording's pages change at once"
+
+
+@pytest.fixture
+def pairs(monkeypatch):
+    """The two frames a skip is between: a ball that is elsewhere in the second, or (``words``) new words low in it."""
+    import io
+
+    from PIL import Image, ImageDraw
+
+    from row_bot import video_watch
+
+    def shown(words: bool):
+        def taken(_ffmpeg, _source, _key, times, _width, **_options):
+            pictures = []
+            for index, moment in enumerate(times):
+                image = Image.new("RGB", (640, 360), (200, 220, 230))
+                left = 60 if words or not index else 460
+                ImageDraw.Draw(image).ellipse((left, 100, left + 60, 160), fill=(220, 110, 30))
+                if words and index:
+                    ImageDraw.Draw(image).rectangle((200, 300, 440, 340), fill=(0, 0, 0))
+                out = io.BytesIO()
+                image.save(out, "PNG")
+                pictures.append((moment, out.getvalue()))
+            return pictures
+        monkeypatch.setattr(video_watch, "timed_frames", taken)
+
+    return shown
+
+
+def test_a_measured_skip_the_vision_model_calls_a_jump_is_named_at_its_measured_time(pairs, monkeypatch):
+    pairs(words=False)
+    vision = _Vision("", moving="JUMP: the ball, from the left to the right.")
+    monkeypatch.setattr("row_bot.vision_runtime.get_vision_service", lambda: vision)
+    sizes = [0.04] * 200 + [0.56] + [0.04] * 159
+    render = _render(FIVE, FIVE_SCENES)
+
+    [found] = video_check.skip_looks(object(), "made.mp4", render, _steps(sizes))
+
+    assert found == video_check.Finding(
+        "Check scene 3 · 0:06.7: the picture jumps from one frame to the next (measured): the ball, from the left to "
+        "the right.", fix=False)
+    [(images, _question)] = vision.watched
+    assert [label for _data, label in images] == ["the frame before", "the next frame"], "two pictures, not a sheet"
+
+    for answer in ("CUT", "WORDS: a caption", "FINE, a light goes on", "I can't tell.", "Vision analysis failed: x"):
+        vision.moving = answer
+        assert video_check.skip_looks(object(), "made.mp4", render, _steps(sizes)) == [], answer
+    vision.watched.clear()
+    strong = replace(_steps(sizes), jumps=[(6.7, 30.0)])
+    assert video_check.skip_looks(object(), "made.mp4", render, strong) == [] and vision.watched == [], \
+        "a jump the read names by itself isn't named twice"
+
+
+def test_a_caption_changing_is_no_skip_and_nobody_is_asked(pairs, monkeypatch):
+    pairs(words=True)
+    vision = _Vision("", moving="JUMP: the words")
+    monkeypatch.setattr("row_bot.vision_runtime.get_vision_service", lambda: vision)
+    render = _render(FIVE, FIVE_SCENES)
+    words = TextBox(x=200, y=300, width=240, height=40, start=6.65, end=8.0, kind="caption")
+    render.plan.texts.append(words)
+    steps = _steps([0.04] * 200 + [0.9] + [0.04] * 159)
+    assert video_check.skip_looks(object(), "made.mp4", render, steps) == [] and vision.watched == []
+
+
 @pytest.fixture
 def frames_taken(tmp_path, monkeypatch):
     """A fake ffmpeg for ``video_watch``: each read saves a small real JPEG for each frame it selects; reads are
@@ -400,9 +496,8 @@ def test_what_the_vision_model_sees_moving_badly_is_worth_a_look_and_never_holds
 
     [(images, question)] = vision.watched
     assert images == SHEETS, "one look at every stretch's sheet, labelled"
-    assert "2-second stretch" in question and "4 frames a second" in question
-    assert all(words in question for words in ("stutter", "no cut is meant", "freeze", "warp or melt",
-                                               "too briefly to read", "reply OK"))
+    assert "2-second stretch" in question and "4 frames a second" in question and "in one line" in question
+    assert all(words in question for words in ("stutter", "freeze", "warp or melt", "too briefly to read", "reply OK"))
     assert [(item.line, item.fix) for item in found] == [
         ("Check scene 2 · 0:02.1: the hand stutters as it turns", False),
         ("Check 0:00.6: the title shows too briefly to read", False)]
@@ -411,11 +506,19 @@ def test_what_the_vision_model_sees_moving_badly_is_worth_a_look_and_never_holds
     assert 'for example "scene 2 · 0:04.5: the hand stutters"' in question
 
     # A video with no scenes: its tiles say only their time, and qwen numbered the tile first (23 Dec).
-    vision.moving = "tile 2 · 0:03.3: the grey square jumps from small to full size"
+    vision.moving = "tile 2 · 0:03.3: the grey square melts into the wall"
     plain = [(b"sheet", "0:02–0:04, around a jump in the picture")]
     assert [item.line for item in video_check.motion_look(plain)] == [
-        "Check 0:03.3: the grey square jumps from small to full size"]
+        "Check 0:03.3: the grey square melts into the wall"]
     assert 'for example "0:04.5: the hand stutters"' in vision.watched[-1][1]
+
+    # A jump is measured, never guessed from frames a quarter of a second apart (U103, 29 Dec).
+    vision.moving = ("scene 2 · 0:03.8: the ball jumps back to the left edge of the frame\n"
+                     "scene 2 · 0:04.6: the ball skips to the left\nscene 1 · 0:01: the hand warps")
+    assert [item.line for item in video_check.motion_look(SHEETS)] == ["Check scene 1 · 0:01: the hand warps"]
+    vision.moving = "scene 2 · 0:03.8: the ball jumps back to the left edge of the frame"
+    assert [item.line for item in video_check.motion_look(SHEETS)] == [
+        "Motion: watched scene 1 · 0:00–0:02, scene 2 · 0:01.5–0:03 at 4 frames a second; nothing moved badly."]
 
     vision.moving = "OK."
     assert [item.line for item in video_check.motion_look(SHEETS)] == [
