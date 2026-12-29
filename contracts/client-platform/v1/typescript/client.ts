@@ -3009,6 +3009,7 @@ export type LearningChangeTest = {
 };
 export type LearningChangeView = {
   "agent_saved"?: boolean;
+  "can_turn_on"?: boolean;
   "change": "lesson" | "way_of_working" | "skill";
   "created_at": string;
   "diff"?: string;
@@ -3280,6 +3281,7 @@ export type LearningLessonView = {
   "status": "not_tested" | "testing" | "tested_better" | "tested_not_better" | "in_use" | "off" | "removed";
   "text": string;
   "title": string;
+  "turn_on"?: "yes" | "source_gone" | null;
   "updated_at": string;
   "used"?: number;
 };
@@ -4578,6 +4580,7 @@ export type PlanReview = {
   "items": Array<PlanReviewItem>;
   "lines": Array<string>;
   "summary": string;
+  "total"?: number | null;
 };
 export type PlanReviewItem = {
   "integrity": string;
@@ -6136,8 +6139,8 @@ export type StopPayload = {
   "generation_id"?: string | null;
 };
 export type StorageAreaView = {
-  "action": "free_up" | "move" | "open" | "learning" | "sandboxes";
-  "area_id": "chats" | "models" | "learning" | "sandboxes" | "videos" | "backups" | "logs" | "documents" | "duplicates";
+  "action": "free_up" | "move" | "open" | "apps" | "learning" | "sandboxes";
+  "area_id": "chats" | "models" | "apps" | "learning" | "sandboxes" | "videos" | "backups" | "logs" | "documents" | "duplicates";
   "explanation": string;
   "folder": string;
   "label": string;
@@ -9282,7 +9285,7 @@ export type LazyContent = {
   "next_cursor": string | null;
 };
 export type LearningCommand = {
-  "action": "turn_on" | "turn_off" | "pause" | "resume" | "delete_data" | "opt_out" | "opt_in" | "teach" | "undo_teach" | "answer_download" | "train_now" | "stop_training" | "continue_training" | "discard_training" | "use_recommended" | "start_download" | "stop_download" | "cancel_download" | "remove_engine" | "delete_starting_model" | "make_ready" | "choose_runtime" | "compare_version" | "stop_compare" | "use_version" | "keep_version" | "keep_not_now" | "undo_use" | "export_version" | "delete_version" | "save_advanced" | "reset_advanced" | "retrain_without" | "dismiss" | "review_version" | "use_smaller_model" | "change_starting_model" | "test_change" | "use_change" | "undo_change" | "not_now_change" | "dont_suggest_change" | "edit_change" | "test_lesson" | "delete_lesson" | "undo_method" | "answer_question" | "dismiss_question" | "close_intro" | "hf_sign_in" | "hf_cancel_sign_in" | "hf_sign_out" | "hf_choose_model" | "hf_choose_flavor" | "hf_set_cap" | "hf_start" | "hf_cancel" | "check_model" | "stop_model_check" | "forget_model" | "hf_check_now";
+  "action": "turn_on" | "turn_off" | "pause" | "resume" | "delete_data" | "opt_out" | "opt_in" | "teach" | "undo_teach" | "answer_download" | "train_now" | "stop_training" | "continue_training" | "discard_training" | "use_recommended" | "start_download" | "stop_download" | "cancel_download" | "remove_engine" | "delete_starting_model" | "make_ready" | "choose_runtime" | "compare_version" | "stop_compare" | "use_version" | "keep_version" | "keep_not_now" | "undo_use" | "export_version" | "delete_version" | "save_advanced" | "reset_advanced" | "retrain_without" | "dismiss" | "review_version" | "use_smaller_model" | "change_starting_model" | "test_change" | "use_change" | "undo_change" | "not_now_change" | "dont_suggest_change" | "edit_change" | "turn_on_change" | "test_lesson" | "delete_lesson" | "undo_method" | "answer_question" | "dismiss_question" | "close_intro" | "hf_sign_in" | "hf_cancel_sign_in" | "hf_sign_out" | "hf_choose_model" | "hf_choose_flavor" | "hf_set_cap" | "hf_start" | "hf_cancel" | "check_model" | "stop_model_check" | "forget_model" | "hf_check_now";
   "advanced"?: LearningAdvancedValues | null;
   "answer"?: string;
   "cap_usd"?: number | null;
@@ -10659,7 +10662,7 @@ export type SpeechModelsView = {
   "talk_engine": string;
 };
 export type StorageFreeUp = {
-  "area_id": "chats" | "models" | "learning" | "sandboxes" | "videos" | "backups" | "logs" | "documents" | "duplicates";
+  "area_id": "chats" | "models" | "apps" | "learning" | "sandboxes" | "videos" | "backups" | "logs" | "documents" | "duplicates";
   "deleted_on"?: string;
   "edited_in_vault"?: Array<string>;
   "goes": Array<StorageFreeUpItem>;
@@ -16737,6 +16740,7 @@ const wireDefs: Record<string, any> = {
 "description": "A change Learning drafted (UX \u00a74, \u00a77): waiting to be tested, testing, ready, edited (test again before\nusing), in use (with Undo) or not used.",
 "properties": {
 "agent_saved": {"default":false,"title":"Agent Saved","type":"boolean"},
+"can_turn_on": {"default":false,"title":"Can Turn On","type":"boolean"},
 "change": {"enum":["lesson","skill","way_of_working"],"title":"Change","type":"string"},
 "created_at": {"maxLength":64,"title":"Created At","type":"string"},
 "diff": {"default":"","maxLength":6000,"title":"Diff","type":"string"},
@@ -17187,6 +17191,7 @@ const wireDefs: Record<string, any> = {
 "status": {"enum":["in_use","not_tested","off","removed","tested_better","tested_not_better","testing"],"title":"Status","type":"string"},
 "text": {"maxLength":600,"title":"Text","type":"string"},
 "title": {"maxLength":200,"title":"Title","type":"string"},
+"turn_on": {"anyOf":[{"enum":["source_gone","yes"],"type":"string"},{"type":"null"}],"default":null,"title":"Turn On"},
 "updated_at": {"maxLength":64,"title":"Updated At","type":"string"},
 "used": {"default":0,"minimum":0,"title":"Used","type":"integer"},
 },
@@ -19500,6 +19505,7 @@ const wireDefs: Record<string, any> = {
 "items": {"items":{"$ref":"#/$defs/PlanReviewItem"},"maxItems":200,"title":"Items","type":"array"},
 "lines": {"items":{"maxLength":256,"type":"string"},"maxItems":8,"title":"Lines","type":"array"},
 "summary": {"maxLength":256,"title":"Summary","type":"string"},
+"total": {"anyOf":[{"minimum":0,"type":"integer"},{"type":"null"}],"default":null,"title":"Total"},
 },
 "required": ["digest","items","lines","summary"],
 "title": "PlanReview",
@@ -22294,8 +22300,8 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "description": "One area of Settings \u203a Storage (S1); ``size_bytes`` is None until its first sum finishes.",
 "properties": {
-"action": {"enum":["free_up","learning","move","open","sandboxes"],"title":"Action","type":"string"},
-"area_id": {"enum":["backups","chats","documents","duplicates","learning","logs","models","sandboxes","videos"],"title":"Area Id","type":"string"},
+"action": {"enum":["apps","free_up","learning","move","open","sandboxes"],"title":"Action","type":"string"},
+"area_id": {"enum":["apps","backups","chats","documents","duplicates","learning","logs","models","sandboxes","videos"],"title":"Area Id","type":"string"},
 "explanation": {"maxLength":300,"title":"Explanation","type":"string"},
 "folder": {"maxLength":4096,"title":"Folder","type":"string"},
 "label": {"maxLength":80,"title":"Label","type":"string"},
@@ -28186,7 +28192,7 @@ const wireSchemas: Record<string, any> = {
 "LearningCommand": {
 "additionalProperties": false,
 "properties": {
-"action": {"enum":["answer_download","answer_question","cancel_download","change_starting_model","check_model","choose_runtime","close_intro","compare_version","continue_training","delete_data","delete_lesson","delete_starting_model","delete_version","discard_training","dismiss","dismiss_question","dont_suggest_change","edit_change","export_version","forget_model","hf_cancel","hf_cancel_sign_in","hf_check_now","hf_choose_flavor","hf_choose_model","hf_set_cap","hf_sign_in","hf_sign_out","hf_start","keep_not_now","keep_version","make_ready","not_now_change","opt_in","opt_out","pause","remove_engine","reset_advanced","resume","retrain_without","review_version","save_advanced","start_download","stop_compare","stop_download","stop_model_check","stop_training","teach","test_change","test_lesson","train_now","turn_off","turn_on","undo_change","undo_method","undo_teach","undo_use","use_change","use_recommended","use_smaller_model","use_version"],"title":"Action","type":"string"},
+"action": {"enum":["answer_download","answer_question","cancel_download","change_starting_model","check_model","choose_runtime","close_intro","compare_version","continue_training","delete_data","delete_lesson","delete_starting_model","delete_version","discard_training","dismiss","dismiss_question","dont_suggest_change","edit_change","export_version","forget_model","hf_cancel","hf_cancel_sign_in","hf_check_now","hf_choose_flavor","hf_choose_model","hf_set_cap","hf_sign_in","hf_sign_out","hf_start","keep_not_now","keep_version","make_ready","not_now_change","opt_in","opt_out","pause","remove_engine","reset_advanced","resume","retrain_without","review_version","save_advanced","start_download","stop_compare","stop_download","stop_model_check","stop_training","teach","test_change","test_lesson","train_now","turn_off","turn_on","turn_on_change","undo_change","undo_method","undo_teach","undo_use","use_change","use_recommended","use_smaller_model","use_version"],"title":"Action","type":"string"},
 "advanced": {"anyOf":[{"$ref":"#/$defs/LearningAdvancedValues"},{"type":"null"}],"default":null},
 "answer": {"default":"","maxLength":2000,"title":"Answer","type":"string"},
 "cap_usd": {"anyOf":[{"maximum":1000,"minimum":1,"type":"integer"},{"type":"null"}],"default":null,"title":"Cap Usd"},
@@ -31177,7 +31183,7 @@ const wireSchemas: Record<string, any> = {
 "additionalProperties": false,
 "description": "What Free up deletes in an area by the clean-up rule: before (what will go) or after (what went).\n\nThe document processing copies are set aside for 30 days instead (``sets_aside``, until ``deleted_on``), and\nwhat is set aside is listed in ``held``. ``removed`` is what is kept of removed documents, each for 30 days;\n``outcome`` says how a Put back or a delete went.",
 "properties": {
-"area_id": {"enum":["backups","chats","documents","duplicates","learning","logs","models","sandboxes","videos"],"title":"Area Id","type":"string"},
+"area_id": {"enum":["apps","backups","chats","documents","duplicates","learning","logs","models","sandboxes","videos"],"title":"Area Id","type":"string"},
 "deleted_on": {"default":"","pattern":"^(\\d{4}-\\d{2}-\\d{2})?$","title":"Deleted On","type":"string"},
 "edited_in_vault": {"items":{"maxLength":400,"type":"string"},"maxItems":20,"title":"Edited In Vault","type":"array"},
 "goes": {"items":{"$ref":"#/$defs/StorageFreeUpItem"},"maxItems":20,"title":"Goes","type":"array"},

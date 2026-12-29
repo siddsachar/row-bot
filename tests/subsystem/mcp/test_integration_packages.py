@@ -148,6 +148,14 @@ def test_a_removed_apps_package_still_in_use_is_left_whole(data, tools, monkeypa
     assert (data / "mcp_packages" / made / "main.js").is_file() and len(waits) == 3 and "still in use" in caplog.text
 
 
+def test_a_long_list_of_packages_says_how_many_there_are():
+    """U73: "235 npm packages" above a list that ended at 200, in the middle of the alphabet, with no word of the rest."""
+    lock = {"kind": "npm", "name": "fixture-mcp", "version": "1.0.0", "digest": "sha256:" + "0" * 64,
+            "items": [{"name": f"dep-{n}", "version": "1.0.0", "integrity": "sha512-x"} for n in range(235)]}
+    shown = packages.review(lock)
+    assert (len(shown["items"]), shown["total"]) == (200, 235) and shown["lines"][0].startswith("235 npm packages")
+
+
 def test_install_scripts_are_disclosed_and_never_run_and_changed_bytes_are_refused(data, tools, monkeypatch):
     self_contained(monkeypatch, {"scripts": {"postinstall": "arbitrary-bootstrap"}})
     lock = packages.resolve(NPM)

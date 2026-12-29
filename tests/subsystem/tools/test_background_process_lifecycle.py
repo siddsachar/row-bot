@@ -281,3 +281,42 @@ def test_without_a_release_a_server_ends_with_row_bots_process(tmp_path):
         assert _gone(server)
     finally:
         _kill(server)
+
+
+# The process owner on a computer that can't contain a process: it refuses before the command runs.
+REFUSES = """
+import json, sys
+sys.stdin.buffer.readline()
+print(json.dumps({"version": 1, "sequence": 1, "event": "failed", "code": "process_containment_unavailable"}),
+      flush=True)
+raise SystemExit(126)
+"""
+
+
+def test_without_containment_a_real_process_runs_and_stop_still_ends_the_whole_tree(tmp_path, monkeypatch):
+    from row_bot.developer import runtime
+
+    real_launch = runtime.launch_tracked_process
+
+    def launch(*args, contained=True, **kwargs):
+        refuse = {"bootstrap_argv": [sys.executable, "-I", "-c", REFUSES]} if contained else {"contained": False}
+        return real_launch(*args, **refuse, **kwargs)
+
+    monkeypatch.setattr(runtime, "launch_tracked_process", launch)
+    script = tmp_path / "family.py"
+    script.write_text(FAMILY, encoding="utf-8")
+
+    record = processes.start("conversation-a", [sys.executable, "-u", str(script), "parent"], command="family",
+                             folder=str(tmp_path))
+    try:
+        assert record.running and not record.isolated
+        deadline = time.monotonic() + 20
+        while len(record.log.text()[0].split()) < 2 and time.monotonic() < deadline:
+            time.sleep(0.05)
+        child = psutil.Process(int(record.log.text()[0].split()[1]))
+        family = [psutil.Process(record.pid), child, *child.children(recursive=True)]
+    finally:
+        processes.stop(record.process_id)
+    assert processes.wait(record, 15) and record.status == "stopped"
+    _gone, alive = psutil.wait_procs(family, timeout=10)
+    assert alive == []

@@ -244,3 +244,29 @@ def test_on_a_mac_without_apples_tools_python3_says_theres_no_python(environment
 
     monkeypatch.setattr(runtime, "_apple_tools_found", True)
     assert runtime.command_environment()["PATH"] == "/usr/bin", "with the tools, Apple's python3 is real"
+
+
+@pytest.mark.parametrize("own", [True, False])
+def test_a_project_does_not_get_row_bots_own_browsers_but_keeps_the_persons(tmp_path, monkeypatch, own):
+    """An installed Row-Bot names its own Playwright browsers in its environment: a project's browser tests looked for
+    theirs there and found none of the right version."""
+    from row_bot.developer.runtime import command_environment
+
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
+    folder = tmp_path / "data" / "playwright-browsers" if own else tmp_path / "mine" / "playwright-browsers"
+    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(folder))
+
+    assert command_environment().get("PLAYWRIGHT_BROWSERS_PATH") == (None if own else str(folder))
+    assert os.environ["PLAYWRIGHT_BROWSERS_PATH"] == str(folder), "Row-Bot's own browser still finds it"
+
+
+# In the installed app they are inside its Python; in the hosted image, beside the venv it runs in.
+@pytest.mark.parametrize(("python", "folder"), [("python", "python/playwright-browsers"),
+                                                (".venv", "playwright-browsers")])
+def test_the_installed_and_the_hosted_browsers_are_row_bots_own(tmp_path, monkeypatch, python, folder):
+    from row_bot.developer.runtime import command_environment
+
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / python))
+    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path / folder))
+
+    assert "PLAYWRIGHT_BROWSERS_PATH" not in command_environment()

@@ -48,7 +48,7 @@ Each row shows the change's title, its kind, its kind of work and when it was dr
 
 **Review** opens the change in a side sheet (full screen on a phone):
 
-- **Why**: what Learning saw, in counts only, never anyone's words: "In 4 chats about document lookups, you corrected Row-Bot 4 times (2 kept back to test the change) and a step failed once." Every correction counts, whether you made it in your next message or with **Teach**. Some are kept back: Learning drafts the change without them and tests it on them. It adds how many came from past chats Learning read. A lesson Row-Bot saved for itself during a chat says so.
+- **Why**: what Learning saw, in counts only, never anyone's words: "Drafted after 4 chats about document lookups: you corrected Row-Bot 4 times (2 kept back to test the change) and a step failed once." Later chats like them aren't in these counts. Every correction counts, whether you made it in your next message or with **Teach**. Some are kept back: Learning drafts the change without them and tests it on them. It adds how many came from past chats Learning read. A lesson Row-Bot saved for itself during a chat says so.
 - **What changes**: the lesson's or way of working's words, or a skill's before-and-after. **Edit** changes the words.
 - **Test result**: a table of tasks passed **Without** and **With** the change, out of the number in brackets. For example, "Document lookups it hadn't seen (24)": 15 without, 21 with; "Other tasks (80)": 80 and 80. A line under it says how many tokens testing used ("Testing used 85K tokens"), and "Small test, so expect some variation." when it was small.
 
@@ -62,6 +62,7 @@ The **⋯** menu holds **Don't suggest this again** and **Experiment details**.
 - **Edit** opens the words. Row-Bot tests it again before you can use it: the result reads "Edited: test again before using", and the main button becomes **Test again**.
 - **Test now** tests a change that's waiting, at once. "Testing it now. It stops while you use Row-Bot and carries on later."
 - **Undo**, on a change in use, takes it back out at once: "Undone. Row-Bot works as it did before." Undo is also on its row in **Changes › In use**.
+- **Turn on again**, on a lesson or way of working you undid, puts it back into use with the test it passed. Row-Bot never does this by itself.
 
 A skill change can't be edited here; edit the skill itself in Settings › Skills.
 
@@ -89,7 +90,7 @@ A change counts as **better** only when it does better on its own kind of work a
 - "Worse on its own kind of work. Not used."
 - "Better on its own kind of work but worse on other tasks. Not used."
 - "Too small a test to tell: only 5 tasks like it that it hadn't seen. Not used." when its tasks came from 5 chats or fewer, too few to tell any difference from chance. Learning looks again when you correct more work like it.
-- "Too small a test to tell: only 3 tasks like it that it hadn't seen. Not used yet: it's tested again as you do more work like it." when it did better, but on 5 chats or fewer. A test that small can't tell a gain from chance, so the change is never offered or used by itself on it: it stays in **Testing** until a test of more work like it can tell. Until new chats like it are kept back to test it on, testing again would run the same tasks, so neither quiet hours nor **Test now** tests it again: **Test now** says "Needs more chats like this to test again." Once there are some, it says how many, for example "Tests again with 2 new chats like it."
+- "Too small a test to tell: only 3 tasks like it that it hadn't seen. Not used yet: it's tested again as you do more work like it." when it did better, but on 5 chats or fewer. A test that small can't tell a gain from chance, so the change is never offered or used by itself on it: it stays in **Testing** until a test of more work like it can tell. Until new chats like it are kept back to test it on, testing again would run the same tasks, so neither quiet hours nor **Test now** tests it again: **Test now** says "Needs more chats like this to test again. New ones count after the next quiet hours." Once there are some, it says how many, for example "Tests again with 2 new chats like it."
 
 The table counts whole tasks, but most tasks run 3 times and the verdict reads every try. When the counts are the same with and without the change, the line says the difference was in the tries, for example "Worse on its own kind of work: as many tasks passed, but they passed less often over repeated tries. Not used."
 

@@ -781,7 +781,8 @@ function Detail({
       label: 'Try in a sandbox…',
       onSelect: () => setTrying(true),
     });
-  if (!settingUp && about.actions.includes('remove'))
+  // Remove takes the place of a setup that waits (U71); one still running is stopped first.
+  if (control.plan?.state !== 'running' && about.actions.includes('remove'))
     menu.push({
       label: 'Remove…',
       danger: true,

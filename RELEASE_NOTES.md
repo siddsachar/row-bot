@@ -36,7 +36,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 
 - **See what Row-Bot remembers, as it happens** - when Row-Bot saves a memory in a chat, the chat shows
   **Remembered** with its name, **Edit** and **Undo**. A reply lists the memories it used; **Hold for review** stops
-  one being recalled until you check it.
+  one being recalled until you check it. Until then the model only hears that something is held when it searches your
+  memories, never the memory's name or words. You still see it in Knowledge, and can ask for it to be changed or deleted
+  by its name.
 - **Forget what a chat taught** - a chat's **⋯** menu has **Forget what Row-Bot learned from this chat…**. It counts
   the memories before you decide, and you can bring them back for 30 days or delete the copy sooner. Some memories
   saved before 5.6 don't record their chat, and the review says how many. The chat itself, earlier backups and notes you
@@ -375,8 +377,11 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   ID, so a service that refuses unnamed programs, such as Algolia, now connects.
 - **Large apps install and start** - DBHub and Firebase now install, big apps install in about half the time, and
   setup shows progress with **Stop** while an app installs or checks its files before it starts.
+- **Setup asks for what an app needs** - DBHub asks for your database's address before it starts, and keeps it in the
+  system keychain because it can hold a password. Google Analytics asks for its credentials file.
 - **Removing an app frees its space** - **Remove** deletes the package downloaded for the app, and folders no app uses
-  any more are cleared a day later.
+  any more are cleared a day later. What npm and uv kept goes with the last app that used it, **Settings › Storage**
+  has a line for **Apps**, and **Remove** also works while an app's setup waits for you.
 - **An app's card always has a way on** - a card that can't load its app says so with **Open in Apps** and **Try
   again**, and an app still starting says **Connecting…**. The apps screens say what each approval level does to a
   change.
@@ -525,6 +530,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **No change used on a test too small to tell** - Learning no longer marks a change Ready, or uses it by itself, when
   its test came from too few chats: it shows **Too small a test to tell**, and is tested again as you do more work
   like it.
+- **Turn a lesson on again** - a lesson or way of working you turned off can go back into use with the test it passed,
+  with **Turn on again**. When the chats it was learned from are gone, it says so and stays off.
 - **Hugging Face stays signed in** - when Hugging Face is busy or failing, Learning keeps your sign-in, and the
   training run can be tried again.
 - **Learning's monthly limit counts every cloud model** - including the ones Ollama runs in its own cloud. With **No
@@ -627,6 +634,11 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   Before, the earlier version stayed open, or opened again, until you quit it once more. If Row-Bot can't be closed,
   the installer says so and changes nothing. Windows' Apps list shows the right version after a background update too.
   On Linux, `install.sh` says when an earlier Row-Bot is still running.
+- **A project's own browser tests** - commands Row-Bot runs no longer point Playwright at Row-Bot's own browsers, so
+  your project's tests find the ones installed for them. A folder you chose yourself is kept.
+- **Fewer interruptions from Row-Bot's own checks** - a reply that only describes a file your program writes no longer
+  gets a second turn saying the file isn't there. A model that twice doesn't say what it's doing isn't asked a third
+  time.
 - **Links that land where they say** - in the command palette, "Toggle Context" is now **Conversation details**, and
   the **End-of-day wrap** has a time picker for the end of your day.
 - **Fewer "isn't responding" errors** - on a very busy computer, Row-Bot waits longer before an action gives up.
@@ -636,6 +648,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   before it replaces it. Before, the earlier one went on with the new version's files, and its chats and settings
   failed. On every system, opening a newly installed Row-Bot while an earlier one still runs asks to restart into the
   new one. If you drag the new app into Applications yourself, quit Row-Bot before you replace the app.
+- **Background programs in more places** - on an old Linux kernel, and in some containers, starting a server failed
+  at once with exit code 126 and no reason. It now starts, after the same approval as before, and Row-Bot says that it
+  isn't isolated there: a program that detaches itself can keep running after you stop it.
 - **An invitation on its own** - `row-bot access invite` prints only the invitation.
 - **A stopped `row-bot run` writes its files at once** - stopped with SIGTERM, a run first waited for the model's
   answer, for minutes if it never came. It now ends the request or command, and writes its files after 5 seconds at
@@ -647,6 +662,10 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **`row-bot run` keeps its recordings, and a Stop is final** - a recording still running when a `row-bot run` task
   ends is saved before the command exits; it waits up to 15 seconds, and Ctrl+C skips the wait. After a Stop or the
   run's time limit, Row-Bot no longer asks the model again or sends an answer that came after it.
+- **`row-bot run` commits when Git has no name** - a Hands-off run whose task asks for a commit left its work
+  uncommitted on a computer where Git has no name and email. It now makes that commit as "Row-Bot" with a placeholder
+  address, and says so in its answer and in `summary.json`. A name Git already has is always used, and Git's settings
+  don't change. Chats and workflows never do this.
 
 ### Privacy
 
