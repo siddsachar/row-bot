@@ -53,7 +53,7 @@ from uuid import uuid4
 
 from row_bot import file_replace, kept_copies, memory_backups, memory_traces
 from row_bot.log_redaction import memory_logger
-from row_bot.memory_statements import keeps_all, leaves_out, lost, replaces
+from row_bot.memory_statements import keeps_all, leaves_out, lost, replaces, without
 
 logger = memory_logger(__name__)
 
@@ -594,8 +594,7 @@ def _no_longer_true(user: dict, invoke: Callable[[str], str] | None) -> dict | N
     if not replaced:
         return None
     for old in replaced:
-        before, _sentence, after = text.partition(sentences[old - 1])
-        text = f"{before.rstrip()} {after.lstrip()}" if before.strip() and after.strip() else (before + after).strip()
+        text = without(text, sentences[old - 1])
     first, by = next(iter(replaced.items()))
     more = f", and {len(replaced) - 1:,} more" if len(replaced) > 1 else ""
     return _proposal(user, "rewrite", "rewrite", f"“{_short(sentences[first - 1])}” seems replaced by "

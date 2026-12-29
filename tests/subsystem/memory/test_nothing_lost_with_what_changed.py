@@ -53,6 +53,27 @@ def test_a_rewrite_says_everything_the_old_text_said(old, new, kept) -> None:
     assert statements.keeps_all(old, new) is kept
 
 
+@pytest.mark.parametrize("text, fact, says", [
+    (f"{BOTH} {NEW}", "Mara works at Cedar.", f"{BOTH} Mara works at Cedar."),  # not a third job
+    (f"{BOTH} {NEW}", "Works for Beacon.", f"{BOTH} {NEW}"),
+    ("Birthday is 14 May. Likes tea.", "Birthday is 15 May, not 14 May.", "Likes tea. Birthday is 15 May, not 14 May."),
+    ("Likes black tea.", "Likes strong black tea.", "Likes strong black tea."),
+    ("Is 34. Lives in Leeds.", "Is 35.", "Lives in Leeds. Is 35."),
+    # Not certainly about the same: both stay.
+    ("Works on Fridays. Is 34.", NEW, f"Works on Fridays. Is 34. {NEW}"),
+    ("Mom works for Anvil. Is 34.", NEW, f"Mom works for Anvil. Is 34. {NEW}"),
+    ("Likes tea. Is 34.", "Likes coffee.", "Likes tea. Is 34. Likes coffee."),
+    ("Likes strong black tea.", "Likes black tea now, green tea never.",
+     "Likes strong black tea. Likes black tea now, green tea never."),
+])
+def test_a_change_takes_the_place_of_the_last_answer_and_nothing_is_said_twice(text, fact, says) -> None:
+    assert statements.added(text, fact, "Mara", changes=True) == says
+
+
+def test_a_fact_that_changes_nothing_only_adds() -> None:
+    assert statements.added("Speaks French.", "Speaks Spanish.") == "Speaks French. Speaks Spanish."
+
+
 @pytest.fixture
 def stack(tmp_path, monkeypatch, reload_for_data_dir):
     kg, evolution, reconcile, dream = reload_for_data_dir(
@@ -82,6 +103,25 @@ def test_a_new_fact_never_takes_an_unrelated_one_with_it(stack, action, text) ->
     assert (outcome.action, outcome.entity_id) == ("update", mara["id"])
     assert saved["description"] == f"{BOTH} {NEW}"
     assert stack.evolution.get_properties(saved).get("status", "active") == "active"
+
+
+@pytest.mark.parametrize("who", ["Mara", "User"])
+def test_one_job_after_another_leaves_one_and_a_repeat_changes_nothing(stack, who) -> None:
+    saved = stack.kg.save_entity("person", who, BOTH)["id"]
+    for fact in (NEW, "Works for Cedar.", "Works for Cedar.", "Now works for Cedar."):
+        outcome = _learn(stack, who, fact, "supersede")
+    said = stack.kg.get_entity(saved)
+
+    assert (outcome.action, outcome.entity_id) == ("skip", saved)
+    assert said["description"] == f"{BOTH} Works for Cedar."
+    assert stack.evolution.get_properties(said).get("status", "active") == "active"
+
+
+def test_the_persons_record_takes_a_repeat_the_model_calls_new_only_once(stack) -> None:
+    user = stack.kg.save_entity("person", "User", f"{BOTH} {NEW}")["id"]
+
+    assert _learn(stack, "User", "Works for Beacon.", "add").action == "skip"
+    assert stack.kg.get_entity(user)["description"] == f"{BOTH} {NEW}"
 
 
 def test_a_correction_that_keeps_the_rest_is_taken_as_written(stack) -> None:

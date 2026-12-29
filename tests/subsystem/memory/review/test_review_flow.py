@@ -292,6 +292,14 @@ def test_a_sentence_that_also_says_something_else_is_never_offered_to_go(stack) 
     assert "Anvil" not in found[user]["reason"]
 
 
+def test_an_old_job_that_stands_alone_can_go_from_a_record_that_kept_every_job(stack) -> None:
+    kept = "Works for Anvil and is allergic to penicillin."
+    user = stack.kg.save_entity("person", "User", f"{kept} Now works for Beacon. Works for Cedar.")["id"]
+    stack.model.replaced = [_older(1, 3), _older(2, 3)]
+    _view, found = _review(stack.service)
+    assert found[user]["proposed_text"] == f"{kept} Works for Cedar."
+
+
 @pytest.mark.parametrize("decision", [
     {"action": "remove", "reason": "duplicate", "into": True}, {"action": "remove", "reason": "outdated", "into": True},
     {"action": "remove", "reason": "outdated"}, {"action": "merge", "into": True, "text": "Mara now works for Beacon."},

@@ -21,8 +21,9 @@ _NOT = re.compile(r"\b(?:cannot|never|without|no|not|nicht|kein\w*|nie|ne|pas|ja
 # Words that say nothing on their own.
 _SMALL = frozenset(
     "a an are at be been by do does did for from had has have he her him his in is it its my of on or our she so that "
-    "the their them they this to was we were will you your person user users me now still".split())
+    "the their them they this to was we were will you your person user users me now currently still".split())
 _UNSPACED = re.compile(r"[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff]")
+_SENTENCE = re.compile(r"(?<=[.!?。！？])\s+")
 _GLUED_CHARS = 12  # A word this long may be several run together, which a rewrite takes apart.
 _ONE_THING_WORDS = 12  # A longer statement says more than one thing, whatever joins its parts.
 
@@ -63,6 +64,9 @@ class _Statement:
         # A name or a number is never a matter of wording.
         self.exact = {word for number, word in enumerate(self.words)
                       if any(char.isdigit() for char in word) or (word[:1].isupper() and not (opens and number == 0))}
+        said = _WORD.findall(text)
+        first = next((number for number, word in enumerate(said) if word in self.exact), 0)
+        self.link = {"at": "for"}.get(said[first - 1].lower(), said[first - 1].lower()) if first else ""
 
     def kept(self, text: _Text) -> bool:
         """Whether *text* still says it: its names, its numbers, its "not", and most of its other words."""
@@ -75,6 +79,12 @@ class _Statement:
         # "Is a vegetarian nurse" and "Is no longer vegetarian": what is missing is not what changed.
         return (len(self.words) <= _ONE_THING_WORDS and not any(_UNSPACED.search(word) for word in self.words)
                 and not (text.negated and self.touched(text)))
+
+    def asks(self, names: frozenset[str]) -> tuple:
+        """What it answers, its names and numbers left out: "Works for Anvil" and "Now works at Beacon" answer the
+        same, "Works on Fridays" doesn't. *names* are those of whom it is about."""
+        return (frozenset(_stem(word) for word in self.words if word not in self.exact and word.lower() not in names),
+                self.link, self.negated)
 
     def touched(self, text: _Text) -> bool:
         return any(text.has(word) for word in self.words)
@@ -114,6 +124,47 @@ def replaces(old: str, new: str) -> bool:
     """Whether *old* may go now that *new* is said: it says one thing, or nothing but that one is lost."""
     statements = _statements(old)
     return (len(statements) == 1 and statements[0].changed_by(_Text(new))) or corrects(old, new)
+
+
+def without(text: str, sentence: str) -> str:
+    """*text* without one sentence of it, every other word as it is."""
+    before, _sentence, after = text.partition(sentence)
+    return f"{before.rstrip()} {after.lstrip()}" if before.strip() and after.strip() else (before + after).strip()
+
+
+def _says_already(sentence: str, saved: str, names: frozenset[str]) -> bool:
+    text = _Text(saved)
+    return keeps_all(sentence, saved) and all(text.has(word) or word.lower() in names for word in _words(sentence))
+
+
+def _answered_anew(sentence: str, fact: str, names: frozenset[str]) -> bool:
+    """Whether all *sentence* says that *fact* doesn't is a name or number the fact gives another of."""
+    text = _Text(fact)
+    changed = [statement for statement in _statements(sentence) if not statement.kept(text)]
+    if len(changed) != 1:
+        # "Birthday is 14 May" and "Birthday is 15 May, not 14 May": the fact says all of it.
+        return _says_already(sentence, fact, names)
+    asks = changed[0].asks(names)
+    return bool(changed[0].exact) and any(asks[:2]) and any(
+        statement.exact and statement.asks(names) == asks for statement in _statements(fact))
+
+
+def added(text: str, fact: str, names: str = "", *, changes: bool = False) -> str:
+    """*text* and what *fact* says that it doesn't yet, last. With *changes* (the fact changes something here) the
+    latest sentence it answers anew goes, so a third job doesn't stand beside the first two. *names* are those of
+    whom the text is about."""
+    known = frozenset(word.lower() for word in _WORD.findall(names))
+    saved = [part for part in _SENTENCE.split(text.strip()) if part]
+    new = " ".join(part for part in _SENTENCE.split(fact.strip())
+                   if part and not any(_says_already(part, old, known) for old in saved))
+    if not new:
+        return text
+    if changes:
+        stale = next((old for old in reversed(saved) if _answered_anew(old, new, known)), None)
+        if stale is not None and text.count(stale) == 1:
+            text = without(text, stale)
+    text = text.rstrip()
+    return f"{text}{'' if text.endswith(('.', '!', '?', '。')) else '.'} {new}" if text else new
 
 
 def leaves_out(fact: str, saved: str) -> bool:
