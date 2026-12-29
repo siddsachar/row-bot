@@ -2058,7 +2058,7 @@ def repair_projections(*, max_entities: int = 256, cancelled: Callable[[], bool]
             failures.append("wiki_projection_incomplete")
     except Exception:
         if validate is not None:
-            raise
+            _cancel_projection(cancelled)  # An approval that ended, or a Stop, still ends the work.
         failures.append("wiki_projection_incomplete")
     conn = _get_conn()
     try:

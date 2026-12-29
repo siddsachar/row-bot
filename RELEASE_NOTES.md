@@ -122,6 +122,13 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   then it can also have text of documents you did remove. Rebuilding the document index brings back the documents it
   can; once they are all back, the old index goes after 30 days too. To keep a file, copy it somewhere else within
   those 30 days; to delete copies sooner, use Settings › Storage.
+- **A restart no longer leaves a document hanging** - reading that Row-Bot's closing interrupted says so at once, with
+  **Start reading** to go on, and documents added after a start no longer wait a minute and a half. A waiting upload
+  says what it waits for.
+- **An edited article holds no document up** - when an article you changed in your wiki vault waits for you, new
+  documents are finished all the same.
+- **No second copies left behind** - with the wiki vault on, documents that were only made searchable kept their
+  working copy. It now goes like the others.
 - **Removed documents stay out of search** - with the wiki vault on, rebuilding the document index could bring back
   documents you had removed, or keep one you removed afterwards. If you use the wiki vault and rebuilt the document
   index before 5.6, rebuild it once more: documents you removed since then leave search.
