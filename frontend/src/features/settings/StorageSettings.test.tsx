@@ -69,6 +69,7 @@ function setup(views: StorageView[]) {
       size_bytes: 80_000_000,
     })),
     openStorageFolder: vi.fn(async () => ({ status: 'opened' })),
+    dismissRestoredDamage: vi.fn(async () => storage(true)),
   } as unknown as ClientController & Record<string, ReturnType<typeof vi.fn>>;
   render(
     <RuntimeContext.Provider value={{ controller, platform: {} as never }}>
@@ -611,4 +612,49 @@ it.each([
     within(removed).getByRole('button', { name: 'Delete the copy' }),
   );
   expect(await screen.findByRole('status')).toHaveTextContent(words);
+});
+
+const DAMAGE = {
+  holds: ['workflows'],
+  source_name: 'Row-Bot backup 2026-12-28 1709.zip',
+  restored_at: '2026-12-28T17:15:00',
+  in_the_backup: false,
+};
+
+it('says what to do first about data an earlier restore damaged, until it is dismissed', async () => {
+  const controller = setup([{ ...storage(true), restored_damage: DAMAGE }]);
+  const notice = await screen.findByRole('region', { name: 'Restored data' });
+  expect(notice).toHaveTextContent(
+    /^Some restored data is damaged\.To repair it, restore that same backup again in Settings › Data\./,
+  );
+  expect(notice).toHaveTextContent(
+    'What you did since that restore isn’t in it, so first copy anything you need.',
+  );
+  expect(notice).toHaveTextContent(
+    /Damaged: your workflows, when an earlier Row-Bot restored Row-Bot backup 2026-12-28 1709\.zip on .*2026\. Chats and workflows made after the backup may be in it as well\./,
+  );
+  expect(
+    within(notice).getByRole('link', { name: 'Open Settings › Data' }),
+  ).toHaveAttribute('href', expect.stringMatching(/settings\/data$/));
+
+  await userEvent.click(
+    within(notice).getByRole('button', { name: 'Dismiss' }),
+  );
+  expect(controller.dismissRestoredDamage).toHaveBeenCalledOnce();
+  expect(screen.queryByText('Some restored data is damaged.')).toBeNull();
+});
+
+it('never sends the person back to the same backup when its name is unknown or it has the damage', async () => {
+  setup([
+    { ...storage(true), restored_damage: { ...DAMAGE, source_name: '' } },
+  ]);
+  expect(
+    await screen.findByText(/restore a backup made before that restore/),
+  ).toBeVisible();
+  cleanup();
+  setup([
+    { ...storage(true), restored_damage: { ...DAMAGE, in_the_backup: true } },
+  ]);
+  expect(await screen.findByText(/restore an older backup/)).toBeVisible();
+  expect(screen.queryByText(/that same backup/)).toBeNull();
 });

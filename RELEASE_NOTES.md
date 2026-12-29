@@ -625,6 +625,17 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 
 ### On The Computer
 
+- **Restoring a backup gives back that backup** - a restore could mix what you did after the backup into the restored
+  chats, workflows and memories, and damage some of them. Now what you get is the backup as it was made, and the copy
+  set aside beside it has everything up to the restore. If the computer stops in the middle, the next start finishes
+  the restore; if a file is in use, Row-Bot says the restore failed and your profile stays as it was. The same goes
+  for moving Row-Bot to another computer.
+- **Damage from an earlier restore is found** - if you restored a backup before this version, Row-Bot checks your chats,
+  workflows, memories and other data once, in a quiet moment. If some of it is damaged, Monitor says so and Settings ›
+  Storage says what to do. Row-Bot repairs nothing by itself.
+- **When Row-Bot can't start, it says why** - if its data is being compacted, or a restore can't finish because another
+  program holds a file, a message says so and Row-Bot closes. Before, it said **Loading** and then opened a page that
+  didn't answer.
 - **Ask Row-Bot from your code editor** - Claude Code, Cursor, Codex and Zed can ask Row-Bot, search its memory and
   list your chats. Connect one in Settings › Devices & remote access › **Editors**.
 - **Copy diagnostics for a bug report** - Settings › System › Logs has **Copy diagnostics**. It shows the whole text

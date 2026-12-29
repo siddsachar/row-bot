@@ -73,6 +73,7 @@ _PLACES: dict[str, tuple[str, str]] = {
     # The Memory index row is in Search index, beside the search model, on the page one constant names. It offers
     # Download while the model isn't here, and Rebuild otherwise.
     "memory-index": (f"/settings/{SEARCH_MODEL_PAGE[0]}#search-index", SEARCH_MODEL_PAGE[1]),
+    "restored-data": ("/settings/storage#restored-data", "Storage"),
     "dream-cycle": ("/settings/knowledge#dream-cycle", "Dream Cycle"),
     "tts": ("/settings/voice#read-aloud", "Read aloud"),
     "wiki-vault": ("/settings/knowledge#wiki-vault", "Markdown copy"),
@@ -92,7 +93,7 @@ _PAGE_IDS = {
     "Preferences": "preferences", "Appearance": "appearance", "Buddy": "buddy", "Models": "models",
     "Voice": "voice", "Memory & documents": "knowledge", "Tracker": "tracker", "Tools": "tools",
     "Skills": "skills", "Apps": "apps", "System": "system", "Devices & remote access": "access",
-    "Updates": "updates", "Data": "data",
+    "Updates": "updates", "Data": "data", "Storage": "storage",
 }
 # Kept results saved before Settings renamed these pages name them the old way (G36). Connection checks
 # can stay kept for hours, so they are read under the page's name today.
@@ -198,9 +199,10 @@ def _results(checks: Checks, *, network: bool) -> dict[str, dict[str, Any]]:
     }
 
 
-# A check that reports only what is wrong (one result per sign-in that needs the person), by the prefix its
-# results are kept under. Once it has run, a kept problem it no longer reports was put right (W18).
-_PROBLEMS_ONLY: dict[Callable[[], Any], str] = {status_checks.check_sign_ins: "sign-in:"}
+# A check that reports only what is wrong (a sign-in that needs the person, data a restore damaged), by the prefix
+# its results are kept under. Once it has run, a kept problem it no longer reports was put right (W18).
+_PROBLEMS_ONLY: dict[Callable[[], Any], str] = {
+    status_checks.check_sign_ins: "sign-in:", status_checks.check_restored_data: "restored-data"}
 # The id a problems-only check's result gets when the check itself failed: then nothing is settled.
 _FAILED_SIGN_IN_CHECK = "sign-in:provider"
 
@@ -208,7 +210,7 @@ _FAILED_SIGN_IN_CHECK = "sign-in:provider"
 def _settled(checks: Checks, results: dict[str, dict[str, Any]]) -> tuple[str, ...]:
     """The id prefixes whose kept problems this run of *checks* settles."""
     return tuple(prefix for fn, prefix in _PROBLEMS_ONLY.items()
-                 if fn in checks and _FAILED_SIGN_IN_CHECK not in results)
+                 if fn in checks and not (fn is status_checks.check_sign_ins and _FAILED_SIGN_IN_CHECK in results))
 
 
 def _record(results: dict[str, dict[str, Any]], *, replace: bool = False, settled: tuple[str, ...] = ()) -> None:
@@ -480,6 +482,16 @@ def recheck_sign_ins() -> None:
     don't keep "couldn't read your ChatGPT sign-in" once it works (W18)."""
     if _scheduler is not None:
         _scheduler.add_job(_recheck_sign_ins, id=SIGN_INS_JOB, replace_existing=True)
+
+
+def dismiss_restored_data() -> bool:
+    """The person read what a restore damaged: it leaves Monitor with Settings › Storage (U108)."""
+    from row_bot import restored_data
+
+    dismissed = restored_data.dismiss()
+    if dismissed:
+        _record({}, settled=("restored-data",))
+    return dismissed
 
 
 def _recheck_sign_ins() -> None:

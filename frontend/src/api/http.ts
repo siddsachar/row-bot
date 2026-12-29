@@ -968,6 +968,9 @@ export class HttpTransport implements ClientTransport {
   storage(signal?: AbortSignal) {
     return wire.getStorage(this.base, this.session(), signal);
   }
+  dismissRestoredDamage() {
+    return wire.dismissRestoredDamage(this.base, this.session());
+  }
   planStorageFreeUp(area: string, signal?: AbortSignal) {
     return wire.planStorageFreeUp(this.base, this.session(), area, signal);
   }
