@@ -76,8 +76,9 @@ tags: []
   words over the action: a zoom that shows it higher, or shorter words; a
   dull or long stretch: trim or speed it up; a line that doesn't match its
   picture: rewrite it) and make it again; it's ready to share only when the
-  checks pass. The checks look at the finished video only: never tell the
-  person their own file is at fault before you looked at that file itself.
+  checks pass. The checks are about the finished video: tell the person
+  their own file has a fault only when a line says the file itself has it,
+  or you looked at that file. A slow push in or a zoom crops its edges.
 - Once the checks pass, the video is finished: present it with present in
   the reply that delivers it. Frames, contact sheets, review sheets and raw
   recordings you'll cut into the video are working material for you, not

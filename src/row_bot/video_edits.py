@@ -726,8 +726,9 @@ def _check_video(edit: VideoEdit, ffmpeg: Any, folder: Path, plan: Any, request:
         sheet = _review_sheet(edit, ffmpeg, folder, plan.marks, _lineage(edit, request, "working"))
         if sheet:
             _check(edit)
-            found += video_check.look(sheet, [scene.line or scene.card for scene in step.scenes]
-                                      if step is not None and step.op == "scenes" else [])
+            found += video_check.credited(render, video_check.look(
+                sheet, [scene.line or scene.card for scene in step.scenes]
+                if step is not None and step.op == "scenes" else []))
         _check(edit)
         found += video_check.motion(ffmpeg, Path("output.mp4"), render, measures, info.duration, folder=folder)
     checks = video_check.checks(info, measures, found, narrated=plan.narrated, review=plan.review,

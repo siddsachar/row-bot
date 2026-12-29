@@ -391,7 +391,7 @@ def test_a_measured_skip_the_vision_model_calls_a_jump_is_named_at_its_measured_
 
     assert found == video_check.Finding(
         "Check scene 3 · 0:06.7: the picture jumps from one frame to the next (measured): the ball, from the left to "
-        "the right.", fix=False)
+        "the right. (Seen in this video; input-1.mp4 itself wasn't looked at.)", fix=False), "its clip can't be read here"
     [(images, _question)] = vision.watched
     assert [label for _data, label in images] == ["the frame before", "the next frame"], "two pictures, not a sheet"
 
@@ -405,6 +405,53 @@ def test_a_measured_skip_the_vision_model_calls_a_jump_is_named_at_its_measured_
         assert video_check.skip_looks(object(), "made.mp4", render, _steps(sizes)) == [], answer
         [unsure] = video_check.skip_looks(object(), "made.mp4", render, whole)
         assert "a cut inside the clip, or a jump" in unsure.line and not unsure.fix
+
+
+@pytest.mark.parametrize(("own", "said"), [
+    ([0.04] * 30 + [0.56] + [0.04] * 29, "walk.mp4 itself jumps there too, at 0:04.7."),
+    ([0.04] * 60, "walk.mp4 itself doesn't jump there: it comes from this video."),
+    ([], "(Seen in this video; walk.mp4 itself wasn't looked at.)"),
+], ids=["in the file", "made here", "unreadable"])
+def test_a_jump_says_whether_the_persons_own_clip_has_it(own, said, pairs, monkeypatch):
+    from types import SimpleNamespace
+
+    pairs(words=False)
+    vision = _Vision("", moving="JUMP: the ball")
+    monkeypatch.setattr("row_bot.vision_runtime.get_vision_service", lambda: vision)
+    read = []
+
+    def run(args, **_options):
+        read.append(args)
+        printed = "".join(f"frame:{index} pts:{index} pts_time:{index / 30:.4f}\nlavfi.scd.mafd={size}\n"
+                          for index, size in enumerate(own))
+        return SimpleNamespace(stdout=printed, stderr="", returncode=0)
+
+    monkeypatch.setattr(video_check.subprocess, "run", run)
+    render = _render([replace(FIVE[0], label="walk.mp4")], FIVE_SCENES)
+    sizes = [0.04] * 200 + [0.56] + [0.04] * 159
+
+    [found] = video_check.skip_looks(SimpleNamespace(command=lambda *args: ["ffmpeg", *args]), "made.mp4", render,
+                                     _steps(sizes))
+
+    assert found.line.endswith(said)
+    [args] = read
+    assert args[args.index("-ss") + 1].startswith("3.66"), "only the two seconds around it are read"
+
+
+def test_what_is_seen_in_a_scene_isnt_said_of_the_file_it_shows():
+    photo = InputVideo("input-1.png", VideoInfo(3.0, 1280, 720, 30.0, False, still=True), label="product.png")
+    clip = replace(FIVE[0], label="walk.mp4")
+    scenes = [SceneCut(input=0, end=3), SceneCut(input=1, end=3), SceneCut(input=None, end=2, card="Later")]
+    seen = [video_check.Finding(f"Check scene {number} · 0:0{number}.4: the square is cut off", fix=False)
+            for number in (1, 2, 3)] + [video_check.Finding("Look: nothing wrong.", fix=False)]
+
+    lines = [item.line for item in video_check.credited(_render([photo, clip], scenes), seen)]
+
+    assert lines == [
+        "Check scene 1 · 0:01.4: the square is cut off (This video moves in on product.png, which crops its edges; "
+        "the file itself wasn't looked at.)",
+        "Check scene 2 · 0:02.4: the square is cut off (Seen in this video; walk.mp4 itself wasn't looked at.)",
+        "Check scene 3 · 0:03.4: the square is cut off", "Look: nothing wrong."]
 
 
 def test_a_caption_changing_is_no_skip_and_nobody_is_asked(pairs, monkeypatch):
@@ -579,7 +626,8 @@ def test_the_check_looks_at_the_review_sheet_once_with_a_fixed_rubric_and_lists_
     assert "warped hands or faces" in question and "cut off at an edge" in question and "reply OK" in question
     # F10: a big caption over an illustrated fox, where no face finder sees a face, is asked about too.
     assert "cover a face, a character or the scene's main subject" in question
-    assert "Check scene 2 · 0:02: the hand on the box looks warped" in edit.checks
+    [warped] = [line for line in edit.checks if line.startswith("Check scene 2 · 0:02: the hand on the box looks warped")]
+    assert warped.endswith("itself wasn't looked at.)"), "seen in this video, not in the person's file"
     assert "Check 0:00.5: the caption runs off the right edge" in edit.checks
     assert not any("reads well" in line for line in edit.checks), "only problems, not what's fine"
     assert edit.checks_passed is True, "a fresh look each make can always find something: it never holds a video"
@@ -625,7 +673,8 @@ def test_the_check_watches_its_stretches_with_the_persons_vision_model_and_never
     assert [item.label for item in chosen[0]] == ["scene 1 · 0:00–0:02, as the scene starts"]
     assert len(vision.asked) == 1 and [images for images, _question in vision.watched] == [SHEETS], \
         "one look at the review sheet and one at the stretches, both by the person's vision model"
-    assert "Check scene 1 · 0:00.6: the box melts as it opens" in edit.checks and edit.checks_passed is True
+    assert any(line.startswith("Check scene 1 · 0:00.6: the box melts as it opens (Seen in this video;")
+               for line in edit.checks) and edit.checks_passed is True
 
     blind = _Vision("", problem="Vision is disabled. Enable it in Settings › Models.")
     chosen.clear()

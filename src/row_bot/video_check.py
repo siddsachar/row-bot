@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import logging
 import re
+import subprocess
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -102,10 +103,11 @@ class Checks:
 # ── One read of the finished video ──────────────────────────────────────────
 
 
-def measure_arguments(path: Path | str, *, has_audio: bool, narrated: bool = False) -> list[str]:
+def measure_arguments(path: Path | str, *, has_audio: bool, narrated: bool = False,
+                      seek: tuple[float, float] | None = None) -> list[str]:
     """One ffmpeg read of a finished video: its picture shrunk for black, frozen and jumping stretches, and its
-    sound for loudness and true peak (and, narrated, quiet stretches)."""
-    args = ["-hide_banner", "-nostdin", *input_arguments(path),
+    sound for loudness and true peak (and, narrated, quiet stretches). *seek*: only (from, seconds) of it."""
+    args = ["-hide_banner", "-nostdin", *input_arguments(path, seek),
             "-vf", "scale=480:-2:flags=fast_bilinear,blackdetect=d=0.5:pix_th=0.10,freezedetect=n=0.003:d=3,"
                    "scdet=threshold=10,metadata=mode=print:key=lavfi.scd.mafd:file=-"]
     if has_audio:
@@ -721,9 +723,63 @@ def skip_looks(ffmpeg: Any, path: Path, render: Render | None, measures: Measure
         if said is not None and said.group(1).upper() == "JUMP":
             what = " ".join(said.group(2).split())[:160].rstrip(" .")
             found.append(Finding(f"Check {_at(render, after)}: the picture jumps from one frame to the next (measured)"
-                                 f"{': ' + what if what else ''}.", fix=False))
+                                 f"{': ' + what if what else ''}.{_same_in_file(ffmpeg, render, after)}", fix=False))
         elif said is None and render is not None and any(abs(after - moment) < 0.1 for moment in strong):
             found.append(_sudden(render, after))
+    return found
+
+
+def _file_of(shot: _Shot) -> str:
+    return Path(shot.source.label or shot.source.path).name
+
+
+def _same_in_file(ffmpeg: Any, render: Render | None, moment: float) -> str:
+    """Whether the clip a scene shows skips at this moment too, read from the clip itself: which of the two, the
+    person's file or this video, it comes from."""
+    shot = next((item for item in _shots(render) if item.begin <= moment < item.end), None) if render else None
+    if shot is None:
+        return ""
+    seconds, name = shot.at(moment), _file_of(shot)
+    path = Path(shot.source.path)
+    if not path.is_absolute() and render is not None and render.folder is not None:
+        path = render.folder / path
+    begin = max(0.0, seconds - 1.0)
+    try:
+        done = subprocess.run(  # noqa: S603 - the resolved ffmpeg, arguments built here
+            ffmpeg.command(*measure_arguments(path, has_audio=False, seek=(begin + (shot.source.seek or (0.0,))[0],
+                                                                           2.0))),
+            cwd=render.folder if render is not None else None, capture_output=True, text=True, timeout=120, check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), encoding="utf-8", errors="replace")
+        own = read_measures("", shot.source.info, steps=done.stdout or "")
+    except (AttributeError, OSError, subprocess.SubprocessError):
+        logger.info("A scene's own clip couldn't be read", exc_info=True)
+        own = Measures(loudness=None, peak=None)
+    near = [size for at, size in own.steps if abs(begin + at - seconds) < 0.1]
+    if any(abs(begin + after - seconds) < 0.1 for _before, after in skips(None, own)):
+        return f" {name} itself jumps there too, at {clock(seconds)}."
+    if near and max(near) < SKIP_STEP:
+        return f" {name} itself doesn't jump there: it comes from this video."
+    return _unseen(shot)
+
+
+def _unseen(shot: _Shot) -> str:
+    """What was seen in a scene is said of this video, not of the file it shows; and when this video moves in on the
+    file, that this crops it."""
+    cut = shot.cut
+    closer_in = (cut.zoom or cut.shot not in ("", "wide") or (shot.source.info.still and not cut.shot)
+                 or any(key[3] > 1.0 for key in shot.keys))
+    return (f" (This video moves in on {_file_of(shot)}, which crops its edges; the file itself wasn't looked at.)"
+            if closer_in else f" (Seen in this video; {_file_of(shot)} itself wasn't looked at.)")
+
+
+def credited(render: Render, seen: list[Finding]) -> list[Finding]:
+    """What the vision model saw in a scene, each line saying that the file the scene shows wasn't looked at."""
+    shots = {shot.number: shot for shot in _shots(render)}
+    found = []
+    for item in seen:
+        scene = re.match(r"Check scene\s+(\d+)", item.line)
+        shot = shots.get(int(scene.group(1))) if scene else None
+        found.append(Finding(item.line.rstrip() + _unseen(shot), fix=item.fix) if shot is not None else item)
     return found
 
 
@@ -827,7 +883,7 @@ def motion(ffmpeg: Any, path: Path, render: Render | None, measures: Measures, d
     seen = motion_look(motion_sheets(ffmpeg, path, stretches, duration, key=key, folder=folder)) if stretches else []
     if jumps:  # "Nothing moved badly" isn't so then.
         seen = [item for item in seen if not item.line.startswith("Motion: watched")]
-    return jumps + seen
+    return jumps + (credited(render, seen) if render is not None else seen)
 
 
 def motion_look(sheets: list[tuple[bytes, str]]) -> list[Finding]:
@@ -864,11 +920,10 @@ def motion_look(sheets: list[tuple[bytes, str]]) -> list[Finding]:
 def closer(name: str) -> str:
     """The check result's one short line on checking *name* (a chat file or edit-…) more closely, only when the person
     asks (D11): the model watches it with watch_video, on whichever route the person turned on (one that hears the sound
-    may cost money). The check run on every make never does. And whose fault it is: only the finished video was looked
-    at (U103)."""
-    return (f"For a closer look at motion and sound if asked: watch_video {name}. These checks looked only at this "
-            "video, never at the files it was made from: say one of those is at fault only after you looked at that "
-            "file itself.")
+    may cost money). The check run on every make never does. And whose fault it is (U103)."""
+    return (f"For a closer look at motion and sound if asked: watch_video {name}. These checks are about this video. "
+            "Don't tell the person that a file of theirs has a fault unless a line above says the file itself has it, "
+            "or you looked at that file: what isn't in it, this video did.")
 
 
 # ── The lines ───────────────────────────────────────────────────────────────
