@@ -500,9 +500,10 @@ def get_file_diff(workspace_path: str, file_path: str, *, limit: int = 12_000) -
     if not clean_file:
         return ""
     try:
-        diff = _git(folder, ["diff", "--", clean_file], timeout=20)
+        # Literal: a file's name, not a pattern.
+        diff = _git(folder, ["--literal-pathspecs", "diff", "--", clean_file], timeout=20)
         if not diff:
-            diff = _git(folder, ["diff", "--cached", "--", clean_file], timeout=20)
+            diff = _git(folder, ["--literal-pathspecs", "diff", "--cached", "--", clean_file], timeout=20)
     except Exception:
         return ""
     if not diff and _is_untracked(folder, clean_file):
@@ -536,9 +537,9 @@ def get_file_diff_stats(workspace_path: str, file_path: str) -> tuple[int, int]:
     if not clean_file:
         return 0, 0
     try:
-        output = _git(folder, ["diff", "--numstat", "--", clean_file], timeout=20)
+        output = _git(folder, ["--literal-pathspecs", "diff", "--numstat", "--", clean_file], timeout=20)
         if not output:
-            output = _git(folder, ["diff", "--cached", "--numstat", "--", clean_file], timeout=20)
+            output = _git(folder, ["--literal-pathspecs", "diff", "--cached", "--numstat", "--", clean_file], timeout=20)
     except Exception:
         output = ""
     additions = 0
