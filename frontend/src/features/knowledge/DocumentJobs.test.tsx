@@ -463,6 +463,70 @@ it('says a failed document paused the rest of its batch, and what Process does (
   ).toBeVisible();
 });
 
+it.each([
+  ['restarted', 'Stopped when Row-Bot closed · Start reading goes on'],
+  [
+    'changed',
+    'Stopped · the model or a setting changed since you started it · Start reading goes on',
+  ],
+  [
+    'approval',
+    'Stopped · Row-Bot needs your go-ahead again · Start reading goes on',
+  ],
+  [
+    'saving',
+    'Read, but search over what it learned isn’t ready · Start reading goes on',
+  ],
+] as const)('says why an upload stopped: %s', async (reason, words) => {
+  const { session, transport } = fixture();
+  vi.mocked(transport.batches).mockResolvedValue(
+    page([
+      {
+        ...batch,
+        id: 'client_1',
+        name: 'Boiler manual.pdf',
+        status: 'paused',
+        pause_requested: true,
+        reason,
+      },
+    ]),
+  );
+  await session.load();
+  render(<DocumentJobs session={session} onProcess={vi.fn()} />);
+  expect(screen.getByText(words)).toBeVisible();
+  expect(
+    screen.getByRole('button', { name: 'Start reading Boiler manual.pdf' }),
+  ).toBeEnabled();
+});
+
+it('says what a queued upload waits for', async () => {
+  const { session, transport } = fixture();
+  const queued = { ...batch, status: 'queued', pause_requested: false };
+  vi.mocked(transport.batches).mockResolvedValue(
+    page([
+      { ...queued, id: 'client_1', name: 'One.pdf', status: 'running' },
+      { ...queued, id: 'client_2', name: 'Two.pdf' },
+      {
+        ...queued,
+        id: 'client_3',
+        name: 'Three.pdf',
+        reason: 'other_process',
+      },
+    ]),
+  );
+  await session.load();
+  render(<DocumentJobs session={session} onProcess={vi.fn()} />);
+  expect(screen.getByText('Processing')).toBeVisible();
+  expect(
+    screen.getByText('Queued · after the one being read now'),
+  ).toBeVisible();
+  expect(
+    screen.getByText(
+      'Queued · waits for another Row-Bot that is still closing',
+    ),
+  ).toBeVisible();
+});
+
 it('offers to make a waiting document searchable, not to read it, while memory is off', async () => {
   const { session, transport } = fixture();
   const waiting = { ...batch, status: 'paused', pause_requested: true };

@@ -138,6 +138,25 @@
           "title": "Pause Requested",
           "type": "boolean"
         },
+        "reason": {
+          "anyOf": [
+            {
+              "enum": [
+                "restarted",
+                "changed",
+                "approval",
+                "saving",
+                "other_process"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reason"
+        },
         "revision": {
           "pattern": "^[0-9a-f]{64}$",
           "title": "Revision",
