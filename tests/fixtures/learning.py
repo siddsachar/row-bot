@@ -27,8 +27,8 @@ from row_bot.learning.contracts import (
     TestRun,
 )
 
-# Fake clocks start two weeks ahead of the real day, at 08:00 UTC. Files a test makes carry the real time, so a
-# fixed date here (15 January 2027 until 5.6) fails their tests from that day on.
+# Fake clocks start 17 days after the real day, at 08:00 UTC. Files a test makes carry the real time, so a fixed
+# date here (15 January 2027 until 5.6) fails their tests from that day on.
 START = float((int(time.time()) // 86_400 + 17) * 86_400 + 8 * 3_600)
 SHA_A = "a" * 64
 SHA_B = "b" * 64
