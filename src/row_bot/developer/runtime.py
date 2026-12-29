@@ -683,13 +683,16 @@ def _workspace_environment(*, reads: bool, lookalike: bool) -> dict[str, str]:
 
 def command_environment() -> dict[str, str]:
     """A workspace command's environment (the agent's shell, Developer Studio): Row-Bot's, without saved keys
-    or Row-Bot's own secrets, and without Row-Bot's own Python (G8: ``pip install`` went into the app itself).
+    or Row-Bot's own secrets, and without Row-Bot's own Python (G8: ``pip install`` went into the app itself) or
+    browsers (a project's own Playwright is another version, and looked for its browsers among Row-Bot's).
     On a Mac without Apple's command-line tools, ``python3``/``pip3`` say there is no Python instead of opening
     the tools' install dialog (G17)."""
     from row_bot.api_keys import child_environment
     from row_bot.sandbox_places import github_variables
 
     env = {**child_environment(), **github_variables()}
+    if _is_own_browsers(env.get("PLAYWRIGHT_BROWSERS_PATH", "")):
+        del env["PLAYWRIGHT_BROWSERS_PATH"]
     key = next((name for name in env if name.upper() == "PATH"), "PATH")
     own = _own_python_folders()
     if own:
@@ -713,6 +716,19 @@ def _with_projects_python(env: dict[str, str], key: str) -> dict[str, str]:
     parts = [current, *folders] if python_runtime.on_path(current) else [*folders, current]
     env[key] = os.pathsep.join(part for part in parts if part)
     return env
+
+
+def _is_own_browsers(folder: str) -> bool:
+    """Whether *folder* is where Row-Bot keeps the Playwright browsers it uses itself: installed with it, in the
+    hosted image, or in its data folder. The launchers name it in Row-Bot's environment."""
+    if not folder:
+        return False
+    from row_bot.data_paths import get_row_bot_data_dir
+
+    prefix = pathlib.Path(sys.prefix)  # The installed app's Python, or the image's venv beside its browsers.
+    named = os.path.normcase(os.path.realpath(folder))
+    return any(named == os.path.normcase(os.path.realpath(place / "playwright-browsers"))
+               for place in (prefix, prefix.parent, get_row_bot_data_dir()))
 
 
 def _own_python_folders() -> set[str]:

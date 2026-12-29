@@ -627,6 +627,11 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   Before, the earlier version stayed open, or opened again, until you quit it once more. If Row-Bot can't be closed,
   the installer says so and changes nothing. Windows' Apps list shows the right version after a background update too.
   On Linux, `install.sh` says when an earlier Row-Bot is still running.
+- **A project's own browser tests** - commands Row-Bot runs no longer point Playwright at Row-Bot's own browsers, so
+  your project's tests find the ones installed for them. A folder you chose yourself is kept.
+- **Fewer interruptions from Row-Bot's own checks** - a reply that only describes a file your program writes no longer
+  gets a second turn saying the file isn't there. A model that twice doesn't say what it's doing isn't asked a third
+  time.
 - **Links that land where they say** - in the command palette, "Toggle Context" is now **Conversation details**, and
   the **End-of-day wrap** has a time picker for the end of your day.
 - **Fewer "isn't responding" errors** - on a very busy computer, Row-Bot waits longer before an action gives up.
