@@ -107,6 +107,65 @@ def test_a_schedule_set_from_a_chat_keeps_the_persons_device_zone(tools, monkeyp
         "Europe/London", "Australia/Sydney", "America/Los_Angeles")
 
 
+@pytest.fixture
+def london(tools, monkeypatch):
+    """A computer in London, and what the person wrote in the chat that calls the tool."""
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from row_bot import agent, schedule_zones
+
+    monkeypatch.setattr(schedule_zones, "local_zone_name", lambda: "Europe/London")
+
+    def said(text: str) -> None:
+        agent._current_turn_messages_var.set((HumanMessage("It's 3 pm GMT there."), AIMessage("Noted."), HumanMessage(text)))
+
+    token = agent._current_turn_messages_var.set(())
+    yield said
+    agent._current_turn_messages_var.reset(token)
+
+
+@pytest.mark.parametrize(("given", "words", "kept"), [
+    ("UTC", "Every Monday at 9, read notes.txt.", "Europe/London"),
+    ("Etc/GMT", "Every Monday at 9, read notes.txt.", "Europe/London"),
+    ("GMT", "Every Monday at 9 UTC, read notes.txt.", "GMT"),
+    ("UTC", "Every Monday at 9 gmt, read notes.txt.", "UTC"),
+    ("Asia/Tokyo", "Every Monday at 9 in Tokyo, read notes.txt.", "Asia/Tokyo")])
+def test_a_bare_utc_is_kept_only_when_the_person_says_it(tools, london, given, words, kept):
+    """From "UTC+00:00" a model set a Londoner's workflow in UTC: an hour late all summer."""
+    tasks, by_name = tools
+    london(words)
+
+    made = by_name["task_create"].invoke({"name": "Notes", "schedule": "weekly:mon:09:00", "prompts": ["Read notes.txt."],
+                                          "timezone": given})
+    task = _created(tasks, made)
+    assert task["timezone"] == kept and f"weekly:mon:09:00 ({kept})" in made
+
+    tasks.update_task(task["id"], timezone="Europe/London")
+    changed = by_name["task_update"].invoke({"task_id": task["id"], "schedule": "weekly:mon:10:00", "timezone": given})
+    assert tasks.get_task(task["id"])["timezone"] == kept and f"Time zone: {kept}" in changed
+
+
+def test_a_bare_utc_leaves_the_zone_a_workflow_has(tools, london):
+    tasks, by_name = tools
+    london("Make it 10 o'clock.")
+    task_id = tasks.create_task(name="Notes", prompts=["Read."], schedule="daily:09:00", timezone="Asia/Tokyo")
+    by_name["task_list"].invoke({"task_id": task_id})
+
+    changed = by_name["task_update"].invoke({"task_id": task_id, "schedule": "daily:10:00", "timezone": "UTC"})
+
+    assert tasks.get_task(task_id)["timezone"] == "Asia/Tokyo" and "Time zone: Asia/Tokyo" in changed
+
+
+def test_a_one_off_with_a_bare_utc_fires_at_the_computers_time(tools, london):
+    tasks, by_name = tools
+    london("Remind me tomorrow at 9.")
+    when = (datetime.now() + timedelta(days=1)).strftime("%Y-%m-%dT09:00")
+
+    made = by_name["task_create"].invoke({"name": "Call Mom", "run_at": when, "timezone": "UTC"})
+
+    assert _created(tasks, made)["timezone"] == "Europe/London" and f"Fires at: {when} (Europe/London)" in made
+
+
 def test_a_message_carries_its_devices_zone_into_its_turn(platform):  # noqa: F811
     """M10: the client sends its own zone with each message; the turn runs with it, and a zone that isn't one is
     left out (the computer's zone then)."""

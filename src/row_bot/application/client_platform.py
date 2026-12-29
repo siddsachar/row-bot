@@ -359,9 +359,12 @@ def _x_post_edit(interrupt: Any, payload: dict) -> tuple[str, dict]:
 
 
 _DENIED_INSTRUCTION = (
-    "The person said no to the last action, so it wasn't done, and no tools are available now. Answer their "
-    "request with what the earlier steps below already found, then say in one sentence what wasn't done because "
-    "they said no. Don't suggest another way to do what they declined.")
+    "The person said no to the last action, so it wasn't done, and no tools are available now. Reply in one short "
+    "sentence: what wasn't done. Only when the earlier steps already found something their request asked for, give "
+    "that first, as briefly as it can be said. No recap of the steps, no details of what they declined (its text, "
+    "times or settings), no ids, no question, and no other way to do it.")
+# An id in a step: the value of an argument or a field named id or …_id. The reply is written without them.
+_STEP_ID = re.compile(r"""(?:\b|_)id["']?\s*[:=]?\s*["']?((?=[\w-]*\d)[\w-]{6,})""", re.IGNORECASE)
 
 
 def _denied_reply(conversation_id: str, model_ref: str) -> str:
@@ -384,7 +387,8 @@ def _denied_reply(conversation_id: str, model_ref: str) -> str:
     start = max((index for index, message in enumerate(messages) if getattr(message, "type", "") == "human"),
                 default=-1)
     turn = messages[start + 1:]
-    if start < 0 or not any(message.type == "tool" and words(message) != APPROVAL_DENIED for message in turn):
+    if start < 0 or not any(message.type == "tool" and not words(message).startswith(APPROVAL_DENIED)
+                            for message in turn):
         return ""
     steps = []
     for message in turn:
@@ -394,6 +398,9 @@ def _denied_reply(conversation_id: str, model_ref: str) -> str:
                       for call in getattr(message, "tool_calls", ()) or ()]
         elif message.type == "tool":
             steps.append(f"Result of {getattr(message, 'name', '') or 'the step'}:\n{words(message)[:4000]}")
+    found = "\n\n".join(steps)
+    for known in sorted(set(_STEP_ID.findall(found)), key=len, reverse=True):
+        found = found.replace(known, "…")
     try:
         from row_bot.models import get_llm_for
         from row_bot.providers.resolution import resolve_provider_config
@@ -402,7 +409,7 @@ def _denied_reply(conversation_id: str, model_ref: str) -> str:
         model = with_usage_purpose(get_llm_for(resolve_provider_config(model_ref, allow_legacy_local=True).selection_ref),
                                    "main", thread_id=conversation_id)
         answer = model.invoke([SystemMessage(content=_DENIED_INSTRUCTION), HumanMessage(content=(
-            f"Their request:\n{words(messages[start])[:4000]}\n\nThe steps so far:\n" + "\n\n".join(steps)))])
+            f"Their request:\n{words(messages[start])[:4000]}\n\nThe steps so far:\n{found}"))])
         return str(answer.text).strip()
     except Exception as exc:  # A provider failure keeps the plain reply; nothing is lost but the summary.
         _LOG.warning("The reply after a no for %s failed (%s)", conversation_id, type(exc).__name__)
