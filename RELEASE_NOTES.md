@@ -307,7 +307,7 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   model on this computer. The speech model downloads only after you agree.
 - **The finished-video check watches motion** - when Row-Bot makes or edits a video, its check also looks at a few
   short stretches with your vision model for stutter, freezes and words on screen too briefly to read. A jump is
-  measured from the frames and named at its exact time.
+  measured from the frames and named at its exact time, and the check says whether your own clip has it too.
 - **No sound is a choice** - ask for a silent video, or turn on **No sound** beside the music in the Video panel. The
   video is made without any sound, its check takes that as wished, and its lines and music are kept for when you turn
   it off.
