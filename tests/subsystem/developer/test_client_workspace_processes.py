@@ -443,6 +443,27 @@ def test_remote_invalid_completion_never_releases_writer(docker, mode):
     assert d.runs.get_agent_write_lock("developer:" + d.workspace.id)["run_id"] == result.run_id
 
 
+def test_a_process_refused_before_its_launcher_goes_on_still_ends(docker, monkeypatch):
+    """Its record never ended: "stopping" for good, Stop did nothing and the folder stayed locked till a restart."""
+    d = docker.d
+    docker.options["mode"] = "bad-signature"
+    start, helpers, stopping = threading.Thread.start, [], threading.Event()
+
+    def held(thread):
+        start(thread)
+        if thread.name == "row-bot-developer-remote-stop":
+            stopping.set()
+        elif thread.name == "row-bot-developer-process":
+            helpers.append(thread)
+            if len(helpers) == 3:  # The command has been asked for: the launcher goes on once it is refused.
+                assert stopping.wait(30)
+    monkeypatch.setattr(threading.Thread, "start", held)
+    result = d.start(command="python3 -V")
+    state = d.state(result.process_id)
+    assert state.done.wait(30) and not state.quiesced
+    assert state.state == "cleanup_incomplete"
+
+
 def test_remote_transport_eof_is_not_completion_and_exact_owner_recovery_works(docker):
     d = docker.d
     docker.options["mode"] = "lost"

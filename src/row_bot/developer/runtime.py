@@ -568,9 +568,12 @@ def launch_tracked_process(root: pathlib.Path, argv: list[str], command: str, *,
         finally:
             if not verify_receipt:
                 _close_owned_stream(process.stdin)
-    state.threads = [threading.Thread(target=target, args=args, daemon=True, name="row-bot-developer-process")
-                     for target, args in ((_read_process_frames, (state,)), (_read_bootstrap_errors, (state,)), (admit, ()))]
-    for thread in state.threads:
+    threads = tuple(threading.Thread(target=target, args=args, daemon=True, name="row-bot-developer-process")
+                    for target, args in ((_read_process_frames, (state,)), (_read_bootstrap_errors, (state,)), (admit, ())))
+    state.threads = list(threads)
+    # Not over state.threads: a stop adds its own thread there, even before this ends (output refused at once).
+    # Started twice, it raised here, the watcher below never ran and the process stayed on "stopping" for good.
+    for thread in threads:
         thread.start()
     threading.Thread(target=_watch_tracked_process, args=(state,), daemon=True,
                      name="row-bot-developer-lifetime").start()
