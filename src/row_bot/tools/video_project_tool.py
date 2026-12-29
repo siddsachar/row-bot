@@ -77,8 +77,8 @@ class _VideoInput(BaseModel):
                                                             "lines; '' none.")
     captions: bool | None = None
     voice_lines: bool | None = None
-    silent: bool | None = Field(default=None, description="No sound at all. Set true when they ask for a silent video "
-                                                          "or for no voice and no music.")
+    silent: bool | None = Field(default=None, description="No sound at all: true when they want it silent, or no "
+                                                          "voice and no music.")
     aspect: Literal["", "16:9", "1:1", "9:16", "4:5"] | None = None
     brand: bool | None = Field(default=None, description="Use the brand kit (default true).")
     voice: str | None = Field(default=None, description="One of Row-Bot's own voices, e.g. af_heart; '' the kit's, "

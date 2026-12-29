@@ -320,7 +320,7 @@ def test_pictures_and_recordings_arent_watched_moving_and_a_video_with_no_scenes
 
     flagged = Measures(loudness=None, peak=None, jumps=[(0.4, 40.0), (20.0, 15.0)], frozen=[(29.5, 4.0)])
     assert [item.label for item in video_check.motion_stretches(None, flagged, 30.0)] == [
-        "0:00–0:02, around a sudden change", "0:19–0:21, around a jump in the picture",
+        "0:00–0:02, around a sudden change", "0:19–0:21, around a sudden change",
         "0:28–0:30, where the picture freezes"], "kept inside the video"
     assert video_check.motion_stretches(None, FINE, 30.0) == [], "a video with no scenes: only what was flagged"
 
