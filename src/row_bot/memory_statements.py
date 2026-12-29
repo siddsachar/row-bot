@@ -1,0 +1,122 @@
+"""What a memory says, statement by statement, so code and not a model decides what may be left out.
+
+"Works for Anvil and is allergic to penicillin." says two things: a model asked which sentence a new job replaces
+names all of it, and the allergy would go with the job (U90). Whatever Row-Bot shortens, joins or replaces is checked
+here first. It reads words, not meaning, and errs one way: when it can't tell, nothing is dropped.
+"""
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable
+
+# Where one statement ends and the next begins: punctuation, or a word that adds another thing (in the languages
+# people write to Row-Bot most). A split too many only means less is dropped.
+_BREAK = re.compile(
+    r"[.!?;:,]+(?=\s|$)|[()\[\]\n•、，。；！？：（）]+|\s[-–—&+/|]\s|"
+    r"\b(?:and|but|with|as|who|which|whose|while|plus|also|und|aber|sowie|mit|et|mais|avec|y|pero|con|ma|mas|com|"
+    r"maar|och|men|og|и|но)\b", re.IGNORECASE)
+_WORD = re.compile(r"[^\W_]+")
+_NOT = re.compile(r"\b(?:cannot|never|without|no|not|nicht|kein\w*|nie|ne|pas|jamais|nunca|non|niet|geen)\b|n['’]t\b",
+                  re.IGNORECASE)
+# Words that say nothing on their own.
+_SMALL = frozenset(
+    "a an are at be been by do does did for from had has have he her him his in is it its my of on or our she so that "
+    "the their them they this to was we were will you your person user users me now still".split())
+_UNSPACED = re.compile(r"[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff]")
+_GLUED_CHARS = 12  # A word this long may be several run together, which a rewrite takes apart.
+_ONE_THING_WORDS = 12  # A longer statement says more than one thing, whatever joins its parts.
+
+
+def _stem(word: str) -> str:
+    word = word.lower()
+    if not word.isascii() or any(char.isdigit() for char in word):
+        return word
+    if len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
+        word = word[:-1]
+    for ending in ("ing", "ed", "e"):
+        if len(word) > len(ending) + 2 and word.endswith(ending):
+            return word[:-len(ending)]
+    return word
+
+
+def _words(text: str) -> list[str]:
+    """The words that say something, as written; one letter of an apostrophe ("user's") says nothing."""
+    return [word for word in _WORD.findall(_NOT.sub(" ", text))
+            if word.lower() not in _SMALL and (len(word) > 1 or not word.isascii() or word.isdigit())]
+
+
+class _Text:
+    def __init__(self, text: str) -> None:
+        self.stems = {_stem(word) for word in _words(text)}
+        self.joined = "".join(_WORD.findall(text)).lower()
+        self.negated = _NOT.search(text) is not None
+
+    def has(self, word: str) -> bool:
+        return _stem(word) in self.stems or (
+            (len(word) >= _GLUED_CHARS or _UNSPACED.search(word) is not None) and word.lower() in self.joined)
+
+
+class _Statement:
+    def __init__(self, text: str, opens: bool) -> None:
+        self.words = _words(text)
+        self.negated = _NOT.search(text) is not None
+        # A name or a number is never a matter of wording.
+        self.exact = {word for number, word in enumerate(self.words)
+                      if any(char.isdigit() for char in word) or (word[:1].isupper() and not (opens and number == 0))}
+
+    def kept(self, text: _Text) -> bool:
+        """Whether *text* still says it: its names, its numbers, its "not", and most of its other words."""
+        missing = [word for word in self.words if not text.has(word)]
+        return (not (self.negated and not text.negated) and not self.exact.intersection(missing)
+                and len(missing) * 2 < max(len(self.words), 1))
+
+    def changed_by(self, text: _Text) -> bool:
+        """Whether *text*, which doesn't say it, may stand in its place."""
+        # "Is a vegetarian nurse" and "Is no longer vegetarian": what is missing is not what changed.
+        return (len(self.words) <= _ONE_THING_WORDS and not any(_UNSPACED.search(word) for word in self.words)
+                and not (text.negated and self.touched(text)))
+
+    def touched(self, text: _Text) -> bool:
+        return any(text.has(word) for word in self.words)
+
+
+def _statements(text: str) -> list[_Statement]:
+    text = str(text or "")
+    found, start = [], 0
+    for end, after in [*((match.start(), match.end()) for match in _BREAK.finditer(text)), (len(text), len(text))]:
+        before = text[max(0, start - 20):start].rstrip(" \t\r)]")
+        statement = _Statement(text[start:end], not before or before[-1] in ".!?\n•。！？")
+        if statement.words:
+            found.append(statement)
+        start = after
+    return found
+
+
+def lost(sentences: Iterable[str], new: str) -> list[str]:
+    """Those of *sentences* that *new* doesn't say all of."""
+    text = _Text(new)
+    return [sentence for sentence in sentences if not all(statement.kept(text) for statement in _statements(sentence))]
+
+
+def keeps_all(old: str, new: str) -> bool:
+    """Whether *new* still says everything *old* says."""
+    return not lost([old], new)
+
+
+def corrects(old: str, new: str) -> bool:
+    """Whether *new* says everything *old* says but for one thing, which it says differently."""
+    text = _Text(new)
+    changed = [statement for statement in _statements(old) if not statement.kept(text)]
+    return not changed or (len(changed) == 1 and changed[0].touched(text) and changed[0].changed_by(text))
+
+
+def replaces(old: str, new: str) -> bool:
+    """Whether *old* may go now that *new* is said: it says one thing, or nothing but that one is lost."""
+    statements = _statements(old)
+    return (len(statements) == 1 and statements[0].changed_by(_Text(new))) or corrects(old, new)
+
+
+def leaves_out(fact: str, saved: str) -> bool:
+    """Whether *fact* says more than one thing and *saved* has not a word of one of them."""
+    statements, text = _statements(fact), _Text(saved)
+    return len(statements) > 1 and not all(statement.touched(text) for statement in statements)

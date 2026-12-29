@@ -24,6 +24,7 @@ import row_bot.memory as memory_db
 import row_bot.knowledge_graph as kg
 import row_bot.memory_evolution as memory_evo
 from row_bot import memory_switch, project_memory
+from row_bot.prompts import from_an_example
 
 
 # ── Pydantic schemas for structured input ────────────────────────────────────
@@ -40,7 +41,7 @@ _LIST_MEMORIES_CHARS = 40_000  # Beyond this the list is saved, and read on with
 class _SaveMemoryInput(BaseModel):
     category: MemoryCategory  # type: ignore[valid-type]
     subject: str = Field(description="Short name, e.g. 'Mom', 'Python 3.13'.")
-    content: str = Field(description="e.g. 'Mom's birthday is March 15'.")
+    content: str = Field(description="e.g. 'Mom's birthday is <date>'.")
     tags: _Tags = Field(default="", description="Comma-separated.")
 
 
@@ -298,6 +299,7 @@ def _payment_hold(*texts: str) -> str | None:
 _MASKED = re.compile(r"\[(?:email|phone)\]")
 # How a refused update starts: the chat shows the person a quiet line for it (conversation_traces._REQUEST_TO_FIX).
 NOT_CHANGED = "Memory not changed yet: "
+_ONLY_AN_EXAMPLE = "that is an example from your instructions, not something the person said."
 
 
 def _masks_added(text: str, saved: str) -> bool:
@@ -388,6 +390,8 @@ def _save_memory(category: str, subject: str, content: str, tags: str = "") -> s
     if _masks_added(content, ""):
         return ("Error: nothing was saved. [phone] and [email] stand for words recall leaves out; search_memory "
                 "gives them in full.")
+    if from_an_example(f"{subject} {content}", _persons_own_words()):
+        return f"Error: nothing was saved: {_ONLY_AN_EXAMPLE}"
     from row_bot.google_content import saved_memory_source
 
     # Google's when it is saved in a chat Google's data came into (A1): disconnecting Google deletes it.
@@ -556,6 +560,9 @@ def _update_memory(
         if _masks_added(content, existing["content"]):
             return _not_changed(existing, "[phone] and [email] stand for words that were left out of what recall "
                                           "showed, and would have replaced them.")
+        if from_an_example(f"{subject or ''} {content} {aliases or ''}",
+                           f"{existing['content']} {existing.get('aliases') or ''} {_persons_own_words()}"):
+            return _not_changed(existing, _ONLY_AN_EXAMPLE)
         if not _was_shown_whole(existing):
             return _not_changed(existing, "this chat hasn't been shown all of what it says now, and the update would "
                                           "have replaced all of it.")

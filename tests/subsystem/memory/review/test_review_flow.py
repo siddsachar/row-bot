@@ -279,6 +279,47 @@ def test_an_old_statement_beside_the_one_that_replaced_it_is_offered_in_a_short_
     assert snapshot(kg.DB_PATH) == before
 
 
+def test_a_sentence_that_also_says_something_else_is_never_offered_to_go(stack) -> None:
+    said = "Works for Anvil and is allergic to penicillin. Lives in Leeds. Now works for Beacon. Lives in York."
+    user = stack.kg.save_entity("person", "User", said)["id"]
+    stack.model.replaced = [_older(1, 3)]
+    _view, found = _review(stack.service)
+    assert found[user]["action"] == "keep"
+
+    stack.model.replaced = [_older(1, 3), _older(2, 4)]
+    _view, found = _review(stack.service)
+    assert found[user]["proposed_text"] == said.replace("Lives in Leeds. ", "")
+    assert "Anvil" not in found[user]["reason"]
+
+
+@pytest.mark.parametrize("decision", [
+    {"action": "remove", "reason": "duplicate", "into": True}, {"action": "remove", "reason": "outdated", "into": True},
+    {"action": "remove", "reason": "outdated"}, {"action": "merge", "into": True, "text": "Mara now works for Beacon."},
+    {"action": "rewrite", "text": "Mara works for Anvil."}])
+def test_no_offer_drops_what_only_that_memory_says(stack, monkeypatch, decision) -> None:
+    old = _save(stack.kg, "person", "Mara", "Works for Anvil and is allergic to penicillin.")
+    new = _save(stack.kg, "person", "Mara Ellis", "Mara now works for Beacon.")
+    stack.near(old, new)
+    monkeypatch.setattr(type(stack.model), "_decide", staticmethod(lambda item: {
+        "memory": item["id"], "action": "keep", "reason": "", "text": "",
+        **(decision if item["id"] == old["id"] else {}), "into": new["id"] if decision.get("into") else ""}))
+
+    _view, found = _review(stack.service)
+
+    assert found[old["id"]]["action"] == "keep"
+
+
+def test_a_replaced_memory_that_said_more_than_the_newer_one_is_not_offered_for_removal(stack) -> None:
+    old = _save(stack.kg, "person", "Mara", "Works for Anvil and is allergic to penicillin.")
+    new = _save(stack.kg, "person", "Mara Ellis", "Mara now works for Beacon.")
+    stack.evolution.mark_superseded(old["id"], new["id"], reason="newer", actor="test")
+
+    _view, found = _review(stack.service)
+
+    assert (found[old["id"]]["action"], found[old["id"]]["selected"]) == ("keep", False)
+    assert "doesn't say all of it" in found[old["id"]]["reason"]
+
+
 @pytest.mark.parametrize("answer", [
     [], [_older(3, 1)], [_older(2, 2)], [_older(0, 2)], [_older(1, 9)], [_older("1", "2")], [_older(True, 2)],
     [_older(1, 3)], ["1"]])
@@ -398,7 +439,8 @@ def test_only_near_duplicates_merge_and_two_people_need_a_name_in_common(stack, 
         if item["id"] == linux["id"]:  # the model says "merge" for a pair the near-duplicate search never found
             return {"memory": item["id"], "action": "merge", "reason": "", "into": docker["id"],
                     "text": "Row-Bot runs on Linux and ships a Docker image."}
-        return original(item)
+        joined = {jack["id"]: (jack, bhola), bob["id"]: (dad, bob)}.get(item["id"])
+        return {**original(item), **({"text": " ".join(one["description"] for one in joined)} if joined else {})}
 
     monkeypatch.setattr(type(stack.model), "_decide", staticmethod(decide))
 

@@ -1,0 +1,136 @@
+"""A saved sentence can say two things, and a model asked what changed names all of it: "Works for Anvil and is allergic
+to penicillin" went with the job (U90). Code decides what may go, wherever Row-Bot shortens, joins or replaces a memory.
+"""
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from row_bot import memory_statements as statements
+
+pytestmark = pytest.mark.subsystem
+
+BOTH = "Works for Anvil and is allergic to penicillin."
+NEW = "Now works for Beacon."
+
+
+@pytest.mark.parametrize("old, new, may_go", [
+    ("Works for Anvil as a sound engineer.", "Now works for Beacon as a sound engineer.", True),
+    ("Birthday is 14 May.", "Birthday is 15 May, not 14 May.", True),
+    ("Lives at 5 Mill Lane.", "Moved to 12 Oak Street.", True),
+    ("Records the app in dark theme.", "Records the app in light theme.", True),
+    ("Arbeitet bei Anvil.", "Arbeitet jetzt bei Beacon.", True),
+    (BOTH, NEW, False),
+    ("Works for Anvil, sings in a choir.", "No longer works for Anvil.", False),
+    ("Works for Anvil as a sound engineer.", NEW, False),
+    ("Is a vegetarian nurse.", "Is no longer vegetarian.", False),
+    ("Likes tea.", "Doesn't like tea any more.", True),
+    ("Lives in Leeds with a partner and two cats.", "Lives in London.", False),
+    ("Birthday is 14 May. Can't eat nuts.", "Birthday is 15 May.", False),
+    ("Arbeitet bei Anvil und ist allergisch gegen Penicillin.", "Arbeitet jetzt bei Beacon.", False),
+    ("Trabaja en Anvil y es alérgica a la penicilina.", "Trabaja en Beacon.", False),
+    ("在安维尔工作，对青霉素过敏。", "现在在灯塔工作。", False),
+    ("Has worked for years at the small Anvil workshop behind the old station teaching young people how to weld iron "
+     "gates safely", NEW, False),
+])
+def test_a_text_goes_only_when_it_says_one_thing_or_the_rest_is_said_again(old, new, may_go) -> None:
+    assert statements.replaces(old, new) is may_go
+
+
+@pytest.mark.parametrize("old, new, kept", [
+    ("Prefers dark mode for recordings.", "Prefers a dark theme when recording videos.", True),
+    ("Plays the cello on Tuesdays.", "On Tuesdays they are playing the cello, in Leeds.", True),
+    ("PlaysTheCelloOnTuesdays", "Plays the cello on Tuesdays.", True),
+    ("Likes tea and jam.", "Likes tea.", False),
+    ("Does not eat meat.", "Eats meat.", False),
+    ("Works for Anvil as a sound engineer.", "Works as a sound engineer.", False),
+    ("Has 2 cats.", "Has 3 cats.", False),
+    ("Is allergic to penicillin.", "", False),
+])
+def test_a_rewrite_says_everything_the_old_text_said(old, new, kept) -> None:
+    assert statements.keeps_all(old, new) is kept
+
+
+@pytest.fixture
+def stack(tmp_path, monkeypatch, reload_for_data_dir):
+    kg, evolution, reconcile, dream = reload_for_data_dir(
+        tmp_path / "data", "row_bot.knowledge_graph", "row_bot.memory_evolution", "row_bot.memory_reconcile",
+        "row_bot.dream_cycle")
+    kg._skip_reindex = True
+    monkeypatch.setattr(kg, "semantic_search", lambda *_args, **_kwargs: [])
+    return SimpleNamespace(kg=kg, evolution=evolution, reconcile=reconcile, dream=dream, monkeypatch=monkeypatch)
+
+
+def _learn(stack, subject: str, fact: str, action: str, text: str = ""):
+    def invoke(_prompt: str) -> str:
+        saved = stack.kg.find_by_subject(None, subject)["id"]
+        return json.dumps({"decisions": [
+            {"fact": 1, "action": action, "memory_id": saved, "subject": "", "text": text}]})
+    [outcome] = stack.reconcile.reconcile([stack.reconcile.NewMemory("person", subject, fact)], invoke=invoke)
+    return outcome
+
+
+@pytest.mark.parametrize("action, text", [("supersede", ""), ("update", NEW)])
+def test_a_new_fact_never_takes_an_unrelated_one_with_it(stack, action, text) -> None:
+    mara = stack.kg.save_entity("person", "Mara", BOTH)
+
+    outcome = _learn(stack, "Mara", NEW, action, text)
+
+    saved = stack.kg.get_entity(mara["id"])
+    assert (outcome.action, outcome.entity_id) == ("update", mara["id"])
+    assert saved["description"] == f"{BOTH} {NEW}"
+    assert stack.evolution.get_properties(saved).get("status", "active") == "active"
+
+
+def test_a_correction_that_keeps_the_rest_is_taken_as_written(stack) -> None:
+    mara = stack.kg.save_entity("person", "Mara", BOTH)
+    corrected = "Works for Beacon and is allergic to penicillin."
+
+    _learn(stack, "Mara", NEW, "update", corrected)
+
+    assert stack.kg.get_entity(mara["id"])["description"] == corrected
+
+
+def test_the_persons_record_loses_not_even_a_short_statement(stack) -> None:
+    said = "Lives in Leeds with two cats. Is allergic to penicillin. Works for Anvil."
+    user = stack.kg.save_entity("person", "User", said)
+
+    _learn(stack, "User", NEW, "update", "Lives in Leeds with two cats. Works for Beacon.")
+
+    assert stack.kg.get_entity(user["id"])["description"] == f"{said} {NEW}"
+
+
+def test_a_fact_that_says_more_than_the_saved_one_is_not_skipped(stack) -> None:
+    mara = stack.kg.save_entity("person", "Mara", "Works for Beacon.")
+
+    outcome = _learn(stack, "Mara", "Is employed at Beacon and is allergic to penicillin.", "skip")
+
+    assert "penicillin" in stack.kg.get_entity(outcome.entity_id)["description"]
+    assert stack.kg.get_entity(mara["id"]) is not None
+
+
+def test_dream_cycle_joins_and_replaces_only_when_nothing_is_lost(stack) -> None:
+    older, newer = (stack.kg.get_entity(stack.kg.save_entity("person", name, text)["id"])
+                    for name, text in (("Mara", BOTH), ("Mara Ellis", NEW)))
+
+    assert stack.dream._supersede(older, newer, 0.9) is None
+    stack.monkeypatch.setattr(stack.dream, "_llm_call", lambda *_args, **_kwargs: NEW)
+    assert stack.dream._merge_entities(older, newer) is None
+    assert stack.kg.get_entity(older["id"])["description"] == BOTH and stack.kg.get_entity(newer["id"]) is not None
+
+    stack.monkeypatch.setattr(stack.dream, "_llm_call", lambda *_args, **_kwargs: f"{BOTH[:-1]}. {NEW}")
+    assert stack.dream._merge_entities(older, newer) is not None
+
+
+@pytest.mark.parametrize("written", [
+    "Works for Anvil, and in the evenings sings in a choir by the river in Leeds.",  # the allergy is gone
+    f"{BOTH} Has a dog named Orbrie."])  # the prompt's own example
+def test_dream_cycle_never_fills_out_a_memory_at_the_cost_of_what_it_said(stack, written) -> None:
+    mara = stack.kg.get_entity(stack.kg.save_entity("person", "Mara", BOTH)["id"])
+    stack.monkeypatch.setattr(stack.dream, "_llm_call", lambda *_args, **_kwargs: written)
+
+    heard = ["Mara works for Anvil and in the evenings sings in a choir by the river in Leeds. She has a dog."]
+    assert stack.dream._enrich_entity(mara, heard) is None
+    assert stack.kg.get_entity(mara["id"])["description"] == BOTH
