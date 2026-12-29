@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import shutil
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -213,18 +214,25 @@ def test_a_title_and_a_caption_over_each_other_need_fixing_only_while_both_show(
     assert video_check.findings(render, FINE) == [], "one after the other is fine"
 
 
-def test_a_jump_inside_a_scene_is_worth_a_look_but_a_cut_between_scenes_or_a_recordings_page_isnt():
+def test_with_no_model_to_look_a_sudden_change_inside_a_scene_is_named_but_no_cut_between_scenes_or_recordings_page(
+        monkeypatch):
+    blind = _Vision("", problem="Vision is disabled.")
+    monkeypatch.setattr("row_bot.vision_runtime.get_vision_service", lambda: blind)
+
+    def seen(render, measures):
+        return video_check.motion(object(), Path("made.mp4"), render, measures, 6.0)
+
     footage = [InputVideo("input-1.mp4", VideoInfo(6.0, 640, 360, 30.0, False))]
     render = _render(footage, [SceneCut(input=0, end=3), SceneCut(input=0, start=3, end=6)])
     jumps = Measures(loudness=-16.0, peak=-2.0, jumps=[(1.5, 30.0), (3.0, 60.0), (4.5, 6.0)])
 
-    found = video_check.findings(render, jumps)
+    found = seen(render, jumps)
     assert [(item.line, item.fix) for item in found] == [
-        ("Check scene 1, 0:01.5: the picture jumps there, with no cut meant (a jump cut). If it isn't wanted, start "
-         "or end the scene away from it.", False)], "the cut at 0:03 is meant; a small change isn't a jump"
+        ("Check scene 1, 0:01.5: the whole picture changes at once there: a cut inside the clip, or a jump. If it "
+         "isn't wanted, start or end the scene away from it.", False)], "the cut at 0:03 is meant; a small change isn't a jump"
     recorded = Render(plan=render.plan, inputs=footage, step=render.step,
                       footage=[Footage(actions=((1.0, 1.4, "click", 0.1, 0.1, 0.1, 0.1, "link"),)), Footage()])
-    assert video_check.findings(recorded, jumps) == [], "a recording's page changes at once"
+    assert seen(recorded, jumps) == [], "a recording's page changes at once"
     checks = video_check.checks(WIDE, jumps, found)
     assert checks.passed, "a heuristic is worth a look, not a reason to hold the video back"
 
@@ -290,7 +298,7 @@ def test_the_stretches_watched_moving_are_chosen_from_what_the_read_flagged_then
     chosen = video_check.motion_stretches(render, flagged, 12.0)
 
     assert [(item.start, item.end, item.label) for item in chosen] == [
-        (0.5, 2.5, "scene 1 · 0:00.5–0:02.5, around a jump in the picture"),
+        (0.5, 2.5, "scene 1 · 0:00.5–0:02.5, around a sudden change"),
         (5.5, 7.5, "scene 3 · 0:05.5–0:07.5, where the picture freezes"),
         (8.0, 10.0, "scene 4 · 0:08–0:10, as the scene starts")], (
         "the cut at 0:03 and a small change aren't jumps; the title card's hold isn't a freeze; scene 1 and 3's starts "
@@ -312,7 +320,7 @@ def test_pictures_and_recordings_arent_watched_moving_and_a_video_with_no_scenes
 
     flagged = Measures(loudness=None, peak=None, jumps=[(0.4, 40.0), (20.0, 15.0)], frozen=[(29.5, 4.0)])
     assert [item.label for item in video_check.motion_stretches(None, flagged, 30.0)] == [
-        "0:00–0:02, around a jump in the picture", "0:19–0:21, around a jump in the picture",
+        "0:00–0:02, around a sudden change", "0:19–0:21, around a jump in the picture",
         "0:28–0:30, where the picture freezes"], "kept inside the video"
     assert video_check.motion_stretches(None, FINE, 30.0) == [], "a video with no scenes: only what was flagged"
 
@@ -387,13 +395,16 @@ def test_a_measured_skip_the_vision_model_calls_a_jump_is_named_at_its_measured_
     [(images, _question)] = vision.watched
     assert [label for _data, label in images] == ["the frame before", "the next frame"], "two pictures, not a sheet"
 
-    for answer in ("CUT", "WORDS: a caption", "FINE, a light goes on", "I can't tell.", "Vision analysis failed: x"):
+    whole = replace(_steps(sizes), jumps=[(6.667, 30.0)])  # The whole picture changed.
+    for answer in ("CUT", "WORDS: a caption", "FINE, a light goes on"):
         vision.moving = answer
         assert video_check.skip_looks(object(), "made.mp4", render, _steps(sizes)) == [], answer
-    vision.watched.clear()
-    strong = replace(_steps(sizes), jumps=[(6.7, 30.0)])
-    assert video_check.skip_looks(object(), "made.mp4", render, strong) == [] and vision.watched == [], \
-        "a jump the read names by itself isn't named twice"
+        assert video_check.skip_looks(object(), "made.mp4", render, whole) == [], "a cut inside the clip is no jump"
+    for answer in ("I can't tell.", "Vision analysis failed: x"):
+        vision.moving = answer
+        assert video_check.skip_looks(object(), "made.mp4", render, _steps(sizes)) == [], answer
+        [unsure] = video_check.skip_looks(object(), "made.mp4", render, whole)
+        assert "a cut inside the clip, or a jump" in unsure.line and not unsure.fix
 
 
 def test_a_caption_changing_is_no_skip_and_nobody_is_asked(pairs, monkeypatch):
@@ -413,7 +424,6 @@ def frames_taken(tmp_path, monkeypatch):
     recorded."""
     import io
     import re
-    from pathlib import Path
 
     from PIL import Image
 
@@ -484,7 +494,7 @@ class _Vision:
 
 
 SHEETS = [(b"sheet one", "scene 1 · 0:00–0:02, as the scene starts"),
-          (b"sheet two", "scene 2 · 0:01.5–0:03, around a jump in the picture")]
+          (b"sheet two", "scene 2 · 0:01.5–0:03, around a sudden change")]
 
 
 def test_what_the_vision_model_sees_moving_badly_is_worth_a_look_and_never_holds_the_video(monkeypatch):
@@ -507,7 +517,7 @@ def test_what_the_vision_model_sees_moving_badly_is_worth_a_look_and_never_holds
 
     # A video with no scenes: its tiles say only their time, and qwen numbered the tile first (23 Dec).
     vision.moving = "tile 2 · 0:03.3: the grey square melts into the wall"
-    plain = [(b"sheet", "0:02–0:04, around a jump in the picture")]
+    plain = [(b"sheet", "0:02–0:04, around a sudden change")]
     assert [item.line for item in video_check.motion_look(plain)] == [
         "Check 0:03.3: the grey square melts into the wall"]
     assert 'for example "0:04.5: the hand stutters"' in vision.watched[-1][1]
@@ -645,7 +655,7 @@ def test_edit_videos_check_reads_any_video_and_looks_at_a_sheet_of_its_frames_on
     # The picture jumps at 0:01 (its right half turns red): that stretch is watched moving, from the frame cache.
     assert "- Motion: watched 0:00–0:02 at 4 frames a second; nothing moved badly." in said
     [(sheets, _question)] = vision.watched
-    assert [label for _sheet, label in sheets] == ["0:00–0:02, around a jump in the picture"]
+    assert [label for _sheet, label in sheets] == ["0:00–0:02, around a sudden change"]
     assert "\nReview sheet: beach review.jpg in this chat's files (the checks include one look at it).\n" in said
     assert said.endswith("\nFor a closer look at motion and sound if asked: watch_video beach.mp4."), \
         "how to check it closer, if the person asks"

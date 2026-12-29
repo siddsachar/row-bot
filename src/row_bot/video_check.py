@@ -375,20 +375,22 @@ def _words_meet(plan: Plan) -> list[Finding]:
     return list(found.values())
 
 
-def _jumps(plan: Plan, shots: list[_Shot], measures: Measures) -> list[Finding]:
-    """Sudden jumps in the picture inside a scene, away from its cuts: a jump cut nobody meant. A recording's
-    pages change at once, so its scenes aren't read."""
-    found: list[Finding] = []
-    for moment, score in measures.jumps:
-        if score < JUMP_SCORE or any(abs(moment - mark) < CUT_ROOM for mark in plan.marks):
-            continue
-        shot = next((item for item in shots if item.begin < moment < item.end), None)
-        if shot is None or shot.footage.actions or any(item.line.startswith(f"Check scene {shot.number},")
-                                                       for item in found):
-            continue
-        found.append(Finding(f"Check scene {shot.number}, {clock(moment)}: the picture jumps there, with no cut "
-                             "meant (a jump cut). If it isn't wanted, start or end the scene away from it.", fix=False))
-    return found[:3]
+def _strong(render: Render | None, measures: Measures) -> list[float]:
+    """When the whole picture changes at once inside a scene, away from its cuts: a cut inside its clip, or a jump. A
+    recording's pages change at once, so its scenes aren't read. *render*: None for a video with no scenes (none)."""
+    if render is None:
+        return []
+    shots = [shot for shot in _shots(render) if not shot.footage.actions]
+    return [moment for moment, score in measures.jumps
+            if score >= JUMP_SCORE and not any(abs(moment - mark) < CUT_ROOM for mark in render.plan.marks)
+            and any(shot.begin < moment < shot.end for shot in shots)]
+
+
+def _sudden(render: Render, moment: float) -> Finding:
+    """A sudden change nobody looked at: which of the two it is, isn't known."""
+    return Finding(f"Check scene {_scene_at(render.plan, moment)}, {clock(moment)}: the whole picture changes at once "
+                   "there: a cut inside the clip, or a jump. If it isn't wanted, start or end the scene away from it.",
+                   fix=False)
 
 
 def _key_frames(render: Render, shots: list[_Shot]) -> dict[int, tuple[float, Any]]:
@@ -534,8 +536,7 @@ def findings(render: Render, measures: Measures) -> list[Finding]:
     shots = _shots(render)
     found = _sharpness(render, shots) + _over_the_action(plan, shots) + _safe_area(plan) + _words_meet(plan)
     frames = _key_frames(render, shots) if shots else {}
-    return (found + _over_faces(plan, shots, frames) + _jumps(plan, shots, measures) + _continuity(shots, frames)
-            + _speech_timing(render))
+    return (found + _over_faces(plan, shots, frames) + _continuity(shots, frames) + _speech_timing(render))
 
 
 # ── One look by the person's vision model ───────────────────────────────────
@@ -694,34 +695,35 @@ def _only_words(plan: Plan, before: bytes, after: bytes, moment: float) -> bool:
 
 def skip_looks(ffmpeg: Any, path: Path, render: Render | None, measures: Measures, *, key: str = "",
                folder: Path | None = None) -> list[Finding]:
-    """Each measured skip (``skips``) the person's vision model calls a jump, seeing its two frames next to each
-    other, with the time it was measured at. One the read already named (``_jumps``) isn't looked at again."""
+    """Each sudden step (``skips``) the person's vision model calls a jump, seeing its two frames next to each other,
+    with the time it was measured at. A cut inside a clip is no jump. When it couldn't say, a change of the whole
+    picture (``_strong``) is still named."""
     from row_bot import video_watch
     from row_bot.vision_runtime import get_vision_service
 
-    named = [moment for moment, score in measures.jumps if score >= JUMP_SCORE] if render is not None else []
+    strong = _strong(render, measures)
     found: list[Finding] = []
     for before, after in skips(render, measures):
-        if any(abs(after - moment) < 0.2 for moment in named):
-            continue
         # The first picture at or after each time: just before a frame's own time is that frame.
         times = [max(0.0, round(moment - 0.004, 3)) for moment in (before, after)]
+        answer = ""
         try:
             pictures = [data for _at, data in video_watch.timed_frames(ffmpeg, str(path), key, times,
                                                                        video_watch.FEW_FRAMES_WIDTH, folder=folder)]
-            if len(pictures) != 2 or (render is not None and _only_words(render.plan, *pictures, after)):
-                continue
-            answer = str(get_vision_service().analyze_many(
-                [(pictures[0], "the frame before"), (pictures[1], "the next frame")], SKIP_QUESTION) or "").strip()
+            if len(pictures) == 2:
+                if render is not None and _only_words(render.plan, *pictures, after):
+                    continue
+                answer = str(get_vision_service().analyze_many(
+                    [(pictures[0], "the frame before"), (pictures[1], "the next frame")], SKIP_QUESTION) or "").strip()
         except Exception:  # The frames or the provider: the rest of the check still stands.
             logger.info("Two frames of a finished video couldn't be compared", exc_info=True)
-            continue
-        said = re.match(r"\W*JUMP\b\W*(.*)", answer, re.IGNORECASE | re.DOTALL)
-        if said is None:
-            continue
-        what = " ".join(said.group(1).split())[:160].rstrip(" .")
-        found.append(Finding(f"Check {_at(render, after)}: the picture jumps from one frame to the next (measured)"
-                             f"{': ' + what if what else ''}.", fix=False))
+        said = re.match(r"\W*(JUMP|CUT|WORDS|FINE)\b\W*(.*)", answer, re.IGNORECASE | re.DOTALL)
+        if said is not None and said.group(1).upper() == "JUMP":
+            what = " ".join(said.group(2).split())[:160].rstrip(" .")
+            found.append(Finding(f"Check {_at(render, after)}: the picture jumps from one frame to the next (measured)"
+                                 f"{': ' + what if what else ''}.", fix=False))
+        elif said is None and render is not None and any(abs(after - moment) < 0.1 for moment in strong):
+            found.append(_sudden(render, after))
     return found
 
 
@@ -751,7 +753,7 @@ def motion_stretches(render: Render | None, measures: Measures, duration: float)
     flagged: list[tuple[float, int | None | bool, str]] = []
     for moment, score in measures.jumps:
         if score >= JUMP_SCORE and not any(abs(moment - mark) < CUT_ROOM for mark in marks):
-            flagged.append((moment - half, inside(moment), "around a jump in the picture"))
+            flagged.append((moment - half, inside(moment), "around a sudden change"))
     for moment, _length in measures.frozen:
         flagged.append((moment - half, inside(moment), "where the picture freezes"))
     flagged += [(shot.begin, shot.number, "as the scene starts") for shot in moving]
@@ -813,12 +815,12 @@ def _frames_key(path: Path, folder: Path | None) -> str:
 def motion(ffmpeg: Any, path: Path, render: Render | None, measures: Measures, duration: float, *, key: str = "",
            folder: Path | None = None) -> list[Finding]:
     """The check's look at the finished video moving: its measured skips (``skip_looks``), then its stretches
-    (``motion_stretches``), their sheets and one look. Nothing when the person's vision model can't see (the review
-    sheet's look says why) or nothing is worth watching."""
+    (``motion_stretches``), their sheets and one look. When the person's vision model can't see (the review sheet's
+    look says why), only where the whole picture changes at once."""
     from row_bot.vision_runtime import get_vision_service
 
     if get_vision_service().cannot_see():
-        return []
+        return [_sudden(render, moment) for moment in _strong(render, measures)[:MAX_SKIPS]] if render else []
     key = key or _frames_key(path, folder)
     jumps = skip_looks(ffmpeg, path, render, measures, key=key, folder=folder) if key else []
     stretches = motion_stretches(render, measures, duration)
