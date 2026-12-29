@@ -6,8 +6,12 @@ Row-Bot's own ``document_ingestion`` folder keeps, besides each document's saved
 - ``work/<id>`` that no document lists, left by documents removed before 5.5.1 ("removed");
 - ``recovery_orphans/<name>``: folders start-up or an interrupted finish set aside ("interrupted").
 
-A removed document's saved source (``retired/<removal>``) goes by its own date (``removed_copies``); one that a
-build before that set aside here ("recovery") keeps the date it was given.
+Finishing a document gives its saved source a second name, ``recovery_orphans/finalize-<job>/<random>.source``, for a
+finish that is interrupted; it goes once the document is finished (``drop_second_names``).
+
+A removed document's saved source (``retired/<removal>``) goes by its own date (``removed_copies``), and with it every
+other copy of that document here (``of_document``), so those aren't listed here; one that a build before that set
+aside here ("recovery") keeps the date it was given.
 
 Settings › Storage sets them aside: each folder moves, whole, to ``held/<YYYYmmdd>/<kind>/<name>`` in the same
 folder, where it can be put back until the daily pass deletes it 30 days later (``storage_cleanup``'s rule). The
@@ -20,6 +24,7 @@ source, never a name Row-Bot doesn't make, and never a folder holding a link.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import logging
 import os
@@ -29,6 +34,8 @@ import sqlite3
 import time
 from dataclasses import dataclass
 from pathlib import Path
+
+from row_bot import file_replace
 
 logger = logging.getLogger(__name__)
 
@@ -46,9 +53,10 @@ WORDS = {
 # Said after the document's name in the held list: "Launch checklist.md · processing copy".
 SHORT = {FINISHED: "processing copy", REMOVED: "processing copy", INTERRUPTED: "processing copy",
          RECOVERY: "recovery copy"}
-_ID = re.compile(r"[a-f0-9]{32}")
-_ORPHAN = re.compile(r"(?:(?:work|staging)-[A-Za-z0-9_-]{1,128}-\d{8}T\d{12}|finalize-[a-f0-9]{32})")
-_JOB_IN = re.compile(r"(?:work|staging)-([A-Za-z0-9_-]{1,128})-\d{8}T\d{12}|finalize-([a-f0-9]{32})")
+_ID = re.compile(r"(?:upload_)?[a-f0-9]{32}")  # "upload_": added in the app.
+_ORPHAN = re.compile(r"(?:(?:work|staging)-[A-Za-z0-9_-]{1,128}-\d{8}T\d{12}|finalize-(?:upload_)?[a-f0-9]{32})")
+_JOB_IN = re.compile(r"(?:work|staging)-([A-Za-z0-9_-]{1,128})-\d{8}T\d{12}|finalize-((?:upload_)?[a-f0-9]{32})")
+_SECOND_NAME = re.compile(r"[a-f0-9]{32}\.source")
 _NAME_LENGTH = 120
 _DAY_NAME = re.compile(r"\d{8}")
 HOLD_ID = re.compile(r"(\d{8})-(finished|removed|interrupted|recovery)-([A-Za-z0-9_-]{1,200})")
@@ -180,6 +188,53 @@ def _only_copy(kind: str, folder: str, records: dict[str, tuple[str, int]]) -> b
     return True
 
 
+def _same_file(path: Path, kept: Path) -> bool:
+    if os.path.samefile(path, kept):
+        return True
+    if path.stat().st_size != kept.stat().st_size:
+        return False
+    hashes = []
+    for file in (path, kept):
+        with file.open("rb") as handle:
+            hashes.append(hashlib.file_digest(handle, "sha256").digest())
+    return hashes[0] == hashes[1]
+
+
+def drop_second_names(document_id: str, kept: Path) -> bool:
+    """Delete the names a finish gave a document's saved source, now that the same file is there as *kept*; whether
+    none is left. Anything else in that folder, or a link on the way, stays."""
+    folder = root() / "recovery_orphans" / f"finalize-{document_id}"
+    if not os.path.lexists(folder):
+        return True
+    if any(_linked(step) for step in (root(), folder.parent, folder, kept)) or not kept.is_file():
+        return False
+    for path in _children(folder):
+        if (_SECOND_NAME.fullmatch(path.name) and not _linked(path) and path.is_file() and _same_file(path, kept)):
+            file_replace.unlink(path)
+    with contextlib.suppress(OSError):
+        folder.rmdir()
+    return not folder.exists()
+
+
+def of_document(document_id: str, *, held_too: bool = False) -> list[Path]:
+    """Every folder Row-Bot made here for one document, besides a removal's own ``retired/<removal>``."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", document_id):
+        return []  # Named by its file, from before 4.6.0: it has none.
+    named = {document_id, f"finalize-{document_id}"}
+
+    def its_own(name: str) -> bool:
+        match = _JOB_IN.fullmatch(name)
+        return name in named or bool(match and document_id in match.groups())
+
+    folders = [root() / home / document_id for home in ("staging", "work", "completed")]
+    folders += [path for path in _children(root() / "recovery_orphans") if its_own(path.name)]
+    if held_too:
+        folders += [path for day in _children(held_root()) for kind in _children(day)
+                    if kind.name in (FINISHED, REMOVED, INTERRUPTED)
+                    for path in _children(kind) if its_own(path.name)]
+    return [path for path in folders if os.path.lexists(path)]
+
+
 def _names() -> dict[str, str]:
     """Each document's name by its id, and each removal's by its own: what the queue still knows, read only."""
     path = root() / "jobs.db"
@@ -222,7 +277,7 @@ def found() -> list[Copy]:
     if state is None:
         return []
     jobs, records, removals = state["jobs"], state["records"], state["removals"]
-    removing = {target for target, status in removals.values() if status != "complete"}
+    removing = {target for target, _status in removals.values()}  # Removed ones go by their removal's own date.
     picked: list[tuple[str, Path]] = []
     for path in _children(_home(FINISHED)):
         name = path.name
@@ -235,10 +290,12 @@ def found() -> list[Copy]:
     for path in _children(_home(INTERRUPTED)):
         if not _ORPHAN.fullmatch(path.name):
             continue
+        if _document_id(INTERRUPTED, path.name) in removing:
+            continue
         if path.name.startswith("finalize-"):
             job = path.name.removeprefix("finalize-")
             # An interrupted finish reads it until its document is finished, or gone.
-            if job in removing or (job in jobs and not (jobs[job] == "completed" and job in records)):
+            if job in jobs and not (jobs[job] == "completed" and job in records):
                 continue
         picked.append((INTERRUPTED, path))
     return [Copy(kind, path, _size(path)) for kind, path in picked

@@ -1890,10 +1890,11 @@ class DocumentJobService:
                 completed = self._completed_source(job, validate=authority) if validate is not None else self._completed_source(job)
                 if job.status != "completed":
                     self.raise_if_cancelled(job_id)
-                if job.status == "completed" and not job.error_code and self._record_is_current(job, completed):
-                    return job
-                return (self._publish_job_record(job, "completed", completed, validate=authority) if validate is not None
-                        else self._publish_job_record(job, "completed", completed))
+                if not (job.status == "completed" and not job.error_code and self._record_is_current(job, completed)):
+                    job = (self._publish_job_record(job, "completed", completed, validate=authority)
+                           if validate is not None else self._publish_job_record(job, "completed", completed))
+                self._drop_second_names(job.id, completed)
+                return job
             except DocumentCancelled:
                 raise
             except Exception as exc:
@@ -1902,6 +1903,15 @@ class DocumentJobService:
                 authority()
                 self._record_finalization_failure(job_id, exc)
                 raise
+
+    def _drop_second_names(self, job_id: str, kept: pathlib.Path) -> None:
+        """The name finishing gave the saved source, for a finish that is interrupted, goes once it is finished."""
+        from row_bot import document_copies
+
+        try:
+            document_copies.drop_second_names(job_id, kept)
+        except OSError as error:
+            logger.warning("A finished document's second name stays until the next sweep (%s)", type(error).__name__)
 
     def _record_is_current(self, job: DocumentJob, source: pathlib.Path) -> bool:
         if self._saved_source(job.staged_path) != source.absolute() or not job.searchable_at or not job.completed_at:
