@@ -1731,7 +1731,7 @@ class ClientPlatformService:
             self.projection.publish(target, "resource.changed", {"revision": revision})
             return {"conversation_id": target, "revision": revision, "status": "completed"}
         if kind in {"conversation.rename", "conversation.pin"}:
-            with closing(sqlite3.connect(threads.DB_PATH)) as conn, conn:
+            with closing(threads.open_to_write()) as conn, conn:
                 if kind.endswith("rename"):
                     field, value = "name", str(payload.get("title") or "").strip()[:120]
                     if not value:
@@ -1777,7 +1777,7 @@ class ClientPlatformService:
             from row_bot.application.reasoning_controls import validated_control, merged_selection
             reasoning_control = payload.get("reasoning")
             reasoning_selection = validated_control(model, reasoning_control) if reasoning_control is not None else None
-            with closing(sqlite3.connect(threads.DB_PATH)) as conn, conn:
+            with closing(threads.open_to_write()) as conn, conn:
                 conn.execute("BEGIN IMMEDIATE")
                 current = conn.execute("SELECT reasoning_selections_json FROM thread_meta WHERE thread_id=?", (target,)).fetchone()
                 reasoning_json = current[0] if current else ""
@@ -1887,7 +1887,7 @@ class ClientPlatformService:
             return client_queue.change(self, target, str(payload["submission_id"]),
                 str(payload["expected_queue_revision"]), text=payload.get("text"), remove=kind.endswith("remove"))
         if kind == "conversation.delete":
-            from row_bot.thread_cleanup import delete_thread
+            from row_bot.thread_cleanup import delete_thread, start_purge_timer
             admissions.close_admission(target)
             self.registry.stop(target, reason="delete")
             if self.registry.active(target):
@@ -1897,6 +1897,7 @@ class ClientPlatformService:
                 hold_thread_deletion(target)
                 return {"conversation_id": target, "status": "DeleteCompleted"}
             result = delete_thread(target)
+            start_purge_timer()  # Once more: it also overwrites what the chat's saves left in the file.
             if result.deleted:
                 from row_bot import waiting_changes
                 from row_bot.application import approval_grants

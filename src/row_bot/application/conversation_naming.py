@@ -133,7 +133,7 @@ def _write(conversation_id: str, name: str, *, replacing: str | None = None) -> 
     if replacing is not None:
         query += " AND name=?"
         params.append(replacing)
-    with closing(sqlite3.connect(threads.DB_PATH)) as conn, conn:
+    with closing(threads.open_to_write()) as conn, conn:
         return conn.execute(query, params).rowcount == 1
 
 
