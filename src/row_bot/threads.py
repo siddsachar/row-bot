@@ -2925,6 +2925,39 @@ def replace_admitted_human_content(thread_id: str, message_id: str, content: str
         return str(written["configurable"]["checkpoint_id"])
 
 
+def put_back_first_answer(thread_id: str) -> tuple[str, str]:
+    """A check of a finished job ended without a reply (Stop, an error, Row-Bot closed): the answer it began from is
+    the answer again (``final_check``). Returns its message id and its words, ("", "") when there is none to put back.
+
+    What the last step's tools had already returned stays readable for ``answer_open_tool_calls``."""
+    from langgraph.checkpoint.base import empty_checkpoint
+
+    from row_bot import final_check
+    with checkpoint_mutation(thread_id):
+        if not thread_id or _thread_write_blocked(thread_id):
+            return "", ""
+        saved = checkpointer.get_tuple({"configurable": {"thread_id": str(thread_id), "checkpoint_ns": ""}})
+        messages = list(saved.checkpoint.get("channel_values", {}).get("messages", []) or []) if saved else []
+        index = final_check.first_answer_alone(messages)
+        if index is None:
+            return "", ""
+        words = str(messages[index].additional_kwargs[final_check.FINAL_CHECK_KEY])
+        messages[index] = final_check.put_back(messages[index])
+        updated = {**saved.checkpoint, **{key: value for key, value in empty_checkpoint().items() if key in {"id", "ts"}}}
+        updated["channel_values"] = {**saved.checkpoint.get("channel_values", {}), "messages": messages}
+        versions = dict(updated.get("channel_versions", {}))
+        versions["messages"] = checkpointer.get_next_version(versions.get("messages"), None)
+        updated["channel_versions"] = versions
+        written = checkpointer.put(saved.config, updated, {**(saved.metadata or {}), "source": "update"},
+                                   {"messages": versions["messages"]})
+        writes: dict[str, list] = {}
+        for task, channel, value in saved.pending_writes or ():
+            writes.setdefault(task, []).append((channel, value))
+        for task, values in writes.items():
+            checkpointer.put_writes(written, values, task)
+        return str(messages[index].id or ""), words
+
+
 def admitted_human_metadata(thread_id: str, message_id: str) -> dict:
     """What the person sent (public text, attachments) with an admitted input.
 

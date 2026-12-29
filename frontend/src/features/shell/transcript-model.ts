@@ -23,6 +23,8 @@ export type TranscriptItem = {
   working?: WorkingFiles;
   /** Agents the turn started, one stub each (B241). */
   agents: TracedAgent[];
+  /** Its steps check a finished job: the answer from before them, shown with them. */
+  firstAnswer?: string;
 };
 
 /** An agent a turn started, as the turn stored it (B241). */
@@ -698,12 +700,14 @@ export function buildTranscript(
       media: tracedMedia(traces),
       cards: tracedCards(traces),
       agents: tracedAgents(traces),
+      ...(row.first_answer ? { firstAnswer: row.first_answer } : {}),
     };
     const content = hasContent(row);
     const previous = items.at(-1);
     if (
       row.role === 'assistant' &&
       !content &&
+      !item.firstAnswer &&
       previous?.row.role === 'assistant' &&
       !hasContent(previous.row)
     ) {
@@ -724,6 +728,7 @@ export function buildTranscript(
     }
     if (
       !content &&
+      !item.firstAnswer &&
       !traces.length &&
       !item.embeds.length &&
       !item.cards.length &&
@@ -733,6 +738,25 @@ export function buildTranscript(
     items.push(item);
   }
   return foldWorkingFiles(items);
+}
+
+/**
+ * The check of a finished job still at work, when it is the newest thing in
+ * the chat: the turn's live line stands for it. One that made something to
+ * show stays in its place.
+ */
+export function liveCheck(
+  items: readonly TranscriptItem[],
+): TranscriptItem | undefined {
+  const last = items.at(-1);
+  return last?.firstAnswer &&
+    !last.media.length &&
+    !last.cards.length &&
+    !last.agents.length &&
+    !last.embeds.length &&
+    !last.working
+    ? last
+    : undefined;
 }
 
 const PARTS = [

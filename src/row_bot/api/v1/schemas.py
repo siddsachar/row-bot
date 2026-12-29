@@ -12186,6 +12186,9 @@ class TranscriptRow(WireModel):
     # The provider stopped this reply at its output token limit: the client
     # says so under it. The saved reply itself is the model's own text.
     cut_short: bool = False
+    # A finished job's answer from before Row-Bot checked it against the request (``final_check``). It is shown with
+    # the check's steps, which are the ones after this row; the row has no words of its own.
+    first_answer: str | None = Field(default=None, max_length=32 * 1024)
     # Learning (preview): the reply came from the person's personal model ("Answered
     # by your personal model").
     answered_by: Literal["personal_model"] | None = None

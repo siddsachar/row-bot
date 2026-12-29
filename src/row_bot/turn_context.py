@@ -39,6 +39,10 @@ METADATA_KEY = TAG
 MESSAGE_ID_PREFIX = "row-bot-turn-context-"
 # On a reply Row-Bot's closing cut short, kept with the words it had: Resume asks the model to go on from them.
 CUT_REPLY_KEY = "row_bot_cut_reply"
+# On a finished job's closing that Row-Bot checks before it answers (``final_check``): its words while they are folded
+# into the check's steps, True once they are the answer again. A longer closing than this goes out unchecked.
+FINAL_CHECK_KEY = "row_bot_final_check"
+MAX_FIRST_ANSWER_BYTES = 32 * 1024
 SCHEMA_VERSION = 1
 
 # Any opening or closing form of the tag, however spaced or cased, even without its ``>``.

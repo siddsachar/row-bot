@@ -5015,6 +5015,7 @@ def _prepare_agent_request(
     # This turn's context: built on the turn's first call, persisted through the hook's
     # ``messages`` update (LangGraph's add_messages reducer appends it after the turn's message),
     # and found in the checkpoint by every later call of the turn.
+    state = {**state, "messages": final_check.unfold(state.get("messages") or [])}
     budget = state.get("execution_budget")
     _current_voice_mode_var.set(bool(((config or {}).get("configurable") or {}).get("voice_mode")))
     messages, created = _with_turn_context(list(state.get("messages") or []), budget)
@@ -5261,7 +5262,7 @@ def _latest_results(messages: list) -> list:
 
 
 def _continues_with_final_check(state: Mapping[str, Any]) -> AIMessage | None:
-    """The model's closing, marked, when the turn should go on once to check a larger job, else None."""
+    """The model's closing, folded, when the turn should go on once to check a larger job, else None."""
     messages = list(state.get("messages") or [])
     last = messages[-1] if messages else None
     if (not isinstance(last, AIMessage) or getattr(last, "tool_calls", None)
@@ -5270,8 +5271,7 @@ def _continues_with_final_check(state: Mapping[str, Any]) -> AIMessage | None:
             or any(_refused_or_stopped(message) for message in _latest_results(messages[:-1]))
             or not final_check.may_close(messages[:-1], **_final_check_facts(state))):
         return None
-    return last.model_copy(update={"additional_kwargs": {**(last.additional_kwargs or {}),
-                                                         final_check.FINAL_CHECK_KEY: True}})
+    return final_check.fold(last)
 
 
 def _says_it_is_not_checked(state: Mapping[str, Any]) -> AIMessage | None:
@@ -10759,10 +10759,8 @@ def _stream_graph(agent, input_data, config: dict,
     _tool_result_count = 0
     _stopped_by_user = False
     # The words of a reply that may be checked before it goes out (``final_check``): a tool call shows they weren't
-    # the closing, and they go out; the check going on keeps them back for good, unless it never gets to a reply.
+    # the closing, and they go out. When the check starts, they stay with its steps (``final_check``).
     _held: list[str] | None = None
-    _checked_closing = ""
-    _replied_after_check = False
     _provider_calls: list[dict[str, Any]] = []
     _current_provider_call: dict[str, Any] | None = None
     _provider_call_index = 0
@@ -10826,13 +10824,19 @@ def _stream_graph(agent, input_data, config: dict,
             yield ("token", words)
 
     def _without_a_checked_reply() -> Iterator[tuple[str, Any]]:
-        """The turn ends: without a reply from the check, what was held or the closing it began from stands."""
-        nonlocal _held, _checked_closing, _new_step
-        if not "".join(_held or ()).strip():
-            _held = [_checked_closing] if _checked_closing and not _replied_after_check else None
-            _new_step = _new_step or bool(_held)
-        _checked_closing = ""
+        """The turn ends: what was held goes out, and a check that got to no reply leaves the answer it began from."""
+        nonlocal _held, _new_step
         yield from _let_go()
+        from row_bot.threads import put_back_first_answer
+        try:
+            message_id, words = put_back_first_answer(str((config.get("configurable") or {}).get("thread_id") or ""))
+        except Exception:
+            logger.warning("The answer from before the check could not be put back", exc_info=True)
+            return
+        if words:
+            _held, _new_step = [words], True
+            yield from _let_go()
+            yield from _platform_output_id_binding_events(config, message_id, segment_id=_platform_segment_id)
 
     # Domain-specific Browser protection remains separate from the global
     # exact-repeat guard enforced at the tool invocation boundary. A real task
@@ -10982,7 +10986,7 @@ def _stream_graph(agent, input_data, config: dict,
                 if node == "post_model_hook" and _held is not None:
                     if any(final_check.FINAL_CHECK_KEY in (getattr(m, "additional_kwargs", None) or {})
                            for m in ndata.get("messages", [])):
-                        _checked_closing, _held = "".join(_held), None
+                        _held = None
                         yield ("final_check", {})
                     else:
                         yield from _let_go()
@@ -11003,8 +11007,6 @@ def _stream_graph(agent, input_data, config: dict,
                             execution.invocation_started = True
                     # Tool call initiated by the agent
                     tc_list = getattr(m, "tool_calls", [])
-                    if getattr(m, "type", "") == "ai" and _checked_closing and node == "agent":
-                        _replied_after_check = not tc_list and _has_visible_message_content(m)
                     if tc_list:
                         yield from _let_go()
                         provider_call = _ensure_provider_call(event_seen_at)
@@ -11139,7 +11141,6 @@ def _stream_graph(agent, input_data, config: dict,
                             yield ("thinking", None)  # The model answers; its words wait.
                         _held.append(decoded_text)
                         continue
-                    _replied_after_check = True  # Until a tool call shows it was a line on the way.
                     _append_step_words(full_answer, decoded_text, _new_step)
                     _new_step = False
                     yield ("token", decoded_text)
@@ -11373,7 +11374,8 @@ def _stream_graph(agent, input_data, config: dict,
             yield ("interrupt", all_interrupts)
             return
 
-    yield from _without_a_checked_reply()
+    if final_check.first_answer_alone(list((getattr(state, "values", None) or {}).get("messages") or [])) is not None:
+        yield from _without_a_checked_reply()
     latest_ai_message = _latest_ai_message_from_state(agent, config, stopped=_stopped_by_user)
 
     visible_answer = _joined_visible_answer(full_answer)

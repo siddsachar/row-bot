@@ -92,6 +92,7 @@ const NO_BLOCKS: TranscriptRow['blocks'] = [];
 const NO_MEDIA: GeneratedMedia[] = [];
 const NO_CARDS: TranscriptCard[] = [];
 const NO_AGENTS: TracedAgent[] = [];
+const NO_TRACES: TranscriptTraceGroup[] = [];
 
 export type GeneratedMedia = {
   reference: string;
@@ -534,6 +535,7 @@ export const TranscriptMessage = memo(function TranscriptMessage({
   computer,
   held,
   offerBrowser = false,
+  firstAnswer,
   streaming = false,
   onRetry,
   onEditResend,
@@ -571,6 +573,8 @@ export const TranscriptMessage = memo(function TranscriptMessage({
   held?: HeldTurn;
   /** This turn used Row-Bot's browser: its last activity row offers the pane (U16). */
   offerBrowser?: boolean;
+  /** Its steps check a finished job: the answer from before them. */
+  firstAnswer?: string;
   /** Text is still arriving for this row. */
   streaming?: boolean;
   onRetry?: () => void;
@@ -724,7 +728,8 @@ export const TranscriptMessage = memo(function TranscriptMessage({
         (block.type !== 'text' && block.type !== 'markdown') ||
         Boolean(publicBlockText(block).trim()),
     );
-  const hasActivity = Boolean(traces?.length) && Boolean(conversationId);
+  const hasActivity =
+    Boolean(traces?.length || firstAnswer) && Boolean(conversationId);
   const actionable =
     toolbar && (hasText || Boolean(copyText)) && !streaming && !editing;
   const messageId = row.message_id ?? '';
@@ -1120,10 +1125,15 @@ export const TranscriptMessage = memo(function TranscriptMessage({
         {hasActivity && (
           <TranscriptTrace
             conversation={conversationId!}
-            groups={traces!}
+            groups={traces ?? NO_TRACES}
             computer={computer}
             held={held}
             offerBrowser={offerBrowser}
+            check={
+              firstAnswer
+                ? { id: row.message_id ?? row.id, answer: firstAnswer }
+                : undefined
+            }
           />
         )}
         {working && (

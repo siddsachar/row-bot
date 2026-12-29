@@ -10,6 +10,7 @@ import {
   Check,
   ChevronDown,
   CircleAlert,
+  ListChecks,
   LoaderCircle,
   RotateCcw,
   X,
@@ -20,6 +21,7 @@ import type {
 } from '../../api/types';
 import { useRuntime } from '../../runtime';
 import { Button, CopyGlyph, useCopyFeedback } from '../../ui/primitives';
+import SafeMarkdown from './chat-parity-markdown';
 import { TEACH_ICON, useTeach } from '../learning/chat-learning';
 import { AppIcon } from '../apps/parts';
 import {
@@ -125,6 +127,23 @@ function useKeptOpen(key: string) {
     while (opened.size > 512) opened.delete(opened.values().next().value!);
   };
   return [details, keep] as const;
+}
+
+/** A finished job's check (5.6): when this client saw it begin and end. */
+const checks = new Map<string, { start: number; end?: number }>();
+function useCheckTiming(id: string | undefined, running: boolean) {
+  const [, setVersion] = useState(0);
+  useLayoutEffect(() => {
+    if (!id) return;
+    const known = checks.get(id);
+    if (running && !known) checks.set(id, { start: Date.now() });
+    else if (!running && known && known.end === undefined)
+      known.end = Date.now();
+    else return;
+    while (checks.size > 64) checks.delete(checks.keys().next().value!);
+    setVersion((value) => value + 1);
+  }, [id, running]);
+  return id ? checks.get(id) : undefined;
 }
 
 function prettyInput(value: string) {
@@ -537,6 +556,14 @@ export type LiveActivity = {
 /** What holds the turn on screen: an approval, or Row-Bot's question. */
 export type HeldTurn = '' | 'approval' | 'question';
 
+/** These steps check a finished job against the request, before its answer. */
+export type FinalCheck = {
+  /** The message the check began from. */
+  id: string;
+  /** The answer it had then: shown above the steps, and the answer again if the check is stopped. */
+  answer: string;
+};
+
 /**
  * A local model's silent first wait (launch P1-6): it may be loading into
  * memory or reading a long prompt. Its server says which for Row-Bot's own
@@ -555,6 +582,8 @@ const MODEL_WAIT = {
   loading: { text: 'Loading the model…', said: 'Loading the model' },
   reading: { text: 'Reading your message…', said: 'Reading your message' },
 } as const;
+
+const CHECKING = 'Checking it against your request';
 
 /** A command that scripts another Mac app waits this long before its line says why that may be. */
 const MAC_PERMISSION_AFTER_MS = 10_000;
@@ -636,6 +665,7 @@ export default function TranscriptTrace({
   browser = '',
   offerBrowser = false,
   held = '',
+  check,
   children,
 }: {
   conversation: string;
@@ -652,19 +682,20 @@ export default function TranscriptTrace({
   browser?: string;
   /** A saved step that still waits says so: after a reload it's here, not on the live line. */
   held?: HeldTurn;
+  check?: FinalCheck;
   /** Always-visible content anchored below the row, such as an approval. */
   children?: ReactNode;
 }) {
   const steps = orderedSteps(groups);
   const [disclosure, keepOpen] = useKeptOpen(
-    `${conversation}:steps:${steps[0]?.call_id}`,
+    `${conversation}:steps:${check?.id ?? steps[0]?.call_id}`,
   );
   const summary = summarizeActivity(groups);
   // Streaming answer text settles the live line: nothing spins below it.
   const answering = Boolean(live?.answering) && summary.pending === 0;
   const running = (Boolean(live?.running) && !answering) || summary.pending > 0;
   const holding = Boolean(live?.stopping || live?.paused || live?.waiting);
-  const thinking = running && !steps.length && !holding;
+  const thinking = running && !steps.length && !holding && !check;
   const phase = useThinkingPhase(
     thinking,
     answering,
@@ -673,7 +704,7 @@ export default function TranscriptTrace({
   );
   // Like the running seconds, a thought under a second is not worth a line.
   const thought =
-    answering && !steps.length && (phase.took ?? 0) >= 1000
+    answering && !steps.length && !check && (phase.took ?? 0) >= 1000
       ? phase.took!
       : null;
   const waiting = live
@@ -695,7 +726,11 @@ export default function TranscriptTrace({
     // Only the live row knows when an approval holds the turn.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [waiting, signature]);
-  const elapsed = useElapsed(thinking ? phase.start : live?.startedAt, running);
+  const checked = useCheckTiming(check?.id, running || waiting);
+  const elapsed = useElapsed(
+    check ? checked?.start : thinking ? phase.start : live?.startedAt,
+    running,
+  );
   // Before a local model's first word or thought, say it waits on the model.
   const silent =
     running &&
@@ -707,8 +742,11 @@ export default function TranscriptTrace({
         : LOCAL_WAIT
       : null;
   const durations = steps.map(stepDuration);
-  const measured =
-    !running && steps.length && durations.every((value) => value !== null)
+  const measured = check
+    ? checked?.end === undefined
+      ? null
+      : checked.end - checked.start
+    : !running && steps.length && durations.every((value) => value !== null)
       ? (() => {
           const spans = steps.map((step) => timing.get(step.call_id)!);
           return (
@@ -722,11 +760,13 @@ export default function TranscriptTrace({
   const attention = summary.failed + summary.skipped - cancelled;
   const status = running
     ? 'pending'
-    : attention
-      ? 'failed'
-      : cancelled
-        ? 'skipped'
-        : 'succeeded';
+    : check
+      ? 'succeeded' // A check that finds something wrong has done its work.
+      : attention
+        ? 'failed'
+        : cancelled
+          ? 'skipped'
+          : 'succeeded';
   // The turn's check draws itself when this client watched it finish (the
   // live row and the stored row that replaces it share the step timing).
   const [drawCheck, setDrawCheck] = useState(false);
@@ -761,31 +801,35 @@ export default function TranscriptTrace({
         ? 'Paused while you use the computer'
         : waiting
           ? waitingWords
-          : browser && running
-            ? browser
-            : macPermission
-              ? MAC_PERMISSION
-              : current && live?.reading
-                ? `${live.reading}…`
-                : current
-                  ? [
-                      current.app?.tool
-                        ? `${current.app.name} · ${current.app.tool}`
-                        : stepVerb(current.canonical_name, 'pending'),
-                      computing ? '' : keyArgument(current.safe_input),
-                    ]
-                      .filter(Boolean)
-                      // "Saving a memory · person": the detail apart from the verb.
-                      .join(' · ')
-                  : running && live?.writing
-                    ? `${live.writing}…`
-                    : silent
-                      ? silent.text
-                      : running && (live?.thinking || !steps.length)
-                        ? 'Thinking…'
-                        : running
-                          ? `Working · ${summary.total} ${summary.total === 1 ? 'tool' : 'tools'} so far`
-                          : activityLabel(summary);
+          : check
+            ? running
+              ? CHECKING
+              : 'Checked against your request'
+            : browser && running
+              ? browser
+              : macPermission
+                ? MAC_PERMISSION
+                : current && live?.reading
+                  ? `${live.reading}…`
+                  : current
+                    ? [
+                        current.app?.tool
+                          ? `${current.app.name} · ${current.app.tool}`
+                          : stepVerb(current.canonical_name, 'pending'),
+                        computing ? '' : keyArgument(current.safe_input),
+                      ]
+                        .filter(Boolean)
+                        // "Saving a memory · person": the detail apart from the verb.
+                        .join(' · ')
+                    : running && live?.writing
+                      ? `${live.writing}…`
+                      : silent
+                        ? silent.text
+                        : running && (live?.thinking || !steps.length)
+                          ? 'Thinking…'
+                          : running
+                            ? `Working · ${summary.total} ${summary.total === 1 ? 'tool' : 'tools'} so far`
+                            : activityLabel(summary);
   // Screen readers hear the state change, never the ticking seconds.
   const announcement = !live
     ? ''
@@ -797,37 +841,40 @@ export default function TranscriptTrace({
           ? 'Paused while you use the computer'
           : live.waiting
             ? waitingWords
-            : browser && running
-              ? browser
-              : macPermission
-                ? MAC_PERMISSION
-                : current
-                  ? current.app?.tool
-                    ? `${current.app.name} · ${current.app.tool}`
-                    : stepVerb(current.canonical_name, 'pending')
-                  : answering
-                    ? 'Answering'
-                    : silent
-                      ? silent.said
-                      : running
-                        ? live.thinking || !steps.length
-                          ? 'Thinking'
-                          : 'Working'
-                        : '';
+            : check && running
+              ? CHECKING
+              : browser && running
+                ? browser
+                : macPermission
+                  ? MAC_PERMISSION
+                  : current
+                    ? current.app?.tool
+                      ? `${current.app.name} · ${current.app.tool}`
+                      : stepVerb(current.canonical_name, 'pending')
+                    : answering
+                      ? 'Answering'
+                      : silent
+                        ? silent.said
+                        : running
+                          ? live.thinking || !steps.length
+                            ? 'Thinking'
+                            : 'Working'
+                          : '';
   // A finished turn that used Row-Bot's browser offers its pane, as the live step did (U16).
   const usedBrowser =
     offerBrowser &&
     !live &&
     steps.some((step) => step.group_kind === 'browser');
-  if (!steps.length && !running && thought === null && !children) return null;
+  if (!steps.length && !check && !running && thought === null && !children)
+    return null;
   return (
     <div
       className="activity-row"
       data-trace-status={status}
-      aria-label={steps.length ? 'Tool activity' : 'Activity'}
+      aria-label={steps.length || check ? 'Tool activity' : 'Activity'}
       role="group"
     >
-      {steps.length > 0 ? (
+      {steps.length > 0 || check ? (
         <details
           ref={disclosure}
           className="activity-disclosure"
@@ -841,6 +888,8 @@ export default function TranscriptTrace({
             <span className="activity-summary-icon" aria-hidden>
               {running ? (
                 <LoaderCircle className="activity-spinner" />
+              ) : check ? (
+                <ListChecks />
               ) : attention ? (
                 <CircleAlert />
               ) : cancelled ? (
@@ -852,11 +901,13 @@ export default function TranscriptTrace({
             <span
               className="activity-summary-text"
               data-live={running ? 'true' : undefined}
-              data-whole={text === MAC_PERMISSION || undefined}
+              data-whole={
+                text === MAC_PERMISSION || Boolean(check) || undefined
+              }
             >
               {text}
             </span>
-            {!running && (
+            {!running && !check && (
               <span className="activity-glyphs" aria-hidden>
                 {summary.icons.map((Icon, index) => (
                   <Icon key={index} />
@@ -871,6 +922,16 @@ export default function TranscriptTrace({
             <ChevronDown className="activity-chevron" aria-hidden />
           </summary>
           <ol className="activity-steps" aria-label="Steps">
+            {check && (
+              <li className="activity-first-answer">
+                <span className="activity-step-verb">
+                  {running || waiting
+                    ? 'The answer so far'
+                    : 'The answer before the check'}
+                </span>
+                <SafeMarkdown text={check.answer} />
+              </li>
+            )}
             {steps.map((item) =>
               isCorrected(item) ? (
                 <CorrectedStep key={item.item_id} />

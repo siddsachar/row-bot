@@ -8,8 +8,11 @@ an empty reply (``agent._post_model_hook``): inside the same turn, so approvals,
 hold as they are, and the note is in one request only, never stored and never in the instructions every request
 carries. Small jobs, questions and refusals end as before.
 
-The person never sees two endings: the closing the check may replace is held back while it is written
-(``may_close``, ``agent._stream_graph``) and shown only if the check doesn't run or doesn't finish.
+The person never sees two endings. The closing the check may replace is held back while it is written (``may_close``,
+``agent._stream_graph``). When the check starts, its words move from the message's text into the message's mark
+(``fold``): the chat shows them with the check's steps, and everything that reads replies (exports, search, chat
+apps, memory) finds the final one only. The model still reads them in place (``unfold``). When no reply follows (Stop,
+an error, the step limit, Row-Bot closed), they become the answer again (``threads.put_back_first_answer``).
 
 Pure: it reads the turn's messages and imports nothing that starts anything.
 """
@@ -22,10 +25,10 @@ from typing import Any
 
 from langchain_core.messages import AIMessage, ToolMessage
 
-from row_bot.turn_context import CUT_REPLY_KEY, is_hidden_message, is_person_message, turn_began
+from row_bot.turn_context import (
+    CUT_REPLY_KEY, FINAL_CHECK_KEY, MAX_FIRST_ANSWER_BYTES, is_hidden_message, is_person_message, turn_began,
+)
 
-# On the closing the turn went on from.
-FINAL_CHECK_KEY = "row_bot_final_check"
 # The marks of a reply the turn went on from (``agent._post_model_hook``): it ended nothing.
 _WENT_ON = frozenset({FINAL_CHECK_KEY, CUT_REPLY_KEY, "row_bot_progress_line", "row_bot_empty_reply", "row_bot_open_items"})
 
@@ -72,7 +75,8 @@ CHECK_NOTE = (
     "- Settle anything that surprised you on the way. Put right what is missing or wrong, and nothing they didn't "
     "ask for.\n"
     "{facts}"
-    "- Then write your reply to them in full, without mentioning this note. Say plainly what you didn't check.\n\n"
+    "- Write nothing to them until then. Then write your whole reply, without mentioning this note. If this put something right, or you couldn't "
+    "check something, say so in one short sentence; otherwise say nothing about checking.\n\n"
     "What they asked:\n{request}")
 _ASKS_LESS = ("- Prefer checks that don't need the person's OK, such as reading and opening. Name what you left "
               "unchecked instead of asking for a row of approvals.\n")
@@ -88,10 +92,58 @@ def _text_of(message: Any) -> str:
                    if isinstance(block, Mapping) and block.get("type") == "text").strip()
 
 
+def _mark(message: Any) -> Any:
+    return (getattr(message, "additional_kwargs", None) or {}).get(FINAL_CHECK_KEY)
+
+
 def _is_closing(message: Any) -> bool:
     """A reply that ended a turn: words, no tool call, and no mark that the turn went on from it."""
     return (isinstance(message, AIMessage) and not message.tool_calls and bool(_text_of(message))
-            and _WENT_ON.isdisjoint(message.additional_kwargs or {}))
+            and (_mark(message) is True or _WENT_ON.isdisjoint(message.additional_kwargs or {})))
+
+
+def fold(message: AIMessage) -> AIMessage:
+    """The closing as it is kept while the check runs and after it: its words in its mark, none in its text."""
+    content = message.content
+    rest = "" if isinstance(content, str) else [block for block in content if not (
+        isinstance(block, str) or (isinstance(block, Mapping) and block.get("type") == "text"))]
+    return message.model_copy(update={"content": rest, "additional_kwargs": {
+        **(message.additional_kwargs or {}), FINAL_CHECK_KEY: _text_of(message)}})
+
+
+def _with_its_words(message: Any) -> Any:
+    words = _mark(message)
+    if not isinstance(words, str):
+        return message
+    rest = message.content
+    return message.model_copy(update={
+        "content": words if isinstance(rest, str) else [*rest, {"type": "text", "text": words}]})
+
+
+def unfold(messages: Sequence[Any]) -> list[Any]:
+    """The conversation as the model wrote it: every folded closing with its words in place."""
+    return [_with_its_words(message) for message in messages]
+
+
+def first_answer_alone(messages: Sequence[Any]) -> int | None:
+    """Where the last folded closing is, when no reply to the person came after it; None otherwise."""
+    for index in range(len(messages) - 1, -1, -1):
+        if isinstance(_mark(messages[index]), str):
+            return index
+        if _is_closing(messages[index]):
+            return None
+    return None
+
+
+def went_on_from(message: Any) -> bool:
+    """Whether a check began from this closing."""
+    return bool(_mark(message))
+
+
+def put_back(message: AIMessage) -> AIMessage:
+    """The folded closing as the answer again. Its mark stays, so the job isn't checked a second time."""
+    whole = _with_its_words(message)
+    return whole.model_copy(update={"additional_kwargs": {**whole.additional_kwargs, FINAL_CHECK_KEY: True}})
 
 
 def _own_words(message: Any) -> str:
@@ -170,7 +222,7 @@ def may_close(messages: Sequence[Any], *, turn_kind: str = "", surface: str = ""
             or (rounds_left is not None and rounds_left < ROUNDS_LEFT)):
         return False
     asked, job = _job(messages, turn_kind)
-    if not asked or any(FINAL_CHECK_KEY in (getattr(message, "additional_kwargs", None) or {}) for message in job):
+    if not asked or any(_mark(message) for message in job):
         return False  # Once in a job.
     if seconds_left is not None and seconds_left < _seconds_needed(job):
         return False
@@ -198,14 +250,14 @@ def is_finish(reply: str) -> bool:
     """The closing says the job is over: it asks the person nothing, and doesn't stop on a step still to come."""
     from row_bot.application.conversation_followups import hands_over, stopped_on_next_step
 
-    return bool(reply.strip()) and not hands_over(reply) and not stopped_on_next_step(reply)
+    return bool(reply.strip()) and len(reply.encode()) <= MAX_FIRST_ANSWER_BYTES and not hands_over(reply) and not stopped_on_next_step(reply)
 
 
 def ran_nothing_since_change(messages: Sequence[Any], turn_kind: str = "") -> bool:
     """After the check: nothing was run or opened for it, and the job's last step was a change nobody looked at."""
     _asked, job = _job(messages, turn_kind)
     calls = _calls(job)
-    return (any(FINAL_CHECK_KEY in (getattr(message, "additional_kwargs", None) or {}) for message in job)
+    return (any(_mark(message) for message in job)
             and bool(calls) and _writes(calls[-1][0]) and not _SAYS_UNCHECKED.search(_text_of(job[-1])))
 
 

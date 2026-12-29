@@ -5125,6 +5125,19 @@
           "title": "Cut Short",
           "type": "boolean"
         },
+        "first_answer": {
+          "anyOf": [
+            {
+              "maxLength": 32768,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "First Answer"
+        },
         "from_editor": {
           "anyOf": [
             {

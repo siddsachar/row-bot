@@ -129,6 +129,77 @@ it('keeps what you opened while it ran open in the stored row that replaces it',
   expect(row().querySelector('details')).not.toHaveAttribute('open');
 });
 
+const line = () => row().querySelector('.activity-summary-text');
+it('shows a finished job being checked, with the answer so far one press away', async () => {
+  vi.useFakeTimers();
+  const check = { id: 'closing-1', answer: 'The page is **ready**.' };
+  const live = render(
+    <TranscriptTrace
+      conversation="conversation-a"
+      groups={[]}
+      live={{ running: true, thinking: true }}
+      check={check}
+    />,
+  );
+  // Before its first step already.
+  expect(row()).toHaveAttribute('data-trace-status', 'pending');
+  expect(line()).toHaveTextContent('Checking it against your request');
+  openRow();
+  expect(within(row()).getByText('The answer so far')).toBeVisible();
+  expect(within(row()).getByText('ready')).toBeVisible();
+  act(() => vi.advanceTimersByTime(21_000));
+  expect(row().querySelector('.activity-duration')).toHaveTextContent('21s');
+  vi.useRealTimers();
+  await toggled();
+
+  // Its step runs on the same line, never on a line of its own.
+  live.rerender(
+    <TranscriptTrace
+      conversation="conversation-a"
+      groups={[
+        {
+          ...groups[0],
+          status: 'pending' as const,
+          items: [{ ...groups[0].items[0], status: 'pending' as const }],
+        },
+      ]}
+      live={{ running: true }}
+      check={check}
+    />,
+  );
+  expect(screen.getAllByRole('group', { name: 'Tool activity' })).toHaveLength(
+    1,
+  );
+  expect(line()).toHaveTextContent('Checking it against your request');
+  live.unmount();
+
+  // Answered: the saved row reads as checked, and stays open.
+  render(
+    <TranscriptTrace
+      conversation="conversation-a"
+      groups={groups}
+      check={check}
+    />,
+  );
+  expect(line()).toHaveTextContent('Checked against your request');
+  expect(row().querySelector('.activity-duration')).toBeInTheDocument();
+  expect(row().querySelector('details')).toHaveAttribute('open');
+  expect(within(row()).getByText('The answer before the check')).toBeVisible();
+  expect(step()).toBeInTheDocument();
+});
+
+it('keeps an approval in sight while a finished job is checked', () => {
+  render(
+    <TranscriptTrace
+      conversation="conversation-a"
+      groups={[]}
+      live={{ running: false, waiting: true }}
+      check={{ id: 'closing-2', answer: 'The page is ready.' }}
+    />,
+  );
+  expect(line()).toHaveTextContent('Waiting for your approval');
+});
+
 it('shows one quiet collapsed line per turn with stable status hooks', () => {
   render(<TranscriptTrace conversation="conversation-a" groups={groups} />);
   expect(row()).toHaveAttribute('data-trace-status', 'succeeded');
