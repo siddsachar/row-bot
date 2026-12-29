@@ -6161,6 +6161,12 @@ export type StorageRemovedCopy = {
   "size_bytes": number;
   "words": string;
 };
+export type StorageRestoredDamage = {
+  "holds": Array<string>;
+  "in_the_backup": boolean;
+  "restored_at": string;
+  "source_name": string;
+};
 export type SubmitPayload = {
   "attachment_refs"?: Array<string>;
   "buy_press"?: boolean;
@@ -10688,6 +10694,7 @@ export type StorageView = {
   "drive": string;
   "free_bytes": number;
   "open_available": boolean;
+  "restored_damage"?: StorageRestoredDamage | null;
   "summing": boolean;
 };
 export type StreamReset = {
@@ -22343,6 +22350,19 @@ const wireDefs: Record<string, any> = {
 "title": "StorageRemovedCopy",
 "type": "object",
 },
+"StorageRestoredDamage": {
+"additionalProperties": false,
+"description": "Data an earlier Row-Bot's restore damaged (U108), until it is sound again or the person dismisses it.",
+"properties": {
+"holds": {"items":{"maxLength":40,"type":"string"},"maxItems":20,"minItems":1,"title":"Holds","type":"array"},
+"in_the_backup": {"title":"In The Backup","type":"boolean"},
+"restored_at": {"maxLength":40,"title":"Restored At","type":"string"},
+"source_name": {"maxLength":200,"title":"Source Name","type":"string"},
+},
+"required": ["holds","in_the_backup","restored_at","source_name"],
+"title": "StorageRestoredDamage",
+"type": "object",
+},
 "SubmitPayload": {
 "additionalProperties": false,
 "properties": {
@@ -31232,6 +31252,9 @@ const wireSchemas: Record<string, any> = {
 "title": "StorageRemovedRequest",
 "type": "object",
 },
+"StorageRestoredDamage": {
+"$ref": "#/$defs/StorageRestoredDamage",
+},
 "StorageView": {
 "additionalProperties": false,
 "description": "Settings \u203a Storage: each area with its size, and the free space on the data folder's disk.",
@@ -31240,6 +31263,7 @@ const wireSchemas: Record<string, any> = {
 "drive": {"maxLength":300,"title":"Drive","type":"string"},
 "free_bytes": {"minimum":0,"title":"Free Bytes","type":"integer"},
 "open_available": {"title":"Open Available","type":"boolean"},
+"restored_damage": {"anyOf":[{"$ref":"#/$defs/StorageRestoredDamage"},{"type":"null"}],"default":null},
 "summing": {"title":"Summing","type":"boolean"},
 },
 "required": ["areas","drive","free_bytes","open_available","summing"],
@@ -33526,6 +33550,9 @@ export const cancelDownloadsMove = (base: string, proof: SessionProof, signal?: 
   jsonRequest(base, '/storage/downloads/move/cancel', 'DownloadsLocationView', proof, 'POST', undefined, undefined, signal);
 export const getStorage = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<StorageView> =>
   jsonRequest(base, '/storage', 'StorageView', proof, 'GET', undefined, undefined, signal);
+/** The person read what an earlier restore damaged (U108): it stays away until another restore does. */
+export const dismissRestoredDamage = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<StorageView> =>
+  jsonRequest(base, '/storage/restored-damage', 'StorageView', proof, 'DELETE', undefined, undefined, signal);
 export const planStorageFreeUp = (base: string, proof: SessionProof, area: string, signal?: AbortSignal): Promise<StorageFreeUp> =>
   jsonRequest(base, `/storage/areas/${id(area)}/free-up`, 'StorageFreeUp', proof, 'GET', undefined, undefined, signal);
 export const freeUpStorage = (base: string, proof: SessionProof, area: string, signal?: AbortSignal): Promise<StorageFreeUp> =>

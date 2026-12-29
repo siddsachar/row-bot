@@ -51,6 +51,16 @@ For documents you removed before version 5.6, the 30 days start when you update.
 
 The copy in your [wiki vault](/docs/knowledge/wiki-vault#when-you-remove-a-document) goes with it, unless you edited it. If the vault's folder isn't connected, that copy goes once it is back.
 
+## Damaged After A Restore
+
+Before version 5.6, restoring a backup could mix what you did after the backup into the restored data, and damage some of it. If you restored a backup back then, Row-Bot checks its databases once, in a quiet moment, and only reads them. If one is damaged, Monitor says so, and **Some restored data is damaged** shows on this page, above **What Row-Bot keeps**, with what to do first:
+
+- To repair it, restore that same backup again in **Settings › Data** (**Open Settings › Data** goes there). What you did since that restore isn't in the backup, so first copy anything you need. Your profile as it is now is kept aside. When Row-Bot no longer knows which backup it was, restore one made before that restore.
+- Backups made after that restore can have the same damage. If you restore one that has it, the page says so and asks for an older one.
+- Chats and workflows made after the backup may be in the restored data as well, without any damage. Row-Bot can't tell those apart.
+
+It shows until the data is sound again or you choose **Dismiss**. Row-Bot never repairs or deletes anything here by itself.
+
 ## What Row-Bot Cleans Up By Itself
 
 Row-Bot deletes its own old leftovers every day, while it's idle. Your chats, files, backups and models are never deleted on their own.

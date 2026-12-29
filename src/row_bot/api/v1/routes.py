@@ -12470,14 +12470,28 @@ def create_router(
             raise ProtocolError("not_found", 404)
         return area_id
 
+    async def storage_state(request: Request) -> JSONResponse:
+        from row_bot import restored_data, storage_areas
+
+        view = await call(storage_areas.view)
+        return await respond(request, dto.StorageView, {
+            **view, "open_available": on_this_computer(await _context(request)),
+            "restored_damage": await call(restored_data.found)})
+
     @router.get("/storage")
     async def storage_view(request: Request) -> JSONResponse:
         await session(request)
-        from row_bot import storage_areas
+        return await storage_state(request)
 
-        view = await call(storage_areas.view)
-        return await respond(request, dto.StorageView,
-                             {**view, "open_available": on_this_computer(await _context(request))})
+    @router.delete("/storage/restored-damage")
+    async def storage_dismiss_restored_damage(request: Request) -> JSONResponse:
+        # The person read what an earlier restore damaged (U108): it stays away until another restore does.
+        current = await session(request, lane="mutation")
+        await call(dispatch_validation(request, current))
+        from row_bot.application.client_diagnosis import dismiss_restored_data
+
+        await call(dismiss_restored_data)
+        return await storage_state(request)
 
     @router.get("/storage/areas/{area_id}/free-up")
     async def storage_free_up_plan(area_id: str, request: Request) -> JSONResponse:

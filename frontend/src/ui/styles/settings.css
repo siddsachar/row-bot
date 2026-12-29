@@ -3446,6 +3446,18 @@
 .data-backup-result {
   background: var(--surface-hover);
 }
+/* Settings › Storage: data an earlier restore damaged, what to do first. */
+.restored-damage-words {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  padding: 12px 16px;
+  font-size: var(--text-13);
+}
+.restored-damage-words p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
 .data-backup .settings-row-status > p {
   margin: 0;
 }

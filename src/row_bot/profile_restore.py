@@ -43,6 +43,7 @@ UPLOADS_DIR = ".restore-uploads"
 PENDING_MARKER = "restore-pending.json"
 RESULT_FILE = "restore-result.json"
 ASIDE_PREFIX = "before-restore-"
+CHECK_FILE = "restored_data_check.json"  # What row_bot.restored_data found.
 # A folder that isn't the profile waits here while a restore swaps the profile.
 PARKED_PREFIX = ".restore-kept-"
 # In the folder of the profile set aside: what a program wrote between a stop in the middle and the next start.
@@ -71,7 +72,7 @@ LOCAL_ENTRIES = frozenset({
     "recovery", "evolution_backups", "migration-backups", "migration_reports", "backups",
     "doc_staging", "stale_plugins", "document_ingestion", "document_removals", ".checkpoint-locks", PENDING_DIR, UPLOADS_DIR,
     "memory_import", "memory_review", "kept_copies_first_days.json", "earlier_memory_texts.json",
-    "backup_state.json", RESULT_FILE, "launcher_state.json",
+    "backup_state.json", RESULT_FILE, CHECK_FILE, "launcher_state.json",
 })
 LOCAL_NAMES = re.compile(
     r"(.*_cache\.json|.*\.log|.*\.log\.prev|.*\.lock|launcher-.*|tmp.*|.*-wal|.*-shm"
@@ -341,6 +342,8 @@ def apply_pending(data_dir: Path, *, now: datetime | None = None) -> dict | None
             "source_created_at": marker.get("created_at", ""),
             "source_name": marker.get("source_name", ""),
             "kept_aside": aside.name,
+            # Before 5.6 the old last writes could stay beside a database (U108): row_bot.restored_data.
+            "databases_whole": True,
             "sign_in_again": marker.get("sign_in_again", []),
         }
         logger.info("Restored the profile from a backup; the previous one is in %s", aside.name)
