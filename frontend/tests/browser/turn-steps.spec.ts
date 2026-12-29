@@ -200,6 +200,9 @@ test('a finished job is checked on one line, with its first answer to read, and 
       (element) => element.scrollWidth <= element.clientWidth + 1,
     ),
   ).toBe(true);
+  await words.evaluate((element) =>
+    element.scrollIntoView({ block: 'center' }),
+  );
   await screenshot(page, info, 'checked-job-320-large-text');
   await page.evaluate(() => {
     document.documentElement.style.fontSize = '';

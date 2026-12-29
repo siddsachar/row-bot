@@ -75,8 +75,9 @@ CHECK_NOTE = (
     "- Settle anything that surprised you on the way. Put right what is missing or wrong, and nothing they didn't "
     "ask for.\n"
     "{facts}"
-    "- Write nothing to them until then. Then write your whole reply, without mentioning this note. If this put something right, or you couldn't "
-    "check something, say so in one short sentence; otherwise say nothing about checking.\n\n"
+    "- Write nothing to them until then. Then write your whole reply, without mentioning this note. If this put "
+    "something right, or you couldn't check something, say so in one short sentence; otherwise say nothing about "
+    "checking.\n\n"
     "What they asked:\n{request}")
 _ASKS_LESS = ("- Prefer checks that don't need the person's OK, such as reading and opening. Name what you left "
               "unchecked instead of asking for a row of approvals.\n")
@@ -250,7 +251,8 @@ def is_finish(reply: str) -> bool:
     """The closing says the job is over: it asks the person nothing, and doesn't stop on a step still to come."""
     from row_bot.application.conversation_followups import hands_over, stopped_on_next_step
 
-    return bool(reply.strip()) and len(reply.encode()) <= MAX_FIRST_ANSWER_BYTES and not hands_over(reply) and not stopped_on_next_step(reply)
+    return (bool(reply.strip()) and len(reply.encode()) <= MAX_FIRST_ANSWER_BYTES
+            and not hands_over(reply) and not stopped_on_next_step(reply))
 
 
 def ran_nothing_since_change(messages: Sequence[Any], turn_kind: str = "") -> bool:
