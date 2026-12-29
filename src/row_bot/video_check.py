@@ -64,7 +64,7 @@ JUMP_SCORE = 12.0
 # luma difference, 0-100: a small ball leaping a third of the frame is 0.56, the same ball rolling 0.04). So frames
 # missing from a pan are found (5.2 where the pan steps by 3.2 to 3.4), and a shaking camera isn't. This many are
 # looked at, each no nearer a cut than CUT_ROOM seconds.
-SKIP_TIMES, SKIP_MORE, SKIP_AROUND, SKIP_STEP, MAX_SKIPS, CUT_ROOM = 4.0, 1.3, 0.5, 0.15, 3, 0.3
+SKIP_TIMES, SKIP_MORE, SKIP_AROUND, SKIP_STEP, MAX_SKIPS, CUT_ROOM = 4.0, 1.25, 0.5, 0.15, 3, 0.3
 # Words covering this share of what's being done, or of a face, for this long, hide it.
 COVERED, COVERED_SECONDS = 0.25, 0.3
 # Two shots of one character or style whose colours match less than this have drifted apart.
