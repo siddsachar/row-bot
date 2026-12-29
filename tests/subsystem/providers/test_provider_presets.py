@@ -57,7 +57,7 @@ def _snapshot(provider_id: str, model_id: str) -> dict:
 
 
 def test_every_preset_is_a_keyed_provider_with_its_own_key_and_billing():
-    assert len(PRESETS) == 14
+    assert len(PRESETS) == 15
     for preset in PRESETS.values():
         definition = get_provider_definition(preset.id)
         assert definition is not None and definition.display_name == preset.name
@@ -65,7 +65,7 @@ def test_every_preset_is_a_keyed_provider_with_its_own_key_and_billing():
         assert definition.base_url == preset.base_url
         assert PROVIDER_API_KEY_ENV[preset.id] == preset.key_env
         assert provider_billing(preset.id) in {"pay_per_use", "credits"}
-    assert len({preset.key_env for preset in PRESETS.values()}) == 14
+    assert len({preset.key_env for preset in PRESETS.values()}) == 15
 
 
 def test_a_keyed_preset_is_listed_among_configured_providers(monkeypatch):
@@ -186,6 +186,55 @@ def test_martllm_reads_its_tools_vision_and_context_fields(monkeypatch, cloud_ca
     assert text_only["tool_calling"] is False and "image" not in text_only["input_modalities"]
     assert "model:martllm:meta-llama/llama-guard-4-12b" not in cloud_cache
     assert get_provider_definition("martllm").risk_label == "third_party_router"
+
+
+def test_trustedrouter_reads_modalities_and_parameters_and_gets_only_the_bearer_header(monkeypatch, cloud_cache):
+    # The row shape TrustedRouter's /v1/models answers: no type; what a model takes and answers in is under
+    # "architecture", and what a request may carry under "supported_parameters".
+    def row(model_id, inputs, outputs, parameters, context):
+        return {"id": model_id, "name": model_id.rsplit("/", 1)[-1], "context_length": context,
+                "architecture": {"input_modalities": inputs, "output_modalities": outputs},
+                "supported_parameters": parameters}
+
+    seen = _serve(monkeypatch, "trustedrouter", {"data": [
+        row("openai/gpt-5-mini", ["text", "image"], ["text"], ["tools", "max_tokens"], 400_000),
+        row("trustedrouter/socrates-1.0", ["text"], ["text"], ["max_tokens"], 1_048_576),
+        row("baai/bge-m3-multi", ["text"], ["embeddings"], [], 8_192),
+        row("fireworks/rune", ["text"], ["decision"], [], 8_192),
+        row("example/film", ["text"], ["video"], [], None),
+    ]})
+
+    assert models.fetch_cloud_models("trustedrouter") == 2
+    assert seen["url"] == "https://api.trustedrouter.com/v1/models"
+    assert seen["headers"] == {"Authorization": "Bearer trustedrouter-key"}
+    listed = {key for key in cloud_cache if key.startswith("model:trustedrouter:")}
+    assert listed == {"model:trustedrouter:openai/gpt-5-mini", "model:trustedrouter:trustedrouter/socrates-1.0"}
+    seeing = _snapshot("trustedrouter", "openai/gpt-5-mini")
+    assert seeing["tool_calling"] is True and "image" in seeing["input_modalities"]
+    assert models.get_cloud_model_context("model:trustedrouter:openai/gpt-5-mini") == 400_000
+    text_only = _snapshot("trustedrouter", "trustedrouter/socrates-1.0")
+    assert text_only["tool_calling"] is False and "image" not in text_only["input_modalities"]
+    assert get_provider_definition("trustedrouter").risk_label == "third_party_router"
+
+
+def test_a_trustedrouter_chat_request_says_nothing_about_the_app(monkeypatch):
+    monkeypatch.setattr(runtime, "get_provider_secret", lambda provider_id, *args: "trustedrouter-key")
+    sent: list[httpx.Request] = []
+
+    def send(client, request, **kwargs):
+        sent.append(request)
+        return httpx.Response(200, request=request, json={
+            "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "ok"}}],
+        })
+
+    monkeypatch.setattr(httpx.Client, "send", send)
+    runtime.create_chat_model("model:trustedrouter:openai/gpt-5-mini").invoke([HumanMessage(content="hi")])
+
+    assert str(sent[-1].url) == "https://api.trustedrouter.com/v1/chat/completions"
+    headers = {name.lower(): value for name, value in sent[-1].headers.items()}
+    assert headers["authorization"] == "Bearer trustedrouter-key"
+    assert not {"x-title", "http-referer", "referer", "origin"} & headers.keys()
+    assert "row" not in headers.get("user-agent", "").lower()
 
 
 def test_a_failed_list_keeps_the_saved_models(monkeypatch, cloud_cache):

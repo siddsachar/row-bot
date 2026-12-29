@@ -82,6 +82,8 @@ PRESETS: dict[str, ProviderPreset] = {
                        "credits", "OC", risk_label="third_party_router"),
         ProviderPreset("martllm", "MartLLM", "https://api.martllm.com/v1", "MARTLLM_API_KEY",
                        "credits", "ML", risk_label="third_party_router"),
+        ProviderPreset("trustedrouter", "TrustedRouter", "https://api.trustedrouter.com/v1", "TRUSTEDROUTER_API_KEY",
+                       "credits", "TR", risk_label="third_party_router"),
     )
 }
 
@@ -134,6 +136,13 @@ def _positive(value: Any) -> int:
     return number if number > 0 else 0
 
 
+def _modalities(row: dict[str, Any], direction: Literal["input", "output"]) -> set[str]:
+    """What the row's ``architecture`` (OpenRouter's list shape) says the model takes or answers in."""
+    architecture = row.get("architecture")
+    values = architecture.get(f"{direction}_modalities") if isinstance(architecture, dict) else None
+    return {str(value).lower() for value in values} if isinstance(values, list) else set()
+
+
 def _is_chat(preset: ProviderPreset, row: dict[str, Any]) -> bool:
     model_id = str(row.get("id") or "").lower()
     name = str(row.get("name") or "").lower()
@@ -154,6 +163,10 @@ def _is_chat(preset: ProviderPreset, row: dict[str, Any]) -> bool:
     endpoints = row.get("supported_endpoint_types")
     if isinstance(endpoints, list) and "openai" not in {str(kind).lower() for kind in endpoints}:
         return False
+    # TrustedRouter lists embedding, image, video and speech models with no type, but says what each answers in.
+    outputs = _modalities(row, "output")
+    if outputs and "text" not in outputs:
+        return False
     return row.get("supports_chat") is not False
 
 
@@ -161,7 +174,7 @@ def row_metadata(preset: ProviderPreset, row: dict[str, Any]) -> dict[str, Any]:
     """What a model list row says about tools, images and context.
 
     A list that describes capabilities (Mistral's capabilities, Vercel's tags, Hugging
-    Face's per-provider flags, a supports_tools field) is believed, including what it
+    Face's per-provider flags, a supports_tools or supported_parameters field) is believed, including what it
     leaves out. Where a row says nothing, models.dev's catalogue fills in what it knows
     about the model; otherwise the provider's chat models take tools.
     """
@@ -180,12 +193,15 @@ def row_metadata(preset: ProviderPreset, row: dict[str, Any]) -> dict[str, Any]:
         metadata["tool_calling"] = "tool-use" in tags
     elif routes is not None:
         metadata["tool_calling"] = any(item.get("supports_tools") is True for item in routes)
+    elif isinstance(row.get("supported_parameters"), list):
+        metadata["tool_calling"] = "tools" in row["supported_parameters"]
     elif known:
         metadata["tool_calling"] = known.tool_calling
     vision = (
         row.get("supports_image_input") is True
         or row.get("supports_image_in") is True
         or row.get("supports_vision") is True
+        or "image" in _modalities(row, "input")
         or (capabilities is not None and capabilities.get("vision") is True)
         or (tags is not None and "vision" in tags)
         or (capabilities is None and tags is None and known is not None and known.vision)
