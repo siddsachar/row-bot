@@ -543,8 +543,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   says it wasn't compared with your budget.
 - **"Show me pictures" shows the products** - after Row-Bot finds products, asking to see pictures draws the product
   cards again with their photos.
-- **A drawing is never a payment approval** - a button such as Approve or Pay that a reply draws next to an amount has
-  a line under it: "Drawn by the model in its reply. Payments are approved only on Row-Bot's own card."
+- **A drawing is never a payment approval** - a button such as Approve, Pay, Send or Buy that a reply draws with an
+  amount has a line under it: "Drawn by the model in its reply. Payments are approved only on Row-Bot's own card." The
+  amount counts however it is drawn, also in a chart or table or with its currency beside it.
 - **Pause payments from a chat** - with the Payments preview on, ask Row-Bot to stop all payments and it pauses them,
   as **Pause payments** in Settings › Payments does. Only you can resume them, there.
 
