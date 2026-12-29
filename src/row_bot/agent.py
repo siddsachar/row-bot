@@ -6495,13 +6495,18 @@ def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False, money: bool = F
     sync_target = getattr(original, "func", None) or original._run
     async_target = getattr(original, "coroutine", None) or original._arun
 
+    # A tool may settle what a call names before anyone is asked, so the card, its record and the call say the same.
+    settles = getattr(sync_target, "row_bot_settles", lambda given: given)
+
     @wraps(sync_target)
     def gated(*args, **kwargs):
+        kwargs = settles(kwargs)
         blocked, approval = refusal(args, kwargs)
         return blocked if blocked is not None else with_approval(approval, sync_target(*args, **kwargs))
 
     @wraps(async_target)
     async def gated_async(*args, **kwargs):
+        kwargs = settles(kwargs)
         blocked, approval = refusal(args, kwargs)
         return blocked if blocked is not None else with_approval(approval, await async_target(*args, **kwargs))
 

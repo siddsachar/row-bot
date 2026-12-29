@@ -67,6 +67,7 @@ def _tasks(args: dict[str, Any]) -> list[dict[str, Any]]:
 
 def _memory(args: dict[str, Any], conversation_id: str = "") -> list[dict[str, Any]]:
     from row_bot import knowledge_graph, memory_switch, project_memory
+    from row_bot.memory_evolution import on_hold
 
     query = str(args.get("query") or "").strip()[:200]
     if not query:
@@ -74,9 +75,11 @@ def _memory(args: dict[str, Any], conversation_id: str = "") -> list[dict[str, A
     if not memory_switch.memory_on():
         raise SourceProblem("Memory is off in Settings › Memory & documents.")
     kind = str(args.get("type") or "").strip()[:40] or None
-    # As in the chat's own searches: another project's memories stay out of a project's chat (P5).
+    # As in the chat's own searches: another project's memories stay out of a project's chat (P5), and one held for
+    # the person's review out of every chat.
     project_id, scopes = project_memory.chat_project(conversation_id), project_memory.Scopes()
-    found = knowledge_graph.search_entities(query, kind, 200, accept=scopes.accept(project_id))
+    found = knowledge_graph.search_entities(
+        query, kind, 200, accept=lambda memory: not on_hold(memory) and not scopes.left_out(memory, project_id))
     if not found and (project_id is None or (project_id and scopes.unreadable)):
         raise SourceProblem("Row-Bot couldn't read which projects your memories belong to just now.")
     return [
