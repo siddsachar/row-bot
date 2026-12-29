@@ -471,16 +471,18 @@ def launch_tracked_process(root: pathlib.Path, argv: list[str], command: str, *,
         env: dict[str, str] | None = None,
         on_output: Callable[[str, str], None] | None = None,
         release_on_exit: bool = False,
-        registry_key: str | None = None) -> TrackedProcess:
+        registry_key: str | None = None, contained: bool = True) -> TrackedProcess:
     """Start only after trusted bootstrap containment and current admission.
 
     ``env`` adds variables to the command's environment (Row-Bot's own, without its keys);
     ``on_output`` sees each piece of output as it arrives; ``release_on_exit`` lets what a
     command that ended on its own launched keep running (Stop still ends the whole tree);
     ``registry_key`` keeps the owner in its own bucket of the one registry (default: the folder).
+    ``contained=False`` does without Linux's supervised owner, for a caller whose contained launch this computer
+    refused (``process_containment_unavailable``): the process has its own group, as on a Mac, and Stop ends that.
     """
     identity = process_id or str(uuid.uuid4())
-    if bootstrap_argv is None and sys.platform.startswith("linux"):
+    if contained and bootstrap_argv is None and sys.platform.startswith("linux"):
         if verify_receipt is None:
             # Callers without a durable client command receipt use the same
             # supervised owner. No detached-child group fallback.
