@@ -72,7 +72,14 @@ _OPEN_REQUEST = re.compile(
 PLAN_PREFERENCES_MAX = 2
 _PLAN_REQUEST = re.compile(
     r"\b(?:find|get|book|order|reserve) (?:me|us)\b|\bbook (?:a|an|the|my|our)\b|\b(?:buy|cheapest|reserve)\b"
-    r"|\b(?:look|search|shop) for\b|\bplan (?:a|an|the|my|our)\b|\bwhere (?:can|should) (?:i|we) (?:buy|get|stay)\b",
+    r"|\b(?:look|search|shop) for\b|\bplan (?:a|an|the|my|our)\b|\bwhere (?:can|should) (?:i|we) (?:buy|get|stay)\b"
+    # "Plan me a weekend trip", "help us plan the summer" (U109); not "the plan me and Tom made".
+    r"|(?<!\bthe )(?<!\bour )\bplan (?:me|us) (?:a|an|the|my|our|some|one|two|three|\d+)\b|\bhelp (?:me|us) (?:to )?plan\b"
+    # How to get somewhere. "How do I get to the settings page?" is no journey, so those words need a day or a start.
+    r"|\bhow (?:should|shall) (?:i|we) (?:best )?(?:get|travel|go) (?:to|from|there)\b"
+    r"|\b(?:how (?:do|can|could|would) (?:i|we)(?: best)?|(?:best|easiest|quickest|fastest) way (?:for (?:me|us) )?to)"
+    r" (?:get|travel|go) (?:from\b|(?:to|there)\b[^.?!\n]{0,80}\b(?:today|tonight|tomorrow"
+    r"|(?:on|by|this|next|at the) (?:weekend|(?:mon|tues|wednes|thurs|fri|satur|sun)day))\b)",
     re.IGNORECASE)
 FOLLOW_UP_TERMS = 3  # A latest message with fewer words than this is read with the one before it.
 RUNTIME_REQUEST_MAX_TERMS = 6
@@ -536,7 +543,7 @@ def build_auto_recall(
             return _finish(False, "no_memories", [], 0, gating_ms=gating_ms, retrieve_ms=retrieve_ms)
         retrieval_diagnostics: dict[str, object] = {}
         open_request = bool(_OPEN_REQUEST.search(latest))
-        plan_request = not open_request and bool(_PLAN_REQUEST.search(latest))
+        plan_request = bool(_PLAN_REQUEST.search(latest))
         # A project's chat recalls its own memories and general memory, never another project's (P5).
         project_id = project_memory.chat_project(thread_id)
         scopes = project_memory.Scopes()
@@ -600,7 +607,9 @@ def build_auto_recall(
         if not _resource_is_anchored(candidate, query, tier):
             rejected.append({**debug, "reason": "resource_not_anchored"})
             continue
-        if plan_request and str(candidate.get("entity_type") or candidate.get("category") or "") == "preference":
+        # "Help me plan…" and "How should I get to…" are open requests too: what clears that bar comes in as usual.
+        if (plan_request and str(candidate.get("entity_type") or candidate.get("category") or "") == "preference"
+                and not (open_request and score >= AUTO_RECALL_OPEN_MIN_SCORE)):
             standing.append((rank, candidate, {**debug, "standing_preference": True}))
             continue
         min_score = (AUTO_RECALL_OPEN_MIN_SCORE if open_request and tier != "resource"
