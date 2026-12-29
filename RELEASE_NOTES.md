@@ -1141,6 +1141,8 @@ once.
 - **Quick chat switching** - going back and forth between chats stays fast for much longer. (#1520, #1559)
 - **Outputs right away** - a picture or file Row-Bot just made shows in the chat's Outputs at once. It could take over
   ten seconds. (#1520)
+- **The model list is quicker without internet** - after a start, Row-Bot asked models.dev again for every provider,
+  and Ollama's models could take over two minutes to show. It now asks once for each refresh.
 - **No false "Row-Bot is offline"** - on the computer Row-Bot runs on, losing the network no longer says that Row-Bot
   is offline. It isn't, and the chat carries on. A phone or another computer that loses its network says so once, not
   twice. (#1520)
