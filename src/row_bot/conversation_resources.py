@@ -8,11 +8,14 @@ from __future__ import annotations
 
 import contextvars
 import json
+import os
+import re
 import sqlite3
+import threading
 import uuid
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
-from typing import Iterator, Literal
+from typing import Any, Iterator, Literal
 
 
 ResourceKind = Literal["workspace", "artifact"]
@@ -53,6 +56,70 @@ class ResourceDescriptor:
     title: str
     resource_revision: str
     available: bool
+
+
+def write_place(binding: ResourceBinding) -> dict[str, Any]:
+    """Where work on this binding writes, and with what permission.
+
+    Its content can move on under a message: that is what the person and Row-Bot do all the time. What the message
+    may write to can't (U113). A design is only itself, which the binding already says. For a code folder it is
+    where it is and leads to (``None`` when that can't be told right now), its repository, whether its commands run
+    in a container and that container's network, image and environment, whether it is trusted, and its approval
+    level; never its name, its place in the list or which chat it came from.
+    """
+    if binding.kind != "workspace":
+        return {}
+    from row_bot.developer.storage import get_workspace
+
+    folder = get_workspace(binding.resource_id)
+    if folder is None:
+        return {}
+    return {
+        "path": folder.path, "leads_to": _leads_to(folder.path), "repo_url": _without_sign_in(folder.repo_url),
+        "execution_mode": folder.execution_mode, "sandbox_network": folder.sandbox_network,
+        "sandbox_image": folder.sandbox_image, "sandbox_env_allowlist": sorted(folder.sandbox_env_allowlist),
+        "trusted": folder.trusted, "approval_mode": folder.approval_mode,
+    }
+
+
+def write_scope(binding: ResourceBinding) -> str:
+    """``write_place`` as an opaque value a page can compare. For a code folder "" says it can't be told right now:
+    that is never the same place."""
+    place = write_place(binding)
+    if not place or place["leads_to"] is None:
+        return ""
+    from row_bot.runtime.admissions import keyed_digest
+    return keyed_digest(place, read_only=True)
+
+
+_LOOKING: set[str] = set()
+
+
+def _leads_to(path: str) -> str | None:
+    """The folder ``path`` really is, or None: it isn't there, or its drive doesn't answer in time."""
+    found: list[str] = []
+
+    def look() -> None:
+        try:
+            if os.path.isdir(path):
+                found.append(os.path.realpath(path))
+        except (OSError, ValueError):
+            pass
+        finally:
+            _LOOKING.discard(path)
+
+    if path in _LOOKING:  # An earlier look still waits for a drive that is away.
+        return None
+    _LOOKING.add(path)
+    looking = threading.Thread(target=look, name="row-bot-folder-place", daemon=True)
+    looking.start()
+    looking.join(2)
+    return found[0] if found else None
+
+
+def _without_sign_in(address: str) -> str:
+    """A repository's address without a name, password or token someone put in it."""
+    return re.sub(r"^([a-z][a-z0-9+.-]*://)[^/@]*@", r"\1", str(address or ""), flags=re.I).split("?", 1)[0]
 
 
 def _identifier(value: str) -> str:

@@ -12,8 +12,10 @@ import base64
 import copy
 import json
 import logging
+import os
 import uuid
 from dataclasses import asdict, dataclass
+from pathlib import PurePath
 from typing import Any, Literal
 from collections.abc import Sequence
 
@@ -28,6 +30,24 @@ _PAGE_BYTES = 240 * 1024  # Leave room for the typed response envelope.
 
 
 @dataclass(frozen=True)
+class QueueChange:
+    folder: str
+    part: Literal["folder", "leads_to", "repository", "runs", "network", "image", "environment", "trusted", "level"]
+    before: str
+    now: str  # "" for a place: another one that would read the same.
+
+
+@dataclass(frozen=True)
+class QueueStopped:
+    """Why a waiting message can't go as it was written (U113)."""
+    reason: Literal["another", "deleted", "missing", "unknown", "untrusted", "changed"]
+    kind: Literal["workspace", "artifact"]
+    changes: tuple[QueueChange, ...] = ()
+    # What the person sends for by pressing Send now on it, exactly as listed here. "": it can't be sent.
+    shown: str = ""
+
+
+@dataclass(frozen=True)
 class ClientQueueItem:
     id: str
     submission_id: str
@@ -39,6 +59,7 @@ class ClientQueueItem:
     editable: bool
     removable: bool
     attachments: tuple[dict[str, Any], ...] = ()  # The files sent with it.
+    stopped: QueueStopped | None = None
 
 
 @dataclass(frozen=True)
@@ -80,7 +101,7 @@ def _save(conversation_id: str, saved: Any, values: dict) -> str:
 
 
 def freeze_context(config: dict, bindings: tuple, targets: list | None) -> dict:
-    from row_bot.conversation_resources import describe
+    from row_bot.conversation_resources import describe, write_place
     return {
         "configurable": {key: copy.deepcopy(config.get("configurable", {}).get(key)) for key in (
             "model_override", "approval_mode", "approval_turn", "level_limit", "agent_profile_id", "runtime_mode", "runtime_surface",
@@ -88,8 +109,94 @@ def freeze_context(config: dict, bindings: tuple, targets: list | None) -> dict:
             "app_scope", "voice_mode", "voice_still") if key in config.get("configurable", {})},
         "bindings": [asdict(binding) for binding in bindings],
         "resource_revisions": {binding.binding_id: describe(binding).resource_revision for binding in bindings},
+        "write_places": {binding.binding_id: write_place(binding) for binding in bindings},
         "write_targets": copy.deepcopy(targets),
     }
+
+
+_REASONS = ("another", "deleted", "missing", "unknown", "untrusted", "changed")  # The one that weighs most first.
+STOPPED_CODES = {"another": "resource_binding_revoked", "deleted": "resource_unavailable",
+                 "unknown": "resource_revision_conflict"}
+
+
+def held_back(conversation_id: str, context: dict, *, waited: bool = True) -> tuple[QueueStopped | None, dict]:
+    """Why a message written with ``context`` can't go now, and where its attachments write now.
+
+    A design or code folder whose content moved on, by Row-Bot's own turn or by the person, is the one they mean:
+    its tools read it as it is. One that is gone or another one, or that writes somewhere else or with other
+    permissions, holds the message back. One that can't be found right now is never the same after a wait.
+    """
+    from row_bot.conversation_resources import ResourceBinding, describe, list_bindings, write_place
+    here = list_bindings(conversation_id).bindings
+    places: dict[str, dict] = {}
+    found: list[tuple[str, str]] = []
+    changes: list[QueueChange] = []
+    for binding in (ResourceBinding(**value) for value in context["bindings"]):
+        if binding not in here:
+            found.append(("another", binding.kind))
+            continue
+        now = describe(binding)
+        if not now.available:
+            found.append(("deleted", binding.kind))
+            continue
+        place = places[binding.binding_id] = write_place(binding)
+        if not place:
+            continue
+        if place["leads_to"] is None and waited:
+            found.append(("missing", binding.kind))
+        elif "write_places" not in context:  # Kept by a Row-Bot that knew only the version.
+            if now.resource_revision != context["resource_revisions"].get(binding.binding_id):
+                found.append(("unknown", binding.kind))
+        elif different := _changes(now.title, context["write_places"].get(binding.binding_id) or {}, place):
+            found.append(("changed" if place["trusted"] else "untrusted", binding.kind))
+            changes += different
+    if not found:
+        return None, places
+    reason, kind = min(found, key=lambda item: _REASONS.index(item[0]))
+    shown = admissions.keyed_digest({"places": places}, read_only=True) if reason == "changed" else ""
+    return QueueStopped(reason, kind, tuple(changes), shown), places
+
+
+def _changes(folder: str, before: dict, now: dict) -> list[QueueChange]:
+    """What differs, as the person reads it. Every part that differs is told, or the message wouldn't stop for it."""
+    if before == now:
+        return []
+    told: list[QueueChange] = []
+
+    def tell(part: Any, was: Any, is_now: Any) -> None:
+        told.append(QueueChange(folder, part, str(was)[:512], str(is_now)[:512]))
+
+    plain = all(os.path.normcase(str(place.get("leads_to"))) == os.path.normcase(os.path.abspath(str(place.get("path"))))
+                for place in (before, now))
+    if before.get("path") != now["path"]:
+        tell("folder", *_two_places(before.get("path"), now["path"]))
+    if before.get("leads_to") != now["leads_to"] and not (told and plain):
+        tell("leads_to", *_two_places(before.get("leads_to"), now["leads_to"]))
+    for part, key in (("repository", "repo_url"), ("runs", "execution_mode"), ("network", "sandbox_network"),
+                      ("image", "sandbox_image"), ("environment", "sandbox_env_allowlist"), ("trusted", "trusted"),
+                      ("level", "approval_mode")):
+        if before.get(key) != now[key]:
+            was, is_now = before.get(key), now[key]
+            if key == "sandbox_env_allowlist":
+                was, is_now = ", ".join(was or ()), ", ".join(is_now)
+            elif key == "trusted":
+                was, is_now = "yes" if was else "no", "yes" if is_now else "no"
+            tell(part, was or "", is_now)
+    return told
+
+
+def _two_places(before: Any, now: Any) -> tuple[str, str]:
+    """Two places as short as still tells them apart: a page never gets a whole path it doesn't need."""
+    def short(value: Any, depth: int) -> str:
+        path = PurePath(str(value))
+        parts = path.parts[1:] if path.anchor else path.parts
+        return str(path) if len(parts) <= depth else os.sep.join([path.anchor.rstrip(os.sep) + os.sep + "…",
+                                                                  *parts[-depth:]])
+
+    for depth in range(1, 5):
+        if short(before, depth) != short(now, depth):
+            return short(before, depth), short(now, depth)
+    return short(before, 1), ""
 
 
 def remember_context(conversation_id: str, generation_id: str, config: dict, frozen: dict | None = None) -> None:
@@ -275,6 +382,8 @@ def read_queue(service: Any, conversation_id: str, *, generation_id: str = "", c
             (conversation_id, after, limit + 1))]
     _, values = _staged(conversation_id)
     messages = {str(message.id): str(message.content) for message in values.get("messages", [])}
+    contexts = {str(message.id): (message.additional_kwargs.get("client_queue") or {}).get("context")
+                for message in values.get("messages", [])}
     files = {str(message.id): _files(message) for message in values.get("messages", [])}
     missing = {row["submission_id"] for row in rows[:limit] if row["submission_id"] not in messages and row["queue_state"] != "cancelled"}
     if missing:
@@ -295,7 +404,8 @@ def read_queue(service: Any, conversation_id: str, *, generation_id: str = "", c
         can_edit = _editable(row)
         item = ClientQueueItem(row["submission_id"], row["submission_id"], row["generation_id"],
             messages.get(row["submission_id"], ""), str(row["queue_revision"]), state, can_edit, can_edit,
-            tuple(files.get(row["submission_id"], ())))
+            tuple(files.get(row["submission_id"], ())),
+            _why_stopped(conversation_id, contexts.get(row["submission_id"])) if can_edit and state == "paused" else None)
         size = len(json.dumps(asdict(item), ensure_ascii=True).encode()) + 1
         if items and page_bytes + size > _PAGE_BYTES:
             break
@@ -304,6 +414,15 @@ def read_queue(service: Any, conversation_id: str, *, generation_id: str = "", c
     has_more = len(rows) > len(items)
     next_cursor = base64.urlsafe_b64encode(json.dumps([conversation_id, rows[len(items) - 1]["admission_sequence"]]).encode()).decode() if has_more else None
     return ClientQueueView(conversation_id, generation_id, tuple(items), next_cursor, has_more)
+
+
+def _why_stopped(conversation_id: str, context: dict | None) -> QueueStopped | None:
+    try:
+        return held_back(conversation_id, context)[0] if context else None
+    except Exception:
+        # The message stays listed; Send now compares again before anything runs.
+        logger.warning("Whether a waiting message of %s can still go is unknown", conversation_id, exc_info=True)
+        return None
 
 
 def pause_pending(service: Any, conversation_id: str) -> None:
@@ -332,7 +451,9 @@ def _put_back(row: dict) -> None:
         conn.execute("UPDATE generation_passes SET state='queued' WHERE pass_id=? AND state='admitting'", (row["pass_id"],))
 
 
-def dispatch(service: Any, conversation_id: str, *, submission_id: str = "", expected_revision: str | None = None, automatic: bool = False) -> dict | None:
+def dispatch(service: Any, conversation_id: str, *, submission_id: str = "", expected_revision: str | None = None, automatic: bool = False, shown: str = "") -> dict | None:
+    """Send the first waiting message. ``shown``: the person pressed Send now on it, seeing that what it may write to
+    changed (``QueueStopped.shown``); it goes for exactly that, never by itself (``automatic``)."""
     from row_bot import threads
     if service.registry.active(conversation_id):
         if automatic:
@@ -363,7 +484,7 @@ def dispatch(service: Any, conversation_id: str, *, submission_id: str = "", exp
             result = service._start(conversation_id, {"submission_id": row["submission_id"], "text": str(message.content),
                                                       "attachment_refs": [item["attachment_ref"] for item in _files(message)]},
                                     resume=False, command_id=row["command_id"], queue_record=row, frozen_context=context,
-                                    kept_out=_kept_out_ids(message))
+                                    kept_out=_kept_out_ids(message), accepted="" if automatic else shown)
         except Exception:
             _put_back(row)
             pause_pending(service, conversation_id)

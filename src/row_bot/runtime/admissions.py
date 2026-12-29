@@ -202,6 +202,12 @@ def claim_command(owner_id: str, key: str, command: dict, target: str, *, exclus
                                 (owner_id, key)).fetchone()
         if existing:
             if not hmac.compare_digest(str(existing["verifier"]), verifier):
+                if _goes_again(existing, command, target):
+                    conn.execute("UPDATE client_commands SET verifier=?,status='admitting',result_json=?,owner_pid=?,"
+                                 "owner_birth=? WHERE owner_id=? AND key=?",
+                                 (verifier, json.dumps(initial_result or {}), *_this_process(), owner_id, key))
+                    _claimed_here(owner_id, key, command["command_id"])
+                    return None
                 raise AdmissionError("idempotency_mismatch")
             if existing["status"] == "completed":
                 return json.loads(existing["result_json"])
@@ -228,13 +234,26 @@ def claim_command(owner_id: str, key: str, command: dict, target: str, *, exclus
                           *_this_process(), cut_short if exclusive_target else ""))
         except sqlite3.IntegrityError as exc:
             raise AdmissionError("idempotency_mismatch") from exc
-        work = _WORK.get()
-        if work is None or work.over:
-            _RUNNING[owner_id, key] = threading.current_thread()
-        else:
-            _RUNNING[owner_id, key] = work
-            work.claimed.add(command["command_id"])
+        _claimed_here(owner_id, key, command["command_id"])
     return None
+
+
+def _claimed_here(owner_id: str, key: str, command_id: str) -> None:
+    work = _WORK.get()
+    if work is None or work.over:
+        _RUNNING[owner_id, key] = threading.current_thread()
+    else:
+        _RUNNING[owner_id, key] = work
+        work.claimed.add(command_id)
+
+
+def _goes_again(existing: sqlite3.Row, command: dict, target: str) -> bool:
+    """Whether this is a message refused only because the chat or its design had moved on, sent once more at the
+    version it has now. Only what refused it can say so (``reject_command``): one that was let in, or whose end nobody
+    saw, never goes again, so under one id a message is in the chat once at most."""
+    return (existing["status"] == "rejected" and command["type"] == existing["type"] in SENDS
+            and existing["target"] == target and existing["command_id"] == command["command_id"]
+            and json.loads(existing["result_json"]).get("_wrote_nothing") is True)
 
 
 def work(method: Callable, *args: Any, **kwargs: Any) -> Any:
@@ -359,10 +378,13 @@ def complete_command(owner_id: str, key: str, result: dict) -> dict:
     return result
 
 
-def reject_command(owner_id: str, key: str, code: str, current_revision: str | None = None) -> None:
+def reject_command(owner_id: str, key: str, code: str, current_revision: str | None = None, *,
+                   wrote_nothing: bool = False) -> None:
+    """``wrote_nothing``: refused before anything was saved or could run, so a message may go again under this id."""
     with transaction() as conn:
         conn.execute("UPDATE client_commands SET status='rejected',result_json=? WHERE owner_id=? AND key=? AND status='admitting'",
-                     (json.dumps({"code": code, "current_revision": current_revision}), owner_id, key))
+                     (json.dumps({"code": code, "current_revision": current_revision,
+                                  **({"_wrote_nothing": True} if wrote_nothing else {})}), owner_id, key))
     _RUNNING.pop((owner_id, key), None)
 
 

@@ -16,6 +16,7 @@ import WaitingMessages, {
 } from './WaitingMessages';
 
 const open = vi.fn();
+const check = vi.fn();
 vi.mock('../../ui/overlays', () => ({
   useOverlay: () => ({ open, close: vi.fn(), notify: vi.fn() }),
 }));
@@ -46,7 +47,10 @@ function view(...items: ClientQueueItem[]): ClientQueueView {
   };
 }
 
-beforeEach(() => open.mockReset());
+beforeEach(() => {
+  open.mockReset();
+  check.mockReset();
+});
 
 it('lists only messages that are still waiting, then follow-ups for agents', () => {
   const items = waitingFrom(
@@ -98,6 +102,7 @@ function list(items: WaitingMessage[], running = false) {
       items={items}
       running={running}
       busy={false}
+      onCheck={check}
       onAction={onAction}
     />,
   );
@@ -110,6 +115,7 @@ it('renders nothing while no message waits', () => {
       items={[]}
       running={false}
       busy={false}
+      onCheck={vi.fn()}
       onAction={vi.fn()}
     />,
   );
@@ -132,6 +138,67 @@ it('says how many wait and offers Send now, Edit and Discard in plain words', as
     undefined,
   );
 });
+
+type Stopped = NonNullable<ClientQueueItem['stopped']>;
+const stoppedBy = (stopped: Stopped): WaitingMessage[] =>
+  waitingFrom(view({ ...item('a', 'paused'), stopped }), null);
+
+it('says what changed, old and new, beside the button that sends for it (U113)', async () => {
+  const folder = 'Garden';
+  const items = stoppedBy({
+    reason: 'changed',
+    kind: 'workspace',
+    shown: 'as-listed',
+    changes: [
+      { folder, part: 'folder', before: 'C:\\…\\garden', now: 'D:\\…\\plot' },
+      { folder, part: 'leads_to', before: 'C:\\…\\one', now: '' },
+      { folder, part: 'runs', before: 'local', now: 'docker' },
+      { folder, part: 'level', before: 'approve', now: 'full' },
+    ],
+  });
+  const onAction = list(items);
+  const region = screen.getByRole('region', { name: 'Waiting messages' });
+  expect(region).toHaveTextContent(
+    'Not sent: its code folder changed in the meantime. Send now uses it as it is now:',
+  );
+  const told = within(region)
+    .getAllByRole('listitem')
+    .map((row) => row.textContent)
+    .slice(1);
+  expect(told).toEqual([
+    'Folder: C:\\…\\garden → , now D:\\…\\plot',
+    'Leads to: C:\\…\\one → , now another place with the same name',
+    'Commands run: on this computer → , now in a container',
+    'Folder’s approval level: Ask → , now Hands-off',
+  ]);
+  await act(async () =>
+    fireEvent.click(within(region).getByRole('button', { name: 'Send now' })),
+  );
+  expect(onAction).toHaveBeenCalledWith('dispatch', items[0], undefined);
+});
+
+it.each([
+  ['another', 'artifact', /its design is no longer in this chat/, false],
+  ['deleted', 'artifact', /its design is no longer in Row-Bot/, false],
+  ['unknown', 'workspace', /can’t tell how/, false],
+  ['missing', 'workspace', /can’t be found right now/, true],
+  ['untrusted', 'workspace', /isn’t trusted/, true],
+] as const)(
+  'never offers to send a message whose attachment is %s (U113)',
+  (reason, kind, words, again) => {
+    const items = stoppedBy({ reason, kind, shown: '', changes: [] });
+    expect(sendable(items, false)).toBeNull();
+    list(items);
+    expect(screen.getByText(words)).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Send now' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Edit' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Discard' })).toBeEnabled();
+    const looks = screen.queryByRole('button', { name: 'Check again' });
+    expect(Boolean(looks)).toBe(again);
+    if (looks) fireEvent.click(looks);
+    expect(check).toHaveBeenCalledTimes(again ? 1 : 0);
+  },
+);
 
 it('edits a waiting message in place', async () => {
   const onAction = list(

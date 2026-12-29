@@ -490,27 +490,112 @@ def test_snapshot_capacity_rejection_retains_existing_accepted_inputs(platform, 
         assert platform.registry.get(receipt["execution_id"]).producer_done.wait(10)
 
 
-@pytest.mark.parametrize("change", ["revoke", "revision"])
-def test_frozen_resource_cut_blocks_dispatch_when_source_changes(platform, monkeypatch, change):
+def _with_a_design(monkeypatch):
+    """conversation-a with a design, and what Row-Bot finds of it: its version and whether it is there."""
     from row_bot import conversation_resources as resources
-    revision = ["source-1"]
-    monkeypatch.setattr(resources, "describe", lambda binding: resources.ResourceDescriptor(binding, "Synthetic resource", revision[0], True))
+    from row_bot.application import workspace_setup
+    design = {"revision": "source-1", "available": True}
+    monkeypatch.setattr(resources, "describe", lambda binding: resources.ResourceDescriptor(
+        binding, "Synthetic resource", design["revision"], design["available"]))
+    monkeypatch.setattr(workspace_setup, "generation_readiness", lambda *args: True)
     bound = resources.bind("conversation-a", "artifact", fixture_id("queue-artifact"), expected_revision="0", role="primary")
+    return design, bound
+
+
+def _write_target(binding, revision):
+    return {"kind": binding.kind, "binding_id": binding.binding_id, "resource_id": binding.resource_id,
+            "binding_revision": binding.revision, "resource_revision": revision}
+
+
+@pytest.mark.parametrize("change", ["taken out", "deleted", "edited"])
+def test_a_waiting_message_goes_after_an_edit_and_waits_when_its_design_is_gone(platform, monkeypatch, change):
+    from row_bot import conversation_resources as resources
+    design, bound = _with_a_design(monkeypatch)
     barrier = StreamBarrier()
-    fake = ScriptedAgentStream(completed("resource-initial", barrier))
-    platform.stream_factory = fake.stream
+    fake = ScriptedAgentStream(completed("resource-initial", barrier), completed("resource-queued"))
+    went = threading.Event()
+
+    def stream(text, *args, **kwargs):
+        if text == "Use original resource":
+            went.set()
+        return fake.stream(text, *args, **kwargs)
+
+    platform.stream_factory = stream
     receipt = platform._start("conversation-a", {"submission_id": fixture_id("resource-initial"), "text": "Original target", "model_selection": {"provider_id": "fixture", "model_ref": "fixture/model"}}, resume=False)
     assert barrier.entered.wait(10)
     queued = client_queue.enqueue(platform, "conversation-a", fixture_id("resource-queued"), "Use original resource")
-    if change == "revoke":
+    if change == "taken out":
         resources.unbind("conversation-a", bound.bindings[0].binding_id, expected_revision=bound.revision)
+    elif change == "deleted":
+        design["available"] = False
     else:
-        revision[0] = "source-2"
+        design["revision"] = "source-2"  # By Row-Bot's own work, or by the person's hand.
     barrier.release.set()
     assert platform.registry.get(receipt["execution_id"]).producer_done.wait(10)
     item = settle(platform).items[0]
-    assert item.id == queued["submission_id"] and item.state == "paused" and item.editable
+    assert item.id == queued["submission_id"]
+    if change == "edited":
+        assert item.state not in {"paused", "queued"}
+        assert went.wait(10)
+    else:
+        assert item.state == "paused" and item.editable
+        assert len(fake.calls) == 1
+
+
+@pytest.mark.parametrize("behind", ["the design's version", "the chat's version"])
+def test_a_message_refused_over_a_version_goes_again_under_its_own_id(platform, monkeypatch, behind):
+    design, bound = _with_a_design(monkeypatch)
+    fake = ScriptedAgentStream(completed("after-the-edit"))
+    platform.stream_factory = fake.stream
+
+    def send(chat_revision, design_revision, text="Make it blue"):
+        return platform.execute(owner_id="fixture-owner", idempotency_key=fixture_id("again:key"), target="conversation-a",
+                                command={**command("conversation.submit", "again", {
+                                    "submission_id": fixture_id("again"), "text": text,
+                                    "model_selection": {"provider_id": "fixture", "model_ref": "fixture/model"},
+                                    "write_targets": [_write_target(bound.bindings[0], design_revision)]}),
+                                    "expected_revision": chat_revision})
+
+    old = ("source-0", bound.revision) if behind == "the design's version" else ("source-1", "0")
+    code = "resource_revision_conflict" if behind == "the design's version" else "revision_conflict"
+    for _ in range(2):  # Asked again just as it was, it is refused as before.
+        with pytest.raises(ValueError, match=f"^{code}$"):
+            send(old[1], old[0])
+    assert not fake.calls
+    receipt = send(bound.revision, "source-1")
+    assert receipt["status"] == "accepted"
+    assert platform.registry.get(receipt["execution_id"]).producer_done.wait(10)
+    # Now it went: the same id only ever answers for that one message.
+    assert send(bound.revision, "source-1")["submission_id"] == receipt["submission_id"]
+    with pytest.raises(ValueError, match="idempotency_mismatch"):
+        send(bound.revision, "source-2")
     assert len(fake.calls) == 1
+
+
+@pytest.mark.parametrize("change", ["edited", "deleted"])
+def test_an_edit_just_after_a_message_was_taken_does_not_stop_its_turn(platform, monkeypatch, change):
+    from row_bot.application import attachment_context
+    from contextlib import contextmanager
+    design, bound = _with_a_design(monkeypatch)
+    real = attachment_context.prepared_attachments
+
+    @contextmanager
+    def edited_meanwhile(*args, **kwargs):
+        design.update({"revision": "source-2"} if change == "edited" else {"available": False})
+        with real(*args, **kwargs) as value:
+            yield value
+
+    monkeypatch.setattr(attachment_context, "prepared_attachments", edited_meanwhile)
+    fake = ScriptedAgentStream(completed("goes-on"))
+    platform.stream_factory = fake.stream
+    receipt = platform.execute(owner_id="fixture-owner", idempotency_key=fixture_id("taken:key"), target="conversation-a",
+                               command={**command("conversation.submit", "taken", {
+                                   "submission_id": fixture_id("taken"), "text": "Make it blue",
+                                   "model_selection": {"provider_id": "fixture", "model_ref": "fixture/model"},
+                                   "write_targets": [_write_target(bound.bindings[0], "source-1")]}),
+                                   "expected_revision": bound.revision})
+    assert platform.registry.get(receipt["execution_id"]).producer_done.wait(10)
+    assert len(fake.calls) == (1 if change == "edited" else 0)
 
 
 def test_followup_received_during_queued_run_inherits_that_actual_generation(platform):

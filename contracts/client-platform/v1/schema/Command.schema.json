@@ -2428,7 +2428,7 @@
           "type": "string"
         },
         "payload": {
-          "$ref": "#/$defs/QueueItemCommand"
+          "$ref": "#/$defs/QueueDispatchPayload"
         },
         "type": {
           "const": "conversation.queue.dispatch",
@@ -7589,6 +7589,33 @@
         "payload"
       ],
       "title": "ProviderSubscriptionSubmitCommand",
+      "type": "object"
+    },
+    "QueueDispatchPayload": {
+      "additionalProperties": false,
+      "properties": {
+        "expected_queue_revision": {
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "title": "Expected Queue Revision",
+          "type": "string"
+        },
+        "shown": {
+          "default": "",
+          "maxLength": 64,
+          "title": "Shown",
+          "type": "string"
+        },
+        "submission_id": {
+          "format": "uuid",
+          "title": "Submission Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "submission_id",
+        "expected_queue_revision"
+      ],
+      "title": "QueueDispatchPayload",
       "type": "object"
     },
     "QueueEditPayload": {

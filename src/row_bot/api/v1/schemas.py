@@ -9044,6 +9044,11 @@ class QueueItemCommand(WireModel):
     expected_queue_revision: Revision
 
 
+class QueueDispatchPayload(QueueItemCommand):
+    # What the person saw the message may write to now, when that changed since they wrote it (``QueueStopped.shown``).
+    shown: str = Field(default="", max_length=64)
+
+
 class QueueEditPayload(QueueItemCommand):
     text: str = Field(min_length=1, max_length=16000)
 
@@ -10576,7 +10581,7 @@ COMMAND_PAYLOADS = {
     "media.save": MediaSavePayload,
     "conversation.queue.edit": QueueEditPayload,
     "conversation.queue.remove": QueueItemCommand,
-    "conversation.queue.dispatch": QueueItemCommand,
+    "conversation.queue.dispatch": QueueDispatchPayload,
     "artifact.edit": ArtifactEditPayload,
     "artifact.export": ArtifactExportPayload,
     "artifact.share": ArtifactSharePayload,
@@ -11066,6 +11071,23 @@ class ParentSteeringView(WireModel):
     has_more: bool = False
 
 
+class QueueChange(WireModel):
+    folder: str = Field(max_length=256)
+    part: Literal["folder", "leads_to", "repository", "runs", "network", "image", "environment", "trusted", "level"]
+    # A folder's place comes shortened, never as its whole path.
+    before: str = Field(max_length=512)
+    now: str = Field(max_length=512)
+
+
+class QueueStopped(WireModel):
+    """Why a waiting message can't go as it was written: what it may write to changed (U113)."""
+
+    reason: Literal["another", "deleted", "missing", "unknown", "untrusted", "changed"]
+    kind: Literal["workspace", "artifact"]
+    changes: list[QueueChange] = Field(default_factory=list, max_length=64)
+    shown: str = Field(default="", max_length=64)
+
+
 class ClientQueueItem(WireModel):
     id: OpaqueId
     submission_id: OpaqueId
@@ -11076,6 +11098,7 @@ class ClientQueueItem(WireModel):
     editable: bool
     removable: bool
     attachments: list[AttachmentView] = Field(default_factory=list, max_length=32)
+    stopped: QueueStopped | None = None
 
 
 class ClientQueueView(WireModel):
@@ -12699,6 +12722,8 @@ class ResourceView(WireModel):
     title: str = Field(max_length=256)
     resource_revision: str = Field(max_length=128)
     available: bool
+    # Changes when where or how a code folder's work writes does, never with its content or name (U113).
+    write_scope: str = Field(default="", max_length=64)
 
 
 class ActionReadiness(WireModel):
