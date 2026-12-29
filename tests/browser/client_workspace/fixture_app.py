@@ -8116,7 +8116,7 @@ def v5_cloud_speech(state: str, x_fixture_token: str = Header(default="")) -> di
 
 
 # ── Narration with ElevenLabs (5.6) ─────────────────────────────────────────
-# ElevenLabs' Sarah is chosen with a synthetic key, and a stand-in for ElevenLabs answers inside this process: the real
+# ElevenLabs' Talia is chosen with a synthetic key, and a stand-in for ElevenLabs answers inside this process: the real
 # tools, cards, panel and counts run, and nothing leaves it. A spec says what the next lines meet ("ok", "cut", or a
 # refusal such as "402:insufficient_credits"), "offline", "no-key" or "hold" (a line is being said until the next
 # answer); "off" puts everything back.
@@ -8206,7 +8206,7 @@ def _narration_run(config: dict, *, resumes: list):
                                                         content=content)])
         yield "tool_done", {"tool_call_id": tool_id, "message_id": f"{tool_id}-result", "name": "speak", "args": args,
                             "content": content}
-        yield from _natural_final(call, thread, "Your voice file is ready: welcome.wav, in Sarah's voice.", "narration")
+        yield from _natural_final(call, thread, "Your voice file is ready: welcome.wav, in Talia's voice.", "narration")
     finally:
         call["quiesced"] = True
 
