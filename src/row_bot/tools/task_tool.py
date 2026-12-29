@@ -90,17 +90,17 @@ class _TaskCreateInput(NullMeansUnset):
     notify_only: bool = False
     delivery_channel: str = Field(default="", description="Also send results: 'telegram', 'email'…")
     delivery_target: str = Field(default="", description="Chat id or email; ask, never guess.")
-    model: str = Field(default="", description="Provider-qualified; empty: the Brain model.")
+    model: str = Field(default="", description="Provider-qualified; empty: Brain model.")
     agent_profile: str = ""
     approval_mode: ApprovalModeChoice | None = Field(
         default=None,
-        description="block (reads only), approve (asks) or auto (reviewed). Default: this chat's level.",
+        description="block (reads only), approve (asks) or auto (reviewed). Default: the chat's.",
     )
-    timezone: str = Field(default="", description="Leave out unless the person names a zone or place. IANA name.")
+    timezone: str = Field(default="", description="Only if the person names one (IANA).")
 
 
 class _TaskListInput(BaseModel):
-    include_history: bool = Field(default=False, description="Also show each task's recent runs.")
+    include_history: bool = Field(default=False, description="Also each task's recent runs.")
     task_id: str | None = Field(default=None, description="One task in full: messages, notes, conversation.")
 
 
@@ -120,14 +120,14 @@ class _TaskUpdateInput(NullMeansUnset):
     description: str | None = None
     schedule: str | None = Field(default=None, description="'' runs it only by hand.")
     run_at: str = Field(default="", description="Replaces the schedule.")
-    prompts: list[str] | None = Field(default=None, description="Replaces all its messages.")
+    prompts: list[str] | None = Field(default=None, description="Replaces all messages.")
     notify_label: str = Field(default="", description="A reminder's text.")
     approval_mode: ApprovalModeChoice | None = Field(default=None)
     enabled: bool | None = Field(default=None, description="false pauses it.")
     model: str | None = Field(default=None, description="'' uses the Brain model.")
     agent_profile: str | None = Field(default=None, description="'' uses Default.")
-    notes: str | None = Field(default=None, description="For its next run, replacing the old; '' clears.")
-    timezone: str | None = Field(default=None, description="Only when the person names a zone or place.")
+    notes: str | None = Field(default=None, description="Replaces those for its next run; '' clears.")
+    timezone: str | None = None
 
 
 # ── Tool functions ───────────────────────────────────────────────────────────
