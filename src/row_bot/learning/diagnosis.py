@@ -506,7 +506,9 @@ def _context() -> str:
 
         rows = (knowledge_graph.list_entity_summaries("self_knowledge", limit=20, description_chars=0)
                 if memory_switch.memory_on() else [])
-        titles = [_clip(str(row.get("subject") or ""), 120) for row in rows if row.get("subject")]
+        held = {memory["id"] for memory in knowledge_graph.held_for_review("self_knowledge")} if rows else set()
+        titles = [_clip(str(row.get("subject") or ""), 120) for row in rows
+                  if row.get("subject") and row.get("id") not in held]
         if titles:
             lines.append("Lessons Row-Bot already holds:")
             lines += [f"- {title}" for title in titles]

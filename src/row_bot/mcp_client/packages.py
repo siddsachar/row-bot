@@ -18,8 +18,9 @@ from __future__ import annotations
 
 import base64
 from collections import deque
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 import concurrent.futures
+import contextlib
 from functools import partial
 import hashlib
 import io
@@ -243,6 +244,25 @@ def _digest(items: list[dict]) -> str:
 
 # --- Resolve: the lock the person reviews -------------------------------------------------------------
 
+_BUSY = threading.Lock()
+_preparing = 0  # How many are being resolved or laid out now: their tools use the caches below.
+# What npm and uv keep of what they fetched, so that the next app sets up faster, by the kind of package it is for.
+CACHES = {".npm-cache": {"npm"}, ".uv-cache": {"pypi", "mcpb"}}
+
+
+@contextlib.contextmanager
+def _in_caches() -> Iterator[None]:
+    global _preparing
+    with _BUSY:
+        _preparing += 1
+    try:
+        yield
+    finally:
+        with _BUSY:
+            _preparing -= 1
+
+
+@_in_caches()
 def resolve(cfg: dict, *, check: Callable[[], None] = lambda: None) -> dict:
     """The exact versions and integrity a recipe would install, for the person to review. Reads registry
     metadata (and runs npm, uv or Docker only to resolve); never installs or runs the package."""
@@ -516,7 +536,7 @@ def review(lock: dict, *, remote: bool = False) -> dict:
                      + ("…" if len(skipped) > 8 else ""))
     return {"summary": f"{lock['name']} {lock['version']}".strip()[:256], "lines": [line[:256] for line in lines][:8],
             "items": [{"name": item["name"][:214], "version": str(item["version"])[:128], "integrity": str(item["integrity"])[:128]}
-                      for item in lock["items"][:200]], "digest": lock["digest"]}
+                      for item in lock["items"][:200]], "total": count, "digest": lock["digest"]}
 
 
 # --- Install exactly the lock --------------------------------------------------------------------------
@@ -648,6 +668,7 @@ def _digest_of(kind: str, root: Path, *, entry: str = "", check: Callable[[], No
     return package_check.checksum(site if kind == "pypi" else tree, check=check, progress=progress)
 
 
+@_in_caches()
 def inspect(owner_id: str, cfg: dict, lock: dict | None = None, *, check: Callable[[], None] = lambda: None) -> dict:
     """Lay out exactly the reviewed lock in a new private folder; never run anything from it."""
     lock = lock or resolve(cfg, check=check)
@@ -706,6 +727,30 @@ def forget(package_id: str, connections: Iterable[dict]) -> None:
         logger.warning("A removed app's package folder is still in use, so it was left in place")
         return
     shutil.rmtree(going, ignore_errors=True)
+
+
+def forget_caches(used: set[str]) -> None:
+    """Delete the caches of the kinds of package no app here is of (USED: the kinds they are). Never while one is being
+    set up, and never through a link: only a real folder of Row-Bot's own, inside its data folder."""
+    root = get_row_bot_data_dir(create=False) / "mcp_packages"
+    going = []
+    with _BUSY:  # Nothing starts using one between this look and its new name; the next set-up makes a new one.
+        if _preparing:
+            return
+        for name, kinds in CACHES.items():
+            cache = root / name
+            if kinds & used or any(not path.is_dir() or path.is_symlink() or path.is_junction() for path in (root, cache)):
+                continue
+            aside = _staging_folder()
+            try:
+                cache.rename(aside)
+            except OSError:  # In use, or already gone: another day.
+                continue
+            going.append(aside)
+    for aside in going:
+        shutil.rmtree(aside, ignore_errors=True)
+    if going:
+        logger.info("Removed %d package caches no app needs any more", len(going))
 
 
 def arguments(cfg: dict) -> list[str]:

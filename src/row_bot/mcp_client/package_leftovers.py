@@ -150,11 +150,30 @@ def _clear(old: list[Path]) -> tuple[int, int]:
     return len(freed), sum(freed)
 
 
+def clear_caches() -> None:
+    """Remove what npm and uv kept for apps like none that is left (U72). An app that is off, or whose setup stopped,
+    still counts; while the settings can't be read, the caches stay."""
+    from row_bot.mcp_client import config
+    from row_bot.plugins import state
+    try:
+        if config.configuration_recovery_required():
+            return
+        servers = config.read_saved_configuration().document.get("servers", {})
+        plugins = json.dumps(config.read_saved_document(state._STATE_PATH, configuration=False).document)
+    except config.McpConfigurationError:
+        return
+    used = {packages.kind(cfg) for cfg in servers.values()} - {None}
+    if '"managed_launch"' in plugins:  # A package's own server has one: which kind is not worth a mistake.
+        used |= {"npm", "pypi"}
+    packages.forget_caches(used)
+
+
 def start(*, delay: float = _DELAY) -> threading.Timer:
     """Clear the leftovers in the background, a while after start-up."""
     def run() -> None:
         try:
             clear()
+            clear_caches()
         except Exception as error:
             logger.warning("Unfinished app installs couldn't be cleared (%s)", type(error).__name__)
     timer = threading.Timer(delay, run)

@@ -5441,7 +5441,7 @@ def _request_after_overflow(exc: BaseException, config: dict | None) -> list | N
         (_current_thread_id_var.get() or "")[:8],
     )
     _remember_request_estimate(config, retried)
-    return llm_messages
+    return _with_progress_note(llm_messages, state["messages"])
 
 
 def _is_unparsed_tool_call_error(exc: BaseException) -> bool:
@@ -5469,7 +5469,7 @@ class _AgentModelCall:
     the provider call itself:
 
     * a call resumed after a failure has no prepared request (the request is never checkpointed,
-      F30), so it is prepared again, as the pre-model hook prepares it;
+      F30), so it is prepared again, as the pre-model hook prepares it, with the note it would end on;
     * a context-overflow error is followed by one compaction and one retry (F27). The provider
       refused the request before reading it, so the retry costs nothing extra; a second overflow
       stands;
@@ -5508,6 +5508,7 @@ class _AgentModelCall:
             _refuse_when_stopped()
             if resumed is not None:
                 messages, _created, _inputs, prepared = _prepare_agent_request(resumed, config)
+                messages = _with_progress_note(messages, resumed["messages"])
                 _remember_request_estimate(config, getattr(prepared, "raw_estimated_input_tokens", 0))
             # Learning (preview): the request as sent, the response raw and as kept (off: one check).
             turn = _current_learning_turn_var.get() if learning.is_enabled() else None
@@ -6494,13 +6495,18 @@ def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False, money: bool = F
     sync_target = getattr(original, "func", None) or original._run
     async_target = getattr(original, "coroutine", None) or original._arun
 
+    # A tool may settle what a call names before anyone is asked, so the card, its record and the call say the same.
+    settles = getattr(sync_target, "row_bot_settles", lambda given: given)
+
     @wraps(sync_target)
     def gated(*args, **kwargs):
+        kwargs = settles(kwargs)
         blocked, approval = refusal(args, kwargs)
         return blocked if blocked is not None else with_approval(approval, sync_target(*args, **kwargs))
 
     @wraps(async_target)
     async def gated_async(*args, **kwargs):
+        kwargs = settles(kwargs)
         blocked, approval = refusal(args, kwargs)
         return blocked if blocked is not None else with_approval(approval, await async_target(*args, **kwargs))
 

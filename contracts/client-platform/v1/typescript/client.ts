@@ -4578,6 +4578,7 @@ export type PlanReview = {
   "items": Array<PlanReviewItem>;
   "lines": Array<string>;
   "summary": string;
+  "total"?: number | null;
 };
 export type PlanReviewItem = {
   "integrity": string;
@@ -6136,8 +6137,8 @@ export type StopPayload = {
   "generation_id"?: string | null;
 };
 export type StorageAreaView = {
-  "action": "free_up" | "move" | "open" | "learning" | "sandboxes";
-  "area_id": "chats" | "models" | "learning" | "sandboxes" | "videos" | "backups" | "logs" | "documents" | "duplicates";
+  "action": "free_up" | "move" | "open" | "apps" | "learning" | "sandboxes";
+  "area_id": "chats" | "models" | "apps" | "learning" | "sandboxes" | "videos" | "backups" | "logs" | "documents" | "duplicates";
   "explanation": string;
   "folder": string;
   "label": string;
@@ -10659,7 +10660,7 @@ export type SpeechModelsView = {
   "talk_engine": string;
 };
 export type StorageFreeUp = {
-  "area_id": "chats" | "models" | "learning" | "sandboxes" | "videos" | "backups" | "logs" | "documents" | "duplicates";
+  "area_id": "chats" | "models" | "apps" | "learning" | "sandboxes" | "videos" | "backups" | "logs" | "documents" | "duplicates";
   "deleted_on"?: string;
   "edited_in_vault"?: Array<string>;
   "goes": Array<StorageFreeUpItem>;
@@ -19502,6 +19503,7 @@ const wireDefs: Record<string, any> = {
 "items": {"items":{"$ref":"#/$defs/PlanReviewItem"},"maxItems":200,"title":"Items","type":"array"},
 "lines": {"items":{"maxLength":256,"type":"string"},"maxItems":8,"title":"Lines","type":"array"},
 "summary": {"maxLength":256,"title":"Summary","type":"string"},
+"total": {"anyOf":[{"minimum":0,"type":"integer"},{"type":"null"}],"default":null,"title":"Total"},
 },
 "required": ["digest","items","lines","summary"],
 "title": "PlanReview",
@@ -22296,8 +22298,8 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "description": "One area of Settings \u203a Storage (S1); ``size_bytes`` is None until its first sum finishes.",
 "properties": {
-"action": {"enum":["free_up","learning","move","open","sandboxes"],"title":"Action","type":"string"},
-"area_id": {"enum":["backups","chats","documents","duplicates","learning","logs","models","sandboxes","videos"],"title":"Area Id","type":"string"},
+"action": {"enum":["apps","free_up","learning","move","open","sandboxes"],"title":"Action","type":"string"},
+"area_id": {"enum":["apps","backups","chats","documents","duplicates","learning","logs","models","sandboxes","videos"],"title":"Area Id","type":"string"},
 "explanation": {"maxLength":300,"title":"Explanation","type":"string"},
 "folder": {"maxLength":4096,"title":"Folder","type":"string"},
 "label": {"maxLength":80,"title":"Label","type":"string"},
@@ -31179,7 +31181,7 @@ const wireSchemas: Record<string, any> = {
 "additionalProperties": false,
 "description": "What Free up deletes in an area by the clean-up rule: before (what will go) or after (what went).\n\nThe document processing copies are set aside for 30 days instead (``sets_aside``, until ``deleted_on``), and\nwhat is set aside is listed in ``held``. ``removed`` is what is kept of removed documents, each for 30 days;\n``outcome`` says how a Put back or a delete went.",
 "properties": {
-"area_id": {"enum":["backups","chats","documents","duplicates","learning","logs","models","sandboxes","videos"],"title":"Area Id","type":"string"},
+"area_id": {"enum":["apps","backups","chats","documents","duplicates","learning","logs","models","sandboxes","videos"],"title":"Area Id","type":"string"},
 "deleted_on": {"default":"","pattern":"^(\\d{4}-\\d{2}-\\d{2})?$","title":"Deleted On","type":"string"},
 "edited_in_vault": {"items":{"maxLength":400,"type":"string"},"maxItems":20,"title":"Edited In Vault","type":"array"},
 "goes": {"items":{"$ref":"#/$defs/StorageFreeUpItem"},"maxItems":20,"title":"Goes","type":"array"},
