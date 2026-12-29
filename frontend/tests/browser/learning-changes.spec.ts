@@ -228,7 +228,7 @@ test('a test too small to tell says so, with every correction counted and what i
   });
   await expect(
     sheet.getByText(
-      'In 8 chats, you corrected Row-Bot 8 times (4 kept back to test the change).',
+      'Drafted after 8 chats: you corrected Row-Bot 8 times (4 kept back to test the change).',
     ),
   ).toBeVisible();
   await expect(
@@ -269,10 +269,12 @@ test('a gain too small to tell waits under Testing, never Ready; a saved lesson 
   const testNow = gain.getByRole('button', { name: 'Test now' });
   await expect(testNow).toBeDisabled();
   await expect(testNow).toHaveAccessibleDescription(
-    'Needs more chats like this to test again.',
+    'Needs more chats like this to test again. New ones count after the next quiet hours.',
   );
   await expect(
-    gain.getByText('Needs more chats like this to test again.'),
+    gain.getByText(
+      'Needs more chats like this to test again. New ones count after the next quiet hours.',
+    ),
   ).toBeVisible();
   await expect(
     gain.getByRole('button', { name: 'Use this change' }),
@@ -334,6 +336,22 @@ test('Lessons: in use with how often it was used, a saved one to test; a reply s
     }),
   ).toBeVisible();
   await shoot(page, info, 'lessons');
+
+  // Turned off, its test still counts: one press puts it back, and nothing is tested anew.
+  const used = lessons.getByRole('button', {
+    name: 'More for Say which document you used',
+  });
+  await used.click();
+  await page.getByRole('menuitem', { name: 'Turn off' }).click();
+  await expect(lessons.getByText('Off', { exact: true })).toBeVisible();
+  await used.click();
+  await expect(
+    page.getByRole('menuitem', { name: 'Turn on again' }),
+  ).toBeVisible();
+  await shoot(page, info, 'lessons-turned-off');
+  await page.getByRole('menuitem', { name: 'Turn on again' }).click();
+  await expect(notice(page, 'In use again.')).toBeVisible();
+  await expect(lessons.getByText('In use', { exact: true })).toBeVisible();
 
   // Leaving the page cuts its live-updates stream, which Chromium may log once or twice; the
   // fixture's chat (made straight in the thread store) may have no Buddy view yet.

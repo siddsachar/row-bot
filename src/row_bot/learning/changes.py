@@ -23,7 +23,8 @@ L3a drafts **lessons**, **ways of working** and **skill** creates or patches as 
 2. **Offers it**: a better change is *Ready* (Overview's Needs you, Changes › Ready) with its test table.
    **Use this change** puts it into use: a lesson becomes a ``self_knowledge`` memory (E5), a way of working a
    new overlay version (``behaviour``, E7), a skill edit is applied with its backup. **Undo** takes it back
-   out at once. **Not now** keeps it Ready without asking; **Don't suggest this again** turns it down
+   out at once; **Turn on again** (the person's own press only) puts a lesson or way of working back with the
+   test it passed, unless what it was drafted from is gone. **Not now** keeps it Ready without asking; **Don't suggest this again** turns it down
    (rejection memory, so it isn't proposed again without new evidence); **Edit** marks it "Edited: test
    again before using" and **Test again** tests the new words.
 
@@ -87,7 +88,8 @@ _TYPES = {"lesson": "lesson", "behaviour": "way_of_working", "create_skill": "sk
 class ChangeError(ValueError):
     """A refused action; ``code`` is stable (``not_found``, ``not_ready``, ``edited``, ``not_in_use``,
     ``e9``, ``never_automatic``, ``running``, ``claude_plan``, ``empty``, ``too_long``, ``unknown_slot``,
-    ``slot_full``, ``apply_failed``, ``skill_changed``, ``skill_changed_since_use``, ``memory_off``)."""
+    ``slot_full``, ``apply_failed``, ``skill_changed``, ``skill_changed_since_use``, ``memory_off``,
+    ``source_gone``)."""
 
     def __init__(self, code: str, detail: str = "") -> None:
         self.code = code
@@ -233,6 +235,32 @@ def too_small_to_tell(test: Any) -> bool:
     from row_bot.learning import evaluation
 
     return int(counted) < evaluation.MIN_CLUSTERS_TO_TELL
+
+
+def can_turn_on(proposal: Mapping[str, Any], store: Any = None) -> str:
+    """Whether a lesson or way of working the person took back can go in again without a new test: ``yes``,
+    ``source_gone`` (a chat it was drafted from was deleted or left out of Learning, or Learning's data was
+    deleted), or "" for any other change: one edited since or never found better has its test ahead of it, and a
+    skill has its own switch and its own words in Skills."""
+
+    meta = block(proposal)
+    test = meta.get("test")
+    if (change_kind(proposal) == "skill" or view_state(proposal) != "not_used" or meta.get("state") != UNDONE
+            or not isinstance(test, Mapping) or test.get("verdict") != "better" or too_small_to_tell(test)):
+        return ""
+    if meta.get("origin") == "agent_saved":  # It is a memory Row-Bot saved: it goes when the memory does.
+        from row_bot import knowledge_graph
+
+        return "yes" if knowledge_graph.get_entity(str(meta.get("memory_id") or "")) is not None else ""
+    attempt_id = str(meta.get("attempt_id") or "")
+    if not attempt_id:
+        return "yes"
+    from row_bot.learning import diagnosis
+
+    saved = _store_or_none(store)
+    if saved is None or saved.get("attempt", attempt_id) is None or attempt_id in diagnosis._gone_attempts(saved):  # noqa: SLF001
+        return "source_gone"
+    return "yes"
 
 
 def words_of(proposal: Mapping[str, Any]) -> str:
@@ -1079,6 +1107,26 @@ def undo(change_id: str, *, store: Any = None, clock: Callable[[], float] = time
     return get(change_id)
 
 
+def turn_on(change_id: str, *, store: Any = None, clock: Callable[[], float] = time.time) -> dict[str, Any]:
+    """Turn on again: a tested lesson or way of working the person took back goes into use as its test left it. Their
+    own press only: neither a night nor automatic mode ever asks for this. Refused, it stays off."""
+
+    proposal = get(change_id)
+    found = can_turn_on(proposal, store)
+    if not found:
+        raise ChangeError("not_ready")
+    if found == "source_gone":
+        raise ChangeError("source_gone")
+    if _evolution().reopen_undone(change_id) is None:
+        raise ChangeError("not_ready")
+    try:
+        return use(change_id, store=store, clock=clock)
+    except Exception:
+        _evolution().update_learning(change_id, {"state": UNDONE})
+        _evolution().reject_proposal(change_id, "undone")
+        raise
+
+
 def _restore_skill(name: str, backup: str) -> None:
     if not name or not backup:
         return
@@ -1463,6 +1511,7 @@ __all__ = [
     "Tester",
     "Testing",
     "block",
+    "can_turn_on",
     "change_kind",
     "context_in_use",
     "dont_suggest",
@@ -1486,6 +1535,7 @@ __all__ = [
     "test_again",
     "test_waiting",
     "testing",
+    "turn_on",
     "undo",
     "use",
     "used_this_month",

@@ -280,6 +280,11 @@
           "title": "Agent Saved",
           "type": "boolean"
         },
+        "can_turn_on": {
+          "default": false,
+          "title": "Can Turn On",
+          "type": "boolean"
+        },
         "change": {
           "enum": [
             "lesson",

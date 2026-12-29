@@ -525,6 +525,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **No change used on a test too small to tell** - Learning no longer marks a change Ready, or uses it by itself, when
   its test came from too few chats: it shows **Too small a test to tell**, and is tested again as you do more work
   like it.
+- **Turn a lesson on again** - a lesson or way of working you turned off can go back into use with the test it passed,
+  with **Turn on again**. When the chats it was learned from are gone, it says so and stays off.
 - **Hugging Face stays signed in** - when Hugging Face is busy or failing, Learning keeps your sign-in, and the
   training run can be tried again.
 - **Learning's monthly limit counts every cloud model** - including the ones Ollama runs in its own cloud. With **No

@@ -293,6 +293,8 @@ function lessonMeta(item: LearningLessonView): string {
     return `Saved by Row-Bot during a chat${item.updated_at ? ` · ${relativeTime(item.updated_at)}` : ''}`;
   const kind =
     item.kind && item.kind !== 'other' ? kindLabel(item.kind) : 'Your work';
+  if (item.turn_on === 'source_gone')
+    return `${kind} · what it was learned from is gone, so it stays off`;
   if (item.status === 'removed')
     return `${kind} · its memory was removed, so Row-Bot doesn’t use it`;
   return item.status === 'in_use'
@@ -322,12 +324,15 @@ function Lessons({ io }: { io: LearningIO }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [revision, changeStates]);
   async function act(
-    action: 'undo_change' | 'delete_lesson' | 'test_lesson',
+    action: 'undo_change' | 'turn_on_change' | 'delete_lesson' | 'test_lesson',
     item: LearningLessonView,
   ) {
     try {
       const receipt = await io.run(action, {
-        change_id: action === 'undo_change' ? item.change_id : item.id,
+        change_id:
+          action === 'undo_change' || action === 'turn_on_change'
+            ? item.change_id
+            : item.id,
       });
       notify(receipt.summary);
       setPage(await io.lessons());
@@ -381,6 +386,14 @@ function Lessons({ io }: { io: LearningIO }) {
                     {
                       label: 'Turn off',
                       onSelect: () => void act('undo_change', item),
+                    },
+                  ]
+                : []),
+              ...(item.turn_on === 'yes'
+                ? [
+                    {
+                      label: 'Turn on again',
+                      onSelect: () => void act('turn_on_change', item),
                     },
                   ]
                 : []),
