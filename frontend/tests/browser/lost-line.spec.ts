@@ -3,6 +3,7 @@ import type { Page, TestInfo } from '@playwright/test';
 import { expect, screenshot, test } from './evidence';
 import {
   asPairedPhone,
+  clearPhoneFixture,
   longPress,
   onPhone,
   onPhoneWidth,
@@ -139,12 +140,7 @@ async function chatMenu(page: Page, name: string) {
   return { title, row };
 }
 
-test.afterEach(async ({ page }) => {
-  await page.context().setOffline(false);
-  await page.request.post('/__phone_c1_fixture/release', {
-    headers: fixtureHeaders(),
-  });
-});
+test.afterEach(async ({ page }) => clearPhoneFixture(page));
 
 for (const phone of [undefined, PHONES[1]])
   test.describe(phone?.name ?? 'desktop', () => {
@@ -370,10 +366,22 @@ for (const phone of [undefined, PHONES[1]])
     test('Approve and Stop that the line lost say so until it is back, and change nothing', async ({
       page,
     }, info) => {
-      const lost = page.getByText('Disconnected. What you last saw is kept.');
+      const lost = page.getByText('Disconnected. What you last saw is kept.', {
+        exact: true,
+      });
       const press = (name: string) =>
         page.getByRole('button', { name, exact: true });
+      const onCard = page
+        .getByRole('complementary', { name: /^Approval required/ })
+        .getByText('Disconnected. What you last saw is kept.', { exact: true });
+      // A read of the chat's own is on its way as the line drops, and is lost with it.
+      let dropped = () => {};
+      const drop = new Promise<void>((resolve) => (dropped = resolve));
       await newConversation(page);
+      await page.route('**/composer/query', async (route) => {
+        await drop;
+        await route.abort('internetdisconnected').catch(() => undefined);
+      });
       await composer(page).fill('c1 commit fixture');
       await press('Send').click();
       await expect(press('Approve')).toBeVisible();
@@ -384,7 +392,16 @@ for (const phone of [undefined, PHONES[1]])
         MOMENTS[1],
       );
       await press('Approve').click();
-      await expect(lost).toBeVisible();
+      await expect(onCard).toBeVisible();
+      dropped();
+      await page.waitForTimeout(500);
+      await expect(lost).toHaveCount(1); // The card says it, and nothing else.
+      await screenshot(
+        page,
+        info,
+        `lost-line-approve-${phone ? 'phone' : 'desktop'}`,
+      );
+      await page.unroute('**/composer/query');
       await approve.back();
 
       await expect(lost).toHaveCount(0, { timeout: 30_000 });
