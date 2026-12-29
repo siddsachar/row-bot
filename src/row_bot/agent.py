@@ -35,7 +35,9 @@ from row_bot import prompt_prefix_diff
 # Learning (preview): only the switch. Its seams call learning.is_enabled() first and import
 # nothing else of it while it is off.
 from row_bot import learning
-from row_bot.providers.stop_reason import stop_reason as provider_stop_reason, stopped_at_output_limit
+from row_bot.providers.stop_reason import (THINKING_LIMIT_MESSAGE, THINKING_LIMIT_NOTE_KIND, ThinkingLimitError,
+                                           is_thinking_limit, stop_reason as provider_stop_reason,
+                                           stopped_at_output_limit)
 from row_bot.providers.usage_ledger import with_usage_purpose
 from row_bot import external_content as _external_content
 from row_bot import history_hygiene
@@ -1154,6 +1156,8 @@ def _friendly_api_error(exc_str: str, model_name: str | None = None) -> str:
 
     if is_local_silence(exc_str):
         # A local model that sent nothing or ran to its reply limit: already in plain words.
+        return f"⚠️ {exc_str}"
+    if is_thinking_limit(exc_str):
         return f"⚠️ {exc_str}"
     if "recursion" in s or "recursion limit" in s:
         return "⚠️ I got stuck in a tool loop and had to stop. Try rephrasing your request or starting a new conversation."
@@ -5144,12 +5148,50 @@ EMPTY_REPLY_CUT_NOTE = ("Row-Bot note, not from the person: your reply after tha
                         "output limit, so nothing ran. Carry on in smaller steps, writing a long file in parts.")
 
 
-def _continues_after_empty_reply(state: Mapping[str, Any]) -> AIMessage | None:
-    """The model's empty reply, marked, when it came right after a tool result, else None."""
+# A reply can also reach its output limit while the model is still thinking. The turn goes on once then too, wherever
+# in the turn it came, on this note (and with less thinking, where the transport can ask for it). A second one in a
+# row ends the turn saying so (_AgentModelCall); a tool call or words in between make the next one a first again.
+THINKING_LIMIT_NOTE = ("Row-Bot note, not from the person: your last reply reached its output limit while you were still "
+                       "thinking, so the person saw nothing and nothing ran. Think only briefly this time, then take "
+                       "the next step or answer.")
+
+
+def _cut_while_thinking(message: Any) -> bool:
+    """Whether the model's reply reached its output limit with only thinking in it: no words and no tool call, not
+    even one that was cut off."""
+    if (not isinstance(message, AIMessage) or not _is_empty_assistant_without_action(message)
+            or getattr(message, "invalid_tool_calls", None)
+            or not stopped_at_output_limit(provider_stop_reason(getattr(message, "response_metadata", None)))):
+        return False
+    blocks = message.content if isinstance(message.content, list) else []
+    usage = getattr(message, "usage_metadata", None) or {}
+    return (any((message.additional_kwargs or {}).get(key) for key in turn_context.THINKING_KEYS)
+            or any(isinstance(block, dict) and block.get("type") in turn_context.THINKING_BLOCKS for block in blocks)
+            or bool((usage.get("output_token_details") or {}).get("reasoning")))
+
+
+def _runs_on_this_computer(inputs: Any) -> bool:
+    """Whether the model a request was prepared for runs on this computer."""
+    policy = getattr(inputs, "policy", None)
+    if getattr(policy, "policy_kind", "") == "local":
+        return True
+    from row_bot.models import is_local_custom_endpoint
+
+    return is_local_custom_endpoint(str(getattr(inputs, "model_ref", "") or ""))
+
+
+def _continues_after_empty_reply(state: Mapping[str, Any], config: dict | None = None) -> AIMessage | None:
+    """The model's empty reply, marked, when it came right after a tool result, or reached its limit while still
+    thinking (once in a row), else None. A model on this computer that thought to its limit is asked again only
+    after a tool result: it mostly does so again, and the person waits for it twice."""
     messages = list(state.get("messages") or [])
-    if len(messages) < 2 or not isinstance(messages[-2], ToolMessage):
+    if len(messages) < 2:
         return None
-    last = messages[-1]
+    before, last = messages[-2:]
+    if not isinstance(before, ToolMessage) and (
+            EMPTY_REPLY_KEY in (getattr(before, "additional_kwargs", None) or {}) or not _cut_while_thinking(last)
+            or _runs_on_this_computer(_last_preparation_inputs(config))):
+        return None
     if (not isinstance(last, AIMessage) or getattr(last, "tool_calls", None) or _has_visible_message_content(last)
             or EMPTY_REPLY_KEY in (last.additional_kwargs or {})):
         return None
@@ -5243,9 +5285,10 @@ def _open_items_note(items: list[str]) -> str:
 # the request was built with no thread, so the browser or computer picture never went with it.
 def _post_model_hook(state: dict, config: RunnableConfig | None = None) -> Any:
     """After each model call: charge the turn's budget, then go on after a progress line that ended the reply,
-    after an empty reply to a tool result, or once after a computer-use reply that left the person's list open."""
+    after an empty reply to a tool result, after one that reached its limit while still thinking, or once after a
+    computer-use reply that left the person's list open."""
     update = post_model_budget_hook(state, config)
-    line = (_continues_after_progress_line(state) or _continues_after_empty_reply(state)
+    line = (_continues_after_progress_line(state) or _continues_after_empty_reply(state, config)
             or _continues_with_open_items(state))
     if line is None:
         return update
@@ -5258,6 +5301,11 @@ def _post_model_hook(state: dict, config: RunnableConfig | None = None) -> Any:
 # reply's own words (no assistant prefill), and it is request-only like PROGRESS_NOTE.
 CUT_REPLY_NOTE = ("Row-Bot note, not from the person: Row-Bot closed while you were writing that reply, so it was cut "
                   "short there. The person sees what you wrote. Carry on from where it stopped, without repeating it.")
+
+
+def _thinking_limit_note() -> HumanMessage:
+    return HumanMessage(content=THINKING_LIMIT_NOTE,
+                        additional_kwargs={"ephemeral": True, "row_bot_note": THINKING_LIMIT_NOTE_KIND})
 
 
 def _with_progress_note(messages: list, conversation: list) -> list:
@@ -5273,6 +5321,8 @@ def _with_progress_note(messages: list, conversation: list) -> list:
     if marks.get(OPEN_ITEMS_KEY):
         return [*messages, HumanMessage(content=_open_items_note(list(marks[OPEN_ITEMS_KEY])),
                                         additional_kwargs={"ephemeral": True, "row_bot_note": "open_items"})]
+    if EMPTY_REPLY_KEY in marks and _cut_while_thinking(conversation[-1]):
+        return [*messages, _thinking_limit_note()]
     if EMPTY_REPLY_KEY in marks:
         cut = stopped_at_output_limit(provider_stop_reason(getattr(conversation[-1], "response_metadata", None)))
         return [*messages, HumanMessage(content=EMPTY_REPLY_CUT_NOTE if cut else EMPTY_REPLY_NOTE,
@@ -5476,6 +5526,8 @@ class _AgentModelCall:
     * a tool call the local runtime couldn't parse (Ollama's own parser refusing the model's text)
       is asked for once more, unchanged: the model usually writes it correctly the second time, and
       a second failure stands (B418);
+    * a reply that reached its limit while still thinking, in answer to the note about the last one that
+      did, ends the turn saying so (``_continues_after_empty_reply`` gave it its one next try);
     * the input the provider reports calibrates the request-size estimate (F29);
     * inline ``<think>`` text is stored as the answer's reasoning (F32).
     """
@@ -5503,6 +5555,9 @@ class _AgentModelCall:
             "messages": list(state.get("messages") or []),
             "execution_budget": state.get("execution_budget"),
         }
+
+        conversation = list(state.get("messages") or [])
+        next_try = bool(conversation) and EMPTY_REPLY_KEY in (conversation[-1].additional_kwargs or {})
 
         def call(messages: list, config: dict) -> Any:
             _refuse_when_stopped()
@@ -5556,6 +5611,8 @@ class _AgentModelCall:
             if turn is not None:
                 _learning_model_call(turn, sent, response=response, kept=kept, inputs=inputs,
                                      latency_ms=latency_ms, ledger_call_id=ledger_id, retry_of=refused)
+            if next_try and _cut_while_thinking(kept):
+                raise ThinkingLimitError
             return kept
 
         return RunnableLambda(call, name="row_bot_model_call")
@@ -9139,6 +9196,18 @@ def _take_pending_context_events() -> list[tuple[str, dict]]:
     return events
 
 
+def _chat_only_reply(answer: list[str], reasoning: list[str], metadata: dict[str, Any]) -> AIMessage:
+    """What Chat Only has streamed of a reply, as one message."""
+    usage = metadata.get("usage_metadata")
+    counted = isinstance(usage, dict) and {"input_tokens", "output_tokens", "total_tokens"} <= usage.keys()
+    return AIMessage(
+        content="".join(answer),
+        additional_kwargs={"reasoning_content": "".join(reasoning)} if reasoning else {},
+        response_metadata={key: value for key, value in metadata.items() if key != "usage_metadata"},
+        usage_metadata=usage if counted else None,
+    )
+
+
 def _chat_only_request_after_overflow(
     exc: BaseException,
     inputs: PreparationInputs,
@@ -9360,6 +9429,7 @@ def _stream_chat_only_events(
         acknowledge_consumed(execution, [str(getattr(message, "id", "") or "") for message in messages])
         generation_registry.check_dispatch(execution)
     overflow_retried = False
+    thought_to_limit = False
     while True:
         try:
             stream_iter = provider_stream()
@@ -9478,6 +9548,19 @@ def _stream_chat_only_events(
             backup_model.note_failure(exc)
             yield ("error", _friendly_api_error(str(exc), model_label))
             return
+        if (not thought_to_limit and not (stop_event and stop_event.is_set())
+                and _cut_while_thinking(_chat_only_reply(full_answer, full_reasoning, latest_response_metadata))
+                and not _runs_on_this_computer(preparation_inputs)):
+            # As in Agent mode: one next try, told to think briefly.
+            thought_to_limit = True
+            learn()
+            messages = [*messages, _thinking_limit_note()]
+            full_answer.clear()
+            full_reasoning.clear()
+            latest_response_metadata.clear()
+            if execution is not None:
+                generation_registry.check_dispatch(execution)
+            continue
         break
     learn()
 
@@ -9540,6 +9623,9 @@ def _stream_chat_only_events(
         },
     )
     additional_kwargs = {"reasoning_content": "".join(full_reasoning)} if full_reasoning else {}
+    if _cut_while_thinking(_chat_only_reply(full_answer, full_reasoning, latest_response_metadata)):
+        yield ("error", _friendly_api_error(THINKING_LIMIT_MESSAGE))
+        return
     if not answer and full_reasoning:
         yield ("error", "The model returned reasoning but no final answer. Try again or switch models.")
         return
@@ -11340,6 +11426,8 @@ def _stream_graph(agent, input_data, config: dict,
                     exc_info=True,
                 )
         _reasoning_only_msg = "The model returned reasoning but no final answer. Try again or switch models."
+        if _cut_while_thinking(latest_ai_message):
+            _reasoning_only_msg = _friendly_api_error(THINKING_LIMIT_MESSAGE)
         _notify_api_error(_reasoning_only_msg)
         yield ("error", _reasoning_only_msg)
         return

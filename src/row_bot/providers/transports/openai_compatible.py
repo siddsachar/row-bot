@@ -22,6 +22,7 @@ from row_bot.providers import sampling_presets
 from row_bot.providers.capabilities import PROMPT_CACHE_ROUTE_REQUESTY, prompt_cache_route
 from row_bot.providers.model_visibility import is_personal_model_endpoint
 from row_bot.providers.reasoning import built_in_model_thinks, takes_per_chat_thinking
+from row_bot.providers.stop_reason import THINKING_LIMIT_NOTE_KIND, stopped_at_output_limit
 from row_bot.providers.tool_schema import gemini_openai_tool, is_gemini_model
 from row_bot.providers.transports import local_silence
 from row_bot.providers.transports import prompt_cache_breakpoints as cache_breakpoints
@@ -35,6 +36,7 @@ logger = logging.getLogger(__name__)
 _REFUSED: dict[tuple[str, str], set[str]] = {}
 _REFUSED_LOCK = threading.Lock()
 _REPLAY_FIELDS = ("reasoning_content", "reasoning_details", "reasoning")
+_MORE_THAN_LOW = frozenset({"medium", "high", "xhigh", "max", "ultra"})
 
 
 class EmptyAnswerError(RuntimeError):
@@ -210,6 +212,9 @@ class ChatOpenAICompatible(BaseChatModel):
         ``LocalModelSilentError`` (asked again, it fills its limit again), and one the server finished
         empty without tools ends empty; a local stream that receives nothing for
         ``LOCAL_CHAT_IDLE_SECONDS`` ends with the same error, never asked again.
+
+        A reply that reached its length limit while still thinking isn't empty, and the same request mostly
+        ends the same way: it ends here as it came, and the caller decides on a next try (the agent does).
         """
         tools = kwargs.get("tools") or []
         if not _endpoint_streaming_supported(
@@ -385,6 +390,12 @@ class ChatOpenAICompatible(BaseChatModel):
         local = _runs_on_this_computer(self.endpoint)
         if local and stop_reason == "length" and not (cleaned_content.strip() or reasoning_seen or tool_seen):
             raise LocalModelSilentError.reply_limit()
+        if not (local or cleaned_content.strip() or tool_seen) and _cut_while_thinking(
+                stop_reason, reasoning_seen, stream_usage):
+            logger.warning("custom_openai_stream: reply limit reached while thinking provider=%s model=%s",
+                           self.endpoint.get("provider_id") or "custom", self.model_name)
+            yield _final_usage_chunk(stream_usage, stop_reason)
+            return
         if not content_seen and not reasoning_seen and not tool_seen:
             if payload_seen and atlas_anthropic_route:
                 raise RuntimeError(
@@ -433,7 +444,8 @@ class ChatOpenAICompatible(BaseChatModel):
         **kwargs: Any,
     ) -> Iterator[ChatGenerationChunk]:
         """The reply through one non-stream request. An empty answer (no text and no tool call) from a server
-        elsewhere is asked for once more, then ends the step saying so; one on this computer ends empty."""
+        elsewhere is asked for once more, then ends the step saying so; one on this computer ends empty, and so
+        does one that reached its length limit while still thinking (see ``_stream``)."""
         logger.info(
             "custom_openai_stream: using non-stream fallback provider=%s model=%s base_url=%s",
             self.endpoint.get("provider_id") or "custom",
@@ -462,7 +474,8 @@ class ChatOpenAICompatible(BaseChatModel):
         if (finish_reason == "length" and not (content.strip() or reasoning or tool_calls)
                 and _runs_on_this_computer(self.endpoint)):
             raise LocalModelSilentError.reply_limit()
-        if not (content.strip() or tool_calls) and not _runs_on_this_computer(self.endpoint):
+        if (not (content.strip() or tool_calls) and not _runs_on_this_computer(self.endpoint)
+                and not _cut_while_thinking(finish_reason, bool(thinking), metadata.get("token_usage"))):
             name = str(self.endpoint.get("display_name") or self.endpoint.get("name") or "The endpoint")
             if asked_again:
                 raise EmptyAnswerError(f"{name} sent an empty answer twice for {self.model_name}, so Row-Bot stopped "
@@ -536,6 +549,8 @@ class ChatOpenAICompatible(BaseChatModel):
         sampling_presets.apply_to_openai_compatible(body, self.endpoint, self.model_name)
         if "effort" in refused:
             body.pop("reasoning_effort", None)
+        if messages and (messages[-1].additional_kwargs or {}).get("row_bot_note") == THINKING_LIMIT_NOTE_KIND:
+            _think_less(body)
         if self.endpoint.get("drop_unsupported_params", True):
             _drop_empty_or_unsupported(body, accepts_tools=accepts_tools)
         if self._requests_auto_cache(messages):
@@ -586,8 +601,10 @@ class ChatOpenAICompatible(BaseChatModel):
             refused.add("replay")
         if not refused:
             return None
+        # An effort lowered for this request only says nothing of the person's own, which the endpoint takes.
+        lasting = refused - {"effort"} if isinstance(body.get("reasoning_effort"), _LoweredEffort) else refused
         with _REFUSED_LOCK:
-            _REFUSED.setdefault(self._cache_route(), set()).update(refused)
+            _REFUSED.setdefault(self._cache_route(), set()).update(lasting)
         logger.warning("custom_openai: endpoint refused %s; asking again without provider=%s model=%s",
                        sorted(refused), self.endpoint.get("provider_id") or "custom", self.model_name)
         retry = dict(body)
@@ -1188,6 +1205,28 @@ def _final_usage_chunk(token_usage: dict[str, Any], stop_reason: str = "") -> Ch
         usage_metadata=usage_metadata,
         response_metadata={"token_usage": dict(token_usage), **stop},
     ))
+
+
+def _cut_while_thinking(stop_reason: str, thinking_seen: bool, token_usage: Any) -> bool:
+    """Whether a reply with no text and no tool call reached its length limit while still thinking: thinking the
+    server sent, or only counted in its usage."""
+    if not stopped_at_output_limit(stop_reason.strip().lower()):
+        return False
+    usage = usage_metadata_from_provider_usage(token_usage) if isinstance(token_usage, dict) else None
+    return thinking_seen or bool(((usage or {}).get("output_token_details") or {}).get("reasoning"))
+
+
+class _LoweredEffort(str):
+    """A reasoning effort lowered for one request (``_think_less``), not the person's choice."""
+
+
+def _think_less(body: dict[str, Any]) -> None:
+    """Low reasoning effort for this one request, where it asks for more; the person's setting stays."""
+    nested = body.get("reasoning")
+    if body.get("reasoning_effort") in _MORE_THAN_LOW:
+        body["reasoning_effort"] = _LoweredEffort("low")
+    if isinstance(nested, dict) and nested.get("effort") in _MORE_THAN_LOW:
+        body["reasoning"] = {**nested, "effort": "low"}
 
 
 def _anthropic_stop_reason(event_payload: dict[str, Any]) -> str:

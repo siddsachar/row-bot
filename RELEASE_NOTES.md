@@ -278,6 +278,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   blink, and the docked Buddy shows a turn's progress as it happens.
 - **Quit in the middle of a reply** - open Row-Bot again and the chat says "The response was interrupted", with
   **Resume** to go on from the words it had. Before, your question stood there with nothing under it.
+- **A model that thinks too long gets another go** - when a model used its whole reply limit on thinking, the same
+  request was sent again, or the reply just ended. Row-Bot now tells the model to think briefly and carry on, once.
+  If that runs out too, the chat says so and what you can change. This also keeps long `row-bot run` tasks going.
 - **Tidier names, tables and charts** - a new chat's first name no longer shows Markdown marks such as `**`, a table's
   pinned first column has a visible edge, and an untitled chart with several series no longer heads itself with their
   names.

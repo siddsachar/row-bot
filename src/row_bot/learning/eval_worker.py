@@ -1221,6 +1221,7 @@ def _run_task(message: Mapping[str, Any], spec: Mapping[str, Any], tools: list[s
     from row_bot.learning.packs.fake_apps import FakeApps
     from row_bot.learning.packs.verify import Outcome, verify, workspace_files
     from row_bot.learning.spending import is_local_model, is_local_ref
+    from row_bot.providers.stop_reason import is_thinking_limit
     from row_bot.tools import registry
 
     task = PackTask.from_dict(dict(message["task"]))
@@ -1294,7 +1295,8 @@ def _run_task(message: Mapping[str, Any], spec: Mapping[str, Any], tools: list[s
     elif outcome["status"] == "error" and gate.malformed_call:
         # The runtime refused the model's own malformed tool call: the model wrote it, so it failed (O70).
         status, detail = "failed", MALFORMED_DETAIL
-    elif outcome["status"] == "error" and gate.empty_answer:
+    elif outcome["status"] == "error" and (gate.empty_answer
+                                             or any(map(is_thinking_limit, outcome["errors"]))):
         status, detail = "failed", "the turn ended without an answer"  # counted, as a local model's empty turn is
     elif outcome["status"] == "error":
         status, detail = "error", "the model call failed: " + "; ".join(outcome["errors"])[:200]
