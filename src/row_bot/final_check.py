@@ -51,6 +51,10 @@ _ROW_BOTS_PROMPT = "This is Row-Bot, not the person:"
 _LOOKING = re.compile(
     r"(?:^|_)(?:read|get|list|search|find|query|status|info|snapshot|screenshot|check|wait|waits|fetch|view|show|"
     r"weather|calculate|analyze|transcript|todos|explore|diff|preview|lint|memory|memories|alpha)(?:_|$)")
+# They look, or show what is there, though their names don't say so. The browser is mostly how something is looked up.
+_ALSO_LOOKING = re.compile(r"^(?:browser_\w+|watch_video|transcribe|present|speak|suggest_apps|conversation_links|"
+                           r"agent_profiles|feature_cards|hero_callout|pricing_cards|stats_band|testimonial_quote|"
+                           r"timeline_steps)$")
 _WRITING = re.compile(r"(?:^|_)(?:write|edit|copy|move|delete|patch|update|insert|replace|create|add)(?:_|$)")
 _COMMANDS = frozenset({"run_command", "developer_run_command", "developer_run_detected_test", "start_process"})
 _PATHS = ("file_path", "path", "destination_path")
@@ -144,6 +148,8 @@ def _changes(name: str, args: Mapping[str, Any]) -> bool:
         from row_bot.developer.runtime import classify_command_action
 
         return classify_command_action(str(args.get("command") or "")) != "run_safe_command"
+    if _ALSO_LOOKING.match(name):
+        return False
     return _writes(name) or not _LOOKING.search(name)
 
 

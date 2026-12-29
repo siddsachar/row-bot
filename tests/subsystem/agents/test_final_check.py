@@ -130,6 +130,20 @@ def test_smaller_jobs_end_as_before(turns, request_text, work):
     assert _words(events) == _done(events) == "That's done."
 
 
+@pytest.mark.parametrize("name, rounds, due", [
+    ("write_file", 4, True), ("send_gmail_message", 4, True), ("generate_image", 4, True),
+    ("web_search", 13, False), ("browser_navigate", 13, False), ("watch_video", 13, False), ("web_search", 14, True)])
+def test_looking_things_up_counts_only_when_it_took_long(name, rounds, due):
+    from langchain_core.messages import HumanMessage, ToolMessage
+
+    from row_bot import final_check
+
+    messages = [HumanMessage(content=ASK)]
+    for index in range(rounds):
+        messages += [asks(call(name, f"c{index}")), ToolMessage(content="Done.", tool_call_id=f"c{index}")]
+    assert final_check.may_close(messages) is due
+
+
 def test_a_long_job_from_a_short_request_is_checked(turns):
     chat, model = turns(*_work(10), says("Done."), says("Done and looked over."))
     chat.send(SMALL)
