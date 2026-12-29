@@ -31,6 +31,7 @@ from row_bot.prompt_cache import (
 from row_bot.providers import backup as backup_model
 from row_bot.providers import deferred_tools
 from row_bot.providers.capabilities import PROMPT_CACHE_SYSTEM_BREAKPOINT_ROUTES, prompt_cache_route
+from row_bot.providers.inline_thinking import InlineThinking, split_inline_thinking
 from row_bot import prompt_prefix_diff
 # Learning (preview): only the switch. Its seams call learning.is_enabled() first and import
 # nothing else of it while it is off.
@@ -48,7 +49,7 @@ from row_bot.prompt_context import (
     stable_prefix_fingerprint,
     stable_section,
 )
-from langchain_core.messages import ToolMessage, AIMessage, HumanMessage, SystemMessage, BaseMessage
+from langchain_core.messages import ToolMessage, AIMessage, AIMessageChunk, HumanMessage, SystemMessage, BaseMessage
 from langchain_core.messages.ai import add_usage
 from langchain_core.messages.utils import count_tokens_approximately
 from langgraph.types import interrupt, Command
@@ -991,7 +992,7 @@ class _ReasoningTextStreamDecoder:
     """Split provider chunks into visible text and private reasoning parts."""
 
     def __init__(self) -> None:
-        self.in_think = False
+        self.inline = InlineThinking()
 
 
 def _chunk_content_blocks(chunk) -> list[dict[str, Any]]:
@@ -1013,57 +1014,29 @@ def _block_text(block: dict[str, Any]) -> str:
 
 
 def _decode_text_with_think_blocks(text: str, decoder: _ReasoningTextStreamDecoder) -> list[dict[str, str]]:
-    if not text:
-        return []
-    events: list[dict[str, str]] = []
-    content = str(text)
-    if decoder.in_think:
-        close_idx = content.find("</think>")
-        if close_idx == -1:
-            events.append({"type": "reasoning", "text": content})
-            return events
-        decoder.in_think = False
-        think_part = content[:close_idx]
-        if think_part:
-            events.append({"type": "reasoning", "text": think_part})
-        content = content[close_idx + len("</think>"):]
-        if not content:
-            return events
-
-    parts = re.split(r"<think>(.*?)</think>", content, flags=re.DOTALL)
-    visible_parts: list[str] = []
-    for index, part in enumerate(parts):
-        if not part:
-            continue
-        if index % 2 == 1:
-            events.append({"type": "reasoning", "text": part})
-        else:
-            visible_parts.append(part)
-    content = "".join(visible_parts)
-
-    open_idx = content.find("<think>")
-    if open_idx != -1:
-        decoder.in_think = True
-        trailing = content[open_idx + len("<think>"):]
-        if trailing:
-            events.append({"type": "reasoning", "text": trailing})
-        content = content[:open_idx]
-
-    content = re.sub(r"</?think>", "", content)
-    if content:
-        events.append({"type": "text", "text": content})
-    return events
+    return [{"type": kind, "text": words} for kind, words in decoder.inline.feed(str(text or ""))]
 
 
 def decode_ai_stream_parts(chunk, decoder: _ReasoningTextStreamDecoder | None = None) -> list[dict[str, Any]]:
     """Return canonical stream parts for a LangChain AI message/chunk.
 
-    The decoder keeps legacy ``<think>`` state across chunks. Provider-native
+    The decoder keeps legacy ``<think>`` state across chunks, and what may be a
+    tag cut in two until its rest comes or the message ends. Provider-native
     reasoning metadata is emitted as reasoning only; it is never mixed into the
     visible answer stream.
     """
 
+    alone = decoder is None
     decoder = decoder or _ReasoningTextStreamDecoder()
+    events = _message_stream_parts(chunk, decoder)
+    # A whole message, or a stream's last piece (LangChain marks it): nothing more of this message comes.
+    whole = isinstance(chunk, AIMessage) and not isinstance(chunk, AIMessageChunk)
+    if alone or whole or getattr(chunk, "chunk_position", None) == "last":
+        events.extend({"type": kind, "text": words} for kind, words in decoder.inline.finish())
+    return events
+
+
+def _message_stream_parts(chunk, decoder: _ReasoningTextStreamDecoder) -> list[dict[str, Any]]:
     events: list[dict[str, Any]] = []
     blocks = _chunk_content_blocks(chunk)
     if blocks:
@@ -5340,33 +5313,27 @@ def _pre_model_trim(state: dict, config: RunnableConfig | None = None) -> dict:
 
 # ── The Agent graph's model call (WP A4b) ───────────────────────────────────────────────────────
 
-# Reasoning written inline in an answer; the transcript shows it as the answer's reasoning (F32).
-_INLINE_THINK_RE = re.compile(r"<think>(.*?)</think>", re.DOTALL)
-
-
 def _with_inline_thinking_moved(message: Any, provider_id: str | None) -> Any:
     """*message* with its inline ``<think>…</think>`` text kept as its reasoning, not its answer (F32).
 
     Models that think in their answer text had that text stored in the answer, and so sent back on
     every later call. It moves to ``reasoning_content``, where the transcript already shows it (the
-    same text, in the same place). Endpoints that replay reasoning keep the message as it came.
+    same text, in the same place). A lone ``</think>`` whose thinking came separately is dropped (U110).
+    Endpoints that replay reasoning keep the thinking they wrote inline as it came.
     """
     if not isinstance(message, AIMessage) or not isinstance(message.content, str):
         return message
-    if _custom_endpoint_supports_reasoning_replay(provider_id):
-        return message
-    parts = _INLINE_THINK_RE.findall(message.content)
-    if not parts:
+    answer, parts = split_inline_thinking(message.content)
+    if answer == message.content:
         return message
     additional = dict(getattr(message, "additional_kwargs", None) or {})
     previous = additional.get("reasoning_content")
     previous = previous if isinstance(previous, str) else ""
-    additional["reasoning_content"] = (previous + "\n" + "\n".join(parts)).strip()
-    return _copy_message(
-        message,
-        content=_INLINE_THINK_RE.sub("", message.content).strip(),
-        additional_kwargs=additional,
-    )
+    if (parts or not previous) and _custom_endpoint_supports_reasoning_replay(provider_id):
+        return message
+    if parts:
+        additional["reasoning_content"] = (previous + "\n" + "\n".join(parts)).strip()
+    return _copy_message(message, content=answer.strip(), additional_kwargs=additional)
 
 
 def _summed_attempts(metadata: Any) -> bool:
@@ -8542,8 +8509,6 @@ def _learning_invoke_status(result: Any) -> str:
     return "completed"
 
 
-import re as _re  # noqa: E402
-
 # Map tool func names (search_xxx) back to display names
 _TOOL_DISPLAY_NAMES: dict[str, str] = {}
 
@@ -11083,6 +11048,7 @@ def _stream_graph(agent, input_data, config: dict,
                     input_data, config=config,
                     stream_mode=["messages", "updates", "custom"],
                 )
+                decoder = _ReasoningTextStreamDecoder()
                 for event in retry_iter:
                     if stop_event and stop_event.is_set():
                         _stopped_by_user = True
@@ -11134,10 +11100,8 @@ def _stream_graph(agent, input_data, config: dict,
                             continue
                         if getattr(msg, "tool_calls", []) or getattr(msg, "tool_call_chunks", []):
                             continue
-                        content = _content_to_str(msg.content)
-                        if content:
-                            content = _re.sub(r"<think>.*?</think>", "", content, flags=_re.DOTALL)
-                            content = _re.sub(r"</?think>", "", content)
+                        content = "".join(str(part.get("text") or "") for part in decode_ai_stream_parts(msg, decoder)
+                                          if part.get("type") == "text")
                         if content:
                             phase_timings.setdefault(
                                 "generation.provider_first_answer_token_ms",
