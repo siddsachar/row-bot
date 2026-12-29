@@ -38,7 +38,7 @@ Choose **Home**, then the **Workflows** tab. Overview's **New workflow** quick s
 3. Write the **Messages**: what you would type in a chat. One message is enough for most workflows; **Add message** sends another after the first is done, in the same conversation, so it can build on the answer. Say what to do when there is nothing to do. Type `{{` to add the date. Drag messages, or use the arrow keys, to reorder them.
    - Keep a message short and positive: what to make, for whom, in what voice, and where the results go. For example: "Each weekday, write one post for @rowbot_ai about something Row-Bot does well, for people who run AI on their own computer. Friendly and concrete. Post it."
    - Leave out the rules Row-Bot already keeps: the approval card for each post or email, the account it names, the length limit, and never sending the same thing twice.
-4. Choose **When it runs**: manually, at a date and time, or repeating. Repeating can be every day, weekdays, chosen days, **Monthly**, every few hours or minutes, or a custom cron expression. **Timezone** starts at the timezone of the device you're using, and you can search for another. A daily time stays the same across daylight saving. Every few hours or minutes counts from the last run, or from when you made the workflow if it hasn't run yet, so closing Row-Bot doesn't start the wait again.
+4. Choose **When it runs**: manually, at a date and time, or repeating. Repeating can be every day, weekdays, chosen days, **Monthly**, every few hours or minutes, or a custom cron expression. **Timezone** starts at the timezone of the device you're using, and you can search for another. A workflow you ask for in a chat gets that timezone too, unless you name another one or a place. A daily time stays the same across daylight saving. Every few hours or minutes counts from the last run, or from when you made the workflow if it hasn't run yet, so closing Row-Bot doesn't start the wait again.
 5. Choose **Send results to**: follow your defaults, choose channels only for this workflow, or keep results in the app.
 6. Under **Change model and approvals**, pick an **Agent profile** and **Approvals**:
    - **Ask before actions**;
@@ -101,7 +101,7 @@ Ask for a reminder or a workflow in any chat and Row-Bot makes it there. A workf
 - **Looser than the chat, under Block**: refused. Make or change it yourself in **Workflows**, or choose another level for the chat.
 - **Under Auto**, the reviewer reads a new or changed workflow on **Auto** before it is saved, because its message counts as your request when it runs. **Hands-off** stays yours to turn on in the workflow's settings, and a chat on Auto asks you before it changes or starts a Hands-off one.
 
-A chat never starts a workflow that is switched off. It says so, and switching it on follows the rules above. **Run** in **Workflows** still starts one that is off.
+A chat never starts a workflow that is switched off. It says so, and switching it on follows the rules above. When you only asked to run it, switching it on is yours to decide on **Ask** and **Auto**: the card says that its schedule runs again too. **Run** in **Workflows** still starts one that is off.
 
 Starting a workflow, giving it a time or switching it on also counts for each workflow that starts when it ends, and the card names a looser one. Changing an agent that a looser workflow works as asks you too, with the agent's full instructions.
 

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sys
 import uuid
 from datetime import datetime
@@ -23,6 +24,9 @@ from row_bot import workflow_levels
 from row_bot.approval_policy import approval_label, legacy_safety_mode_to_approval_mode
 
 logger = logging.getLogger(__name__)
+
+# The person speaks of UTC itself, in any of its names.
+_SAYS_UTC = re.compile(r"\b(?:UTC|GMT|Zulu|Greenwich|Universal Time)\b|\bEtc/", re.IGNORECASE)
 
 _FULL_AUTONOMY_REFUSAL = (
     "Hands-off can only be turned on by the person, in the workflow's settings in Row-Bot. "
@@ -92,7 +96,7 @@ class _TaskCreateInput(NullMeansUnset):
         default=None,
         description="block (reads only), approve (asks) or auto (reviewed). Default: this chat's level.",
     )
-    timezone: str = Field(default="", description="IANA zone.")
+    timezone: str = Field(default="", description="Leave out unless the person names a zone or place. IANA name.")
 
 
 class _TaskListInput(BaseModel):
@@ -123,7 +127,7 @@ class _TaskUpdateInput(NullMeansUnset):
     model: str | None = Field(default=None, description="'' uses the Brain model.")
     agent_profile: str | None = Field(default=None, description="'' uses Default.")
     notes: str | None = Field(default=None, description="For its next run, replacing the old; '' clears.")
-    timezone: str | None = None
+    timezone: str | None = Field(default=None, description="Only when the person names a zone or place.")
 
 
 # ── Tool functions ───────────────────────────────────────────────────────────
@@ -132,6 +136,22 @@ def _device_zone() -> str:
     """The zone of the device the person sent this turn from; "" when none said (a channel, a workflow)."""
     agent = sys.modules.get("row_bot.agent")  # a turn runs in it; nothing else has a device
     return agent.current_device_zone() if agent is not None else ""
+
+
+def _unasked_utc(timezone: str | None) -> bool:
+    """A bare UTC the person never spoke of: the model's reading of "UTC+00:00", an hour off a Londoner's summer."""
+    from row_bot import approval_review, questions, schedule_zones
+
+    if not schedule_zones.is_bare_utc(timezone):
+        return False
+    agent = sys.modules.get("row_bot.agent")
+    said: list[str] = []
+    for message in reversed(agent.current_turn_messages() if agent is not None else ()):
+        if approval_review.is_persons_own(message):
+            said += approval_review.person_messages([message])
+            break
+        said.append(questions.answered_words(message))
+    return not any(_SAYS_UTC.search(text) for text in said)
 
 
 def _local_run_at(value: str) -> str:
@@ -217,7 +237,7 @@ def _task_create(
             "agent_profile_id": tasks_db._canonicalize_agent_profile_reference(
                 agent_profile or tasks_db.DEFAULT_WORKFLOW_AGENT_PROFILE_ID),
             # A schedule keeps the person's own time: their device's zone unless they named one (M10).
-            "timezone": timezone or (_device_zone() if schedule else "") or None,
+            "timezone": ("" if _unasked_utc(timezone) else timezone) or (_device_zone() if schedule else "") or None,
         }
     except ValueError as exc:
         return f"Error creating task: {exc}"
@@ -251,7 +271,7 @@ def _task_create(
         if task.get("schedule"):
             parts.append(f"  Schedule: {task['schedule']} ({task.get('timezone') or 'this computer’s time'})")
         if task.get("at"):
-            parts.append(f"  Fires at: {task['at']}")
+            parts.append(f"  Fires at: {task['at']} ({task.get('timezone') or 'this computer’s time'})")
         if not task.get("schedule") and not task.get("at"):
             parts.append("  Runs: only when started. It hasn't run yet; task_run_now starts it if the person wants it run now.")
         if task.get("notify_only"):
@@ -445,6 +465,9 @@ def _task_update(
 
         if timezone and not schedule_zones.is_zone(timezone):
             return f"Error updating task: timezone must be an IANA zone such as Europe/London, not {timezone!r}."
+        if _unasked_utc(timezone):  # Its own zone stays; without one, the person's.
+            own = "" if run_at or schedule_zones.is_bare_utc(task.get("timezone")) else task.get("timezone")
+            timezone = own or ("" if run_at else _device_zone()) or schedule_zones.local_zone_name()
         updates["timezone"] = timezone
     try:  # What would be refused anyway is refused before anyone is asked about it.
         tasks_db.check_schedule(updates.get("schedule"), task_id)

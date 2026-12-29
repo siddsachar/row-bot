@@ -214,6 +214,19 @@ def unanswered(messages: Sequence[Any]) -> bool:
     return False
 
 
+def answered_words(message: Any) -> str:
+    """What the person chose or wrote on a question's card, from its result; "" for any other message."""
+
+    if getattr(message, "type", "") != "tool" or getattr(message, "name", "") != QUESTION_TOOL:
+        return ""
+    try:
+        said = json.loads(message.content)
+    except (TypeError, ValueError):
+        return ""
+    answered = isinstance(said, Mapping) and said.get("kind") == "question_answered" and said.get("outcome") == "answered"
+    return str(said.get("display") or "") if answered else ""
+
+
 def answer(item: Mapping[str, Any], answers: Any) -> dict[str, Any]:
     """The resume value for the person's answers, checked against the question's own options.
 

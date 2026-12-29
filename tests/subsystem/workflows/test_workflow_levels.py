@@ -511,6 +511,56 @@ def test_on_block_a_question_without_an_answer_leaves_the_workflow_off(chat):
     assert chat.tasks.get_task(task_id)["enabled"] is False
 
 
+def _start_asked(chat, task_id: str, *, then: tuple = ()) -> tuple:
+    """The person asks for a run, and the start is refused because the workflow is off."""
+    refused = chat.call("task_run_now", task_id=task_id).result
+    assert "is switched off" in refused
+    return (HumanMessage("Run it now, please."), AIMessage(content="", tool_calls=[
+        {"name": "task_run_now", "args": {"task_id": task_id}, "id": "r-1", "type": "tool_call"}]),
+        ToolMessage(refused, name="task_run_now", tool_call_id="r-1"), *then)
+
+
+@pytest.mark.parametrize("level", ["approve", "auto"])
+def test_a_refused_start_is_no_yes_to_switching_the_workflow_on(chat, level):
+    """The person asked for one run: switching it on brings its schedule back as well, so only they do that."""
+    task_id = chat.tasks.create_task(name="Weekly notes", prompts=["Read notes.txt."], schedule="weekly:mon:09:00",
+                                     timezone="Europe/London", safety_mode=level, enabled=False)
+    chat.before = _start_asked(chat.on(level), task_id)
+
+    asked = chat.call("task_update", task_id=task_id, enabled=True)
+    assert asked.card["person_only"] is True and chat.reviewed == []
+    assert asked.card["question"] == ("Switch on “Weekly notes”? It then runs again every Monday at 09:00 "
+                                      "(Europe/London).")
+    assert "switched on, so it runs by itself again" in asked.card["description"]
+    assert "only you can switch it on" in asked.card["review"]["reason"]
+    assert "said no" in asked.answer(False).result and chat.tasks.get_task(task_id)["enabled"] is False
+
+    chat.call("task_update", task_id=task_id, enabled=True).answer(True)
+    assert chat.tasks.get_task(task_id)["enabled"] is True
+
+
+def test_after_a_refused_start_hands_off_switches_it_on_and_block_refuses(chat):
+    task_id = chat.tasks.create_task(name="Notes", prompts=["Read."], safety_mode="block", enabled=False)
+    chat.before = _start_asked(chat.on("block"), task_id)
+
+    refused = chat.call("task_update", task_id=task_id, enabled=True)
+    assert refused.result.startswith("BLOCKED") and chat.tasks.get_task(task_id)["enabled"] is False
+    assert chat.on("full").call("task_update", task_id=task_id, enabled=True).card is None
+    assert chat.tasks.get_task(task_id)["enabled"] is True
+
+
+@pytest.mark.parametrize("before", ["nothing", "another workflow", "wrote again"])
+def test_switching_one_on_that_was_asked_for_stays_as_it_was(chat, before):
+    task_id = chat.tasks.create_task(name="Notes", prompts=["Read."], safety_mode="approve", enabled=False)
+    other = chat.tasks.create_task(name="Other", prompts=["Read."], safety_mode="approve", enabled=False)
+    if before != "nothing":
+        chat.before = _start_asked(chat.on("approve"), other if before == "another workflow" else task_id, then=(
+            (AIMessage("It is off."), HumanMessage("Switch it on.")) if before == "wrote again" else ()))
+
+    assert chat.on("approve").call("task_update", task_id=task_id, enabled=True).card is None
+    assert chat.tasks.get_task(task_id)["enabled"] is True
+
+
 @pytest.mark.parametrize("then", ["answered", "wrote again"])
 def test_an_answer_or_a_new_message_makes_it_an_ordinary_change_again(chat, then):
     task_id = chat.tasks.create_task(name="Photo names", prompts=["List."], safety_mode="approve", enabled=False)
