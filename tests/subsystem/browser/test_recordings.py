@@ -9,6 +9,7 @@ MP4 from a few pictures through PyAV, with a clock that runs fast.
 from __future__ import annotations
 
 import io
+import json
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -688,3 +689,20 @@ def test_on_a_touch_screen_a_tap_shows_where_it_lands_and_fades_with_no_pointer_
     image = Image.new("RGB", (390, 844), (0, 0, 0))
     draw_touch(image, 0.5, 0.6, 0.5, 1.0, size=24)
     assert image.getpixel((195, 506))[0] > 100, "a soft round mark where it lands"
+
+
+@pytest.mark.parametrize(("stopped_by", "status", "problem"), [
+    ("turn_ended", "saved", ""), ("idle", "saved", ""), ("you", "failed", "deleted"), ("limit", "failed", "too_large")])
+def test_a_record_says_only_what_5_5_can_read_and_still_all_of_it_here(tmp_path, monkeypatch, stopped_by, status, problem):
+    """5.5 answers a chat's whole list of recordings with an error when one record says a word it doesn't know."""
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
+    record = recordings.Recording(recording_id="rec-0123abcd", conversation_id="chat", kind="browser", started_at=5.0,
+                                  max_seconds=0, status=status, stopped_by=stopped_by, problem=problem)
+    recordings._save(record)
+
+    [path] = (tmp_path / "data").rglob("rec-0123abcd.json")
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert saved["stopped_by"] in {"", "you", "agent", "limit", "size", "disk", "conversation", "quit", "closed", "error"}
+    assert saved["problem"] in {"", "not_saved", "too_large", "nothing_recorded"}
+    read = recordings._load(path)
+    assert (read.stopped_by, read.status, read.problem) == (stopped_by, status, problem)

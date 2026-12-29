@@ -151,8 +151,9 @@ def _switch(on: bool) -> Value:
 def _change(setting: Setting, before: Value | None, after: Value, apply: Callable[[], str], *,
             title: str = "", description: str = "", cancelled: str = "", action: Action | None = None) -> Change:
     words = f"{before.words} → {after.words}" if before is not None else after.words
+    named = f"t{setting.label[1:]}" if setting.label.startswith("This ") else setting.label
     return Change(setting.id, setting.label, setting.where, setting.href, before, after, setting.tier,
-                  title or f"Change {setting.label}", description or f"{setting.label}: {words}", apply,
+                  title or f"Change {named}", description or f"{setting.label}: {words}", apply,
                   cancelled or f"{setting.label} wasn't changed.", action=action)
 
 
@@ -230,11 +231,12 @@ def _resolve_chat_model(value: str) -> tuple[str, bool]:
             raise SettingRefused(str(starred_error)) from None
         if found.source == "provider_ref":  # Not in any provider's catalog.
             raise SettingRefused(str(starred_error)) from None
+    from row_bot.providers.custom import awaits_check
     from row_bot.providers.readiness import evaluate_agent_readiness
 
     # A catalog outlives a disconnect: the provider must still be set up and the model able to use tools.
     ready = evaluate_agent_readiness(found.ref, refresh_provider_status=False)
-    if not ready.ready:
+    if not ready.ready and not awaits_check(ready.provider_id, ready.model_id):
         raise SettingRefused(ready.user_message())
     return found.ref, False
 
@@ -918,12 +920,13 @@ def _prepare_voice_setup(setting: Setting, value: str) -> Change:
 
 
 def _prepare_browser_runtime(setting: Setting, value: str) -> Change:
-    from row_bot.browser.runtime import check_managed_browser_runtime
-    from row_bot.tools.browser_tool import OWN_BROWSER_DISK, OWN_BROWSER_HOST, OWN_BROWSER_SIZE
+    from row_bot.browser.runtime import (DISK_WORDS, DOWNLOAD_HOST, browser_download,
+                                         check_managed_browser_runtime)
 
     _now_only(value, "Row-Bot's browser")
     if check_managed_browser_runtime().ready:
         raise SettingRefused("Row-Bot's own browser is already installed.")
+    size = browser_download().words
 
     def apply() -> str:
         from row_bot.browser.runtime import install_managed_browser_runtime
@@ -938,9 +941,9 @@ def _prepare_browser_runtime(setting: Setting, value: str) -> Change:
         return "Row-Bot's browser is installed: websites work in the next step."
 
     return _download(setting, apply, title="Download Row-Bot's browser",
-                     question=f"To use its own browser, Row-Bot needs {_once(OWN_BROWSER_SIZE)} download.",
+                     question=f"To use its own browser, Row-Bot needs a one-time download ({size}).",
                      description=(f"Row-Bot will download Chromium, the open-source browser Chrome is built on: "
-                                  f"{OWN_BROWSER_SIZE} from {OWN_BROWSER_HOST}, {OWN_BROWSER_DISK} once unpacked in "
+                                  f"{size} from {DOWNLOAD_HOST}, {DISK_WORDS} once unpacked in "
                                   "Row-Bot's data folder. Row-Bot uses it when this computer has no Chrome or "
                                   "Edge, or when you choose it."))
 

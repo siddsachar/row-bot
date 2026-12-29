@@ -28,6 +28,7 @@ import RunOnThisComputer from './RunOnThisComputer';
 import { DOCKER_COMPUTER, useInDocker } from './useInDocker';
 import { useLocalModelRuntime } from './useLocalModelRuntime';
 import { modelLabel, readsWords, repairWords, sizeWords } from './words';
+import { useLiveUpdate } from '../../live';
 import { shownInLocal } from './local-cards';
 
 /** One status line for Row-Bot's download: what runs, what is downloaded, what it takes on disk. */
@@ -115,6 +116,8 @@ export default function LocalModelsSettings({
   const local = useLocalModelRuntime(true, 0, controller);
   const [reads, setReads] = useState(0);
   const runtimes = useLocalRuntimes(controller, reads);
+  // A server was added, checked or removed, here or in another window.
+  useLiveUpdate(['models'], () => setReads((value) => value + 1));
   // Add a provider › Download with Row-Bot lands here with its row open (G13).
   const asked = useLocation().hash === '#download-with-row-bot';
   const [adding, setAdding] = useState(asked);
@@ -415,7 +418,14 @@ export default function LocalModelsSettings({
           icon={<Server size={16} aria-hidden />}
           tone="neutral"
           bind={false}
-          status={<StatusLine tone="success">Connected</StatusLine>}
+          status={
+            // As Your servers says: its last check got no answer.
+            card.last_runtime_probe_ok === false ? (
+              <StatusLine tone="danger">Unavailable</StatusLine>
+            ) : (
+              <StatusLine tone="success">Connected</StatusLine>
+            )
+          }
           control={
             // Its sheet on this page: /settings/providers only led back here (F11).
             <Link

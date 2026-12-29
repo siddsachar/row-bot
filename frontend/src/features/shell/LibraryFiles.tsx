@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   FileCog,
   Folder,
@@ -7,6 +7,7 @@ import {
   Image,
   Layers,
   LayoutTemplate,
+  MessageSquare,
   MoreHorizontal,
   Palette,
   Search,
@@ -27,11 +28,12 @@ import {
   Menu,
   Segmented,
 } from '../../ui/primitives';
+import { useOverlay } from '../../ui/overlays';
 import { useLargeText } from '../../ui/text-size';
 import { requestPagePanel } from '../pages/open-page';
 import { shortTime } from './conversation-groups';
 import { useDeleteFile } from './deleted-files';
-import { Thumb } from './LibraryMedia';
+import { openTextFile, Thumb } from './LibraryMedia';
 import {
   OUTPUT_ICONS,
   OUTPUT_KIND_WORDS,
@@ -211,7 +213,8 @@ async function loadPagesAndMedia(
  * Chats › Files on the phone (D10 A): what Row-Bot made, with search and
  * labelled chips, and the files the person added and the working files on
  * request (W3). Each opens in its chat: a design or code folder in its
- * panel, a page beside it, a picture or recording where it was shared.
+ * panel, a page beside it, a picture or recording where it was shared; a
+ * text file in the viewer.
  */
 export default function LibraryFiles({
   initialKind = 'all',
@@ -220,6 +223,8 @@ export default function LibraryFiles({
 }) {
   const { controller } = useRuntime();
   const deleteFile = useDeleteFile();
+  const overlay = useOverlay();
+  const navigate = useNavigate();
   // Each part shows as it arrives: pages and media first, then the designs
   // and folders, which take a read per chat.
   const [files, setFiles] = useState<MadeFile[] | null>(null);
@@ -384,60 +389,79 @@ export default function LibraryFiles({
           {shown.map((file) => {
             const Icon = ICONS[file.kind];
             const date = shortTime(file.at, now);
+            const conversation = `/conversations/${encodeURIComponent(file.conversationId)}`;
+            const open =
+              file.media && openTextFile(overlay, file.media, file.title);
+            const about = (
+              <>
+                <span className="phone-row-icon" aria-hidden>
+                  {file.media?.kind === 'image' ? (
+                    <Thumb item={file.media} />
+                  ) : (
+                    <Icon size={18} />
+                  )}
+                </span>
+                <span className="phone-row-text">
+                  <span className="phone-row-title">{file.title}</span>
+                  <span className="phone-row-meta">
+                    {[
+                      WHAT[file.kind],
+                      file.media?.role === 'draft' ? 'Draft' : '',
+                      file.media ? versionWords(file.media) : '',
+                      file.media ? partsWords(file.media) : '',
+                      `in ${file.conversationTitle || 'a chat'}`,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </span>
+                </span>
+                {date && (
+                  <time
+                    className="phone-row-date"
+                    dateTime={file.at}
+                    title={absoluteTime(file.at)}
+                  >
+                    {date}
+                  </time>
+                )}
+              </>
+            );
             return (
               <li
                 key={file.id}
                 className="phone-row"
                 data-menu={file.media ? 'true' : undefined}
               >
-                <Link
-                  className="phone-row-main"
-                  to={`/conversations/${encodeURIComponent(file.conversationId)}`}
-                  state={
-                    file.resourceRef
-                      ? { openResource: file.resourceRef }
-                      : undefined
-                  }
-                  onClick={() => {
-                    if (file.pageId)
-                      requestPagePanel({
-                        conversationId: file.conversationId,
-                        pageId: file.pageId,
-                        title: file.title,
-                      });
-                  }}
-                >
-                  <span className="phone-row-icon" aria-hidden>
-                    {file.media?.kind === 'image' ? (
-                      <Thumb item={file.media} />
-                    ) : (
-                      <Icon size={18} />
-                    )}
-                  </span>
-                  <span className="phone-row-text">
-                    <span className="phone-row-title">{file.title}</span>
-                    <span className="phone-row-meta">
-                      {[
-                        WHAT[file.kind],
-                        file.media?.role === 'draft' ? 'Draft' : '',
-                        file.media ? versionWords(file.media) : '',
-                        file.media ? partsWords(file.media) : '',
-                        `in ${file.conversationTitle || 'a chat'}`,
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </span>
-                  </span>
-                  {date && (
-                    <time
-                      className="phone-row-date"
-                      dateTime={file.at}
-                      title={absoluteTime(file.at)}
-                    >
-                      {date}
-                    </time>
-                  )}
-                </Link>
+                {open ? (
+                  <button
+                    type="button"
+                    className="phone-row-main"
+                    aria-haspopup="dialog"
+                    onClick={open}
+                  >
+                    {about}
+                  </button>
+                ) : (
+                  <Link
+                    className="phone-row-main"
+                    to={conversation}
+                    state={
+                      file.resourceRef
+                        ? { openResource: file.resourceRef }
+                        : undefined
+                    }
+                    onClick={() => {
+                      if (file.pageId)
+                        requestPagePanel({
+                          conversationId: file.conversationId,
+                          pageId: file.pageId,
+                          title: file.title,
+                        });
+                    }}
+                  >
+                    {about}
+                  </Link>
+                )}
                 {file.media && (
                   <Menu
                     label={`Actions for ${file.title}`}
@@ -445,6 +469,15 @@ export default function LibraryFiles({
                     variant="ghost"
                     className="icon-action phone-row-more"
                     actions={[
+                      ...(open
+                        ? [
+                            {
+                              label: 'Open conversation',
+                              icon: <MessageSquare size={18} />,
+                              onSelect: () => navigate(conversation),
+                            },
+                          ]
+                        : []),
                       {
                         label: 'Delete…',
                         icon: <Trash2 size={18} />,

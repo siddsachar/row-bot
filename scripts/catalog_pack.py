@@ -3,14 +3,16 @@
     python scripts/catalog_pack.py check                    the directory checks: every part loads, is recent and in budget
     python scripts/catalog_pack.py measure                  what the Registry costs a computer, against the budget
     python scripts/catalog_pack.py sign --key <file>        sign the parts for this version and its candidates (release machine only)
-    python scripts/catalog_pack.py verify                   what the release gate runs: signed, whole, recent, for this version
+    python scripts/catalog_pack.py verify                   what the release gate runs: whole and recent, and signed once the app ships a key
     python scripts/catalog_pack.py develop                  mark the catalog as a development one, between releases
     python scripts/catalog_pack.py fix-line-endings         an older Windows checkout: the catalog files as releases ship them
     python scripts/catalog_pack.py new-key --out <file>     once: make the release key (docs/RELEASING.md)
 
 The key never enters CI or the repository: ``new-key`` and ``sign`` refuse to run in CI or with a key
 file inside a git checkout, and the key file is encrypted with a passphrase typed at the prompt. Only
-the public half ships, in ``pack.PUBLIC_KEYS``. Nothing here contacts a network, and no user data is read.
+the public half ships, in ``pack.PUBLIC_KEYS``. While that is empty, as in 5.6, a release ships the catalog
+unsigned: it is part of the app and is never fetched by itself. Nothing here contacts a network, and no user
+data is read.
 """
 from __future__ import annotations
 
@@ -245,17 +247,17 @@ def near_budget(cost: Mapping[str, float]) -> list[str]:
             for key, (limit, what) in BUDGET.items() if WARN * limit <= cost[key] <= limit]
 
 
-def check(*, now: float | None = None, warn: Callable[[str], None] = lambda line: print("Warning: " + line)) -> list[str]:
-    """What stops this catalog from shipping: a part that doesn't load, or one that isn't this release's. A cost near
-    its budget is only warned about."""
+def contents(now: float, max_age_days: int) -> tuple[list[str], bool]:
+    """What is wrong with the shipped parts themselves: one that doesn't load, or doesn't belong with the others, or
+    is old; and whether the Registry could be read at all."""
     from row_bot.integrations import apps, brokers, icons, sources
     from row_bot.mcp_client import marketplace, registry_signals, registry_snapshot
-    now, problems = time.time() if now is None else now, []
+    problems: list[str] = []
     if names := windows_line_endings(pack.shipped):  # First: a signed catalog's files don't match with them either.
-        return [_line_endings_problem(names)]
+        return [_line_endings_problem(names)], False
     if pack.current().state not in {"development", "signed"}:
         return [f"the signed catalog no longer matches its files ({pack.current().reason}); run "
-                "`python scripts/catalog_pack.py develop`"]
+                "`python scripts/catalog_pack.py develop`"], False
     for label, read in (("apps.json", lambda: apps.catalog()[0]), ("broker_apps.json", brokers.app_names),
                         ("icons.json", icons.marks), ("skills.json", sources.featured_skills),
                         ("recommended_servers.json", lambda: marketplace.CURATED_STARTER_CATALOG)):
@@ -268,7 +270,7 @@ def check(*, now: float | None = None, warn: Callable[[str], None] = lambda line
         snapshot = registry_snapshot.read_snapshot()
         signals = registry_signals.read_header(pack.part("registry_signals.json.xz"))
     except (OSError, ValueError, EOFError, lzma.LZMAError) as exc:
-        return [*problems, f"the Registry snapshot or its signals do not load: {exc}"]
+        return [*problems, f"the Registry snapshot or its signals do not load: {exc}"], False
     if not snapshot["complete"]:
         problems.append("the Registry snapshot is not complete")
     if "left_out" not in snapshot:
@@ -278,8 +280,18 @@ def check(*, now: float | None = None, warn: Callable[[str], None] = lambda line
     for label, captured in (("Registry snapshot is", snapshot["captured_at"]),
                             ("quality signals are", signals.get("captured_at", 0))):
         age = (now - float(captured)) / 86400
-        if age > MAX_AGE_DAYS:
-            problems.append(f"the {label} {age:.0f} days old; a release ships them at most {MAX_AGE_DAYS} days old")
+        if age > max_age_days:
+            problems.append(f"the {label} {age:.0f} days old; a release ships them at most {max_age_days} days old")
+    return problems, True
+
+
+def check(*, now: float | None = None, warn: Callable[[str], None] = lambda line: print("Warning: " + line)) -> list[str]:
+    """What stops this catalog from shipping: a part that doesn't load, or one that isn't this release's. A cost near
+    its budget is only warned about."""
+    now = time.time() if now is None else now
+    problems, readable = contents(now, MAX_AGE_DAYS)
+    if not readable:
+        return problems
     from scripts import catalog_review
     failures, _warnings = catalog_review.problems(catalog_review.directory(), datetime.fromtimestamp(now, timezone.utc).date())
     problems += failures
@@ -334,9 +346,16 @@ def write_manifest(envelope: Mapping, target: Path) -> None:
         building.unlink(missing_ok=True)
 
 
-def verify_release(version: str, *, now: float | None = None) -> dict:
-    """The shipped manifest, if it is signed, whole, recent and made for this version or the one it is a candidate for."""
-    wanted = base_version(version)
+def verify_release(version: str, *, now: float | None = None, signed: bool = False) -> dict:
+    """The shipped manifest, if it is signed, whole, recent and made for this version or the one it is a candidate for.
+
+    While the app ships no key, nobody could sign one: the catalog's own contents are checked instead, and the result
+    is empty. ``signed`` asks for a signature all the same."""
+    wanted, now = base_version(version), time.time() if now is None else now
+    if not pack.PUBLIC_KEYS and not signed:
+        if problems := contents(now, MAX_RELEASE_AGE_DAYS)[0]:
+            raise Refused("this catalog can't ship:\n  - " + "\n  - ".join(problems))
+        return {}
     try:
         manifest = pack.verify(pack.shipped_manifest(), pack.shipped)
     except pack.PackError as exc:
@@ -344,7 +363,7 @@ def verify_release(version: str, *, now: float | None = None) -> dict:
                       "with `scripts/catalog_pack.py sign` (docs/RELEASING.md)") from None
     if manifest.get("release") != wanted:
         raise Refused(f"the app catalog was signed for {manifest.get('release')}, not {wanted}")
-    age = ((time.time() if now is None else now) - float(manifest["captured_at"])) / 86400
+    age = (now - float(manifest["captured_at"])) / 86400
     if age > MAX_RELEASE_AGE_DAYS:
         raise Refused(f"the app catalog was read {age:.1f} days ago; a release ships one at most {MAX_RELEASE_AGE_DAYS} days "
                       "old: refresh it and sign it again (docs/RELEASING.md)")
@@ -360,7 +379,9 @@ def main(argv: list[str] | None = None) -> int:
     building.add_argument("snapshot", type=Path)
     building.add_argument("signals", type=Path)
     commands.add_parser("sign").add_argument("--key", type=Path, required=True, help="the encrypted key file")
-    commands.add_parser("verify").add_argument("--version", default="", help="default: src/row_bot/version.py's")
+    verifying = commands.add_parser("verify")
+    verifying.add_argument("--version", default="", help="default: src/row_bot/version.py's")
+    verifying.add_argument("--signed", action="store_true", help="ask for a signature even while the app ships no key")
     commands.add_parser("develop")
     commands.add_parser("fix-line-endings")
     commands.add_parser("new-key").add_argument("--out", type=Path, required=True, help="where to write the key file")
@@ -384,13 +405,15 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Signed catalog {manifest['version']} for Row-Bot {manifest['release']} and its candidates: commit "
                   f"{pack.MANIFEST} with the catalog files")
         elif args.command == "verify":
-            manifest = verify_release(args.version or release_version())
-            print(f"Catalog {manifest['version']} is signed and intact, for Row-Bot {manifest['release']}")
+            manifest = verify_release(args.version or release_version(), signed=args.signed)
+            print(f"Catalog {manifest['version']} is signed and intact, for Row-Bot {manifest['release']}" if manifest
+                  else "The app catalog is complete and recent; it is not signed, because the app ships no catalog key")
         elif args.command == "fix-line-endings":
             print("Now with LF: " + (", ".join(fix_line_endings(pack.shipped)) or "nothing to change"))
         elif args.command == "develop":
             develop(pack.shipped_manifest())
-            print("The app catalog is marked as a development one; a release needs it signed again")
+            print("The app catalog is marked as a development one"
+                  + ("; a release needs it signed again" if pack.PUBLIC_KEYS else ""))
         else:
             guard_key_file(args.out)
             passphrase = getpass.getpass("A new passphrase for the catalog key: ")

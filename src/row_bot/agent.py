@@ -851,18 +851,21 @@ def _new_agent_graph_input(user_input: str, config: dict, *, agent=None) -> tupl
         # A delegated agent's task (or its parent's messages to it) carries its
         # handoff prompt for the model; the thread shows a short note (B167).
         # A press on an interface's button in a chat app (generative UI) shows
-        # the button's words the same way.
+        # the button's words the same way, and Keep going started there the
+        # person's message and its steps' notes.
         task_note = configurable.get("platform_task_note")
         human = (
             HumanMessage(
                 content=user_input,
                 additional_kwargs={
                     "platform_note": str(task_note.get("kind")),
-                    "platform_public_content": str(task_note.get("text") or "")[:8000],
+                    # The person's own words stay whole; Row-Bot's notes are short.
+                    "platform_public_content": str(task_note.get("text") or "")[
+                        :None if task_note.get("kind") == "keep_going" else 8000],
                 },
             )
             if isinstance(task_note, dict)
-            and task_note.get("kind") in {"agent_task", "agent_guidance", "surface"}
+            and task_note.get("kind") in {"agent_task", "agent_guidance", "surface", "keep_going", "continuation"}
             else None
         )
     return normalized, {
@@ -1288,6 +1291,25 @@ def _readiness_refusal(provider_id: str) -> list[tuple] | None:
     except Exception as exc:
         return _provider_refusal(exc)
     return None
+
+
+def _checked_before_first_use(model_label: str, runtime_mode: str, stop_event: threading.Event | None) -> str:
+    """A server's model not checked yet is checked before its first turn, which waits for it. Why the turn can't
+    go on after that check, in the chat's words; "" when it can, and for a model already checked."""
+    from row_bot.providers.custom import check_before_first_use
+
+    if not check_before_first_use(model_label, stop_event):
+        return ""
+    from row_bot.application.workspace_setup import unavailable_reason
+    from row_bot.providers.readiness import evaluate_runtime_readiness
+    from row_bot.providers.selection import provider_id_from_choice_value
+
+    found = evaluate_runtime_readiness(model_label, probe_ollama_tools=False, refresh_provider_status=False)
+    if found.agent.ready or (runtime_mode in {"chat_only", "auto"} and found.chat.ready):
+        return ""
+    reason, _fix = unavailable_reason(model_label, provider_id_from_choice_value(model_label), found,
+                                      "chat_only" if runtime_mode == "chat_only" else "agent")
+    return f"{backup_model.model_name(model_label)} can't answer: {reason}."
 
 
 def _notify_api_error(friendly_msg: str) -> None:
@@ -2521,8 +2543,10 @@ def _gather_turn_context_values(messages: list, *, shown_skill_ids: frozenset[st
         project = get_active_project()
         if project is not None:
             from row_bot.designer.prompt import build_designer_state_parts
+            from row_bot.designer.session import mark_pages_listed
 
             designer = build_designer_state_parts(project)
+            mark_pages_listed(project)
     except Exception:
         logger.debug("Designer state skipped (non-fatal)", exc_info=True)
     fields.extend([
@@ -3293,7 +3317,8 @@ def _collect_agent_complete_input(state: dict, *, policy: Any = None, pressure: 
         _dp = get_active_project()
         if _dp is not None:
             from row_bot.designer.prompt import build_designer_guide
-            _section = stable_section("designer.guide", build_designer_guide(_dp.mode), source="designer")
+            _section = stable_section("designer.guide", build_designer_guide(
+                _dp.mode, offered=lambda name: tool_offered(name, parent="designer")), source="designer")
             if _section is not None:
                 _stable_injection_sections.append(_section)
     except Exception:
@@ -5229,10 +5254,19 @@ def _post_model_hook(state: dict, config: RunnableConfig | None = None) -> Any:
     return Command(update={**update, "messages": [line]}, goto="pre_model_hook")
 
 
+# Row-Bot closed while it wrote this reply, and the person pressed Resume: the request ends on this note, never on the
+# reply's own words (no assistant prefill), and it is request-only like PROGRESS_NOTE.
+CUT_REPLY_NOTE = ("Row-Bot note, not from the person: Row-Bot closed while you were writing that reply, so it was cut "
+                  "short there. The person sees what you wrote. Carry on from where it stopped, without repeating it.")
+
+
 def _with_progress_note(messages: list, conversation: list) -> list:
     """*messages* (the request) with the progress note at its end when *conversation*'s silent rounds call for
-    one, or with the carry-on note after a progress line or an empty reply the turn went on from."""
+    one, or with the carry-on note after a progress line, an empty reply or a cut one the turn went on from."""
     marks = (conversation[-1].additional_kwargs or {}) if conversation and isinstance(conversation[-1], AIMessage) else {}
+    if turn_context.CUT_REPLY_KEY in marks:
+        return [*messages, HumanMessage(content=CUT_REPLY_NOTE,
+                                        additional_kwargs={"ephemeral": True, "row_bot_note": "cut_reply"})]
     if PROGRESS_LINE_KEY in marks:
         return [*messages, HumanMessage(content=PROGRESS_CONTINUE_NOTE,
                                         additional_kwargs={"ephemeral": True, "row_bot_note": "progress_continue"})]
@@ -5407,7 +5441,7 @@ def _request_after_overflow(exc: BaseException, config: dict | None) -> list | N
         (_current_thread_id_var.get() or "")[:8],
     )
     _remember_request_estimate(config, retried)
-    return llm_messages
+    return _with_progress_note(llm_messages, state["messages"])
 
 
 def _is_unparsed_tool_call_error(exc: BaseException) -> bool:
@@ -5435,7 +5469,7 @@ class _AgentModelCall:
     the provider call itself:
 
     * a call resumed after a failure has no prepared request (the request is never checkpointed,
-      F30), so it is prepared again, as the pre-model hook prepares it;
+      F30), so it is prepared again, as the pre-model hook prepares it, with the note it would end on;
     * a context-overflow error is followed by one compaction and one retry (F27). The provider
       refused the request before reading it, so the retry costs nothing extra; a second overflow
       stands;
@@ -5474,6 +5508,7 @@ class _AgentModelCall:
             _refuse_when_stopped()
             if resumed is not None:
                 messages, _created, _inputs, prepared = _prepare_agent_request(resumed, config)
+                messages = _with_progress_note(messages, resumed["messages"])
                 _remember_request_estimate(config, getattr(prepared, "raw_estimated_input_tokens", 0))
             # Learning (preview): the request as sent, the response raw and as kept (off: one check).
             turn = _current_learning_turn_var.get() if learning.is_enabled() else None
@@ -5575,6 +5610,8 @@ def agent_graph_cache_size() -> int:
 # run, else the follow-up Row-Bot started. MUST be a ContextVar (not threading.local): LangGraph runs tools in
 # executor threads that inherit ContextVars but NOT threading.local storage.
 _current_turn_kind_var: _contextvars.ContextVar[str] = _contextvars.ContextVar("current_turn_kind", default="")
+# The level another conversation's message holds this turn to, or "": it goes with everything the turn starts.
+_current_level_limit_var: _contextvars.ContextVar[str] = _contextvars.ContextVar("current_level_limit", default="")
 
 # ContextVar for current_thread_id — unlike threading.local, this
 # propagates to sync executor threads used by LangGraph for tools.
@@ -6002,6 +6039,7 @@ def _set_active_runtime_context(
     person_rules: dict | None = None,
     device_zone: str = "",
     turn_kind: str = "",
+    level_limit: str = "",
     level_from: dict | None = None,
 ) -> None:
     _current_thread_id_var.set(thread_id or "")
@@ -6035,6 +6073,7 @@ def _set_active_runtime_context(
     _current_person_rules_var.set(dict(person_rules) if isinstance(person_rules, dict) else None)
     _current_device_zone_var.set(str(device_zone or ""))
     _current_turn_kind_var.set(str(turn_kind or ""))
+    _current_level_limit_var.set(str(level_limit or ""))
     _current_authorized_skill_records_var.set(None)
     _current_effective_tool_parent_names_var.set(())
     _current_on_demand_tools_var.set({})
@@ -6186,6 +6225,11 @@ def get_approval_mode() -> str:
                                    _current_thread_id_var.get(""), _dispatch_profile_snapshot())
 
 
+def current_action_level() -> str:
+    """The approval level of the tool call running now; "" outside one (the person's own press, a schedule)."""
+    return _approval_action_var.get()
+
+
 def get_safety_mode() -> str:
     """Compatibility alias for the active shared approval mode."""
     return get_approval_mode()
@@ -6195,6 +6239,11 @@ def current_turn_kind() -> str:
     """What started the running turn, and so whose request it answers: "" the person's own message, "workflow" a
     workflow's run (or a helper it started), else the kind of follow-up Row-Bot started by itself."""
     return _current_turn_kind_var.get("")
+
+
+def current_level_limit() -> str:
+    """The level the running turn is held to by the conversation whose message it works on, or ""."""
+    return _current_level_limit_var.get("")
 
 
 def is_background_workflow() -> bool:
@@ -6342,7 +6391,7 @@ def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False, money: bool = F
     from functools import wraps
     from row_bot.approval_rules import APP_ASKS_RISK, CHANGE_RISK, SPENDS_RISK
     from row_bot.tools.approval_gate import (CALENDAR_GUESTS_RISK, approved_first, call_binding, first_in_chat,
-                                             payment_approval,
+                                             payment_approval, person_approval,
                                              resolve_approval_line, with_approval)
 
     label = _DESTRUCTIVE_LABELS.get(tool.name, tool.name)
@@ -6421,6 +6470,14 @@ def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False, money: bool = F
                                              blocked_message="", cancelled_message="Action cancelled by user.",
                                              approval_callback=lambda payload: interrupt(payload))
             return (None, line) if refused is None else (refused, "")
+        # A call that reaches further than this chat's level is the person's own to approve, on a card of its own.
+        asks_person = getattr(sync_target, "row_bot_asks_person", None)
+        if callable(asks_person) and (own := asks_person(dict(kwargs))) is not None:
+            asked, said_whole, why = own
+            payload = {**payload, "question": asked, "description": said_whole}
+            yes, line = person_approval(payload, binding=call_binding(tool.name, [payload["args"], said_whole]),
+                                        reason=why, approval_callback=lambda payload: interrupt(payload))
+            return (None, line) if yes else (with_approval(line, "Action cancelled by user."), "")
         if spends and spends.once:
             payload = first_in_chat(payload)
         outcome, line = resolve_approval_line(
@@ -7589,9 +7646,11 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
     # project a client currently shows.
     if "designer" in enabled_tool_names:
         from row_bot.conversation_resources import current_execution_context
+        from row_bot.designer.session import get_active_project
         resources = current_execution_context()
         has_design = bool(resources and any(item.kind == "artifact" for item in resources.bindings))
-        cache_key |= frozenset({f"designer_binding:{has_design}"})
+        design = get_active_project()  # Its kind too: a design with screens has the tools for them.
+        cache_key |= frozenset({f"designer_binding:{has_design}:{design.mode if design is not None else ''}"})
     if normalized_allowlist is not None:
         cache_key = cache_key | frozenset(
             f"tool_allow:{name}" for name in sorted(normalized_allowlist)
@@ -8032,6 +8091,11 @@ def _invoke_agent_graph(user_input: str, enabled_tool_names: list[str], config: 
     runtime_surface = str(configurable.get("runtime_surface") or "agent")
     runtime_mode = str(configurable.get("runtime_mode") or "agent")
     model_label, _ = _selected_model_label_from_config(config)
+    refusal = _checked_before_first_use(model_label, runtime_mode, stop_event)
+    if stop_event is not None and stop_event.is_set():
+        raise TaskStoppedError("Task stopped by user")
+    if refusal:
+        raise ValueError(refusal)
     _set_active_runtime_context(
         thread_id=_thread_id,
         runtime_surface=runtime_surface,
@@ -8055,6 +8119,7 @@ def _invoke_agent_graph(user_input: str, enabled_tool_names: list[str], config: 
         person_rules=configurable.get("person_rules"),
         device_zone=str(configurable.get("device_time_zone") or ""),
         turn_kind=str(configurable.get("turn_kind") or ""),
+        level_limit=str(configurable.get("level_limit") or ""),
         level_from=configurable,
     )
     set_active_model_override(_model_ov or "")
@@ -9181,6 +9246,7 @@ def _stream_chat_only_events(
         person_rules=configurable.get("person_rules"),
         device_zone=str(configurable.get("device_time_zone") or ""),
         turn_kind=str(configurable.get("turn_kind") or ""),
+        level_limit=str(configurable.get("level_limit") or ""),
         level_from=configurable,
     )
     set_active_model_override(model_label)
@@ -9616,6 +9682,14 @@ def stream_agent_without_backup(user_input: str, enabled_tool_names: list[str], 
         "generation.runtime_surface": runtime_surface,
         "generation.model_ref": model_label,
     }
+    refusal = _checked_before_first_use(model_label, runtime_mode, stop_event)
+    if stop_event is not None and stop_event.is_set():
+        yield ("done", "")
+        return
+    if refusal:
+        backup_model.note_failure(backup_model.MainModelNotReady(refusal))
+        yield ("error", refusal)
+        return
     _set_active_runtime_context(
         thread_id=str(configurable.get("thread_id") or ""),
         runtime_surface=runtime_surface,
@@ -9639,6 +9713,7 @@ def stream_agent_without_backup(user_input: str, enabled_tool_names: list[str], 
         person_rules=configurable.get("person_rules"),
         device_zone=str(configurable.get("device_time_zone") or ""),
         turn_kind=str(configurable.get("turn_kind") or ""),
+        level_limit=str(configurable.get("level_limit") or ""),
         level_from=configurable,
     )
     # A chat on another of the owner's devices runs like one on this computer.
@@ -9747,6 +9822,7 @@ def stream_agent_without_backup(user_input: str, enabled_tool_names: list[str], 
         person_rules=configurable.get("person_rules"),
         device_zone=str(configurable.get("device_time_zone") or ""),
         turn_kind=str(configurable.get("turn_kind") or ""),
+        level_limit=str(configurable.get("level_limit") or ""),
         level_from=configurable,
     )
     set_active_model_override(_model_ov or "")
@@ -9981,6 +10057,7 @@ def _resume_stream_agent_turn(enabled_tool_names: list[str], config: dict, appro
         person_rules=configurable.get("person_rules"),
         device_zone=str(configurable.get("device_time_zone") or ""),
         turn_kind=str(configurable.get("turn_kind") or ""),
+        level_limit=str(configurable.get("level_limit") or ""),
         level_from=configurable,
     )
     set_active_model_override(_model_ov or "")
@@ -10082,6 +10159,7 @@ def _resume_invoke_agent_graph(enabled_tool_names: list[str], config: dict, appr
         person_rules=configurable.get("person_rules"),
         device_zone=str(configurable.get("device_time_zone") or ""),
         turn_kind=str(configurable.get("turn_kind") or ""),
+        level_limit=str(configurable.get("level_limit") or ""),
         level_from=configurable,
     )
     set_active_model_override(_model_ov or "")

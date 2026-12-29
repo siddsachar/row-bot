@@ -57,6 +57,46 @@ function setup(page: RowBotSandboxPage, row?: { at: string }) {
   return { controller, platform };
 }
 
+it('lends a sandbox the GitHub sign-in, or takes it back, from its menu', async () => {
+  const user = userEvent.setup();
+  const { controller } = setup({
+    available: true,
+    sign_ins: [],
+    items: [
+      box({ github: 'off' }),
+      box({
+        sandbox_id: 'box-1a1b1c1d',
+        name: 'Lent',
+        github: 'on',
+        sign_ins: ['GitHub (lent)'],
+      }),
+      box({ sandbox_id: 'box-2a2b2c2d', name: 'None here', github: 'none' }),
+    ],
+  });
+  const menu = async (name: string) =>
+    user.click(
+      await screen.findByRole('button', { name: `More actions for ${name}` }),
+    );
+  await menu(box({}).name);
+  await user.click(
+    screen.getByRole('menuitem', { name: /Lend your GitHub sign-in/ }),
+  );
+  expect(controller.actOnRowBotSandbox).toHaveBeenLastCalledWith(
+    box({}).sandbox_id,
+    'lend-github',
+  );
+  await menu('Lent');
+  await user.click(
+    screen.getByRole('menuitem', { name: /Stop lending GitHub/ }),
+  );
+  expect(controller.actOnRowBotSandbox).toHaveBeenLastCalledWith(
+    'box-1a1b1c1d',
+    'stop-github',
+  );
+  await menu('None here');
+  expect(screen.queryByRole('menuitem', { name: /GitHub/ })).toBeNull();
+});
+
 it('says a lent sign-in needs signing in again, with the way to do it', async () => {
   setup({
     items: [

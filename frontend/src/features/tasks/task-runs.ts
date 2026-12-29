@@ -8,6 +8,19 @@ import type {
   TaskStopResult,
 } from '../../api/types';
 
+/** Whether Row-Bot can be reached and has no record of this command. */
+export async function neverArrived(
+  controller: Pick<ClientController, 'receipt'>,
+  commandId: string,
+): Promise<boolean> {
+  try {
+    await controller.receipt(commandId);
+    return false;
+  } catch (cause) {
+    return clientError(cause).code === 'not_found';
+  }
+}
+
 /** Keep execution identities through lost responses; never infer a new run. */
 export function taskRuns(controller: ClientController) {
   type Attempt = {
@@ -24,9 +37,20 @@ export function taskRuns(controller: ClientController) {
     if (!state.handshake)
       throw clientError({ code: 'authentication_required' });
     const signature = JSON.stringify([type, payload]);
-    const pending = attempts.get(type);
-    if (pending && pending.signature !== signature)
-      throw clientError({ code: 'operation_uncertain' });
+    let pending = attempts.get(type);
+    if (pending && pending.signature !== signature) {
+      // Another run was asked for before and its answer was lost. One Row-Bot has no record of never
+      // started, so it holds up nothing; anything else is still found out first.
+      const earlier = pending;
+      if (
+        earlier.result ||
+        !(await neverArrived(controller, earlier.command.command_id))
+      )
+        throw clientError({ code: 'operation_uncertain' });
+      if (attempts.get(type) === earlier) attempts.delete(type);
+      pending = attempts.get(type);
+      if (pending) throw clientError({ code: 'operation_uncertain' });
+    }
     if (pending?.result) return pending.result;
     const retry = !!pending;
     const attempt = pending ?? {
@@ -85,7 +109,7 @@ export function taskRuns(controller: ClientController) {
     return attempt.result;
   };
   const run = async (review: TaskRunReview): Promise<TaskRunResult> => {
-    const replayed = attempts.has('task.run');
+    const before = attempts.get('task.run');
     const receipt = await execute('task.run', {
       task_id: review.task_id,
       task_revision: review.task_revision,
@@ -97,6 +121,7 @@ export function taskRuns(controller: ClientController) {
       review.task_id,
       receipt.task_run_id!,
     );
+    const replayed = Boolean(before) && attempts.get('task.run') === before;
     attempts.delete('task.run');
     return { run: saved, replayed };
   };

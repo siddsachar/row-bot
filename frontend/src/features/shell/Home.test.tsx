@@ -119,6 +119,13 @@ const mock = vi.hoisted(() => ({
     attention: vi.fn(),
     savedTasks: vi.fn(),
     knowledgeEntityDetail: vi.fn(),
+    knowledgeEarlierText: vi.fn(async (id: string) => ({
+      schema_version: 1,
+      entity_id: id,
+      written_at: '',
+      sentences: [] as { sentence_id: string; text: string }[],
+    })),
+    changeKnowledgeEarlierText: vi.fn(),
     savedEntities: vi.fn(),
     savedDocuments: vi.fn(),
     documentDetail: vi.fn(),
@@ -955,6 +962,48 @@ it('deletes ticked memories in one reviewed bulk deletion at their current revis
   );
 });
 
+it('adds back what an earlier version of a memory said, then re-reads the map', async () => {
+  const sentence = { sentence_id: 'e'.repeat(32), text: 'Plays the cello.' };
+  mock.controller.knowledgeGraph.mockResolvedValue(graphOf(['a']));
+  mock.controller.knowledgeEntityDetail.mockResolvedValue({
+    id: 'a',
+    revision: 'a'.repeat(64),
+    subject: 'Memory a',
+    status: 'active',
+  });
+  mock.controller.knowledgeEarlierText.mockResolvedValueOnce({
+    schema_version: 1,
+    entity_id: 'a',
+    written_at: '2024-12-03T09:00:00',
+    sentences: [sentence],
+  });
+  mock.controller.changeKnowledgeEarlierText.mockResolvedValue({
+    status: 'added',
+    message: 'Added back.',
+  });
+  show('/?tab=knowledge');
+  fireEvent.click(await screen.findByRole('button', { name: 'Memory a' }));
+  const inspector = await screen.findByRole('dialog', { name: 'Memory a' });
+  fireEvent.click(
+    await within(inspector).findByRole('button', { name: 'See it' }),
+  );
+  fireEvent.click(
+    within(inspector).getByRole('checkbox', { name: 'Plays the cello.' }),
+  );
+  fireEvent.click(
+    within(inspector).getByRole('button', { name: 'Add to this memory' }),
+  );
+  await waitFor(() =>
+    expect(mock.controller.changeKnowledgeEarlierText).toHaveBeenCalledWith(
+      'a',
+      { action: 'add', sentence_ids: [sentence.sentence_id] },
+    ),
+  );
+  await waitFor(() =>
+    expect(mock.controller.knowledgeGraph).toHaveBeenCalledTimes(2),
+  );
+});
+
 it('archives a memory through the reviewed knowledge command, then re-reads the map', async () => {
   mock.controller.knowledgeGraph.mockResolvedValue(graphOf(['a']));
   mock.controller.knowledgeEntityDetail.mockResolvedValue({
@@ -1163,6 +1212,33 @@ it('never traps a deep link or "Set up later" in Setup', async () => {
     expect(screen.queryByRole('region', { name: 'Continue setup' })).toBeNull();
   } finally {
     sessionStorage.removeItem('row-bot:setup-later:v1');
+  }
+});
+
+it('remembers "Set up later" in a new window, for this Row-Bot only and until it has a model', async () => {
+  const without = onboarding({ setup_complete: false, needs_model: true });
+  sessionStorage.removeItem('row-bot:setup-later:v1');
+  localStorage.setItem('row-bot:setup-later:v1', 'server-a');
+  try {
+    mock.controller.onboarding.mockResolvedValue(without);
+    show();
+    await screen.findByRole('region', { name: 'Continue setup' });
+    expect(location()).toBe('/');
+    cleanup();
+    // Another Row-Bot at this address was never put off.
+    localStorage.setItem('row-bot:setup-later:v1', 'server-b');
+    show();
+    await waitFor(() => expect(location()).toBe('/setup'));
+    cleanup();
+    localStorage.setItem('row-bot:setup-later:v1', 'server-a');
+    mock.controller.onboarding.mockResolvedValue(onboarding());
+    show();
+    await screen.findByRole('tablist', { name: 'Home capabilities' });
+    await waitFor(() =>
+      expect(localStorage.getItem('row-bot:setup-later:v1')).toBeNull(),
+    );
+  } finally {
+    localStorage.removeItem('row-bot:setup-later:v1');
   }
 });
 

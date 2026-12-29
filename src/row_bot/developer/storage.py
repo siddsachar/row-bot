@@ -17,6 +17,7 @@ from datetime import datetime
 
 from row_bot import file_replace
 from row_bot.data_paths import get_row_bot_data_dir
+from row_bot.sandbox_places import github_variables
 from row_bot.developer.state import DeveloperWorkspace
 from row_bot.approval_policy import legacy_developer_mode_to_approval_mode
 
@@ -283,7 +284,8 @@ def set_workspace_execution_settings(
 
 
 @_registry_mutation
-def add_or_update_local_workspace(path: str, *, repo_url: str = "") -> DeveloperWorkspace:
+def add_or_update_local_workspace(path: str, *, repo_url: str = "", listed: bool = True) -> DeveloperWorkspace:
+    """Keep a folder as a code folder. *listed*: on the person's own list of them, where every chat may use it."""
     if not str(path or "").strip():
         raise ValueError("Choose a workspace folder before opening a Developer project.")
     raw = pathlib.Path(path).expanduser()
@@ -297,7 +299,7 @@ def add_or_update_local_workspace(path: str, *, repo_url: str = "") -> Developer
         existing.name = _workspace_name(resolved)
         if repo_url:
             existing.repo_url = repo_url
-        existing.hidden = False
+        existing.hidden = existing.hidden and not listed
         existing.touch()
         return save_workspace(existing)
     workspace = DeveloperWorkspace(
@@ -306,6 +308,7 @@ def add_or_update_local_workspace(path: str, *, repo_url: str = "") -> Developer
         path=str(resolved),
         repo_url=repo_url,
         trusted=True,
+        hidden=not listed,
     )
     return save_workspace(workspace)
 
@@ -358,6 +361,7 @@ def clone_repository(repo_url: str, destination_parent: str) -> DeveloperWorkspa
         subprocess.run(
             ["git", "clone", repo_url, str(target)],
             cwd=str(parent),
+            env={**os.environ, **github_variables()},
             check=True,
             capture_output=True,
             text=True,
@@ -445,9 +449,13 @@ def detect_git_summary(path: str) -> dict:
 
 
 def is_git_repository_root(path: str) -> bool:
+    """Whether *path* is a repository's own folder. It asks Git only where the repository starts, which is all a
+    helper's card needs: keep it to that."""
+    from row_bot.developer.git import _run_git
+
     folder = pathlib.Path(path).expanduser().resolve()
-    status = detect_git_summary(str(folder))
-    if not status.get("is_git") or status.get("error"):
+    try:
+        return pathlib.Path(_run_git(folder, ["rev-parse", "--show-toplevel"])).resolve() == folder
+    except (OSError, subprocess.SubprocessError):
         return False
-    return bool(status.get("is_repo_root"))
 

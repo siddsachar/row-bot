@@ -1124,3 +1124,24 @@ def test_compacting_the_chat_database_keeps_each_chats_newest_states_and_the_old
         assert conn.execute("SELECT COUNT(*) FROM thread_meta").fetchone()[0] == 2
     with pytest.raises(RuntimeError, match="still there from the last time"):
         chat_compact.compact(database)
+
+
+def test_an_incognito_chats_waiting_text_is_held_alone_and_goes_with_its_chat(tmp_path, reload_for_data_dir) -> None:
+    """Row-Bot 5.3 to 5.5 saved it with the chat; one that is empty has nothing to wait for."""
+    stack = _fresh_stack(tmp_path, reload_for_data_dir)
+    threads = stack["threads"]
+    everyday = threads.create_thread("Everyday")
+    private, empty = threads.create_thread("Private", incognito=True), threads.create_thread("Empty", incognito=True)
+    threads.save_thread_draft(everyday, "Kept")
+    for thread_id, text in ((private, "Private"), (empty, "")):  # As the older versions wrote it.
+        threads._thread_ui_draft_path(thread_id).write_text(  # noqa: SLF001
+            json.dumps({"thread_id": thread_id, "text": text}), encoding="utf-8")
+
+    assert stack["cleanup"].hold_incognito_drafts() == 1
+
+    assert threads.load_thread_draft(private) is None
+    assert threads.waiting_draft(private)["text"] == "Private"
+    assert not threads._thread_ui_draft_path(empty).exists()  # noqa: SLF001
+    assert threads.load_thread_draft(everyday)["text"] == "Kept" and threads.waiting_draft(everyday) is None
+    stack["cleanup"].delete_thread(private)
+    assert not threads._thread_ui_draft_path(private).exists()  # noqa: SLF001

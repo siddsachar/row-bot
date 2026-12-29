@@ -615,6 +615,43 @@ it('Find a provider points to the tab where the provider is (F6)', async () => {
   ).toBeVisible();
 });
 
+it('Find a provider looks past Your server too, and finds that one by its name (U48)', async () => {
+  render(
+    <ProviderStatus
+      load={async () => ({
+        schema_version: 1,
+        providers: [card, unconnected('orcarouter', 'OrcaRouter')],
+      })}
+      refresh={vi.fn()}
+      refreshState={vi.fn()}
+      onAddServer={vi.fn()}
+    />,
+  );
+  const gallery = await openGallery('Your server');
+  const find = within(gallery).getByRole('searchbox', {
+    name: 'Find a provider',
+  });
+  fireEvent.change(find, { target: { value: 'orca' } });
+  expect(
+    within(gallery).queryByRole('button', { name: /OpenAI-compatible server/ }),
+  ).toBeNull();
+  fireEvent.click(
+    within(gallery).getByRole('button', { name: 'Show matches in API key' }),
+  );
+  expect(
+    within(gallery).getByRole('button', { name: /OrcaRouter/ }),
+  ).toBeVisible();
+  fireEvent.change(find, { target: { value: 'compatible' } });
+  fireEvent.click(
+    within(gallery).getByRole('button', {
+      name: 'Show matches in Your server',
+    }),
+  );
+  expect(
+    within(gallery).getByRole('button', { name: /OpenAI-compatible server/ }),
+  ).toBeVisible();
+});
+
 it('Add a provider › Your server opens the custom endpoint dialog', async () => {
   const onAddServer = vi.fn();
   render(

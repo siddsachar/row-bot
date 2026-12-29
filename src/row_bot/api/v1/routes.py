@@ -222,6 +222,7 @@ _STATUS.update(
         "migration_receipt_missing": 404,
         "migration_key_backup_missing": 409,
         "migration_key_restore_failed": 503,
+        "migration_key_delete_failed": 503,
     }
 )
 _STATUS.update(
@@ -258,6 +259,7 @@ _STATUS.update(
             "directory_revision_conflict",
             "snapshot_revision_conflict",
             "draft_revision_conflict",
+            "draft_incognito",
             "answer_state_revision_conflict",
             "answer_choice_taken",
             "answer_state_full",
@@ -4050,6 +4052,20 @@ def create_router(
             ),
         )
 
+    @router.post("/conversations/{conversation_id}/draft/handover")
+    async def draft_handover(conversation_id: str, request: Request) -> JSONResponse:
+        """An incognito chat's text from before it stayed in its window, for the first window that opens it."""
+        current = await session(request, lane="mutation")
+        body = await _body(request, dto.DraftHandoverRequest)
+        from row_bot.application.conversation_drafts import hand_over
+
+        return await respond(
+            request,
+            dto.DraftHandover,
+            await call(hand_over, service, conversation_id, str(body.claim), body.kept,
+                       dispatch_validation(request, current)),
+        )
+
     async def command(
         target: str,
         request: Request,
@@ -4709,7 +4725,7 @@ def create_router(
                     "credential": {
                         name: value
                         for name, value in result["credential"].items()
-                        if name != "display_name"
+                        if name not in {"display_name", "kept_keys"}
                     },
                 }
             return await respond(request, dto.CommandReceipt, result)
@@ -7122,6 +7138,8 @@ def create_router(
             return item
 
         run = {"start": sandboxes.start, "stop": sandboxes.stop, "reset": sandboxes.reset, "stop-use": stop_use,
+               "lend-github": lambda sandbox_id: sandboxes.lend_github(sandbox_id, True),
+               "stop-github": lambda sandbox_id: sandboxes.lend_github(sandbox_id, False),
                "reset-to-pack": lambda sandbox_id: sandboxes.reset(sandbox_id, to_pack=True),
                "save": save_unless_busy, "save-restart": sandboxes.save_starting_point}.get(action)
         if run is None:
@@ -7964,23 +7982,30 @@ def create_router(
 
     @router.post("/system/migration/apply/{command_id}/restore-key")
     async def migration_restore_key(command_id: UUID, request: Request) -> JSONResponse:
-        current = await session(request, lane="mutation")
+        await session(request, lane="mutation")
         body = await _body(request, dto.MigrationKeyRestoreRequest, 4096)
         from row_bot.application.client_migration import restore_migration_key
 
         result = await call(
-            restore_migration_key, owner_id=current.id, command_id=str(command_id), item_id=body.item_id
+            restore_migration_key, command_id=str(command_id), item_id=body.item_id
         )
         return await respond(request, dto.MigrationApplyReceipt, result)
 
+    @router.post("/system/migration/kept-keys")
+    async def change_kept_key(request: Request) -> JSONResponse:
+        await session(request, lane="mutation")
+        body = await _body(request, dto.KeptKeyRequest, 4096)
+        from row_bot.application import client_migration
+
+        result = await call(client_migration.change_kept_key, kept_as=body.kept_as, operation=body.operation)
+        return await respond(request, dto.KeptKeys, result)
+
     @router.get("/system/migration/apply/{command_id}")
     async def migration_receipt(command_id: UUID, request: Request) -> JSONResponse:
-        current = await session(request)
+        await session(request)
         from row_bot.application.client_migration import read_migration_receipt
 
-        result = await call(
-            read_migration_receipt, owner_id=current.id, command_id=str(command_id)
-        )
+        result = await call(read_migration_receipt, command_id=str(command_id))
         return await respond(request, dto.MigrationApplyReceipt, result)
 
     @router.get("/setup/onboarding")
@@ -8624,6 +8649,30 @@ def create_router(
             dto.KnowledgeMemoryProvenance,
             asdict(await call(read_memory_provenance, entity_id)),
         )
+
+    @router.get("/knowledge/entities/{entity_id}/earlier")
+    async def earlier_memory_text(entity_id: str, request: Request) -> JSONResponse:
+        """What a copy on this computer says of a memory and the memory doesn't say any more (U50)."""
+        await session(request, lane="view")
+        from row_bot.earlier_texts import read_view
+
+        return await respond(request, dto.KnowledgeEarlierText, await call(read_view, entity_id))
+
+    @router.post("/knowledge/entities/{entity_id}/earlier")
+    async def change_earlier_memory_text(entity_id: str, request: Request) -> JSONResponse:
+        """Add the picked sentences back, take them out again, or stop saying so. The person's own press."""
+        current = await session(request, lane="mutation")
+        body = await _body(request, dto.KnowledgeEarlierRequest, 8 * 1024)
+        from row_bot.earlier_texts import act
+
+        result = await call(
+            act,
+            entity_id,
+            body.action,
+            list(body.sentence_ids),
+            validate=dispatch_validation(request, current),
+        )
+        return await respond(request, dto.KnowledgeEarlierResult, result)
 
     @router.get("/knowledge/recalls")
     async def knowledge_recalls(request: Request) -> JSONResponse:
@@ -13516,12 +13565,12 @@ def create_router(
 
     @router.get("/approvals/{approval_id}")
     async def approval_view(
-        approval_id: str, request: Request, include_summary: bool = False
+        approval_id: str, request: Request, include_summary: bool = False, whole: bool = False
     ) -> JSONResponse:
         # The card the person is looking at, like a conversation view: it does
         # not wait behind the background reads that a reply sets off.
         current = await session(request, lane="view")
-        view = await call(service.get_approval, approval_id)
+        view = await call(service.get_approval, approval_id, whole=whole)
         ttl = 300.0
         if view.get("expires_at"):
             expiry = datetime.fromisoformat(view["expires_at"].replace("Z", "+00:00"))
@@ -13547,6 +13596,8 @@ def create_router(
                 "actions",
                 "changed",
                 "file_changes",
+                "changes",
+                "cut",
                 "risk_class",
                 "scope",
                 "safe_argument_summary",

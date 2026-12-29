@@ -75,4 +75,12 @@ def test_the_200_chat_slice_builds_every_kind_of_chat_with_their_messages_and_me
         assert conn.execute("SELECT COUNT(*) FROM entities WHERE json_extract(properties, '$.source_thread_id') "
                             "IS NOT NULL").fetchone()[0] == counts["memories"] == 400
         assert conn.execute("SELECT COUNT(*) FROM relations").fetchone()[0] == counts["relations"] > 500
+    # Row-Bot's start then finishes the deletes it holds, without an error.
+    start = ("from datetime import datetime, timedelta, timezone; from row_bot.thread_cleanup import "
+             "finish_held_deletions as finish; print('removed', finish(now=datetime.now(timezone.utc) + "
+             "timedelta(minutes=1)))")
+    started = subprocess.run([sys.executable, "-c", start], cwd=ROOT, env=env, capture_output=True, text=True,
+                             encoding="utf-8", timeout=300, check=False)
+    assert started.returncode == 0, started.stderr[-4000:]
+    assert "removed 3" in started.stdout and "Traceback" not in started.stderr
     assert counts["documents"] == 10 and counts["workflows"] == 2 and counts["code_folders"] == 2

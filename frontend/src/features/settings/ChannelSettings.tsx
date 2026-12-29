@@ -21,6 +21,7 @@ import {
   Toggle,
   type MenuAction,
 } from '../../ui/primitives';
+import { MAY_BE_SAVED } from '../../api/behind-page';
 import { cutShort } from '../../api/errors';
 import { ModalTask } from '../../ui/overlays';
 import { QrCode } from '../../ui/QrCode';
@@ -202,7 +203,36 @@ export function createChannelSettingsSession() {
     endRead: (abort: AbortController) => aborters.delete(abort),
     refresh: () => update({ refresh: state.refresh + 1 }),
     hasRetained: () =>
-      Boolean(state.active && (state.reviewed || state.pending)),
+      Boolean(
+        state.active &&
+        (state.reviewed ||
+          state.pending ||
+          Object.values(state.drafts).some(Boolean)),
+      ),
+    signedOut: () => {
+      aborters.forEach((abort) => abort.abort());
+      aborters.clear();
+      // Only a field known to hold no secret keeps what was typed.
+      const open = new Set(
+        state.page?.items.flatMap((channel) =>
+          channel.fields
+            .filter((field) => field.field_type !== 'password')
+            .map((field) => `${channel.channel_id}:${field.key}`),
+        ),
+      );
+      update({
+        page: null,
+        drafts: Object.fromEntries(
+          Object.entries(state.drafts).filter(([key]) => open.has(key)),
+        ),
+        reviewed: null,
+        pending: null,
+        pairingCode: '',
+        busy: '',
+        message: state.pending ? MAY_BE_SAVED : '',
+        refresh: state.refresh + 1,
+      });
+    },
     dispose: () => {
       aborters.forEach((abort) => abort.abort());
       aborters.clear();
@@ -728,7 +758,7 @@ export default function ChannelSettings({
       return false;
     } catch (cause) {
       const ended = cutShort(cause);
-      if (session.getSnapshot().active)
+      if (session.getSnapshot().pending === attempt)
         session.update({
           busy: '',
           ...(ended ? { pending: null } : {}),

@@ -366,3 +366,122 @@ def test_a_custom_tool_is_never_made_from_private_data(here, clone):
     from row_bot.tools import custom_tool_builder_tool
 
     assert PRIVATE in custom_tool_builder_tool._run_builder("start", source_path=str(here.data))
+
+
+@pytest.fixture
+def creates(here, folder, monkeypatch):
+    """The ``folder`` steps, with a create's own card asked and its level read as the others' are."""
+    from row_bot.developer import tool_capsules
+    from row_bot.tools import approval_gate, custom_tool_builder_tool
+
+    monkeypatch.setattr(custom_tool_builder_tool, "interrupt", lambda card: here.asked.append(card) or here.answer)
+    monkeypatch.setattr(custom_tool_builder_tool, "_active_approval_mode", lambda: approval_gate.current_approval_mode())
+    monkeypatch.setattr(tool_capsules, "CAPSULES_PATH", here.data / "capsules.json")
+    return folder
+
+
+@pytest.mark.parametrize("level", ["approve", "auto", "full"])
+def test_creating_a_custom_tool_says_which_file_it_writes(here, creates, level):
+    source = here.workspace / "tool"
+    config = source.resolve() / "row-bot-custom-tool.json"
+    draft = creates.build("start", source_path=str(source))["draft"]["id"]
+    here.level(level)
+
+    creates.build("create", draft_id=draft)
+
+    assert config.is_file()
+    for card in (*here.asked, *here.reviewed):
+        assert f"Row-Bot will save its settings as {config}." in card["description"]
+    assert len(here.asked) + len(here.reviewed) == (level != "full")
+
+
+def test_creating_a_custom_tool_again_says_when_it_replaces_the_file(here, creates):
+    from row_bot.tools import custom_tool_builder_tool
+
+    source = here.workspace / "tool"
+    draft = creates.build("start", source_path=str(source))["draft"]["id"]
+    theirs = source / "capsule.json"
+    theirs.write_text('{"name": "Theirs", "commands": [{"name": "a", "command": "echo a"}]}', encoding="utf-8")
+    before = theirs.read_bytes()
+
+    creates.build("create", draft_id=draft)
+    assert "settings" not in here.asked[-1]["description"] and theirs.read_bytes() == before, "the file there is kept"
+
+    here.answer = False
+    assert custom_tool_builder_tool._run_builder("create", draft_id=draft, overwrite=True) == "Cancelled by user."
+    card = here.asked[-1]
+    assert f"Row-Bot will replace {theirs.resolve()} with its settings." in card["description"]
+    assert theirs.read_bytes() == before, "a no keeps it"
+
+    theirs.write_text("{}", encoding="utf-8")
+    custom_tool_builder_tool._run_builder("create", draft_id=draft, overwrite=True)
+    assert here.asked[-1]["binding"] != card["binding"], "a yes is for the file that was there"
+
+    here.answer = True
+    creates.build("create", draft_id=draft, overwrite=True)
+    assert "Useful" in theirs.read_text(encoding="utf-8") and not (source / "row-bot-custom-tool.json").exists()
+
+
+# ── Moving a file ────────────────────────────────────────────────────────────
+
+@pytest.fixture
+def move(here):
+    """``workspace_move_file`` as the agent gets it, behind its approval gate."""
+    from row_bot import agent
+    from row_bot.tools import filesystem_tool
+
+    files = filesystem_tool.FileSystemTool()
+    here.monkeypatch.setattr(files, "_get_workspace_root", lambda: str(here.workspace))
+    here.monkeypatch.setattr(files, "_get_selected_operations", lambda: list(filesystem_tool.ALL_OPERATIONS))
+    here.monkeypatch.setattr(agent, "interrupt", lambda card: here.asked.append(card) or here.answer, raising=False)
+    [tool] = [tool for tool in files.as_langchain_tools() if tool.name == "workspace_move_file"]
+    here.ungated = tool.model_copy()
+    agent._wrap_with_interrupt_gate(tool)
+    (here.workspace / "draft.txt").write_text("draft", encoding="utf-8")
+    (here.workspace / "final.txt").write_text("final", encoding="utf-8")
+    return lambda source, to: str(tool.invoke({"source_path": str(source), "destination_path": str(to)}))
+
+
+def test_a_move_onto_a_file_is_refused_with_no_card(here, move):
+    (here.workspace / "Done").mkdir()
+    (here.workspace / "Done" / "draft.txt").write_text("kept", encoding="utf-8")
+
+    for to in ("final.txt", here.workspace / "final.txt", "Done", "Done/", "Done/draft.txt"):
+        assert "is there already, so nothing was moved" in move("draft.txt", to), to
+
+    assert not here.asked and (here.workspace / "draft.txt").read_text(encoding="utf-8") == "draft"
+    assert (here.workspace / "final.txt").read_text(encoding="utf-8") == "final"
+    assert (here.workspace / "Done" / "draft.txt").read_text(encoding="utf-8") == "kept"
+
+
+def test_a_move_outside_the_workspace_never_replaces_a_file_either(here, move):
+    (here.elsewhere / "final.txt").write_text("theirs", encoding="utf-8")
+
+    said = str(here.ungated.invoke({"source_path": "draft.txt",
+                                    "destination_path": str(here.elsewhere / "final.txt")}))
+
+    assert "is there already, so nothing was moved" in said and len(here.asked) == 1
+    assert (here.elsewhere / "final.txt").read_text(encoding="utf-8") == "theirs"
+    assert (here.workspace / "draft.txt").is_file()
+
+
+def test_a_file_that_appears_at_the_new_place_while_moving_is_kept(here, move):
+    from row_bot.tools import filesystem_tool
+
+    here.monkeypatch.setattr(filesystem_tool, "_make_folder_for", lambda saving, root: (
+        here.workspace / saving).write_text("theirs", encoding="utf-8"))
+
+    said = str(here.ungated.invoke({"source_path": "draft.txt", "destination_path": "new.txt"}))
+
+    assert "is there already" in said and (here.workspace / "new.txt").read_text(encoding="utf-8") == "theirs"
+
+
+def test_a_move_to_a_free_place_still_moves(here, move):
+    (here.workspace / "Done").mkdir()
+    here.ungated.invoke({"source_path": "draft.txt", "destination_path": "Done"})
+    here.ungated.invoke({"source_path": "final.txt", "destination_path": "Made/last.txt"})
+
+    assert (here.workspace / "Done" / "draft.txt").read_text(encoding="utf-8") == "draft"
+    assert (here.workspace / "Made" / "last.txt").read_text(encoding="utf-8") == "final"
+    here.ungated.invoke({"source_path": "Made/last.txt", "destination_path": "Made/Last.txt"})
+    assert [item.read_text(encoding="utf-8") for item in (here.workspace / "Made").iterdir()] == ["final"]

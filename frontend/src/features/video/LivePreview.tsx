@@ -9,12 +9,12 @@ import { isPlanned, SHAPES } from './video-words';
 
 /** How long a card shows over a scene, in seconds of the video. */
 const CARD_SECONDS = 3;
-/** A scene with no video to play here (a workspace file) shows as a still card this long, at most. */
-const STILL_SECONDS = 3;
 
 type Piece = {
   key: string;
   ref: string | null;
+  /** Its scene, when its picture shows instead: nothing to play here (a picture, a workspace file). */
+  frame: string | null;
   start: number;
   end: number;
   speed: number;
@@ -40,6 +40,12 @@ export function pieces(
     return {
       key: scene.scene_id || `new-${index}`,
       ref: sourceRefs.get(scene.source ?? '') ?? null,
+      frame:
+        made?.has_frame &&
+        !made.source_ref &&
+        made.source === (scene.source ?? '')
+          ? made.scene_id
+          : null,
       start,
       end,
       speed: scene.speed ?? 1,
@@ -90,8 +96,10 @@ function shapeName(frame: number) {
  * The live preview (5.3.1 B3): the edited scenes played in the client as
  * they will be made: each scene's own video from its start to its end at its
  * speed, punched in on its zoom, with its card over the first seconds and its
- * line as a caption, and its voice while its line is unchanged. A changed
- * line is said once the video is made. Nothing is rendered until Save.
+ * line as a caption, and its voice while its line is unchanged. A scene with
+ * no video to play here shows its picture, or its clip's first, as long as it
+ * lasts. A changed line is said once the video is made. Nothing is rendered
+ * until Save.
  */
 export function LivePreview({
   scenes,
@@ -99,6 +107,8 @@ export function LivePreview({
   captions,
   shape,
   storyboard = false,
+  projectId,
+  version,
 }: {
   scenes: VideoSceneWrite[];
   shown: VideoScene[];
@@ -107,6 +117,9 @@ export function LivePreview({
   shape: number;
   /** Nothing is made yet, so no line is said. */
   storyboard?: boolean;
+  /** Whose scenes' pictures these are. */
+  projectId: string;
+  version: number;
 }) {
   const { controller } = useRuntime();
   const list = useMemo(() => pieces(scenes, shown), [scenes, shown]);
@@ -116,7 +129,7 @@ export function LivePreview({
   const [elapsed, setElapsed] = useState(0);
   const video = useRef<HTMLVideoElement>(null);
   const voice = useRef<HTMLAudioElement>(null);
-  const still = useRef(0);
+  const still = useRef<number[]>([]);
   const [clip, setClip] = useState<number | null>(null);
 
   // The addresses to play from, asked for once each while the set stays the same (typing a line doesn't fetch again).
@@ -158,14 +171,44 @@ export function LivePreview({
     };
   }, [controller, webmWanted]);
 
+  // The pictures of scenes that play nothing: the same the storyboard's cards show.
+  const [frames, setFrames] = useState<Record<string, string>>({});
+  const frameKey = (scene: string) => `frame:${projectId}:${version}:${scene}`;
+  // Read one scene ahead, never a long storyboard's all at once.
+  const [reached, setReached] = useState(0);
+  const framesWanted = list
+    .slice(0, reached + 2)
+    .flatMap(({ frame }) => (frame ? [frame] : []))
+    .join('|');
+  useEffect(() => {
+    if (!framesWanted) return;
+    let live = true;
+    const keys = framesWanted.split('|').map((scene) => {
+      const key = `frame:${projectId}:${version}:${scene}`;
+      void acquire(key, (signal) =>
+        controller.videoSceneFrame(projectId, scene, version, signal),
+      ).then((url) => {
+        if (live) setFrames((current) => ({ ...current, [key]: url }));
+      });
+      return key;
+    });
+    return () => {
+      live = false;
+      keys.forEach(release);
+    };
+  }, [controller, framesWanted, projectId, version]);
+
   const piece = list[Math.min(index, list.length - 1)];
   const source = piece?.ref ? urls[piece.ref] : '';
   const voiceUrl = piece?.voice ? urls[piece.voice] : '';
+  const picture = piece?.frame ? frames[frameKey(piece.frame)] : '';
 
   function next() {
     setElapsed(0);
-    if (index + 1 < list.length) setIndex(index + 1);
-    else {
+    if (index + 1 < list.length) {
+      setIndex(index + 1);
+      setReached(Math.max(reached, index + 1));
+    } else {
       setPlaying(false);
       setIndex(0);
     }
@@ -185,18 +228,22 @@ export function LivePreview({
       if (playing && voiceUrl) void line.play().catch(() => undefined);
       else line.pause();
     }
-    window.clearTimeout(still.current);
-    if (playing && piece && !source)
-      still.current = window.setTimeout(
-        next,
-        Math.min(STILL_SECONDS, (piece.end - piece.start) / piece.speed) * 1000,
-      );
-    return () => window.clearTimeout(still.current);
+    if (playing && piece && !source) {
+      const seconds = (piece.end - piece.start) / piece.speed;
+      setElapsed(0);
+      still.current = [
+        window.setTimeout(next, seconds * 1000),
+        window.setTimeout(() => setElapsed(CARD_SECONDS), CARD_SECONDS * 1000),
+      ];
+    }
+    return () => still.current.forEach((timer) => window.clearTimeout(timer));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [index, source, voiceUrl, playing]);
 
   if (!piece) return null;
-  const cardShown = piece.card && elapsed < CARD_SECONDS;
+  // A title card scene is its card, for as long as it lasts.
+  const cardShown = piece.card && (piece.titled || elapsed < CARD_SECONDS);
+  const loading = piece.ref || (piece.frame && picture === undefined);
   return (
     <div
       className="video-preview"
@@ -241,15 +288,26 @@ export function LivePreview({
               }}
               aria-label={`Scene ${index + 1}`}
             />
+          ) : picture ? (
+            <img
+              src={picture}
+              alt={`Scene ${index + 1}`}
+              decoding="async"
+              style={placed(piece.zoom, clip ?? shape, shape)}
+              onLoad={(event) => {
+                const { naturalWidth, naturalHeight } = event.currentTarget;
+                setClip(naturalHeight ? naturalWidth / naturalHeight : null);
+              }}
+            />
           ) : (
             <div
               className="video-preview-still"
               data-footage={piece.titled ? 'card' : undefined}
               aria-label={`Scene ${index + 1}`}
             >
-              {piece.ref
+              {loading
                 ? 'Loading…'
-                : !piece.card &&
+                : !piece.titled &&
                   'This scene’s video shows once the video is made.'}
             </div>
           )}

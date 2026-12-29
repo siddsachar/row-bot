@@ -10,8 +10,9 @@ gets the version's section, ending in a "For Hosts" section, when it has none.
 
 It also refreshes what the release bundles: the app catalog (the MCP Registry snapshot and its
 quality signals, then the directory checks), the published docs and the model capabilities.
-Signing the catalog pack is the owner's own step afterwards (scripts/catalog_pack.py), once per
-version: a cut whose catalog is already signed for it, as from the second candidate on, keeps it.
+While the app ships no catalog key, the catalog ships unsigned; --no-catalog keeps the one a release
+candidate was tested with. With a key, signing it is the owner's own step afterwards
+(scripts/catalog_pack.py), once per version, and a cut keeps a catalog already signed for its version.
 """
 
 from __future__ import annotations
@@ -168,7 +169,7 @@ def github_token() -> str:
 
 def catalog_is_signed(root: Path, version: str) -> bool:
     """Whether the catalog is already signed for this version, whole and recent enough to release."""
-    return subprocess.run([sys.executable, str(root / "scripts" / "catalog_pack.py"), "verify", "--version", version],  # noqa: S603
+    return subprocess.run([sys.executable, str(root / "scripts" / "catalog_pack.py"), "verify", "--signed", "--version", version],  # noqa: S603
                           cwd=root, capture_output=True, check=False).returncode == 0
 
 
@@ -192,7 +193,7 @@ def main(argv: list[str] | None = None) -> None:
                              "scripts/docs/publish.py and scripts/refresh_model_capabilities.py before the release-prep PR)")
     parser.add_argument("--no-catalog", action="store_true",
                         help="Don't refresh the app catalog now (docs/RELEASING.md has the commands; the release "
-                             "refuses a catalog that isn't refreshed and signed)")
+                             "refuses one that is incomplete or more than 30 days old)")
     args = parser.parse_args(argv)
     version = args.version
     validate_version(version)
@@ -222,9 +223,9 @@ def main(argv: list[str] | None = None) -> None:
     if signed:
         print("2. The app catalog is already signed for this version and is kept: sign it again only if a catalog file changes")
     else:
-        print("2. " + ("Refresh the app catalog (docs/RELEASING.md), then sign it" if args.no_catalog else "Sign the app catalog")
-              + " on the signing machine, once for this version and all its candidates: "
-                "`uv run python scripts/catalog_pack.py sign --key <the catalog key file>`")
+        print("2. " + ("Bring in this version's refreshed app catalog, or refresh it (docs/RELEASING.md)"
+                       if args.no_catalog else "Look at what changed in the app catalog")
+              + ". It ships unsigned while the app has no catalog key (docs/RELEASING.md)")
     print("3. Run `uv run python scripts/run_test_matrix.py pr` and open the release-prep PR (with the docs, the "
           "catalog files and src/row_bot/providers/model_capabilities.json)")
     print(f"4. After it merges and CI / ci-ok is green on the merge commit, tag it v{version},")

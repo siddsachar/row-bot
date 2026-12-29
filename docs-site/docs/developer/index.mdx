@@ -61,7 +61,7 @@ Nothing is read from folders above the one you chose, and `CLAUDE.md` imports (`
 ## The Developer Panel
 
 - **Changes** lists changed files with their diffs (unified or split), and the agent's own change sets, each marked reviewed or not reviewed, with **Undo** or **Ask Row-Bot to undo** in its **⋯** menu. **Earlier agent changes** open their saved diffs.
-- **Files** browses the folder and previews files.
+- **Files** browses the folder and previews files. A Markdown file shows formatted; **Show as text** shows its source, which is what **Edit file** changes.
 - **Run** lists the checks Row-Bot detected (such as tests and linters) with their last result, runs a command you type (such as `npm test`) as a reviewed command, shows running processes with their output, and stops them. Container changes waiting to be imported appear here too, each with its file count and when it was saved; commands Row-Bot runs for you show in the chat.
 - **Git** switches or creates branches, commits with a suggested message, pushes (which asks first), opens a pull request through the GitHub command-line tool, and creates a separate worktree for this conversation. **Suggest pull request text** describes the branch from its commits and files. Confirmations and results appear beside the button that asked. Row-Bot can open a pull request from the conversation too, as a draft by default; see [What asks in a code folder](/docs/chat/tools-approvals-and-terminal#what-asks-in-a-code-folder).
 - **Safety boundaries** shows what is allowed, what asks first and what is blocked here, where commands run, and whether the container has network access.
@@ -79,6 +79,8 @@ Nothing is read from folders above the one you chose, and `CLAUDE.md` imports (`
 ## Parallel Child Workspaces
 
 Writer ownership follows the resolved workspace folder. Children working in distinct folders or worktrees can edit concurrently, while writers aimed at the same folder are serialized to prevent overlapping changes. Changing only a shell working directory does not create an independent write boundary. Use a separate worktree or folder when two children genuinely need parallel write access.
+
+A worktree of its own is a folder in `.row-bot-worktrees`, beside your repository, on a new branch. Making one, or starting a child in a folder you haven't added to Row-Bot, follows the conversation's **Approvals**, with one card for both. See [What Asks In A Code Folder](/docs/chat/tools-approvals-and-terminal#what-asks-in-a-code-folder).
 
 ## Where Commands Run
 
@@ -135,5 +137,5 @@ Each connected editor shows when it was last used. **Disconnect** stops it reach
 - If an Agent folder assignment is rejected, confirm that the directory already exists and pass either that folder or an existing workspace ID, not both.
 - If a command asks for approval, read the exact command and folder before approving. In **Ask** mode, read-only commands such as `git status` run without asking, and so do the checks Row-Bot detected when the folder uses a container. In a bare Git repository those commands ask too. **Hands-off** doesn't ask, and Git leaves that repository alone; with a Git older than 2.38 Row-Bot doesn't run the command there.
 - Undo on a **Created code folder** card in the chat removes the folder only while it is still empty; once files are added, it keeps them and says so.
-- If a container import is offered, read the change on its card before you approve it. A long one goes on in **Details**. Links a container command made to places outside its copy are skipped, and the command's result names them.
+- If a container import is offered, read the change on its card before you approve it. A long one goes on in **Review**, where you approve it. Links a container command made to places outside its copy are skipped, and the command's result names them.
 - If Row-Bot says it doesn't change Git's own files, ask it to use Git for that change. It edits files such as `.gitignore`, `.gitattributes` and `.github` as usual.

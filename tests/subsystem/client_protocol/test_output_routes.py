@@ -140,3 +140,16 @@ def test_library_media_reads_a_page_at_a_time_and_the_next_page_follows_on(servi
         assert second["next"] is None
         # One chat's pane comes whole.
         assert len(_outputs(client, headers, conversation_id=chats["film"])["items"]) == 3
+
+
+def test_a_chats_first_page_lists_the_files_the_person_added(service, chats):
+    """Its details show them beside what it made, from the same read; Library's list keeps to what was made."""
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        chat = _outputs(client, headers, conversation_id=chats["film"])
+        everywhere = _outputs(client, headers)
+        working = _outputs(client, headers, conversation_id=chats["film"], show="working")
+
+    assert [item["file_name"] for item in chat["added"]] == ["Party guests £480 café.pdf"]
+    assert len(chat["added"]) == chat["counts"]["uploads"]
+    assert everywhere["added"] == [] and working["added"] == []

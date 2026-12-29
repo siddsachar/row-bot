@@ -167,6 +167,47 @@ def test_the_gate_refuses_a_development_or_changed_catalog(machine, key_file):
         release.verify_release("9.8.7")
 
 
+@pytest.fixture
+def no_key(machine, monkeypatch):
+    """The same checkout, of an app that ships no catalog key."""
+    monkeypatch.setattr(pack, "PUBLIC_KEYS", {})
+    return machine
+
+
+def test_without_a_key_the_gate_takes_a_whole_recent_catalog(no_key, capsys, monkeypatch):
+    assert release.verify_release("9.8.7", now=NOW + 30 * 86400) == {}
+    with pytest.raises(release.Refused, match="at most 30 days old"):
+        release.verify_release("9.8.7", now=NOW + 31 * 86400)
+    with pytest.raises(release.Refused, match="not a version"):
+        release.verify_release("latest", now=NOW)
+    # What a cut asks, to know whether to keep a catalog: there is no signature to keep it for.
+    with pytest.raises(release.Refused, match="not a signed, intact pack"):
+        release.verify_release("9.8.7", now=NOW, signed=True)
+    monkeypatch.setattr(release.time, "time", lambda: NOW)
+    assert release.main(["verify", "--version", "9.8.7"]) == 0
+    assert "not signed" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("part", "damage", "reason"), [
+    ("registry_snapshot.jsonl.xz", lambda data: data[:40], "do not load"),
+    ("registry_signals.json.xz", lambda data: registry_signals.encode(
+        captured_at=NOW, snapshot_digest="another", repositories={}, records={}), "another Registry snapshot"),
+    ("skills.json", lambda data: data.replace(b"\n", b"\r\n") + b"\r\n", "line endings"),
+])
+def test_without_a_key_the_gate_still_refuses_a_damaged_catalog(no_key, part, damage, reason):
+    path = pack.shipped(part)
+    path.write_bytes(damage(path.read_bytes()))
+    with pytest.raises(release.Refused, match=reason):
+        release.verify_release("9.8.7", now=NOW)
+
+
+def test_without_its_key_a_signed_catalog_is_refused(machine, key_file, monkeypatch):
+    release.sign(key_file, PASSPHRASE, now=NOW)
+    monkeypatch.setattr(pack, "PUBLIC_KEYS", {})
+    with pytest.raises(release.Refused, match="pack_signature_invalid"):
+        release.verify_release("9.8.7", now=NOW)
+
+
 def test_the_gates_command_fails_closed(machine, capsys):
     assert release.main(["verify", "--version", "9.8.7"]) == 1
     assert "Refused" in capsys.readouterr().err

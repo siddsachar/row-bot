@@ -344,13 +344,17 @@ def _staging(build: builds.Build, root: Path | None) -> tuple[Path, Path]:
     return staging, staging / "b"
 
 
+# The longest name among a Windows build's libraries: ggml's processor variants, each loaded to see which one fits.
+_LONGEST_LIBRARY = "ggml-cpu-sapphirerapids.dll"
+
+
 def check_start_paths(build: builds.Build, root: Path | None = None) -> None:
     """Before anything is downloaded: ``path_too_long_models`` or ``path_too_long_data`` (with
     ``fits_characters``, how long the folder's path may be) when Windows couldn't start the build's program."""
     from row_bot import windows_start_paths
 
-    programs = (_staging(build, root)[1] / build.executable, build_dir(build, root) / build.executable)
-    worst = windows_start_paths.excess(program=max(programs, key=lambda path: len(str(path))))
+    folder = max(_staging(build, root)[1], build_dir(build, root), key=lambda path: len(str(path)))
+    worst = windows_start_paths.excess(program=folder / build.executable, library=folder / _LONGEST_LIBRARY)
     if not windows_start_paths._WINDOWS or worst is None:
         return
     path, length, limit = worst

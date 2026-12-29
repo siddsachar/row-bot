@@ -645,7 +645,7 @@ it.each([
   },
 );
 
-it('folds the model, approvals and context usage into + on a one-line composer', async () => {
+it('folds the model and context usage into + on a narrow composer, where the level stays in sight', async () => {
   const anchor = { current: document.createElement('div') };
   document.body.append(anchor.current);
   render(
@@ -658,7 +658,7 @@ it('folds the model, approvals and context usage into + on a one-line composer',
     />,
   );
   expect(screen.queryByRole('button', { name: 'Model' })).toBeNull();
-  expect(screen.queryByRole('button', { name: /^Approvals/ })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Approvals: Ask' })).toBeEnabled();
   const more = await menu('Add files and more');
   expect(
     more.getByText('Context will appear after the next response'),

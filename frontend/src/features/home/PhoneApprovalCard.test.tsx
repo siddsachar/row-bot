@@ -1,10 +1,17 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import {
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ApprovalView, PendingApproval } from '../../api/types';
 import { OverlayProvider } from '../../ui/overlays';
 import { textRoom } from '../../../tests/text-room';
+import { usePendingApprovals } from '../shell/pending-approvals';
 import PhoneApprovalCard from './PhoneApprovalCard';
 
 // Approving from the phone's Home (D4) is security-sensitive: the card answers
@@ -160,6 +167,22 @@ it('says why when the answer is refused, and keeps both choices', async () => {
   expect(onChanged).not.toHaveBeenCalled();
 });
 
+it('looks at once whether an answer arrived when its own reply was lost (U37)', async () => {
+  runtime.intent.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+  runtime.pendingApprovals.mockResolvedValue({ schema_version: 1, items: [] });
+  // Home's list of what waits, which this card is in.
+  renderHook(() => usePendingApprovals(runtime.pendingApprovals));
+  show();
+  const before = runtime.pendingApprovals.mock.calls.length;
+  await userEvent.click(
+    await screen.findByRole('button', { name: 'Approve: Commit changes?' }),
+  );
+  await screen.findByRole('alert');
+  // Answered, it is off the list; it is never answered again by itself.
+  expect(runtime.pendingApprovals.mock.calls.length).toBeGreaterThan(before);
+  expect(runtime.intent).toHaveBeenCalledTimes(1);
+});
+
 it('a tap on the card opens its own card in a sheet with the other choices', async () => {
   show();
   await screen.findByRole('button', { name: 'Approve: Commit changes?' });
@@ -237,6 +260,16 @@ it('Review wins over Download when the text is cut; Not now stays', async () => 
     { decision: 'reject', nonce: 'nonce-7' },
     'rev-7',
   );
+});
+
+it('Review stands in for Approve while the card doesn’t have all of it, such as a file’s change; Deny stays', async () => {
+  runtime.approval.mockResolvedValue(view({ cut: true }));
+  show();
+  expect(
+    await screen.findByRole('button', { name: /^Review: / }),
+  ).toBeEnabled();
+  expect(screen.queryByRole('button', { name: /^Approve: / })).toBeNull();
+  expect(screen.getByRole('button', { name: /^Deny: / })).toBeEnabled();
 });
 
 it('a press measures again: text that was cut since is not approved', async () => {

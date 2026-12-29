@@ -295,11 +295,14 @@ def detect_container_runtime() -> SandboxProbe:
 
 
 def sandbox_shadow_path(workspace_id: str) -> pathlib.Path:
-    """The sandbox's copy of a workspace: ``<workspace id>/w``, short so that Windows can start Docker and Git in
-    it from a deep data folder. A copy made by 5.5 or earlier, one folder deeper, is kept and used where it is."""
+    """The sandbox's copy of a workspace, where 5.5 has it too: both versions then see the same changes, and the
+    container they share has them. From a deep data folder it is ``<workspace id>/w``, short so that Windows can start
+    Docker and Git in it."""
+    from row_bot.windows_start_paths import leaves_room
+
     digest = hashlib.sha1(workspace_id.encode("utf-8")).hexdigest()[:12]
-    earlier = SANDBOX_ROOT / workspace_id / digest / "workspace"
-    return earlier if earlier.is_dir() else SANDBOX_ROOT / workspace_id / "w"
+    longer, short = SANDBOX_ROOT / workspace_id / digest / "workspace", SANDBOX_ROOT / workspace_id / "w"
+    return longer if longer.is_dir() or (not short.is_dir() and leaves_room(longer)) else short
 
 
 def _check_shadow_start(shadow: pathlib.Path) -> None:
@@ -1175,11 +1178,25 @@ def _ensure_shadow_workspace(workspace: DeveloperWorkspace) -> tuple[str, pathli
     _check_shadow_start(shadow)
     if not shadow.exists():
         _prepare_shadow_workspace(workspace.id, host_root)
+    from row_bot.data_paths import private_data_in
+
+    for private in private_data_in(host_root):  # Left out of a copy that is there already too.
+        if (kept := shadow / private.relative_to(host_root)).is_dir():
+            _safe_rmtree(kept)
+        elif kept.is_file():  # Where a program keeps a sign-in, in a sandbox.
+            kept.unlink()
     return sandbox_container_name(workspace.id), shadow
 
 
-def _copy_ignore(_directory: str, names: list[str]) -> set[str]:
-    return {name for name in names if name in _COPY_SKIP_DIRS}
+def _copy_ignore(directory: str, names: list[str]) -> set[str]:
+    """What a container's copy leaves out: large folders tools make again, and Row-Bot's private data, whether it lies
+    in the code folder (the whole home folder, say) or a link there leads to it."""
+    from row_bot.data_paths import is_private_data_path, private_data_in
+
+    here = pathlib.Path(directory).resolve()
+    private = set(private_data_in(here))
+    return {name for name in names if name in _COPY_SKIP_DIRS or here / name in private or (
+        ((here / name).is_symlink() or (here / name).is_junction()) and is_private_data_path(here / name))}
 
 
 def _friendly_docker_error(message: str) -> str:

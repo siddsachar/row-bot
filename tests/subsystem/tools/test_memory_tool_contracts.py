@@ -6,7 +6,7 @@ from types import ModuleType
 
 import pytest
 
-from tests.fixtures.memory_stack import fresh_memory_stack
+from tests.fixtures.memory_stack import chat_turn, fresh_memory_stack
 
 
 pytestmark = pytest.mark.subsystem
@@ -76,14 +76,15 @@ def test_memory_tool_save_list_update_delete_uses_isolated_memory_store(tmp_path
     updated = memory_tool._save_memory("project", "Atlas Tool", "Atlas has a timeline and launch plan.", "atlas")
     listed = json.loads(memory_tool._list_memories("project"))
     memory_id = listed[0]["id"]
-    update_result = memory_tool._update_memory(
-        memory_id,
-        "Atlas launch plan moved to Friday.",
-        subject="Atlas Launch Tool",
-        entity_type="project",
-        aliases="Launch Atlas",
-        tags="launch,atlas",
-    )
+    with chat_turn(memory_tool._list_memories("project")):
+        update_result = memory_tool._update_memory(
+            memory_id,
+            "Atlas launch plan moved to Friday.",
+            subject="Atlas Launch Tool",
+            entity_type="project",
+            aliases="Launch Atlas",
+            tags="launch,atlas",
+        )
 
     assert "Memory saved successfully" in saved
     assert "Memory updated (merged with an existing one)" in updated
@@ -162,7 +163,8 @@ def test_memory_tool_saves_without_a_local_search_model_and_indexes_later(
         "fact": 1, "action": "update", "memory_id": memory_id,
         "text": "The user prefers oolong tea, brewed at 90 degrees."}]}))
     merged = memory_tool._save_memory("preference", "Tea Tool", "The user brews it at 90 degrees.")
-    updated = memory_tool._update_memory(memory_id, "The user prefers oolong tea brewed at 90 degrees.")
+    with chat_turn(merged):
+        updated = memory_tool._update_memory(memory_id, "The user prefers oolong tea brewed at 90 degrees.")
 
     assert saved.startswith("Memory saved successfully")
     assert merged.startswith("Memory updated (merged with an existing one)")

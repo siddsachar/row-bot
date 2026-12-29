@@ -183,7 +183,7 @@ it('counts what Row-Bot learned from the chat first, forgets it reviewed, and Un
       .map((li) => li.textContent),
   ).toEqual(['Budget', 'Rent', 'Savings goal', 'Bank', 'Tax', 'and 2 more']);
   expect(confirm).toHaveTextContent(
-    '1 memory first learned elsewhere and updated in this chat stays.',
+    '1 memory updated in this chat also holds what was learned elsewhere, so it stays.',
   );
   expect(confirm).toHaveTextContent(
     '3 memories saved by Row-Bot before 5.6 don’t record their chat.',

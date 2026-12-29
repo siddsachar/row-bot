@@ -7,11 +7,11 @@ voice cleaned and b-roll laid over it, and ``moments`` finds a clip's shots and 
 speech, with a frame of each, so Row-Bot can cut to "the funny bits".
 the tool waits a little, then the chat's card shows its progress with Stop and, once it is
 saved, the video with a player. Results go to the conversation's files (new files, so nothing
-is replaced and nothing asks); ``save`` copies a finished one into the workspace folder, where
-replacing a file asks first.
+is replaced and nothing asks); ``save`` copies a finished one into the workspace folder, by
+the approval level as every tool's files there.
 
 Approvals: downloading ffmpeg the first time (a network download, by the approval level), the
-local speech model the first time an edit hears what's said, and replacing a workspace file. Reading the chat's files and the
+local speech model the first time an edit hears what's said, and saving or replacing a workspace file. Reading the chat's files and the
 workspace, and running ffmpeg on them, needs none.
 """
 
@@ -298,6 +298,15 @@ def _write_file(target: Path, data: bytes, *, replace: bool) -> None:
         partial.unlink(missing_ok=True)
 
 
+def _size_of(ref: str) -> int | None:
+    from row_bot.application.attachments import AttachmentError, read_attachment
+
+    try:
+        return len(read_attachment(ref)[1])
+    except (AttachmentError, OSError):
+        return None  # Saving it says so.
+
+
 def _save(edit_id: str, path: str) -> str:
     from row_bot.application.attachments import AttachmentError, read_attachment
     from row_bot.media_sources import SourceError, workspace, workspace_target
@@ -325,19 +334,37 @@ def _save(edit_id: str, path: str) -> str:
         targets = [(workspace_target(place.root, relative), ref) for relative, ref in files]
     except SourceError as exc:
         return str(exc)
+    from row_bot.tools import filesystem_tool
+
     existing = [relative for (_target, relative, exists), _ref in targets if exists]
+    first = targets[0][0][1]
+    # What is in it isn't shown, and its card says so, as a new PDF's or picture's does.
+    try:
+        change = filesystem_tool.made_files(
+            first if len(targets) == 1 else f"{Path(first).parent.as_posix()} ({len(targets)} pictures)",
+            [(target, relative) for (target, relative, _exists), _ref in targets], tool="edit_video",
+            what=("new pictures" if len(targets) > 1 else "a new picture" if edit.kind == "frames"
+                  else "a new GIF" if edit.mime_type == "image/gif" else "a new video"),
+            covers=[ref for _target, ref in targets],
+            sizes=lambda: [_size_of(ref) for _target, ref in targets] if edit.kind == "frames" else [edit.size_bytes])
+    except OSError:
+        return f"{existing[0] if existing else first} can't be read, so nothing was saved. Choose a new name."
     line = ""
     if existing:
         total = edit.size_bytes if edit.kind == "video" else 0
-        refusal, line = approval_check(
-            _replace_approval(existing[0] if len(existing) == 1 else str(path), len(existing),
-                              size_words(total) if total else f"{len(existing)} pictures"),
+        refusal, line = filesystem_tool.ask_showing(change, _replace_approval(
+            existing[0] if len(existing) == 1 else str(path), len(existing),
+            size_words(total) if total else f"{len(existing)} pictures"), lambda card: approval_check(
+            card,
             risks=("overwrites an existing file in the workspace",),
             blocked_message=f"{BLOCKED_PREFIX}Replacing a file needs approval, and this chat is on Block. Choose a new name.",
             cancelled_message="The person didn't allow replacing the file; nothing was saved.",
-        )
+        ))
         if refusal:
             return refusal
+    # A new file asks as every tool's new files do: on Ask, not on Auto or Hands-off, and never on Block.
+    elif refusal := filesystem_tool.change_refusal(change):
+        return refusal
     written: list[str] = []
     for (target, relative, exists), ref in targets:
         try:

@@ -2,6 +2,7 @@ import { formatBytes } from '../shell/MediaPreview';
 import { useId, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Check, FileUp, Plus, X } from 'lucide-react';
 import { Button, ErrorState, IconButton } from '../../ui/primitives';
+import { MAY_BE_SAVED } from '../../api/behind-page';
 import { clientError } from '../../api/errors';
 import { plural } from '../home/home-format';
 import { useTouchFirst } from '../../ui/use-media';
@@ -259,6 +260,19 @@ export function createDocumentUploadsSession(
           await read(() => transport.receipt(attempt!.command.command_id)),
         );
       }, true),
+    /** The files stay chosen; an upload that waited for its answer is let go of, never sent again by itself. */
+    signedOut() {
+      epoch += 1;
+      operation = null;
+      attempt = null;
+      emit({
+        review: null,
+        receipt: null,
+        busy: false,
+        pending: false,
+        error: state.pending ? MAY_BE_SAVED : '',
+      });
+    },
     purge() {
       epoch += 1;
       attempt = null;

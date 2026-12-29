@@ -217,6 +217,24 @@ def test_the_sweep_takes_what_is_kept_of_documents_that_are_gone(chat, knowledge
     assert _kept() == [(thread, "doc-garden")]
 
 
+def test_the_sweep_takes_what_a_chat_deleted_in_5_5_kept_of_a_document(chat, knowledge) -> None:
+    from row_bot import conversation_documents, document_reading, kept_copies, threads
+
+    thread, _, _ = chat
+    gone = threads.create_thread("Private", seed_default_skills=False)
+    for name in (thread, gone):
+        document_reading._save(name, "doc-lease", "key", 0, "Deadline: March 1.")
+        conversation_documents.point_at(name, ["doc-lease"])
+    with sqlite3.connect(threads.DB_PATH) as conn:  # 5.5 deletes a chat without knowing of these.
+        conn.execute("DELETE FROM thread_meta WHERE thread_id = ?", (gone,))
+    conn.close()
+
+    kept_copies._sweep_documents()
+
+    assert _kept() == [(thread, "doc-lease")]
+    assert conversation_documents.picks(gone) == [] and conversation_documents.picks(thread) == ["doc-lease"]
+
+
 def test_a_cloud_model_asks_once_a_chat_with_the_number_of_reads_and_a_local_one_never(chat, monkeypatch) -> None:
     from row_bot.tools import approval_gate
 

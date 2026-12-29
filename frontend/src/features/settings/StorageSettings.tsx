@@ -232,7 +232,11 @@ export function DownloadsLocation({
         <SettingsItem
           icon={<Folder size={16} aria-hidden />}
           tone="neutral"
-          label={<span title={view.path}>{shortPath(view.path)}</span>}
+          label={
+            <span className="downloads-location-path" title={view.path}>
+              {shortPath(view.path)}
+            </span>
+          }
           help={`${diskWords(view.size_bytes)} · ${diskWords(view.free_bytes)} free${view.drive ? ` on ${view.drive}` : ''}`}
           status={
             view.shared_from_host ? (

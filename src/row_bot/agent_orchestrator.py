@@ -3288,10 +3288,16 @@ def _default_retry_executor(
     member: dict[str, Any],
     explicit_resume: bool,
 ) -> dict[str, Any]:
-    from row_bot import agent_runner
-    from row_bot.agent_runs import get_agent_run
+    from row_bot import agent_runner, workflow_levels
+    from row_bot.agent_runs import get_agent_run, level_to_resume_on
+    from row_bot.approval_policy import stricter_approval_mode
 
     original = get_agent_run(str(member["run_id"])) or {}
+    # At most the level it had, its conversation's now, and that of the tool call that asks for it again.
+    parent_thread_id = str(original.get("parent_thread_id") or "")
+    level = level_to_resume_on(parent_thread_id, original.get("approval_mode") or orchestration.get("approval_mode"))
+    if here := workflow_levels.chat_level():
+        level = stricter_approval_mode(level, here)
     developer_workspace_id = str(original.get("workspace_id") or "")
     if str(original.get("workspace_mode") or "") == "worktree":
         try:
@@ -3307,7 +3313,7 @@ def _default_retry_executor(
     turn = ((orchestration.get("continuation_state_json") or {}).get("config") or {}).get("configurable") or {}
     return agent_runner.spawn_agent_run(
         str(original.get("prompt") or ""),
-        parent_thread_id=str(original.get("parent_thread_id") or ""),
+        parent_thread_id=parent_thread_id,
         parent_run_id=str(original.get("parent_run_id") or ""),
         parent_message_id=str(original.get("parent_message_id") or ""),
         profile=str(original.get("profile_id") or original.get("profile_slug") or "worker"),
@@ -3316,7 +3322,7 @@ def _default_retry_executor(
         context_mode=str(original.get("context_mode") or "focused"),
         enabled_tool_names=list(original.get("tools_override") or []),
         model_override=str(original.get("model_override") or orchestration.get("model_ref") or ""),
-        approval_mode=str(original.get("approval_mode") or orchestration.get("approval_mode") or ""),
+        approval_mode=level,
         developer_workspace_id=developer_workspace_id,
         workspace_mode=str(original.get("workspace_mode") or ""),
         use_worktree=str(original.get("workspace_mode") or "") == "worktree",
@@ -3328,17 +3334,18 @@ def _default_retry_executor(
         app_scope=original.get("app_scope_json") or None,  # The original message's focus, not this thread's.
         person_rules=turn.get("person_rules") or {},
         turn_kind=str(turn.get("turn_kind") or ""),
+        level_limit=str(turn.get("level_limit") or ""),
         wait=False,
     )
 
 
-def retry_member(
+def member_to_retry(
     run_id: str,
     *,
     explicit_resume: bool = False,
     force: bool = False,
-) -> dict[str, Any]:
-    """Create one auditable replacement run while retaining the failed attempt."""
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    """The run's place in its orchestration, that, and the run; OrchestrationError when it can't be tried again."""
 
     member = get_member_for_run(run_id)
     if not member:
@@ -3355,6 +3362,18 @@ def retry_member(
         raise OrchestrationError("This failure is not safe to retry automatically.")
     if not explicit_resume and int(member.get("attempt") or 1) >= 2:
         raise OrchestrationError("The transient retry has already been used.")
+    return member, orchestration, run
+
+
+def retry_member(
+    run_id: str,
+    *,
+    explicit_resume: bool = False,
+    force: bool = False,
+) -> dict[str, Any]:
+    """Create one auditable replacement run while retaining the failed attempt."""
+
+    member, orchestration, run = member_to_retry(run_id, explicit_resume=explicit_resume, force=force)
     conn = _conn()
     try:
         conn.execute(

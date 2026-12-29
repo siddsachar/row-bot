@@ -14,6 +14,27 @@ import BuddyPanel, {
 import type { BuddySnapshot, BuddyPack } from '../shell/BuddyControls';
 import type { HatchRequest, HatchResult } from '../shell/BuddyHatch';
 
+it('after a new sign-in keeps what was typed and never makes a Buddy again by itself', async () => {
+  const api = transport();
+  vi.mocked(api.execute).mockRejectedValue(new Error('lost acknowledgement'));
+  const session = createBuddyPanelSession(api, () => {});
+  await session.load();
+  session.hatchEditor.get('prompt', '');
+  session.hatchEditor.set('prompt', 'A small otter');
+  await expect(
+    session.save({ display_name: 'Pip' }, snapshot.revision),
+  ).rejects.toThrow();
+  expect(session.getSnapshot().pending).toBe(true);
+  session.signedOut();
+  expect(session.getSnapshot()).toMatchObject({
+    pending: false,
+    error: expect.stringContaining('may already be saved'),
+  });
+  expect(session.hatchEditor.get('prompt', '')).toBe('A small otter');
+  await session.load();
+  expect(api.execute).toHaveBeenCalledOnce();
+});
+
 it('retains unsent preference and Hatch drafts across panel remount and purges them on auth loss', async () => {
   const session = createBuddyPanelSession(transport(), () => {});
   const props = {

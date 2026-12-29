@@ -11,8 +11,8 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field, model_validator
 
-from row_bot import agent_runner
-from row_bot.approval_policy import stricter_approval_mode
+from row_bot import agent_runner, workflow_levels
+from row_bot.approval_policy import normalize_approval_mode, stricter_approval_mode
 from row_bot.agent_profiles import (
     duplicate_agent_profile,
     list_agent_profiles,
@@ -27,6 +27,7 @@ from row_bot.agent_runs import (
     get_agent_run,
     list_agent_runs,
 )
+from row_bot.refusals import BLOCKED_PREFIX
 from row_bot.tool_outputs import compact_json, drop_empty
 from row_bot.tools import registry
 from row_bot.tools.base import BaseTool
@@ -56,6 +57,7 @@ _PARENT_CONFIGURABLE_KEYS = {
     "developer_workspace_id",
     "external_discovery_active",
     "generation_id",
+    "level_limit",
     "model_override",
     "person_rules",
     "plugin_id",
@@ -390,6 +392,27 @@ class _AgentPromoteInput(BaseModel):
     target: Literal["profile", "workflow"] = Field(default="profile", description="What to promote it into.")
 
 
+def _start_refusal(folder: Any, objective: str, profile: str, workspace_mode: str, *, wait: bool,
+                   parent_thread_id: str, level: str) -> str:
+    """Ask before a helper starts in a folder that isn't the person's, or in its own Git copy: why it may not, or ""."""
+    from pathlib import Path
+
+    from row_bot.developer import folder_access, storage, worktrees
+
+    parent = agent_runner._parent_thread_defaults(parent_thread_id)
+    workspace_id = folder.workspace_id if folder else str(parent["developer_workspace_id"] or "")
+    workspace = storage.get_workspace(workspace_id) if workspace_id else None
+    path = folder.path if folder else Path(workspace.path) if workspace else None
+    copy_of = None
+    if path is not None and agent_runner.gets_own_copy(
+            profile=profile, workspace_mode=workspace_mode, orchestrated=not wait,
+            level=normalize_approval_mode(level or parent["approval_mode"]), folder=str(path)):
+        source = storage.get_workspace(worktrees.project_of_workspace(workspace_id)) if workspace_id else None
+        copy_of = Path(source.path) if source else path
+    return folder_access.refusal(tool="delegate_work", starting="a helper", task=objective,
+                                 new_folder=None if folder is None or folder.known else folder.path, copy_of=copy_of)
+
+
 def _delegate_work(
     objective: str,
     profile: str = "",
@@ -416,23 +439,13 @@ def _delegate_work(
     # top-level chat calls have no active run id and retain the explicit value.
     parent_run_id = str(runtime.get("agent_run_id") or parent_run_id or "")
     enabled_tool_names = list(runtime.get("enabled_tool_names") or ())
-    # One field for the helper's folder: a path (it has a separator or starts with ~) is registered as a
-    # code folder of its own; anything else is a code folder id.
-    folder = str(code_folder or "").strip()
-    developer_workspace_id = ""
-    if folder and (any(mark in folder for mark in ("/", "\\")) or folder.startswith("~")):
-        try:
-            from row_bot.developer.storage import add_or_update_local_workspace
+    # One field for the helper's folder: a path (it has a separator or starts with ~) or a code folder's id.
+    from row_bot.developer import folder_access
 
-            developer_workspace_id = add_or_update_local_workspace(folder).id
-        except Exception as exc:
-            return _json_response({
-                "ok": False,
-                "message": str(exc),
-                "run": {},
-            })
-    elif folder:
-        developer_workspace_id = folder
+    try:
+        folder = folder_access.find(code_folder, parent_thread_id) if str(code_folder or "").strip() else None
+    except Exception as exc:
+        return _json_response({"ok": False, "message": str(exc), "run": {}})
     parent_model_ref = str(runtime.get("model_override") or "").strip()
     if not parent_model_ref:
         try:
@@ -464,6 +477,11 @@ def _delegate_work(
         from row_bot.models import NO_MODEL_CHOSEN
 
         return _json_response({"ok": False, "message": NO_MODEL_CHOSEN, "run": {}})
+    # The one card, before anything is made: outside a "try", as the pause for the person's answer is an exception.
+    if refused := _start_refusal(folder, objective, profile, workspace_mode, wait=wait, parent_thread_id=parent_thread_id,
+                                 level=str(runtime.get("approval_mode") or "")):
+        return _json_response({"ok": False, "message": refused, "run": {}})
+    developer_workspace_id = folder_access.register(folder) if folder else ""
     orchestration: dict[str, Any] = {}
     if not wait:
         try:
@@ -803,7 +821,33 @@ def _agent_profile_save(
     return _json_response({"ok": True, "profile": _public_profile(profile)})
 
 
+def _saves_a_looser_workflows_agent(given: dict[str, Any]) -> tuple[str, str, str] | None:
+    """The person's own card when a workflow looser than this chat works as the agent being changed."""
+    said = workflow_levels.agent_card(str(given.get("slug") or given.get("display_name") or ""), given)
+    return (*said, "A workflow looser than this chat works as this agent, so only you can say yes.") if said else None
+
+
+_agent_profile_save.row_bot_asks_person = _saves_a_looser_workflows_agent
+
+
+def _too_strict_to_message(run_id: str, orchestration_id: str) -> bool:
+    """Whether an agent this message is for runs at a looser level than this turn may pass words on to."""
+    from row_bot.agent_orchestrator import list_members
+    from row_bot.turn_limits import too_strict_for
+
+    wanted = [run_id] if not orchestration_id else [
+        str(member["run_id"]) for member in list_members(orchestration_id, include_runs=False)
+        if not run_id or member["run_id"] == run_id]
+    runs = [run for run in map(get_agent_run, wanted) if run and run.get("status") not in TERMINAL_STATUSES]
+    return any(too_strict_for(str(run.get("approval_mode") or ""), str(run.get("parent_thread_id") or ""))
+               for run in runs)
+
+
 def _agent_message(run_id: str = "", message: str = "", orchestration_id: str = "") -> str:
+    if (run_id or orchestration_id) and _too_strict_to_message(run_id, orchestration_id):
+        return (f"{BLOCKED_PREFIX}that agent runs at a looser level than this turn, so this turn doesn't message it. "
+                "Don't try for it in another way. Say in your reply what it should know, or start an agent of your own "
+                "with delegate_work: it runs at this turn's level.")
     if orchestration_id:
         try:
             from row_bot.agent_orchestrator import message_orchestration
@@ -843,9 +887,28 @@ def _agent_message(run_id: str = "", message: str = "", orchestration_id: str = 
 
 
 def _agent_retry(run_id: str) -> str:
-    try:
-        from row_bot.agent_orchestrator import retry_member
+    from row_bot.agent_orchestrator import member_to_retry, retry_member
+    from row_bot.developer import folder_access, worktrees
 
+    # The same folder and copy as before, asked about as when a helper starts: that yes was for the first one.
+    try:
+        member_to_retry(run_id, force=True)
+        run = get_agent_run(run_id) or {}
+        own_copy = str(run.get("workspace_mode") or "") == "worktree"
+        workspace_id = str(run.get("workspace_id") or "")
+        if own_copy:
+            workspace_id = worktrees.project_of_workspace(workspace_id)
+        folder = (folder_access.find(workspace_id, str(_runtime_context().get("thread_id") or ""))
+                  if workspace_id else None)
+    except Exception as exc:
+        return _json_response({"ok": False, "message": str(exc), "run": {}})
+    if folder and (refused := folder_access.refusal(
+            tool="delegate_work", starting="a helper", task=str(run.get("prompt") or ""),
+            new_folder=None if folder.known else folder.path, copy_of=folder.path if own_copy else None)):
+        return _json_response({"ok": False, "message": refused, "run": {}})
+    try:
+        if folder:
+            folder_access.register(folder)
         run = retry_member(run_id, force=True)
         return _json_response({
             "ok": bool(run),
@@ -897,21 +960,27 @@ def _agent_promote(run_id: str, target: str = "profile") -> str:
             "",
             "Produce a fresh result for the same kind of request. Preserve the source run's safety and profile constraints.",
         ])
-        task_id = tasks_db.create_task(
-            name=f"Promoted {run.get('display_name') or run_id}",
-            description=(
-                "Promoted from completed Agent Run "
-                f"{run_id}. Review before enabling or scheduling."
-            ),
-            icon="hub",
-            prompts=["\n".join(prompt_lines)],
-            model_override=str(run.get("model_override") or "") or None,
-            # A promoted workflow runs on Auto at most: Hands-off is the person's choice.
-            safety_mode=stricter_approval_mode(run.get("approval_mode") or "block", "auto"),
-            agent_profile_id=profile_ref or None,
-            enabled=False,
-            apply_default_skills=False,
-        )
+        # At most the run's own level, this chat's and Auto: Hands-off is the person's choice.
+        level = stricter_approval_mode(run.get("approval_mode") or "block",
+                                       stricter_approval_mode(workflow_levels.chat_level() or "auto", "auto"))
+        new_id = uuid.uuid4().hex[:12]
+        # Made switched off: nothing runs until it is switched on or started, which is asked about by itself.
+        with workflow_levels.approved({new_id: level}):
+            task_id = tasks_db.create_task(
+                task_id=new_id,
+                name=f"Promoted {run.get('display_name') or run_id}",
+                description=(
+                    "Promoted from completed Agent Run "
+                    f"{run_id}. Review before enabling or scheduling."
+                ),
+                icon="hub",
+                prompts=["\n".join(prompt_lines)],
+                model_override=str(run.get("model_override") or "") or None,
+                safety_mode=level,
+                agent_profile_id=profile_ref or None,
+                enabled=False,
+                apply_default_skills=False,
+            )
         task = tasks_db.get_task(task_id)
         workflow = _public_workflow(task)
         # The message quotes the child's summary: shown fenced, as data for review.

@@ -75,7 +75,7 @@ def _steps(monkeypatch, *, fail: str = "", signed: bool = False) -> list[tuple[l
 
     def run(command, **options):
         if command[2:3] == ["verify"]:
-            assert command[3:] == ["--version", "9.8.7"] and not started
+            assert command[3:] == ["--signed", "--version", "9.8.7"] and not started
             return subprocess.CompletedProcess(command, 0 if signed else 1)
         environment = options.get("env")
         started.append(([Path(command[1]).name, *command[2:]],
@@ -95,7 +95,7 @@ def test_a_cut_refreshes_the_registry_then_its_signals_then_checks_the_catalog(c
     assert started == [(["build_mcp_registry_snapshot.py", "--sync", "--no-capture"], ""),
                        (["build_catalog_signals.py"], "fixture-token"), (["trim_catalog.py"], ""),
                        (["catalog_pack.py", "develop"], ""), (["catalog_pack.py", "check"], "")]
-    assert "catalog_pack.py sign --key" in capsys.readouterr().out  # The owner's step: a cut never signs.
+    assert "Look at what changed in the app catalog" in capsys.readouterr().out
 
 
 def test_a_cut_keeps_a_catalog_already_signed_for_its_version(checkout: Path, monkeypatch, capsys) -> None:

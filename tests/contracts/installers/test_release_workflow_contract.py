@@ -49,13 +49,13 @@ def test_the_gate_refuses_unwritten_release_notes_before_anything_builds() -> No
     assert notes[0]["if"] == "${{ !inputs.dry_run }}"
 
 
-def test_the_gate_refuses_an_unsigned_catalog_and_holds_no_key() -> None:
-    """The catalog pack is signed on the owner's machine; the release only checks it, with the public key (Apps WP5)."""
+def test_the_gate_refuses_a_catalog_that_cannot_ship_and_holds_no_key() -> None:
+    """A dry run rehearses the check and only warns. A catalog key is only ever on the owner's machine (Apps WP5)."""
     job = _workflow("release.yml")["jobs"]["release-gate"]
     (step,) = [step for step in job["steps"] if "scripts/catalog_pack.py" in str(step.get("run", ""))]
     assert "catalog_pack.py verify --version" in step["run"]
-    assert step["if"] == "${{ !inputs.dry_run }}"  # Nothing else skips it.
-    assert "env" not in step and "continue-on-error" not in step
+    assert "if" not in step and "env" not in step  # Nothing skips it.
+    assert step["continue-on-error"] == "${{ inputs.dry_run }}"
     for path in Path(".github/workflows").glob("*.yml"):
         text = path.read_text(encoding="utf-8")
         assert "catalog_pack.py sign" not in text and "catalog_pack.py new-key" not in text, path.name

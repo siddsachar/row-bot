@@ -116,6 +116,37 @@ def shorter_refusal(path: str, old: bytes, text: str, *, edit_with: str) -> str:
 def apply_edits(data: bytes, edits: Sequence[Edit]) -> tuple[bytes, str]:
     """The file with every edit made, and what changed in words. Raises ``EditError``, saying which edits can't be
     made, and then none is. Each old_text is looked for in the file as it was, so edits don't depend on their order."""
+    text, bom, codec, spans = _placed(data, edits)
+    parts: list[str] = []
+    changed: list[tuple[int, int]] = []
+    line, position = 1, 0
+    for start, end, new, _number in spans:
+        line += _breaks(text[position:start])
+        last = line + _breaks(new)
+        changed.append((line, last - 1 if last > line and new.endswith(("\n", "\r")) else last))
+        line = last
+        parts += [text[position:start], new]
+        position = end
+    result = "".join([*parts, text[position:]])
+    return bom + result.encode(codec, "surrogateescape"), (
+        f"Lines changed: {_ranges(changed[:20], len(changed) - 20)}. {counts(line_count(text), line_count(result))}")
+
+
+def edited_lines(data: bytes, edits: Sequence[Edit]) -> list[str]:
+    """Every line the edits change, whole, as it is now: what a yes to them is about, wherever else the file changes.
+    Raises ``EditError`` as ``apply_edits`` does."""
+    text, _bom, _codec, spans = _placed(data, edits)
+    lines = []
+    for start, end, _new, _number in spans:
+        until = min((at for at in (text.find("\n", max(start, end - 1)), text.find("\r", max(start, end - 1))) if at >= 0),
+                    default=len(text))
+        lines.append(text[max(text.rfind("\n", 0, start), text.rfind("\r", 0, start)) + 1:until])
+    return lines
+
+
+def _placed(data: bytes, edits: Sequence[Edit]) -> tuple[str, bytes, str, list[tuple[int, int, str, int]]]:
+    """The file's text, byte order mark and codec, and where each edit goes in it, in order: (start, end, new text,
+    the edit's number)."""
     if is_binary(data):
         raise EditError("it isn't a text file")
     text, bom, codec = decode(data)
@@ -152,20 +183,7 @@ def apply_edits(data: bytes, edits: Sequence[Edit]) -> tuple[bytes, str]:
                 break
     if problems:
         raise EditError(" ".join(problems))
-
-    parts: list[str] = []
-    changed: list[tuple[int, int]] = []
-    line, position = 1, 0
-    for start, end, new, _number in spans:
-        line += _breaks(text[position:start])
-        last = line + _breaks(new)
-        changed.append((line, last - 1 if last > line and new.endswith(("\n", "\r")) else last))
-        line = last
-        parts += [text[position:start], new]
-        position = end
-    result = "".join([*parts, text[position:]])
-    return bom + result.encode(codec, "surrogateescape"), (
-        f"Lines changed: {_ranges(changed[:20], len(changed) - 20)}. {counts(line_count(text), line_count(result))}")
+    return text, bom, codec, spans
 
 
 def replaced_counts(old: bytes, text: str) -> str:

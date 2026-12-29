@@ -43,7 +43,7 @@ from row_bot.hosting import on_server, where_row_bot_runs
 from row_bot.integrations.safe import TtlCache, fetch
 from row_bot.mcp_client import package_check
 from row_bot.package_files import contained_path, package_tree, relative_package_path
-from row_bot.windows_start_paths import StartPathTooLong, advice, check_start
+from row_bot.windows_start_paths import StartPathTooLong, advice, check_start, managed_python
 
 if TYPE_CHECKING:
     from row_bot.mcp_client.bundles import Bundle
@@ -386,6 +386,13 @@ def python_download(cfg: dict) -> str:
     return f"Python {PYTHON} the first time (about {25 if sys.platform in {'win32', 'darwin'} else 35} MB)"
 
 
+def _check_python() -> None:
+    """Before uv downloads it: could Windows start Row-Bot's own Python for packages, and load its libraries?"""
+    from row_bot.mcp_client.requirements import runtimes_dir
+
+    check_start("the Python this package needs", **managed_python(runtimes_dir() / "uv-python", PYTHON))
+
+
 def _venv_python(venv: Path) -> Path:
     return venv / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
 
@@ -394,6 +401,7 @@ def _pypi_lock(cfg: dict, check: Callable[[], None]) -> dict:
     spec, entry, _args = _pypi(cfg)
     uv = _uv()
     staging = _staging_folder()
+    _check_python()
     check_start("the Python that checks this package", program=_venv_python(staging / "venv"))
     staging.mkdir(parents=True)
     try:
@@ -648,6 +656,7 @@ def inspect(owner_id: str, cfg: dict, lock: dict | None = None, *, check: Callab
     preview_id = uuid4().hex[:12]
     root = _folder(preview_id)
     if lock["kind"] == "pypi":  # Its program, and the Python uv starts while it installs.
+        _check_python()
         for program in (_venv_python(root / "site"), root / _pypi_entry(lock["entry"])):
             check_start("this package", program=program)
     root.mkdir(parents=True)
@@ -744,6 +753,7 @@ def _install_npm(lock: dict, root: Path, check: Callable[[], None]) -> str:
 
 def _bundle_python(check: Callable[[], None]) -> str:
     """The interpreter for a Python bundle: uv's managed Python in Row-Bot's data folder, never the system's."""
+    _check_python()
     uv = _uv()
     _run([uv, "python", "install", PYTHON], env=_uv_env(), timeout=600, check=check)
     found = _run([uv, "python", "find", PYTHON], env=_uv_env(), timeout=60, check=check).strip()

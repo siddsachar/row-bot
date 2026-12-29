@@ -3,7 +3,8 @@ from __future__ import annotations
 import inspect
 import logging
 import uuid
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
@@ -99,6 +100,24 @@ def format_goal_started_ack(goal_start: ChannelGoalStart) -> str:
         "I'm working on it now. This may take a bit; I'll send progress or the final result here, "
         "and I'll ask for approval if a step needs it."
     )
+
+
+@contextmanager
+def _goal_words(config: dict, thread_id: str, prompt: str) -> Iterator[None]:
+    """While a Keep going step runs, what the chat shows of its prompt: the person's message for the first one,
+    the step's short note after that. Never the prompt itself, which is written for the model."""
+    from row_bot import goals
+    from row_bot.application.conversation_followups import goal_note
+
+    goal = goals.get_current_goal(thread_id) or {}
+    note = ({"kind": "keep_going", "text": goals.persons_words(goal)}
+            if goal and goals.words_in_first_prompt(prompt) else {"kind": "continuation", "text": goal_note(goal)})
+    configurable = config.setdefault("configurable", {})
+    configurable["platform_task_note"] = note
+    try:
+        yield
+    finally:
+        configurable.pop("platform_task_note", None)
 
 
 def _extract_agent_result(result: Any) -> tuple[str, Any | None, list[dict[str, Any]]]:
@@ -412,7 +431,8 @@ def run_channel_goal_sync(
     interrupt_data: Any | None = None
     while prompt and turns < max(1, int(max_continuations or 20)):
         turns += 1
-        result = run_turn(prompt, config)
+        with _goal_words(config, thread_id, prompt):
+            result = run_turn(prompt, config)
         answer, interrupt_data, context_notices = _extract_agent_result(result)
         if channel_turn_is_suspended(answer):
             return ChannelGoalRunResult(
@@ -527,7 +547,8 @@ async def run_channel_goal_async(
     interrupt_data: Any | None = None
     while prompt and turns < max(1, int(max_continuations or 20)):
         turns += 1
-        result = await _maybe_await(run_turn(prompt, config))
+        with _goal_words(config, thread_id, prompt):
+            result = await _maybe_await(run_turn(prompt, config))
         answer, interrupt_data, context_notices = _extract_agent_result(result)
         if channel_turn_is_suspended(answer):
             return ChannelGoalRunResult(

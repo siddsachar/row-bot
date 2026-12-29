@@ -344,6 +344,11 @@ def _bound_outcome(response: Any, binding: str) -> str:
 _approved_call_var: contextvars.ContextVar[str] = contextvars.ContextVar("approved_call", default="")
 
 
+def in_approved_call() -> bool:
+    """Whether the person approved this whole call by its arguments: a card it would show itself isn't shown."""
+    return bool(_approved_call_var.get())
+
+
 @contextlib.contextmanager
 def approved_by_person(binding: str) -> Iterator[None]:
     """While one call the person approved runs: what it asks inside is already approved by them."""
@@ -528,6 +533,13 @@ def card_was_shown(payload: dict[str, Any] | None = None) -> bool:
     return ledger is _UNKNOWN_LEDGER or (isinstance(ledger, _Ledger) and _person_was_asked(ledger, question))
 
 
+def answers_card(payload: dict[str, Any]) -> bool:
+    """Whether this tool call runs again after putting *payload*'s card to the person. False when that can't be told."""
+
+    ledger = _ledger()
+    return isinstance(ledger, _Ledger) and _person_was_asked(ledger, question_id(payload))
+
+
 def _person_was_asked(ledger: "_Ledger", question: str = "") -> bool:
     return any(_asked_the_person(entry) and question in {"", entry.get(_RECORD_KEY)} for entry in ledger.kept)
 
@@ -618,10 +630,13 @@ def _record_of(payload: dict[str, Any], review: str | None, reason: str = "") ->
             **({"bound": str(payload.get("tool") or "")} if payload.get("binding") else {})}
 
 
-def _with_review(payload: dict[str, Any], reason: str) -> dict[str, Any]:
+def _with_review(payload: dict[str, Any], reason: str, mode: str) -> dict[str, Any]:
     """The card the person is asked with: the reviewer's reason, and the scope a rule from it would cover."""
 
     card = {**payload, "review": {"decision": "ask", "reason": reason}} if reason else payload
+    if reason and mode != "auto" and not payload.get("person_only"):
+        # Only Auto has a reviewer: at another level the card never says one asked.
+        card["review"]["by"] = "rule"
     scope = _scope_var.get()
     return {**card, "always_allow": scope.card()} if scope is not None else card
 
@@ -758,7 +773,7 @@ def _decide(
         # none can take another's answer.
         logger.warning("Approval answers can't be bound to their questions here; asking the person")
         _asking(payload, mode, person_only)
-        response = ask(_with_review(payload, person_only))
+        response = ask(_with_review(payload, person_only, mode))
         return response, _person_line(mode, response, person_only)
     if not person_only and not (isinstance(ledger, _Ledger) and _has_record(ledger, payload)):
         # The person's own allowance, before the reviewer. It is never kept in the answer list, so one switched
@@ -799,7 +814,7 @@ def _decide_in_graph(payload: dict[str, Any], *, mode: str, risks: Iterable[str]
             elif index + 1 >= len(kept) or not _is_record(kept[index + 1]):
                 # The person was asked: their answer is the next entry (or waiting), and is this question's.
                 _asking(payload, mode, reason)
-                response = ask(_with_review(payload, reason))
+                response = ask(_with_review(payload, reason, mode))
                 if _is_record(response):  # Never another question's record taken as an answer.
                     response = False
                 return response, _person_line(mode, response, reason)
@@ -894,7 +909,7 @@ def _decide_afresh(payload: dict[str, Any], *, mode: str, risks: Iterable[str], 
     elif ledger is not None:
         ledger.append(_record_of(payload, None))
     _asking(payload, mode, reason)
-    response = ask(_with_review(payload, reason))
+    response = ask(_with_review(payload, reason, mode))
     return response, _person_line(mode, response, reason)
 
 

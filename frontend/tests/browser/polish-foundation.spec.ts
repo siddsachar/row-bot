@@ -305,7 +305,9 @@ test('the context rail hides empty sections and keeps Connected quiet (B7)', asy
   await expect(rail.locator('summary', { hasText: 'Utilities' })).toHaveCount(
     0,
   );
-  await expect(rail.locator('summary', { hasText: 'Goal' })).toHaveCount(0);
+  await expect(rail.locator('summary', { hasText: 'Keep going' })).toHaveCount(
+    0,
+  );
   const status = page.locator('.connection-status.connected');
   await expect(status).toHaveText('Connected');
   expect(

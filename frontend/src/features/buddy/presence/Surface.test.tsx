@@ -457,6 +457,7 @@ describe("Buddy's stage and pill pages", () => {
       revision: 'r-1',
       question: 'Send from Outlook?',
       reason,
+      ...(reason.includes('cut here') && { cut: true }),
     }));
     const { controller, platform, requests } = harness(
       storyboard('approval', display).map((beat) => beat.event),

@@ -5,6 +5,7 @@ import ArtifactEditor, {
   historyLabel,
   type ArtifactEditorProps,
 } from './ArtifactEditor';
+import { DesignFormSession } from './artifact-design-sessions';
 
 function view(
   overrides: Partial<ArtifactEditingState> = {},
@@ -189,6 +190,72 @@ it('keeps a draft through a conflict and blocks editing until saved values are r
     'A concurrent saved note',
   );
   expect(current.edit).toHaveBeenCalledTimes(1);
+});
+
+it('never writes over text Row-Bot changed since the field was read', async () => {
+  const words = (text: string, revision: string) =>
+    view({
+      resource_revision: revision,
+      elements: [{ id: 'element-a', tag: 'h1', text, editable: true }],
+    });
+  let newer: (state: ArtifactEditingState) => void = () => {};
+  const load = vi
+    .fn()
+    .mockResolvedValueOnce(words('Original text', 'r1'))
+    .mockReturnValueOnce(new Promise((resolve) => (newer = resolve)));
+  const current = props({
+    load,
+    view: 'text',
+    selectedElementId: 'element-a',
+    edit: vi.fn(),
+  });
+  const rendered = await act(async () =>
+    render(<ArtifactEditor {...current} />),
+  );
+  // Row-Bot changes the text; the field still has the older one, and the
+  // person types over that.
+  await act(async () =>
+    rendered.rerender(<ArtifactEditor {...current} resourceRevision="r2" />),
+  );
+  await commit('Element text', 'Typed by hand');
+  await act(async () => newer(words('Written by Row-Bot', 'r2')));
+
+  expect(current.edit).not.toHaveBeenCalled();
+  const field = screen.getByLabelText('Element text');
+  expect(field).toHaveValue('Typed by hand');
+  expect(field).toBeDisabled();
+  expect(
+    screen.getByText(/The saved design changed. Your draft is kept below/),
+  ).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Reload saved values' }));
+  expect(screen.getByLabelText('Element text')).toHaveValue(
+    'Written by Row-Bot',
+  );
+});
+
+it('keeps what is written when Row-Bot can’t be reached, also after the panel opens again', async () => {
+  const form = new DesignFormSession();
+  const edit = vi
+    .fn(props().edit)
+    .mockRejectedValueOnce({ code: 'network_unavailable' });
+  const current = props({ form, edit });
+  const first = render(<ArtifactEditor {...current} />);
+  await screen.findByLabelText('Page notes');
+  await commit('Page notes', 'Notes I wrote');
+  expect(screen.getByLabelText('Page notes')).toHaveValue('Notes I wrote');
+  expect(screen.getByRole('alert')).toHaveTextContent('can’t be reached');
+  expect(form.retained()).toBe(true);
+  // A new sign-in closes the panel and opens it again.
+  first.unmount();
+  render(<ArtifactEditor {...current} />);
+  const notes = await screen.findByLabelText('Page notes');
+  expect(notes).toHaveValue('Notes I wrote');
+  await act(async () => fireEvent.blur(notes));
+  expect(edit).toHaveBeenLastCalledWith(
+    expect.objectContaining({ notes: 'Notes I wrote' }),
+    'r1',
+  );
+  expect(form.retained()).toBe(false);
 });
 
 it('clears revoked saved content and cannot send another edit', async () => {

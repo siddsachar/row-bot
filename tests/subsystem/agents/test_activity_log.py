@@ -71,7 +71,17 @@ def profile_refused(name: str) -> str:
     return f"BLOCKED: {name} is not part of this agent's tools."
 
 
-TOOLS = [read_notes, delete_file, run_command, publish_post, flaky_upload, profile_refused]
+@tool
+def use_sandbox(name: str) -> str:
+    """Answer what a sandbox waits on: first whether Row-Bot may use it, then the sandbox's own card."""
+    for label, words in ((f"Let Row-Bot use {name}", "It clicks there by itself."), ("Run a command", "Run dir")):
+        refusal = approval_gate.gate_action({"tool": "use_sandbox", "label": label, "description": words})
+        if refusal and label == "Run a command":
+            return refusal
+    return "Answered."
+
+
+TOOLS = [read_notes, use_sandbox, delete_file, run_command, publish_post, flaky_upload, profile_refused]
 
 
 @pytest.fixture
@@ -143,6 +153,45 @@ def test_your_no_is_denied(data, monkeypatch):
 
     row = _only()
     assert (row["outcome"], row["decided_by"]) == ("denied", "person")
+
+
+def _said(rows) -> dict[str, tuple]:
+    return {row["title"]: (row["summary"], row["outcome"], row["status"]) for row in rows}
+
+
+def test_each_question_of_one_call_keeps_its_own_answer(data, monkeypatch):
+    turns = _turns(monkeypatch, asks(call("use_sandbox", "s1", name="Demo")), says("Left it."))
+    second = turns.answer(False, turns.send("Answer it"))
+
+    let, command = "Let Row-Bot use Demo", "Run a command"
+    rows = _said(_rows())
+    assert rows[let][:2] == ("It clicks there by itself.", "denied"), "answered, though the call still waits"
+    assert rows[command] == ("Run dir", "asked", "pending")
+
+    # The person writes something else instead of answering the second card.
+    activity_log.settle_pending(turns.config["configurable"]["thread_id"])
+    rows = _said(_rows())
+    assert rows == {let: ("It clicks there by itself.", "denied", "final"), command: ("Run dir", "asked", "final")}
+
+    turns.answer(True, second)
+    rows = _said(_rows())
+    assert rows == {let: ("It clicks there by itself.", "denied", "final"),
+                    command: ("Run dir", "approved_by_you", "final")}
+    assert [row["title"] for row in _rows()] == [command, let], "newest first, in the order they were asked"
+
+
+def test_a_question_asked_anew_because_its_details_changed_leaves_no_unanswered_row(data):
+    def ask(*notes, paused=False):
+        activity_log.record(activity_log.ToolCall(call_id="p1", tool="publish_post", thread_id="chat-1", paused=paused,
+                                                  decisions=tuple({"tool": "publish_post", "label": "Post", **note}
+                                                                  for note in notes)))
+
+    ask({"stage": "asking", "description": "Post: draft one"}, paused=True)
+    ask({"stage": "asking", "description": "Post: draft two"}, paused=True)
+    assert (_only()["summary"], _only()["outcome"]) == ("Post: draft two", "asked")
+    ask({"stage": "asking", "description": "Post: draft two"},
+        {"stage": "decided", "description": "Post: draft two", "outcome": "allow", "by": "person"})
+    assert (_only()["summary"], _only()["outcome"]) == ("Post: draft two", "approved_by_you")
 
 
 def test_the_reviewer_approves_under_auto_with_its_reason(data, monkeypatch, reviewer):

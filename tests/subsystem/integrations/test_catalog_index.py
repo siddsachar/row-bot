@@ -127,7 +127,7 @@ def test_a_build_takes_no_more_memory_for_a_registry_twice_the_size(local, monke
             peaks["update"].append(tracemalloc.get_traced_memory()[1])
         finally:
             tracemalloc.stop()
-        (local / "catalogs" / "registry.json").unlink()
+        index.pointer_file().unlink()
     for step, (small, large) in peaks.items():
         assert large - small < 150_000, (step, small, large)  # Holding the other 200 records takes over 450 KB.
 

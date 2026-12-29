@@ -145,6 +145,9 @@ def test_a_check_command_asks_once_by_the_approval_level_and_never_reads_private
     denied = _set(kind="check", label="the server answers", command=f'"{sys.executable}" -c "print(1)"')
     assert denied == "Nothing ran: the person said no." and waits.waiting("conversation-a") == []
     assert asked[0]["description"].startswith("Run `") and "every 5 minutes" in asked[0]["description"]
+    from row_bot.application.approval_projection import project_approval_context
+
+    assert project_approval_context(asked[0])["question"] == "Run a command every 5 minutes while this chat waits?"
     assert _set(kind="check", label="x", command="git status").startswith("Waiting for"), "a safe command asks nothing"
     assert len(asked) == 1
     assert "can't read Row-Bot's private data" in _set(kind="check", label="x",

@@ -26,7 +26,8 @@ import type { LiveFrame } from './types';
  * - `monitor`: what Monitor lists as needing the person, and Row-Bot's own
  *   update (checked, found, moving, ready).
  * - `models`: the saved model catalog: refreshed, or a provider connected or
- *   disconnected (B411).
+ *   disconnected (B411); a server added, or a model's check ended. The
+ *   controller reads the pickers' models and the open chat again.
  * - `notices`: a new background notice, for windows with no conversation
  *   stream to carry it (Home, a new chat).
  * - `learning`: Row-Bot Learning (preview): a version, a comparison, the
@@ -140,6 +141,13 @@ export class LiveUpdates {
     return () => {
       listeners.delete(onChange);
     };
+  }
+
+  /** Where `topic` stands: the same words while nothing changed it. */
+  at(topic: LiveTopic): string {
+    return this.seen
+      ? `${this.seen.epoch}:${this.seen.topics[topic] ?? 0}`
+      : '';
   }
 
   /** Whether frames are arriving now. */

@@ -412,8 +412,10 @@ export function SearchResults({
     <div className="apps-results">
       {onlyCommunity && (
         <p className="apps-results-note" role="note">
-          No official or reviewed app matches “{query}”. These are made by the
-          community.
+          {query
+            ? `No official or reviewed app matches “${query}”.`
+            : 'None of these is official or reviewed.'}{' '}
+          These are made by the community.
         </p>
       )}
       {best && (

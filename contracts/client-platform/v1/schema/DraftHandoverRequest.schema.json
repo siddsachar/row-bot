@@ -1,0 +1,21 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "claim": {
+      "format": "uuid",
+      "title": "Claim",
+      "type": "string"
+    },
+    "kept": {
+      "default": "",
+      "maxLength": 128,
+      "title": "Kept",
+      "type": "string"
+    }
+  },
+  "required": [
+    "claim"
+  ],
+  "title": "DraftHandoverRequest",
+  "type": "object"
+}

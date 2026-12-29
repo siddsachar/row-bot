@@ -40,7 +40,7 @@ def test_stale_designer_copy_cannot_overwrite_newer_project(tmp_path, monkeypatc
     storage.save_project(first)
     stale.pages[0].html = "<h1>Stale overwrite</h1>"
 
-    with pytest.raises(storage.StaleDesignerProjectError, match="Reload"):
+    with pytest.raises(storage.StaleDesignerProjectError, match="nothing was saved"):
         storage.save_project(stale)
 
     persisted = storage.load_project(original.id)

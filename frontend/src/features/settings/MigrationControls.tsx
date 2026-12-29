@@ -22,11 +22,16 @@ import { Button, Input, Select, Toggle } from '../../ui/primitives';
 import { humanizeToken } from '../../ui/format';
 import MemoryImportDialog from '../knowledge/MemoryImportDialog';
 import { SettingsItem } from './anatomy';
+import KeptKeys, { type KeptKey } from './KeptKeys';
 import {
   memoryImportIO,
   plural,
   type MemoryImportIO,
 } from '../knowledge/memory-import-io';
+
+type MigrationReplacedKey = NonNullable<
+  MigrationApplyReceipt['replaced_keys']
+>[number];
 
 type Owner = {
   scan: (body: MigrationScanRequest) => Promise<MigrationPreview>;
@@ -71,6 +76,16 @@ function savedCommand(): MigrationApplyCommand | null {
   }
 }
 
+/** Kept while a key of the person's can still be put back, so its button is here after a reload too. */
+function rememberReplaced(result: MigrationApplyReceipt) {
+  if (result.replaced_keys?.some(canRestore))
+    localStorage.setItem(replacedKey, result.command_id);
+}
+
+function canRestore(key: MigrationReplacedKey): boolean {
+  return !key.restored && key.available !== false;
+}
+
 /** What waits in Import memories: the memories found, and past chats to look in if the person chooses. */
 function readyToReview({
   found,
@@ -92,9 +107,12 @@ function readyToReview({
 export function MigrationControls({
   owner,
   canBrowse = false,
+  onKeptKeys,
 }: {
   owner: Owner;
   canBrowse?: boolean;
+  /** How many old keys are kept, for the row this form opens from. */
+  onKeptKeys?: (count: number) => void;
 }) {
   const [provider, setProvider] = useState<'hermes' | 'openclaw'>('hermes');
   const [source, setSource] = useState('');
@@ -112,6 +130,10 @@ export function MigrationControls({
   const [error, setError] = useState('');
   const [missingReceipt, setMissingReceipt] = useState(false);
   const [detected, setDetected] = useState<MigrationSources['sources']>([]);
+  const [keptKeys, setKeptKeys] = useState<KeptKey[]>([]);
+  useEffect(() => {
+    onKeptKeys?.(keptKeys.length);
+  }, [keptKeys, onKeptKeys]);
   // The memories brought over: reviewing them, and once they are imported.
   const [reviewing, setReviewing] = useState(false);
   const [reviewed, setReviewed] = useState(false);
@@ -131,6 +153,7 @@ export function MigrationControls({
       (result) => {
         if (cancelled) return;
         setDetected(result.sources);
+        setKeptKeys(result.kept_keys ?? []);
         // Start with the app that is actually on this computer.
         const found = result.sources.filter((item) => item.found);
         if (found.length === 1) setProvider(found[0].provider);
@@ -148,10 +171,18 @@ export function MigrationControls({
     let cancelled = false;
     void owner.receipt(replaced).then(
       (result) => {
-        if (!cancelled && result.replaced_keys?.some((key) => !key.restored))
+        if (cancelled) return;
+        if (result.replaced_keys?.some((key) => !key.restored))
           setReceipt(result);
+        // Said once: a key whose backup is gone has nothing left to do here.
+        if (!result.replaced_keys?.some(canRestore))
+          localStorage.removeItem(replacedKey);
       },
-      () => localStorage.removeItem(replacedKey),
+      (cause) => {
+        // Only an import that is gone; not a server that didn't answer just now.
+        if (clientError(cause).code === 'migration_receipt_missing')
+          localStorage.removeItem(replacedKey);
+      },
     );
     return () => {
       cancelled = true;
@@ -166,6 +197,7 @@ export function MigrationControls({
       (result) => {
         if (cancelled) return;
         setReceipt(result);
+        rememberReplaced(result);
         sessionStorage.removeItem(pendingKey);
         setPending(null);
         setError('');
@@ -326,9 +358,11 @@ export function MigrationControls({
         throw new Error("The import's receipt didn't match this import");
       sessionStorage.removeItem(pendingKey);
       setPending(null);
+      // What was imported isn't "planned" any more: the receipt says how it went.
+      setPreview(null);
+      setSelected([]);
       setReceipt(result);
-      if (result.replaced_keys?.length)
-        localStorage.setItem(replacedKey, result.command_id);
+      rememberReplaced(result);
     } catch (cause) {
       const issue = clientError(cause);
       if (
@@ -359,10 +393,19 @@ export function MigrationControls({
     try {
       const result = await owner.restoreKey(receipt.command_id, itemId);
       setReceipt(result);
-      if (result.replaced_keys?.every((key) => key.restored))
+      if (!result.replaced_keys?.some(canRestore))
         localStorage.removeItem(replacedKey);
     } catch (cause) {
-      setError(clientError(cause).message);
+      const issue = clientError(cause);
+      if (issue.code === 'migration_key_backup_missing')
+        // The key's own line says so, in place of its button.
+        setReceipt({
+          ...receipt,
+          replaced_keys: receipt.replaced_keys?.map((key) =>
+            key.id === itemId ? { ...key, available: false } : key,
+          ),
+        });
+      else setError(issue.message);
     } finally {
       setBusy(false);
     }
@@ -374,6 +417,7 @@ export function MigrationControls({
     try {
       const result = await owner.receipt(pending.command_id);
       setReceipt(result);
+      rememberReplaced(result);
       sessionStorage.removeItem(pendingKey);
       setPending(null);
       setMissingReceipt(false);
@@ -610,7 +654,15 @@ export function MigrationControls({
                     {item.target && !placeIsTooltip(item.category)
                       ? ` · ${item.target}`
                       : ''}
-                    {item.reason ? ` · ${item.reason}` : ''}
+                    {overwrite &&
+                    item.category === 'api_keys' &&
+                    item.status === 'conflict'
+                      ? selected.includes(item.id)
+                        ? ' · Replaces your key, which is kept as a backup.'
+                        : ' · You already have this key. Tick this to use the imported one instead: yours is then kept as a backup.'
+                      : item.reason
+                        ? ` · ${item.reason}`
+                        : ''}
                   </small>
                 </span>
               </label>
@@ -693,9 +745,11 @@ export function MigrationControls({
                 <strong>{key.name}</strong>:{' '}
                 {key.restored
                   ? 'your old key is back. Its backup is kept too.'
-                  : 'replaced by the imported key. Yours is kept as a backup.'}
+                  : canRestore(key)
+                    ? 'replaced by the imported key. Yours is kept as a backup.'
+                    : "replaced by the imported key. The backup of yours isn't in Row-Bot's key store any more, so it can't be put back. If you still have it, enter it again in Settings."}
               </p>
-              {!key.restored && owner.restoreKey && (
+              {canRestore(key) && owner.restoreKey && (
                 <Button disabled={busy} onClick={() => void restoreKey(key.id)}>
                   <Undo2 size={16} aria-hidden /> Restore my old key
                 </Button>
@@ -721,6 +775,12 @@ export function MigrationControls({
           </div>
         </div>
       )}
+      {/* Older imports' backups; this import's own have their rows above. */}
+      {!preview && !receipt && keptKeys.length > 0 && (
+        <div className="settings-divided migration-block">
+          <KeptKeys named keys={keptKeys} onChanged={setKeptKeys} />
+        </div>
+      )}
       {owner.importIO && receipt?.memory_review && (
         <MemoryImportDialog
           open={reviewing}
@@ -734,7 +794,11 @@ export function MigrationControls({
   );
 }
 
-export default function ConnectedMigrationControls() {
+export default function ConnectedMigrationControls({
+  onKeptKeys,
+}: {
+  onKeptKeys?: (count: number) => void;
+}) {
   const { controller, platform } = useRuntime();
   const [desktop, setDesktop] = useState(false);
   useEffect(() => {
@@ -773,5 +837,11 @@ export default function ConnectedMigrationControls() {
         : null;
     },
   });
-  return <MigrationControls owner={owner.current} canBrowse={desktop} />;
+  return (
+    <MigrationControls
+      owner={owner.current}
+      canBrowse={desktop}
+      onKeptKeys={onKeptKeys}
+    />
+  );
 }

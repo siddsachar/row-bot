@@ -665,7 +665,9 @@ def record_install(
     """State after a full installer put *version* in place and made it active.
 
     The version that was active before becomes ``previous`` (when it is still
-    there); a staged update and an old verification are dropped.
+    there), unless nobody has opened it yet: Setup quits Row-Bot first, and
+    quitting makes a downloaded update active. A staged update and an old
+    verification are dropped.
     *legacy_install_pending* records that an older install for all users is
     still there (its removal was declined) so the app can offer to remove it.
     """
@@ -676,7 +678,9 @@ def record_install(
     versions = folder / ("releases" if kind is InstallKind.LINUX else "versions")
     previous = None
     if before is not None:
-        for candidate in (before.active, before.previous):
+        earlier = (before.active, before.previous)
+        never_opened = before.pending_verification and before.unverified_launches == 0
+        for candidate in reversed(earlier) if never_opened else earlier:
             if candidate and candidate != version and (versions / candidate).is_dir():
                 previous = candidate
                 break

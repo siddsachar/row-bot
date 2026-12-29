@@ -27,9 +27,12 @@ PROBLEMS = {  # Why a sign-in stopped, for the reasons a person can understand.
     "mcp_auth_denied": "The sign-in wasn't allowed, so nothing changed. Try again when you're ready.",
     "mcp_auth_client_refused": ("The service didn't accept that client ID and secret, so nothing changed. Copy both again from "
                                 "its page, then try again."),
+    "mcp_auth_configuration_changed": "This app's settings changed while it waited for you, so the sign-in stopped. Try again.",
+    "mcp_auth_settings_busy": "Row-Bot was still saving another app, so this sign-in couldn't be saved. Try again.",
 }
 _FLOWS: dict[tuple[str, str], "Flow"] = {}
 _TTL = 300
+_HOLDING = 30  # Seconds a sign-in the person finished waits for another app's change to be saved.
 _CLOSING = 30  # Seconds a sign-in that worked may take to record its end; other changes wait for that record.
 # How a sign-in's answer comes back. "this_computer" and "public": the service sends the browser to the callback
 # route by itself (this computer's loopback address, or Row-Bot's one public HTTPS address). "paste": the browser
@@ -48,7 +51,6 @@ class Flow:
     server_id: str
     name: str
     target: dict | None
-    revision: str
     cfg: dict
     callback_uri: str
     validate: Callable[[], None]
@@ -72,6 +74,8 @@ class Flow:
     problem: str = ""  # Why it failed, in plain words, when that is known.
     answered: str = ""  # The digest of the state its one answer brought, to tell a reused address apart.
     signed_in_at: float = 0.0  # When it worked: its record closes a moment later.
+    # Whether other apps' changes wait for this one: not while it only waits for the person (U46).
+    holds: bool = True
 
     def worked(self) -> None:
         self.signed_in_at = self.signed_in_at or time.monotonic()
@@ -83,9 +87,21 @@ class Flow:
             raise auth.McpAuthError("mcp_auth_expired")
 
     def authority(self) -> None:
+        """Its own connection is still as it was reviewed; another app's may have changed meanwhile."""
         self.active_authority()
-        if configuration._revision(config.read_saved_configuration(self.target)) != self.revision:
+        if _server(self.server_id, self.target)[2] != self.held:
             raise auth.McpAuthError("mcp_auth_configuration_changed")
+
+    def hold(self) -> None:
+        """The person signed in, so this writes now: one change to the saved apps at a time."""
+        until = time.monotonic() + _HOLDING
+        while not self.holds:
+            self.authority()
+            self.holds = admissions.hold_target(self.owner_id, self.command_id)
+            if not self.holds:
+                if time.monotonic() >= until:
+                    raise auth.McpAuthError("mcp_auth_settings_busy")
+                time.sleep(0.1)
 
 
 def callback_uri(*, local_origin: str | None, public_origins: tuple[str, ...]) -> str:
@@ -156,6 +172,8 @@ def _persist(flow: Flow, *, complete: bool = False, private: dict | None = None)
     saved = admissions.read_command_receipt(flow.owner_id, flow.command_id) or {}
     result["_mcp_auth"] = {**saved.get("_mcp_auth", {}), "target": flow.target,
         "server_id": flow.server_id, "credential_ref": flow.ref, **(private or {})}
+    if not flow.holds and not complete:
+        result[admissions.WAITS_FOR_PERSON] = True
     if complete:
         admissions.complete_command(flow.owner_id, flow.command_id, result)
     else:
@@ -247,6 +265,7 @@ def _save_sign_in(flow: Flow, storage: auth.TokenStorage, label: str) -> None:
     flow.authority()
     if not storage.data.get("tokens"):
         raise auth.McpAuthError("mcp_auth_not_completed")
+    flow.hold()
     auth.write_credentials(flow.ref, storage.data)
     # What the server granted when it says so, otherwise what was asked: either can be reads only.
     tokens, asked = storage.data["tokens"], getattr(storage, "asked", "")
@@ -337,6 +356,12 @@ def _running(owner_id: str, command_id: str) -> Flow | None:
     return flow if flow is not None and not flow.finished else None
 
 
+def _waiting_for(server_id: str, target: dict | None) -> bool:
+    with _LOCK:
+        return any(flow.server_id == server_id and flow.target == target and flow.state in {"starting", "waiting"}
+                   and time.monotonic() - flow.created < _TTL for flow in _FLOWS.values())
+
+
 def execute_auth(*, owner_id: str, command_id: str, server_id: str, configuration_revision: str,
         action: str, mode: str = "oauth", label: str = "", bindings: list | None = None,
         values: dict | None = None, client: dict | None = None, redirect_uri: str = "", metadata_document: bool = False,
@@ -368,15 +393,19 @@ def execute_auth(*, owner_id: str, command_id: str, server_id: str, configuratio
     review = review_auth(**intent, validate=validate)
     validate_review(review)
     config.require_configuration_write_available(target=target)
+    signs_in = action == "start" and mode == "oauth"
+    if signs_in and _waiting_for(server_id, target):  # One sign-in at a time to the same app.
+        raise config.McpConfigurationError("mcp_configuration_recovery_required")
     saved, name, cfg = _server(server_id, target)
     # A ticked use of credits needs the app's full address, asked there for that and the reads alone. One already at
     # its read-only address stays there.
     only_reads = read_only and (not also or apps.reads_only_at(cfg))
-    signs_in_at = {**cfg, "url": apps.sign_in_address(cfg, only_reads)} if action == "start" and mode == "oauth" else cfg
-    flow = Flow(owner_id, command_id, server_id, name, target, configuration_revision, signs_in_at, redirect_uri, validate,
-                document=metadata_document, read_only=read_only, also=also, held=cfg, delivery=delivery)
+    signs_in_at = {**cfg, "url": apps.sign_in_address(cfg, only_reads)} if signs_in else cfg
+    flow = Flow(owner_id, command_id, server_id, name, target, signs_in_at, redirect_uri, validate,
+                document=metadata_document, read_only=read_only, also=also, held=cfg, delivery=delivery, holds=not signs_in)
     admissions.claim_command(owner_id, command_id, wire, targets.admission_target(target), exclusive_target=True,
         initial_result={"command_id": command_id, "server_id": server_id, "state": "starting",
+            **({admissions.WAITS_FOR_PERSON: True} if signs_in else {}),
             "_mcp_auth": {"target": flow.target, "server_id": server_id, "credential_ref": flow.ref}})
     if action == "disconnect":
         from row_bot.mcp_client import runtime

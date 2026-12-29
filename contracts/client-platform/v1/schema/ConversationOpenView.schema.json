@@ -1053,6 +1053,7 @@
         "state": {
           "enum": [
             "ready",
+            "checking",
             "unavailable",
             "missing"
           ],
@@ -1448,6 +1449,11 @@
           "maxLength": 200000,
           "title": "Text",
           "type": "string"
+        },
+        "waiting": {
+          "default": false,
+          "title": "Waiting",
+          "type": "boolean"
         }
       },
       "required": [
@@ -2329,14 +2335,14 @@
           "default": null
         },
         "after": {
-          "maxLength": 240,
+          "maxLength": 1000100,
           "minLength": 1,
           "title": "After",
           "type": "string"
         },
         "before": {
           "default": "",
-          "maxLength": 240,
+          "maxLength": 1000100,
           "title": "Before",
           "type": "string"
         },
@@ -3447,6 +3453,7 @@
                 "agent_guidance",
                 "page",
                 "surface",
+                "keep_going",
                 "personal_model_fallback",
                 "linked",
                 "backup_model",

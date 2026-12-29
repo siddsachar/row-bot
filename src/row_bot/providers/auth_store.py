@@ -60,6 +60,12 @@ def _active_api_key(provider_id: str) -> dict | None:
     return entry.get("credential_ref") if isinstance(entry, dict) else None
 
 
+def saved_in_settings(provider_id: str) -> bool:
+    """Whether this provider's key was saved (or cleared) in Settings, which reads it before the key store's
+    entry under the key's own name."""
+    return isinstance(_active_api_key(provider_id), dict)
+
+
 def _custom_credential_endpoint(provider_id: str, cfg: dict) -> dict | None:
     if not re.fullmatch(r"custom_openai_[a-z0-9][a-z0-9_-]{0,63}", provider_id):
         return None

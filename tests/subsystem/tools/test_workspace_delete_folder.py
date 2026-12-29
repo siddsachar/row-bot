@@ -12,6 +12,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import os
+
 import pytest
 
 pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
@@ -81,6 +83,26 @@ def test_a_link_to_a_folder_is_deleted_as_a_link_and_what_it_leads_to_stays(file
     assert (files.elsewhere / "theirs" / "c.txt").is_file()
 
 
+def test_what_is_behind_a_link_is_not_counted_and_stays(files):
+    """The link in the folder is one item; the files it leads to are neither counted nor deleted."""
+    theirs, link = files.elsewhere / "theirs", files.workspace / "drafts" / "shared"
+    theirs.mkdir(parents=True)
+    for name in ("c.txt", "d.txt"):
+        (theirs / name).write_text("kept\n")
+    if os.name == "nt":
+        import _winapi
+
+        _winapi.CreateJunction(str(theirs), str(link))
+    else:
+        link.symlink_to(theirs, target_is_directory=True)
+
+    result = files.delete.invoke({"file_path": "drafts"})
+
+    assert result.endswith(", with the 4 items in it.")  # Its own three, and the link.
+    assert not (files.workspace / "drafts").exists()
+    assert sorted(path.name for path in theirs.iterdir()) == ["c.txt", "d.txt"]
+
+
 def test_a_folder_with_things_in_it_outside_the_workspace_is_refused_and_kept(files):
     (files.elsewhere / "gone").mkdir(parents=True)
     (files.elsewhere / "kept").mkdir()
@@ -102,8 +124,8 @@ def test_a_workspace_folder_holding_rowbots_data_is_refused(files, monkeypatch):
 
     refused = files.delete.invoke({"file_path": "drafts"})
 
-    assert refused == ("BLOCKED: drafts holds Row-Bot's data, which Row-Bot never deletes, at any approval level. "
-                       f"Delete the files or folders you mean by name inside it instead. {WAY_OUT}")
+    assert refused.startswith("BLOCKED: drafts is a folder that holds Row-Bot's data. Row-Bot never deletes")
+    assert refused.endswith("tell the person, who can delete it themselves in their file manager.")
     assert (files.workspace / "drafts" / "a.txt").is_file()
 
 
@@ -183,8 +205,9 @@ def test_what_cant_be_deleted_is_refused_before_any_card(gated, level):
     (gated.elsewhere / "kept" / "c.txt").write_text("c\n")
     delete = gated.at(level)
 
-    assert delete.invoke({"file_path": "."}) == ("BLOCKED: You can't delete the whole workspace; delete the files "
-                                                 "you mean by name.")
+    assert delete.invoke({"file_path": "."}) == (
+        "BLOCKED: You can't delete the whole workspace. Don't look for another way to do it: tell the person, who can "
+        "delete it themselves in their file manager.")
     assert delete.invoke({"file_path": str(gated.elsewhere / "kept")}).endswith(WAY_OUT)
     assert gated.cards == []
     assert (gated.workspace / "drafts" / "a.txt").is_file() and (gated.elsewhere / "kept" / "c.txt").is_file()

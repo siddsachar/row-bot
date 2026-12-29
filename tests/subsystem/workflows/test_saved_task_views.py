@@ -216,7 +216,8 @@ NOW = datetime(2026, 9, 26, 18, 30)  # a Saturday
         ({"enabled": 1, "schedule": "weekly:monday:08:00"}, "2026-09-28T08:00:00"),
         ({"enabled": 1, "schedule": "cron:0 7 * * sat"}, "2026-10-03T07:00:00"),
         ({"enabled": 1, "schedule": "cron:not a cron"}, None),
-        ({"enabled": 1, "schedule": "interval:2"}, None),
+        ({"enabled": 1, "schedule": "interval:2", "created_at": "2026-09-26T15:40:00"}, "2026-09-26T19:40:00"),
+        ({"enabled": 1, "schedule": "interval:2"}, "2026-09-26T20:30:00"),  # When it was made isn't known.
         (
             {"enabled": 1, "schedule": "interval:2", "last_run": "2026-09-26T17:45:00"},
             "2026-09-26T19:45:00",

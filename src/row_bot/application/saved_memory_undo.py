@@ -142,6 +142,11 @@ def forget_saved_memory(conversation_id: str, message_id: str, revision: str) ->
             return {"status": "gone", "subject": saved.subject[:256],
                     "message": f"{_start(saved.subject)} isn't saved any more."[:512]}
         subject = str(entity.get("subject") or saved.subject)[:256]
+        if kg.is_the_person(entity) and entity["updated_at"] != entity["created_at"]:
+            # The person's own record holds what other chats said too (saves before 5.6 say "saved" of it as well).
+            return {"status": "unavailable", "subject": subject,
+                    "message": "This was added to what Row-Bot knows about you, so Undo would remove more than it "
+                               "saved. Edit the memory instead."}
         if read_saved_entity_detail(saved.memory_id).revision != revision:
             # Edited since (here or elsewhere): never forget words the person hasn't seen on the chip.
             return {"status": "changed", "subject": subject,

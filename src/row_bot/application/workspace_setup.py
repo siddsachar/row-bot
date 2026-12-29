@@ -38,6 +38,7 @@ def _empty_workspace(command: dict, target: str, *, owner_id: str, key: str,
     result = {**(previous or {}), "command_id": command["command_id"], "setup_command_id": original,
               "status": "admitting", "resource_kind": "workspace", "setup_intent": "create",
               "draft_workspace": draft,
+              "_named_by_person": bool((previous or {}).get("_named_by_person") or _named_by_person(command["payload"])),
               "association_required": True, "confirmed_stages": (previous or {}).get("confirmed_stages", []),
               **({"conversation_id": target} if target != "resources" else {})}
     result.pop("code", None)
@@ -211,6 +212,13 @@ def _associate(kind: str, identity: str, conversation: str, revision: str,
     return resource_choice(kind, identity)
 
 
+def _named_by_person(payload: dict) -> bool:
+    """Whether the person typed a name for what they are creating (a design, a new or a draft folder)."""
+    typed = [(payload.get("artifact") or payload.get("deck") or {}).get("name"), payload.get("draft_name"),
+             (payload.get("empty_workspace") or {}).get("folder_name")]
+    return any(str(name or "").strip() for name in typed)
+
+
 def setup(service: Any, command: dict, target: str, *, owner_id: str, key: str,
           authorized_folder: Any = None, validate: Any = None) -> dict:
     from row_bot import threads
@@ -231,6 +239,7 @@ def setup(service: Any, command: dict, target: str, *, owner_id: str, key: str,
         if validate:
             validate()
         raw_previous = admissions.receipt(owner_id, str(payload["setup_command_id"])) or {}
+        previous["_named_by_person"] = bool(raw_previous.get("_named_by_person"))
         if raw_previous.get('_clone_workspace'):
             previous['_clone_workspace'] = raw_previous['_clone_workspace']
             previous, registration = _clone_workspace(command, target, owner_id=owner_id, key=key,
@@ -289,6 +298,7 @@ def setup(service: Any, command: dict, target: str, *, owner_id: str, key: str,
                     "command_id": command["command_id"], "setup_command_id": command["command_id"],
                     "status": "admitting", "resource_id": identity, "resource_kind": kind,
                     "setup_intent": intent, "association_required": True, "confirmed_stages": [],
+                    "_named_by_person": _named_by_person(payload),
                     **({"conversation_id": target} if target != "resources" else {}),
                 })
                 if payload.get("duplicate_of") is not None:
@@ -359,7 +369,8 @@ def setup(service: Any, command: dict, target: str, *, owner_id: str, key: str,
         choice = resource_choice(kind, identity, None if intent == "create" else payload.get("expected_resource_revision"))
         result = {"command_id": command["command_id"], "setup_command_id": command["command_id"],
                   "status": "partial", "resource_id": identity, "resource_kind": kind,
-                  "resource_revision": choice["revision"], "confirmed_stages": ["created"] if created else []}
+                  "resource_revision": choice["revision"], "confirmed_stages": ["created"] if created else [],
+                  "_named_by_person": intent == "create" and _named_by_person(payload)}
         if empty_result:
             if '_clone_workspace' in empty_result:
                 result.update(_clone_workspace=empty_result['_clone_workspace'],
@@ -400,7 +411,10 @@ def setup(service: Any, command: dict, target: str, *, owner_id: str, key: str,
             if threads._thread_write_blocked(conversation):
                 raise ClientPlatformError("conversation_deleting")
             if not threads._thread_exists(conversation):
-                threads.create_thread(choice["name"], thread_id=conversation)
+                # A name the person typed stays; any other is automatic, so the first message names the chat (U28).
+                threads.create_thread(choice["name"], thread_id=conversation, name_source=(
+                    threads.THREAD_NAME_SOURCE_MANUAL if result.get("_named_by_person")
+                    else threads.THREAD_NAME_SOURCE_AUTO))
         service._metadata(conversation)
         result["conversation_id"] = conversation
         if "conversation" not in result["confirmed_stages"]:
@@ -530,8 +544,8 @@ def conversation_workspace(service: Any, identity: str) -> dict:
                           "binding": asdict(binding), "title": descriptor.title, "resource_revision": descriptor.resource_revision,
                           "available": descriptor.available})
     status = model_status(service, controls, identity)
-    # The backup model answers while the chat's own model can't (#140).
-    ready = status["state"] == "ready" or bool(status["backup_name"])
+    # The backup model answers while the chat's own model can't (#140); one being checked answers after it.
+    ready = status["state"] in {"ready", "checking"} or bool(status["backup_name"])
     from row_bot.application.context_status import read_usage
     from row_bot.application.reasoning_controls import reasoning_view
     from row_bot.application.conversation_writer import writer_status
@@ -629,21 +643,42 @@ def unavailable_reason(model_ref: str, provider_id: str, result: Any, runtime_mo
         from row_bot.providers.custom import custom_probe_for_model
         from row_bot.providers.model_catalog import (
             CUSTOM_ENDPOINT_CHECK_FAILED_REASON,
-            CUSTOM_ENDPOINT_NOT_CHECKED_REASON,
         )
         from row_bot.providers.selection import parse_model_ref
 
         model_id = (parse_model_ref(model_ref) or ("", ""))[1]
         probe = custom_probe_for_model(provider_id, model_id)
-        # Its chat is ready only once the endpoint's own check answered one.
+        # Its chat is ready only once the endpoint's own check answered one. Here the check found no answer in time.
         if not probe:
-            return CUSTOM_ENDPOINT_NOT_CHECKED_REASON.rstrip("."), "choose"
+            return "It took too long to answer Row-Bot's check. Send your message again to try once more", "choose"
         if probe.get("chat_ok") is not True:
             return CUSTOM_ENDPOINT_CHECK_FAILED_REASON.rstrip("."), "choose"
     errors = " ".join(chosen.errors).lower()
     if "context window" in errors:
         return "Its context window is too small", "choose"
     return "It isn't ready right now", "choose"
+
+
+def waits_for_check(model_ref: str, result: Any) -> bool:
+    """A model that isn't ready only because its server's check hasn't run or is running: a message to it is
+    taken, and its turn waits for the check (``custom.check_before_first_use``)."""
+    from row_bot.providers.custom import awaits_check
+    from row_bot.providers.selection import parse_model_ref
+
+    if not awaits_check(*(parse_model_ref(model_ref) or ("", ""))) or result.chat.credential_status == "missing":
+        return False
+    # A window known to be too small stays so; one not known yet is read by the check.
+    return not result.chat.context_window or result.chat.context_window >= result.chat.required_context
+
+
+def checking_words(model_ref: str) -> str:
+    from row_bot.providers.custom import is_being_checked
+    from row_bot.providers.model_catalog import CUSTOM_ENDPOINT_NOT_CHECKED_REASON
+    from row_bot.providers.selection import parse_model_ref
+
+    if is_being_checked(*(parse_model_ref(model_ref) or ("", ""))):
+        return "Row-Bot is checking this model. You can send your message now"
+    return CUSTOM_ENDPOINT_NOT_CHECKED_REASON.rstrip(".")
 
 
 def model_status(service: Any, controls: dict, conversation_id: str = "") -> dict:
@@ -676,6 +711,8 @@ def model_status(service: Any, controls: dict, conversation_id: str = "") -> dic
             status = {**base, "state": "unavailable", "reason": "This model can't be used right now", "fix": "choose"}
         elif (result.chat if runtime_mode == "chat_only" else result.agent).ready:
             return {**base, "state": "ready", "reason": "", "fix": None}
+        elif waits_for_check(model_ref, result):
+            return {**base, "state": "checking", "reason": checking_words(model_ref), "fix": None}
         else:
             reason, fix = unavailable_reason(model_ref, provider_id, result, runtime_mode)
             status = {**base, "state": "unavailable", "reason": reason, "fix": fix}
@@ -748,7 +785,9 @@ def _model_ready(service: Any, controls: dict, *, fresh: bool = False) -> bool:
     if not controls.get("model_selection"):
         return False
     try:
-        result = model_readiness(controls["model_selection"]["model_ref"], fresh=fresh)
-        return bool(result.chat.ready if controls["runtime_mode"] == "chat_only" else result.agent.ready)
+        model_ref = controls["model_selection"]["model_ref"]
+        result = model_readiness(model_ref, fresh=fresh)
+        return (bool(result.chat.ready if controls["runtime_mode"] == "chat_only" else result.agent.ready)
+                or waits_for_check(model_ref, result))
     except (ValueError, RuntimeError):
         return False

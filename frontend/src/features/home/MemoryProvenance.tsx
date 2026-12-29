@@ -28,7 +28,7 @@ const SURFACE_WORDS: Record<string, string> = {
   channel: 'A message from a channel',
   designer: 'Designer',
   developer: 'Developer Studio',
-  goal: 'Work on a goal',
+  goal: 'Keep going',
   agent: 'An agent’s work',
   agent_child: 'An agent’s work',
   workflow: 'A workflow',

@@ -1683,3 +1683,94 @@ def test_a_scenes_shot_is_kept_until_changed_and_reaches_the_studio(studio, monk
     assert words.startswith("Video project"), words
     assert [scene.shot for scene in video_projects.get(project.project_id).latest.scenes] == ["", ""], \
         "left out by the video tool: none"
+
+
+@pytest.fixture
+def shared_video(studio, monkeypatch):
+    """A storyboard the chat made and the person then edited in the panel: its first line is theirs now."""
+    from row_bot import video_projects
+    from row_bot.tools import video_project_tool
+
+    monkeypatch.setattr(video_project_tool, "_conversation", lambda: "conversation-a")
+    video_project_tool._video(action="create", title="Launch demo", scenes=SCENES)
+    [project] = video_projects.list_projects("conversation-a")
+    ids = [scene.scene_id for scene in project.latest.scenes]
+    mine = [dict(scene, scene_id=scene_id) for scene, scene_id in zip(SCENES, ids, strict=True)]
+    theirs = [dict(mine[0], line="Sign up in a minute."), mine[1]]
+    video_projects.change(project, by="you", base=1, scenes=theirs)
+
+    def chat(action: str, **changes):
+        return video_project_tool._video(action=action, project=project.project_id, **changes)
+
+    def lines() -> list[str]:
+        return [scene.line for scene in video_projects.get(project.project_id).latest.scenes]
+
+    return {"id": project.project_id, "chat": chat, "lines": lines, "mine": mine, "theirs": theirs}
+
+
+def test_a_chat_never_replaces_scenes_the_person_changed_since_it_saw_them(shared_video):
+    chat, lines, mine, theirs = (shared_video[key] for key in ("chat", "lines", "mine", "theirs"))
+    ours = "Then pick the plan that fits."
+
+    for _call in range(2):  # Two calls of one step were both written before the first one's answer.
+        refused = chat("change", scenes=[mine[0], dict(mine[1], line=ours)])
+        assert refused.startswith("This video was changed since you last saw it (it's version 2 now)")
+        assert "action status" in refused and lines() == ["Sign up in a minute.", "Then pick a plan."]
+
+    assert "Sign up in a minute." in chat("status")
+    assert "version 3 of 3" in chat("change", scenes=[theirs[0], dict(theirs[1], line=ours)])
+    assert lines() == ["Sign up in a minute.", ours]
+    # Its own change it knows, so the next one needs no look first.
+    assert "version 4 of 4" in chat("change", scenes=[theirs[0], mine[1]])
+
+
+def test_a_chats_other_changes_land_on_the_persons_scenes_and_dont_count_as_seeing_them(shared_video):
+    chat, lines, mine = shared_video["chat"], shared_video["lines"], shared_video["mine"]
+
+    assert "version 3 of 3" in chat("change", music_volume=0.1, title="Launch")
+    assert lines()[0] == "Sign up in a minute."
+    assert "version 3 now" in chat("change", scenes=mine) and lines()[0] == "Sign up in a minute."
+
+
+def test_a_chat_undoes_only_what_it_has_seen(shared_video):
+    chat, lines = shared_video["chat"], shared_video["lines"]
+
+    assert "version 2 now" in chat("undo") and lines()[0] == "Sign up in a minute."
+    chat("status")
+    assert "version 3 of 3" in chat("undo") and lines()[0] == "First, sign up."
+
+
+def test_looking_at_an_older_version_isnt_seeing_the_newest(shared_video):
+    chat, mine = shared_video["chat"], shared_video["mine"]
+
+    chat("status", version=1)
+    assert "version 2 now" in chat("change", scenes=mine)
+
+
+def test_a_change_of_the_persons_that_leaves_the_scenes_alone_stops_nothing(studio, monkeypatch):
+    from row_bot import video_projects
+    from row_bot.tools import video_project_tool
+
+    monkeypatch.setattr(video_project_tool, "_conversation", lambda: "conversation-a")
+    video_project_tool._video(action="create", title="Launch demo", scenes=SCENES)
+    [project] = video_projects.list_projects("conversation-a")
+    video_projects.change(project, by="you", base=1, music_volume=0.1)
+    scenes = [dict(scene, scene_id=old.scene_id) for scene, old in zip(SCENES, project.latest.scenes, strict=True)]
+    scenes[1]["line"] = "Then pick one."
+
+    assert "version 3 of 3" in video_project_tool._video(action="change", project=project.project_id, scenes=scenes)
+    latest = video_projects.get(project.project_id).latest
+    assert (latest.music_volume, latest.scenes[1].line) == (0.1, "Then pick one.")
+
+
+def test_a_video_made_for_the_chat_shows_it_the_scenes_the_person_changed(shared_video, monkeypatch):
+    from row_bot import ffmpeg_runtime
+    from row_bot.tools import video_project_tool
+
+    monkeypatch.setattr(video_project_tool, "MAKE_SECONDS", 0.0)
+    monkeypatch.setattr(ffmpeg_runtime, "find", lambda: object())
+    chat, theirs = shared_video["chat"], shared_video["theirs"]
+
+    assert "Sign up in a minute." in chat("make")
+    assert "version 3 of 3" in chat("change", scenes=[theirs[0], dict(theirs[1], line="Then pick one.")])
+    assert shared_video["lines"]() == ["Sign up in a minute.", "Then pick one."]

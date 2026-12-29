@@ -30,6 +30,7 @@ from pathlib import Path
 
 from row_bot import install_layout
 from row_bot.install_layout import InstallKind, InstallLayout
+from row_bot.updates import apps_entry
 
 logger = logging.getLogger(__name__)
 
@@ -252,6 +253,8 @@ def rollback(layout: InstallLayout, *, restart_reason: str | None = None) -> str
         install_layout.write_state(layout.root, state)
         if layout.kind is InstallKind.LINUX:
             install_layout.set_linux_current(layout.root, target)
+    if layout.kind is InstallKind.WINDOWS:
+        apps_entry.keep(layout.root, target)
     return target
 
 

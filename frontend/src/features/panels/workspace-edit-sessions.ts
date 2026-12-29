@@ -1,3 +1,4 @@
+import { followPerson, lastKnown, lineUp } from '../../api/behind-page';
 import type { ClientController } from '../../api/controller';
 import { clientError } from '../../api/errors';
 import type {
@@ -27,6 +28,8 @@ type IO = {
     snapshot: WorkspaceEditableFile,
     content: string,
   ) => Promise<WorkspaceEditResult>;
+  /** Whether a save can be sent now; while the line is down it can't. */
+  connected?: () => boolean;
 };
 
 /** One bounded in-memory file intent. Async settlement outlives any React view. */
@@ -178,6 +181,13 @@ export class WorkspaceEditSession {
       !['text', 'missing'].includes(snapshot.status)
     )
       return Promise.resolve();
+    if (this.io.connected?.() === false) {
+      this.publish({
+        error:
+          'Row-Bot can’t be reached, so nothing was saved. Your changes are kept here: save again once it’s back.',
+      });
+      return Promise.resolve();
+    }
     const captured = structuredClone(snapshot);
     const content = this.state.draft ?? snapshot.content ?? '';
     this.publish({ busy: true, error: '', notice: '' });
@@ -293,7 +303,10 @@ export interface WorkspaceEditScope {
   discard: () => boolean;
 }
 
-/** Explicitly construct once per authenticated controller lifetime; no browser storage. */
+/**
+ * Explicitly construct once per page; no browser storage. An edit stays over a
+ * lost line and a new sign-in, and goes only with the person who wrote it.
+ */
 export function createWorkspaceEditSessions(
   controller: ClientController,
   options: { capacity?: number } = {},
@@ -304,24 +317,25 @@ export function createWorkspaceEditSessions(
   const entries = new Map<string, RecordEntry>();
   const listeners = new Set<() => void>();
   const selected = new Map<string, { key: string; open: boolean }>();
-  let authentication = '',
-    disposed = false,
+  let disposed = false,
     notifying = false,
     version = 0;
-  function auth() {
-    const handshake = controller.getSnapshot().handshake;
-    return handshake
-      ? JSON.stringify([
-          handshake.instance_id,
-          handshake.server_epoch,
-          handshake.client_session_id,
-        ])
-      : '';
-  }
+  const clear = () => {
+    entries.forEach((entry) => {
+      entry.session.dispose();
+      entry.attempt.pending = null;
+    });
+    entries.clear();
+    selected.clear();
+  };
+  const follow = followPerson(controller.getSnapshot, {
+    again: () => {},
+    other: clear,
+  });
   function binding(conversation: string, identity: string) {
     const state = controller.getSnapshot();
     if (
-      !state.handshake ||
+      !lastKnown(state) ||
       state.selectedConversationId !== conversation ||
       state.workspace?.conversation_id !== conversation ||
       state.loadingConversation
@@ -342,16 +356,7 @@ export function createWorkspaceEditSessions(
   }
   function sync() {
     if (disposed) return;
-    const current = auth();
-    if (current !== authentication) {
-      authentication = current;
-      entries.forEach((entry) => {
-        entry.session.dispose();
-        entry.attempt.pending = null;
-      });
-      entries.clear();
-      selected.clear();
-    }
+    follow();
     const state = controller.getSnapshot();
     entries.forEach((entry) => {
       const resource = binding(entry.conversation, entry.binding);
@@ -368,13 +373,12 @@ export function createWorkspaceEditSessions(
       )
         entry.revoked = true;
       entry.session.setAuthority(
-        !!current && !entry.revoked && !!resource?.available,
+        !entry.revoked && !!resource?.available,
         resource?.resource_revision,
       );
     });
     notify();
   }
-  authentication = auth();
   const unsubscribe = controller.subscribe(sync);
   return {
     hasRetained() {
@@ -423,9 +427,7 @@ export function createWorkspaceEditSessions(
             open: !!selection?.open,
             capacity: full && entries.size >= capacity,
             accessible:
-              !!authentication &&
-              !!binding(conversation, identity)?.available &&
-              !disposed,
+              !!binding(conversation, identity)?.available && !disposed,
           };
           return cached;
         },
@@ -434,7 +436,6 @@ export function createWorkspaceEditSessions(
           const resource = binding(conversation, identity);
           if (
             disposed ||
-            !authentication ||
             !resource?.available ||
             resource.binding.kind !== 'workspace' ||
             !path ||
@@ -495,6 +496,7 @@ export function createWorkspaceEditSessions(
                   identity,
                   attempt,
                 ),
+                connected: () => lineUp(controller.getSnapshot()),
               },
               notify,
             );
@@ -542,13 +544,7 @@ export function createWorkspaceEditSessions(
     dispose() {
       if (disposed) return;
       unsubscribe();
-      entries.forEach((entry) => {
-        entry.session.dispose();
-        entry.attempt.pending = null;
-      });
-      entries.clear();
-      selected.clear();
-      authentication = '';
+      clear();
       notify();
       disposed = true;
       listeners.clear();

@@ -589,7 +589,9 @@ def review_settings_update(
 
         summary = f"Download the selected Whisper speech recognition model from Hugging Face and keep it {on_server()}"
     elif (page, field) == ("system", "browser.install"):
-        summary = "Download and install Row-Bot's managed Playwright Chromium runtime"
+        from row_bot.browser.runtime import browser_download
+
+        summary = f"Download and install Row-Bot's own browser, Chromium ({browser_download().words})"
     elif (page, field) == ("system", "computer_use.install"):
         summary = (
             "Download and install the reviewed Cua Driver runtime for this platform"

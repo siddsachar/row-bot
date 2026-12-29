@@ -26,10 +26,12 @@ const link = {
   confidence: 0.8,
   evidence: 'Said so in chat',
 };
+/** Two hours ago, whatever day it is: one case below looks for "ago". */
+const recently = new Date(Date.now() - 2 * 3_600_000).toISOString();
 const change = (
   changes: Partial<KnowledgeMemoryChange> = {},
 ): KnowledgeMemoryChange => ({
-  timestamp: '2026-12-22T09:00:00Z',
+  timestamp: recently,
   action: 'user_modified',
   actor: 'manual',
   old_status: '',
@@ -176,6 +178,15 @@ describe('memory changes in plain words', () => {
     [{}, 'You added or changed this', 'Alpha project'],
     [
       { reason: 'manual_memory_tool_update' },
+      'Changed in a chat',
+      'Alpha project',
+    ],
+    [
+      {
+        action: 'changed_in_chat',
+        actor: 'chat',
+        reason: 'memory_tool_update',
+      },
       'Changed in a chat',
       'Alpha project',
     ],

@@ -1,5 +1,5 @@
 import { Cloud, HardDrive, Server, type LucideIcon } from 'lucide-react';
-import type { ModelChoice } from '../../api/types';
+import type { CachedModelRow, ModelChoice } from '../../api/types';
 import { humanizeToken } from '../../ui/format';
 
 /**
@@ -19,6 +19,18 @@ export function modelPlaceIcon(
     default:
       return null;
   }
+}
+
+/**
+ * Whether a catalog row's model can be chosen: ready, or a server's model
+ * Row-Bot checks when it is first used ("unknown" until then).
+ */
+export function modelUsable(row: CachedModelRow): boolean {
+  return (
+    row.configured &&
+    (row.runtime_ready || row.runtime_state === 'unknown') &&
+    row.installed !== false
+  );
 }
 
 /** "Claude Opus 4.8 - Claude Subscription" → name and provider label. */

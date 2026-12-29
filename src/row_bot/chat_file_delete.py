@@ -197,7 +197,8 @@ def _in_a_message(found: Item) -> str:
     from row_bot import threads
     from row_bot.application import client_queue
 
-    draft = (threads.load_thread_draft(found.conversation_id) or {}).get("attachments") or []
+    draft = (threads.load_thread_draft(found.conversation_id) or threads.waiting_draft(found.conversation_id)
+             or {}).get("attachments") or []
     if any(isinstance(file, dict) and file.get("attachment_ref") in found.refs for file in draft):
         return "It’s attached to the message you’re writing. Take it off that message first."
     if client_queue.waiting_files(found.conversation_id) & found.refs:

@@ -16,7 +16,13 @@ import { useOptionalRuntime, useRuntime } from '../../runtime';
 import { useOverlay } from '../../ui/overlays';
 import { Hint, IconButton } from '../../ui/primitives';
 import { canKeep, KeepInKnowledgeButton } from '../knowledge/KeepInKnowledge';
-import { fileKind, formatBytes, MediaPreview } from './MediaPreview';
+import {
+  fileKind,
+  formatBytes,
+  MediaPreview,
+  openMediaViewer,
+} from './MediaPreview';
+import { opensAsText } from './text-files';
 
 /** A file on its way to the draft: shown as a tile until it is uploaded. */
 export type AttachmentUpload = {
@@ -58,8 +64,15 @@ export function useAttachmentUploads() {
       cancels.current.delete(item.key);
       setUploads((all) => all.filter((entry) => entry.key !== item.key));
     } catch (cause) {
-      if (!cancel.signal.aborted)
-        change(item.key, { sent: 0, error: clientError(cause).message });
+      if (cancel.signal.aborted) return;
+      const { code, message } = clientError(cause);
+      change(item.key, {
+        sent: 0,
+        error:
+          code === 'network_unavailable'
+            ? 'Row-Bot couldn’t be reached.'
+            : message,
+      });
     }
   }
   async function add(conversation: string, files: readonly File[]) {
@@ -294,7 +307,7 @@ function Tile({
           <span className="attachment-tile-text">
             <span className="attachment-tile-name">{shortName(name)}</span>
             <small title={error} data-cut={cutSaid ? '' : undefined}>
-              {error ??
+              {(error !== undefined ? `Not attached. ${error}` : undefined) ??
                 cutSaid?.short ??
                 `${formatBytes(size)} · ${fileKind(mime, name)}`}
             </small>
@@ -433,19 +446,26 @@ export function ComposerAttachments({
           cut={cuts.get(item.attachment_ref)}
           keep={!!conversation}
           onOpen={() =>
-            overlay.open({
-              title: item.name,
-              description: `${formatBytes(item.size_bytes)} · ${fileKind(item.mime_type, item.name)}`,
-              content: (
-                <MediaPreview
-                  reference={item.attachment_ref}
-                  mime={item.mime_type}
-                  label={item.name}
-                  downloadName={item.name}
-                  size={item.size_bytes}
-                />
-              ),
-            })
+            opensAsText(item.name, item.mime_type)
+              ? openMediaViewer(overlay, {
+                  reference: item.attachment_ref,
+                  mime: item.mime_type,
+                  name: item.name,
+                  size: item.size_bytes,
+                })
+              : overlay.open({
+                  title: item.name,
+                  description: `${formatBytes(item.size_bytes)} · ${fileKind(item.mime_type, item.name)}`,
+                  content: (
+                    <MediaPreview
+                      reference={item.attachment_ref}
+                      mime={item.mime_type}
+                      label={item.name}
+                      downloadName={item.name}
+                      size={item.size_bytes}
+                    />
+                  ),
+                })
           }
           onRemove={onRemove && (() => onRemove(item.attachment_ref))}
         />

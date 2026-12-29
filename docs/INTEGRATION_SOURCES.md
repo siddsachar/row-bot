@@ -79,6 +79,12 @@ one at a time, so building it takes no more memory as the Registry grows. A
 snapshot's digest is only known after its last record, so the new index replaces
 the old one only after the whole snapshot was checked.
 
+The index's number (`index.SCHEMA`) and its file names say who can read it. 5.5 has its own index
+(`registry.json`, number 4) and can't read the records 5.6 writes, so 5.6 keeps its index beside it
+(`mirror-5.json`) and leaves 5.5's as it is: going back to 5.5 finds it. An app list the person updated in 5.5
+is taken over when it is the newer one. When the stored shape changes, so does the number
+(`tests/subsystem/integrations/test_catalog_index_versions.py`).
+
 What the Registry may cost a person's computer has a budget, checked with the
 directory (`scripts/catalog_pack.py measure`): megabytes in the installer, index
 size on disk, processor time and peak memory, measured by building the index as at a
@@ -112,6 +118,12 @@ removes the record that stayed, the others are back with the next release.
 
 ## The signed catalog pack
 
+**Signing isn't in use yet.** The app ships no catalog key (`PUBLIC_KEYS` in
+`integrations/pack.py` is empty), so releases ship the catalog with the
+`{"development": true}` marker, as part of the app. The release checks that it
+loads, belongs together and is recent. What follows applies once a key is added,
+which is to be decided before Row-Bot fetches catalogs between releases.
+
 A release ships its catalog files as one pack: `apps.json`,
 `recommended_servers.json`, `broker_apps.json`, `icons.json`, `skills.json`,
 the Registry snapshot and its signals. `integrations/catalog_pack.json` names
@@ -127,7 +139,7 @@ before it reads any of them, and never contacts a network to do it.
   say the catalog couldn't be checked, and connected apps and their access are
   untouched.
 - Between releases the file is `{"development": true}`: catalog files change
-  freely, and the release gate refuses that build. The marker counts only in the
+  freely, and the release gate then refuses that build. The marker counts only in the
   application folder, never in the data folder.
 - The signature covers what Row-Bot ships. Records from an explicit Registry
   update aren't signed; they are read from the Registry and labelled by the

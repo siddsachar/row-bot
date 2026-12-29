@@ -46,6 +46,7 @@ export default function ModelPicker({
   open,
   onOpenChange,
   onChoose,
+  onChatOnly,
   reasoning,
   thinkingLabel,
   onThinking,
@@ -71,6 +72,8 @@ export default function ModelPicker({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onChoose: (model: ModelChoice) => void;
+  /** Switch the chat to Chat only, the fix for a model that can't use tools. */
+  onChatOnly?: () => void;
   reasoning: ReasoningView | null;
   thinkingLabel: string;
   onThinking: (selection: ReasoningSelectionValue) => void;
@@ -143,9 +146,11 @@ export default function ModelPicker({
   const reason = unavailable
     ? `Unavailable — ${status?.reason || "it isn't ready right now"}`
     : '';
+  // Its server's check hasn't run or is running: messages go, and wait for it.
+  const checking = status?.state === 'checking' ? status.reason : '';
   const hint = missing
     ? 'No model chosen yet'
-    : `Model: ${name}${chatOnly ? ' · Chat only' : ''}${reason ? ` · ${reason}` : ''}${reasoning?.available ? ` · Thinking: ${thinkingLabel}` : ''}`;
+    : `Model: ${name}${chatOnly ? ' · Chat only' : ''}${reason ? ` · ${reason}` : checking ? ` · ${checking}` : ''}${reasoning?.available ? ` · Thinking: ${thinkingLabel}` : ''}`;
   const Glyph = modelPlaceIcon(where);
   const runs =
     where === 'cloud'
@@ -252,6 +257,17 @@ export default function ModelPicker({
                     }}
                   >
                     Reconnect
+                  </Button>
+                )}
+                {onChatOnly && selected?.chat_only && !chatOnly && (
+                  <Button
+                    className="small"
+                    onClick={() => {
+                      onOpenChange(false);
+                      onChatOnly();
+                    }}
+                  >
+                    Switch to Chat only
                   </Button>
                 )}
                 <Button

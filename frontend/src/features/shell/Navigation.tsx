@@ -67,7 +67,11 @@ import ConversationActions, {
   conversationActionsDialog,
   runConversationAction,
 } from '../settings/ConversationActions';
-import { deleteWithUndo, useDeletingConversations } from './delete-with-undo';
+import {
+  DELETE_WORDS,
+  deleteWithUndo,
+  useDeletingConversations,
+} from './delete-with-undo';
 import { neverUsed } from './new-chat';
 import ResourceSetup from './ResourceSetup';
 import type {
@@ -78,6 +82,7 @@ import { DEFAULT_PROFILE_ID, openAgentProfiles } from './agent-profiles';
 import { useAgentFavourites } from './agent-favourites';
 import { agentWorkLabel } from './agent-activity';
 import { ConversationGlyph } from './ConversationGlyph';
+import { useHeldPress } from './fresh-press';
 import { incognitoAction, useIncognitoSwitch } from './incognito';
 import {
   CONVERSATION_TYPES,
@@ -897,8 +902,7 @@ export default function Navigation({
     overlay.open({
       kind: 'alert',
       title: `Delete '${title}'?`,
-      description:
-        'This removes the conversation history. Bound designs and workspaces remain. Running work must stop before deletion can finish.',
+      description: DELETE_WORDS,
       confirmLabel: 'Delete conversation',
       returnFocusTo: opener,
       onConfirm: () => {
@@ -909,8 +913,15 @@ export default function Navigation({
       },
     });
   }
+  // What needs the person, projects and favourite agents arrive after the
+  // first screen, above rows a hand may already be pressing.
+  const heldPress = useHeldPress();
   return (
-    <nav className="navigation" aria-label="Workspace navigation">
+    <nav
+      className="navigation"
+      aria-label="Workspace navigation"
+      {...heldPress}
+    >
       <header className="nav-header">
         {/* The logo is a pointer shortcut to Home; keyboard and assistive
             technology reach Home through its button beside it. */}

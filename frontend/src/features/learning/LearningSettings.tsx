@@ -592,8 +592,8 @@ export default function LearningSettings({
         <SwitchSetting
           mutation={mutation}
           field="sources.workflows_and_goals"
-          label="Workflows and goals"
-          hint="The work your workflows and goals do, run by run."
+          label="Workflows and Keep going"
+          hint="The work your workflows and Keep going do, run by run."
           value={learning.sources.workflows_and_goals}
         />
         <SwitchSetting

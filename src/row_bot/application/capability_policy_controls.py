@@ -70,11 +70,11 @@ def _server(saved, server_id):
 def _tool_policies(server_id: str, tools: dict) -> dict[str, McpToolPolicy]:
     from row_bot.integrations import presets
     enabled, catalog = tools.get("enabled", {}), tools.get("catalog", {})
-    approvals, included, excluded, allowed, credits = (tools.get(field, []) for field in (
-        "require_approval", "include", "exclude", "run_without_asking", presets.CREDITS))
+    approvals, included, excluded, allowed, credits, first = (tools.get(field, []) for field in (
+        "require_approval", "include", "exclude", "run_without_asking", presets.CREDITS, presets.CREDITS_FIRST))
     if (type(enabled) is not dict or type(catalog) is not dict or any(type(values) is not list or
             len(values) > 10000 or any(type(name) is not str for name in values)
-            for values in (approvals, included, excluded, allowed, credits))):
+            for values in (approvals, included, excluded, allowed, credits, first))):
         raise Error("mcp_policy_unavailable")
     names = set(enabled) | set(catalog) | set(approvals) | set(included) | set(excluded)
     if len(names) > 10000 or any(type(name) is not str or not name or len(name) > 512 for name in names):
@@ -251,8 +251,9 @@ def _next_policy_document(saved, intent, *, child: bool = False):
             from row_bot.integrations import permissions, presets
             permissions.mark_spending(target)
             approved, allowed = set(tools.get("require_approval", [])), set(tools.get("run_without_asking", []))
-            if tool in tools.get(presets.CREDITS, []):
-                tools[presets.CREDITS] = [name for name in tools[presets.CREDITS] if name != tool]
+            for key in (presets.CREDITS, presets.CREDITS_FIRST):
+                if tool in tools.get(key, []):
+                    tools[key] = [name for name in tools[key] if name != tool]
             if intent["enabled"]:
                 approved.add(tool)
                 allowed.discard(tool)

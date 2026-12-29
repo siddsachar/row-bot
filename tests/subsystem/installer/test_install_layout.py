@@ -578,6 +578,18 @@ def test_an_install_records_that_an_old_install_for_all_users_is_still_there(tmp
     assert layout.read_state(tmp_path).extra == {}
 
 
+@pytest.mark.parametrize(("never_opened", "back_to"), [(True, "5.5.2"), (False, "5.6.0")])
+def test_an_install_keeps_the_version_that_worked_to_go_back_to(tmp_path, never_opened, back_to):
+    # Setup quits Row-Bot, and quitting switches to the update it had downloaded, which nobody has opened yet.
+    for version in ("5.5.2", "5.6.0", "5.6.1"):
+        (tmp_path / "versions" / version).mkdir(parents=True)
+    layout.write_state(tmp_path, InstallState(active="5.6.0", previous="5.5.2", pending_verification=never_opened))
+
+    state = layout.record_install(tmp_path, "5.6.1", kind=InstallKind.WINDOWS)
+
+    assert (state.active, state.previous, state.pending_verification) == ("5.6.1", back_to, False)
+
+
 def test_the_command_line_records_an_install_and_writes_version_json(tmp_path, capsys):
     (tmp_path / "versions" / "5.2.0").mkdir(parents=True)
     lock = tmp_path / "uv.lock"

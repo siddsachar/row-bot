@@ -83,12 +83,14 @@ it('shows a follow-up as a quiet note, not as the person’s message', () => {
     message_id: 'note-1',
     role: 'user',
     note: 'continuation',
-    blocks: [{ id: 'b', type: 'markdown', text: 'Goal · turn 2 of 10' }],
+    blocks: [{ id: 'b', type: 'markdown', text: 'Keep going · turn 2 of 10' }],
     tool_call_ids: [],
     tool_call_id: '',
   } as unknown as TranscriptRow;
   render(<TranscriptMessage row={row} conversationId="conversation-a" />);
-  expect(screen.getByRole('note')).toHaveTextContent('Goal · turn 2 of 10');
+  expect(screen.getByRole('note')).toHaveTextContent(
+    'Keep going · turn 2 of 10',
+  );
   expect(screen.queryByRole('article')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Copy message' })).toBeNull();
 });
@@ -666,7 +668,13 @@ it('opens a message’s actions on a long-press, and Select text makes its text 
       .getAllByRole('menuitem')
       .map((item) => item.textContent),
   ).toEqual(['Copy message', 'Select text', 'Edit and resend']);
-  fireEvent.click(within(menu).getByRole('menuitem', { name: 'Select text' }));
+  const select = within(menu).getByRole('menuitem', { name: 'Select text' });
+  // The finger lifts over the menu, then taps.
+  fireEvent.touchEnd(article);
+  fireEvent.click(select);
+  expect(menu).toBeVisible();
+  fireEvent.pointerDown(select);
+  fireEvent.click(select);
   await waitFor(() =>
     expect(article).toHaveAttribute('data-selecting', 'true'),
   );

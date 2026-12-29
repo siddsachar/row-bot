@@ -84,6 +84,11 @@
       "maxLength": 200000,
       "title": "Text",
       "type": "string"
+    },
+    "waiting": {
+      "default": false,
+      "title": "Waiting",
+      "type": "boolean"
     }
   },
   "required": [
