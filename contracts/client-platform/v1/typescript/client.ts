@@ -6533,6 +6533,7 @@ export type ToolActivity = {
   "item_id"?: string;
   "message_id"?: string;
   "pass_id"?: string | null;
+  "refused"?: "block" | "policy" | "denied" | "changed" | "nobody" | null;
   "runtime_tool"?: string;
   "safe_input"?: string;
   "safe_summary"?: string;
@@ -6799,6 +6800,7 @@ export type TranscriptTraceItem = {
   "group_name": string;
   "group_order": number;
   "item_id": string;
+  "refused"?: "block" | "policy" | "denied" | "changed" | "nobody" | null;
   "result_message_id"?: string;
   "safe_input"?: string;
   "safe_summary": string;
@@ -23002,6 +23004,7 @@ const wireDefs: Record<string, any> = {
 "item_id": {"default":"","maxLength":256,"title":"Item Id","type":"string"},
 "message_id": {"default":"","maxLength":256,"title":"Message Id","type":"string"},
 "pass_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},{"type":"null"}],"default":null,"title":"Pass Id"},
+"refused": {"anyOf":[{"enum":["block","changed","denied","nobody","policy"],"type":"string"},{"type":"null"}],"default":null,"title":"Refused"},
 "runtime_tool": {"default":"","maxLength":64,"pattern":"^(designer_[a-z_]{1,55})?$","title":"Runtime Tool","type":"string"},
 "safe_input": {"default":"","maxLength":1024,"title":"Safe Input","type":"string"},
 "safe_summary": {"default":"","maxLength":512,"title":"Safe Summary","type":"string"},
@@ -23414,6 +23417,7 @@ const wireDefs: Record<string, any> = {
 "group_name": {"maxLength":180,"minLength":1,"title":"Group Name","type":"string"},
 "group_order": {"maximum":255,"minimum":0,"title":"Group Order","type":"integer"},
 "item_id": {"maxLength":256,"minLength":1,"title":"Item Id","type":"string"},
+"refused": {"anyOf":[{"enum":["block","changed","denied","nobody","policy"],"type":"string"},{"type":"null"}],"default":null,"title":"Refused"},
 "result_message_id": {"default":"","maxLength":256,"title":"Result Message Id","type":"string"},
 "safe_input": {"default":"","maxLength":1024,"title":"Safe Input","type":"string"},
 "safe_summary": {"maxLength":512,"title":"Safe Summary","type":"string"},

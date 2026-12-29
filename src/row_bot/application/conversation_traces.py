@@ -239,6 +239,8 @@ class TraceItem:
     specialization: TraceSpecialization | None
     # The app the tool belongs to ({item_id, name, icon}), or None for Row-Bot's own tools.
     app: dict | None = None
+    # Who refused the call, so nothing was done ("" when it ran): a key of REFUSED_STATUS.
+    refused: str = ""
 
 
 @dataclass(frozen=True)
@@ -479,6 +481,13 @@ _DENIED_RESULTS = frozenset(
         "install cancelled.",
     }
 )
+
+
+# How a refused call's step stands, by who refused it (``approval_gate.refused_by``): the chat's Block, a policy, the
+# person's no, a change after their yes, or a run with nobody to ask. Nothing was done, whatever its result says.
+REFUSED_STATUS: dict[str, TraceStatus] = {
+    "block": "blocked", "policy": "blocked", "denied": "cancelled", "changed": "cancelled", "nobody": "cancelled",
+}
 
 
 def classify_tool_result(
@@ -1023,6 +1032,7 @@ def build_trace_item(
     app: dict | None = None,
     media_prompt: str = "",
     args: Any = None,
+    refused: str = "",
 ) -> TraceItem:
     """Build one bounded item while retaining caller-owned identity/order."""
 
@@ -1050,7 +1060,7 @@ def build_trace_item(
         canonical_name=canonical,
         group_name=group_name,
         group_kind=group_kind,
-        status="failed" if corrected else classify_tool_result(
+        status="failed" if corrected else REFUSED_STATUS.get(refused) or classify_tool_result(
             result, pending=pending, external_outcome=external_outcome
         ),
         safe_input=_clean_text(safe_input, 1024),
@@ -1059,6 +1069,7 @@ def build_trace_item(
         content_ref="" if corrected else _identifier(content_ref, "content_ref", required=False),
         specialization=specialization,
         app=app,
+        refused=refused if refused in REFUSED_STATUS else "",
     )
 
 
@@ -1230,6 +1241,7 @@ def public_trace_group(group: TraceGroup) -> dict[str, Any]:
                 "content_ref": item.content_ref,
                 "specialization": _public_specialization(item.specialization),
                 **({"app": dict(item.app)} if item.app else {}),
+                **({"refused": item.refused} if item.refused else {}),
             }
             for item in group.items
         ],
@@ -1352,6 +1364,7 @@ def project_assistant_row_traces(
         # window, so the closed wire record never fails validation on reload.
         carried = {field_name: row.pop(field_name)
                    for field_name in ("status", "error", "ok", "media", "media_error") if field_name in row}
+        refused = str(row.pop("refused", "") or "")
         call_id = str(row.get("tool_call_id") or "").strip()
         call = calls.get(call_id)
         if call is None or int(call["record_index"]) >= record_index:
@@ -1367,6 +1380,7 @@ def project_assistant_row_traces(
         }
         call["result"] = result
         call["result_row"] = row
+        call["refused"] = refused
 
     later_turns = [
         index for index, row in enumerate(output)
@@ -1397,6 +1411,7 @@ def project_assistant_row_traces(
                     app=call["app"],
                     media_prompt=call["media_prompt"],
                     args=call["args"],
+                    refused=call.get("refused", ""),
                 )
             )
         parent_index = int(projected_calls[0]["parent_output_index"])

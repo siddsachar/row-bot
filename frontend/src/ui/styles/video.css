@@ -207,6 +207,21 @@
   margin: 0;
   color: var(--status-danger-text);
   font-size: var(--type-size-metadata);
+  overflow-wrap: anywhere;
+}
+/* Beside what was pressed: under it, on a line of its own. */
+.video-panel-header > .video-panel-error,
+.video-storyboard-bar > .video-panel-error {
+  flex-basis: 100%;
+}
+.video-player-empty .video-panel-error {
+  padding-inline: var(--space-3);
+  text-align: center;
+}
+.video-music-place,
+.video-publish-place {
+  display: grid;
+  gap: var(--space-2);
 }
 .video-scenes-head {
   display: flex;
@@ -631,6 +646,9 @@ button.video-scene-frame {
   flex: 1;
   color: var(--text-secondary);
   font-size: var(--type-size-metadata);
+}
+.video-panel-save .video-panel-error {
+  color: var(--status-danger-text);
 }
 .video-review {
   display: flex;

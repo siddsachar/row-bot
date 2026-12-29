@@ -1125,11 +1125,11 @@ button.conversation-waiting-chip:hover {
   line-height: calc(20 * var(--text-px));
 }
 .activity-step[data-trace-status='failed'] .activity-step-verb,
-.activity-step[data-trace-status='blocked'] .activity-step-verb,
 .activity-step[data-trace-status='uncertain'] .activity-step-verb {
   color: var(--status-danger-text);
 }
 /* Denied or stopped: it never ran or finished, and it is no failure (B234). */
+.activity-step[data-trace-status='blocked'] .activity-step-verb,
 .activity-step[data-trace-status='cancelled'] .activity-step-verb {
   color: var(--text-secondary);
 }

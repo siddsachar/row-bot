@@ -351,6 +351,53 @@ it("the chat's card says how the video stands, plays it, and opens it beside the
   stop();
 });
 
+it("the chat's card follows what is made in the panel, also once the panel is closed (U74)", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    let now: VideoProjectView = storyboard({
+      title: 'Launch demo',
+      scenes: view().scenes,
+    });
+    const { controller } = controllerFor(now);
+    const rendering = view({ number: 1, latest: 1, status: 'rendering' });
+    vi.mocked(controller.videoProject).mockImplementation(async () => now);
+    controller.makeVideoProject = vi.fn(async () => (now = rendering));
+    const both = (panel: boolean) => (
+      <RuntimeContext.Provider
+        value={{ controller, platform: {} as ClientPlatform }}
+      >
+        <OverlayProvider>
+          <VideoProjectCard
+            projectId="vid-1a2b3c4d"
+            conversationId="conversation-a"
+          />
+          {panel && (
+            <VideoPanel
+              conversationId="conversation-a"
+              projectId="vid-1a2b3c4d"
+              visible
+            />
+          )}
+        </OverlayProvider>
+      </RuntimeContext.Provider>
+    );
+    const { rerender } = render(both(true));
+    const card = await screen.findByRole('group', {
+      name: 'Launch demo · video',
+    });
+    await waitFor(() => expect(card).toHaveTextContent('Storyboard'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Make video' }));
+    await waitFor(() => expect(card).toHaveTextContent('Making'));
+    rerender(both(false));
+    now = view({ number: 1, latest: 1 });
+    await vi.advanceTimersByTimeAsync(2600);
+    await waitFor(() => expect(card).toHaveTextContent('Made'));
+    expect(card.querySelector('.recording-card-preview')).not.toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('a version narrated as a whole shows its narration on the timeline, not each scene’s line', async () => {
   vi.spyOn(window, 'matchMedia').mockImplementation(
     (query: string) =>
@@ -1077,6 +1124,99 @@ it('an edit to a storyboard is saved without making it, and nothing above it ope
     'vid-1a2b3c4d',
     expect.objectContaining({ base: 7 }),
   );
+});
+
+it.each([
+  ['Save', 3],
+  ['Discard', 7],
+])(
+  'after %s from the keyboard its place stays at the scene (U66)',
+  async (button, version) => {
+    const { controller } = setup(storyboard({ number: 7, latest: 7 }));
+    vi.mocked(controller.changeVideoProject).mockImplementation(async () =>
+      storyboard({ number: version, latest: version }),
+    );
+    const line = await screen.findByLabelText('Scene 1 line');
+    await userEvent.type(line, ' Now.');
+    screen.getByRole('button', { name: button }).focus();
+    await userEvent.keyboard('{Enter}');
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('group', { name: 'Unsaved changes' }),
+      ).not.toBeInTheDocument(),
+    );
+    expect(controller.changeVideoProject).toHaveBeenCalledTimes(
+      button === 'Save' ? 1 : 0,
+    );
+    expect(screen.getByLabelText('Scene 1 line')).toHaveFocus();
+  },
+);
+
+it('a save from the keyboard that fails leaves its place on Save (U66)', async () => {
+  const { controller } = setup(storyboard({ number: 7, latest: 7 }));
+  vi.mocked(controller.changeVideoProject).mockRejectedValue({
+    code: 'network_error',
+  });
+  await userEvent.type(await screen.findByLabelText('Scene 1 line'), ' Now.');
+  screen.getByRole('button', { name: 'Save' }).focus();
+  await userEvent.keyboard('{Enter}');
+  expect(await screen.findByRole('alert')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Save' })).toHaveFocus();
+});
+
+it('says why Make video did nothing beside the button, until it is pressed again', async () => {
+  const { controller } = setup(
+    storyboard({ number: 7, latest: 7, scenes: view().scenes }),
+  );
+  const make = vi.fn().mockRejectedValue({
+    code: 'video_project_needs_ffmpeg',
+  });
+  controller.makeVideoProject = make;
+  const bar = await screen.findByRole('region', { name: 'Storyboard' });
+  const button = within(bar).getByRole('button', { name: 'Make video' });
+  button.focus();
+  await userEvent.keyboard('{Enter}');
+  expect(await within(bar).findByRole('alert')).toHaveTextContent(/ffmpeg/i);
+  expect(screen.getAllByRole('alert')).toHaveLength(1);
+  expect(button).toHaveFocus();
+  // Something else is written: the reason stays.
+  await userEvent.type(screen.getByLabelText('Scene 1 line'), '!');
+  expect(within(bar).getByRole('alert')).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: 'Discard' }));
+  let answer = (_made: VideoProjectView) => {};
+  make.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+  await userEvent.click(button);
+  expect(screen.queryByRole('alert')).toBeNull();
+  const making = view({ status: 'rendering' });
+  vi.mocked(controller.videoProject).mockResolvedValue(making);
+  answer(making);
+  expect(await screen.findByRole('button', { name: 'Stop' })).toBeVisible();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('says what failed at the part of the panel that was pressed', async () => {
+  const { controller } = setup(storyboard({ number: 7, latest: 7 }));
+  controller.approveVideoScenes = vi
+    .fn()
+    .mockRejectedValue({ code: 'network_error' });
+  vi.mocked(controller.changeVideoProject).mockRejectedValue({
+    code: 'network_error',
+  });
+  const approve = await screen.findByRole('button', {
+    name: 'Scene 1 approved',
+  });
+  await userEvent.click(approve);
+  expect(
+    await within(approve.closest('li')!).findByRole('alert'),
+  ).toBeVisible();
+  await userEvent.type(screen.getByLabelText('Scene 1 line'), ' Now.');
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+  expect(
+    await within(
+      screen.getByRole('group', { name: 'Unsaved changes' }),
+    ).findByRole('alert'),
+  ).toBeVisible();
+  expect(screen.getAllByRole('alert')).toHaveLength(1);
 });
 
 it('a panel made anew while a line is typed goes on at once: its text, its cursor and the way back', async () => {

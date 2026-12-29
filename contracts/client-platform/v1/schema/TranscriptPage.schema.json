@@ -2022,6 +2022,25 @@
           "title": "Item Id",
           "type": "string"
         },
+        "refused": {
+          "anyOf": [
+            {
+              "enum": [
+                "block",
+                "policy",
+                "denied",
+                "changed",
+                "nobody"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Refused"
+        },
         "result_message_id": {
           "default": "",
           "maxLength": 256,

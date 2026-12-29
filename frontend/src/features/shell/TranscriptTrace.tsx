@@ -36,6 +36,7 @@ import {
   isCorrected,
   keyArgument,
   orderedSteps,
+  refusalOf,
   skipReason,
   splitApproval,
   stepElapsed,
@@ -189,8 +190,8 @@ function StepNode({ item }: { item: TranscriptTraceItem }) {
         <LoaderCircle className="activity-spinner" />
       </span>
     );
-  // Denied or stopped: it never ran or finished, and it is no failure (B234).
-  if (item.status === 'cancelled')
+  // Refused or stopped: it never ran or finished, and it is no failure (B234).
+  if (item.status === 'cancelled' || item.status === 'blocked')
     return (
       <span className="activity-node" data-state="skipped" aria-hidden>
         <Ban />
@@ -356,7 +357,8 @@ function TraceItem({
   const wait = approvalTiming(item);
   // A step that waited for you shows its run, not the wait.
   const duration = wait.text ? wait.ran : stepDuration(item);
-  const reason = skipReason(item);
+  // Refused by the person, the chat's level or a rule (U69), or stopped.
+  const reason = refusalOf(item)?.tag ?? skipReason(item);
   const decidedBy = approvedWithoutYou(approval.approval);
   const paused = computerPause(item.canonical_name, item.safe_summary);
   const cost = videoWatchCost(item.canonical_name, item.safe_summary);
@@ -717,14 +719,12 @@ export default function TranscriptTrace({
           );
         })()
       : null;
-  // A step you denied or stopped is no failure (B234).
-  const cancelled = steps.filter((step) => step.status === 'cancelled').length;
-  const attention = summary.failed + summary.skipped - cancelled;
+  // A step that was refused or stopped is no failure (B234).
   const status = running
     ? 'pending'
-    : attention
+    : summary.failed
       ? 'failed'
-      : cancelled
+      : summary.skipped
         ? 'skipped'
         : 'succeeded';
   // The turn's check draws itself when this client watched it finish (the
@@ -841,9 +841,9 @@ export default function TranscriptTrace({
             <span className="activity-summary-icon" aria-hidden>
               {running ? (
                 <LoaderCircle className="activity-spinner" />
-              ) : attention ? (
+              ) : summary.failed ? (
                 <CircleAlert />
-              ) : cancelled ? (
+              ) : summary.skipped ? (
                 <Ban />
               ) : (
                 <Check className={drawCheck ? 'icon-draw' : undefined} />
