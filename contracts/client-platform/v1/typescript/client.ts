@@ -6604,10 +6604,12 @@ export type TraceAgentReference = {
 };
 export type TraceAppRef = {
   "allow_changes"?: boolean;
+  "community"?: boolean;
   "icon": string;
   "item_id": string;
   "name": string;
   "no_app_from"?: string;
+  "not_made_by"?: string;
   "publisher"?: string;
   "tool"?: string;
   "view"?: boolean;
@@ -23122,10 +23124,12 @@ const wireDefs: Record<string, any> = {
 "description": "An app a Connect card offers, or the app behind a step or approval: its catalog id, name and logo,\nre-read from local data, and for a step the tool's readable title in that app (\"Delete page\").",
 "properties": {
 "allow_changes": {"default":false,"title":"Allow Changes","type":"boolean"},
+"community": {"default":false,"title":"Community","type":"boolean"},
 "icon": {"maxLength":128,"title":"Icon","type":"string"},
 "item_id": {"maxLength":512,"minLength":1,"title":"Item Id","type":"string"},
 "name": {"maxLength":128,"title":"Name","type":"string"},
 "no_app_from": {"default":"","maxLength":128,"title":"No App From","type":"string"},
+"not_made_by": {"default":"","maxLength":128,"title":"Not Made By","type":"string"},
 "publisher": {"default":"","maxLength":160,"title":"Publisher","type":"string"},
 "tool": {"default":"","maxLength":128,"title":"Tool","type":"string"},
 "view": {"default":false,"title":"View","type":"boolean"},
