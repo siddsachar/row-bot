@@ -37,6 +37,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **See what Row-Bot remembers, as it happens** - when Row-Bot saves a memory in a chat, the chat shows
   **Remembered** with its name, **Edit** and **Undo**. A reply lists the memories it used; **Hold for review** stops
   one being recalled until you check it.
+- **Dates that say when they are** - a birthday or renewal in For you says "in 3 days", counted to the day itself, also
+  after **Not now**. **Open memory** opens that memory, not the whole list. A morning brief written in plain sentences
+  shows its words.
 - **Forget what a chat taught** - a chat's **⋯** menu has **Forget what Row-Bot learned from this chat…**. It counts
   the memories before you decide, and you can bring them back for 30 days or delete the copy sooner. Some memories
   saved before 5.6 don't record their chat, and the review says how many. The chat itself, earlier backups and notes you

@@ -38,7 +38,8 @@ export function sourcePath(detail: ProactiveMomentDetail): string | null {
     if (item.type === 'conversation')
       return `/conversations/${encodeURIComponent(item.id)}`;
     if (item.type === 'workflow_run') return '/?tab=workflows';
-    if (item.type === 'memory') return '/?tab=knowledge';
+    if (item.type === 'memory')
+      return `/?tab=knowledge&memory=${encodeURIComponent(item.id)}`;
     if (item.type === 'check') return '/?tab=monitor';
   }
   return null;

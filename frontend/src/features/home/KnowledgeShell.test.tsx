@@ -2082,3 +2082,46 @@ describe('the Knowledge header and views', () => {
     expect(screen.getByRole('radio', { name: 'Memories' })).toBeChecked();
   });
 });
+
+describe('a link to one memory (U99)', () => {
+  it('opens that memory once the map is read, and only once', async () => {
+    const onMemoryOpened = vi.fn();
+    const link = { initialMemory: 'alpha', onMemoryOpened };
+    const { rerender } = render(
+      <KnowledgeHome {...props({ ...link, snapshot: null, loading: true })} />,
+    );
+    expect(onMemoryOpened).not.toHaveBeenCalled();
+    rerender(<KnowledgeHome {...props(link)} />);
+    expect(
+      await screen.findByRole('dialog', { name: 'Alpha project' }),
+    ).toBeVisible();
+    expect(onMemoryOpened).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens from the view shown last, also a memory the map does not hold', async () => {
+    const loadDetail = vi.fn(async (id: string) => ({
+      ...detail(id),
+      subject: 'Tom',
+    }));
+    render(
+      <KnowledgeHome
+        {...props({
+          initialMemory: 'far-away',
+          initialView: 'activity',
+          loadDetail,
+        })}
+      />,
+    );
+    expect(await screen.findByRole('dialog', { name: 'Tom' })).toBeVisible();
+    expect(screen.getByRole('radio', { name: 'Memories' })).toBeChecked();
+    expect(loadDetail).toHaveBeenCalledWith('far-away');
+  });
+
+  it('says so when the memory is gone', async () => {
+    const loadDetail = vi.fn(async () => {
+      throw new Error('That memory is gone.');
+    });
+    render(<KnowledgeHome {...props({ initialMemory: 'gone', loadDetail })} />);
+    expect(await screen.findByText('That memory is gone.')).toBeVisible();
+  });
+});

@@ -7782,7 +7782,8 @@ class ProactiveMomentView(WireModel):
     evidence_count: int = Field(ge=0, le=20)
     # For you's group, decided on the server from what the moment is about (never from when it was shown).
     group: Literal["now", "later_today", "ready"] = "ready"
-    # When the thing it's about happens (a meeting's start), "" when it has no time of its own.
+    # When the thing it's about happens (a meeting's start, a date's day at noon, a promise's time), "" when it
+    # has no time of its own.
     starts_at: ProactiveTime = ""
 
 
