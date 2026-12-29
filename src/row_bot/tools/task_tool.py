@@ -539,6 +539,11 @@ def _report_back(task: dict, thread_id: str) -> bool:
     return True
 
 
+def _still_running(task: dict) -> str:
+    return (f"Nothing new was started: '{task['icon']} {task['name']}' is still running from before. Say so; "
+            "task_list(include_history=true) shows how that run ends.")
+
+
 def _task_run_now(task_id: str) -> str:
     """Trigger immediate execution of an existing task."""
     from row_bot.tools import registry as tool_registry
@@ -546,10 +551,14 @@ def _task_run_now(task_id: str) -> str:
     task = tasks_db.get_task(task_id)
     if not task:
         return f"Task '{task_id}' not found. Use task_list to see available tasks."
+    if tasks_db.still_running(task_id):
+        return _still_running(task)
 
     refused, yes = workflow_levels.ask("task_run_now", task, "start")
     if refused is not None:
         return refused
+    if tasks_db.still_running(task_id):  # The card can wait for hours.
+        return _still_running(task)
     with workflow_levels.approved(yes):
         thread_id = tasks_db._prepare_task_thread(task)
         enabled = [t.name for t in tool_registry.get_enabled_tools()]
@@ -557,8 +566,8 @@ def _task_run_now(task_id: str) -> str:
 
     started = f"Task '{task['icon']} {task['name']}' started in its own conversation.\n"
     if not task.get("notify_only") and _report_back(task, thread_id):
-        return started + ("This chat hears back by itself when the run ends: end this turn now, without "
-                          "checking on it or setting a wait.")
+        return started + ("This chat hears back by itself when the run ends: do what is left of the request, if "
+                          "anything, then end this turn, without checking on it or setting a wait.")
     return started + "task_list(include_history=true) shows how it ended and what it posted or sent."
 
 

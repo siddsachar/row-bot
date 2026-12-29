@@ -14,7 +14,10 @@ An answer is the person's input, never an approval:
   question: it is not a permission, so every level still asks;
 - an unattended workflow waits like an approval step; at the step's timeout
   the agent is told to go with its recommended option, and a question with
-  none stops the run ("No answer in time").
+  none stops the run ("No answer in time");
+- no answer is no yes: the recommended option is only for how the work is done,
+  never for an action the person didn't ask for (``unanswered``: what else asks
+  them then).
 
 The answer is validated against the question's own options on the server
 (``answer``) and again by the tool when the turn resumes.
@@ -46,6 +49,10 @@ DEFAULT_TIMEOUT_MINUTES = 24 * 60
 NO_ANSWER_IN_TIME = "No answer in time"
 # A headless run (``row-bot run``) has nobody to answer (Learning reviewed, 23 Nov); the app's lines stay as they are.
 NO_PERSON_ANSWER = "No person is available in this run to answer."
+
+# A pick the person never made isn't their yes to something they didn't ask for.
+NOT_A_YES = ("But no answer isn't a yes: if that would do something they didn't ask for (start or switch on, send, "
+             "delete, buy, change a setting), or do in another way what was refused, leave it and say so in a line.")
 
 _ANSWER_KEY = "row_bot_answer"
 _RECOMMENDED = re.compile(r"\s*\(\s*recommended\s*\)\s*$", re.IGNORECASE)
@@ -186,6 +193,25 @@ def has_recommendation(item: Mapping[str, Any]) -> bool:
 
 
 # ── Answers ──────────────────────────────────────────────────────────────────
+
+
+def unanswered(messages: Sequence[Any]) -> bool:
+    """Whether a question got no answer since the person last wrote: skipped, not in time, or nobody there."""
+
+    from row_bot.approval_review import is_persons_own
+
+    for message in reversed(messages):
+        if is_persons_own(message):
+            return False
+        if getattr(message, "type", "") != "tool" or getattr(message, "name", "") != QUESTION_TOOL:
+            continue
+        try:
+            said = json.loads(message.content)
+        except (TypeError, ValueError):
+            continue
+        if isinstance(said, Mapping) and said.get("kind") == "question_answered" and said.get("outcome") != "answered":
+            return True
+    return False
 
 
 def answer(item: Mapping[str, Any], answers: Any) -> dict[str, Any]:
@@ -330,8 +356,8 @@ def result(item: Mapping[str, Any], value: Any) -> str:
         next_step = (f"Go on with your recommended option ({recommendation}) and say in a few words that you did."
                      if recommendation else "Go on as you think best and say in a few words what you chose.")
     if state != "answered":
-        next_step += (" That pick is yours, not something the person told you: never save it to memory as theirs, "
-                      "even if they asked you to remember the answer.")
+        next_step += (f" {NOT_A_YES} That pick is yours, not something the person told you: never save it to memory as "
+                      "theirs, even if they asked you to remember the answer.")
     return json.dumps({
         "ok": True,
         "kind": "question_answered",

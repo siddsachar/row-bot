@@ -10,7 +10,8 @@ looser than the chat, unless the person says yes to exactly that:
   message counts as the person's request when it runs (``approval_review``). Its notes, and a message left for its
   next run, never do, so they go ahead.
 - **Hands-off** asks nothing, as everywhere.
-- **A switched-off one** is never started from a chat, whatever the level: switching it on is a change like any other.
+- **A switched-off one** is never started from a chat, whatever the level: switching it on is a change like any other,
+  except after a question the person didn't answer. That was no yes, so then only they switch it on, on a card.
 - **What it sets off counts too**: starting one, or giving it a time, or switching it on, is also about each looser
   one that starts when it ends. So is changing the agent a looser one works as (``agent_card``).
 
@@ -53,6 +54,7 @@ _CARD_CHARS = 15_000
 # What a run reads as information, never as the person's request.
 _INFORMATION = frozenset({"notes", "next_message"})
 _PERSON_REASON = "It is looser than this chat, so only you can say yes."
+_UNANSWERED_REASON = "You didn't answer a question just before this, so only you can switch it on."
 
 # What the person or the reviewer just said yes to, while it is done: each workflow's id and its level.
 _approved: contextvars.ContextVar[Mapping[str, str]] = contextvars.ContextVar("workflow_level_approved", default={})
@@ -93,8 +95,19 @@ def _verdict(task: Mapping[str, Any], doing: Doing, changes: Mapping[str, Any] |
     level = _level(task)
     if approval_rank(level) > approval_rank(here):
         return "refuse" if here == "block" else "person"
+    if (changes or {}).get("enabled") and _question_unanswered():
+        return "refuse" if here == "block" else "person"
     told = bool(changes) and _INFORMATION.issuperset(changes or ())
     return "review" if level == here == "auto" and doing != "start" and not told else ""
+
+
+def _question_unanswered() -> bool:
+    agent = sys.modules.get("row_bot.agent")
+    if agent is None:
+        return False
+    from row_bot import questions
+
+    return questions.unanswered(agent.current_turn_messages())
 
 
 def _harmless(changes: Mapping[str, Any]) -> bool:
@@ -190,8 +203,9 @@ def ask(tool: str, task: Mapping[str, Any], doing: Doing, *, changes: Mapping[st
         return None, {}
     if doing == "start" and _is_off(task):
         return (f"Nothing was started: “{_line(task.get('name'), 80)}” is switched off, and a chat only starts "
-                "workflows that are switched on. Tell the person: they can switch it on or run it themselves in "
-                "Workflows. Don't switch it on, or do its work in another way, unless they ask you to."), {}
+                "workflows that are switched on. Say so in a line and stop there: they can ask you to switch it on, or "
+                "run it themselves in Workflows. Don't switch it on, do its work in another way, or put up a question "
+                "card about it (ask_person), unless they ask you to."), {}
     found = _verdicts(task, doing, changes)
     those, verdicts = [one for one, _needs in found], {needs for _one, needs in found}
     needing = [one for one, needs in found if needs]
@@ -203,6 +217,9 @@ def ask(tool: str, task: Mapping[str, Any], doing: Doing, *, changes: Mapping[st
     if "refuse" in verdicts:
         approval_gate.resolve_approval_line({"tool": tool, "label": _label(doing), "args": {}},
                                             approval_mode="block")  # Noted as Block's decision.
+        if approval_rank(_level(loosest)) <= approval_rank("block"):
+            return ("BLOCKED: this chat is on Block, and the person didn't answer your question, so the workflow stays "
+                    "switched off. Say so in a line: they can switch it on themselves in Workflows."), {}
         return _refused_on_block(doing if loosest is task else "start", level), {}
     name = _line(task.get("name"), 80) or "a workflow"
     after = "" if loosest is task else f"When it ends, “{_line(loosest.get('name'), 80)}” runs by itself on {level}."
@@ -229,7 +246,9 @@ def ask(tool: str, task: Mapping[str, Any], doing: Doing, *, changes: Mapping[st
     if "person" in verdicts:
         binding = approval_gate.call_binding(tool, [doing, str(task.get("id") or ""), sorted(yes.items()), everything,
                                                     description])
-        said_yes, line = approval_gate.person_approval(payload, binding=binding, reason=_PERSON_REASON)
+        looser = any(approval_rank(_level(one)) > approval_rank(chat_level()) for one in needing)
+        said_yes, line = approval_gate.person_approval(payload, binding=binding,
+                                                       reason=_PERSON_REASON if looser else _UNANSWERED_REASON)
         if said_yes:
             return None, yes
         return approval_gate.with_approval(line, _said_no(doing)), {}
