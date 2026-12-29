@@ -646,7 +646,8 @@ SKIP_QUESTION = (
     "These are two frames of one video, one right after the other: image 1, then image 2. Compare them. What happened "
     "between them? Start your answer with one of these words:\n"
     "JUMP: the same shot goes on, but something in it is suddenly in another place, as if frames were missing\n"
-    "CUT: the video changes to another shot or another picture\n"
+    "CUT: the video changes to another shot or another picture, or to another view of the same place: much closer, "
+    "from another side, turned or mirrored\n"
     "WORDS: only words or a graphic laid over the picture came, went or changed\n"
     "FINE: anything else a viewer would expect, such as a flash or a light going on\n"
     "After JUMP, say in at most 12 words what jumps and from where to where, without naming the images."
@@ -657,7 +658,8 @@ MOVING_QUESTION = (
     "answer with one of these words:\n"
     "JUMP: the same shot goes on, but from 2 to 3 it moves much further than in the other steps, as if frames were "
     "missing\n"
-    "CUT: from 2 to 3 the video changes to another shot or another picture\n"
+    "CUT: from 2 to 3 the video changes to another shot or another picture, or to another view of the same place, such "
+    "as everything suddenly much larger while 1 and 2 are the same size and 3 and 4 are the same size\n"
     "WORDS: only words or a graphic laid over the picture came, went or changed\n"
     "FINE: it moves about as far in each step, or anything else a viewer would expect, such as a flash\n"
     "After JUMP, say in at most 12 words what jumps and from where to where, without naming the images."
@@ -708,7 +710,10 @@ def _looks(render: Render | None, measures: Measures) -> list[tuple[float, float
 
 def _compared(measures: Measures, before: float, after: float) -> tuple[list[float], str]:
     """The moments whose frames are compared for a sudden step, and what's asked: the two it is between, or, where the
-    picture moves all the time (a pan), those and the one on each side, which show how far it moves otherwise."""
+    picture moves all the time (a pan), those and the one on each side, which show how far it moves otherwise. Where the
+    whole picture changes at once, the two say it best: most often it's a cut."""
+    if any(score >= JUMP_SCORE and abs(moment - after) < 0.05 for moment, score in measures.jumps):
+        return [before, after], SKIP_QUESTION
     times = [at for at, _size in measures.steps]
     around = [size for at, size in measures.steps if abs(at - after) <= SKIP_AROUND and at != after]
     index = times.index(after)
