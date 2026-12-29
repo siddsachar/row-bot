@@ -551,6 +551,7 @@ def test_sigterm_stops_a_run_that_still_writes_what_it_did(monkeypatch, tmp_path
     """T6 (6 Dec): a benchmark that stopped a run at its time limit got no trajectory and no summary."""
     import signal
 
+    from row_bot.cancellation import current_cancellation_scope
     from row_bot.headless import run as run_module
 
     before = signal.getsignal(signal.SIGTERM)
@@ -561,7 +562,7 @@ def test_sigterm_stops_a_run_that_still_writes_what_it_did(monkeypatch, tmp_path
         if signal.getsignal(signal.SIGTERM) == before:
             return "SIGTERM isn't caught: sending it would end the test process"
         signal.raise_signal(signal.SIGTERM)  # Handled in the main thread, as a real one is.
-        return "built"
+        return "stopped" if current_cancellation_scope().stop_event.wait(20) else "built"
 
     model = ScriptedModel(responses=[asks(call("build", "b1")), says("unused")], seen=[])
     turns = AgentTurns(monkeypatch, model, [build], approval_mode=APPROVALS["ask"])

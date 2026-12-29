@@ -254,7 +254,7 @@ def test_a_headless_run_leaves_the_server_its_task_started_running_after_it(laun
     released: list[FakeTracked] = []
     monkeypatch.setattr(runtime, "release_tracked_process", lambda state: released.append(state) or True)
 
-    def drive(_thread_id, _model_ref, _options, result):
+    def drive(_thread_id, _model_ref, _options, result, _scope):
         _start("run", tmp_path, "pip install .")
         launched[-1].exit(0)
         _start("run", tmp_path, "python -m http.server 8000")

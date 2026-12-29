@@ -637,6 +637,10 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   failed. On every system, opening a newly installed Row-Bot while an earlier one still runs asks to restart into the
   new one. If you drag the new app into Applications yourself, quit Row-Bot before you replace the app.
 - **An invitation on its own** - `row-bot access invite` prints only the invitation.
+- **A stopped `row-bot run` writes its files at once** - stopped with SIGTERM, a run first waited for the model's
+  answer, for minutes if it never came. It now ends the request or command, and writes its files after 5 seconds at
+  most; a second signal skips that wait. Ctrl+C, and Ctrl+Break on Windows, do the same and exit with code `4`. Before,
+  they left no files.
 - **File edits on Fedora and other SELinux systems** - on Linux with SELinux, Row-Bot refused every file edit, and
   some of its own settings, because of the label SELinux puts on each file. Edits now save; a file whose label was set
   by hand is still left as it was.
