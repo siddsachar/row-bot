@@ -45,8 +45,8 @@ def _git(folder, *args) -> str:
     return subprocess.run(["git", "-C", str(folder), *args], check=True, capture_output=True, text=True).stdout.strip()
 
 
-def _run(monkeypatch, repo, *commands, task="Fix the date bug, then commit your work.", approval="hands-off"):
-    """Drive a run whose model runs *commands* in *repo* with the app's own command tool: (result, what it read)."""
+def _turns(monkeypatch, repo, *commands, approval="hands-off"):
+    """A conversation whose model runs *commands* in *repo* with the app's own command tool, then says "Done."."""
     from row_bot.tools import shell_tool
 
     session = shell_tool.ShellSession(str(repo))
@@ -61,7 +61,12 @@ def _run(monkeypatch, repo, *commands, task="Fix the date bug, then commit your 
 
     model = ScriptedModel(responses=[*(asks(call("run_command", f"c{index}", command=command))
                                        for index, command in enumerate(commands)), says("Done.")], seen=[])
-    turns = AgentTurns(monkeypatch, model, [run_command], approval_mode=APPROVALS[approval])
+    return AgentTurns(monkeypatch, model, [run_command], approval_mode=APPROVALS[approval]), model
+
+
+def _run(monkeypatch, repo, *commands, task="Fix the date bug, then commit your work.", approval="hands-off"):
+    """Drive a ``row-bot run`` with that conversation: (result, what its model read)."""
+    turns, model = _turns(monkeypatch, repo, *commands, approval=approval)
     options = RunOptions(task=task, workspace=repo, model="test-model", approval=approval)
     result = drive(turns.thread_id, turns.model_ref, options)
     return result, [str(message.content) for message in model.seen[-1] if message.type == "tool"]
@@ -73,6 +78,7 @@ def test_a_run_told_to_commit_makes_that_one_commit_in_row_bots_name_and_records
     assert f"`-c user.name={commit_name.NAME} -c user.email={commit_name.EMAIL}`" in read[0]
     assert _git(repo, "log", "-1", "--format=%an <%ae> %s") == f"{commit_name.NAME} <{commit_name.EMAIL}> fix"
     assert result.commit_identity == {"name": commit_name.NAME, "email": commit_name.EMAIL}
+    assert (result.status, result.refused_actions) == ("done", []), "at Hands-off nothing stopped it"
     # Git's own settings are as they were, for the repository and the computer.
     assert "user." not in _git(repo, "config", "--local", "--list")
     assert _git(repo, "config", "--global", "--get-regexp", r"^user\.") == "user.useconfigonly true"
@@ -92,6 +98,42 @@ def test_it_offers_no_name_below_hands_off_or_where_the_task_asks_for_no_commit(
         assert commit_name.after_command("git commit -m fix", refused, 128, str(repo)) == ""
         assert commit_name.after_command(AS_ROW_BOT, "", 0, str(repo)) == ""
     assert record == {}
+
+
+def _never_the_reviewers(monkeypatch):
+    def review(*_args, **_kwargs):
+        raise AssertionError("whose name a commit carries is never the Auto reviewer's to decide")
+
+    monkeypatch.setattr("row_bot.approval_review.review", review)
+
+
+@pytest.mark.parametrize("approval", ["ask", "auto"])
+def test_below_hands_off_a_run_never_commits_in_a_name_it_chose(monkeypatch, repo, approval):
+    _never_the_reviewers(monkeypatch)
+
+    result, read = _run(monkeypatch, repo, AS_ROW_BOT, approval=approval)
+
+    assert "did not run" in read[0] and _commits(repo) == 0
+    assert result.status == "refused" and len(result.refused_actions) == 1 and result.commit_identity == {}
+
+
+@pytest.mark.parametrize("place", [{}, {"runtime_surface": "workflow", "turn_kind": "workflow"}],
+                         ids=["chat", "workflow"])
+@pytest.mark.parametrize("approval", ["ask", "auto"])
+def test_in_a_chat_or_a_workflow_that_commit_waits_for_the_person(monkeypatch, repo, approval, place):
+    _never_the_reviewers(monkeypatch)
+    turns, _model = _turns(monkeypatch, repo, AS_ROW_BOT, approval=approval)
+
+    events = turns.send("Fix the date bug, then commit your work.", **place)
+
+    [[card]] = [payload for kind, payload in events if kind == "interrupt"]
+    assert card["args"]["command"] == AS_ROW_BOT and _commits(repo) == 0
+    turns.answer(False, events)
+    assert _commits(repo) == 0
+
+
+def _commits(repo) -> int:
+    return int(_git(repo, "rev-list", "--all", "--count"))
 
 
 def test_a_name_git_already_has_stays(monkeypatch, repo):

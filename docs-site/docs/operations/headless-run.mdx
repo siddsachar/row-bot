@@ -68,7 +68,7 @@ The trajectory and `summary.json` list each refused action.
 
 ### Commits where Git has no name
 
-A fresh container often has no Git name and email, and Git then refuses to commit. In the app, Row-Bot asks you which name to use. A headless run can't, so when your task asks for a commit and you passed `--approval hands-off`, it makes that commit as `Row-Bot <row-bot@run.invalid>`, an address that can't belong to anyone. It doesn't change Git's settings, and a name Git already has is always used. The answer says so, and `summary.json` and the trajectory record it as `commit_identity`. To commit in your own name, set `user.name` and `user.email` in Git before the run.
+A fresh container often has no Git name and email, and Git then refuses to commit. In the app you can say which name to use. In a headless run nobody can, so when your task asks for a commit and you passed `--approval hands-off`, it makes that commit as `Row-Bot <row-bot@run.invalid>`, an address that can't belong to anyone. It doesn't change Git's settings, and a name Git already has is always used. The answer says so, and `summary.json` and the trajectory record it as `commit_identity`. To commit in your own name, set `user.name` and `user.email` in Git before the run.
 
 ### The text a run adds
 

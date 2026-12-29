@@ -1,6 +1,6 @@
 """The name on a commit a ``row-bot run`` is told to make where Git has none.
 
-In the app Row-Bot asks which name the person's commits should have. Nobody is there to ask in a run, so a run told
+In the app the person can say which name their commits should have. In a run nobody can, so a run told
 to commit its work lost it: Git refused, and the changes stayed uncommitted. The result of the refused command now
 says how to make that one commit in Row-Bot's name, with an address that can't belong to anyone (``.invalid`` is
 reserved, RFC 2606). Only Git's own refusal starts it, so a name Git already has always stays; only under Hands-off,
