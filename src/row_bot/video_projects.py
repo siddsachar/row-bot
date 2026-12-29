@@ -2257,8 +2257,10 @@ def summary(project: Project, number: int | None = None) -> str:
         lines.append(f"Drew {drawn} changed scene{'s' if drawn != 1 else ''} again and reused "
                      f"{makes.count('reused')} unchanged.")
     if data["silent"]:
+        said = [str(number) for number, scene in enumerate(data["scenes"], start=1) if scene["line"]]
+        scenes = f"scene{'s' if len(said) > 1 else ''} {', '.join(said)}"
         lines.append("Sound: none, as asked. Its lines, music and effects are kept, not heard; silent false brings "
-                     "them back.")
+                     "them back." + (f" Tell the person that the words of {scenes} won't be heard." if said else ""))
     elif data["status"] == "draft" and shown is not None and not freed and _nothing_planned(shown):
         lines.append("Sound: no voice, music or effects planned. If the person asked for no sound, change it now with "
                      "silent true; if they didn't, a video to watch needs lines or music.")
