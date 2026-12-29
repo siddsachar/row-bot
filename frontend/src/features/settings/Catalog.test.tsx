@@ -375,6 +375,84 @@ it('offers a reload only after the bounded catalog cursor expires', async () => 
   ).not.toBeInTheDocument();
 });
 
+it('shows more only from the new list while the old one is read again', async () => {
+  const props = fixture();
+  let answer: (value: CachedModelPage) => void = () => undefined;
+  const second = { ...row, selection_ref: 'model:codex:b', display_name: 'B' };
+  const read = vi
+    .spyOn(props.controller, 'modelCatalogPage')
+    .mockResolvedValueOnce(page([row], 'old'))
+    .mockRejectedValueOnce({ code: 'cursor_expired' })
+    .mockImplementationOnce(() => new Promise((done) => (answer = done)))
+    .mockResolvedValueOnce(page([second]));
+  render(<ModelCatalog {...props} provider="codex" defaults={{}} />);
+  const more = () => screen.getByRole('button', { name: 'Show more models' });
+  await screen.findByText('GPT-6-Astra');
+  fireEvent.click(more());
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Reload catalog results' }),
+  );
+  // The old rows stay on screen, but their cursor is gone.
+  expect(screen.getByText('GPT-6-Astra')).toBeVisible();
+  expect(more()).toBeDisabled();
+  await act(async () => answer(page([row], 'new')));
+  expect(more()).toBeEnabled();
+  expect(
+    screen.queryByRole('button', { name: 'Reload catalog results' }),
+  ).toBeNull();
+  fireEvent.click(more());
+  expect(await screen.findByText('B')).toBeVisible();
+  expect(read.mock.calls.map((call) => call[3])).toEqual([
+    undefined,
+    'old',
+    undefined,
+    'new',
+  ]);
+});
+
+it("keeps the reader's place when a check ends while more models load", async () => {
+  const second = { ...unchecked, check: 'running' as const };
+  const third = {
+    ...unchecked,
+    selection_ref: 'model:custom_openai_lab:third',
+    display_name: 'third',
+  };
+  const props = fixture();
+  const read = vi
+    .spyOn(props.controller, 'modelCatalogPage')
+    .mockResolvedValueOnce(page([row], 'two'))
+    .mockResolvedValueOnce(page([second], 'three'))
+    .mockImplementationOnce(() => new Promise(() => undefined));
+  const catalog = (signal: number) => (
+    <ModelCatalog
+      {...props}
+      provider="custom_openai_lab"
+      defaults={{}}
+      refreshSignal={signal}
+    />
+  );
+  const view = render(catalog(0));
+  await screen.findByText('GPT-6-Astra');
+  fireEvent.click(screen.getByRole('button', { name: 'Show more models' }));
+  await screen.findByText('second');
+  fireEvent.click(screen.getByRole('button', { name: 'Show more models' }));
+  expect(await screen.findByText('Loading more models…')).toBeVisible();
+
+  const checked = { ...second, check: '' as const, runtime_ready: true };
+  read
+    .mockResolvedValueOnce(page([row], 'two again'))
+    .mockResolvedValueOnce(page([checked], 'three again'))
+    .mockResolvedValueOnce(page([third]));
+  view.rerender(catalog(1));
+  await waitFor(() => expect(screen.queryByText(/Checking…/)).toBeNull());
+  expect(screen.getByText('second')).toBeVisible();
+  const more = screen.getByRole('button', { name: 'Show more models' });
+  expect(more).toBeEnabled();
+  fireEvent.click(more);
+  expect(await screen.findByText('third')).toBeVisible();
+  expect(read.mock.lastCall?.[3]).toBe('three again');
+});
+
 it("says what an empty list means: one provider's sheet or a search", async () => {
   const empty = { ...page([]), total: 0 };
   const props = fixture(empty);

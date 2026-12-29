@@ -105,6 +105,8 @@ export default function ModelCatalog({
   const [page, setPage] = useState<CachedModelPage | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  // The list on screen is being read again: its rows and cursor are old.
+  const [rereading, setRereading] = useState(false);
   const [busyRef, setBusyRef] = useState('');
   const [error, setError] = useState('');
   const [cursorExpired, setCursorExpired] = useState(false);
@@ -114,6 +116,7 @@ export default function ModelCatalog({
   const more = useRef<AbortController | null>(null);
   // The list on screen, and the model whose check was asked for here.
   const listed = useRef('');
+  const shown = useRef(0);
   const checking = useRef<Row | null>(null);
   const browseRows = !!provider || !!query;
   const surfaceLabel =
@@ -134,57 +137,86 @@ export default function ModelCatalog({
   }, [controller, surface, reload, summaryReload, refreshSignal]);
 
   useEffect(() => {
+    shown.current = page?.items.length ?? 0;
+  }, [page]);
+
+  useEffect(() => {
     const abort = new AbortController();
     const current = ++ticket.current;
     more.current?.abort();
     more.current = null;
+    setLoadingMore(false);
     // The same list read again stays on screen until its new rows are here.
     const list = JSON.stringify([surface, provider, query]);
     const again = listed.current === list;
     listed.current = list;
-    if (!again) setPage(null);
-    setCursorExpired(false);
+    const keep = again ? shown.current : 0;
+    if (!again) {
+      setPage(null);
+      setCursorExpired(false);
+    }
+    setRereading(false);
     if (!browseRows) return () => abort.abort();
     setLoading(!again);
+    setRereading(again);
     setError('');
-    void controller
-      .modelCatalogPage(
+    const read = (cursor?: string) =>
+      controller.modelCatalogPage(
         surface,
         provider || undefined,
         query,
-        undefined,
+        cursor,
         abort.signal,
-      )
-      .then(
-        (result) => {
-          if (!abort.signal.aborted && current === ticket.current) {
-            setPage(result);
-            setLoading(false);
-            const asked = checking.current;
-            const now = result.items.find(
-              (item) => item.selection_ref === asked?.selection_ref,
-            );
-            if (asked && now?.check !== 'running') {
-              checking.current = null;
-              if (now?.check === 'waiting')
-                setError(
-                  `Row-Bot couldn't check ${asked.display_name}: its server didn't answer in time. Try again.`,
-                );
-            }
-          }
-        },
-        (cause) => {
-          if (!abort.signal.aborted && current === ticket.current) {
-            setError(clientError(cause).message);
-            setLoading(false);
-          }
-        },
       );
+    /** The first page, and as many more as were on screen. */
+    async function readAgain() {
+      let result = await read();
+      while (result.next_cursor && result.items.length < keep) {
+        let next: CachedModelPage;
+        try {
+          next = await read(result.next_cursor);
+        } catch {
+          break; // The rows read so far still show.
+        }
+        if (next.revision !== result.revision) break;
+        result = { ...next, items: [...result.items, ...next.items] };
+      }
+      return result;
+    }
+    void readAgain().then(
+      (result) => {
+        if (!abort.signal.aborted && current === ticket.current) {
+          setPage(result);
+          setLoading(false);
+          setRereading(false);
+          setCursorExpired(false);
+          const asked = checking.current;
+          const now = result.items.find(
+            (item) => item.selection_ref === asked?.selection_ref,
+          );
+          if (asked && now?.check !== 'running') {
+            checking.current = null;
+            if (now?.check === 'waiting')
+              setError(
+                `Row-Bot couldn't check ${asked.display_name}: its server didn't answer in time. Try again.`,
+              );
+          }
+        }
+      },
+      (cause) => {
+        if (!abort.signal.aborted && current === ticket.current) {
+          setError(clientError(cause).message);
+          setLoading(false);
+          setRereading(false);
+        }
+      },
+    );
     return () => abort.abort();
   }, [controller, surface, provider, query, reload, browseRows, refreshSignal]);
 
   async function showMore() {
-    if (!page?.next_cursor || more.current || cursorExpired) return;
+    if (!page?.next_cursor || more.current || cursorExpired || rereading)
+      return;
     const abort = new AbortController();
     more.current = abort;
     const current = ticket.current;
@@ -207,7 +239,7 @@ export default function ModelCatalog({
         if (failure.code === 'cursor_expired') setCursorExpired(true);
       }
     } finally {
-      more.current = null;
+      if (more.current === abort) more.current = null;
       if (!abort.signal.aborted) setLoadingMore(false);
     }
   }
@@ -331,9 +363,9 @@ export default function ModelCatalog({
       {cursorExpired && (
         <div className="settings-divided settings-catalog-note">
           <Button
+            disabled={rereading}
             onClick={() => {
               setError('');
-              setCursorExpired(false);
               setReload((value) => value + 1);
             }}
           >
@@ -557,7 +589,7 @@ export default function ModelCatalog({
             <div className="settings-divided settings-catalog-more">
               <Button
                 variant="ghost"
-                disabled={loadingMore || cursorExpired}
+                disabled={loadingMore || cursorExpired || rereading}
                 onClick={() => void showMore()}
               >
                 {loadingMore ? 'Loading more models…' : 'Show more models'}
