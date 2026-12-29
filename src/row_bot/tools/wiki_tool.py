@@ -50,23 +50,31 @@ _LISTS = frozenset({"index", "_index"})
 
 class _ChatReader:
     """What the wiki shows the chat this runs in: in a project's chat, articles about other projects' memories
-    stay out, as those memories do (P5). The person's own notes in the vault are everyone's."""
+    stay out, as those memories do (P5), and in every chat those held for the person's review. The person's own notes
+    in the vault are everyone's."""
 
     def __init__(self) -> None:
-        from row_bot import memory_switch, project_memory
+        from row_bot import knowledge_graph, memory_switch, project_memory
         from row_bot.tool_outputs import current_thread_id
 
         self.project_id = project_memory.chat_project(current_thread_id() or "")
         self.memory_off = memory_switch.off_this_turn()  # Off: no memory's article, only the person's own notes.
         self.memory_on = not self.memory_off
-        self.everything = self.memory_on and self.project_id == ""
         self._scopes = project_memory.Scopes()
+        self.held = self.memory_on and bool(knowledge_graph.held_for_review(accept=self._scopes.accept(self.project_id)))
+        self.everything = self.memory_on and self.project_id == "" and not self.held
 
     def recallable(self, entity: dict) -> bool:
-        return self.memory_on and not self._scopes.left_out(entity, self.project_id)
+        from row_bot.memory_evolution import on_hold
+
+        return self.memory_on and not on_hold(entity) and not self._scopes.left_out(entity, self.project_id)
 
     def not_found(self, text: str) -> str:
         """What to answer when nothing was found: with memory off, also why a memory's article wasn't looked at."""
+        if self.held:
+            from row_bot.memory_evolution import HELD_LEFT_OUT
+
+            return f"{text} {HELD_LEFT_OUT}"
         return text if self.memory_on else f"{text} Only the person's own notes were looked at. {self.memory_off}"
 
     def may_show(self, entity_id: str) -> bool:
@@ -77,7 +85,9 @@ class _ChatReader:
         if self.everything or not entity_id:
             return True
         entity = kg.get_entity(entity_id)
-        return entity is not None and self.recallable(entity)
+        if entity is None:  # Outside projects there is nothing to place it by.
+            return self.memory_on and self.project_id == ""
+        return self.recallable(entity)
 
     def _left_out_links(self, entity_id: str) -> set[str]:
         import row_bot.knowledge_graph as kg

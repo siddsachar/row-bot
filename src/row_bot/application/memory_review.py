@@ -349,6 +349,8 @@ def _target(entity: dict) -> dict:
 def _first_pass(entity: dict, by_id: dict[str, dict]) -> dict | None:
     """The proposal the cheap checks settle on their own, or None for the model to read it."""
     found = signals(entity)
+    if _status(entity) == "needs_review":
+        return _proposal(entity, "keep", "keep", "Held for your review; decide on it in Review")
     if _is_user(entity):
         return _proposal(entity, "keep", "person_record", "Your own record")
     if _is_lesson(entity):

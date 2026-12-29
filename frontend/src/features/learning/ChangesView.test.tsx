@@ -424,7 +424,11 @@ it('a gain on a test too small to tell waits under Testing with its table, never
 });
 
 it.each([
-  [0, 'Needs more chats like this to test again.', true],
+  [
+    0,
+    'Needs more chats like this to test again. New ones count after the next quiet hours.',
+    true,
+  ],
   [1, 'Tests again with 1 new chat like it.', false],
   [2, 'Tests again with 2 new chats like it.', false],
 ])(
@@ -641,6 +645,87 @@ it('Lessons: one in use says how often it was used and can be turned off; a save
     change_id: 'proposal_9',
   });
 });
+
+const offLesson = (turn_on: 'yes' | 'source_gone') => ({
+  id: 'proposal_9',
+  title: 'Pick documents by ID',
+  text: 'When two documents share a title, choose by ID.',
+  origin: 'learning' as const,
+  status: 'off' as const,
+  kind: 'document_lookups' as const,
+  used: 0,
+  change_id: 'proposal_9',
+  turn_on,
+  updated_at: '',
+});
+
+it('Lessons: one turned off can be turned on again', async () => {
+  const io = fakeIO(on());
+  io.lessons = vi.fn(async () => ({ total: 1, items: [offLesson('yes')] }));
+  show(io, 'lessons');
+  const user = userEvent.setup();
+  await user.click(
+    await screen.findByRole('button', {
+      name: 'More for Pick documents by ID',
+    }),
+  );
+  await user.click(
+    await screen.findByRole('menuitem', { name: 'Turn on again' }),
+  );
+  expect(io.run).toHaveBeenCalledWith('turn_on_change', {
+    change_id: 'proposal_9',
+  });
+});
+
+it('Lessons: one whose chats are gone says why it stays off, and only offers Delete', async () => {
+  const io = fakeIO(on());
+  io.lessons = vi.fn(async () => ({
+    total: 1,
+    items: [offLesson('source_gone')],
+  }));
+  show(io, 'lessons');
+  expect(
+    await screen.findByText(
+      'Document lookups · what it was learned from is gone, so it stays off',
+    ),
+  ).toBeVisible();
+  const user = userEvent.setup();
+  await user.click(
+    screen.getByRole('button', { name: 'More for Pick documents by ID' }),
+  );
+  expect(await screen.findByRole('menuitem', { name: 'Delete' })).toBeVisible();
+  expect(screen.queryByRole('menuitem', { name: 'Turn on again' })).toBeNull();
+});
+
+it.each([true, false])(
+  'the review of a change that was undone offers Turn on again only when it can (%s)',
+  async (can_turn_on) => {
+    const io = fakeIO(
+      on({
+        changes: [
+          testedChange({ state: 'not_used', not_used: 'undone', can_turn_on }),
+        ],
+      }),
+    );
+    show(io, 'changes');
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('radio', { name: 'Not used' }));
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Review Pick documents by ID, not title',
+      }),
+    );
+    const again = screen.queryByRole('button', { name: 'Turn on again' });
+    if (!can_turn_on) {
+      expect(again).toBeNull();
+      return;
+    }
+    await user.click(again!);
+    expect(io.run).toHaveBeenCalledWith('turn_on_change', {
+      change_id: 'proposal_ready',
+    });
+  },
+);
 
 it('Lessons: one whose memory was removed elsewhere says so and offers no Turn off', async () => {
   const io = fakeIO(on());

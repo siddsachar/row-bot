@@ -12,9 +12,10 @@ within its ``--timeout``. Nobody is there to answer what stops for a person, so:
   decides first and only what it would ask the person about is refused;
 - a question to the person (``ask_person``) is answered that no person is there to answer, so the agent goes
   on with its recommended option;
-- the round ceiling's wrap-up and the app's carry-on follow-up use their headless lines.
+- the round ceiling's wrap-up and the app's carry-on follow-up use their headless lines;
+- a commit the task asks for, which Git refuses for want of a name, is made in Row-Bot's (``commit_name``).
 
-Those four lines (:func:`harness_text`, reviewed by Learning) are the only model-visible text a run adds, and
+Those lines (:func:`harness_text`, reviewed by Learning) are the only model-visible text a run adds, and
 the output files carry them with their hash. Nothing here weakens a check: shell classification, the sandbox,
 MCP safety and the approval levels decide as in the app.
 """
@@ -82,6 +83,8 @@ class RunResult:
     # The waits the model set, as each ended: ``happened`` or ``ran_out`` (each started a turn), or
     # ``timed_out`` (the run's --timeout came first).
     waits: list[dict[str, str]] = field(default_factory=list)
+    # The stand-in name and address on a commit the run made where Git had none (``commit_name``), else empty.
+    commit_identity: dict[str, str] = field(default_factory=dict)
 
     @property
     def exit_code(self) -> int:
@@ -381,6 +384,7 @@ def drive(thread_id: str, model_ref: str, options: RunOptions, result: RunResult
     from row_bot.cancellation import CancellationScope, use_cancellation_scope
     from row_bot.prompts import for_a_command_line_run
     from row_bot.application.conversation_followups import MAX_CARRY_ONS, followup_after, stopped_on_next_step
+    from row_bot.headless import commit_name
     from row_bot.tools import registry
     from row_bot.tools.approval_gate import nobody_to_ask
     from row_bot.tools.shell_tool import waits_end_by
@@ -400,7 +404,8 @@ def drive(thread_id: str, model_ref: str, options: RunOptions, result: RunResult
     carry_ons = 0
     try:
         with (use_cancellation_scope(scope), nobody_to_ask(), waits_end_by(options.timeout),
-              for_a_command_line_run()):
+              for_a_command_line_run(),
+              commit_name.for_the_task(options.task, options.approval_mode, result.commit_identity)):
             while prompt is not None and result.status == "running":
                 result.turns += 1
                 result.last_reply = ""
@@ -561,12 +566,13 @@ def harness_text() -> dict[str, Any]:
     from row_bot import questions
     from row_bot.agent import HEADLESS_WRAP_UP
     from row_bot.application.conversation_followups import HEADLESS_CARRY_ON_PROMPT
+    from row_bot.headless.commit_name import COMMIT_NOTE
     from row_bot.prompts import COMMAND_LINE_RUN_GUIDELINE
     from row_bot.tools.approval_gate import NO_PERSON_REFUSAL
 
     lines = {"refused_action": NO_PERSON_REFUSAL, "unanswered_question": questions.NO_PERSON_ANSWER,
              "round_ceiling_wrap_up": HEADLESS_WRAP_UP, "carry_on": HEADLESS_CARRY_ON_PROMPT,
-             "benchmark_task": COMMAND_LINE_RUN_GUIDELINE}
+             "benchmark_task": COMMAND_LINE_RUN_GUIDELINE, "commit_without_a_name": COMMIT_NOTE}
     digest = hashlib.sha256(json.dumps(lines, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
     return {"sha256": digest, "lines": lines}
 
@@ -624,6 +630,7 @@ def _write_outputs(options: RunOptions, result: RunResult, thread_id: str, start
         "refused_actions": result.refused_actions,
         "unanswered_questions": result.unanswered_questions,
         "waits": result.waits,
+        "commit_identity": result.commit_identity or None,
         "usage": usage,
         "harness_text": text,
         "started_at": _iso(started),
@@ -634,7 +641,8 @@ def _write_outputs(options: RunOptions, result: RunResult, thread_id: str, start
         messages, session_id=thread_id or "row-bot-run", agent_version=__version__, model_name=result.model,
         prompts=result.prompts, usage=usage, agent_extra={"harness_text": text},
         extra={"status": result.status, "exit_code": result.exit_code, "reason": result.reason,
-               "approval": options.approval, "refused_actions": result.refused_actions, "waits": result.waits},
+               "approval": options.approval, "refused_actions": result.refused_actions, "waits": result.waits,
+               "commit_identity": result.commit_identity or None},
     )
     _write(folder / "trajectory.json", json.dumps(trajectory, ensure_ascii=False, indent=1, default=str))
     _write(folder / "answer.md", result.answer)

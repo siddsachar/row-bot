@@ -650,8 +650,17 @@ def test_a_tested_change_is_reviewed_used_and_undone_through_the_api(api, no_cha
     undone = _ok(_command(client, headers, "undo_change", change_id=change))
     assert undone["snapshot"]["changes"][0]["state"] == "not_used"
     assert undone["snapshot"]["changes"][0]["not_used"] == "undone"
+    assert undone["snapshot"]["changes"][0]["can_turn_on"] is True
     refused = _command(client, headers, "use_change", change_id=change)
     assert refused.status_code == 409 and refused.json()["code"] == "learning_change_changed"
+    again = _ok(_command(client, headers, "turn_on_change", change_id=change))
+    assert again["summary"] == "In use again."
+    assert (again["snapshot"]["changes"][0]["state"], again["snapshot"]["changes"][0]["can_turn_on"]) == ("in_use", False)
+    # Turned off, Learning puts nothing into use, asked or not; it can still be undone.
+    _ok(_command(client, headers, "undo_change", change_id=change))
+    _ok(_command(client, headers, "turn_off"))
+    refused = _command(client, headers, "turn_on_change", change_id=change)
+    assert refused.status_code == 409 and refused.json()["code"] == "learning_off"
 
 
 def test_a_gain_too_small_to_tell_is_shown_waiting_with_its_test_and_can_t_be_used_through_the_api(
