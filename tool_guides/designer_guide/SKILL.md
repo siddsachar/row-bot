@@ -54,7 +54,7 @@ For these modes, **never write raw `<script>` or `onclick=`**. The preview is sa
 
 ### Authoring rules per interactive mode
 - **`landing`**: usually ONE page that scrolls vertically. Sections (`<section id="...">`) for hero / features / pricing / FAQ / CTA / footer. Use anchor links (`<a href="#features">`) for in-page jumps; reserve `data-row-bot-action="navigate:..."` for cross-route flows in multi-page landings.
-- **`app_mockup`**: ONE route per logical screen (Home, Detail, Settings, etc.). Each page's HTML is the entire device viewport. Use `data-row-bot-action="navigate:<route_id>"` on tappable rows, tab bars, and back buttons. Use `data-row-bot-transition="slide_left"` when going deeper, `slide_right` when going back. Wrap scrollable content inside an inner `.screen-body{overflow-y:auto}`.
+- **`app_mockup`**: ONE route per logical screen (Home, Detail, Settings, etc.). Each page's HTML is the entire device viewport. Use `data-row-bot-action="navigate:<route_id>"` on tappable rows, tab bars, and back buttons. Use `data-row-bot-transition="slide_left"` when going deeper, `fade` when going back. Wrap scrollable content inside an inner `.screen-body{overflow-y:auto}`.
 
 ## Media (images, video)
 - `designer_generate_image`: Generate an AI image from a text prompt and embed it in a page. Input: `prompt`, optional `page_index` (-1=active), `position` (top/bottom), `width`, `height`, `size`. When a page contains a `data-row-bot-shot-visual` or `data-row-bot-image-slot` placeholder (storyboards, typed deck slots), the generated image automatically replaces the placeholder and fills the slot — no extra positioning call needed for the first generation.
