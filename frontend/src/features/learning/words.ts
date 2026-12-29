@@ -103,6 +103,7 @@ export function spendingWords(
   when = 'this month',
 ): string {
   const used = tokenWords(spending.used_tokens);
+  if (spending.limit_tokens === 0) return `${used} tokens ${when}`;
   return spending.limit_tokens === null
     ? `${used} tokens ${when} (no limit)`
     : `${used} of ${tokenWords(spending.limit_tokens)} tokens ${when}`;
@@ -631,14 +632,15 @@ export function whyWords(change: LearningChangeView): string {
       ? parts[0]
       : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`
     : 'something went wrong';
+  // What Learning saw when it drafted the change: later chats like them aren't in the counts, and it says so.
   const where =
     change.kind === 'other'
-      ? `In ${plural(why.chats, 'chat')}`
-      : `In ${plural(why.chats, 'chat')} about ${kindPhrase(change.kind)}`;
+      ? `Drafted after ${plural(why.chats, 'chat')}`
+      : `Drafted after ${plural(why.chats, 'chat')} about ${kindPhrase(change.kind)}`;
   const past = why.imported
     ? ` (${why.imported.toLocaleString()} from past chats Learning read)`
     : '';
-  return `${where}, ${what}${past}.`;
+  return `${where}: ${what}${past}.`;
 }
 
 /** "What Row-Bot is learning" beside the personal model's rows (designs §3). */

@@ -219,6 +219,8 @@ class BackgroundProcess:
     stopped_by: str = ""
     # run_command still waiting for it in the turn: not listed, not counted.
     inline: bool = False
+    # False when this computer couldn't contain it, so it runs as an ordinary program.
+    isolated: bool = True
     pid: int | None = None
     pid_birth: float | None = None
     worker_pid: int | None = None
@@ -294,6 +296,7 @@ def _record_data(record: BackgroundProcess) -> dict[str, Any]:
         "urls": record.urls[:8],
         "ports": record.ports[:8],
         "log_dropped": record.log.dropped,
+        "isolated": record.isolated,
     }
 
 
@@ -341,6 +344,7 @@ def _load_record(path: Path) -> BackgroundProcess | None:
         log=ProcessLog(path.parent, dropped=max(0, dropped)),
         name=str(data.get("name") or "")[:MAX_NAME_CHARS],
         env_names=tuple(str(item) for item in data.get("env_names") or () if isinstance(item, str))[:MAX_ENV_VARIABLES],
+        isolated=data.get("isolated") is not False,
         started_at=number("started_at") or path.stat().st_mtime,
         ended_at=number("ended_at"),
         exit_code=integer("exit_code"),
@@ -519,6 +523,8 @@ def start(
     its own leaves what it deliberately opened running, as a plain subprocess did; a
     ``process`` (start_process) takes everything it started with it.
     *own_env*: variables Row-Bot adds itself, not shown with the ones given in *env*.
+    Where this computer can't contain a process (an old Linux kernel, some containers) it runs as an ordinary
+    program, as run_command's do there, and its record says so (``isolated``).
     Raises ProcessLimitError at the caps and ProcessStartError when it can't start.
     """
     from row_bot.developer import runtime
@@ -554,10 +560,11 @@ def start(
         _scan_urls(record, text)
 
     def on_quiesced(state) -> None:
-        _finish(record, state)
+        if inline or not _not_contained(state):  # A refused start is made again, plainly.
+            _finish(record, state)
 
-    try:
-        tracked = runtime.launch_tracked_process(
+    def launch(**how: Any):
+        return runtime.launch_tracked_process(
             root, list(argv), command[:4096],
             process_id=str(uuid.uuid4()),
             metadata={"background_process": process_id, "conversation_id": conversation},
@@ -566,7 +573,18 @@ def start(
             on_output=on_output,
             release_on_exit=kind == "command",
             registry_key=REGISTRY_KEY,
+            **how,
         )
+
+    try:
+        tracked = launch()
+        if not inline and _not_contained(tracked):
+            # Nothing ran: the owner refuses before the command starts.
+            logger.warning("This computer can't contain a background process; it runs as an ordinary program")
+            tracked.done.wait(15)
+            runtime.retire_tracked_process(tracked)
+            record.isolated = False
+            tracked = launch(contained=False)
     except Exception as exc:
         with _LOCK:
             _RECORDS.pop(process_id, None)
@@ -584,6 +602,11 @@ def start(
     record.pid_birth = _birth(record.pid)
     _save(record)
     return record
+
+
+def _not_contained(tracked: Any) -> bool:
+    """Whether the process owner refused, before running anything, as this computer can't contain a process."""
+    return getattr(tracked, "code", "") in _CONTAINMENT_UNAVAILABLE
 
 
 def _finish(record: BackgroundProcess, state) -> None:
@@ -758,8 +781,8 @@ def wait(record: BackgroundProcess, timeout: float | None) -> bool:
 
 
 def _kill_descendants(record: BackgroundProcess) -> None:
-    """On macOS a process group can be left by a child; end the tree as it stands too."""
-    if sys.platform != "darwin":
+    """A process group can be left by a child (on macOS, or uncontained): end the tree as it stands too."""
+    if sys.platform != "darwin" and record.isolated:
         return
     process = _same_process(record.worker_pid, record.worker_birth)
     if process is None:
@@ -961,7 +984,7 @@ def run_command(
                           earlier_output_dropped=dropped, limit_message=refusal or "")
     text, dropped = record.log.text()
     _forget(record)
-    if not text and getattr(record.tracked, "code", "") in _CONTAINMENT_UNAVAILABLE:
+    if not text and _not_contained(record.tracked):
         # This computer can't contain processes (an old Linux kernel): the caller runs it plainly.
         raise ProcessStartError("Row-Bot can't keep processes in the background on this computer.")
     exit_code = 130 if cancelled else record.exit_code

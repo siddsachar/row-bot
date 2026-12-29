@@ -73,6 +73,7 @@ UNCLEAR_REASON = "The review's answer wasn't clear."
 TOO_LONG_REASON = "It's too long to review in full."
 # The payload says its words leave something out: a file that isn't text, or a list that was cut.
 NOT_WHOLE_REASON = "Some of what it changes can't be shown in full."
+HELD_MEMORY_REASON = "This memory is held for your review."
 UNREADABLE_SCRIPT_REASON = "The script it runs couldn't be read for the review."
 SCRIPT_CHANGED_REASON = "The script changed after the review."
 
@@ -298,6 +299,13 @@ def _script(path: object, digest: object = None, part: object = "") -> tuple[str
     return ("", TOO_LONG_REASON) if len(text) > _MAX_SCRIPT_CHARS else (text, "")
 
 
+def _held_memory(args: Any) -> bool:
+    from row_bot import knowledge_graph
+    from row_bot.memory_evolution import on_hold
+
+    return on_hold(knowledge_graph.get_entity(str(args.get("memory_id") or "")) if isinstance(args, Mapping) else None)
+
+
 def action_from_payload(payload: Mapping[str, Any], risks: Iterable[str] = ()) -> ReviewedAction:
     """The action an approval payload describes, as the reviewer sees it.
 
@@ -313,6 +321,8 @@ def action_from_payload(payload: Mapping[str, Any], risks: Iterable[str] = ()) -
     summary = _clean(details, _MAX_SUMMARY_CHARS)
     unseen = (TOO_LONG_REASON if len(details.strip()) > _MAX_SUMMARY_CHARS
               else NOT_WHOLE_REASON if payload.get("whole") is False else "")
+    if tool == "delete_memory" and _held_memory(payload.get("args")):
+        summary, unseen = "", HELD_MEMORY_REASON  # Its card quotes it, and no model reads that until it's reviewed.
     scripts: list[tuple[str, str]] = []
     files = [item for item in payload.get("review_files") or [] if isinstance(item, Mapping)]
     if len(files) > _MAX_SCRIPTS:

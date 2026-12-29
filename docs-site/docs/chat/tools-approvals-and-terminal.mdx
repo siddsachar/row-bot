@@ -175,6 +175,7 @@ A command that is still running after 2 minutes, such as a long build or a downl
 - **Stopping** ends the process and everything it started, and needs no approval. Row-Bot can stop only the processes of the conversation it is working in; you can stop any of them.
 - **Limits**: at most 5 run at once in a conversation, and 12 in all. Each keeps the latest 4 MB of its output; Row-Bot reads the end and pages through the rest.
 - **Row-Bot quitting** stops every background process, and deleting a conversation stops its own. If Row-Bot closed unexpectedly and left one running, it stops it on the next start and says so in Monitor's start-up warnings.
+- **Old Linux kernels and some containers** can't isolate a background process. It runs there as an ordinary program, after the same approval, and its result says so. Stopping it still ends what it started, except a program that detached itself.
 
 An app that a finished command opened (an editor, say) keeps running, as before; stopping a command that is still running ends everything it started.
 

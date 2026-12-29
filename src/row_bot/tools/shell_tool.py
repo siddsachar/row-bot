@@ -43,6 +43,7 @@ from row_bot.refusals import BLOCKED_PREFIX
 from row_bot.approval_policy import normalize_approval_mode
 from row_bot.approval_rules import COMMAND_RISK
 from row_bot.brand import APP_DATA_DIR_ENV, DEFAULT_DATA_DIR_NAME
+from row_bot.headless import commit_name
 from row_bot.data_paths import (
     get_row_bot_data_dir,
     own_workspaces,
@@ -78,6 +79,8 @@ DATA_DIR.mkdir(parents=True, exist_ok=True)
 _HISTORY_PATH = DATA_DIR / "shell_history.json"
 # What the model is told about a background process's life (an app quit stops it; a row-bot run leaves it running).
 _WHEN_IT_STOPS = "In the app it stops when Row-Bot quits; in a row-bot run task it keeps running after the run ends."
+NOT_ISOLATED = ("Not isolated: this computer can't contain background programs, so it runs as an ordinary one. Stopping it "
+                "also ends what it started, except a program that detached itself.")
 # How long run_command waits for a command before it carries on in the background. A build or a test run may ask for
 # up to ten minutes, so it ends in one call instead of starting, then checking again and again (T4, Terminal-Bench).
 DEFAULT_WAIT_MINUTES = 2
@@ -963,7 +966,8 @@ class ShellSession:
             if not outcome.finished:
                 tail, _earlier = outcome.record.log.tail(8_000)
                 return {"command": command, "output": _split_cwd(tail)[0], "exit_code": None, "cwd": self.cwd,
-                        "duration": round(time.time() - start, 2), "process_id": outcome.record.process_id}
+                        "duration": round(time.time() - start, 2), "process_id": outcome.record.process_id,
+                        "isolated": outcome.record.isolated}
             output, folder = _split_cwd(outcome.output)
             if folder and os.path.isdir(folder):
                 self.cwd = folder
@@ -1463,9 +1467,9 @@ class ShellTool(BaseTool):
 
             parts.append(bounded(output, tool_name="run_command", max_chars=COMMAND_OUTPUT_CHARS))
         parts.append(f"\n[Exit code: {exit_code} | Duration: {duration}s | cwd: {cwd}]")
-        note = _missing_note(command)
-        if note:
-            parts.append(note)
+        # A command-line run told to commit where Git has no name: how to, as nobody is there to give one.
+        parts += [note for note in (_missing_note(command),
+                                    commit_name.after_command(command, output, exit_code, cwd)) if note]
 
         return with_approval(approval, "\n".join(parts))
 
@@ -1892,6 +1896,8 @@ def process_text(record, *, lines: int, conversation_id: str, spill_full: bool =
     parts.append(f"Folder: {record.folder}")
     if record.name:
         parts.append(f"Name: {record.name}")
+    if not record.isolated:
+        parts.append(NOT_ISOLATED)
     if record.env_names:
         parts.append("Environment: " + ", ".join(record.env_names))
     served = processes.addresses(record)
@@ -1953,6 +1959,8 @@ def _carried_on_text(result: dict, *, started: bool, waited_seconds: float, run_
     else:
         lead = f"still running after {waited}, so it carries on in the background"
     parts = [f"Background process {process_id}: {lead}.", f"$ {result['command']}"]
+    if result.get("isolated") is False:
+        parts.append(NOT_ISOLATED)
     output = str(result.get("output") or "").rstrip()
     if output:
         shown = output.splitlines()[-20:]
