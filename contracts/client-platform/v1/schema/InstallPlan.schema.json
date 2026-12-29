@@ -452,6 +452,19 @@
           "maxLength": 256,
           "title": "Summary",
           "type": "string"
+        },
+        "total": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Total"
         }
       },
       "required": [

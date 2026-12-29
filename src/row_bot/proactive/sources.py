@@ -469,8 +469,11 @@ class MemorySource:
     def _dates(self, entity: dict[str, Any]) -> dict[str, str]:
         """An entity's dates by kind: its date properties or, with none, what its words say (said in chat, a date
         is saved in a memory's words, not as a property)."""
+        from row_bot.memory_evolution import on_hold
         from row_bot.proactive.dates import dates_in_text
 
+        if on_hold(entity):  # It waits for the person's review: nothing is made of it until then.
+            return {}
         properties = entity.get("properties") or {}
         if isinstance(properties, str):
             try:

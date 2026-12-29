@@ -3615,6 +3615,16 @@ def entities_with_property(key: str, values: list[str]) -> list[dict]:
     return [dict(r) for r in rows]
 
 
+def held_for_review(entity_type: str | None = None,
+                    accept: Callable[[dict], bool] | None = None) -> list[dict]:
+    """The memories that wait for the person's review (of one type, and that *accept* takes, when given)."""
+    from row_bot.memory_evolution import on_hold
+
+    kind = (entity_type or "").lower().strip()
+    return [entity for entity in entities_with_property("status", ["needs_review"])
+            if on_hold(entity) and kind in ("", entity["entity_type"]) and (accept is None or accept(entity))]
+
+
 def list_entities(
     entity_type: str | None = None,
     limit: int = 50,

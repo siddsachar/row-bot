@@ -7,6 +7,7 @@
         "free_up",
         "move",
         "open",
+        "apps",
         "learning",
         "sandboxes"
       ],
@@ -17,6 +18,7 @@
       "enum": [
         "chats",
         "models",
+        "apps",
         "learning",
         "sandboxes",
         "videos",
