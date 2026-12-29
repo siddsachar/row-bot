@@ -42,6 +42,7 @@ from row_bot.refusals import BLOCKED_PREFIX
 from row_bot.approval_policy import normalize_approval_mode
 from row_bot.approval_rules import COMMAND_RISK
 from row_bot.brand import APP_DATA_DIR_ENV, DEFAULT_DATA_DIR_NAME
+from row_bot.headless import commit_name
 from row_bot.data_paths import (
     get_row_bot_data_dir,
     own_workspaces,
@@ -1435,6 +1436,10 @@ class ShellTool(BaseTool):
 
             parts.append(bounded(output, tool_name="run_command", max_chars=COMMAND_OUTPUT_CHARS))
         parts.append(f"\n[Exit code: {exit_code} | Duration: {duration}s | cwd: {cwd}]")
+        # A command-line run told to commit where Git has no name: how to, as nobody is there to give one.
+        note = commit_name.after_command(command, output, exit_code, cwd)
+        if note:
+            parts.append(note)
 
         return with_approval(approval, "\n".join(parts))
 
