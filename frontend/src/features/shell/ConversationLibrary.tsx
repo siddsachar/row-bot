@@ -579,6 +579,9 @@ export default function ConversationLibrary({
   const allSelected =
     matching.length > 0 && matching.every((row) => selected.has(row.id));
   const someSelected = matching.some((row) => selected.has(row.id));
+  // Ticked chats stay ticked when another project or type is chosen, so the bar says how many aren't in view (U67).
+  const hidden =
+    selectedRows.length - matching.filter((row) => selected.has(row.id)).length;
   const allPinned =
     selectedRows.length > 0 && selectedRows.every((row) => row.pinned);
   const searching = Boolean(searchedFor) && hasSearch;
@@ -1444,6 +1447,12 @@ export default function ConversationLibrary({
                     {selected.size
                       ? `${selected.size.toLocaleString()} selected`
                       : 'Tap chats to select'}
+                    {hidden > 0 && (
+                      <>
+                        <span className="visually-hidden">, </span>
+                        <small>{hidden.toLocaleString()} hidden</small>
+                      </>
+                    )}
                   </span>
                   <span className="library-bar-spacer" />
                   {bulkActions}
@@ -1468,7 +1477,7 @@ export default function ConversationLibrary({
                   />
                 </label>
                 <span className="library-count" aria-live="polite">
-                  {selected.size.toLocaleString()} selected
+                  {`${selected.size.toLocaleString()} selected${hidden ? ` · ${hidden.toLocaleString()} hidden by the filter` : ''}`}
                 </span>
                 <ToolbarSeparator />
                 {bulkActions}

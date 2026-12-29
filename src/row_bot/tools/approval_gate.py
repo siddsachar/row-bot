@@ -224,6 +224,47 @@ def _activity_note(stage: str, payload: dict[str, Any], mode: object, **fields: 
         logger.debug("The activity log did not see an approval decision (%s)", type(exc).__name__)
 
 
+# Where a tool result keeps who refused its call, for the chat's row (``refused_by``).
+REFUSED_KEY = "platform_refused"
+# What the chat's row says of a call whose last decision was a no (``refused_by``): the note's outcome, in the closed
+# set the transcript carries. A person who took over themself (``take_over``) refused nothing.
+_REFUSED_OUTCOMES = {"block": "block", "deny": "denied", "changed": "changed", "refuse": "policy"}
+
+
+def refused_by(notes: Iterable[dict[str, Any]]) -> str:
+    """Who refused one tool call, from its decisions (``collect_activity``), never from its result's words:
+    "block" (the chat's level), "denied" (the person), "changed" (what they approved changed since), "nobody" (a
+    headless run) or "policy"; "" when it ran. The last decision counts: a no ends its call."""
+
+    notes = list(notes)
+    if refused_for_nobody(notes):
+        return "nobody"
+    decided = [note for note in notes if note.get("stage") == "decided"]
+    if not decided or decided[-1].get("settled"):  # Settled elsewhere: the result says so in its own words.
+        return ""
+    return _REFUSED_OUTCOMES.get(str(decided[-1].get("outcome") or ""), "")
+
+
+def refused_by_check(payload: dict[str, Any], reason: str) -> str:
+    """*reason*, the result of an action refused without asking by a check of its own (the Developer tools' policy),
+    noted as the gate notes its refusals: the activity log and the chat's row say it was refused. In a chat on Block
+    the level refused it; elsewhere it is something that never runs."""
+
+    mode = normalize_approval_mode(current_approval_mode())
+    _scope_var.set(None)
+    if mode == "block":
+        _activity_note("decided", payload, mode, outcome="block", by="block", reason="")
+    else:
+        _activity_note("decided", payload, mode, outcome="refuse", by="policy", reason=str(reason or ""))
+    return reason
+
+
+def note_changed_since(payload: dict[str, Any], *, by: str) -> None:
+    """What *by* approved changed before it ran, so it didn't: noted as the person's changed approvals are."""
+
+    _activity_note("decided", payload, current_approval_mode(), outcome="changed", by=by)
+
+
 def _decided_by(who: str, reason: str = "", rule_id: str = "") -> None:
     _decider_var.set((who, str(reason or ""), str(rule_id or "")))
 
@@ -395,7 +436,8 @@ def approval_not_used(payload: dict[str, Any]) -> None:
     decisions = _decisions_var.get()
     if decisions and decisions[-1] in {APPROVAL_GIVEN, APPROVAL_DENIED}:
         decisions.pop()
-    _activity_note("decided", {**payload, "person_only": True}, current_approval_mode(), outcome="changed", by="person")
+    _activity_note("decided", {**payload, "person_only": True}, current_approval_mode(), outcome="changed", by="person",
+                   settled=True)
 
 
 def note_sandbox_use(sandbox: str, what: str) -> str:

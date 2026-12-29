@@ -11,13 +11,13 @@ import {
   useRef,
   useState,
   type ButtonHTMLAttributes,
+  type ComponentPropsWithRef,
   type CSSProperties,
   type InputHTMLAttributes,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type RefObject,
-  type SelectHTMLAttributes,
 } from 'react';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import * as Dropdown from '@radix-ui/react-dropdown-menu';
@@ -134,7 +134,7 @@ export const Toggle = forwardRef<
     </span>
   );
 });
-export function Select(props: SelectHTMLAttributes<HTMLSelectElement>) {
+export function Select(props: ComponentPropsWithRef<'select'>) {
   return (
     <select {...props} className={`input select ${props.className ?? ''}`} />
   );

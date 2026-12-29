@@ -10839,6 +10839,9 @@ class ApprovalQuestion(WireModel):
     options: list[ApprovalQuestionOption] = Field(min_length=2, max_length=4)
 
 
+TraceRefusal = Literal["block", "policy", "denied", "changed", "nobody"]
+
+
 class ToolActivity(WireModel):
     state: Literal["tool_call", "tool_done"]
     tool_name: str = Field(default="", max_length=128)
@@ -10866,6 +10869,9 @@ class ToolActivity(WireModel):
     specialization: TraceSpecialization | None = None
     # The app the tool belongs to, shown with its logo; absent for Row-Bot's own tools.
     app: TraceAppRef | None = None
+    # Who refused it, so nothing was done: the chat's Block, a policy, the person, a change after their yes, or a run
+    # with nobody to ask. Absent for a call that ran.
+    refused: TraceRefusal | None = None
 
 
 class GenerationActivity(WireModel):
@@ -12047,6 +12053,9 @@ class TranscriptTraceItem(WireModel):
     specialization: TraceSpecialization | None = None
     # The app the tool belongs to, shown with its logo; absent for Row-Bot's own tools.
     app: TraceAppRef | None = None
+    # Who refused it, so nothing was done: the chat's Block, a policy, the person, a change after their yes, or a run
+    # with nobody to ask. Absent for a call that ran.
+    refused: TraceRefusal | None = None
 
 
 class TranscriptTraceGroup(WireModel):

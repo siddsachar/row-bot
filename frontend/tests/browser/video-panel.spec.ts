@@ -347,6 +347,71 @@ async function openStoryboard(page: Page) {
   return page.getByRole('region', { name: 'First snow video' });
 }
 
+test('Save and Discard from the keyboard leave it at the scene, and the chat’s card follows (U66, U74)', async ({
+  page,
+}) => {
+  const panel = await openStoryboard(page);
+  const card = page
+    .getByRole('log', { name: 'Conversation' })
+    .getByRole('group', { name: 'First snow · video' })
+    .last();
+  await expect(card).toContainText('Storyboard');
+  const line = panel.getByLabel('Scene 1 line', { exact: true });
+  for (const [button, versions] of [
+    ['Discard', 'Version 1 of 1'],
+    ['Save', 'Version 2 of 2'],
+  ] as const) {
+    await line.fill(`Snow, at last. ${button}`);
+    await panel.getByRole('button', { name: button, exact: true }).focus();
+    await page.keyboard.press('Enter');
+    await expect(
+      panel.getByRole('group', { name: 'Unsaved changes' }),
+    ).toHaveCount(0);
+    await expect(line).toBeFocused();
+    await expect(line).toBeInViewport();
+    await expect(card).toContainText(versions);
+  }
+});
+
+test('the chat’s card follows a video made in the panel, without a step of the chat (U74)', async ({
+  page,
+}) => {
+  // The fixture has no ffmpeg: its finished video stands as a storyboard until Make, answered here.
+  let now = 'draft';
+  await page.route(
+    /\/api\/v1\/video-projects\/vid-[^/?]+(\/make|\?.*)?$/,
+    async (route) => {
+      const making = route.request().method() === 'POST';
+      if (making) now = 'rendering';
+      const url = route
+        .request()
+        .url()
+        .replace(/\/make$/, '');
+      const made = await (await route.fetch({ url, method: 'GET' })).json();
+      await route.fulfill({
+        status: 200,
+        json: now === 'made' ? made : { ...made, status: now, edit: null },
+      });
+    },
+  );
+  await page.setViewportSize(DESKTOP);
+  await newConversation(page);
+  await composer(page).fill('b3 video fixture');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  const card = page
+    .getByRole('log', { name: 'Conversation' })
+    .getByRole('group', { name: 'Launch demo · video' });
+  await expect(card).toContainText('Storyboard');
+  await card.getByRole('button', { name: 'Open' }).click();
+  const panel = page.getByRole('region', { name: 'Launch demo video' });
+  await panel.getByRole('button', { name: 'Make video' }).click();
+  await expect(card).toContainText('Making');
+  now = 'made';
+  await expect(panel.getByLabel('Launch demo, version 2')).toBeVisible();
+  await expect(card).toContainText('Made');
+  await expect(card.locator('video')).toBeVisible();
+});
+
 test('a storyboard’s field stays where it is while it is typed in, and when its changes are discarded', async ({
   page,
 }) => {

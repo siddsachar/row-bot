@@ -33,6 +33,7 @@ import {
   buildTranscript,
   finishedLiveSteps,
   liveMedia,
+  liveTurn,
   settleFinishedSteps,
 } from './transcript-model';
 import { cardKey, liveCards } from './TranscriptCards';
@@ -413,6 +414,42 @@ describe('transcript model', () => {
     expect(
       liveMedia([record('a'), record('b'), record('b')], new Set(['a'])),
     ).toEqual([{ reference: 'b', mime: 'image/png' }]);
+  });
+
+  it('says that a step was refused as soon as the live turn says so (U69)', () => {
+    const event = (state: string, more: object) =>
+      ({
+        cursor: '2',
+        event: {
+          type: 'tool.activity',
+          event_id: state,
+          payload: {
+            state,
+            tool_call_id: 'call-developer_write_file',
+            tool_name: 'developer_write_file',
+            ...more,
+          },
+        },
+      }) as unknown as EventRecord;
+    const done = event('tool_done', {
+      status: 'blocked',
+      refused: 'block',
+      safe_summary: 'Block blocks attempts to edit workspace files.',
+    });
+    const said = "Didn't write a file · this chat is on Block";
+    // Its saved row still waits…
+    const saved = settleFinishedSteps(
+      [
+        user('u1'),
+        assistant('a1', '', [trace('developer_write_file', 'pending')]),
+      ],
+      finishedLiveSteps([done]),
+    );
+    expect(activityLabel(summarizeActivity(saved[1].traces!))).toBe(said);
+    // …or there is none yet.
+    expect(activityLabel(summarizeActivity(liveTurn([], [done]).all))).toBe(
+      said,
+    );
   });
 
   it('settles a question answered in the live turn in its own row, before the reply (N4)', () => {

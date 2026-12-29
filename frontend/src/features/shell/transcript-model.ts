@@ -216,7 +216,8 @@ export function tracedMedia(groups: TranscriptTraceGroup[]): GeneratedMedia[] {
 export type FinishedStep = Pick<
   TranscriptTraceItem,
   'status' | 'safe_summary' | 'summary_truncated' | 'content_ref'
-> & { specialization?: TranscriptTraceItem['specialization'] };
+> &
+  Partial<Pick<TranscriptTraceItem, 'specialization' | 'refused'>>;
 
 /** Steps the live turn finished: Row-Bot's question answered after its turn paused (N4), an approved action. */
 export function finishedLiveSteps(
@@ -239,6 +240,7 @@ export function finishedLiveSteps(
       summary_truncated: value.summary_truncated ?? false,
       content_ref: value.content_ref ?? '',
       ...(value.specialization ? { specialization: value.specialization } : {}),
+      ...(value.refused ? { refused: value.refused } : {}),
     });
   }
   return finished;
@@ -391,6 +393,7 @@ function liveGroup(
         summary_truncated: value.summary_truncated ?? false,
         content_ref: value.content_ref ?? '',
         ...(value.app ? { app: value.app } : {}),
+        ...(value.refused ? { refused: value.refused } : {}),
         ...(status !== 'pending' && specialization ? { specialization } : {}),
       },
     ],

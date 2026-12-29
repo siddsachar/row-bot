@@ -1,4 +1,11 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  type MouseEvent as ReactMouseEvent,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   Blend,
   Clapperboard,
@@ -79,6 +86,7 @@ import {
   statusWords,
   versionWords,
 } from './video-words';
+import { tellVideoView } from './video-views';
 
 /** One frame at 30 frames a second: what the frame-step buttons move. */
 const FRAME = 1 / 30;
@@ -246,6 +254,11 @@ export default function VideoPanel({
     };
   }, [controller, projectId, shown, visible, attempt]);
 
+  // The video's card in the chat follows what is made or changed here.
+  useEffect(() => {
+    if (view) tellVideoView(view);
+  }, [view]);
+
   const reference = status === 'made' ? (view?.edit?.media_ref ?? '') : '';
   // A browser that can't play the video's H.264 plays its WebM copy (G1).
   const [webmFor, setWebmFor] = useState('');
@@ -284,6 +297,26 @@ export default function VideoPanel({
     if (under > 0) panel.scrollTop += under + 8;
   }, [dirty]);
   useNoticeClearance(() => saveBar.current, [dirty]);
+  // Save and Discard go with their bar: pressed from the keyboard, its place goes back to where the person was
+  // working (else the versions), never to the top of the page (U66). Still unsaved, it stays on the button.
+  const lastField = useRef<HTMLElement | null>(null);
+  const pressed = useRef<HTMLElement | null>(null);
+  const versions = useRef<HTMLSelectElement>(null);
+  useEffect(() => {
+    const button = pressed.current;
+    if (!button || busy) return;
+    pressed.current = null;
+    const lost = () =>
+      !document.activeElement || document.activeElement === document.body;
+    if (!lost()) return;
+    if (button.isConnected) button.focus();
+    if (lost() && lastField.current?.isConnected) lastField.current.focus();
+    if (lost()) versions.current?.focus();
+  });
+  /** A press that came from the keyboard (or a screen reader), which has a place to lose. */
+  function pressedByKey(event: ReactMouseEvent<HTMLElement>) {
+    pressed.current = event.detail === 0 ? event.currentTarget : null;
+  }
   const root = useRef<HTMLElement>(null);
   const place = useRef<PanelPlace | null>(null);
   const loaded = view?.project_id === projectId;
@@ -598,6 +631,10 @@ export default function VideoPanel({
       ref={root}
       className="video-panel"
       aria-label={`${view.title} video`}
+      onFocus={(event) => {
+        if (!saveBar.current?.contains(event.target))
+          lastField.current = event.target;
+      }}
     >
       <header className="video-panel-header">
         <div className="video-panel-heading">
@@ -611,6 +648,7 @@ export default function VideoPanel({
         </div>
         <div className="video-panel-versions">
           <Select
+            ref={versions}
             aria-label="Version"
             value={String(view.number)}
             disabled={dirty || busy}
@@ -1257,14 +1295,20 @@ export default function VideoPanel({
               <Button
                 variant="ghost"
                 disabled={busy}
-                onClick={() => setDraft(null)}
+                onClick={(event) => {
+                  pressedByKey(event);
+                  setDraft(null);
+                }}
               >
                 Discard
               </Button>
               <Button
                 variant="primary"
                 disabled={busy}
-                onClick={() => void save()}
+                onClick={(event) => {
+                  pressedByKey(event);
+                  void save();
+                }}
               >
                 {view.status === 'draft' ? 'Save' : 'Save and make'}
               </Button>
