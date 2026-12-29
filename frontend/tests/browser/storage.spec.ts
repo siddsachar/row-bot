@@ -98,11 +98,11 @@ test('each area shows its size, and Free up shows what goes before it deletes', 
   await expect(
     list.getByRole('status', { name: 'Working out the size' }),
   ).toHaveCount(0, { timeout: 15_000 });
-  // Six areas, and the duplicate received files while there are some. (Document copies show only while
+  // Seven areas, and the duplicate received files while there are some. (Document copies show only while
   // there are some, which another spec's documents may leave.)
   await expect(
     list.getByRole('listitem').filter({ hasNotText: 'Document copies' }),
-  ).toHaveCount(7);
+  ).toHaveCount(8);
   await section.scrollIntoViewIfNeeded();
   await shoot(page, info, 'storage-areas');
 
