@@ -272,9 +272,11 @@ def test_a_chats_change_is_journalled_as_the_chats_and_never_as_edited_by_the_pe
     ({"status": "needs_review", "review_reason": "The new fact says otherwise"}, "active"),
 ])
 def test_a_correction_keeps_what_the_person_decided_and_settles_row_bots_own_doubt(stack, properties, status) -> None:
-    alice = _alice(stack, PLAIN, **properties)
+    alice = _alice(stack, PLAIN)
+    shown = stack["memory_tool"]._search_memory("Alice")  # Read whole before it was put away or held.
+    stack["kg"].update_entity(alice, None, properties=properties)
 
-    with chat_turn(stack["memory_tool"]._update_memory(alice, "x")):
+    with chat_turn(shown):
         answer = stack["memory_tool"]._update_memory(alice, PLAIN.replace("15", "20"))
 
     saved = json.loads(stack["kg"].get_entity(alice)["properties"])

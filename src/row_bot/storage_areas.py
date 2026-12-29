@@ -22,7 +22,7 @@ from typing import Callable, Literal
 
 logger = logging.getLogger(__name__)
 
-Action = Literal["free_up", "move", "open", "learning", "sandboxes"]
+Action = Literal["free_up", "move", "open", "apps", "learning", "sandboxes"]
 # Sizes older than this are summed again when the page is next opened.
 STALE_SECONDS = 300.0
 DOCUMENTS = "documents"
@@ -90,6 +90,11 @@ def _document_copies() -> tuple[list[Path], list[Path]]:
             + removed_copies.places()), []
 
 
+def _apps() -> tuple[list[Path], list[Path]]:
+    data = _data()
+    return [data / name for name in ("mcp_packages", "mcp_servers", "installed_plugins", "plugin_data")], []
+
+
 def _learning() -> tuple[list[Path], list[Path]]:
     from row_bot.data_paths import STAYS_IN_DATA_FOLDER
 
@@ -137,6 +142,7 @@ AREAS: tuple[Area, ...] = (
          _chats, lambda: _workspace()),
     Area("models", "Models and runtimes",
          "Local models, voices, ffmpeg, browsers and the other tools Row-Bot downloads.", "move", _models),
+    Area("apps", "Apps", "What your apps installed and keep. Removing an app deletes what it installed.", "apps", _apps),
     Area("learning", "Learning", "What Learning keeps to learn from, and its model versions.", "learning",
          _learning),
     Area("sandboxes", "Sandboxes", "Each sandbox's own chats, data and workspace.", "sandboxes", _sandboxes),
