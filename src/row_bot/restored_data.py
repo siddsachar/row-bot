@@ -96,7 +96,7 @@ def _names(known: dict, key: str) -> list[str]:
 def _is_damaged(database: Path) -> bool | None:
     """SQLite's own check, reading only; None when the file can't be read now (locked, or no permission)."""
     try:
-        with closing(sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro", uri=True, timeout=5)) as conn:
+        with closing(sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro", uri=True, timeout=1)) as conn:
             return conn.execute("PRAGMA quick_check(1)").fetchone()[0] != "ok"
     except sqlite3.OperationalError:
         logger.info("%s couldn't be checked now; it is tried again later", database.name, exc_info=True)

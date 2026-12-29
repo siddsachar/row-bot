@@ -18,17 +18,20 @@ a start after a stop in the middle (power loss, the process ended) goes on from
 there. A file another program holds fails the rename, with nothing copied or
 half deleted, and what was moved goes back. What a program wrote into the data
 folder after such a stop never blocks the way on or back: it is set aside, under
-its own name, in the ``before-restore`` folder's ``IN_BETWEEN`` folder.
+its own name, in the ``before-restore`` folder's ``IN_BETWEEN`` folder. On the way
+back only what is unchanged since the backup was unpacked goes with the staged files.
 """
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import itertools
 import json
 import logging
 import os
 import re
 import shutil
+import stat
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Iterable
@@ -260,14 +263,37 @@ def _there(folder: Path, names: Iterable[str]) -> list[str]:
     return [name for name in names if os.path.lexists(folder / name)]
 
 
+def _state(entry: Path) -> str:
+    """What an entry is by its files' names, sizes and times, which a move keeps; "" when that can't be told."""
+    found = hashlib.sha256()
+
+    def add(path: Path, name: str) -> None:
+        info = path.lstat()
+        if not stat.S_ISDIR(info.st_mode):
+            found.update(f"{name}\0{info.st_size}\0{info.st_mtime_ns}\0".encode("utf-8", "surrogatepass"))
+            return
+        if path.is_junction():
+            raise OSError(f"{name} leads elsewhere")
+        found.update(f"{name}/\0".encode("utf-8", "surrogatepass"))
+        for child in sorted(os.listdir(path)):
+            add(path / child, f"{name}/{child}")
+
+    try:
+        add(entry, entry.name)
+    except (OSError, RecursionError):
+        return ""
+    return found.hexdigest()
+
+
 def _set_apart(data_dir: Path, names: list[str], aside: Path) -> None:
-    """Move what a program wrote after a stop in the middle out of the way, together and under its own names."""
+    """Move what a program wrote after a stop in the middle out of the way, together and under its own names. A
+    database goes last: should a move fail, no file of it stays behind alone, to be taken for another database's."""
     if not names:
         return
     numbered = (aside / (IN_BETWEEN if number == 1 else f"{IN_BETWEEN}-{number}") for number in itertools.count(1))
     folder = next(place for place in numbered if not _there(place, names))
     folder.mkdir(parents=True, exist_ok=True)
-    for name in names:
+    for name in sorted(names, key=lambda name: (name == _database_of(name), name)):
         file_replace.rename(data_dir / name, folder / name)
     logger.warning("Written while a restore was half done, set aside in %s/%s: %s", aside.name, folder.name,
                    ", ".join(names))
@@ -326,7 +352,8 @@ def apply_pending(data_dir: Path, *, now: datetime | None = None) -> dict | None
             aside.mkdir(exist_ok=True)
             _park(data_dir, outside, aside)
             _move_out(data_dir, _profile_names(data_dir, outside), aside, aside)
-            marker = _record(data_dir, {**marker, "phase": _MOVING_IN})
+            marker = _record(data_dir, {**marker, "phase": _MOVING_IN, "unpacked": {
+                name: _state(staged / name) for name in _profile_names(staged, outside)}})
         # Never let an archive replace what a backup cannot hold.
         _move_in(staged, _profile_names(staged, outside), data_dir, aside, emptied=True)
     except OSError as exc:
@@ -367,10 +394,16 @@ def _put_back(data_dir: Path, marker: dict, outside: dict) -> None:
         return  # Nothing was moved yet.
     aside = data_dir / marker["kept_aside"]
     if marker["phase"] == _MOVING_IN:
-        # Everything of the profile was aside by then, so what is here came from the backup.
+        # Everything of the profile was aside by then, so what is here came from the backup or was written since. The
+        # staged files are deleted in the end, so only what is as it was unpacked goes back to them.
         staged = data_dir / PENDING_DIR / "files"
         staged.mkdir(parents=True, exist_ok=True)
-        _move_out(data_dir, _profile_names(data_dir, outside), staged, aside)
+        unpacked = marker.get("unpacked") or {}
+        for family in _families(_profile_names(data_dir, outside)):
+            if any(not unpacked.get(name) or _state(data_dir / name) != unpacked[name] for name in family):
+                _set_apart(data_dir, family, aside)
+            else:
+                _move_out(data_dir, family, staged, aside)
         _record(data_dir, {**marker, "phase": _MOVING_ASIDE})
     if aside.is_dir():
         _move_in(aside, [entry.name for entry in aside.iterdir() if not entry.name.startswith(IN_BETWEEN)],
