@@ -34,7 +34,6 @@ import type {
 import { useRuntime } from '../../runtime';
 import { AppLink } from '../../ui/app-link';
 import { Button, Hint, IconButton, Skeleton } from '../../ui/primitives';
-import { sizeWords } from '../local-runtime/words';
 import { SettingsGroup, SettingsItem, StatusLine } from './anatomy';
 import type { SettingsFolderPicker } from './SettingsSnapshotPanels';
 
@@ -42,9 +41,18 @@ const POLL_MS = 1000;
 
 /** A size as a file manager says it, up to a big drive's free space ("1.4 TB"). */
 function diskWords(bytes: number): string {
-  return bytes >= 1_000_000_000_000
-    ? `${(bytes / 1_000_000_000_000).toFixed(1)} TB`
-    : sizeWords(bytes);
+  if (bytes >= 1_000_000_000_000)
+    return `${(bytes / 1_000_000_000_000).toFixed(1)} TB`;
+  if (bytes >= 100_000_000_000)
+    return `${Math.round(bytes / 1_000_000_000)} GB`;
+  if (bytes >= 1_000_000_000) return `${(bytes / 1_000_000_000).toFixed(1)} GB`;
+  if (bytes >= 1_000_000) return `${Math.round(bytes / 1_000_000)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1_000))} KB`;
+}
+
+/** A disk in a sentence: "drive D", or where it is mounted ("/Volumes/Big"). */
+function driveWords(drive: string): string {
+  return /^[A-Za-z]:$/.test(drive) ? `drive ${drive[0]}` : drive;
 }
 
 /** Why a move can't start, in words the person can act on. */
@@ -57,7 +65,7 @@ function problemWords(plan: DownloadsMovePlan): string {
     case 'not_writable':
       return 'Row-Bot can’t write to that folder. Choose another one.';
     case 'not_enough_space':
-      return `Not enough space there: ${diskWords(plan.size_bytes)} needed, ${diskWords(plan.free_bytes)} free on ${plan.drive}.`;
+      return `Not enough space there: ${diskWords(plan.size_bytes)} needed, ${diskWords(plan.free_bytes)} free on ${driveWords(plan.drive)}.`;
     case 'busy':
       return 'A move is already running.';
     case 'downloading':
@@ -237,7 +245,7 @@ export function DownloadsLocation({
               {shortPath(view.path)}
             </span>
           }
-          help={`${diskWords(view.size_bytes)} · ${diskWords(view.free_bytes)} free${view.drive ? ` on ${view.drive}` : ''}`}
+          help={`${diskWords(view.size_bytes)} · ${diskWords(view.free_bytes)} free${view.drive ? ` on ${driveWords(view.drive)}` : ''}`}
           status={
             view.shared_from_host ? (
               <StatusLine>
@@ -331,9 +339,10 @@ export function DownloadsLocation({
             <p>
               Move {diskWords(plan.plan.size_bytes)} to{' '}
               <PathWords path={plan.plan.target} />?{' '}
-              {diskWords(plan.plan.free_bytes)} free on {plan.plan.drive}.
-              Row-Bot copies them first and deletes the old copies once they’re
-              in place. You can cancel until then.
+              {diskWords(plan.plan.free_bytes)} free on{' '}
+              {driveWords(plan.plan.drive)}. Row-Bot copies them first and
+              deletes the old copies once they’re in place. You can cancel until
+              then.
             </p>
           )}
           <div className="downloads-location-plan-actions">
@@ -1030,7 +1039,7 @@ export function StorageAreas() {
       title="What Row-Bot keeps"
       note={
         view
-          ? `${diskWords(view.free_bytes)} free on ${view.drive}. Row-Bot deletes its own old leftovers every day; your chats, files and models are never deleted on their own.`
+          ? `${diskWords(view.free_bytes)} free on ${driveWords(view.drive)}. Row-Bot deletes its own old leftovers every day; your chats, files and models are never deleted on their own.`
           : 'Row-Bot deletes its own old leftovers every day; your chats, files and models are never deleted on their own.'
       }
       anchor="storage-areas"

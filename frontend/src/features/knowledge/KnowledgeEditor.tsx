@@ -324,10 +324,13 @@ export type KnowledgeEditorSession = ReturnType<
 export default function KnowledgeEditor({
   session,
   heading = true,
+  summaryOnly = false,
 }: {
   session: KnowledgeEditorSession;
   /** False inside a dialog whose title already names the editor. */
   heading?: boolean;
+  /** A document's summary: its text alone, in one box (U87). */
+  summaryOnly?: boolean;
 }) {
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const perform = (call: () => Promise<unknown>) => {
@@ -349,56 +352,66 @@ export default function KnowledgeEditor({
       )}
       {state.saved && (
         <>
-          <Field label="Subject">
-            <Input
-              required
-              maxLength={256}
-              value={state.draft.subject}
-              disabled={locked}
-              onChange={(e) => session.setField('subject', e.target.value)}
-            />
-          </Field>
-          <Field label="Type">
-            <Select
-              value={state.draft.entity_type}
-              disabled={locked}
-              onChange={(e) => session.setField('entity_type', e.target.value)}
-            >
-              {state.saved.entity_types.map((type) => (
-                <option key={type} value={type}>
-                  {humanizeToken(type)}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="Description">
+          {!summaryOnly && (
+            <>
+              <Field label="Subject">
+                <Input
+                  required
+                  maxLength={256}
+                  value={state.draft.subject}
+                  disabled={locked}
+                  onChange={(e) => session.setField('subject', e.target.value)}
+                />
+              </Field>
+              <Field label="Type">
+                <Select
+                  value={state.draft.entity_type}
+                  disabled={locked}
+                  onChange={(e) =>
+                    session.setField('entity_type', e.target.value)
+                  }
+                >
+                  {state.saved.entity_types.map((type) => (
+                    <option key={type} value={type}>
+                      {humanizeToken(type)}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            </>
+          )}
+          <Field label={summaryOnly ? 'Summary' : 'Description'}>
             <textarea
               className="input"
-              rows={5}
+              rows={summaryOnly ? 10 : 5}
               maxLength={32768}
               value={state.draft.description}
               disabled={locked}
               onChange={(e) => session.setField('description', e.target.value)}
             />
           </Field>
-          <Field label="Aliases (comma-separated)">
-            <Input
-              maxLength={4096}
-              value={state.draft.aliases}
-              disabled={locked}
-              onChange={(e) => session.setField('aliases', e.target.value)}
-            />
-          </Field>
-          <Field label="Tags (comma-separated)">
-            <Input
-              maxLength={4096}
-              value={state.draft.tags}
-              disabled={locked}
-              onChange={(e) => session.setField('tags', e.target.value)}
-            />
-          </Field>
-          {state.saved.entity && (
-            <p>Status: {humanizeToken(state.saved.entity.status)}.</p>
+          {!summaryOnly && (
+            <>
+              <Field label="Aliases (comma-separated)">
+                <Input
+                  maxLength={4096}
+                  value={state.draft.aliases}
+                  disabled={locked}
+                  onChange={(e) => session.setField('aliases', e.target.value)}
+                />
+              </Field>
+              <Field label="Tags (comma-separated)">
+                <Input
+                  maxLength={4096}
+                  value={state.draft.tags}
+                  disabled={locked}
+                  onChange={(e) => session.setField('tags', e.target.value)}
+                />
+              </Field>
+              {state.saved.entity && (
+                <p>Status: {humanizeToken(state.saved.entity.status)}.</p>
+              )}
+            </>
           )}
           <div className="field-row">
             <Button
@@ -413,7 +426,7 @@ export default function KnowledgeEditor({
             >
               Save
             </Button>
-            {state.saved.entity && (
+            {state.saved.entity && !summaryOnly && (
               <>
                 <Button
                   disabled={locked || state.dirty}
