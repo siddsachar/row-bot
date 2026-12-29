@@ -271,7 +271,7 @@ def test_a_failed_restore_puts_the_current_profile_back(tmp_path, monkeypatch):
     target.mkdir()
     (target / "tools_config.json").write_text(json.dumps({"enabled": ["mine"]}), encoding="utf-8")
     backup.stage_restore(archive, target, source_name=archive.name)
-    real_move = profile_restore.shutil.move
+    real_move = profile_restore.file_replace.rename
     calls = {"n": 0}
 
     def flaky(src, dst):
@@ -280,7 +280,7 @@ def test_a_failed_restore_puts_the_current_profile_back(tmp_path, monkeypatch):
             raise PermissionError("file in use")
         return real_move(src, dst)
 
-    monkeypatch.setattr(profile_restore.shutil, "move", flaky)
+    monkeypatch.setattr(profile_restore.file_replace, "rename", flaky)
     outcome = profile_restore.apply_pending(target, now=datetime(2026, 9, 29, 9, 0))
     assert outcome["status"] == "failed"
     assert json.loads((target / "tools_config.json").read_text(encoding="utf-8")) == {"enabled": ["mine"]}
@@ -343,8 +343,8 @@ def test_the_server_start_restores_first_and_listens_on_loopback(tmp_path):
     # the modules they import open nothing.
     assert report["loaded"] == ["row_bot", "row_bot.access", "row_bot.access.launcher_control", "row_bot.access.models",
                                 "row_bot.brand", "row_bot.data_folder_lock", "row_bot.data_paths",
-                                "row_bot.environment_secrets", "row_bot.log_redaction", "row_bot.profile_restore",
-                                "row_bot.version"]
+                                "row_bot.environment_secrets", "row_bot.file_replace", "row_bot.log_redaction",
+                                "row_bot.profile_restore", "row_bot.version"]
     assert _rows(target / "threads.db", "SELECT title FROM threads") == [("Kept conversation",)]
 
 
@@ -509,14 +509,14 @@ def test_a_failed_container_restore_puts_the_workspace_back_too(tmp_path, monkey
     data, workspace = _container(tmp_path, monkeypatch)
     archive = _zip(tmp_path / "backup.zip", {backup.MANIFEST: _manifest(), "tools_config.json": "{}"})
     backup.stage_restore(archive, data, source_name="backup.zip", app_version="4.9.1", outside=(workspace,))
-    real_move = profile_restore.shutil.move
+    real_move = profile_restore.file_replace.rename
 
     def flaky(src, dst):
         if ".restore-pending" in str(src):
             raise PermissionError("file in use")
         return real_move(src, dst)
 
-    monkeypatch.setattr(profile_restore.shutil, "move", flaky)
+    monkeypatch.setattr(profile_restore.file_replace, "rename", flaky)
     outcome = profile_restore.apply_pending(data, now=datetime(2026, 10, 11, 9, 45))
 
     assert outcome["status"] == "failed"

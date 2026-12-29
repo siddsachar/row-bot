@@ -4528,10 +4528,15 @@ def _timestamp() -> str:
     return f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:8]}"
 
 
+# A database, and what SQLite keeps beside it: moved together, or its last writes end up in the database that
+# takes its place.
+_DATABASE_FILES = ("", "-wal", "-shm", "-journal")
+
+
 def _backup_family(path: Path, backup_dir: Path) -> list[tuple[Path, Path]]:
     backup_dir.mkdir(parents=True, exist_ok=True)
     moved: list[tuple[Path, Path]] = []
-    for suffix in ("", "-wal", "-shm"):
+    for suffix in _DATABASE_FILES:
         src = Path(str(path) + suffix)
         if not src.exists():
             continue
@@ -4621,8 +4626,12 @@ def _size_words(size: int) -> str:
 def _compact_chats_at_start() -> None:
     """A chat database left large by an older version gives its space back once, before the server opens it
     (S9); the start-up window says what it's doing, and launcher.log what came of it (T1)."""
-    from row_bot import chat_compact
+    from row_bot import chat_compact, profile_restore
 
+    if profile_restore.pending(_row_bot_data_dir()) is not None:
+        # The server restores a backup first, or finishes one that was stopped: these aren't the chats it opens.
+        _launch_event("compact_chats", status="skipped", reason="restore_pending")
+        return
     status = _helper_artifact_path("splash", "status")
 
     def say() -> None:
@@ -4691,44 +4700,28 @@ def _restore_data(selector: str | None = None) -> int:
 
     pre_restore = recovery_root / f"pre-restore-{_timestamp()}"
     try:
-        with _data_folder_alone([data_dir / name for name in _RESTORED_FILES if name.endswith(".db")]):
+        with _data_folder_alone([data_dir / name for name in _RESTORED_DATABASES]):
             return _restore_from(source_dir, data_dir, pre_restore)
     except FolderInUse as exc:
         print(exc)
         return 1
 
 
-_RESTORED_FILES = (
-    "tasks.db",
-    "tasks.db-wal",
-    "tasks.db-shm",
-    "memory.db",
-    "memory.db-wal",
-    "memory.db-shm",
-    "threads.db",
-    "threads.db-wal",
-    "threads.db-shm",
-    "mobile.db",
-    "mobile.db-wal",
-    "mobile.db-shm",
-    "usage.db",
-    "usage.db-wal",
-    "usage.db-shm",
-)
+_RESTORED_DATABASES = ("tasks.db", "memory.db", "threads.db", "mobile.db", "usage.db")
 
 
 def _restore_from(source_dir: Path, data_dir: Path, pre_restore: Path) -> int:
     restored: list[tuple[Path, Path]] = []
-    for name in _RESTORED_FILES:
-        src = source_dir / name
-        if not src.exists():
+    for name in _RESTORED_DATABASES:
+        if not (source_dir / name).exists():
             continue
-        dst = data_dir / name
-        if dst.exists():
-            pre_restore.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(dst), str(pre_restore / name))
-        shutil.copy2(src, dst)
-        restored.append((src, dst))
+        if any((data_dir / f"{name}{suffix}").exists() for suffix in _DATABASE_FILES):
+            _backup_family(data_dir / name, pre_restore)
+        for suffix in _DATABASE_FILES:
+            src, dst = source_dir / f"{name}{suffix}", data_dir / f"{name}{suffix}"
+            if src.exists():
+                shutil.copy2(src, dst)
+                restored.append((src, dst))
     if not restored:
         print(f"No SQLite backup files found in {source_dir}")
         return 1

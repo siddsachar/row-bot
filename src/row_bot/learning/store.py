@@ -54,7 +54,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from row_bot import learning as gate, sqlite_cleanup
+from row_bot import file_replace, learning as gate, sqlite_cleanup
 from row_bot.learning import contracts
 from row_bot.learning.contracts import (
     Attempt,
@@ -1606,10 +1606,15 @@ class LearningStore:
                 os.replace(self.path, staged)
             except OSError as error:
                 raise LearningStoreError("learning_data_busy") from error
-            for suffix in ("-wal", "-shm", "-journal"):
+            for suffix in ("-wal", "-journal", "-shm"):
                 try:
-                    Path(str(self.path) + suffix).unlink(missing_ok=True)
-                except OSError:
+                    file_replace.unlink(Path(str(self.path) + suffix))
+                except FileNotFoundError:
+                    continue
+                except OSError as error:
+                    if suffix != "-shm":  # What was deleted would come back in the new store: nothing goes then.
+                        os.replace(staged, self.path)
+                        raise LearningStoreError("learning_data_busy") from error
                     logger.debug("Learning store sidecar %s is busy", suffix, exc_info=True)
             staged.unlink(missing_ok=True)
             self._remove_blobs()
