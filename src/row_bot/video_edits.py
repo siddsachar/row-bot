@@ -733,7 +733,7 @@ def _check_video(edit: VideoEdit, ffmpeg: Any, folder: Path, plan: Any, request:
         found += video_check.motion(ffmpeg, Path("output.mp4"), render, measures, info.duration, folder=folder)
     checks = video_check.checks(info, measures, found, narrated=plan.narrated, review=plan.review,
                                 target=request.loudness if plan.mix is not None else None,
-                                silent=request.silent if request.check else None)
+                                silent=request.silent or plan.muted if request.check or plan.muted else None)
     _set(edit, checks=checks.lines, checks_passed=checks.passed, detail="")
 
 
