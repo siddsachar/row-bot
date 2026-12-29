@@ -328,6 +328,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **A video's card in the chat keeps up** - made or changed in the Video panel, a video's card in the chat still said
   **Storyboard** until you reloaded the page. It now follows the panel and plays the video once it's made. Pressing
   **Save** or **Discard** in the panel from the keyboard leaves you at the scene you were changing.
+- **The Video panel says why where you pressed** - when **Make video** couldn't start, such as without ffmpeg, the reason
+  stood at the very foot of the panel, out of sight. It now shows beside the button you pressed, for every button in
+  the panel, until the next press.
 - **The preview shows your pictures** - before a video was made, a scene from a picture or a workspace clip played as a
   black screen for 3 seconds. It now shows that picture, or the clip's first, for as long as the scene lasts.
 - **Stop ends a picture or video being made** - Stop waited until the provider had finished, for up to minutes, with

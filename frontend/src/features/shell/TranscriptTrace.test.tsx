@@ -740,9 +740,9 @@ it('counts the refused steps apart from the ones that ran and the ones that fail
     safe_summary: 'Cancelled: stopped before it finished.',
   } as const;
 
-  expect(line([ran, block])).toEqual(['Used 2 tools · 1 refused', 'skipped']);
+  expect(line([ran, block])).toEqual(['Used 1 tool · 1 refused', 'skipped']);
   expect(line([failed, no])).toEqual([
-    'Used 2 tools · 1 failed · 1 refused',
+    'Used 1 tool · 1 failed · 1 refused',
     'failed',
   ]);
   expect(line([block, block])).toEqual([
@@ -751,7 +751,7 @@ it('counts the refused steps apart from the ones that ran and the ones that fail
   ]);
   expect(line([block, no])).toEqual(['2 tools refused', 'skipped']);
   expect(line([ran, no, stopped])).toEqual([
-    'Used 3 tools · 1 refused · 1 skipped',
+    'Used 2 tools · 1 refused · 1 skipped',
     'skipped',
   ]);
 });

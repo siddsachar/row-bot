@@ -373,6 +373,47 @@ test('Save and Discard from the keyboard leave it at the scene, and the chat’s
   }
 });
 
+test('why Make video did nothing stands beside the button, in view, on a computer and a phone', async ({
+  page,
+}, info) => {
+  info.annotations.push({
+    type: 'expected-console-error',
+    description: JSON.stringify({
+      signature:
+        'Failed to load resource: the server responded with a status of 409 (Conflict)',
+      count: 2,
+      owner: 'video panel',
+      fixture: 'no ffmpeg',
+    }),
+  });
+  const panel = await openStoryboard(page);
+  // Without the shot Row-Bot would make first, the panel makes it itself; the fixture has no ffmpeg.
+  await panel.getByRole('button', { name: 'Remove scene 2' }).click();
+  await panel.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(
+    panel.getByRole('group', { name: 'Unsaved changes' }),
+  ).toHaveCount(0);
+  const bar = panel.getByRole('region', { name: 'Storyboard' });
+  for (const [name, size] of [
+    ['desktop', DESKTOP],
+    ['phone', PHONE],
+  ] as const) {
+    await page.setViewportSize(size);
+    await slidOpen(panel);
+    const make = bar.getByRole('button', { name: 'Make video' });
+    await make.click();
+    await expect(make).toBeEnabled();
+    const why = bar.getByRole('alert');
+    await expect(why).toContainText('needs ffmpeg');
+    await expect(why).toBeInViewport({ ratio: 1 });
+    const [at, button] = [await why.boundingBox(), await make.boundingBox()];
+    // Under it, in the same card, nearer than another button would be.
+    expect(at!.y - button!.y - button!.height).toBeLessThan(44);
+    await assertNoOverflow(page);
+    await screenshot(page, info, `video-make-refused-${name}`);
+  }
+});
+
 test('the chat’s card follows a video made in the panel, without a step of the chat (U74)', async ({
   page,
 }) => {

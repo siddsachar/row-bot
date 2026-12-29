@@ -1164,6 +1164,61 @@ it('a save from the keyboard that fails leaves its place on Save (U66)', async (
   expect(screen.getByRole('button', { name: 'Save' })).toHaveFocus();
 });
 
+it('says why Make video did nothing beside the button, until it is pressed again', async () => {
+  const { controller } = setup(
+    storyboard({ number: 7, latest: 7, scenes: view().scenes }),
+  );
+  const make = vi.fn().mockRejectedValue({
+    code: 'video_project_needs_ffmpeg',
+  });
+  controller.makeVideoProject = make;
+  const bar = await screen.findByRole('region', { name: 'Storyboard' });
+  const button = within(bar).getByRole('button', { name: 'Make video' });
+  button.focus();
+  await userEvent.keyboard('{Enter}');
+  expect(await within(bar).findByRole('alert')).toHaveTextContent(/ffmpeg/i);
+  expect(screen.getAllByRole('alert')).toHaveLength(1);
+  expect(button).toHaveFocus();
+  // Something else is written: the reason stays.
+  await userEvent.type(screen.getByLabelText('Scene 1 line'), '!');
+  expect(within(bar).getByRole('alert')).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: 'Discard' }));
+  let answer = (_made: VideoProjectView) => {};
+  make.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+  await userEvent.click(button);
+  expect(screen.queryByRole('alert')).toBeNull();
+  const making = view({ status: 'rendering' });
+  vi.mocked(controller.videoProject).mockResolvedValue(making);
+  answer(making);
+  expect(await screen.findByRole('button', { name: 'Stop' })).toBeVisible();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('says what failed at the part of the panel that was pressed', async () => {
+  const { controller } = setup(storyboard({ number: 7, latest: 7 }));
+  controller.approveVideoScenes = vi
+    .fn()
+    .mockRejectedValue({ code: 'network_error' });
+  vi.mocked(controller.changeVideoProject).mockRejectedValue({
+    code: 'network_error',
+  });
+  const approve = await screen.findByRole('button', {
+    name: 'Scene 1 approved',
+  });
+  await userEvent.click(approve);
+  expect(
+    await within(approve.closest('li')!).findByRole('alert'),
+  ).toBeVisible();
+  await userEvent.type(screen.getByLabelText('Scene 1 line'), ' Now.');
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+  expect(
+    await within(
+      screen.getByRole('group', { name: 'Unsaved changes' }),
+    ).findByRole('alert'),
+  ).toBeVisible();
+  expect(screen.getAllByRole('alert')).toHaveLength(1);
+});
+
 it('a panel made anew while a line is typed goes on at once: its text, its cursor and the way back', async () => {
   const { controller } = controllerFor(storyboard({ number: 8, latest: 8 }));
   const at = (full: boolean) => (

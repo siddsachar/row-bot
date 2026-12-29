@@ -168,5 +168,5 @@ def test_a_result_that_only_talks_of_a_refusal_is_no_refusal(chat):
     from row_bot.application.conversation_traces import build_trace_item
 
     item = build_trace_item(item_id="i", group_id="g", call_id="c", call_order=0, group_order=0, tool_name="read",
-                            result={"content": "Block blocks attempts to edit workspace files.", "refused": "block"})
+                            result={"content": "Nothing was changed: this chat is on Block, so it can't change files.", "refused": "block"})
     assert (item.status, item.refused) == ("succeeded", "")

@@ -434,7 +434,8 @@ describe('transcript model', () => {
     const done = event('tool_done', {
       status: 'blocked',
       refused: 'block',
-      safe_summary: 'Block blocks attempts to edit workspace files.',
+      safe_summary:
+        "Nothing was changed: this chat is on Block, so it can't change files.",
     });
     const said = "Didn't write a file · this chat is on Block";
     // Its saved row still waits…

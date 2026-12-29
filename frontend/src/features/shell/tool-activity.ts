@@ -906,7 +906,7 @@ export function summarizeActivity(
   };
 }
 
-/** "Used 3 tools", "Used 2 tools · 1 failed · 1 refused", "Didn't write a file · you said no", "1 tool skipped". */
+/** "Used 3 tools", "Used 2 tools · 1 failed · 1 refused" (of three), "Didn't write a file · you said no", "1 tool skipped". */
 export function activityLabel(summary: ActivitySummary): string {
   const noun = summary.total === 1 ? 'tool' : 'tools';
   const { refused = 0 } = summary;
@@ -925,8 +925,10 @@ export function activityLabel(summary: ActivitySummary): string {
     !summary.pending
   )
     return summary.total === 1 ? 'Asked you a question' : 'Asked you questions';
+  // What was refused never ran, so it isn't among the tools used.
+  const used = summary.total - refused;
   return [
-    `Used ${summary.total} ${noun}`,
+    `Used ${used} ${used === 1 ? 'tool' : 'tools'}`,
     summary.failed ? `${summary.failed} failed` : '',
     refused ? `${refused} refused` : '',
     summary.skipped > refused ? `${summary.skipped - refused} skipped` : '',
