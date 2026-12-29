@@ -334,6 +334,24 @@ it("offers Row-Bot's own download among the ways to run models on this computer"
   expect(screen.queryByRole('dialog', { name: 'Add a provider' })).toBeNull();
 });
 
+it('offers Trace Engine on this computer', async () => {
+  const onTraceEngine = vi.fn();
+  render(
+    <ProviderStatus
+      load={async () => ({ schema_version: 1, providers: [card] })}
+      refresh={vi.fn()}
+      refreshState={vi.fn()}
+      onAddServer={vi.fn()}
+      onTraceEngine={onTraceEngine}
+    />,
+  );
+  const gallery = await openGallery('On this computer');
+  fireEvent.click(
+    within(gallery).getByRole('button', { name: /^Trace Engine/ }),
+  );
+  expect(onTraceEngine).toHaveBeenCalledOnce();
+});
+
 it('keeps providers not connected in Add a provider, by how they are paid', async () => {
   const onAddServer = vi.fn();
   render(

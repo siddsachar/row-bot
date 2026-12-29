@@ -59,6 +59,7 @@ import ModelsPanel from './ModelsPanel';
 import SearchModelSetting from './SearchModelSetting';
 import CapabilitySettings from './CapabilitySettings';
 import SubscriptionAccounts from './SubscriptionAccounts';
+import TraceEngineSignIn from './TraceEngineSignIn';
 import SubscriptionOptions from './SubscriptionOptions';
 import ChannelSettings from './ChannelSettings';
 import { SETTINGS_CHANGED } from '../shell/palette-switches';
@@ -183,6 +184,8 @@ export default function SettingRoute() {
     { providerId: string; token: number; session: string } | undefined
   >();
   const [providerReload, setProviderReload] = useState(0);
+  const [traceEngine, setTraceEngine] = useState(false);
+  const [serversReload, setServersReload] = useState(0);
   const loadProviders = useCallback(
     (signal?: AbortSignal, recent?: boolean) =>
       controller.liveProviderStatus(signal, recent && !providerReload),
@@ -258,6 +261,13 @@ export default function SettingRoute() {
       ),
     [setSearch],
   );
+  // Trace Engine is saved as one of the person's servers: list it at once.
+  const traceEngineConnected = useCallback(() => {
+    providerConfigurationOwner?.get()?.update({ page: null });
+    setServersReload((value) => value + 1);
+    setProviderReload((value) => value + 1);
+    setTraceEngine(false);
+  }, [providerConfigurationOwner]);
   // The link that opened "Add custom endpoint" is used up: else a reload opens
   // an empty form again. `from` stays: it leads back to a first run.
   const endpointAdded = useCallback(
@@ -657,6 +667,7 @@ export default function SettingRoute() {
                       next.delete('provider');
                       setSearch(next, { replace: true });
                     }}
+                    onTraceEngine={() => setTraceEngine(true)}
                     noServers={noServers}
                     onAddServer={
                       providerConfigurationOwner?.get()
@@ -684,7 +695,7 @@ export default function SettingRoute() {
                           ? endpointCredentialRefresh
                           : undefined
                       }
-                      key={`configuration:${session}:${addServer}`}
+                      key={`configuration:${session}:${addServer}:${serversReload}`}
                       session={providerConfigurationOwner.get()}
                       load={controller.providerConfiguration}
                       review={(
@@ -737,6 +748,20 @@ export default function SettingRoute() {
                 </>
               )}
             />
+            {traceEngine && (
+              <ModalTask
+                open
+                title="Trace Engine"
+                description="Trace Engine runs models on whichever of your computers is free. Connect it to use the models you added there."
+                onOpenChange={(open) => {
+                  if (!open) setTraceEngine(false);
+                }}
+              >
+                <div className="settings-provider-dialog-content">
+                  <TraceEngineSignIn onConnected={traceEngineConnected} />
+                </div>
+              </ModalTask>
+            )}
             {selectedSubscription && subscriptionAccountsOwner?.get() && (
               <ModalTask
                 open

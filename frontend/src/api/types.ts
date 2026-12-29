@@ -2126,6 +2126,18 @@ export interface ClientTransport {
     flow: string,
     signal?: AbortSignal,
   ): Promise<Wire.OpenRouterSignIn>;
+  /** Trace Engine on this computer: connect it, and where that stands. */
+  startTraceEngineSignIn?(
+    signal?: AbortSignal,
+  ): Promise<Wire.TraceEngineSignIn>;
+  traceEngineSignIn?(
+    flow: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.TraceEngineSignIn>;
+  cancelTraceEngineSignIn?(
+    flow: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.TraceEngineSignIn>;
   reviewSubscriptionAction?(
     body: Wire.SubscriptionActionRequest,
     signal?: AbortSignal,

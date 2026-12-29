@@ -2204,6 +2204,15 @@ class OpenRouterSignIn(WireModel):
     message: str = Field(max_length=512)
 
 
+class TraceEngineSignIn(WireModel):
+    """Connecting Trace Engine on this computer and where it stands (trace_engine_sign_in)."""
+    schema_version: Literal[1]
+    flow_id: str = Field(min_length=36, max_length=36)
+    phase: Literal["starting", "waiting", "saving", "done", "missing", "denied", "failed", "cancelled"]
+    user_code: str | None = Field(default=None, max_length=32)
+    message: str = Field(max_length=512)
+
+
 class SubscriptionQuiescence(WireModel):
     quiescent: bool
 

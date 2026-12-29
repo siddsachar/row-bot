@@ -5872,6 +5872,20 @@ export class ClientController {
         throw clientError({ code: 'capability_unavailable' });
       return this.transport.cancelOpenRouterSignIn(flow, signal);
     });
+  startTraceEngineSignIn = () =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.startTraceEngineSignIn)
+        throw clientError({ code: 'capability_unavailable' });
+      return this.transport.startTraceEngineSignIn(signal);
+    });
+  traceEngineSignIn = (flow: string, signal?: AbortSignal) =>
+    this.query(() => this.transport.traceEngineSignIn?.(flow, signal));
+  cancelTraceEngineSignIn = (flow: string) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.cancelTraceEngineSignIn)
+        throw clientError({ code: 'capability_unavailable' });
+      return this.transport.cancelTraceEngineSignIn(flow, signal);
+    });
   cancelSubscriptionStart = (command: string) =>
     this.authenticatedResult((signal) => {
       if (!this.transport.cancelSubscriptionStart)

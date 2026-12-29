@@ -106,6 +106,12 @@ vllm serve Qwen/Qwen3-8B --host 127.0.0.1 --port 8000 --max-model-len 32768 --ap
 - Turn on **API key required** if you started Rapid-MLX with `--api-key`. Rapid-MLX sets the model's context size on the server.
 - For a thinking model, start Rapid-MLX with its reasoning parser, for example `--reasoning-parser qwen3`. Row-Bot then shows the model's thinking apart from its answer. Row-Bot also asks Rapid-MLX how many tokens each reply used, so the counts come from the server itself.
 
+### Trace Engine
+
+- [Trace Engine](https://www.yourtraceapp.com/engine/) is a free, open source app that runs models on whichever of your Mac, Windows and Linux computers is free. Install it on the computer Row-Bot runs on and add a model there.
+- In Row-Bot, open **Add a provider › On this computer › Trace Engine** and choose **Connect Trace**. Approve the same code in Trace Engine. Row-Bot saves its address and key as one of your servers, so there is no form to fill in.
+- Row-Bot sends your messages to Trace Engine on `127.0.0.1`. Trace Engine runs the model on one of the computers you connected to it, or online if you chose an online model there.
+
 ## A Company Gateway
 
 A gateway is one address your company gives you for models from several providers, such as LiteLLM. Add it as a custom endpoint with the address, the key and the model names it gave you:
