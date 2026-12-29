@@ -413,7 +413,7 @@ export default function KnowledgeEditor({
               )}
             </>
           )}
-          <div className="field-row">
+          <div className="button-row">
             <Button
               variant="primary"
               disabled={locked || !state.draft.subject.trim()}
