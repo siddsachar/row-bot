@@ -123,6 +123,54 @@ def test_a_copy_set_aside_by_hand_goes_with_its_removed_document(shelf):
     assert _with_the_words(owner, "lease.txt") == [] and document_copies.held() == []
 
 
+def test_a_source_an_earlier_build_set_aside_goes_with_delete_the_copy_now(shelf):
+    """Builds of 5.6 before its release moved a removed document's source to the copies set aside by hand."""
+    client, owner, _clock = shelf
+    (job,) = owner.list_jobs(add(client, owner, ["lease.txt"]))
+    removal_id = _remove(job)
+    aside = owner.root / "held" / "20261220" / "recovery" / removal_id
+    aside.mkdir(parents=True)
+    (aside / job.stored_name).write_bytes((owner.root / "retired" / removal_id / job.stored_name).read_bytes())
+    assert removed_copies.delete_now(removal_id).gone
+    assert _with_the_words(owner, "lease.txt") == []
+
+
+@pytest.mark.parametrize("home", ["completed", "staging"])
+def test_a_file_of_the_persons_own_in_a_documents_folder_stays(shelf, home):
+    client, owner, _clock = shelf
+    (job,) = owner.list_jobs(add(client, owner, ["lease.txt"]))
+    theirs = owner.root / home / job.id / "my notes.txt"
+    theirs.parent.mkdir(parents=True, exist_ok=True)
+    theirs.write_text("mine", encoding="utf-8")
+    left = theirs.with_name(job.stored_name)
+    removal_id = _remove(job)
+    left.write_bytes(b"synthetic contents of lease.txt")
+    assert removed_copies.delete_now(removal_id).gone
+    assert _with_the_words(owner, "lease.txt") == [] and theirs.read_text(encoding="utf-8") == "mine"
+    _sweep()
+    assert removed_copies.kept() == [], "a folder with only their file isn't a copy of the document"
+
+
+@pytest.mark.parametrize("where", ["home", "held"])
+def test_a_link_on_the_way_to_a_copy_is_never_followed(shelf, tmp_path, where):
+    from tests.subsystem.client_protocol.test_document_work_copies import _link
+
+    client, owner, _clock = shelf
+    (job,) = owner.list_jobs(add(client, owner, ["lease.txt"]))
+    removal_id = _remove(job)
+    home = owner.root / "work" if where == "home" else owner.root / "held"
+    inside = Path(job.id) if where == "home" else Path("20261220") / "finished" / job.id
+    outside = tmp_path / "outside"
+    (outside / inside).mkdir(parents=True)
+    (outside / inside / "theirs.txt").write_text("keep", encoding="utf-8")
+    if home.exists():
+        home.rmdir()
+    _link(home, outside)
+    done = removed_copies.delete_now(removal_id)
+    assert (outside / inside / "theirs.txt").read_text(encoding="utf-8") == "keep"
+    assert (done.gone, done.left) == ([], 1)
+
+
 def test_the_upload_of_a_document_that_couldnt_be_read_goes_too(shelf):
     client, owner, clock = shelf
 

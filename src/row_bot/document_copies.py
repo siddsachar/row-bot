@@ -32,6 +32,7 @@ import re
 import shutil
 import sqlite3
 import time
+from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -57,6 +58,9 @@ _ID = re.compile(r"(?:upload_)?[a-f0-9]{32}")  # "upload_": added in the app.
 _ORPHAN = re.compile(r"(?:(?:work|staging)-[A-Za-z0-9_-]{1,128}-\d{8}T\d{12}|finalize-(?:upload_)?[a-f0-9]{32})")
 _JOB_IN = re.compile(r"(?:work|staging)-([A-Za-z0-9_-]{1,128})-\d{8}T\d{12}|finalize-((?:upload_)?[a-f0-9]{32})")
 _SECOND_NAME = re.compile(r"[a-f0-9]{32}\.source")
+_NAMED = re.compile(r"[A-Za-z0-9_-]{1,128}")
+_HOMES = ("staging", "work", "completed", "recovery_orphans")
+STORED_NAME = re.compile(r".+-[a-zA-Z0-9_-]{10}(?:\.[^.]*)?", re.DOTALL)  # document_jobs.collision_safe_stored_name
 _NAME_LENGTH = 120
 _DAY_NAME = re.compile(r"\d{8}")
 HOLD_ID = re.compile(r"(\d{8})-(finished|removed|interrupted|recovery)-([A-Za-z0-9_-]{1,200})")
@@ -216,23 +220,74 @@ def drop_second_names(document_id: str, kept: Path) -> bool:
     return not folder.exists()
 
 
-def of_document(document_id: str, *, held_too: bool = False) -> list[Path]:
-    """Every folder Row-Bot made here for one document, besides a removal's own ``retired/<removal>``."""
-    if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", document_id):
+def _document_of(home: str, name: str) -> str:
+    """The document a folder in one of the four homes is about, by the name Row-Bot gives it; empty for another's."""
+    if home != "recovery_orphans":
+        return name if _NAMED.fullmatch(name) else ""
+    if name.startswith("finalize-"):
+        name = name.removeprefix("finalize-")
+        return name if _NAMED.fullmatch(name) else ""
+    return _document_id(INTERRUPTED, name)
+
+
+def by_document() -> dict[str, list[Path]]:
+    """Every document's folders here, besides a removal's own ``retired/<removal>`` and what was set aside by hand.
+    Each home is listed once."""
+    found: dict[str, list[Path]] = {}
+    for home in _HOMES:
+        for path in _children(root() / home):
+            if document_id := _document_of(home, path.name):
+                found.setdefault(document_id, []).append(path)
+    return found
+
+
+def of_document(document_id: str, removals: Collection[str]) -> list[Path]:
+    """One removed document's folders here, with what was set aside by hand, also of its *removals*."""
+    if not _NAMED.fullmatch(document_id):
         return []  # Named by its file, from before 4.6.0: it has none.
-    named = {document_id, f"finalize-{document_id}"}
-
-    def its_own(name: str) -> bool:
-        match = _JOB_IN.fullmatch(name)
-        return name in named or bool(match and document_id in match.groups())
-
-    folders = [root() / home / document_id for home in ("staging", "work", "completed")]
-    folders += [path for path in _children(root() / "recovery_orphans") if its_own(path.name)]
-    if held_too:
-        folders += [path for day in _children(held_root()) for kind in _children(day)
-                    if kind.name in (FINISHED, REMOVED, INTERRUPTED)
-                    for path in _children(kind) if its_own(path.name)]
+    folders = [root() / home / document_id for home in _HOMES[:-1]]
+    folders += [path for path in _children(root() / _HOMES[-1]) if _document_of(_HOMES[-1], path.name) == document_id]
+    for day in _children(held_root()):
+        for kind in _children(day) if _DAY_NAME.fullmatch(day.name) else ():
+            folders += [path for path in _children(kind) if (
+                path.name in removals if kind.name == RECOVERY
+                else kind.name in KINDS and _document_id(kind.name, path.name) == document_id)]
     return [path for path in folders if os.path.lexists(path)]
+
+
+def own_files(folder: Path, stored_name: str = "") -> list[Path]:
+    """The files Row-Bot itself put in a document's folder. All of a processing folder is Row-Bot's; beside a source
+    it is the source, by *stored_name* when that is known, and what an upload or a finish that was cut short left."""
+    if _linked(folder):
+        return []
+    if folder.parent.name in ("work", FINISHED, REMOVED) or folder.name.startswith("work-"):
+        return [Path(inner) / name for inner, _names, files in os.walk(folder) for name in files]
+
+    def own(name: str) -> bool:
+        if _SECOND_NAME.fullmatch(name):
+            return folder.name.startswith("finalize-")
+        for ending in (".uploading", ".retiring"):
+            if name.startswith(".") and name.endswith(ending):
+                name = name[1:].removesuffix(ending)
+                name = name[:-33] if re.fullmatch(r".+\.[a-f0-9]{32}", name) else name
+        return name == stored_name if stored_name else bool(STORED_NAME.fullmatch(name))
+
+    return [path for path in _children(folder) if own(path.name) and path.is_file() and not _linked(path)]
+
+
+def delete_own_files(folder: Path, stored_name: str = "") -> bool:
+    """Delete them, and the folder with them unless something that isn't Row-Bot's is in it; False when a link is."""
+    way = [step for step in folder.parents if step == root() or root() in step.parents]
+    if root() not in way or any(_linked(step) for step in way) or not _plain_tree(folder):
+        return False
+    if folder.parent.name in ("work", FINISHED, REMOVED) or folder.name.startswith("work-"):
+        file_replace.remove_tree(folder)
+        return True
+    for path in own_files(folder, stored_name):
+        file_replace.unlink(path)
+    with contextlib.suppress(OSError):
+        folder.rmdir()
+    return True
 
 
 def _names() -> dict[str, str]:

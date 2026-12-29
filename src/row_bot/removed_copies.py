@@ -52,7 +52,6 @@ _INDEX = re.compile(r"vector_store\.(?:retired-(?P<removal>[a-f0-9]{32})|(?:reti
                     r"|document_index\.(?:retired-\d{8}T\d{6}|rebuild-backup-[a-f0-9]{32})")
 _DAMAGED = re.compile(r"jobs\.corrupt-\d{8}T\d{6}(?:-[a-f0-9]{8})?")  # A file, with ".db" after it.
 _REMOVED_INDEX = re.compile(r".+-([a-f0-9]{32})")
-_STORED_NAME = re.compile(r".+-[a-zA-Z0-9_-]{10}(?:\.[^.]*)?", re.DOTALL)  # document_jobs.collision_safe_stored_name
 _RECORD = re.compile(rf"{_SOURCE.pattern}|{_INDEX.pattern}|{_DAMAGED.pattern}|{removed_vault_copies.RECORD.pattern}")
 
 
@@ -75,6 +74,7 @@ class _Library:
     sources: set[tuple[str, str]] = field(default_factory=set)  # The last two folders of each saved source.
     kept: dict[str, Path] = field(default_factory=dict)  # A finished document's own file.
     vault_copies: dict[str, dict[str, str]] = field(default_factory=dict)  # What each removal set aside in a vault.
+    folders: dict[str, list[Path]] | None = None  # Every document's folders, listed once.
     there: bool = False  # Whether there is a list at all.
     reading: bool = False  # Whether a document is being read now.
 
@@ -193,7 +193,7 @@ def _own_files(copy_id: str, place: Path, library: _Library) -> list[str]:
     def own(name: str) -> bool:
         if stored_name:
             return name == stored_name or (name.startswith(f".{stored_name}.") and name.endswith(".retiring"))
-        return bool(_STORED_NAME.fullmatch(name))  # Its removal isn't known any more.
+        return bool(document_copies.STORED_NAME.fullmatch(name))  # Its removal isn't known any more.
 
     return sorted(path.name for path in place.iterdir()
                   if own(path.name) and path.is_file() and not document_copies._linked(path))
@@ -242,11 +242,16 @@ def _decide(copy_id: str, place: Path, held: dict[str, Any], *, thorough: bool =
 
 
 def _others(copy_id: str, library: _Library) -> list[Path]:
-    """The other folders with a file Row-Bot made for the document of a removal, whatever made them. One set aside by
-    hand is listed as such, not here."""
+    """The other files Row-Bot made for the document of a removal, whatever made them, or a link in their place. One
+    set aside by hand is listed as such, not here."""
     target = library.targets.get(copy_id) if _SOURCE.fullmatch(copy_id) else None
-    return [folder for folder in document_copies.of_document(target) if _linked(folder) or any(
-        files for _folder, _names, files in os.walk(folder))] if target else []
+    if not target:
+        return []
+    if library.folders is None:
+        library.folders = document_copies.by_document()
+    stored_name = library.names.get(copy_id, ("", ""))[1]
+    return [path for folder in library.folders.get(target, ())
+            for path in ([folder] if _linked(folder) else document_copies.own_files(folder, stored_name))]
 
 
 def _set_aside(library: _Library | None) -> Iterator[tuple[str, Path]]:
@@ -458,12 +463,11 @@ def delete_files(record: Path) -> bool:
 def _delete_others(copy_id: str, library: _Library) -> bool:
     """The document's other copies; False while one is left, so its page doesn't say they are deleted."""
     left, target = False, library.targets.get(copy_id)
-    for place in document_copies.of_document(target, held_too=True) if target else []:
-        if _linked(place) or not document_copies._plain_tree(place):
+    removals = {removal_id for removal_id, its in library.targets.items() if its == target}
+    for place in document_copies.of_document(target, removals) if target else []:
+        if not document_copies.delete_own_files(place, library.names.get(copy_id, ("", ""))[1]):
             logger.warning("A removed document's other copy stays: a link is in it, or on the way to it")
             left = True
-        else:
-            file_replace.remove_tree(place)
     return not left
 
 
