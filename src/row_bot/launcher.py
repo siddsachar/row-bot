@@ -1447,6 +1447,17 @@ def _log_startup_failure_context(
         _log_startup_failure_hints(server._log_file, python_executable=sys.executable)
 
 
+def _refusal(server: "_RowBotProcess | None") -> str:
+    """What the server said as it ended without starting ("Row-Bot didn't start: …"), or "": starting it again
+    at once would only end the same way."""
+    if server is None or server.is_alive:
+        return ""
+    for line in reversed(_read_log_tail(getattr(server, "_log_file", None), max_lines=20).splitlines()):
+        if line.startswith(f"{APP_DISPLAY_NAME} didn't start: "):
+            return line.strip()
+    return ""
+
+
 def _log_startup_failure_hints(
     log_path: Path | None, python_executable: str | None = None
 ) -> None:
@@ -3469,6 +3480,10 @@ class RowBotTray:
                         except Exception:
                             pass
                         _log_startup_failure_hints(self._server._log_file)
+                if (self._owns_server and not self._quitting and not self._restart_lock.locked()
+                        and (refusal := _refusal(self._server))):
+                    self._say_why_and_quit(refusal)
+                    return
                 # A server that stopped on its own starts again, so the window reconnects (G2).
                 if (self._owns_server and not self._quitting and not self._restart_lock.locked()
                         and self._crash_restarts.allow()):
@@ -3477,6 +3492,13 @@ class RowBotTray:
                                      name="row-bot-server-again").start()
 
             self._stop_event.wait(_POLL_INTERVAL)
+
+    def _say_why_and_quit(self, refusal: str) -> None:
+        """The server didn't start and said why: that shows in a window, then Row-Bot closes."""
+        from row_bot import older_running
+
+        older_running.tell(refusal)
+        self._on_quit()
 
     # ── Entry point ──────────────────────────────────────────────────────
 
@@ -3591,6 +3613,8 @@ class RowBotTray:
                     fallback_reason=fallback_reason,
                     launcher_control=self._launcher_control,
                 )
+        elif _refusal(self._server):
+            _stop_launcher_helper(splash_proc, name="splash_tk")  # The poller says why and quits.
         elif not self._no_open:
             logger.warning("Server did not start in time — opening browser as fallback")
             webbrowser.open(
@@ -3658,7 +3682,10 @@ def _block_until_interrupted(
     *,
     restart_in_progress: Callable[[], bool] | None = None,
     restart: Callable[[], None] | None = None,
+    refused: Callable[[str], None] | None = None,
 ) -> None:
+    """Until a stop. A server that stopped on its own is started again (*restart*), but for one that said why it
+    didn't start: *refused* tells the person and ends."""
     stop_requested = threading.Event()
     previous_handlers: dict[int, object] = {}
 
@@ -3681,6 +3708,8 @@ def _block_until_interrupted(
             if owns_server and server is not None and not server.is_alive:
                 if restart_in_progress is not None and restart_in_progress():
                     continue
+                if refused is not None and (refusal := _refusal(server)):
+                    refused(refusal)
                 if restart is not None and crashes.allow():
                     logger.warning("%s server stopped on its own; starting it again", APP_DISPLAY_NAME)
                     restart()
@@ -4330,6 +4359,16 @@ def _run_direct(args: argparse.Namespace, menu_bar: _HostMenuBar | None = None) 
         finally:
             restart_lock.release()
 
+    def _end_refused(refusal: str) -> None:
+        """The server didn't start and said why: on a desktop that shows in a window, for `row-bot serve` it is the
+        last line and the exit is an error."""
+        if args.server or args.no_open:
+            raise SystemExit(refusal)
+        from row_bot import older_running
+
+        older_running.tell(refusal)
+        raise SystemExit(0)  # Said already: no error exit, which an updated version is started again after.
+
     server_started = time.perf_counter()
     launcher_control = LauncherControlServer(
         _restart_direct_child,
@@ -4388,6 +4427,9 @@ def _run_direct(args: argparse.Namespace, menu_bar: _HostMenuBar | None = None) 
             else "readiness probe timed out"
         )
         _log_startup_failure_context(server, port, reason)
+        if refusal := _refusal(server):
+            _clear_launcher_state()
+            _end_refused(refusal)
         raise RuntimeError(
             f"{APP_DISPLAY_NAME} server did not become ready on port {port}"
         )
@@ -4507,6 +4549,7 @@ def _run_direct(args: argparse.Namespace, menu_bar: _HostMenuBar | None = None) 
                 owns_server=True,
                 restart_in_progress=restart_lock.locked,
                 restart=_restart_direct_child,
+                refused=_end_refused,
             )
         finally:
             with window_lock:

@@ -233,6 +233,111 @@ def test_a_stop_while_a_failed_restore_goes_back_loses_nothing(profile, tmp_path
         _is_finished(data)
 
 
+@pytest.fixture(scope="module")
+def stranger(tmp_path_factory) -> Path:
+    """What a program that found half a profile made there: its own database with unsaved-looking last writes, a
+    settings file and an empty folder, all by names the profile and the backup have."""
+    folder = tmp_path_factory.mktemp("stranger")
+    _write(folder, "old", "tasks.db")
+    with closing(sqlite3.connect(folder / "tasks.db")) as conn, conn:
+        conn.execute("DELETE FROM rows")
+    _write(folder, "new", "tasks.db")
+    (folder / "tools_config.json").write_text('"a stranger\'s"', encoding="utf-8")
+    (folder / "tracker").mkdir()
+    return folder
+
+
+def _written_in_between(data: Path, stranger: Path) -> set[str]:
+    """Put there as a program does that finds none of it: never over what still is there."""
+    written = set()
+    for name in ("tasks.db", "tools_config.json", "tracker"):
+        if list(data.glob(f"{name}*")):
+            continue
+        written.add(name)
+        for source in stranger.glob(f"{name}*"):
+            shutil.copytree(source, data / source.name) if source.is_dir() else shutil.copyfile(source, data / source.name)
+    return written
+
+
+def _is_set_apart(aside: Path, written: set[str]) -> None:
+    folder = aside / profile_restore.IN_BETWEEN
+    assert {path.name.split("-")[0] for path in folder.iterdir()} == written
+    if "tasks.db" in written:
+        assert _rows(folder / "tasks.db") == NEWER, "whole, with its own last writes"
+
+
+def test_what_a_program_wrote_after_a_stop_never_blocks_the_restore(profile, stranger, tmp_path):
+    met = set()
+    for at in range(1, _moves_of_a_restore(profile, tmp_path) + 1):
+        data = Path(shutil.copytree(profile, tmp_path / f"finish-{at}"))
+        with pytest.MonkeyPatch.context() as patch:
+            _Moves(patch, stop_at=at, after=True)
+            with pytest.raises(_Stopped):
+                profile_restore.apply_pending(data)
+        phase = profile_restore.pending(data)["phase"]
+        written = _written_in_between(data, stranger)
+        met |= {(phase, name) for name in written}
+
+        assert profile_restore.apply_pending(data)["status"] == "applied", at
+
+        _is_the_backup(data)
+        [aside] = _aside(data)
+        _is_what_was_there(aside)
+        if written:
+            _is_set_apart(aside, written)
+        _is_finished(data)
+    assert met == {(phase, name) for phase in ("moving_aside", "moving_in")
+                   for name in ("tasks.db", "tools_config.json", "tracker")}
+
+
+def test_what_a_program_wrote_after_a_stop_never_blocks_the_way_back(profile, stranger, tmp_path):
+    met = set()
+    for at in range(1, _moves_of_a_restore(profile, tmp_path) + 1):
+        data = Path(shutil.copytree(profile, tmp_path / f"back-{at}"))
+        with pytest.MonkeyPatch.context() as patch:
+            _Moves(patch, stop_at=at, after=True)
+            with pytest.raises(_Stopped):
+                profile_restore.apply_pending(data)
+        phase = profile_restore.pending(data)["phase"]
+        written = _written_in_between(data, stranger)
+        with pytest.MonkeyPatch.context() as patch:
+            _Moves(patch, fail_at=1, fail_until=2)  # The first move of the next start: all goes back.
+            came = profile_restore.apply_pending(data)["status"]
+        if came == "applied":
+            continue  # Stopped after the last move: nothing was left to fail.
+        met |= {(phase, name) for name in written}
+
+        _is_what_was_there(data)
+        if written:
+            _is_set_apart(*_aside(data), written)
+        else:
+            assert not _aside(data)
+        _is_finished(data)
+    assert met == {(phase, name) for phase in ("moving_aside", "moving_in")
+                   for name in ("tasks.db", "tools_config.json", "tracker")}
+
+
+def test_an_empty_workspace_made_after_a_stop_never_takes_the_place_of_the_persons(made, profile, tmp_path):
+    files = profile / "Files"
+    files.mkdir()
+    (files / "mine.txt").write_text("mine", encoding="utf-8")
+    backup.stage_restore(made[1], profile, source_name="backup.zip", outside=(files,))
+    for at in range(1, _moves_of_a_restore(profile, tmp_path) + 1):
+        data = Path(shutil.copytree(profile, tmp_path / f"files-{at}"))
+        with pytest.MonkeyPatch.context() as patch:
+            _Moves(patch, stop_at=at, after=True)
+            with pytest.raises(_Stopped):
+                profile_restore.apply_pending(data)
+        (data / "Files").mkdir(exist_ok=True)
+
+        assert profile_restore.apply_pending(data)["status"] == "applied", at
+
+        assert (data / "Files" / "mine.txt").read_text(encoding="utf-8") == "mine", at
+        assert not list(data.glob(f"{profile_restore.PARKED_PREFIX}*"))
+        _is_the_backup(data)
+        _is_finished(data)
+
+
 def test_row_bot_doesnt_start_on_half_a_profile(profile, monkeypatch):
     """With part of the profile moved and no way on or back, a start would make a new, empty profile in its place."""
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(profile))

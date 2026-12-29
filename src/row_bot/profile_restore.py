@@ -16,11 +16,14 @@ played into the restored database.
 Every step is one rename, and the marker says which phase the restore is in, so
 a start after a stop in the middle (power loss, the process ended) goes on from
 there. A file another program holds fails the rename, with nothing copied or
-half deleted, and what was moved goes back.
+half deleted, and what was moved goes back. What a program wrote into the data
+folder after such a stop never blocks the way on or back: it is set aside, under
+its own name, in the ``before-restore`` folder's ``IN_BETWEEN`` folder.
 """
 from __future__ import annotations
 
 import contextlib
+import itertools
 import json
 import logging
 import os
@@ -42,6 +45,8 @@ RESULT_FILE = "restore-result.json"
 ASIDE_PREFIX = "before-restore-"
 # A folder that isn't the profile waits here while a restore swaps the profile.
 PARKED_PREFIX = ".restore-kept-"
+# In the folder of the profile set aside: what a program wrote between a stop in the middle and the next start.
+IN_BETWEEN = "written-in-between"
 
 # Never in a backup: secrets and sign-ins that only work on this computer.
 SECRET_ENTRIES = frozenset({
@@ -85,6 +90,7 @@ SECRET_NAMES = re.compile(
 
 # What SQLite keeps beside a database, by the database's name.
 _BESIDE = re.compile(r"(.+)-(?:wal|shm|journal)", re.IGNORECASE)
+_DATABASE_FILES = ("", "-wal", "-shm", "-journal")
 _BESIDE_DATABASE = re.compile(r".+\.(?:db|sqlite3?)-(?:wal|shm|journal)", re.IGNORECASE)
 # The marker's phases: the current profile moves aside, then the staged files move in. Undoing the second is a
 # start of the first, so a stop while undoing is one of these two as well.
@@ -107,8 +113,14 @@ def beside_a_database(name: str) -> bool:
 
 def _stays(name: str) -> bool:
     """Whether a restore leaves this top-level entry where it is; a database's own files do as the database does."""
+    # The launcher may be writing one of its files right now, by way of a .tmp beside it.
+    return name.startswith(PENDING_MARKER) or kept_in_place(_database_of(name.removesuffix(".tmp")))
+
+
+def _database_of(name: str) -> str:
+    """The database a file belongs to by its name; any other name is its own."""
     beside = _BESIDE.fullmatch(name)
-    return name.startswith(PENDING_MARKER) or kept_in_place(beside[1] if beside else name)
+    return beside[1] if beside else name
 
 
 def claude_code_files() -> list[Path]:
@@ -235,11 +247,52 @@ def _record(data_dir: Path, marker: dict) -> dict:
     return marker
 
 
-def _move(source: Path, target: Path) -> None:
-    """One rename, never over something: only a program that used half a profile could have made that."""
-    if os.path.lexists(target):
-        raise FileExistsError(f"{target.name} is there already")
-    file_replace.rename(source, target)
+def _families(names: Iterable[str]) -> list[list[str]]:
+    """The names by what moves together, a database first and then the files beside it."""
+    found: dict[str, list[str]] = {}
+    for name in sorted(names):
+        found.setdefault(_database_of(name), []).append(name)
+    return [found[key] for key in sorted(found)]
+
+
+def _there(folder: Path, names: Iterable[str]) -> list[str]:
+    return [name for name in names if os.path.lexists(folder / name)]
+
+
+def _set_apart(data_dir: Path, names: list[str], aside: Path) -> None:
+    """Move what a program wrote after a stop in the middle out of the way, together and under its own names."""
+    if not names:
+        return
+    numbered = (aside / (IN_BETWEEN if number == 1 else f"{IN_BETWEEN}-{number}") for number in itertools.count(1))
+    folder = next(place for place in numbered if not _there(place, names))
+    folder.mkdir(parents=True, exist_ok=True)
+    for name in names:
+        file_replace.rename(data_dir / name, folder / name)
+    logger.warning("Written while a restore was half done, set aside in %s/%s: %s", aside.name, folder.name,
+                   ", ".join(names))
+
+
+def _move_out(data_dir: Path, names: Iterable[str], folder: Path, aside: Path) -> None:
+    """Out of the data folder. A name *folder* has already was moved before a stop, so the one here is newer."""
+    for family in _families(names):
+        database = _database_of(family[0])
+        newer = family if database in family and _there(folder, [database]) else _there(folder, family)
+        _set_apart(data_dir, newer, aside)
+        for name in family:
+            if name not in newer:
+                file_replace.rename(data_dir / name, folder / name)
+
+
+def _move_in(folder: Path, names: Iterable[str], data_dir: Path, aside: Path, *, emptied: bool) -> None:
+    """Into the data folder. What is there by such a name is newer, and so are the files beside such a database, but
+    for one: when the data folder wasn't *emptied* first, a file alone there waits for its database to come back."""
+    for family in _families(names):
+        database = _database_of(family[0])
+        whole = database in family and (emptied or bool(_there(data_dir, [database])))
+        newer = [database + suffix for suffix in _DATABASE_FILES] if whole else family
+        _set_apart(data_dir, _there(data_dir, newer), aside)
+        for name in family:
+            file_replace.rename(folder / name, data_dir / name)
 
 
 def _free_aside(data_dir: Path, now: datetime | None) -> str:
@@ -270,21 +323,18 @@ def apply_pending(data_dir: Path, *, now: datetime | None = None) -> dict | None
         aside = data_dir / marker["kept_aside"]
         if marker["phase"] == _MOVING_ASIDE:
             aside.mkdir(exist_ok=True)
-            _park(data_dir, outside)
-            for entry in _profile_entries(data_dir, outside):
-                _move(entry, aside / entry.name)
+            _park(data_dir, outside, aside)
+            _move_out(data_dir, _profile_names(data_dir, outside), aside, aside)
             marker = _record(data_dir, {**marker, "phase": _MOVING_IN})
-        for entry in sorted(staged.iterdir(), key=lambda item: item.name):
-            if _stays(entry.name) or is_outside((entry.name,), outside):
-                continue  # Never let an archive replace what a backup cannot hold.
-            _move(entry, data_dir / entry.name)
+        # Never let an archive replace what a backup cannot hold.
+        _move_in(staged, _profile_names(staged, outside), data_dir, aside, emptied=True)
     except OSError as exc:
         logger.error("Restore could not be applied; keeping the current profile", exc_info=True)
         _put_back(data_dir, marker, outside)
         value = {"status": "failed", "reason": type(exc).__name__,
                  "source_created_at": marker.get("created_at", "")}
     else:
-        _unpark(data_dir, outside)
+        _unpark(data_dir, outside, aside)
         value = {
             "status": "applied",
             "applied_at": (now or datetime.now()).isoformat(timespec="seconds"),
@@ -302,9 +352,9 @@ def apply_pending(data_dir: Path, *, now: datetime | None = None) -> dict | None
     return value
 
 
-def _profile_entries(data_dir: Path, outside: dict) -> list[Path]:
+def _profile_names(folder: Path, outside: dict) -> list[str]:
     """What a restore moves: every top-level entry of the profile, with the files beside its databases."""
-    return [entry for entry in sorted(data_dir.iterdir(), key=lambda item: item.name)
+    return [entry.name for entry in folder.iterdir()
             if not _stays(entry.name) and not is_outside((entry.name,), outside)]
 
 
@@ -317,41 +367,44 @@ def _put_back(data_dir: Path, marker: dict, outside: dict) -> None:
         # Everything of the profile was aside by then, so what is here came from the backup.
         staged = data_dir / PENDING_DIR / "files"
         staged.mkdir(parents=True, exist_ok=True)
-        for entry in _profile_entries(data_dir, outside):
-            _move(entry, staged / entry.name)
+        _move_out(data_dir, _profile_names(data_dir, outside), staged, aside)
         _record(data_dir, {**marker, "phase": _MOVING_ASIDE})
     if aside.is_dir():
-        for entry in sorted(aside.iterdir(), key=lambda item: item.name):
-            _move(entry, data_dir / entry.name)
-        with contextlib.suppress(OSError):  # Empty by now: one that can't go is only an empty folder.
-            aside.rmdir()
-    _unpark(data_dir, outside)
+        _move_in(aside, [entry.name for entry in aside.iterdir() if not entry.name.startswith(IN_BETWEEN)],
+                 data_dir, aside, emptied=False)
+    _unpark(data_dir, outside, aside)
+    with contextlib.suppress(OSError):  # It stays while it holds what was written in between.
+        aside.rmdir()
 
 
-def _parked(data_dir: Path, outside: dict) -> list[tuple[Path, Path]]:
-    """(holder, place) of each folder that isn't the profile and sits in the data folder."""
-    return [(data_dir / f"{PARKED_PREFIX}{index}", data_dir.joinpath(*PurePosixPath(path).parts))
+def _parked(data_dir: Path, outside: dict, aside: Path) -> list[tuple[Path, Path]]:
+    """(holder, place) of each folder that isn't the profile and sits in the data folder. The holders are this
+    restore's own: one an earlier restore couldn't put back is never taken for them."""
+    prefix = PARKED_PREFIX + aside.name.removeprefix(ASIDE_PREFIX)
+    return [(data_dir / f"{prefix}-{index}", data_dir.joinpath(*PurePosixPath(path).parts))
             for index, path in enumerate(outside["paths"]) if not kept_in_place(PurePosixPath(path).parts[0])]
 
 
-def _park(data_dir: Path, outside: dict) -> None:
+def _park(data_dir: Path, outside: dict, aside: Path) -> None:
     """The workspace (and anything else that isn't the profile) waits beside the profile while it is swapped."""
-    for holder, place in _parked(data_dir, outside):
+    for holder, place in _parked(data_dir, outside, aside):
         if place.is_symlink() or not place.exists():
             continue  # Not there, or waiting already since a stop.
         if holder.exists():
-            raise FileExistsError(f"{holder.name} is there from an earlier restore")
-        _move(place, holder)
+            _set_apart(place.parent, [place.name], aside)
+        else:
+            file_replace.rename(place, holder)
 
 
-def _unpark(data_dir: Path, outside: dict) -> None:
+def _unpark(data_dir: Path, outside: dict, aside: Path) -> None:
     """Put each folder that waited during a restore back where it was."""
-    for holder, place in _parked(data_dir, outside):
+    for holder, place in _parked(data_dir, outside, aside):
         if not holder.exists():
             continue
         try:
             place.parent.mkdir(parents=True, exist_ok=True)
-            _move(holder, place)
+            _set_apart(place.parent, _there(place.parent, [place.name]), aside)
+            file_replace.rename(holder, place)
         except OSError:
             # It stays, whole, in the data folder under its holder's name.
             logger.error("A folder kept out of the restore stays in %s", holder.name, exc_info=True)
