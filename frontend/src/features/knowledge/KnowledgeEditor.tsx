@@ -415,6 +415,7 @@ export default function KnowledgeEditor({
           )}
           <div className="field-row">
             <Button
+              variant="primary"
               disabled={locked || !state.draft.subject.trim()}
               onClick={() =>
                 perform(() =>
