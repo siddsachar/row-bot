@@ -799,6 +799,15 @@ def overwrite_deleted_chats(*, idle: bool = False, rewritten: bool = False) -> b
         _overwrite_lock.release()
 
 
+def _chats_in_use() -> bool:
+    """A chat is answering, a workflow is running or an approval waits: no time to rewrite their database."""
+    from row_bot import tasks
+    from row_bot.runtime.executions import generation_registry
+
+    return bool(generation_registry.active() or tasks.get_running_tasks() or tasks.get_pending_approvals()
+                or tasks.count_waiting_runs())
+
+
 def _compact_chats() -> dict[str, Any]:
     """threads.db by the S5 rule; and whatever its free space, unless it is large, after a chat was deleted, which
     also clears the gaps between the rows. The first idle pass of 5.6 does it for the chats deleted before."""
@@ -806,6 +815,8 @@ def _compact_chats() -> dict[str, Any]:
     from row_bot import threads
 
     path = pathlib.Path(threads.DB_PATH)
+    if _chats_in_use():
+        return {"path": str(path), "compacted": False, "reason": "in_use"}  # The next idle pass does it.
     ratio = SQLITE_COMPACT_MIN_FREE_RATIO
     if path.is_file() and path.stat().st_size <= REWRITE_BYTES:
         with closing(sqlite3.connect(path, timeout=1)) as conn:

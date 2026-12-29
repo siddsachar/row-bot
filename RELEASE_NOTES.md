@@ -655,7 +655,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   off.
 - **A deleted chat's words leave the disk space too** - Row-Bot now overwrites what a deleted chat leaves in its chat
   database, about half a minute after you delete it, or the next time it's idle when there is a lot. The first idle time
-  after the update does it for chats you deleted before 5.6. Backups and other copies you made still hold them.
+  after the update does it for chats you deleted before 5.6. If that database is larger than 256 MB, small pieces
+  of deleted chats can stay in it. Backups and other copies you made still hold deleted chats.
 - **Google's data stays out of Learning** - once Google results come into a chat, nothing more from that chat goes to
   Learning, and what Learning kept from such chats before 5.6 is deleted.
 
