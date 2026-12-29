@@ -162,6 +162,70 @@ test('a turn of several steps shows each step’s words, activity and media in o
   await everywhere(page, info, 'turn-steps-reloaded');
 });
 
+test('a finished job is checked on one line, with its first answer to read, and ends with one answer (5.6)', async ({
+  page,
+}, info) => {
+  await page.setViewportSize(DESKTOP);
+  await newConversation(page);
+  await composer(page).fill('checked job fixture');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+
+  const log = transcript(page);
+  const live = log.locator('.message-live');
+  const answer = log.locator('.message-assistant .message-text');
+  await expect(live).toContainText('Checking it against your request');
+  held = (await fixtureState(page)).calls
+    .filter((call) => call.case === 'checked-job')
+    .at(-1);
+  // Nothing reads as the answer while it may still change.
+  await expect(answer).toHaveCount(0);
+  await everywhere(page, info, 'checked-job-running');
+
+  await live.locator('summary.activity-summary').click();
+  await expect(live.getByText('The answer so far')).toBeVisible();
+  await expect(
+    live.getByText('The three pages are up to date', { exact: false }),
+  ).toBeVisible();
+  await expect(live.locator('.activity-step')).toHaveCount(2);
+  await everywhere(page, info, 'checked-job-running-open');
+  // Every word of the line, on the narrowest phone with large text.
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = '200%';
+  });
+  await assertNoOverflow(page);
+  const words = live.locator('.activity-summary-text');
+  expect(
+    await words.evaluate(
+      (element) => element.scrollWidth <= element.clientWidth + 1,
+    ),
+  ).toBe(true);
+  await screenshot(page, info, 'checked-job-320-large-text');
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = '';
+  });
+  await page.setViewportSize(DESKTOP);
+
+  await releaseProducer(page, held!);
+  held = undefined;
+  await expect(answer).toHaveCount(1);
+  await expect(answer).toContainText('I corrected it.');
+  await expect(live).toHaveCount(0);
+  const checked = log
+    .locator('.activity-row')
+    .filter({ hasText: 'Checked against your request' });
+  await expect(checked).toHaveCount(1);
+  // What the person opened stays open.
+  await expect(checked.getByText('The answer before the check')).toBeVisible();
+  await everywhere(page, info, 'checked-job-done-open');
+  await checked.locator('summary.activity-summary').click();
+  await everywhere(page, info, 'checked-job-done');
+
+  await page.reload();
+  await expect(checked).toHaveCount(1);
+  await expect(answer).toHaveCount(1);
+});
+
 test('a local model whose server says it loads says so until its first word (P1-6c)', async ({
   page,
 }, info) => {
