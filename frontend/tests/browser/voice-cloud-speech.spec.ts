@@ -66,7 +66,7 @@ test('cloud speech says who hears what, at what price, and needs a key until one
   ).toBeVisible();
   await expect(
     page.getByRole('combobox', { name: 'Voice', exact: true }),
-  ).toHaveValue('EXAVITQu4vr4xnSDxMaL');
+  ).toHaveValue('OZ0L6eISlOejga3XjDFt');
   await expect(page.getByLabel('Describe a voice')).toBeVisible();
   await assertNoOverflow(page);
   await accessibility(page, info, 'cloud-speak-voices');

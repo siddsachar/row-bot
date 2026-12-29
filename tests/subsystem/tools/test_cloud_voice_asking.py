@@ -23,7 +23,7 @@ SCENES = [{"source": "signup.mp4", "line": "First, sign up."}, {"source": "prici
 
 @pytest.fixture
 def chat(studio, monkeypatch, tmp_path):  # noqa: F811
-    """A chat at Ask with George chosen; ``answers`` are the person's, in order (yes when there is none left)."""
+    """A chat at Ask with Eldrin chosen; ``answers`` are the person's, in order (yes when there is none left)."""
     from row_bot import agent, sound, tool_outputs
     from row_bot.tools import approval_gate, video_editing_tool, video_project_tool
 
@@ -76,10 +76,10 @@ def test_the_card_says_what_goes_where_and_a_yes_covers_the_chat(chat):
 
     [card] = chat["cards"]
     assert card["question"] == "Send 12 characters to ElevenLabs for a voice file?"
-    for words in ("George", "go to ElevenLabs and use your ElevenLabs credits", "2,000 characters",
+    for words in ("Eldrin", "go to ElevenLabs and use your ElevenLabs credits", "2,000 characters",
                   "its own voice on this computer instead"):
         assert words in card["description"]
-    assert "voice ElevenLabs George" in made and "12 characters went to ElevenLabs." in made
+    assert "voice ElevenLabs Eldrin" in made and "12 characters went to ElevenLabs." in made
     _speak(text="And hello again.", name="again")
     assert len(chat["cards"]) == 1 and len(chat["eleven"].asked) == 2
 
@@ -130,7 +130,7 @@ def test_a_film_asks_once_and_an_unchanged_line_is_never_paid_twice(chat):
     made, project = _film()
     assert [card["question"] for card in chat["cards"]] == [
         "Send 32 characters to ElevenLabs for a video with 2 narrated scenes?"]
-    assert "Narrated by ElevenLabs George. 32 characters went to ElevenLabs." in made
+    assert "Narrated by ElevenLabs Eldrin. 32 characters went to ElevenLabs." in made
     assert chat["eleven"].words == ["First, sign up.", "Then pick a plan."]
     # The cuts follow the real sound.
     [request] = chat["started"]
@@ -192,8 +192,8 @@ def test_a_film_changed_to_row_bots_own_voice_has_one_narrator(chat, monkeypatch
     ((401, "invalid_api_key"), "refused the key saved in Settings › Voice"),
     ((402, "insufficient_credits"), "doesn't have enough credits left"),
     ((401, "quota_exceeded"), "doesn't have enough credits left"),
-    ((404, "voice_not_found"), "no longer has the voice George"),
-    ((403, "subscription_required"), "plan doesn't include the voice George"),
+    ((404, "voice_not_found"), "no longer has the voice Eldrin"),
+    ((403, "subscription_required"), "plan doesn't include the voice Eldrin"),
     ((429, "rate_limit_exceeded"), "Try again in a minute"),
     ((418, "something_new"), "couldn't make this sound"),
     ("cut", "stopped before the end"),
@@ -280,7 +280,7 @@ def test_the_panel_saves_a_change_and_waits_for_the_persons_yes(chat, monkeypatc
     monkeypatch.setattr(ffmpeg_runtime, "find", lambda: "ffmpeg")
     project = video_projects.create(CHAT, "Plans", SCENES, by="row-bot")
     asked = panel.read_video_project(project.project_id)["voice_ask"]
-    assert asked == {"company": "ElevenLabs", "voice": "George", "characters": 32, "scenes": 2, "covers": 2000,
+    assert asked == {"company": "ElevenLabs", "voice": "Eldrin", "characters": 32, "scenes": 2, "covers": 2000,
                      "others": False}
     for refused in ({}, {"voice": "cloud", "characters": 31}):  # No yes, or one for less than would go.
         with pytest.raises(panel.ProjectRefused, match="video_project_asks_voice"):
