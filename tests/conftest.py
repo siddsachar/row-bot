@@ -754,6 +754,9 @@ def _no_connection_catalog_refresh(monkeypatch):
     # asked the provider for its models after the test. The catalog refresh tests script it.
     monkeypatch.setattr("row_bot.providers.model_catalog_cache.provider_connection_changed",
                         lambda _provider_id, **_how: None)
+    # The same for the models of an Ollama found on this computer (U86): the test may fake what it
+    # lists, but the thread would ask the Ollama of whoever runs the tests.
+    monkeypatch.setattr("row_bot.providers.model_catalog_cache.offer_installed_ollama", lambda _names: False)
 
 
 @pytest.fixture(autouse=True)
