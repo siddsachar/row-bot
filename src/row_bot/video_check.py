@@ -674,6 +674,20 @@ def skips(render: Render | None, measures: Measures) -> list[tuple[float, float]
     return [(before, after) for _size, before, after in sorted(found, reverse=True)[:MAX_SKIPS]]
 
 
+def _looks(render: Render | None, measures: Measures) -> list[tuple[float, float]]:
+    """The (frame before, frame after) pairs worth comparing, the largest steps first, ``MAX_SKIPS`` at most: the
+    skips, and where the whole picture changes at once (``_strong``), also in footage too busy for one step to stand
+    out from those around it."""
+    sizes = dict(measures.steps)
+    times = [at for at, _size in measures.steps]
+    pairs = {after: before for before, after in skips(render, measures)}
+    for moment in _strong(render, measures):
+        index = min(range(len(times)), key=lambda near: abs(times[near] - moment), default=0)
+        if index and abs(times[index] - moment) < 0.05:
+            pairs.setdefault(times[index], times[index - 1])
+    return [(pairs[after], after) for after in sorted(pairs, key=lambda after: sizes[after], reverse=True)[:MAX_SKIPS]]
+
+
 def _only_words(plan: Plan, before: bytes, after: bytes, moment: float) -> bool:
     """Whether two neighbouring frames differ only where words are laid over them around *moment* (a caption's next
     phrase, a title coming up)."""
@@ -697,7 +711,7 @@ def _only_words(plan: Plan, before: bytes, after: bytes, moment: float) -> bool:
 
 def skip_looks(ffmpeg: Any, path: Path, render: Render | None, measures: Measures, *, key: str = "",
                folder: Path | None = None) -> list[Finding]:
-    """Each sudden step (``skips``) the person's vision model calls a jump, seeing its two frames next to each other,
+    """Each sudden step (``_looks``) the person's vision model calls a jump, seeing its two frames next to each other,
     with the time it was measured at. A cut inside a clip is no jump. When it couldn't say, a change of the whole
     picture (``_strong``) is still named."""
     from row_bot import video_watch
@@ -705,7 +719,7 @@ def skip_looks(ffmpeg: Any, path: Path, render: Render | None, measures: Measure
 
     strong = _strong(render, measures)
     found: list[Finding] = []
-    for before, after in skips(render, measures):
+    for before, after in _looks(render, measures):
         # The first picture at or after each time: just before a frame's own time is that frame.
         times = [max(0.0, round(moment - 0.004, 3)) for moment in (before, after)]
         answer = ""
@@ -870,7 +884,7 @@ def _frames_key(path: Path, folder: Path | None) -> str:
 
 def motion(ffmpeg: Any, path: Path, render: Render | None, measures: Measures, duration: float, *, key: str = "",
            folder: Path | None = None) -> list[Finding]:
-    """The check's look at the finished video moving: its measured skips (``skip_looks``), then its stretches
+    """The check's look at the finished video moving: its measured steps (``skip_looks``), then its stretches
     (``motion_stretches``), their sheets and one look. When the person's vision model can't see (the review sheet's
     look says why), only where the whole picture changes at once."""
     from row_bot.vision_runtime import get_vision_service

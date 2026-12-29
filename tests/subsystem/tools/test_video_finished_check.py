@@ -438,6 +438,28 @@ def test_a_jump_says_whether_the_persons_own_clip_has_it(own, said, pairs, monke
     assert args[args.index("-ss") + 1].startswith("3.66"), "only the two seconds around it are read"
 
 
+def test_a_sudden_change_in_busy_footage_is_looked_at_too(pairs, monkeypatch):
+    pairs(words=False)
+    vision = _Vision("", moving="JUMP: the ball")
+    monkeypatch.setattr("row_bot.vision_runtime.get_vision_service", lambda: vision)
+    render = _render(FIVE, FIVE_SCENES)
+    shaky = [6.0, 9.0] * 180
+    shaky[200] = 20.0  # Not 4 times what's around it, but the whole picture changes.
+    busy = replace(_steps(shaky), jumps=[(6.667, 14.0)])
+    assert video_check.skips(render, busy) == []
+
+    [found] = video_check.skip_looks(object(), "made.mp4", render, busy)
+    assert found.line.startswith("Check scene 3 · 0:06.7: the picture jumps from one frame to the next (measured)")
+    assert len(vision.watched) == 1, "looked at once"
+
+    vision.moving = "CUT"
+    assert video_check.skip_looks(object(), "made.mp4", render, busy) == [], "a cut inside the clip is no jump"
+    vision.watched.clear()
+    many = replace(busy, jumps=[(round(frame / 30, 3), 14.0) for frame in (170, 180, 190, 200, 210)])
+    video_check.skip_looks(object(), "made.mp4", render, many)
+    assert len(vision.watched) == video_check.MAX_SKIPS, "a clip full of cuts doesn't cost a look each"
+
+
 def test_what_is_seen_in_a_scene_isnt_said_of_the_file_it_shows():
     photo = InputVideo("input-1.png", VideoInfo(3.0, 1280, 720, 30.0, False, still=True), label="product.png")
     clip = replace(FIVE[0], label="walk.mp4")
