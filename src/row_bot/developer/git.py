@@ -37,7 +37,9 @@ class GitError(subprocess.CalledProcessError):
         said = f"{self.stderr or ''}\n{self.stdout or ''}"
         if "not a git repository" in said.lower():
             return NOT_A_REPOSITORY
-        line = next((line.strip() for line in said.splitlines() if line.strip()), f"exit status {self.returncode}")
+        lines = [line.strip() for line in said.splitlines() if line.strip()]
+        why = [line for line in lines if not line.startswith("warning:")]  # Git warns first, then says what's wrong.
+        line = (why or lines or [f"exit status {self.returncode}"])[0]
         return f"git {self.cmd[3]} failed: {line}"
 
 

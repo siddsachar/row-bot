@@ -152,6 +152,7 @@ def test_developer_patch_records_and_reverts_agent_change(tmp_path, monkeypatch,
         changes = change_ledger.list_change_sets(workspace_id=workspace.id, thread_id=thread_id)
         assert len(changes) == 1
         assert changes[0].files[0].path == "README.md"
+        monkeypatch.setattr(developer_tool, "interrupt", lambda _card: True)
         reverted = developer_tool._revert_change_set(changes[0].id)
         assert "Reverted" in reverted
         assert (repo / "README.md").read_text(encoding="utf-8") == "Hello\n"
@@ -209,6 +210,7 @@ def test_developer_write_file_stops_before_it_cuts_a_long_file_and_keeps_its_lin
         assert "change set" in developer_tool._write_file("policy.md", "one\ntwo\n", allow_shorter=True)
         assert long_file.read_bytes() == b"one\ntwo\n"
         change = change_ledger.list_change_sets(workspace_id=workspace.id, thread_id=thread_id)[0]
+        monkeypatch.setattr(developer_tool, "interrupt", lambda _card: True)
         developer_tool._revert_change_set(change.id)
         assert long_file.read_bytes() == original
     finally:
@@ -1159,6 +1161,8 @@ def test_a_git_step_that_fails_says_what_git_said(tmp_path):
     repo = tmp_path / "repo"
     _init_repo(repo)
 
+    assert str(dev_git.GitError(1, ["git", "-C", ".", "add"], "", "warning: LF will be replaced\nfatal: no room")) == (
+        "git add failed: fatal: no room")
     with pytest.raises(dev_git.GitError, match="^git switch failed: fatal: invalid reference: no-such-branch"):
         dev_git.switch_branch(str(repo), "no-such-branch")
 

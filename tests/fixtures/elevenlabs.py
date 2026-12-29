@@ -31,16 +31,16 @@ class FakeElevenLabs:
         return [request["text"] for request in self.asked]
 
 
-GEORGE = "JBFqnCBsd6RMkjVDRZzb"
+ELDRIN = "6WwXjDDEMyNmFG95zycZ"
 
 
 @contextlib.contextmanager
 def chosen(monkeypatch: Any) -> Iterator[FakeElevenLabs]:
-    """The person chose ElevenLabs' George in Settings › Voice, with their key saved; the stand-in answers."""
+    """The person chose ElevenLabs' Eldrin in Settings › Voice, with their key saved; the stand-in answers."""
     from row_bot.voice import cloud_tts, runtime
 
     monkeypatch.setattr(runtime, "load_voice_runtime_settings", lambda: runtime.VoiceRuntimeSettings(
-        speech_output_provider="elevenlabs", cloud_voices={"elevenlabs": GEORGE}))
+        speech_output_provider="elevenlabs", cloud_voices={"elevenlabs": ELDRIN}))
     save_key(monkeypatch, KEY)
     with running() as fake:
         monkeypatch.setattr(cloud_tts, "ELEVENLABS_API", fake.url)

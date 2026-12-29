@@ -493,7 +493,7 @@ def test_the_panel_agrees_before_a_films_words_go_to_elevenlabs(service, studio,
         with _client(service) as client:
             _, headers = bootstrap(client)
             assert client.get(path, headers=headers).json()["voice_ask"] == {
-                "company": "ElevenLabs", "voice": "George", "characters": 15, "scenes": 1, "covers": 2000,
+                "company": "ElevenLabs", "voice": "Eldrin", "characters": 15, "scenes": 1, "covers": 2000,
                 "others": False}
             for choice in ({}, {"json": {}}, {"json": {"voice": "cloud", "characters": 14}}):
                 refused = client.post(f"{path}/make", headers=headers, **choice)
