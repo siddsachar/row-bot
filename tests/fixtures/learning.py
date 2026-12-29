@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import time
 from typing import Any
 
 from row_bot.learning import contracts
@@ -26,7 +27,9 @@ from row_bot.learning.contracts import (
     TestRun,
 )
 
-START = 1_800_000_000.0
+# Fake clocks start two weeks ahead of the real day, at 08:00 UTC. Files a test makes carry the real time, so a
+# fixed date here (15 January 2027 until 5.6) fails their tests from that day on.
+START = float((int(time.time()) // 86_400 + 17) * 86_400 + 8 * 3_600)
 SHA_A = "a" * 64
 SHA_B = "b" * 64
 SHA_C = "c" * 64
