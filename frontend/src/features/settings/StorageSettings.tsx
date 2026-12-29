@@ -1192,6 +1192,15 @@ export function StorageAreas() {
           </p>
         )}
       </SettingsGroup>
+      {view && !view.restored_damage && (
+        // Search and Monitor's check open this row, so it is here without damage too.
+        <SettingsGroup label="Restored data" anchor="restored-data">
+          <SettingsItem
+            label="Restored data"
+            help="After you restore a backup, Row-Bot checks your data. If some of it is damaged, this page says so, with what to do first."
+          />
+        </SettingsGroup>
+      )}
     </>
   );
 }
