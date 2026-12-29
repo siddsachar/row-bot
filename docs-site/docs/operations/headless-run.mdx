@@ -66,14 +66,19 @@ Shell command checks, the sandbox and MCP safety work as in the app. Some action
 
 The trajectory and `summary.json` list each refused action.
 
+### Commits where Git has no name
+
+A fresh container often has no Git name and email, and Git then refuses to commit. In the app, Row-Bot asks you which name to use. A headless run can't, so when your task asks for a commit and you passed `--approval hands-off`, it makes that commit as `Row-Bot <row-bot@run.invalid>`, an address that can't belong to anyone. It doesn't change Git's settings, and a name Git already has is always used. The answer says so, and `summary.json` and the trajectory record it as `commit_identity`. To commit in your own name, set `user.name` and `user.email` in Git before the run.
+
 ### The text a run adds
 
-The model reads Row-Bot's normal prompts. A headless run adds one rule to its tool-use rules, for tasks from published AI benchmarks and evaluation sets only: it never looks the task's answer up. It doesn't open the benchmark's registry, hub or repository, fetch or reach the project's upstream (its source, fix or remote), search the machine for hidden tests or answers, dig git's unreachable objects for a fix, or search the web for the task's own identifiers. Installing declared dependencies, reading the repository's own files and git log, docs and library sources, and running the tests in its workspace are unaffected. The rule is about published benchmarks, not coursework or exams, and the app's chats, workflows and channels never get it. It changes four more lines, the ones that would otherwise send it to a person:
+The model reads Row-Bot's normal prompts. A headless run adds one rule to its tool-use rules, for tasks from published AI benchmarks and evaluation sets only: it never looks the task's answer up. It doesn't open the benchmark's registry, hub or repository, fetch or reach the project's upstream (its source, fix or remote), search the machine for hidden tests or answers, dig git's unreachable objects for a fix, or search the web for the task's own identifiers. Installing declared dependencies, reading the repository's own files and git log, docs and library sources, and running the tests in its workspace are unaffected. The rule is about published benchmarks, not coursework or exams, and the app's chats, workflows and channels never get it. It changes five more lines, the ones that would otherwise send it to a person:
 
 - the result of a refused action;
 - the answer to a question;
 - the wrap-up at the `--max-rounds` ceiling;
-- Row-Bot's own follow-up when a reply stopped on its next step.
+- Row-Bot's own follow-up when a reply stopped on its next step;
+- the result of a commit the task asks for, when Git has no name for it.
 
 `summary.json` and the trajectory's `agent.extra` record these lines as `harness_text`, with their SHA-256. A published result can then say exactly which harness text it ran with.
 
@@ -106,7 +111,7 @@ With `--output-dir`, the folder gets:
 
 - **`trajectory.json`**: the conversation as an [ATIF](https://harborframework.com/docs/trajectory-format) trajectory, Harbor's Agent Trajectory Interchange Format. It has the task, each model reply with its reasoning and tool calls, each tool result tied to its call, and per-reply token counts. `final_metrics` totals every model call in the run, background ones included: prompt, completion and cached tokens, and the cost where the provider reports one.
 - **`answer.md`**: the final answer.
-- **`summary.json`**: the status, exit code and reason, the model and settings, refused actions, the token and cost totals by purpose, the harness text, and timings.
+- **`summary.json`**: the status, exit code and reason, the model and settings, refused actions, the stand-in name on a commit, if any, the token and cost totals by purpose, the harness text, and timings.
 - **`row-bot.log`**: the run's log.
 
 If the run is stopped from outside with SIGTERM, as a benchmark harness does at its time limit, it still writes these files with what it did so far, and exits with code `4`.
