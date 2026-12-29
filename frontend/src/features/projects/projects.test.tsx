@@ -1231,7 +1231,7 @@ it('deletes a project keeping its chats unless asked, and Undo brings it back', 
   );
   expect(
     within(dialog).getByRole('radio', {
-      name: /^Move the chats out and keep them/,
+      name: /^Move the chat out and keep it/,
     }),
   ).toBeChecked();
   await user.click(
@@ -1253,6 +1253,46 @@ it('deletes a project keeping its chats unless asked, and Undo brings it back', 
   ).toBeVisible();
   expect(chat.project_id).toBe('p-writing');
 });
+
+it.each([
+  [
+    1,
+    'its chat',
+    /^Move the chat out and keep it\s*Its chat stays in your chat list\.$/,
+    /^Delete the chat too\s*Its chat is deleted with it\.$/,
+  ],
+  [
+    2,
+    'its 2 chats',
+    /^Move the chats out and keep them\s*Its 2 chats stay in your chat list\.$/,
+    /^Delete the chats too\s*Its 2 chats are deleted with it\.$/,
+  ],
+])(
+  'deleting a project with %i of its chats asks about them in words that fit',
+  async (count, whose, keep, remove) => {
+    const user = userEvent.setup();
+    await setup(
+      (fixture) => {
+        fixture.projectsData.push(project('p-writing', 'Writing', count));
+        fixture.conversations
+          .slice(0, count)
+          .forEach((row) => (row.project_id = 'p-writing'));
+      },
+      { path: '/projects/p-writing' },
+    );
+    await user.click(
+      await screen.findByRole('button', { name: 'Project actions' }),
+    );
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete…' }));
+    const choices = await screen.findByRole('group', {
+      name: `What happens to ${whose}`,
+    });
+    expect(within(choices).getByRole('radio', { name: keep })).toBeChecked();
+    expect(
+      within(choices).getByRole('radio', { name: remove }),
+    ).not.toBeChecked();
+  },
+);
 
 it("a project page's Memory card says what stays with the project and opens its memories in Knowledge", async () => {
   await setup(
