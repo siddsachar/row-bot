@@ -204,6 +204,10 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   working until it's done. One row above the message box shows how long it has run, its tokens and what it costs, with
   **Stop**. What you asked shows as your message, with its files. In a chat with a code folder it offers a
   check, such as **Check with `npm test`**, and asks before it runs it. This replaces goal mode: see **Before You Upgrade**.
+- **Larger jobs are checked before the answer** - when Row-Bot finishes a longer piece of work, it goes back once to
+  what you asked, checks each point by running or opening the result, puts right what is missing, and then answers.
+  Its answer says what it couldn't check. Small jobs and questions are answered at once, as before, and what the check
+  runs asks by your approval level like anything else.
 - **Local models say why you're waiting** - before a model on this computer gives its first word, the chat says
   **Loading the model…** or **Reading your message…** instead of Waiting for the model….
 - **Row-Bot links to your other chats** - ask it to find a chat, and its answer has a link that opens it, under the

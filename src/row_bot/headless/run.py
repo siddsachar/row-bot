@@ -82,6 +82,8 @@ class RunResult:
     # The waits the model set, as each ended: ``happened`` or ``ran_out`` (each started a turn), or
     # ``timed_out`` (the run's --timeout came first).
     waits: list[dict[str, str]] = field(default_factory=list)
+    # Whether the finished work was checked against the task before the answer went out, and in how many steps.
+    final_check: dict[str, Any] = field(default_factory=lambda: {"ran": False, "steps": 0})
 
     @property
     def exit_code(self) -> int:
@@ -498,6 +500,10 @@ def _consume(events: Iterable[tuple[str, Any]], result: RunResult) -> list[dict[
         elif kind == "tool_call":
             result.last_reply = ""
             result.tool_calls += 1
+            if result.final_check["ran"]:
+                result.final_check["steps"] += 1
+        elif kind == "final_check":
+            result.final_check = {"ran": True, "steps": 0}
     return waiting
 
 
@@ -547,6 +553,7 @@ def harness_text() -> dict[str, Any]:
     import hashlib
 
     from row_bot import questions
+    from row_bot import final_check
     from row_bot.agent import HEADLESS_WRAP_UP
     from row_bot.application.conversation_followups import HEADLESS_CARRY_ON_PROMPT
     from row_bot.prompts import COMMAND_LINE_RUN_GUIDELINE
@@ -554,7 +561,8 @@ def harness_text() -> dict[str, Any]:
 
     lines = {"refused_action": NO_PERSON_REFUSAL, "unanswered_question": questions.NO_PERSON_ANSWER,
              "round_ceiling_wrap_up": HEADLESS_WRAP_UP, "carry_on": HEADLESS_CARRY_ON_PROMPT,
-             "benchmark_task": COMMAND_LINE_RUN_GUIDELINE}
+             "benchmark_task": COMMAND_LINE_RUN_GUIDELINE, "final_check": final_check.CHECK_NOTE,
+             "final_check_ran_nothing": final_check.NOT_CHECKED.strip()}
     digest = hashlib.sha256(json.dumps(lines, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
     return {"sha256": digest, "lines": lines}
 
@@ -611,6 +619,7 @@ def _write_outputs(options: RunOptions, result: RunResult, thread_id: str, start
         "refused_actions": result.refused_actions,
         "unanswered_questions": result.unanswered_questions,
         "waits": result.waits,
+        "final_check": result.final_check,
         "usage": usage,
         "harness_text": text,
         "started_at": _iso(started),

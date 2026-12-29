@@ -34,6 +34,14 @@ not a guarantee of faster answers for every task or model.
 
 When Row-Bot uses tools, the turn shows a tool step: what Row-Bot tried, what came back, and whether more action is needed. A step that used an app starts with that app's logo and name. Open it for each call's details. Each result also records whether approval was needed, given or denied, so Row-Bot reports it truthfully. A denied action shows as skipped, never as done, and Row-Bot is told that it did not run.
 
+### The Check Before A Longer Job's Answer
+
+When Row-Bot finishes a longer piece of work, one that took several steps and made or changed something, it goes back to your request once before it answers. It takes each thing you asked for, runs or opens something that shows it, and puts right what is missing. Then you get one answer, which says what it didn't check. If nothing was run or opened after the last change and the answer doesn't say so, Row-Bot adds a line that it isn't checked.
+
+- **It has no rights of its own.** What the check runs follows the chat's approval level. At **Ask** it prefers checks that need no approval, and names what it left unchecked.
+- **It stays out of small jobs and questions**, and out of replies that ask you something. It doesn't run at **Block**, when you refused the last step, in Keep going (which has a check of its own), or when few steps or little time are left.
+- **Stop works as always.** If you stop the check, or it fails, you get the answer Row-Bot had written before it.
+
 ### Finished Work And Working Files
 
 When Row-Bot finishes what you asked for (a film, a picture, a page or a document), it presents it: the final shows large in the reply that delivers it, under its name, marked **Final**. Pictures and clips an AI model makes show as they're made. A video Row-Bot is still working on shows once, as one card that updates in place in the reply that last made or changed it, and plays once it's made.
