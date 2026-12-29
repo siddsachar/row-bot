@@ -713,6 +713,10 @@
 .learning-change-row .entity-row-meta .status-indicator {
   flex: none;
 }
+/* Why a lesson isn't used is a sentence: whole, on a phone too. */
+.learning-lesson-row .entity-row-meta > span:not(.status-indicator) {
+  white-space: normal;
+}
 
 /* How Row-Bot learns (L4a): the Overview's summary, the sheet's history and what it can never change. */
 .learning-method-summary {

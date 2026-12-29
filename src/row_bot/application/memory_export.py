@@ -262,7 +262,10 @@ def _scope_words(scope: str) -> str:
     if scope == GENERAL:
         return "Only general memory: memories that belong to no project."
     if scope:
-        return f"Only the memories learned in one project (`{scope}`)."
+        from row_bot.chat_projects import saved_name
+
+        name = " ".join(saved_name(scope).split())
+        return f"Only the memories learned in one project: {name or f'`{scope}`'}."
     return "Every memory, from every project and general memory."
 
 
@@ -273,7 +276,8 @@ def _report(*, made_at: str, scope: str, exported: int, left_out: list[tuple[str
         "",
         f"Made on this computer on {made_at}. {_scope_words(scope)}",
         "",
-        f"- **{exported}** memories, one Markdown file each in `memories/`, and all of them in `memories.json`.",
+        f"- **{exported}** {'memory' if exported == 1 else 'memories'}, one Markdown file each in `memories/`, and "
+        "all of them in `memories.json`.",
     ]
     if by_type:
         lines.append("- By type: " + ", ".join(f"{name} {count}" for name, count in sorted(by_type.items())) + ".")
@@ -288,14 +292,16 @@ def _report(*, made_at: str, scope: str, exported: int, left_out: list[tuple[str
     if not left_out_count:
         lines.append("Nothing was left out.")
     else:
-        lines.append(f"{left_out_count} memories were left out:")
+        lines.append("1 memory was left out:" if left_out_count == 1 else f"{left_out_count} memories were left out:")
         lines.append("")
         lines += [f"- `{identifier}`: {reason}" for identifier, reason in left_out[:MAX_LEFT_OUT_NAMED]]
         if left_out_count > MAX_LEFT_OUT_NAMED:
             lines.append(f"- and {left_out_count - MAX_LEFT_OUT_NAMED} more.")
     if unreadable_elsewhere:
-        lines += ["", f"{unreadable_elsewhere} memories couldn't be read, so this export couldn't tell whether "
-                  "they belong here. Export all memories to see them listed."]
+        lines += ["", "1 memory couldn't be read, so this export couldn't tell whether it belongs here. Export all "
+                  "memories to see it listed." if unreadable_elsewhere == 1 else
+                  f"{unreadable_elsewhere} memories couldn't be read, so this export couldn't tell whether they "
+                  "belong here. Export all memories to see them listed."]
     return "\n".join(lines) + "\n"
 
 

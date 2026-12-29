@@ -73,6 +73,11 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **No false warning under the Markdown copy** - Settings › Memory & documents no longer asks you to choose the folder
   again each time you open it. On this computer it says whether edits of yours wait to be synced, and the number of
   articles counts those Row-Bot wrote, without its own lists or notes of yours in the same folder.
+- **A moved vault folder is never made again empty** - with the folder missing, saving a memory made a new empty one
+  under the old name, and the warning went away. Row-Bot now writes nothing there, keeps the warning, and writes
+  what waited once the folder is back or you choose where it is now.
+- **Settings save while Row-Bot works** - a switch pressed after a document had been read or a memory saved in the
+  background was refused with "Settings changed after you opened them". Only a setting someone changed says that now.
 - **What you write in the Markdown copy stays** - after **Sync vault edits**, the next export could replace text you
   had written in an article. Your text now stays. An article with an edit Row-Bot can't save is left exactly as you
   wrote it, not synced, and the sync says why.
@@ -425,6 +430,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Chat at once with a server you just added** - a first message to a model Row-Bot has not checked yet waits for the
   check instead of being refused, and the server shows everywhere without a reload. **Tool calling: On** or **Off** now
   counts over what the check saw.
+- **Use any model on your own server** - when a server lists several models, the catalog in Settings › Models says which
+  ones are **Not checked yet**. You can star one or make it your main model, and **Check** checks just that one.
 - **A clearer first run** - choosing a model at first run opens your first chat with one suggestion, "What can you do
   for me?", and Setup Center says "Every area is optional." The **On this computer** card names Ollama only when it is
   installed or running.
@@ -537,6 +544,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **No change used on a test too small to tell** - Learning no longer marks a change Ready, or uses it by itself, when
   its test came from too few chats: it shows **Too small a test to tell**, and is tested again as you do more work
   like it.
+- **Turn a lesson on again** - a lesson or way of working you turned off can go back into use with the test it passed,
+  with **Turn on again**. When the chats it was learned from are gone, it says so and stays off.
 - **Hugging Face stays signed in** - when Hugging Face is busy or failing, Learning keeps your sign-in, and the
   training run can be tried again.
 - **Learning's monthly limit counts every cloud model** - including the ones Ollama runs in its own cloud. With **No
@@ -639,6 +648,11 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   Before, the earlier version stayed open, or opened again, until you quit it once more. If Row-Bot can't be closed,
   the installer says so and changes nothing. Windows' Apps list shows the right version after a background update too.
   On Linux, `install.sh` says when an earlier Row-Bot is still running.
+- **A project's own browser tests** - commands Row-Bot runs no longer point Playwright at Row-Bot's own browsers, so
+  your project's tests find the ones installed for them. A folder you chose yourself is kept.
+- **Fewer interruptions from Row-Bot's own checks** - a reply that only describes a file your program writes no longer
+  gets a second turn saying the file isn't there. A model that twice doesn't say what it's doing isn't asked a third
+  time.
 - **Links that land where they say** - in the command palette, "Toggle Context" is now **Conversation details**, and
   the **End-of-day wrap** has a time picker for the end of your day.
 - **Fewer "isn't responding" errors** - on a very busy computer, Row-Bot waits longer before an action gives up.
@@ -650,6 +664,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   new one. If you drag the new app into Applications yourself, quit Row-Bot before you replace the app.
 - **Settings › Storage says more** - its sizes are up to date when you open the page again, and **Free up** on Backups
   says that copies of your memory go by themselves after 30 days. On a phone, Learning has its name and a way back.
+- **Background programs in more places** - on an old Linux kernel, and in some containers, starting a server failed
+  at once with exit code 126 and no reason. It now starts, after the same approval as before, and Row-Bot says that it
+  isn't isolated there: a program that detaches itself can keep running after you stop it.
 - **An invitation on its own** - `row-bot access invite` prints only the invitation.
 - **File edits on Fedora and other SELinux systems** - on Linux with SELinux, Row-Bot refused every file edit, and
   some of its own settings, because of the label SELinux puts on each file. Edits now save; a file whose label was set
@@ -657,6 +674,10 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **`row-bot run` keeps its recordings, and a Stop is final** - a recording still running when a `row-bot run` task
   ends is saved before the command exits; it waits up to 15 seconds, and Ctrl+C skips the wait. After a Stop or the
   run's time limit, Row-Bot no longer asks the model again or sends an answer that came after it.
+- **`row-bot run` commits when Git has no name** - a Hands-off run whose task asks for a commit left its work
+  uncommitted on a computer where Git has no name and email. It now makes that commit as "Row-Bot" with a placeholder
+  address, and says so in its answer and in `summary.json`. A name Git already has is always used, and Git's settings
+  don't change. Chats and workflows never do this.
 
 ### Privacy
 

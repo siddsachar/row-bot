@@ -224,15 +224,17 @@ for (const phone of PHONES)
         sheet.getByRole('button', { name: 'Edit' }),
       ]);
       await expect(sheet).toBeHidden();
-      const editor = page.getByRole('dialog', { name: 'Edit knowledge' });
+      const editor = page.getByRole('dialog', { name: 'Edit memory' });
       const description = editor.getByRole('textbox', { name: 'Description' });
       await expect(description).toHaveValue('Meets on Mondays.');
       await screenshot(page, info, `phone-memory-editor-${width}`);
       await description.fill('Meets on Tuesdays at the library.');
-      expect(await tapPath(page, ['Save knowledge'])).toBe(1);
-      await expect(editor.getByText(/^Knowledge saved\./)).toBeVisible();
-      await editor.getByRole('button', { name: 'Close', exact: true }).click();
+      expect(await tapPath(page, ['Save'])).toBe(1);
+      // Saved: it closes and a notice says so.
       await expect(editor).toBeHidden();
+      await expect(
+        page.getByText('Book Club saved.', { exact: true }),
+      ).toBeVisible();
       await expect(row(page, 'Book Club')).toContainText(
         'Meets on Tuesdays at the library.',
       );

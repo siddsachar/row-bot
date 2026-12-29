@@ -130,14 +130,26 @@ def test_an_export_scoped_to_a_project_holds_no_other_projects_memories(kg):
     assert "Sam" not in everything and "broken-one" not in everything
     assert json.loads(archive.read("memories.json"))["memories"][0]["link_count"] == 0
     report = archive.read("export-report.md").decode()
-    assert "Only the memories learned in one project (`proj-a`)." in report
-    assert "1 memories couldn't be read" in report
+    assert "Only the memories learned in one project: `proj-a`." in report
+    assert "1 memory couldn't be read" in report and "**1** memory, one" in report
 
     result, archive = build(scope="general")
     assert [item["id"] for item in json.loads(archive.read("memories.json"))["memories"]] == [general["id"]]
 
     result, _ = build()
     assert result.exported == 3 and result.left_out == 1
+
+
+def test_an_export_of_a_project_names_it(kg, tmp_path, reload_for_data_dir):
+    """The report said the project's id, which nobody knows it by (U83)."""
+    from row_bot import chat_projects
+
+    reload_for_data_dir(tmp_path / "row-bot-data", "row_bot.threads")
+    project = chat_projects.create_project("Garden & `beds`")
+    _, archive = build(scope=project["id"])
+    report = archive.read("export-report.md").decode()
+
+    assert "Only the memories learned in one project: Garden & `beds`." in report and project["id"] not in report
 
 
 @pytest.mark.parametrize("scope", ["../x", "proj a", "x" * 129, None])

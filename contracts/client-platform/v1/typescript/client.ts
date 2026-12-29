@@ -798,6 +798,7 @@ export type BuddyUpdatePayload = {
 };
 export type CachedModelRow = {
   "categories": Array<string>;
+  "check"?: "" | "waiting" | "running" | "failed";
   "configured": boolean;
   "context_window"?: number | null;
   "display_name": string;
@@ -3010,6 +3011,7 @@ export type LearningChangeTest = {
 };
 export type LearningChangeView = {
   "agent_saved"?: boolean;
+  "can_turn_on"?: boolean;
   "change": "lesson" | "way_of_working" | "skill";
   "created_at": string;
   "diff"?: string;
@@ -3281,6 +3283,7 @@ export type LearningLessonView = {
   "status": "not_tested" | "testing" | "tested_better" | "tested_not_better" | "in_use" | "off" | "removed";
   "text": string;
   "title": string;
+  "turn_on"?: "yes" | "source_gone" | null;
   "updated_at": string;
   "used"?: number;
 };
@@ -9284,7 +9287,7 @@ export type LazyContent = {
   "next_cursor": string | null;
 };
 export type LearningCommand = {
-  "action": "turn_on" | "turn_off" | "pause" | "resume" | "delete_data" | "opt_out" | "opt_in" | "teach" | "undo_teach" | "answer_download" | "train_now" | "stop_training" | "continue_training" | "discard_training" | "use_recommended" | "start_download" | "stop_download" | "cancel_download" | "remove_engine" | "delete_starting_model" | "make_ready" | "choose_runtime" | "compare_version" | "stop_compare" | "use_version" | "keep_version" | "keep_not_now" | "undo_use" | "export_version" | "delete_version" | "save_advanced" | "reset_advanced" | "retrain_without" | "dismiss" | "review_version" | "use_smaller_model" | "change_starting_model" | "test_change" | "use_change" | "undo_change" | "not_now_change" | "dont_suggest_change" | "edit_change" | "test_lesson" | "delete_lesson" | "undo_method" | "answer_question" | "dismiss_question" | "close_intro" | "hf_sign_in" | "hf_cancel_sign_in" | "hf_sign_out" | "hf_choose_model" | "hf_choose_flavor" | "hf_set_cap" | "hf_start" | "hf_cancel" | "check_model" | "stop_model_check" | "forget_model" | "hf_check_now";
+  "action": "turn_on" | "turn_off" | "pause" | "resume" | "delete_data" | "opt_out" | "opt_in" | "teach" | "undo_teach" | "answer_download" | "train_now" | "stop_training" | "continue_training" | "discard_training" | "use_recommended" | "start_download" | "stop_download" | "cancel_download" | "remove_engine" | "delete_starting_model" | "make_ready" | "choose_runtime" | "compare_version" | "stop_compare" | "use_version" | "keep_version" | "keep_not_now" | "undo_use" | "export_version" | "delete_version" | "save_advanced" | "reset_advanced" | "retrain_without" | "dismiss" | "review_version" | "use_smaller_model" | "change_starting_model" | "test_change" | "use_change" | "undo_change" | "not_now_change" | "dont_suggest_change" | "edit_change" | "turn_on_change" | "test_lesson" | "delete_lesson" | "undo_method" | "answer_question" | "dismiss_question" | "close_intro" | "hf_sign_in" | "hf_cancel_sign_in" | "hf_sign_out" | "hf_choose_model" | "hf_choose_flavor" | "hf_set_cap" | "hf_start" | "hf_cancel" | "check_model" | "stop_model_check" | "forget_model" | "hf_check_now";
   "advanced"?: LearningAdvancedValues | null;
   "answer"?: string;
   "cap_usd"?: number | null;
@@ -9719,6 +9722,14 @@ export type ModelCatalogSummary = {
   "revision": string;
   "schema_version"?: 1;
   "surface": "chat" | "vision" | "image" | "video" | "voice";
+};
+export type ModelCheckRequest = {
+  "model_ref": string;
+};
+export type ModelCheckState = {
+  "check"?: "running";
+  "model_ref": string;
+  "schema_version"?: 1;
 };
 export type ModelContextMutation = {
   "cap"?: number | null;
@@ -12766,6 +12777,7 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "categories": {"items":{"maxLength":80,"type":"string"},"maxItems":32,"title":"Categories","type":"array"},
+"check": {"default":"","enum":["","failed","running","waiting"],"title":"Check","type":"string"},
 "configured": {"title":"Configured","type":"boolean"},
 "context_window": {"anyOf":[{"minimum":1,"type":"integer"},{"type":"null"}],"default":null,"title":"Context Window"},
 "display_name": {"maxLength":256,"title":"Display Name","type":"string"},
@@ -16740,6 +16752,7 @@ const wireDefs: Record<string, any> = {
 "description": "A change Learning drafted (UX \u00a74, \u00a77): waiting to be tested, testing, ready, edited (test again before\nusing), in use (with Undo) or not used.",
 "properties": {
 "agent_saved": {"default":false,"title":"Agent Saved","type":"boolean"},
+"can_turn_on": {"default":false,"title":"Can Turn On","type":"boolean"},
 "change": {"enum":["lesson","skill","way_of_working"],"title":"Change","type":"string"},
 "created_at": {"maxLength":64,"title":"Created At","type":"string"},
 "diff": {"default":"","maxLength":6000,"title":"Diff","type":"string"},
@@ -17190,6 +17203,7 @@ const wireDefs: Record<string, any> = {
 "status": {"enum":["in_use","not_tested","off","removed","tested_better","tested_not_better","testing"],"title":"Status","type":"string"},
 "text": {"maxLength":600,"title":"Text","type":"string"},
 "title": {"maxLength":200,"title":"Title","type":"string"},
+"turn_on": {"anyOf":[{"enum":["source_gone","yes"],"type":"string"},{"type":"null"}],"default":null,"title":"Turn On"},
 "updated_at": {"maxLength":64,"title":"Updated At","type":"string"},
 "used": {"default":0,"minimum":0,"title":"Used","type":"integer"},
 },
@@ -28190,7 +28204,7 @@ const wireSchemas: Record<string, any> = {
 "LearningCommand": {
 "additionalProperties": false,
 "properties": {
-"action": {"enum":["answer_download","answer_question","cancel_download","change_starting_model","check_model","choose_runtime","close_intro","compare_version","continue_training","delete_data","delete_lesson","delete_starting_model","delete_version","discard_training","dismiss","dismiss_question","dont_suggest_change","edit_change","export_version","forget_model","hf_cancel","hf_cancel_sign_in","hf_check_now","hf_choose_flavor","hf_choose_model","hf_set_cap","hf_sign_in","hf_sign_out","hf_start","keep_not_now","keep_version","make_ready","not_now_change","opt_in","opt_out","pause","remove_engine","reset_advanced","resume","retrain_without","review_version","save_advanced","start_download","stop_compare","stop_download","stop_model_check","stop_training","teach","test_change","test_lesson","train_now","turn_off","turn_on","undo_change","undo_method","undo_teach","undo_use","use_change","use_recommended","use_smaller_model","use_version"],"title":"Action","type":"string"},
+"action": {"enum":["answer_download","answer_question","cancel_download","change_starting_model","check_model","choose_runtime","close_intro","compare_version","continue_training","delete_data","delete_lesson","delete_starting_model","delete_version","discard_training","dismiss","dismiss_question","dont_suggest_change","edit_change","export_version","forget_model","hf_cancel","hf_cancel_sign_in","hf_check_now","hf_choose_flavor","hf_choose_model","hf_set_cap","hf_sign_in","hf_sign_out","hf_start","keep_not_now","keep_version","make_ready","not_now_change","opt_in","opt_out","pause","remove_engine","reset_advanced","resume","retrain_without","review_version","save_advanced","start_download","stop_compare","stop_download","stop_model_check","stop_training","teach","test_change","test_lesson","train_now","turn_off","turn_on","turn_on_change","undo_change","undo_method","undo_teach","undo_use","use_change","use_recommended","use_smaller_model","use_version"],"title":"Action","type":"string"},
 "advanced": {"anyOf":[{"$ref":"#/$defs/LearningAdvancedValues"},{"type":"null"}],"default":null},
 "answer": {"default":"","maxLength":2000,"title":"Answer","type":"string"},
 "cap_usd": {"anyOf":[{"maximum":1000,"minimum":1,"type":"integer"},{"type":"null"}],"default":null,"title":"Cap Usd"},
@@ -29088,6 +29102,27 @@ const wireSchemas: Record<string, any> = {
 },
 "required": ["providers","revision","surface"],
 "title": "ModelCatalogSummary",
+"type": "object",
+},
+"ModelCheckRequest": {
+"additionalProperties": false,
+"description": "Check one model of a server the person added.",
+"properties": {
+"model_ref": {"maxLength":647,"minLength":1,"title":"Model Ref","type":"string"},
+},
+"required": ["model_ref"],
+"title": "ModelCheckRequest",
+"type": "object",
+},
+"ModelCheckState": {
+"additionalProperties": false,
+"properties": {
+"check": {"const":"running","default":"running","title":"Check","type":"string"},
+"model_ref": {"maxLength":647,"minLength":1,"title":"Model Ref","type":"string"},
+"schema_version": {"const":1,"default":1,"title":"Schema Version","type":"integer"},
+},
+"required": ["model_ref"],
+"title": "ModelCheckState",
 "type": "object",
 },
 "ModelContextMutation": {
@@ -33412,6 +33447,8 @@ export const reloadLocalModelInLmStudio = (base: string, proof: SessionProof, bo
   jsonRequest(base, '/settings/models/local-model/reload', 'LocalModelSettingsView', proof, 'POST', body, undefined, signal);
 export const updateModelVisibility = (base: string, proof: SessionProof, body: ModelVisibilityMutation, signal?: AbortSignal): Promise<ModelVisibilityState> =>
   jsonRequest(base, '/settings/models/visibility', 'ModelVisibilityState', proof, 'POST', body, undefined, signal);
+export const checkModel = (base: string, proof: SessionProof, body: ModelCheckRequest, signal?: AbortSignal): Promise<ModelCheckState> =>
+  jsonRequest(base, '/settings/models/check', 'ModelCheckState', proof, 'POST', body, undefined, signal);
 export const getAgentRuntimeSettings = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<AgentRuntimeSettingsState> =>
   jsonRequest(base, '/settings/models/agents', 'AgentRuntimeSettingsState', proof, 'GET', undefined, undefined, signal);
 export const saveAgentRuntimeSettings = (base: string, proof: SessionProof, body: AgentRuntimeSettingsState, signal?: AbortSignal): Promise<AgentRuntimeSettingsState> =>

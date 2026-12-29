@@ -84,13 +84,14 @@ function statusOf(change: LearningChangeView): {
   return { tone: 'neutral', label: CHANGE_STATE_WORDS[change.state] };
 }
 
-/** Use, Undo, Not now, Don't suggest again, Edit and Test again, with their toasts. */
+/** Use, Undo, Turn on again, Not now, Don't suggest again, Edit and Test again, with their toasts. */
 export function useChangeActions(io: LearningIO) {
   const notify = useNotify();
   async function run(
     action:
       | 'use_change'
       | 'undo_change'
+      | 'turn_on_change'
       | 'not_now_change'
       | 'dont_suggest_change'
       | 'edit_change'
@@ -106,7 +107,7 @@ export function useChangeActions(io: LearningIO) {
       notify(
         receipt.summary,
         undefined,
-        action === 'use_change'
+        action === 'use_change' || action === 'turn_on_change'
           ? {
               label: 'Undo',
               onAction: () => void run('undo_change', change),
@@ -215,6 +216,7 @@ export function ChangeReview({
       action:
         | 'use_change'
         | 'undo_change'
+        | 'turn_on_change'
         | 'not_now_change'
         | 'dont_suggest_change'
         | 'test_change',
@@ -272,6 +274,8 @@ export function ChangeReview({
     // Its skill changed after it went in: Undo would remove those changes too, so the sheet says so instead.
     if (change.state === 'in_use' && !change.skill_changed)
       primary = { label: 'Undo', onSelect: act('undo_change') };
+    else if (change.can_turn_on)
+      primary = { label: 'Turn on again', onSelect: act('turn_on_change') };
     else if (change.state === 'waiting_to_test' || change.state === 'edited')
       primary = {
         label: 'Test now',
@@ -318,7 +322,8 @@ export function ChangeReview({
 /** Why a change is never used by itself: a lesson Row-Bot saved for itself (the Why already says so) always waits
  * for the person; any other such change draws only on what a tool or web page returned. */
 function retestWords(fresh: number | null | undefined): string | undefined {
-  if (fresh === 0) return 'Needs more chats like this to test again.';
+  if (fresh === 0)
+    return 'Needs more chats like this to test again. New ones count after the next quiet hours.';
   if (!fresh) return undefined;
   return `Tests again with ${fresh} new ${fresh === 1 ? 'chat' : 'chats'} like it.`;
 }

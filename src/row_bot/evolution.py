@@ -420,6 +420,28 @@ def update_learning(proposal_id: str, learning: dict[str, Any], *, status: str |
     return None
 
 
+def reopen_undone(proposal_id: str) -> dict[str, Any] | None:
+    """A Learning change the person took back is ready again, with the test it passed, and what remembered the undoing
+    goes with it. Only their own Turn on again asks for this. None when it isn't one they took back."""
+
+    store = _load_store()
+    for proposal in store.get("proposals", []):
+        payload = _safe_payload(proposal.get("payload"))
+        learning = payload.get("learning")
+        if proposal.get("id") != proposal_id:
+            continue
+        if not isinstance(learning, dict) or proposal.get("status") != "rejected" or learning.get("state") != "undone":
+            return None
+        proposal.update(payload={**payload, "learning": {**learning, "state": "tested"}}, status="ready",
+                        updated_at=_now())
+        proposal.pop("rejection_reason", None)
+        store["rejected_proposals"] = [item for item in store.get("rejected_proposals", [])
+                                       if item.get("proposal_id") != proposal_id]
+        _save_store(store)
+        return proposal
+    return None
+
+
 def remove_learning_drafts(attempt_ids: set[str] | None = None) -> int:
     """Remove the changes Learning drafted that were never used (and their rejection memory): all of them
     ("Delete learning data"), or those drafted from ``attempt_ids`` (their source chat was deleted or

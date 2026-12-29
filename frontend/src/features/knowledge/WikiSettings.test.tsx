@@ -187,8 +187,10 @@ const savedVault: WikiSettingsSnapshot = {
 function openedAfresh(
   status: Partial<WikiStatus>,
   snapshot: Partial<WikiSettingsSnapshot> = {},
+  inBrowser = false,
 ) {
   const made = setup(false);
+  made.io.inBrowser = async () => inBrowser;
   vi.mocked(made.io.status).mockResolvedValue({
     schema_version: 1,
     revision: 'a'.repeat(64),
@@ -244,7 +246,7 @@ it.each([
       conflicts: null,
     },
     { path_state: 'missing' as const },
-    'Row-Bot can’t find this folder. If it’s on a drive, connect it. If it moved, choose it with Change….',
+    'Row-Bot can’t find this folder, so it writes nothing there. If it’s on a drive, connect it. If it moved, choose it with Change….',
     'warning',
   ],
   [
@@ -595,7 +597,7 @@ it('says where older copies with the person’s own notes are', async () => {
   );
   render(<WikiSettings compact session={session} />);
   // The page doesn't wait for them: an old vault can have thousands.
-  await screen.findByText(/1 saved articles/);
+  await screen.findByText(/1 saved article;/);
   await act(async () =>
     answer({
       schema_version: 1,
@@ -742,4 +744,57 @@ it('on a phone says the vault is a folder chosen on the computer, and keeps sync
   expect(
     screen.queryByRole('menuitem', { name: /Open vault folder/ }),
   ).toBeNull();
+});
+
+it.each([
+  [
+    'in a browser',
+    {},
+    {},
+    true,
+    'Rebuild in the Row-Bot desktop app, on the computer it runs on.',
+  ],
+  [
+    'while the copy is off',
+    { enabled: false },
+    { enabled: false },
+    false,
+    'Turn on Keep a Markdown copy first.',
+  ],
+  [
+    'while the folder is missing',
+    { availability: 'unavailable' as const },
+    { path_state: 'missing' as const },
+    false,
+    'Row-Bot can’t find the vault folder.',
+  ],
+])(
+  'Rebuild %s says why it can’t be chosen (U83)',
+  async (_case, status, snapshot, inBrowser, why) => {
+    openedAfresh(status, snapshot, inBrowser);
+    await openVaultMenu();
+    const rebuild = screen.getByRole('menuitem', {
+      name: /Rebuild vault files/,
+    });
+    expect(rebuild).toHaveAttribute('aria-disabled', 'true');
+    expect(rebuild).toHaveTextContent(why);
+  },
+);
+
+it('in a browser says where the folder is chosen, before anything is tried', async () => {
+  openedAfresh(
+    { availability: 'unavailable', articles: null },
+    { path_state: 'missing', articles: 1, conversations: 1 },
+    true,
+  );
+  expect(
+    await screen.findByText(
+      'Where Row-Bot writes the articles. You choose it in the Row-Bot desktop app.',
+    ),
+  ).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Change…' })).toBeNull();
+  expect(statusLine()).toHaveTextContent(
+    'If it moved, choose it in the Row-Bot desktop app.',
+  );
+  expect(screen.getByText('1 article · 1 conversation')).toBeVisible();
 });

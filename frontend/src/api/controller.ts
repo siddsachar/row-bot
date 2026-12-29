@@ -6943,6 +6943,13 @@ export class ClientController {
         throw clientError({ code: 'capability_unavailable' });
       return this.transport.reloadLocalModelInLmStudio(body, signal);
     });
+  /** Check one model of a server you added. It runs on; the models topic says when it ended. */
+  checkModel = (modelRef: string) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.checkModel)
+        throw clientError({ code: 'capability_unavailable' });
+      return this.transport.checkModel({ model_ref: modelRef }, signal);
+    });
   /**
    * Star or unstar a model. The composer's list changes at once and settles on
    * what the server saved; a failed save puts it back.

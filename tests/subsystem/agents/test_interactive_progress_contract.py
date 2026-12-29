@@ -137,6 +137,9 @@ def test_after_three_silent_tool_rounds_the_next_request_asks_for_one_line(tmp_p
     assert not noted(_request(agent, _rounds(agent, 4))), "once per silent stretch"
     assert not noted(_request(agent, _rounds(agent, 4, spoke_at=1))), "it spoke: the count starts again"
     assert noted(_request(agent, _rounds(agent, 8))), "still silent: asked again"
+    assert not any(noted(_request(agent, _rounds(agent, silent))) for silent in (13, 18, 23)), (
+        "two went unanswered: a third only costs tokens")
+    assert noted(_request(agent, _rounds(agent, 16, spoke_at=12))), "it spoke since: asked again as from the start"
 
 
 def test_a_command_line_run_is_never_asked_for_a_progress_line(tmp_path, monkeypatch, reload_for_data_dir):

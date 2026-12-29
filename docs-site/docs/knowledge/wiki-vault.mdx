@@ -10,7 +10,7 @@ Wiki Vault writes your memories and their connections as linked Markdown article
 ## Configure The Vault
 
 1. Open **Settings › Memory & documents** and find **Markdown copy (Obsidian)**.
-2. Turn on **Keep a Markdown copy** and choose the vault folder with **Choose…** (**Change…** once one is set). Choosing a folder needs the Row-Bot desktop app; pick a folder separate from application code and important personal notes while you test.
+2. Turn on **Keep a Markdown copy** and choose the vault folder with **Choose…** (**Change…** once one is set). Choosing a folder and rebuilding the files need the Row-Bot desktop app, on the computer it runs on; in a browser, Settings says so. Pick a folder separate from application code and important personal notes while you test.
 3. Choose **Use selected vault**, then **⋯ › Rebuild vault files** to write every article. **⋯ › Open vault folder** opens it, and **⋯ › Check vault sync** reads it again without changing anything.
 4. Open the articles in your editor and check links, titles and source notes.
 
@@ -64,8 +64,7 @@ The vault is local, but it is deliberately easy to open in other software or syn
 ## Troubleshooting
 
 - If articles are missing, check that memory is on and that the line under **Vault folder** shows no warning, then choose **⋯ › Rebuild vault files**.
-- If **Choose…** opens no folder picker, use the Row-Bot desktop app; a browser can't choose folders on this computer.
 - If Row-Bot asks you to choose the folder with **Change…** first, choose the same folder again. It checks its own folder without asking, but before you change the vault, go through edits or sync them from Settings, it wants the folder chosen in the desktop app in the last few minutes.
-- If the status says Row-Bot can't find the folder, connect the drive it is on, or choose where it is now with **Change…**.
+- If the status says Row-Bot can't find the folder, connect the drive it is on, or choose where it is now with **Change…**. Until then Row-Bot writes nothing there and makes no new folder in its place. What you save meanwhile is in Row-Bot, and its articles are written within a few minutes of the folder being back.
 - If links duplicate, run Knowledge repair before rebuilding the vault.
 - If private material appears, correct or remove its source memory, rebuild, and review the destination before sharing.

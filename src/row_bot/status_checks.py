@@ -578,9 +578,12 @@ def check_tts() -> CheckResult:
 def check_wiki_vault() -> CheckResult:
     """Check Wiki Vault status — enabled, article count, and sync state."""
     try:
-        from row_bot.wiki_vault import is_enabled, get_vault_stats, check_vault_sync
+        from row_bot.wiki_vault import check_vault_sync, folder_is_away, get_vault_stats, is_enabled
         if not is_enabled():
             return CheckResult("Wiki Vault", "inactive", "Disabled", settings_tab="Memory & documents")
+        if folder_is_away():
+            return CheckResult("Wiki Vault", "warn", "Row-Bot can't find its folder",
+                               settings_tab="Memory & documents")
         stats = get_vault_stats()
         articles = stats.get("articles", 0)
         # Check for out-of-sync vault files
