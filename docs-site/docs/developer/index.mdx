@@ -80,6 +80,8 @@ Nothing is read from folders above the one you chose, and `CLAUDE.md` imports (`
 
 Writer ownership follows the resolved workspace folder. Children working in distinct folders or worktrees can edit concurrently, while writers aimed at the same folder are serialized to prevent overlapping changes. Changing only a shell working directory does not create an independent write boundary. Use a separate worktree or folder when two children genuinely need parallel write access.
 
+A worktree of its own is a folder in `.row-bot-worktrees`, beside your repository, on a new branch. Making one, or starting a child in a folder you haven't added to Row-Bot, follows the conversation's **Approvals**, with one card for both. See [What Asks In A Code Folder](/docs/chat/tools-approvals-and-terminal#what-asks-in-a-code-folder).
+
 ## Where Commands Run
 
 Local mode lets Row-Bot operate in the selected workspace with your configured file and command permissions. Container mode, when available on a host installation, isolates command execution in a Docker container and requires an import step before changes affect the real workspace. It requires a supported host Docker runtime and can differ from your local environment.
