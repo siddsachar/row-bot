@@ -58,6 +58,7 @@ import MemoriesView, {
 } from './MemoriesView';
 import { scopeTotals } from './knowledge-scope';
 import MemoryPanel, { type MemoryDetailRecord } from './MemoryPanel';
+import { useLinkedMemory } from './linked-memory';
 import PhoneKnowledge from './PhoneKnowledge';
 import { plural } from './home-format';
 
@@ -401,6 +402,15 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
     setOutside(memory);
     void select(memory.id);
   }
+
+  // A phone opens it in its own sheet (PhoneKnowledge).
+  useLinkedMemory(
+    { ...props, initialMemory: phone ? undefined : props.initialMemory },
+    (memory) => {
+      if (!browsing) setViewState(memoriesAs);
+      openMemory(memory);
+    },
+  );
 
   function openDocument(id: string) {
     setDocumentFocus(id);
