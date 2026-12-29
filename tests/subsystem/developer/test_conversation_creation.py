@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from threading import Event
+from threading import Event, current_thread
 from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
@@ -258,7 +258,7 @@ def test_a_command_without_a_draft_name_keeps_its_stored_shape():
 
 
 def test_two_chat_writers_queue_and_cancel_without_releasing_owner(creation):
-    from row_bot.application.conversation_writer import writer_run
+    from row_bot.application.conversation_writer import hold_folder, writer_run
     from row_bot.agent_runs import get_agent_write_lock
 
     _, conversation, _ = creation
@@ -267,13 +267,15 @@ def test_two_chat_writers_queue_and_cancel_without_releasing_owner(creation):
 
     def owner():
         with writer_run(conversation, workspace_id, str(uuid4()), Event()) as run_id:
+            assert hold_folder(run_id)
             owner_entered.set()
             assert owner_release.wait(5)
             assert get_agent_write_lock(f"developer:{workspace_id}")["run_id"] == run_id
 
     def waiter(cancel: Event):
         waiter_started.set()
-        with writer_run(conversation, workspace_id, str(uuid4()), cancel):
+        with writer_run(conversation, workspace_id, str(uuid4()), cancel) as run_id:
+            hold_folder(run_id)
             waiter_entered.set()
 
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -290,6 +292,43 @@ def test_two_chat_writers_queue_and_cancel_without_releasing_owner(creation):
         owner_release.set()
         first.result(timeout=5)
     assert get_agent_write_lock(f"developer:{workspace_id}") is None
+
+
+def test_a_turn_takes_the_folder_when_a_tool_first_uses_it_and_keeps_it_to_its_end(creation, monkeypatch):
+    from row_bot import agent
+    from row_bot.agent_runs import get_agent_write_lock
+    from row_bot.application.conversation_writer import require_execution_writer, waiting_for_folder, writer_run
+
+    _, conversation, _ = creation
+    folder, key = "synthetic-shared-checkout", "developer:synthetic-shared-checkout"
+    said, waits, entered = [], Event(), Event()
+    using = {}
+    monkeypatch.setattr(agent, "get_active_runtime_context", lambda: {"agent_run_id": using[current_thread().name]})
+
+    def heard(status, _run):
+        said.append(status)
+        if status == "queued":
+            waits.set()
+
+    def other():
+        with writer_run("other-chat", folder, str(uuid4()), Event(), heard) as run_id:
+            using[current_thread().name] = run_id
+            entered.set()  # It runs beside the first chat until it needs the folder itself.
+            require_execution_writer(folder)
+            return get_agent_write_lock(key)["run_id"] == run_id
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with writer_run(conversation, folder, str(uuid4()), Event()) as first:
+            using[current_thread().name] = first
+            assert get_agent_write_lock(key) is None
+            require_execution_writer(folder, write=False)  # What it read stays as it was: a read takes it too.
+            assert get_agent_write_lock(key)["run_id"] == first
+            second = pool.submit(other)
+            assert entered.wait(5) and waits.wait(5)
+            assert waiting_for_folder() == {"other-chat"} and not second.done()
+        assert second.result(timeout=5)
+    assert said == ["running", "queued", "running", "completed"]
+    assert get_agent_write_lock(key) is None and not waiting_for_folder()
 
 
 def test_writer_run_records_real_completion_state(creation):

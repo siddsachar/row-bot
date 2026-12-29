@@ -1027,7 +1027,14 @@ def spawn_agent_run(
         }
     thread.start()
     if wait:
+        # The turn that waits owns this helper, which is in no group: a Stop ends both, also after the wait's timeout.
+        from row_bot.cancellation import current_cancellation_scope
+
+        scope = current_cancellation_scope()
+        keep_going = scope.register(lambda: stop_agent_run(run_id), "waited-for helper") if scope else None
         thread.join(timeout=timeout)
+        if keep_going is not None and not thread.is_alive():
+            keep_going()
         return wait_for_agent_run(run_id, timeout=0)
     return run
 

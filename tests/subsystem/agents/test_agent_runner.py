@@ -885,6 +885,72 @@ def test_stop_agent_run_sets_live_stop_event_and_durable_status(tmp_path, monkey
     assert agent_runner.list_active_agent_run_ids() == []
 
 
+@pytest.mark.parametrize("seconds", [30, 0.01])
+def test_stopping_a_turn_stops_the_helper_it_waited_for(tmp_path, monkeypatch, reload_for_data_dir, seconds):
+    """While it waits, and after its wait has timed out and it went on without the helper."""
+    from row_bot.cancellation import CancellationScope, use_cancellation_scope
+
+    agent_runner, agent_runs, _profiles, _context, threads = _fresh_agent_runner_modules(
+        tmp_path, monkeypatch, reload_for_data_dir)
+    working, turn, answers = threading.Event(), CancellationScope(), []
+
+    def work_until_stopped(prompt, enabled_tool_names, config, *, stop_event):
+        working.set()
+        stop_event.wait(20)
+        return "stopped" if stop_event.is_set() else "wrote it all the same"
+
+    monkeypatch.setattr(agent_runner, "_invoke_agent", work_until_stopped)
+    chat = threads.create_thread("Parent")
+
+    def wait_for_it():
+        with use_cancellation_scope(turn):
+            answers.append(agent_runner.spawn_agent_run("Write it.", parent_thread_id=chat, profile="worker",
+                                                        enabled_tool_names=[], wait=True, timeout=seconds))
+
+    waiting = threading.Thread(target=wait_for_it)
+    waiting.start()
+    assert working.wait(20)
+    if seconds < 1:
+        waiting.join(10)
+        assert answers[0]["status"] in {"queued", "running"}
+
+    turn.cancel()
+    waiting.join(10)
+
+    assert not waiting.is_alive()
+    [helper] = agent_runs.list_agent_runs(parent_thread_id=chat)
+    assert agent_runner.wait_for_agent_run(helper["id"], timeout=10)["status"] == "stopped"
+
+
+def test_a_helper_that_ends_as_it_is_stopped_is_never_left_stopping(tmp_path, monkeypatch, reload_for_data_dir):
+    from row_bot.runtime.executions import generation_registry
+
+    agent_runner, agent_runs, _profiles, _context, threads = _fresh_agent_runner_modules(
+        tmp_path, monkeypatch, reload_for_data_dir)
+    working = threading.Event()
+
+    def work_until_stopped(prompt, enabled_tool_names, config, *, stop_event):
+        working.set()
+        stop_event.wait(20)
+        return ""
+
+    monkeypatch.setattr(agent_runner, "_invoke_agent", work_until_stopped)
+    cancel = generation_registry.cancel
+
+    def cancel_and_let_it_end(handle):
+        cancel(handle)
+        handle.producer_done.wait(10)
+
+    monkeypatch.setattr(generation_registry, "cancel", cancel_and_let_it_end)
+    helper = agent_runner.spawn_agent_run("Work.", parent_thread_id=threads.create_thread("Parent"), profile="worker",
+                                          enabled_tool_names=[])
+    assert working.wait(20)
+
+    agent_runs.stop_agent_run(helper["id"])
+
+    assert agent_runs.get_agent_run(helper["id"])["status"] == "stopped"
+
+
 def test_stop_agent_run_preserves_stop_when_invocation_returns_late_success(tmp_path, monkeypatch, reload_for_data_dir):
     agent_runner, _agent_runs, _profiles, _context, threads = _fresh_agent_runner_modules(
         tmp_path,

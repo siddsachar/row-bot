@@ -498,6 +498,35 @@ function activeConversation(id = 'conversation-a') {
   return commandReceipts.scope(mock.state.handshake.instance_id, id);
 }
 
+it('a chat opened while it waits for the code folder says so, until its turn goes on', async () => {
+  activeConversation();
+  mock.state.conversations = [
+    {
+      id: 'conversation-a',
+      title: 'conversation-a',
+      revision: '1',
+      pinned: false,
+      folder_wait: true,
+    },
+  ] as typeof mock.state.conversations;
+  const view = render(<Conversation onPanel={vi.fn()} />);
+  await act(async () => {});
+  const line = () => screen.getByRole('group', { name: 'Activity' });
+  expect(line()).toHaveTextContent('Waiting for the code folder');
+  // The live event is newer than the row.
+  mock.state.activity = [
+    {
+      event: {
+        event_id: 'writer-goes-on',
+        type: 'agent.activity',
+        payload: { run_id: 'chat-run-a', status: 'running', revision: '1' },
+      },
+    },
+  ] as unknown as typeof mock.state.activity;
+  await act(async () => view.rerender(<Conversation onPanel={vi.fn()} />));
+  expect(line()).not.toHaveTextContent('Waiting for the code folder');
+});
+
 it('morphs Send into Stop on one button that keeps its place and focus', () => {
   activeConversation();
   const rendered = render(<Conversation onPanel={vi.fn()} />);

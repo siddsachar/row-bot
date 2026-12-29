@@ -512,6 +512,13 @@ def _kept_out_view(removed: tuple[str, ...]) -> list[dict[str, Any]]:
     return kept_out(removed)
 
 
+def _holds_draft(conversation_id: str) -> bool:
+    from row_bot import threads
+
+    draft = threads.load_thread_draft(conversation_id) or {}
+    return bool(str(draft.get("text") or "").strip() or draft.get("attachments"))
+
+
 class ClientPlatformService:
     def __init__(self, stream_factory: Callable | None = None,
                  resume_factory: Callable | None = None,
@@ -981,6 +988,7 @@ class ClientPlatformService:
         row: dict | None = None,
         resources: ResourceSnapshot | None = None,
         live_projects: set[str] | None = None,
+        ended: str | None = None,
     ) -> dict:
         # A listing page passes each row's metadata and bindings, read for the whole page at once.
         row = row if row is not None else self._metadata(conversation_id)
@@ -1008,6 +1016,10 @@ class ClientPlatformService:
         else:
             if keep_going.get("status") == "blocked" and orchestration_activity.get("state") != "active":
                 orchestration_activity = {"state": "attention", "phase": "goal_needs_you"}
+        if ended is None:
+            from row_bot.coordinated_chats import ended_early
+            ended = ended_early([conversation_id]).get(conversation_id, "")
+        from row_bot.application.conversation_writer import waiting_for_folder
         project = str(row.get("chat_project_id") or "")
         if project and live_projects is None:
             from row_bot.chat_projects import live_project_ids
@@ -1031,7 +1043,11 @@ class ClientPlatformService:
                 ),
                 "generation_state": [h.view() for h in self.registry.active(conversation_id)],
                 "resource_bindings": [asdict(binding) for binding in resources.bindings],
-                "keep_going": keep_going or None}
+                "keep_going": keep_going or None,
+                "last_turn": ended or None,
+                "folder_wait": conversation_id in waiting_for_folder(),
+                # Read for a chat that still has a new chat's name: lists leave the unused ones out.
+                "unsent": row["name"] == "New conversation" and _holds_draft(conversation_id)}
 
     @staticmethod
     def _fork_origin(source_id: str) -> dict | None:
@@ -1127,6 +1143,8 @@ class ClientPlatformService:
         runs = self._keep_going_runs([row[0] for row in selected])
         from row_bot.linked_conversations import started_from as linked_sources
         sources = linked_sources([row[0] for row in selected])
+        from row_bot.coordinated_chats import ended_early
+        ended = ended_early([row[0] for row in selected])
         # The page's metadata and bindings in two reads, not two connections per conversation.
         metadata: dict[str, dict] = {}
         if selected:
@@ -1150,7 +1168,8 @@ class ClientPlatformService:
                          orchestration_activity=activity.get(row[0], {}),
                          awaiting_approval=row[0] in awaiting, keep_going=runs.get(row[0], {}),
                          started_from=sources.get(row[0], ""), row=metadata[row[0]],
-                         resources=bindings[row[0]], live_projects=live_projects))
+                         resources=bindings[row[0]], live_projects=live_projects,
+                         ended=ended.get(row[0], "")))
         return {"items": items, "has_more": more,
                 "next_cursor": base64.urlsafe_b64encode(json.dumps([revision, [selected[-1][1], selected[-1][2], selected[-1][0]]]).encode()).decode() if more else None}
 
