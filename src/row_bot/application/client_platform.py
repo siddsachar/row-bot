@@ -2075,7 +2075,7 @@ class ClientPlatformService:
         # Designs and code folders are created by the assistant's own tools
         # when the work needs one (conversation_setup_tool), never from the
         # wording of a message.
-        from row_bot.conversation_resources import list_bindings, describe, write_place
+        from row_bot.conversation_resources import list_bindings, describe, same_place, write_place
         captured_bindings = list_bindings(conversation_id).bindings
         write_places: dict[str, dict] = {}
         targets = frozen_context.get("write_targets") if frozen_context is not None else payload.get("write_targets")
@@ -2252,7 +2252,7 @@ class ClientPlatformService:
                 routed.pop("reasoning_snapshot", None)
                 freeze_reasoning(routed, conversation_id)
                 learning_route = learning_route.with_configurable(routed)
-        queue_context = frozen_context or client_queue.freeze_context(config, captured_bindings, targets)
+        queue_context = frozen_context or client_queue.freeze_context(config, captured_bindings, targets, write_places)
         if frozen_context is not None:  # Remembered for a resume: this turn's own apps, not those it was queued behind.
             kept = {key: value for key, value in queue_context["configurable"].items() if key != "app_scope"}
             queue_context = {**queue_context, "configurable": {**kept, **({"app_scope": deepcopy(narrowed)} if narrowed else {})}}
@@ -2397,13 +2397,21 @@ class ClientPlatformService:
                         handle.input_checkpoint_revision = replace_admitted_human_content(
                             conversation_id, submission_id, prepared_text, expected_revision=handle.input_checkpoint_revision)
                     self.registry.check_dispatch(handle)
+
+                    def writes_where_it_did(binding: Any) -> None:
+                        was, now = write_places[binding.binding_id], write_place(binding)
+                        if not same_place(was, now, waited=queue_record is not None):
+                            raise ClientPlatformError("resource_target_changed")
+                        if was != now:
+                            write_places[binding.binding_id] = now
+                            client_queue.found_place(conversation_id, handle.generation_id, binding.binding_id, now)
+
                     if frozen_context is not None:
                         current = list_bindings(conversation_id)
                         for binding in captured_bindings:
                             if binding not in current.bindings or not describe(binding).available:
                                 raise ClientPlatformError("resource_binding_revoked")
-                            if write_place(binding) != write_places[binding.binding_id]:
-                                raise ClientPlatformError("resource_target_changed")
+                            writes_where_it_did(binding)
                     if targets is not None:
                         # Scheduling/attachment preparation can yield to a resource
                         # change. Recheck at the effect boundary that it is still this
@@ -2416,8 +2424,7 @@ class ClientPlatformService:
                                 raise ClientPlatformError("resource_binding_revoked")
                             if not describe(binding).available:
                                 raise ClientPlatformError("resource_unavailable")
-                            if write_place(binding) != write_places[binding.binding_id]:
-                                raise ClientPlatformError("resource_target_changed")
+                            writes_where_it_did(binding)
                     if learning_route is not None:
                         from row_bot.learning import routing as learning_routing
                         # Learning finishes a stuck personal model with the main model: no backup on top.

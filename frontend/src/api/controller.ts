@@ -135,12 +135,6 @@ export const FIRST_SCREEN_SETTLE_MS = 300;
 export const FIRST_SCREEN_LONGEST_MS = 3000;
 const NOTICE_POSITION_KEY = 'row-bot.notices.v1';
 
-/**
- * The last notice this device showed, per start of the server (its epoch).
- * Kept per device, not per window: a start-up warning (a plugin that did not
- * load) shows once after each start, not in every window opened since;
- * Monitor › Start-up keeps listing it.
- */
 /** A message of the person's: refused only over a version, it goes once more by itself. */
 const MESSAGES = new Set<Command['type']>([
   'conversation.submit',
@@ -153,6 +147,13 @@ function newerRevision(value: string, than: string): boolean {
     /^\d+$/.test(value) && /^\d+$/.test(than) && BigInt(value) > BigInt(than)
   );
 }
+
+/**
+ * The last notice this device showed, per start of the server (its epoch).
+ * Kept per device, not per window: a start-up warning (a plugin that did not
+ * load) shows once after each start, not in every window opened since;
+ * Monitor › Start-up keeps listing it.
+ */
 function readNoticePosition(): { after: number; epoch: string } {
   try {
     const value = JSON.parse(

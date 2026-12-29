@@ -211,6 +211,12 @@ function inWords({ part }: Change, value: string): string {
   return value || 'none';
 }
 
+/** What it was; a place that couldn't be found then has none to name. */
+const before = (change: Change): string =>
+  !change.before && (change.part === 'folder' || change.part === 'leads_to')
+    ? 'couldn’t be found'
+    : inWords(change, change.before);
+
 function why({ reason, kind }: Stopped, canSend: boolean): string {
   const thing = kind === 'artifact' ? 'design' : 'code folder';
   const keep = 'To keep your words, copy them with Edit.';
@@ -251,7 +257,7 @@ function WhyStopped({
           {changes.map((change) => (
             <li key={`${change.folder}:${change.part}`}>
               {several && `${change.folder} · `}
-              {PARTS[change.part]}: {inWords(change, change.before)}
+              {PARTS[change.part]}: {before(change)}
               <span aria-hidden> → </span>
               <span className="sr-only">, now </span>
               <strong>{inWords(change, change.now)}</strong>

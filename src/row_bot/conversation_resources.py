@@ -12,6 +12,7 @@ import os
 import re
 import sqlite3
 import threading
+import time
 import uuid
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
@@ -92,29 +93,54 @@ def write_scope(binding: ResourceBinding) -> str:
     return keyed_digest(place, read_only=True)
 
 
-_LOOKING: set[str] = set()
+def same_place(before: dict[str, Any], now: dict[str, Any], *, waited: bool) -> bool:
+    """Whether a message may still write where it could. One just sent while its folder's disk was still waking
+    (``leads_to`` None) goes on with the place found since, when all else is equal; one that ``waited`` doesn't."""
+    if not waited and before and before.get("leads_to") is None:
+        before = {**before, "leads_to": now.get("leads_to")}
+    return before == now
+
+
+_LOOK_SECONDS = 2.0
+
+
+class _Look:
+    """One look at where a path really leads, shared by everyone who asks while it is out."""
+
+    def __init__(self) -> None:
+        self.until = time.monotonic() + _LOOK_SECONDS
+        self.over = threading.Event()
+        self.found: str | None = None
+
+
+_LOOKS: dict[str, _Look] = {}
+_LOOKS_LOCK = threading.Lock()
 
 
 def _leads_to(path: str) -> str | None:
-    """The folder ``path`` really is, or None: it isn't there, or its drive doesn't answer in time."""
-    found: list[str] = []
+    """The folder ``path`` really is, or None: it isn't there, or its drive doesn't answer in time.
 
-    def look() -> None:
+    A page reading a healthy folder at the moment a turn starts in it never makes that turn miss the folder: both
+    wait for the same look. Only one that already ran past its limit answers None at once.
+    """
+    def run(look: _Look) -> None:
         try:
             if os.path.isdir(path):
-                found.append(os.path.realpath(path))
+                look.found = os.path.realpath(path)
         except (OSError, ValueError):
             pass
         finally:
-            _LOOKING.discard(path)
+            with _LOOKS_LOCK:
+                _LOOKS.pop(path, None)
+            look.over.set()
 
-    if path in _LOOKING:  # An earlier look still waits for a drive that is away.
-        return None
-    _LOOKING.add(path)
-    looking = threading.Thread(target=look, name="row-bot-folder-place", daemon=True)
-    looking.start()
-    looking.join(2)
-    return found[0] if found else None
+    with _LOOKS_LOCK:
+        look = _LOOKS.get(path)
+        if look is None:
+            look = _Look()
+            threading.Thread(target=run, args=(look,), name="row-bot-folder-place", daemon=True).start()
+            _LOOKS[path] = look
+    return look.found if look.over.wait(max(0.0, look.until - time.monotonic())) else None
 
 
 def _without_sign_in(address: str) -> str:

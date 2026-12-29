@@ -33,7 +33,7 @@ _PAGE_BYTES = 240 * 1024  # Leave room for the typed response envelope.
 class QueueChange:
     folder: str
     part: Literal["folder", "leads_to", "repository", "runs", "network", "image", "environment", "trusted", "level"]
-    before: str
+    before: str  # "" for a place: it couldn't be found then.
     now: str  # "" for a place: another one that would read the same.
 
 
@@ -100,7 +100,8 @@ def _save(conversation_id: str, saved: Any, values: dict) -> str:
     return str(checkpoint["id"])
 
 
-def freeze_context(config: dict, bindings: tuple, targets: list | None) -> dict:
+def freeze_context(config: dict, bindings: tuple, targets: list | None, places: dict[str, dict] | None = None) -> dict:
+    """``places``: where the bindings were found to write already, not to look a second time."""
     from row_bot.conversation_resources import describe, write_place
     return {
         "configurable": {key: copy.deepcopy(config.get("configurable", {}).get(key)) for key in (
@@ -109,7 +110,8 @@ def freeze_context(config: dict, bindings: tuple, targets: list | None) -> dict:
             "app_scope", "voice_mode", "voice_still") if key in config.get("configurable", {})},
         "bindings": [asdict(binding) for binding in bindings],
         "resource_revisions": {binding.binding_id: describe(binding).resource_revision for binding in bindings},
-        "write_places": {binding.binding_id: write_place(binding) for binding in bindings},
+        "write_places": {binding.binding_id: places[binding.binding_id] if places and binding.binding_id in places
+                         else write_place(binding) for binding in bindings},
         "write_targets": copy.deepcopy(targets),
     }
 
@@ -126,7 +128,7 @@ def held_back(conversation_id: str, context: dict, *, waited: bool = True) -> tu
     its tools read it as it is. One that is gone or another one, or that writes somewhere else or with other
     permissions, holds the message back. One that can't be found right now is never the same after a wait.
     """
-    from row_bot.conversation_resources import ResourceBinding, describe, list_bindings, write_place
+    from row_bot.conversation_resources import ResourceBinding, describe, list_bindings, same_place, write_place
     here = list_bindings(conversation_id).bindings
     places: dict[str, dict] = {}
     found: list[tuple[str, str]] = []
@@ -147,9 +149,9 @@ def held_back(conversation_id: str, context: dict, *, waited: bool = True) -> tu
         elif "write_places" not in context:  # Kept by a Row-Bot that knew only the version.
             if now.resource_revision != context["resource_revisions"].get(binding.binding_id):
                 found.append(("unknown", binding.kind))
-        elif different := _changes(now.title, context["write_places"].get(binding.binding_id) or {}, place):
+        elif not same_place(before := context["write_places"].get(binding.binding_id) or {}, place, waited=waited):
             found.append(("changed" if place["trusted"] else "untrusted", binding.kind))
-            changes += different
+            changes += _changes(now.title, before, place)
     if not found:
         return None, places
     reason, kind = min(found, key=lambda item: _REASONS.index(item[0]))
@@ -159,8 +161,6 @@ def held_back(conversation_id: str, context: dict, *, waited: bool = True) -> tu
 
 def _changes(folder: str, before: dict, now: dict) -> list[QueueChange]:
     """What differs, as the person reads it. Every part that differs is told, or the message wouldn't stop for it."""
-    if before == now:
-        return []
     told: list[QueueChange] = []
 
     def tell(part: Any, was: Any, is_now: Any) -> None:
@@ -193,6 +193,8 @@ def _two_places(before: Any, now: Any) -> tuple[str, str]:
         return str(path) if len(parts) <= depth else os.sep.join([path.anchor.rstrip(os.sep) + os.sep + "…",
                                                                   *parts[-depth:]])
 
+    if before is None:
+        return "", short(now, 1)
     for depth in range(1, 5):
         if short(before, depth) != short(now, depth):
             return short(before, depth), short(now, depth)
@@ -206,6 +208,18 @@ def remember_context(conversation_id: str, generation_id: str, config: dict, fro
     with threads.checkpoint_mutation(conversation_id):
         saved, values = _staged(conversation_id)
         values["accepted_context"] = {**copy.deepcopy(frozen), "generation_id": generation_id}
+        _save(conversation_id, saved, values)
+
+
+def found_place(conversation_id: str, generation_id: str, binding_id: str, place: dict) -> None:
+    """The running turn's folder was found only now: what is written behind it from here on waits on that place."""
+    from row_bot import threads
+    with threads.checkpoint_mutation(conversation_id):
+        saved, values = _staged(conversation_id)
+        context = values.get("accepted_context") or {}
+        if context.get("generation_id") != generation_id:
+            return
+        values["accepted_context"] = {**context, "write_places": {**(context.get("write_places") or {}), binding_id: place}}
         _save(conversation_id, saved, values)
 
 

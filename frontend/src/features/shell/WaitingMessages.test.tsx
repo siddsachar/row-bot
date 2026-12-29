@@ -177,6 +177,22 @@ it('says what changed, old and new, beside the button that sends for it (U113)',
   expect(onAction).toHaveBeenCalledWith('dispatch', items[0], undefined);
 });
 
+it('says a place could not be found then, never an empty one (U113)', () => {
+  list(
+    stoppedBy({
+      reason: 'changed',
+      kind: 'workspace',
+      shown: 'as-listed',
+      changes: [
+        { folder: 'Garden', part: 'leads_to', before: '', now: 'C:\\…\\one' },
+      ],
+    }),
+  );
+  expect(screen.getByText(/^Leads to: couldn’t be found/)).toHaveTextContent(
+    'C:\\…\\one',
+  );
+});
+
 it.each([
   ['another', 'artifact', /its design is no longer in this chat/, false],
   ['deleted', 'artifact', /its design is no longer in Row-Bot/, false],

@@ -354,15 +354,99 @@ def test_a_folder_whose_drive_is_away_is_never_the_same_until_it_is_back(platfor
     assert waiting.went.wait(10)
 
 
-def test_what_a_turn_waits_on_a_drive_that_does_not_answer_is_short(folder, monkeypatch):
+def test_a_page_reading_the_folder_never_makes_a_turn_miss_it(platform, folder, monkeypatch):
+    """Pages look at the same folder all the time: also as a turn ends and the message waiting behind it starts."""
+    isdir, looks, over = resources.os.path.isdir, [], threading.Event()
+
+    def slow(path):
+        if path != folder.saved.path:
+            return isdir(path)
+        looks.append(path)
+        over.wait(0.3)  # A disk that takes its time, well within the limit.
+        return isdir(path)
+
+    waiting = Waiting(platform, folder)
+    monkeypatch.setattr(resources.os.path, "isdir", slow)
+    binding, scopes = folder.bound.bindings[0], []
+
+    def page():
+        while not over.is_set():
+            scopes.append(resources.write_scope(binding))
+            client_queue.read_queue(platform, "conversation-a", waiting=True)
+
+    with ThreadPoolExecutor(8) as pages:
+        reading = [pages.submit(page) for _ in range(8)]
+        try:
+            waiting.ends_its_turn()
+            assert waiting.went.wait(20)
+        finally:
+            over.set()
+        assert all(page.result(20) is None for page in reading)
+    assert set(scopes) == {resources.write_scope(binding)} and "" not in scopes
+    assert len(looks) < len(scopes)  # One look for all who ask while it is out.
+
+
+def test_only_a_look_past_its_limit_answers_at_once(folder, monkeypatch):
     import time
-    answers = threading.Event()
+    answers, binding = threading.Event(), folder.bound.bindings[0]
+    monkeypatch.setattr(resources, "_LOOK_SECONDS", 1.0)
     monkeypatch.setattr(resources.os.path, "isdir", lambda path: answers.wait(20))
     started = time.monotonic()
-    assert resources.write_place(folder.bound.bindings[0])["leads_to"] is None
-    assert resources.write_place(folder.bound.bindings[0])["leads_to"] is None  # The first look is still out.
-    assert time.monotonic() - started < 10
+    with ThreadPoolExecutor(4) as readers:
+        assert not any(place["leads_to"] for place in readers.map(resources.write_place, [binding] * 4))
+    asked = time.monotonic()
+    assert asked - started >= 1
+    assert resources.write_place(binding)["leads_to"] is None
+    assert time.monotonic() - asked < 0.5
     answers.set()
+
+
+@pytest.mark.parametrize("meanwhile", ["nothing else", "other settings"])
+def test_a_new_message_to_a_folder_whose_disk_was_asleep_goes_when_all_else_is_the_same(
+        platform, folder, monkeypatch, meanwhile):
+    from row_bot.application import attachment_context
+    real, isdir = attachment_context.prepared_attachments, resources.os.path.isdir
+    awake = threading.Event()
+    monkeypatch.setattr(resources, "_LOOK_SECONDS", 0.2)
+    monkeypatch.setattr(resources.os.path, "isdir", lambda path: isdir(path) and (
+        path != folder.saved.path or awake.wait(20)))
+
+    @contextmanager
+    def wakes(*args, **kwargs):
+        looks = list(resources._LOOKS.values())
+        awake.set()
+        assert all(look.over.wait(10) for look in looks)
+        monkeypatch.setattr(resources, "_LOOK_SECONDS", 10)
+        if meanwhile == "other settings":
+            folder.change({"sandbox_network": "on"})
+        with real(*args, **kwargs) as value:
+            yield value
+
+    with monkeypatch.context() as patch:
+        patch.setattr(attachment_context, "prepared_attachments", wakes)
+        if meanwhile == "other settings":
+            fake = ScriptedAgentStream(completed("asleep"))
+            platform.stream_factory = fake.stream
+            receipt = send(platform, folder)
+            assert platform.registry.get(receipt["execution_id"]).producer_done.wait(10)
+            assert not fake.calls
+            return
+        waiting = Waiting(platform, folder)
+    # What was written behind it waits on the place found since, and goes on.
+    waiting.ends_its_turn()
+    assert waiting.went.wait(10)
+
+
+def test_a_waiting_message_written_when_the_folder_could_not_be_found_says_where_it_leads_now(platform, folder):
+    folder.is_away()
+    waiting = Waiting(platform, folder)
+    folder.is_back()
+    waiting.ends_its_turn().stays()
+    change, = waiting.item.stopped.changes
+    assert (waiting.item.stopped.reason, change.part, change.before) == ("changed", "leads_to", "")
+    assert change.now.endswith("one")
+    waiting.press(waiting.item.stopped.shown)
+    assert waiting.went.wait(10)
 
 
 def test_a_repositorys_sign_in_is_never_kept_or_shown(folder):
