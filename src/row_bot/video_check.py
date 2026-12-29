@@ -37,6 +37,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 from statistics import median
+from textwrap import shorten
 from typing import Any
 
 from row_bot.video_editing import (
@@ -648,7 +649,7 @@ SKIP_QUESTION = (
     "CUT: the video changes to another shot or another picture\n"
     "WORDS: only words or a graphic laid over the picture came, went or changed\n"
     "FINE: anything else a viewer would expect, such as a flash or a light going on\n"
-    "After JUMP, say in a few words what jumps and from where to where."
+    "After JUMP, say in at most 12 words what jumps and from where to where, without naming the images."
 )
 MOVING_QUESTION = (
     "These are four frames of one video, one right after the other: images 1 to 4. The picture moves all the time. "
@@ -659,7 +660,7 @@ MOVING_QUESTION = (
     "CUT: from 2 to 3 the video changes to another shot or another picture\n"
     "WORDS: only words or a graphic laid over the picture came, went or changed\n"
     "FINE: it moves about as far in each step, or anything else a viewer would expect, such as a flash\n"
-    "After JUMP, say in a few words what jumps and from where to where."
+    "After JUMP, say in at most 12 words what jumps and from where to where, without naming the images."
 )
 
 
@@ -766,7 +767,7 @@ def skip_looks(ffmpeg: Any, path: Path, render: Render | None, measures: Measure
             logger.info("Two frames of a finished video couldn't be compared", exc_info=True)
         said = re.match(r"\W*(JUMP|CUT|WORDS|FINE)\b\W*(.*)", answer, re.IGNORECASE | re.DOTALL)
         if said is not None and said.group(1).upper() == "JUMP":
-            what = " ".join(said.group(2).split())[:160].rstrip(" .")
+            what = shorten(said.group(2), 160, placeholder="…").rstrip(" .")
             found.append(Finding(f"Check {_at(render, after)}: the picture jumps from one frame to the next (measured)"
                                  f"{': ' + what if what else ''}.{_same_in_file(ffmpeg, render, after, dict(measures.steps)[after])}", fix=False))
         elif said is None and render is not None and any(abs(after - moment) < 0.1 for moment in strong):
