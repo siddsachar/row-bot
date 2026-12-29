@@ -76,6 +76,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   what waited once the folder is back or you choose where it is now.
 - **Settings save while Row-Bot works** - a switch pressed after a document had been read or a memory saved in the
   background was refused with "Settings changed after you opened them". Only a setting someone changed says that now.
+- **A document's page after you correct it** - **Edit summary** is one text box, and the page shows the new text at
+  once. **Read saved documents** goes away once they are read, and the count leaves out removed and skipped ones.
 - **What you write in the Markdown copy stays** - after **Sync vault edits**, the next export could replace text you
   had written in an article. Your text now stays. An article with an edit Row-Bot can't save is left exactly as you
   wrote it, not synced, and the sync says why.
