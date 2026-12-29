@@ -34,11 +34,16 @@ FILES = ["answer.md", "summary.json", "trajectory.json"]
 
 
 @pytest.fixture
-def let_go() -> Iterator[threading.Event]:
-    """What the endpoint or the tool of a test waits for: set when the test is over."""
+def let_go(monkeypatch) -> Iterator[threading.Event]:
+    """What the endpoint or the tool of a test waits for: set when the test is over. The run it held then ends before
+    another test starts: while it goes on, this process counts as one with nobody to ask."""
     event = threading.Event()
     yield event
     event.set()
+    for thread in threading.enumerate():
+        if thread.name.startswith("row-bot-run"):
+            thread.join(30)
+            assert not thread.is_alive(), thread.name
 
 
 def _send(name: str = "SIGTERM") -> None:
