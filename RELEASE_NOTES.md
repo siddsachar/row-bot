@@ -278,6 +278,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   blink, and the docked Buddy shows a turn's progress as it happens.
 - **Quit in the middle of a reply** - open Row-Bot again and the chat says "The response was interrupted", with
   **Resume** to go on from the words it had. Before, your question stood there with nothing under it.
+- **A waiting message stays until you send it** - if Row-Bot stopped just as it was about to send a message you had
+  waiting, or couldn't save it to the chat, the message locked or disappeared after a restart. It now stays above the
+  message box until you send, edit or discard it. Thanks to @Dripping5384. (#2132)
 - **Tidier names, tables and charts** - a new chat's first name no longer shows Markdown marks such as `**`, a table's
   pinned first column has a visible edge, and an untitled chart with several series no longer heads itself with their
   names.
