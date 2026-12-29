@@ -479,7 +479,8 @@ def _is_user(entity: dict) -> bool:
 def _active(entity: dict) -> bool:
     from row_bot.memory_evolution import get_properties, normalize_status
 
-    return normalize_status(get_properties(entity).get("status")) not in {"archived", "superseded"}
+    # One that waits for the person's review is theirs to decide on: no model reads it, and nothing changes it.
+    return normalize_status(get_properties(entity).get("status")) not in {"archived", "superseded", "needs_review"}
 
 
 def _is_lesson(entity: dict) -> bool:
@@ -1089,14 +1090,15 @@ def _enrich_prompt(entity: dict, excerpts: list[str], scopes: project_memory.Sco
     """The enrichment prompt: the entity, its known relations and the conversation excerpts. A relation to a memory
     that not every chat recalling this one may recall is left out: the description could name it."""
     import row_bot.knowledge_graph as kg
+    from row_bot.memory_evolution import on_hold
     from row_bot.prompts import DREAM_ENRICH_PROMPT
 
     # Build relationship context so the LLM knows entity boundaries
     rel_lines = []
     scopes = scopes or project_memory.Scopes()
     try:
-        rels = [r for r in kg.get_relations(entity["id"])
-                if scopes.seen_wherever(entity, kg.get_entity(r["peer_id"]) or {})]
+        links = [(r, kg.get_entity(r["peer_id"]) or {}) for r in kg.get_relations(entity["id"])]
+        rels = [r for r, peer in links if scopes.seen_wherever(entity, peer) and not on_hold(peer)]
         for r in rels[:10]:
             arrow = "→" if r["direction"] == "outgoing" else "←"
             rel_lines.append(f"  {arrow} {r['relation_type']} → {r['peer_subject']}")
