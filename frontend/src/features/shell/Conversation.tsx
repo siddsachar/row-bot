@@ -1408,7 +1408,11 @@ export default function Conversation({
             setComposerSnapshot(value);
         })
         .catch((cause) => {
-          if (!abort.signal.aborted) setError(clientError(cause).message);
+          if (abort.signal.aborted) return;
+          const problem = clientError(cause);
+          // Nobody asked for this read, and it goes again with the next change or once the line is back. A line
+          // that stays down has its own notice, and what the person pressed says so itself.
+          if (problem.code !== 'network_unavailable') setError(problem.message);
         });
     }, 240);
     return () => {

@@ -1,5 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { expect, onlyInChromium, test } from './evidence';
+import { fixtureHeaders } from './surface-helpers';
 import { blockFixtureServiceWorkers } from './unified-helpers';
 
 const ANDROID =
@@ -24,6 +25,21 @@ export function onPhone(phone: (typeof PHONES)[number]): void {
     ({ browserName }) => browserName === 'firefox',
     'Firefox has no mobile emulation',
   );
+}
+
+/**
+ * After a test that used a "c1 … fixture" message: its replies finish and its
+ * cards are answered no, also when it failed halfway. A card left waiting on
+ * the shared server fails later specs. The page is left first: one still open
+ * would read a card that is answered now, and get an error.
+ */
+export async function clearPhoneFixture(page: Page): Promise<void> {
+  await page.context().setOffline(false);
+  await page.goto('about:blank');
+  const response = await page.request.post('/__phone_c1_fixture/clear', {
+    headers: fixtureHeaders(),
+  });
+  expect(response.ok(), await response.text()).toBe(true);
 }
 
 /**
