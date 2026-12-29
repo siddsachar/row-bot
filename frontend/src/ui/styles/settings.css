@@ -187,9 +187,10 @@
 }
 /* A long result shortens where it is found, not its name (U102). */
 .settings-search-results a > small {
-  flex: 0 999 auto;
+  flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
+  text-align: end;
   text-overflow: ellipsis;
 }
 .settings-no-results {
