@@ -269,7 +269,8 @@ def list_apps(query: str = "") -> dict:
     if len(query) > 256:
         raise ClientPlatformError("invalid_integration_query")
     wanted = query.casefold().strip()
-    known = sorted((app for app in apps.catalog()[0].values() if catalog.matches(query, apps.text(app))),
+    known = sorted((app for app in apps.catalog()[0].values()
+                    if not app.company and catalog.matches(query, apps.text(app))),
                    key=lambda app: (wanted != app.name.casefold(), app.featured_rank or 1_000_000, app.name.casefold()))
     return {"schema_version": 1, "items": [app.view() for app in known]}
 
