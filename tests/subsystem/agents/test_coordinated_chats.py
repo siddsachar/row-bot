@@ -701,8 +701,12 @@ def test_a_started_chat_works_in_the_same_code_folder_or_in_its_own_copy(chats, 
     from row_bot.developer import storage
     from row_bot.developer.storage import add_or_update_local_workspace, get_workspace
     from row_bot.thread_cleanup import delete_thread
+    from row_bot.tools import approval_gate
     from row_bot.tools.linked_conversations_tool import _start
 
+    level, cards, answer = "block", [], [False]
+    monkeypatch.setattr(approval_gate, "current_approval_mode", lambda: level)
+    monkeypatch.setattr(approval_gate, "_interrupt", lambda card: cards.append(card) or answer[0])
     monkeypatch.setattr(storage, "DEVELOPER_DIR", tmp_path / "developer")
     monkeypatch.setattr(storage, "WORKSPACES_PATH", tmp_path / "developer" / "workspaces.json")
     folder = tmp_path_factory.mktemp("s") / "site"  # Short: Git limits a worktree's path on Windows.
@@ -716,22 +720,39 @@ def test_a_started_chat_works_in_the_same_code_folder_or_in_its_own_copy(chats, 
     chats.model.replies = {"Menu": [says("Done.")], "Footer": [says("Done.")]}
     chats.as_tool_of(HERE)
 
+    # A copy makes a folder and a branch: refused on Block, and one card on Ask before anything starts.
+    refused = _start("Header", "Write the header.", report=False, own_copy=True)
+    assert refused.startswith("BLOCKED: ") and "is on Block" in refused and not cards
+    level = "approve"
+    chats.linked._STARTS["turn"] = chats.linked.MAX_STARTS_PER_TURN
+    assert "A turn starts at most" in _start("Header", "Write the header.", report=False, own_copy=True) and not cards
+    chats.linked._STARTS.clear()
+    assert "nothing was started" in _start("Header", "Write the header.", report=False, own_copy=True)
+    [card] = cards
+    assert card["question"] == "Start “Header” in its own copy of site?"
+    assert str(folder.parent / ".row-bot-worktrees") in card["description"]
+    assert not (folder.parent / ".row-bot-worktrees").exists() and not chats.linked.links(HERE)
+    answer[0] = True
+
     with monkeypatch.context() as without_git:
         without_git.setenv("PATH", str(tmp_path))
         refused = _start("Header", "Write the header.", report=False, own_copy=True)
     assert "Git isn't installed on this computer." in refused
 
+    cards.clear()
     same = chats.linked.start("Menu", "Write the menu.", report=False)["conversation_id"]
-    answer = json.loads(_start("Footer", "Write the footer.", report=False, own_copy=True))
-    own = answer["conversation_id"]
+    assert not cards, "a chat in the same folder makes nothing there"
+    started = json.loads(_start("Footer", "Write the footer.", report=False, own_copy=True))
+    own = started["conversation_id"]
     settle(chats.platform, same, own)
+    assert len(cards) == 1
 
     [shared], [copied] = list_bindings(same).bindings, list_bindings(own).bindings
     assert shared.resource_id == workspace.id
     copy = get_workspace(copied.resource_id)
     assert copy.path != workspace.path and (Path(copy.path) / "index.html").is_file()
     branch = git(copy.path, "branch", "--show-current")
-    assert branch and answer["own_copy"] == {"folder": copy.path, "branch": branch}
+    assert branch and started["own_copy"] == {"folder": copy.path, "branch": branch}
 
     # Deleting the chat never takes work with it: its folder stays while something in it isn't committed.
     deleted = delete_thread(own)

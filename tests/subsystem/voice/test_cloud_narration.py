@@ -12,7 +12,7 @@ pytestmark = pytest.mark.subsystem
 
 @pytest.fixture
 def eleven(monkeypatch, tmp_path):
-    """The person chose ElevenLabs' George in Settings › Voice, with their key saved."""
+    """The person chose ElevenLabs' Eldrin in Settings › Voice, with their key saved."""
     monkeypatch.setattr(sound, "_pronunciations_path", lambda: tmp_path / "pronunciations.json")
     with elevenlabs.chosen(monkeypatch) as fake:
         yield fake
@@ -21,9 +21,9 @@ def eleven(monkeypatch, tmp_path):
 def test_the_chosen_voice_says_a_file_in_the_persons_pronunciations(eleven):
     speech = sound.speak("Meet Qwen in Row-Bot 5.6.0.", pronunciations={"Qwen": "Kwen"}, cloud_agreed=True)
 
-    assert eleven.asked == [{"voice": "JBFqnCBsd6RMkjVDRZzb", "text": "Meet Kwen in Row Bot 5 point 6 point 0.",
+    assert eleven.asked == [{"voice": "6WwXjDDEMyNmFG95zycZ", "text": "Meet Kwen in Row Bot 5 point 6 point 0.",
                              "model": "eleven_flash_v2_5", "speed": 1, "key": elevenlabs.KEY}]
-    assert speech.voice == "ElevenLabs George"
+    assert speech.voice == "ElevenLabs Eldrin"
     assert speech.seconds == pytest.approx(elevenlabs.seconds_of(eleven.words[0]), abs=0.01)
 
 
