@@ -173,9 +173,7 @@ it('names the memory as it is now and opens it in the editor with Edit', async (
     within(chip).getByRole('button', { name: "Edit 'Vegetarian since 2019'" }),
   );
 
-  expect(await screen.findByRole('dialog')).toHaveAccessibleName(
-    'Edit knowledge',
-  );
+  expect(await screen.findByRole('dialog')).toHaveAccessibleName('Edit memory');
   expect(editorController.knowledgeEditor).toHaveBeenCalledWith('3f2a9c1b7d4e');
   expect(await screen.findByRole('textbox', { name: 'Subject' })).toHaveValue(
     'Vegetarian',

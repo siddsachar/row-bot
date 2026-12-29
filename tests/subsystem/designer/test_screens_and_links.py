@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import html as html_text
+import json
 import re
 
 import pytest
@@ -92,6 +93,27 @@ def test_a_link_leads_to_the_screen_as_its_page_has_it_and_an_element_has_one(si
     assert "data-row-bot-transition" not in site.pages[0].html
     assert [(item.source_route, item.target) for item in site.interactions] == [("home", "contact")]
     assert tool._set_interaction("home", "#go", "toggle_state").startswith("Error: toggle_state needs a target")
+
+
+def test_a_screen_that_isnt_there_is_answered_with_the_ones_that_are(site):
+    there = "not found. The screens are 'home' (Home), 'plans' (Plans), 'contact' (Contact)."
+    for answer in (tool._link_screens("home", "#go", "thank-you"), tool._link_screens("start", "#go", "plans"),
+                   tool._set_interaction("home", "#go", "navigate", "thank-you"),
+                   tool._set_interaction("start", "#go", "navigate", "plans"), tool._preview_screen("thank-you"),
+                   tool._reorder_routes(["home", "plans", "thank-you"])):
+        assert answer.startswith("Error: ") and answer.endswith(there)
+
+
+@pytest.mark.parametrize("mode", ["landing", "deck"])
+def test_a_new_page_and_the_project_name_the_routes_links_use(site, mode):
+    site.mode = mode
+    added = tool._add_page("<html><body><h1>Thanks</h1></body></html>", "Thank you")
+    listed = [page.get("route_id") for page in json.loads(tool._get_project())["pages"]]
+    if mode == "deck":  # Its pages aren't linked.
+        assert "route_id" not in added and set(listed) == {None}
+        return
+    assert listed == [page.route_id for page in site.pages] and f"route_id='{listed[-1]}'" in added
+    assert tool._link_screens("home", "#go", listed[-1]).startswith("Linked ")
 
 
 def test_reordering_never_drops_a_screen(site):

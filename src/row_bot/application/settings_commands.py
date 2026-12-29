@@ -29,7 +29,7 @@ from row_bot.voice import cloud_speech
 from row_bot.runtime import admissions
 
 from . import settings_downloads
-from .settings_snapshot import read_settings_snapshot
+from .settings_snapshot import read_settings_snapshot, same_revision
 
 _PAGES = {
     "voice",
@@ -492,7 +492,8 @@ def review_settings_update(
     # The review names the page that asked; the change is the saving page's, on either page.
     requested_page, page = page, intent["page"]
     current = read_settings_snapshot(validate=validate)
-    if current["revision"] != settings_revision:
+    deletes_trackers = page == "tracker" and field in {"delete_all", "delete_tracker"}
+    if not same_revision(current["revision"], settings_revision, trackers=deletes_trackers):
         raise SettingsCommandError("settings_changed", current["revision"])
     if (page, field) == ("system", "workspace.folder_grant"):
         if resolve_folder_grant is None:
@@ -866,7 +867,7 @@ def _delete_tracker(
         connection.execute("BEGIN IMMEDIATE")
         validate()
         current = read_settings_snapshot(validate=validate)
-        if current["revision"] != settings_revision:
+        if not same_revision(current["revision"], settings_revision, trackers=True):
             raise SettingsCommandError("settings_changed", current["revision"])
         _saved_tracker(current, tracker_id)
         connection.execute("DELETE FROM entries WHERE tracker_id = ?", (tracker_id,))
@@ -905,7 +906,7 @@ def _clear_tracker_data(
         connection.execute("BEGIN IMMEDIATE")
         validate()
         current = read_settings_snapshot(validate=validate)
-        if current["revision"] != settings_revision:
+        if not same_revision(current["revision"], settings_revision, trackers=True):
             raise SettingsCommandError("settings_changed", current["revision"])
         tables = {
             str(row[0])

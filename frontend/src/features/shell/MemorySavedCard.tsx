@@ -5,6 +5,7 @@ import { useOptionalRuntime } from '../../runtime';
 import { useOverlay } from '../../ui/overlays';
 import { IconButton } from '../../ui/primitives';
 import KnowledgeEditorDialog from '../knowledge/KnowledgeEditorDialog';
+import { watchForgotten } from '../knowledge/forget-by-source';
 import type { KnowledgeSessions } from '../knowledge/knowledge-sessions';
 
 /** What the save did, as its step's result says (G1). */
@@ -44,6 +45,8 @@ export function MemorySavedCard({
   const [note, setNote] = useState('');
   const [editing, setEditing] = useState(false);
   const [reload, setReload] = useState(0);
+  // Forgotten or brought back from the chat's menu: say so without a reload (U79).
+  useEffect(() => watchForgotten(() => setReload((value) => value + 1)), []);
   useEffect(() => {
     if (!controller) return;
     const abort = new AbortController();
@@ -52,12 +55,14 @@ export function MemorySavedCard({
         if (abort.signal.aborted || !detail) return;
         if (detail.availability === 'missing')
           setCurrent({ exists: false, subject: '', revision: '' });
-        else if (detail.availability === 'available')
+        else if (detail.availability === 'available') {
           setCurrent({
             exists: true,
             subject: detail.subject,
             revision: detail.revision,
           });
+          setState((value) => (value === 'forgotten' ? 'idle' : value));
+        }
       },
       () => undefined,
     );

@@ -73,6 +73,11 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **No false warning under the Markdown copy** - Settings › Memory & documents no longer asks you to choose the folder
   again each time you open it. On this computer it says whether edits of yours wait to be synced, and the number of
   articles counts those Row-Bot wrote, without its own lists or notes of yours in the same folder.
+- **A moved vault folder is never made again empty** - with the folder missing, saving a memory made a new empty one
+  under the old name, and the warning went away. Row-Bot now writes nothing there, keeps the warning, and writes
+  what waited once the folder is back or you choose where it is now.
+- **Settings save while Row-Bot works** - a switch pressed after a document had been read or a memory saved in the
+  background was refused with "Settings changed after you opened them". Only a setting someone changed says that now.
 - **What you write in the Markdown copy stays** - after **Sync vault edits**, the next export could replace text you
   had written in an article. Your text now stays. An article with an edit Row-Bot can't save is left exactly as you
   wrote it, not synced, and the sync says why.
@@ -418,6 +423,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Chat at once with a server you just added** - a first message to a model Row-Bot has not checked yet waits for the
   check instead of being refused, and the server shows everywhere without a reload. **Tool calling: On** or **Off** now
   counts over what the check saw.
+- **Use any model on your own server** - when a server lists several models, the catalog in Settings › Models says which
+  ones are **Not checked yet**. You can star one or make it your main model, and **Check** checks just that one.
 - **A clearer first run** - choosing a model at first run opens your first chat with one suggestion, "What can you do
   for me?", and Setup Center says "Every area is optional." The **On this computer** card names Ollama only when it is
   installed or running.

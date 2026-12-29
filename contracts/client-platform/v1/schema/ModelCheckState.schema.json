@@ -1,0 +1,28 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "check": {
+      "const": "running",
+      "default": "running",
+      "title": "Check",
+      "type": "string"
+    },
+    "model_ref": {
+      "maxLength": 647,
+      "minLength": 1,
+      "title": "Model Ref",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "model_ref"
+  ],
+  "title": "ModelCheckState",
+  "type": "object"
+}

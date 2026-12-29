@@ -1299,6 +1299,7 @@ async def _run_startup_sequence():
         from row_bot.tasks import _get_scheduler
         with _startup_phase("kept_copies_sweep_scheduler"):
             kept_copies.schedule(_get_scheduler())
+            kept_copies.schedule_vault_work(_get_scheduler())
     except Exception as exc:
         logger.warning("Could not schedule the clean-up of kept copies: %s", exc)
 

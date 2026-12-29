@@ -100,6 +100,99 @@ function show(props = fixture()) {
   return props;
 }
 
+const unchecked: CachedModelPage['items'][number] = {
+  ...row,
+  provider_id: 'custom_openai_lab',
+  model_id: 'second',
+  selection_ref: 'model:custom_openai_lab:second',
+  display_name: 'second',
+  provider_display_name: 'Lab server',
+  runtime_ready: false,
+  runtime_mode: '',
+  favourite_rank: null,
+  check: 'waiting',
+};
+
+it("says a server's model is not checked yet, and checks only it", async () => {
+  const props = fixture(page([unchecked]));
+  const checkModel = vi.fn(async (ref: string) => ({
+    schema_version: 1 as const,
+    model_ref: ref,
+    check: 'running' as const,
+  }));
+  Object.assign(props.controller, { checkModel });
+  const view = render(
+    <ModelCatalog {...props} provider="custom_openai_lab" defaults={{}} />,
+  );
+  expect(await screen.findByText(/Not checked yet/)).toBeVisible();
+  expect(screen.queryByText(/Unavailable/)).toBeNull();
+  // It can be starred and made the main model before its check.
+  expect(
+    screen.getByRole('button', { name: 'Add second to your models' }),
+  ).toBeEnabled();
+  expect(
+    screen.getByRole('button', { name: 'Make second the main model' }),
+  ).toBeEnabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Check second' }));
+  expect(await screen.findByText(/Checking…/)).toBeVisible();
+  expect(checkModel.mock.calls).toEqual([['model:custom_openai_lab:second']]);
+
+  // The check ended: the list is read again, and stays on screen meanwhile.
+  vi.mocked(props.controller.modelCatalogPage).mockResolvedValue(
+    page([
+      { ...unchecked, check: '', runtime_ready: true, runtime_mode: 'agent' },
+    ]),
+  );
+  view.rerender(
+    <ModelCatalog
+      {...props}
+      provider="custom_openai_lab"
+      defaults={{}}
+      refreshSignal={1}
+    />,
+  );
+  expect(screen.getByText('second')).toBeVisible();
+  expect(await screen.findByText(/Agent-ready/)).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Check second' })).toBeNull();
+});
+
+it('says so when the server did not answer the check', async () => {
+  const props = fixture(page([unchecked]));
+  Object.assign(props.controller, { checkModel: vi.fn(async () => ({})) });
+  const view = render(
+    <ModelCatalog {...props} provider="custom_openai_lab" defaults={{}} />,
+  );
+  fireEvent.click(await screen.findByRole('button', { name: 'Check second' }));
+  await screen.findByText(/Checking…/);
+  view.rerender(
+    <ModelCatalog
+      {...props}
+      provider="custom_openai_lab"
+      defaults={{}}
+      refreshSignal={1}
+    />,
+  );
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    "Row-Bot couldn't check second: its server didn't answer in time.",
+  );
+  expect(screen.getByRole('button', { name: 'Check second' })).toBeEnabled();
+});
+
+it('offers a failed model its check again, and no other choice', async () => {
+  render(
+    <ModelCatalog
+      {...fixture(page([{ ...unchecked, check: 'failed' }]))}
+      provider="custom_openai_lab"
+      defaults={{}}
+    />,
+  );
+  expect(await screen.findByText(/Didn't pass Row-Bot's check/)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Check second' })).toBeEnabled();
+  expect(
+    screen.getByRole('button', { name: 'Make second the main model' }),
+  ).toBeDisabled();
+});
+
 it('shows provider counts first and loads 80-row pages only after a provider opens', async () => {
   const eighty = Array.from({ length: 80 }, (_, index) => ({
     ...row,
@@ -280,6 +373,84 @@ it('offers a reload only after the bounded catalog cursor expires', async () => 
   expect(
     screen.queryByRole('button', { name: 'Reload catalog results' }),
   ).not.toBeInTheDocument();
+});
+
+it('shows more only from the new list while the old one is read again', async () => {
+  const props = fixture();
+  let answer: (value: CachedModelPage) => void = () => undefined;
+  const second = { ...row, selection_ref: 'model:codex:b', display_name: 'B' };
+  const read = vi
+    .spyOn(props.controller, 'modelCatalogPage')
+    .mockResolvedValueOnce(page([row], 'old'))
+    .mockRejectedValueOnce({ code: 'cursor_expired' })
+    .mockImplementationOnce(() => new Promise((done) => (answer = done)))
+    .mockResolvedValueOnce(page([second]));
+  render(<ModelCatalog {...props} provider="codex" defaults={{}} />);
+  const more = () => screen.getByRole('button', { name: 'Show more models' });
+  await screen.findByText('GPT-6-Astra');
+  fireEvent.click(more());
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Reload catalog results' }),
+  );
+  // The old rows stay on screen, but their cursor is gone.
+  expect(screen.getByText('GPT-6-Astra')).toBeVisible();
+  expect(more()).toBeDisabled();
+  await act(async () => answer(page([row], 'new')));
+  expect(more()).toBeEnabled();
+  expect(
+    screen.queryByRole('button', { name: 'Reload catalog results' }),
+  ).toBeNull();
+  fireEvent.click(more());
+  expect(await screen.findByText('B')).toBeVisible();
+  expect(read.mock.calls.map((call) => call[3])).toEqual([
+    undefined,
+    'old',
+    undefined,
+    'new',
+  ]);
+});
+
+it("keeps the reader's place when a check ends while more models load", async () => {
+  const second = { ...unchecked, check: 'running' as const };
+  const third = {
+    ...unchecked,
+    selection_ref: 'model:custom_openai_lab:third',
+    display_name: 'third',
+  };
+  const props = fixture();
+  const read = vi
+    .spyOn(props.controller, 'modelCatalogPage')
+    .mockResolvedValueOnce(page([row], 'two'))
+    .mockResolvedValueOnce(page([second], 'three'))
+    .mockImplementationOnce(() => new Promise(() => undefined));
+  const catalog = (signal: number) => (
+    <ModelCatalog
+      {...props}
+      provider="custom_openai_lab"
+      defaults={{}}
+      refreshSignal={signal}
+    />
+  );
+  const view = render(catalog(0));
+  await screen.findByText('GPT-6-Astra');
+  fireEvent.click(screen.getByRole('button', { name: 'Show more models' }));
+  await screen.findByText('second');
+  fireEvent.click(screen.getByRole('button', { name: 'Show more models' }));
+  expect(await screen.findByText('Loading more models…')).toBeVisible();
+
+  const checked = { ...second, check: '' as const, runtime_ready: true };
+  read
+    .mockResolvedValueOnce(page([row], 'two again'))
+    .mockResolvedValueOnce(page([checked], 'three again'))
+    .mockResolvedValueOnce(page([third]));
+  view.rerender(catalog(1));
+  await waitFor(() => expect(screen.queryByText(/Checking…/)).toBeNull());
+  expect(screen.getByText('second')).toBeVisible();
+  const more = screen.getByRole('button', { name: 'Show more models' });
+  expect(more).toBeEnabled();
+  fireEvent.click(more);
+  expect(await screen.findByText('third')).toBeVisible();
+  expect(read.mock.lastCall?.[3]).toBe('three again');
 });
 
 it("says what an empty list means: one provider's sheet or a search", async () => {

@@ -371,7 +371,8 @@ def _add_page(html: str, title: str, index: int = -1,
     # Navigate to the newly added page so the preview refreshes
     project.active_page = pos - 1
     save_project(project)
-    return f"Added page \"{title}\" at position {pos}. Total: {len(project.pages)} pages."
+    route = f" with route_id='{page.route_id}'" if project.mode in INTERACTIVE_PROJECT_MODES else ""
+    return f"Added page \"{title}\"{route} at position {pos}. Total: {len(project.pages)} pages."
 
 
 def approval_summary(tool_name: str, args: dict) -> str:
@@ -454,6 +455,7 @@ def _get_project() -> str:
         pages_summary.append({
             "index": i,
             "title": p.title,
+            **({"route_id": p.route_id} if project.mode in INTERACTIVE_PROJECT_MODES else {}),
             **({"changed_since_you_read_it": changed_by_words(project, p.route_id)} if p.route_id in unread else {}),
             "has_notes": bool(p.notes.strip()),
             "notes_word_count": len(p.notes.split()) if p.notes.strip() else 0,
@@ -1693,6 +1695,13 @@ def _find_page_by_route(project: DesignerProject, route_id: str) -> int:
     return -1
 
 
+def _no_screen(project: DesignerProject, route_id: str, what: str = "route") -> str:
+    """The error for a screen that isn't there, naming the ones that are."""
+    there = ", ".join(f"'{page.route_id}' ({page.title})" for page in project.pages[:30])
+    more = f", and {len(project.pages) - 30} more" if len(project.pages) > 30 else ""
+    return f"Error: {what} '{route_id}' not found. The screens are {there}{more}."
+
+
 @_changes
 def _set_mode(mode: str) -> str:
     """Change the project mode. No migration side effects — caller must be OK
@@ -1811,10 +1820,10 @@ def _link_screens(source_route: str, selector: str, target_route: str,
         return err
     src_idx = _find_page_by_route(project, source_route)
     if src_idx < 0:
-        return f"Error: source route '{source_route}' not found."
+        return _no_screen(project, source_route, "source route")
     target_idx = _find_page_by_route(project, target_route)
     if target_idx < 0:
-        return f"Error: target route '{target_route}' not found."
+        return _no_screen(project, target_route, "target route")
     # As the pages have them: a link finds its screen by its exact id.
     source_route, target_route = project.pages[src_idx].route_id, project.pages[target_idx].route_id
     action_value = f"navigate:{target_route}"
@@ -1857,11 +1866,11 @@ def _set_interaction(source_route: str, selector: str, action: str,
         )
     src_idx = _find_page_by_route(project, source_route)
     if src_idx < 0:
-        return f"Error: source route '{source_route}' not found."
+        return _no_screen(project, source_route, "source route")
     if action == "navigate":
         target_idx = _find_page_by_route(project, target)
         if target_idx < 0:
-            return f"Error: navigate target route '{target}' not found."
+            return _no_screen(project, target, "navigate target route")
         target = project.pages[target_idx].route_id
     elif not (target or "").strip():
         return f"Error: {action} needs a target ({'a state key' if action == 'toggle_state' else 'an asset id'})."
@@ -1896,7 +1905,7 @@ def _preview_screen(route_id: str) -> str:
         return err
     idx = _find_page_by_route(project, route_id)
     if idx < 0:
-        return f"Error: route '{route_id}' not found."
+        return _no_screen(project, route_id)
     project.active_page = idx
     save_project(project)
     return f"Switched preview to route '{route_id}' (page {idx + 1})."
@@ -1923,7 +1932,7 @@ def _reorder_routes(route_ids: list[str]) -> str:
     new_pages = []
     for rid in wanted:
         if rid not in lookup:
-            return f"Error: route '{rid}' not found."
+            return _no_screen(project, rid)
         new_pages.append(project.pages[lookup[rid]])
     if len(new_pages) != len(project.pages):
         return "Error: route_ids must reference every existing page exactly once."
@@ -2122,7 +2131,8 @@ class DesignerTool(BaseTool):
                 func=_export,
                 name="designer_export",
                 description=(
-                    "Export the designer project. Input: format ('pdf', 'pptx', 'html', or 'png'), "
+                    "Export the design as a file for the person, a web page included. "
+                    "Input: format ('pdf', 'pptx', 'html', or 'png'), "
                     "optional pages range, optional mode ('screenshot' or 'structured' for pptx)."
                 ),
             ),
@@ -2130,7 +2140,8 @@ class DesignerTool(BaseTool):
                 func=_publish_link,
                 name="designer_publish_link",
                 description=(
-                    "Publish the current design as a self-contained HTML link served by Row-Bot. "
+                    "Publish the design as a page at a link, served by Row-Bot, when the person asks for a link or "
+                    "to publish it. A web page as a file: designer_export. "
                     "Input: optional pages range when you want to publish only part of the deck."
                 ),
             ),

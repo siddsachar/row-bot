@@ -3976,6 +3976,9 @@ export class HttpTransport implements ClientTransport {
   ) {
     return wire.updateModelVisibility(this.base, this.session(), body, signal);
   }
+  checkModel(body: wire.ModelCheckRequest, signal?: AbortSignal) {
+    return wire.checkModel(this.base, this.session(), body, signal);
+  }
   agentRuntimeSettings(signal?: AbortSignal) {
     return wire.getAgentRuntimeSettings(this.base, this.session(), signal);
   }

@@ -82,6 +82,9 @@ class CachedModelRow:
     # It runs on this computer and has its own settings sheet (U1): Ollama, Run on this computer or a server
     # the person runs; never Learning's personal models.
     local_settings: bool = False
+    # On a catalog page, a model of a server the person added that isn't ready: its own check hasn't run,
+    # runs now, or found that it can't be used (U68).
+    check: Literal["", "waiting", "running", "failed"] = ""
 
 
 @dataclass(frozen=True)
@@ -399,7 +402,26 @@ def list_cached_models(
     end = min(len(matches), offset + limit)
     next_cursor = base64.urlsafe_b64encode(json.dumps([snapshot.revision, provider_id, query, end] + ([surface] if surface else [])).encode()).decode() if end < len(matches) else None
     return CachedModelPage(1, snapshot.revision, snapshot.generated_at, snapshot.freshness,
-                           _marked(matches[offset:end]), len(matches), next_cursor)
+                           _marked(_with_check(matches[offset:end]) if readiness else matches[offset:end]),
+                           len(matches), next_cursor)
+
+
+def _with_check(rows: tuple[CachedModelRow, ...]) -> tuple[CachedModelRow, ...]:
+    """A page's rows with what each model's own check says now (never part of the revision)."""
+    from row_bot.providers import custom
+    from row_bot.providers.model_catalog import CUSTOM_ENDPOINT_CHECK_FAILED_REASON
+
+    def check(row: CachedModelRow) -> str:
+        waits = waits_for_first_check(row)
+        if not waits and row.status_reason != CUSTOM_ENDPOINT_CHECK_FAILED_REASON:
+            return ""
+        if custom.is_being_checked(row.provider_id, row.model_id):
+            return "running"
+        if not custom.can_check(row.provider_id, row.model_id):
+            return ""
+        return "waiting" if waits else "failed"
+
+    return tuple(replace(row, check=check(row)) for row in rows)
 
 
 def _marked(rows: tuple[CachedModelRow, ...]) -> tuple[CachedModelRow, ...]:
