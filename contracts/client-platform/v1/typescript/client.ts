@@ -2049,6 +2049,7 @@ export type DocumentQueueItem = {
   "index_total": number | null;
   "name": string;
   "pause_requested": boolean;
+  "reason"?: "restarted" | "changed" | "approval" | "saving" | "other_process" | null;
   "revision": string;
   "stage": string | null;
   "status": string;
@@ -15016,6 +15017,7 @@ const wireDefs: Record<string, any> = {
 "index_total": {"anyOf":[{"maximum":9007199254740991,"minimum":0,"type":"integer"},{"type":"null"}],"title":"Index Total"},
 "name": {"maxLength":256,"title":"Name","type":"string"},
 "pause_requested": {"title":"Pause Requested","type":"boolean"},
+"reason": {"anyOf":[{"enum":["approval","changed","other_process","restarted","saving"],"type":"string"},{"type":"null"}],"default":null,"title":"Reason"},
 "revision": {"pattern":"^[0-9a-f]{64}$","title":"Revision","type":"string"},
 "stage": {"anyOf":[{"maxLength":64,"type":"string"},{"type":"null"}],"title":"Stage"},
 "status": {"maxLength":64,"minLength":1,"title":"Status","type":"string"},

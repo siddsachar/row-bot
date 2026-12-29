@@ -190,6 +190,63 @@ def test_a_processing_copy_stays_while_the_kept_source_isnt_whole(library, damag
     assert folder.is_dir()
 
 
+@pytest.fixture
+def vault(tmp_path, monkeypatch):
+    """The wiki vault, on, in a folder of its own."""
+    import row_bot.wiki_vault as wiki_vault
+
+    monkeypatch.setattr(wiki_vault, "_CONFIG_PATH", tmp_path / "wiki_config.json")
+    wiki_vault.set_vault_path(str(tmp_path / "vault"))
+    wiki_vault.set_enabled(True)
+    monkeypatch.setattr(wiki_vault, "is_enabled", lambda: True)  # The providers fixture keeps it off.
+    return wiki_vault
+
+
+def test_a_document_only_made_searchable_keeps_no_processing_folder_with_the_vault_on(library, vault):
+    """The vault gets no copy of it, so none is asked for."""
+    client, owner = library
+    (job,) = owner.list_jobs(add(client, owner, ["only-searchable.txt"]))
+    folder = owner.work_root / job.id
+    folder.mkdir(parents=True)
+    (folder / f"source-{job.content_sha256}.txt").write_bytes(b"synthetic")
+    assert not (vault.get_vault_path() / "raw" / job.stored_name).exists()
+
+    assert owner.drop_finished_work(job.id) is True
+
+    assert not folder.exists()
+    assert (owner.completed_root / job.id / job.stored_name).is_file(), "the document itself stays"
+
+
+def test_an_article_waiting_in_the_vault_holds_no_document_up(library, vault, monkeypatch):
+    """An edit of the person's own waits in the vault beside Row-Bot's newer text; the document is finished."""
+    import row_bot.knowledge_graph as kg
+    from row_bot import document_jobs
+
+    memory = kg.save_entity("person", "Bram", "Bram repairs the club's boats every winter in the old shed.")
+    article = vault.export_entity(memory)
+    edited = article.read_text(encoding="utf-8") + "\nMy own line.\n"
+    article.write_text(edited, encoding="utf-8")
+    kg.update_entity(memory["id"], "Bram repairs the club's boats every winter, now in the new shed by the pier.")
+    told = []
+    monkeypatch.setattr(document_jobs, "_notify_batch_complete", lambda _service, batch: told.append(batch.status))
+    client, owner = library
+
+    def through(owner):
+        finish_steps(owner)
+        document_jobs.DocumentSupervisor(owner)._finalize_ready_batches()
+
+    batch = add(client, owner, ["boiler.txt"], through=through)
+
+    assert owner.get_batch(batch).status == "completed" and told == ["completed"]
+    assert article.read_text(encoding="utf-8") == edited, "the person's edit is as it was"
+    assert not kg.repair_projections()["complete"], "and Row-Bot's newer text still waits beside it"
+
+
+def finish_steps(owner) -> None:
+    while (job := owner.claim_next("synthetic-worker")) is not None:
+        (owner.mark_searchable if job.status == "indexing" else owner.mark_completed)(job.id)
+
+
 def _link(link, target) -> None:
     import os
 

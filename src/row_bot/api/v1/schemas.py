@@ -4114,6 +4114,8 @@ class DocumentQueueItem(WireModel):
     document_count: int | None = Field(default=None, ge=0, le=2**53 - 1)
     # A batch's failed documents; one failure pauses the rest (B330).
     failed_count: int | None = Field(default=None, ge=0, le=2**53 - 1)
+    # Why Row-Bot stopped a batch, or what a queued one waits for.
+    reason: Literal["restarted", "changed", "approval", "saving", "other_process"] | None = None
 
 
 class DocumentQueuePage(WireModel):
