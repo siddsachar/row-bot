@@ -59,6 +59,7 @@ class RunOptions:
     base_url: str = ""
     api_style: str = "chat"
     api_key_env: str = ""
+    sees_images: bool = False
     context_window: int | None = None
     max_output_tokens: int | None = None
     reasoning_effort: str = ""
@@ -98,6 +99,15 @@ def _positive_seconds(text: str) -> float:
     return value
 
 
+def _yes_or_no(text: str) -> bool:
+    value = text.strip().lower()
+    if value in {"1", "true", "yes", "on"}:
+        return True
+    if value in {"0", "false", "no", "off"}:
+        return False
+    raise argparse.ArgumentTypeError(f"{text!r} is not yes or no")
+
+
 def add_run_subcommand(subparsers: Any) -> argparse.ArgumentParser:
     """Add ``run`` to the launcher's subcommands."""
 
@@ -129,6 +139,10 @@ def add_run_subcommand(subparsers: Any) -> argparse.ArgumentParser:
                           help="[env] The environment variable holding the key (never the key itself). It is "
                                "removed from the environment before the agent runs a command. Without "
                                "--base-url it defaults to the provider's own (ANTHROPIC_API_KEY, ...)")
+    endpoint.add_argument("--sees-images", type=_yes_or_no, nargs="?", const=True,
+                          default=_env("SEES_IMAGES") or False, metavar="yes|no",
+                          help="[env] The model at --base-url takes images, so the agent may show it pictures. "
+                               "Row-Bot doesn't check; without this it sends none")
     limits = parser.add_argument_group("limits")
     limits.add_argument("--context-window", type=_positive_int, default=_env("CONTEXT_WINDOW"), metavar="TOKENS",
                         help="[env] The context window to work within")
@@ -184,7 +198,8 @@ def options_from_args(args: argparse.Namespace) -> RunOptions:
         raise UsageError(f"the environment variable {key_env} (--api-key-env) is not set")
     return RunOptions(
         task=task, workspace=workspace, model=model, base_url=base_url, api_style=args.api_style,
-        api_key_env=key_env, context_window=args.context_window, max_output_tokens=args.max_output_tokens,
+        api_key_env=key_env, sees_images=args.sees_images, context_window=args.context_window,
+        max_output_tokens=args.max_output_tokens,
         reasoning_effort=str(args.reasoning_effort or "").strip().lower(), approval=args.approval,
         timeout=args.timeout, max_rounds=args.max_rounds,
         output_dir=Path(args.output_dir) if args.output_dir else None,

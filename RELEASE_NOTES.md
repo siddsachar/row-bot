@@ -643,6 +643,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **`row-bot run` keeps its recordings, and a Stop is final** - a recording still running when a `row-bot run` task
   ends is saved before the command exits; it waits up to 15 seconds, and Ctrl+C skips the wait. After a Stop or the
   run's time limit, Row-Bot no longer asks the model again or sends an answer that came after it.
+- **`row-bot run` can look at pictures on your own endpoint** - add `--sees-images` when the model at `--base-url`
+  takes images. Before, the agent was always told that it can't see any. The pictures go only to that endpoint.
 
 ### Privacy
 

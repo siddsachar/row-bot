@@ -122,8 +122,14 @@ def save_setting(*, enabled: bool | None = None, ref: str | None = None) -> dict
     return read_setting()
 
 
+#: Set by a ``row-bot run`` whose pictures go to its own endpoint only (``--sees-images``): no backup answers in it.
+off_in_this_process = False
+
+
 def backup_model() -> str | None:
     """The backup model's reference while it is switched on and chosen, else None."""
+    if off_in_this_process:
+        return None
     setting = read_setting()
     return setting["ref"] if setting["enabled"] and setting["ref"] else None
 

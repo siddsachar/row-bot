@@ -275,10 +275,12 @@ def _setup(options: RunOptions, data_dir: Path) -> str:
 
 
 def _endpoint_model(options: RunOptions, key: str | None) -> str:
-    """The endpoint at ``--base-url`` as this data folder's own custom endpoint, and its model's ref."""
+    """The endpoint at ``--base-url`` as this data folder's own custom endpoint, and its model's ref. With
+    ``--sees-images`` its model is shown pictures, and they go to no other model."""
 
-    from row_bot.providers import custom
+    from row_bot.providers import backup, custom
     from row_bot.providers.selection import model_ref
+    from row_bot.vision_runtime import get_vision_service
 
     endpoint: dict[str, Any] = {
         "id": RUN_ENDPOINT_ID, "name": "row-bot run", "base_url": options.base_url,
@@ -287,8 +289,18 @@ def _endpoint_model(options: RunOptions, key: str | None) -> str:
     }
     if options.reasoning_effort:
         endpoint["reasoning_effort"] = options.reasoning_effort
+    # What an earlier run in this data folder stated stays, but only this run's flag says its model sees images.
+    earlier = (custom.get_custom_endpoint(RUN_ENDPOINT_ID) or {}).get("manual_capabilities") or {}
+    stated = {name: value for name, value in earlier.items() if name != "vision"}
     if options.context_window:
-        endpoint["manual_capabilities"] = {"context_window": options.context_window}
+        stated["context_window"] = options.context_window
+    if options.sees_images:
+        stated["vision"] = True
+        # A named data folder can have a Vision model, a way to watch videos or a backup model of its own.
+        get_vision_service().only_chat_model = True
+        backup.off_in_this_process = True
+    if stated or earlier:
+        endpoint["manual_capabilities"] = stated
     custom.save_custom_endpoint(endpoint)
     custom.declare_endpoint_model(RUN_ENDPOINT_ID, options.model)
     return model_ref(custom.custom_provider_id(RUN_ENDPOINT_ID), options.model)
@@ -606,7 +618,8 @@ def _write_outputs(options: RunOptions, result: RunResult, thread_id: str, start
         "settings": {"api_style": options.api_style if options.base_url else "", "context_window":
                      options.context_window, "max_output_tokens": options.max_output_tokens,
                      "reasoning_effort": options.reasoning_effort, "timeout": options.timeout,
-                     "max_rounds": options.max_rounds},
+                     "max_rounds": options.max_rounds,
+                     "sees_images": bool(options.base_url and options.sees_images)},
         "turns": result.turns,
         "refused_actions": result.refused_actions,
         "unanswered_questions": result.unanswered_questions,

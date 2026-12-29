@@ -39,7 +39,7 @@ def test_a_run_reads_its_task_endpoint_and_limits_from_its_flags(tmp_path, monke
     options = _options("--task-file", str(task), "--workspace", str(tmp_path), "--model", "glm-5.3-flash",
                        "--base-url", "https://models.example/v1/", "--api-style", "anthropic",
                        "--api-key-env", "BENCH_KEY", "--context-window", "131072", "--max-output-tokens", "8192",
-                       "--reasoning-effort", "High", "--timeout", "900", "--max-rounds", "200",
+                       "--sees-images", "--reasoning-effort", "High", "--timeout", "900", "--max-rounds", "200",
                        "--approval", "hands-off", "--output-dir", str(tmp_path / "out"))
 
     assert options.task == "Make hello.txt say hi."
@@ -49,6 +49,7 @@ def test_a_run_reads_its_task_endpoint_and_limits_from_its_flags(tmp_path, monke
     assert options.api_key_env == "BENCH_KEY"
     assert (options.context_window, options.max_output_tokens, options.reasoning_effort) == (131072, 8192, "high")
     assert (options.timeout, options.max_rounds) == (900.0, 200)
+    assert options.sees_images is True
     assert (options.approval, options.approval_mode) == ("hands-off", "full")
     assert options.output_dir == (tmp_path / "out").resolve() and options.data_dir is None
 
@@ -66,8 +67,20 @@ def test_the_endpoint_and_limits_can_come_from_the_environment_but_hands_off_can
     assert (options.approval, options.approval_mode) == ("ask", "approve")
 
 
+def test_only_a_plain_yes_says_that_the_model_sees_images(tmp_path, monkeypatch):
+    def said(*flags: str) -> bool:
+        return _options("--task", "Hi", "--workspace", str(tmp_path), "--model", "m", *flags).sees_images
+
+    monkeypatch.delenv("ROW_BOT_RUN_SEES_IMAGES", raising=False)
+    assert (said(), said("--sees-images"), said("--sees-images", "no")) == (False, True, False)
+    for value, sees in {"yes": True, "1": True, "no": False, "0": False}.items():
+        monkeypatch.setenv("ROW_BOT_RUN_SEES_IMAGES", value)
+        assert said() is sees, value
+
+
 @pytest.mark.parametrize("argv", [
     ["--task", "Hi"],  # no model
+    ["--task", "Hi", "--model", "m", "--sees-images", "perhaps"],
     ["--task", "Hi", "--model", "m", "--api-style", "grpc"],
     ["--task-file", "{tmp}/missing.txt", "--model", "m"],
     ["--task", "   ", "--model", "m"],
