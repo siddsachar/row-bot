@@ -2965,9 +2965,13 @@ test.describe('Knowledge settings', () => {
       name: 'Markdown copy (Obsidian)',
       exact: true,
     });
+    // A browser can't choose a folder: the page says where to.
+    await expect(
+      wiki.getByText('You choose it in the Row-Bot desktop app.'),
+    ).toBeVisible();
     await expect(
       wiki.getByRole('button', { name: /^(Choose|Change)…$/ }),
-    ).toBeVisible();
+    ).toHaveCount(0);
     await expect(
       wiki.getByRole('button', { name: 'More vault actions' }),
     ).toBeVisible();

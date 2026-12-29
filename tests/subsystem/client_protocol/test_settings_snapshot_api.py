@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 
 import hashlib
@@ -633,6 +634,103 @@ def test_start_from_defaults_works_while_row_bot_still_looks_around_after_a_star
     assert after["knowledge"]["relations"] != before["knowledge"]["relations"]
     _review(client, headers, {"settings_revision": before["revision"], "page": "system",
                               "field": "tools.reset_unreadable", "value": True})
+
+
+# Every part of the settings page that Row-Bot changes or finds out by itself. A new one belongs here and in
+# settings_snapshot, or an ordinary switch is refused as stale whenever it moves (U81).
+ROW_BOT_CHANGES_ITSELF = [
+    # A document read or removed, its search files, the search model downloaded, the memory index brought up to date.
+    "documents.indexed_documents", "documents.document_vectors", "documents.local_runtime", "documents.memory_index",
+    # A memory saved from a chat.
+    "knowledge.availability", "knowledge.entities", "knowledge.relations", "knowledge.entity_types",
+    "knowledge.connected_components", "knowledge.largest_component", "knowledge.isolated_entities",
+    "knowledge.status_counts",
+    # Its article, and the vault's folder unplugged or back.
+    "wiki.path_state", "wiki.articles", "wiki.conversations", "wiki.tidy",
+    # An entry a chat logged.
+    "tracker.availability", "tracker.items", "tracker.total_entries",
+    # Checks that end after a start, background runs, and other devices.
+    "accounts.github.authentication_state", "accounts.github.configured", "accounts.gmail.authentication_state",
+    "accounts.x.authentication_state", "accounts.outlook_mail.authentication_state",
+    "preferences.dream_cycle.last_run", "preferences.dream_cycle.last_summary",
+    "preferences.updates.last_check", "preferences.updates.last_success",
+    "learning.has_data", "plugins.availability", "plugins.total", "plugins.items",
+    "system.mobile_access.active_devices", "system.mobile_access.active_sessions", "system.memory",
+    "system.browser.runtime_state", "system.logging.directory_available", "system.workspace.exists",
+    "system.computer_use.runtime_state", "system.computer_use.status_message", "system.computer_use.remediation",
+    "system.computer_use.install_note", "system.computer_use.mac_permissions",
+    "system.tunnel.runtime_state", "system.tunnel.active_count", "system.tunnel.last_error",
+    "system.tunnel.main_app_url",
+    # A voice download that ended, a language heard often, a Say to run phrase whose workflow went.
+    "voice.local.whisper_installed", "voice.local.sensevoice_path_configured", "voice.tts.installed",
+    "voice.language.notices", "voice.live_providers", "voice.say_to_run",
+]
+
+
+def _changed(sections: dict, path: str) -> dict:
+    sections = copy.deepcopy(sections)
+    *parents, name = path.split(".")
+    target = sections
+    for parent in parents:
+        target = target[parent]
+    target[name] = "another value" if target.get(name) is None else None
+    return sections
+
+
+def test_only_a_saved_setting_makes_the_page_stale(api, monkeypatch):
+    from row_bot.application import settings_snapshot
+
+    names = ("buddy", "voice", "system", "tracker", "knowledge", "wiki", "documents", "tools", "accounts",
+             "utilities", "plugins", "preferences", "learning")
+    now = settings_snapshot.read_settings_snapshot()
+    sections = {name: now[name] for name in names}
+    for name in names:
+        monkeypatch.setattr(settings_snapshot, f"_{name}", lambda *_args, name=name: copy.deepcopy(shown[name]))
+
+    def stale(path: str) -> bool:
+        nonlocal shown
+        shown = _changed(sections, path)
+        return not settings_snapshot.same_revision(
+            settings_snapshot.read_settings_snapshot()["revision"], now["revision"])
+
+    shown = sections
+    assert settings_snapshot.read_settings_snapshot()["revision"] == now["revision"]
+    assert [path for path in ROW_BOT_CHANGES_ITSELF if stale(path)] == []
+    # What the person saved, on this device or another, still does.
+    saved = [f"{page}.{field}" for page, fields in settings_snapshot.SETTING_DEFAULTS.items() for field in fields]
+    assert len(saved) > 40 and [path for path in saved if not stale(path)] == []
+
+
+@pytest.mark.parametrize("happened", ["a document finished", "a new memory", "a tracker entry", "a Dream Cycle run"])
+def test_a_switch_is_saved_after_something_finished_in_the_background(api, happened):
+    client, headers, data, _ = api
+    tracker = _seed_tracker(data)
+    before = client.get(BASE, headers=headers).json()
+    if happened == "a document finished":
+        _write(data / "processed_files.json", ["synthetic-one.pdf", "synthetic-two.txt", "contract.pdf"])
+    elif happened == "a new memory":
+        with sqlite3.connect(data / "memory.db") as store:
+            store.execute("INSERT INTO entities (id, entity_type, subject, created_at, updated_at)"
+                          " VALUES ('d', 'fact', 'D', '2026-01-02', '2026-01-02')")
+    elif happened == "a tracker entry":
+        with sqlite3.connect(tracker) as store:
+            store.execute("INSERT INTO entries VALUES ('entry-3', 'water', '2026-01-04T09:00:00', '1', NULL, 'x')")
+    else:
+        _write(data / "dream_journal.json", [{"timestamp": "2026-12-28T03:00:00", "summary": "Merged two."}])
+    after = client.get(BASE, headers=headers).json()
+    assert {name: after[name] for name in after if name != "revision"} != {
+        name: before[name] for name in before if name != "revision"}
+    # Deleting every tracker is still refused when it would take an entry the person never saw.
+    delete = client.post(BASE + "/review", headers=headers, json={
+        "settings_revision": before["revision"], "page": "tracker", "field": "delete_all", "value": True})
+    assert delete.status_code == (409 if happened == "a tracker entry" else 200)
+    request = {"settings_revision": before["revision"], "page": "learning", "field": "train_in_quiet_hours",
+               "value": True}
+
+    response = _execute(client, headers, request, _review(client, headers, request))
+
+    assert response.status_code == 200, response.text
+    assert response.json()["snapshot"]["learning"]["train_in_quiet_hours"] is True
 
 
 def test_x_account_requires_saved_client_credentials_before_token_state(

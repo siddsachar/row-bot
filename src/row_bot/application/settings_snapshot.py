@@ -2082,39 +2082,87 @@ SETTING_DEFAULTS: dict[str, dict[str, Any]] = {
 }
 
 
-def _revision(value: Mapping[str, Any]) -> str:
-    # An update check writes its own times by itself, and the server's memory use moves by itself; they
-    # are not a setting the person changed, so they never make a change the person is making stale.
-    value = copy.deepcopy(dict(value))
-    updates = value.get("preferences", {}).get("updates")
-    if isinstance(updates, dict):
-        updates.pop("last_check", None)
-        updates.pop("last_success", None)
-    value.get("system", {}).pop("memory", None)
-    # Voice's language notices follow saved settings, or languages heard lately (in memory): never stale-making.
-    value.get("voice", {}).get("language", {}).pop("notices", None)
-    # Learning's data appears by itself: on a new profile start-up (or Learning's first record) makes its store
-    # after Settings may have been read, and the first Learning change then failed as stale (L-6).
-    value.get("learning", {}).pop("has_data", None)
-    # Row-Bot finds the rest out by itself, some of it seconds after a start: whether an account's sign-in still
-    # works, what memory and the vault hold, the memory index, and the trackers' empty store (U81). A tracker's
-    # entries do count: they stop a delete the person confirmed for fewer.
-    for account in value.get("accounts", {}).values():
-        if isinstance(account, dict):
-            account.pop("authentication_state", None)
-    knowledge = value.get("knowledge", {})
-    value["knowledge"] = {name: knowledge.get(name) for name in ("memory_available", "memory_enabled")}
-    for name in ("path_state", "articles", "conversations", "tidy"):
-        value.get("wiki", {}).pop(name, None)
-    value.get("documents", {}).pop("memory_index", None)
-    tracker = value.get("tracker", {})
-    if not tracker.get("items") and not tracker.get("total_entries") and tracker.get("availability") == "missing":
-        tracker["availability"] = "available"
-    return hashlib.sha256(
-        json.dumps(
-            value, sort_keys=True, ensure_ascii=True, separators=(",", ":")
-        ).encode()
-    ).hexdigest()
+# What Row-Bot changes or finds out by itself, some of it seconds after a start: a document or download that finished,
+# a new memory, a run of the Dream Cycle, a sign-in checked. None is a setting the person saved, so none makes a
+# change they are making stale (L-6, U81). "*" is every item. The trackers are the other half of the revision.
+_CHANGES_BY_ITSELF = (
+    "accounts.*.authentication_state",
+    "accounts.github.configured",
+    "documents.document_vectors",
+    "documents.indexed_documents",
+    "documents.local_runtime",
+    "documents.memory_index",
+    "knowledge.availability",
+    "knowledge.connected_components",
+    "knowledge.entities",
+    "knowledge.entity_types",
+    "knowledge.isolated_entities",
+    "knowledge.largest_component",
+    "knowledge.relations",
+    "knowledge.status_counts",
+    "learning.has_data",
+    "plugins",
+    "preferences.dream_cycle.last_run",
+    "preferences.dream_cycle.last_summary",
+    "preferences.updates.last_check",
+    "preferences.updates.last_success",
+    "system.browser.runtime_state",
+    "system.computer_use.install_note",
+    "system.computer_use.mac_permissions",
+    "system.computer_use.remediation",
+    "system.computer_use.runtime_state",
+    "system.computer_use.status_message",
+    "system.logging.directory_available",
+    "system.memory",
+    "system.mobile_access",
+    "system.tunnel.active_count",
+    "system.tunnel.last_error",
+    "system.tunnel.main_app_url",
+    "system.tunnel.runtime_state",
+    "system.workspace.exists",
+    "tracker.availability",
+    "tracker.items",
+    "tracker.total_entries",
+    "voice.language.notices",
+    "voice.live_providers",
+    "voice.local.sensevoice_path_configured",
+    "voice.local.whisper_installed",
+    "voice.say_to_run",
+    "voice.tts.installed",
+    "wiki.articles",
+    "wiki.conversations",
+    "wiki.path_state",
+    "wiki.tidy",
+)
+
+
+def _leave_out(value: Any, path: tuple[str, ...]) -> None:
+    if not isinstance(value, dict):
+        return
+    if len(path) == 1:
+        value.pop(path[0], None)
+        return
+    for child in value.values() if path[0] == "*" else [value.get(path[0])]:
+        _leave_out(child, path[1:])
+
+
+def _digest(value: Any) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=True, separators=(",", ":")).encode()
+                          ).hexdigest()[:32]
+
+
+def _revision(sections: Mapping[str, Any]) -> str:
+    """Two halves: the saved settings, then what the trackers hold (``same_revision``)."""
+    saved = copy.deepcopy(dict(sections))
+    for path in _CHANGES_BY_ITSELF:
+        _leave_out(saved, tuple(path.split(".")))
+    tracker = sections["tracker"]
+    return _digest(saved) + _digest([tracker["items"], tracker["total_entries"]])
+
+
+def same_revision(current: str, seen: str, *, trackers: bool = False) -> bool:
+    """Whether the settings are still those the person saw. Deleting trackers also asks that no entry came since."""
+    return current == seen if trackers else current[:32] == seen[:32]
 
 
 def read_settings_snapshot(
