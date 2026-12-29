@@ -164,7 +164,7 @@ def _ask(payload: dict, *more_risks: str) -> object:
     )
 
 
-def _ask_for(make) -> bool:
+def _ask_for(make, *more_risks: str) -> bool:
     """Ask for exactly what *make*'s card shows; what changed before the yes is asked again.
 
     A change that can't be worked out is never asked about: nothing happens, and the error says why. Only under
@@ -172,12 +172,12 @@ def _ask_for(make) -> bool:
     from row_bot.tools.approval_gate import card_was_shown
 
     try:
-        return change_cards.ask_for(make, _ask)
+        return change_cards.ask_for(make, lambda payload: _ask(payload, *more_risks))
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         if _active_approval_mode() != "full" or card_was_shown():
             raise
         return bool(_ask({"tool": "developer", "label": "Developer action", "args": {}, "whole": False,
-                          "description": f"What it changes couldn't be worked out first: {error}"}))
+                          "description": f"What it changes couldn't be worked out first: {error}"}, *more_risks))
 
 
 class _ListFilesInput(BaseModel):
@@ -500,9 +500,14 @@ def _prepare_sandbox() -> str:
                 "person; they can change Approvals, or use Prepare container under Where commands run in the code "
                 "folder's settings.")
 
+    from row_bot.tools.approval_gate import OWN_DOWNLOAD_RISK
+
+    image = sandbox_prepare.image_download_words(workspace)
+
     def prepare_card() -> dict:
         now = sandbox_prepare.plan_for(workspace.path) or plan
         return change_cards.text_card("developer_prepare_sandbox", "Prepare container", [
+            *([change_cards.visible(image)] if image else []),
             f"Turns the container network on for the install only, installs {now.summary} (from "
             f"{', '.join(now.sources)}) in {workspace.name}'s container, then turns the network off again. It runs:",
             *map(change_cards.visible, now.commands),
@@ -510,7 +515,7 @@ def _prepare_sandbox() -> str:
             made_from=change_cards.digests(_container_files(workspace, root), now.sources),
             question="Prepare the container for tests?")
 
-    if not _ask_for(prepare_card):
+    if not _ask_for(prepare_card, *((OWN_DOWNLOAD_RISK,) if image else ())):
         return "Prepare container cancelled by the person: nothing was installed and the container network stayed off."
     try:
         job = sandbox_prepare.start(workspace, get_thread_id(), by="agent")

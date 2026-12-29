@@ -118,16 +118,19 @@ def on_path(path: str) -> str | None:
 def consent_request(tool: str) -> dict[str, Any]:
     """The card: short, with where from, how it's checked and the folder under Details."""
     from row_bot.data_paths import display_path, downloads_dir
+    from row_bot.mcp_client.requirements import managed_command_path
 
     size = size_words()
+    # uv, which fetches it, comes first when it isn't here: 15 to 17 MB on every system (uv 0.14, December 2026).
+    first = "" if managed_command_path("uv", "uv") else " and uv, the tool that installs it (about 17 MB),"
     return {
         "tool": tool,
         "label": "Install Python",
         "question": "Install Python for your projects?",
         "approve_verb": "Install",
         "description": (
-            f"This command needs Python, and this computer has none. Row-Bot downloads Python {VERSION} ({size}), "
-            "checks it, and keeps it in its models folder. You can remove it in Settings › Storage. "
+            f"This command needs Python, and this computer has none. Row-Bot downloads Python {VERSION} ({size}){first} "
+            "from GitHub, checks it, and keeps it in its models folder. You can remove it in Settings › Storage. "
             "This happens once."),
         "risk_class": "medium",
         "args": {"download": f"Python {VERSION} ({size})", "from": f"{HOST}, by uv",
@@ -136,7 +139,9 @@ def consent_request(tool: str) -> dict[str, Any]:
 
 
 def consent_risks() -> tuple[str, ...]:
-    return (f"downloads Python ({size_words()}) from GitHub and keeps it in Row-Bot's models folder",)
+    from row_bot.tools.approval_gate import OWN_DOWNLOAD_RISK
+
+    return (OWN_DOWNLOAD_RISK, f"downloads Python ({size_words()}) from GitHub and keeps it in Row-Bot's models folder")
 
 
 def ensure(tool: str, path: str) -> tuple[dict[str, str] | None, str]:

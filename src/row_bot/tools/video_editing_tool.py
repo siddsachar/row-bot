@@ -151,7 +151,8 @@ def _check(inputs: list[str]) -> str:
 
 
 def ffmpeg_consent(purpose: str, tool: str) -> tuple[str, str, bool]:
-    """(refusal, approval line, download): asks to download ffmpeg the first time, by the approval level."""
+    """(refusal, approval line, download): asks to download ffmpeg the first time, the person under Auto
+    too."""
     from row_bot import ffmpeg_runtime
     from row_bot.tools.approval_gate import approval_check
 

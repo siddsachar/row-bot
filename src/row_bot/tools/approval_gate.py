@@ -858,8 +858,12 @@ CALENDAR_GUESTS_RISK = ("invites other people to an event, or tells its guests o
                         "which only the person approves")
 PAYMENT_RISK = "pays, buys, books or moves money, which only the person approves"
 PAYMENT_REASON = "Only you can approve payments."
-# Row-Bot starting a download because the person asked in a chat (row_bot_update_setting's download rows). A
-# download a task needs on the way (ffmpeg, Whisper for a transcript) keeps its own words and the level's rules.
+# Row-Bot downloading or installing one of its own tools on the way (Python, ffmpeg, its browser, a voice, an update
+# of itself): the owner's "Always ask", 29 Dec 2026. Under Auto the reviewer never answers it; Hands-off runs it.
+# What the model's own command installs in its folder (pip install) is the command's, and stays with the reviewer.
+OWN_DOWNLOAD_RISK = "downloads or installs one of Row-Bot's own tools on this computer, which only the person decides"
+OWN_DOWNLOAD_REASON = "Only you can decide what Row-Bot downloads for itself."
+# Row-Bot starting a download because the person asked in a chat (row_bot_update_setting's download rows).
 ASKED_DOWNLOAD_RISK = "downloads software or models to this computer, which only the person approves"
 ASKED_DOWNLOAD_REASON = "Only you can approve a download."
 # Payments are approved in Row-Bot's own app only (D3): a chat app's "yes" could come from whoever holds the phone
@@ -876,6 +880,7 @@ _PERSON_ONLY_RISKS = {GIT_IDENTITY_RISK: "Only you can choose the name and email
                       SECURITY_CAPABILITY_RISK: "Only you can turn on a tool that acts on this computer.",
                       CALENDAR_GUESTS_RISK: "Only you can approve what your calendar sends to other people.",
                       PAYMENT_RISK: PAYMENT_REASON,
+                      OWN_DOWNLOAD_RISK: OWN_DOWNLOAD_REASON,
                       ASKED_DOWNLOAD_RISK: ASKED_DOWNLOAD_REASON}
 # Of those, the ones no level answers for the person, Hands-off included.
 _PERSON_EVERY_LEVEL = {PAYMENT_RISK: PAYMENT_REASON, ASKED_DOWNLOAD_RISK: ASKED_DOWNLOAD_REASON}
