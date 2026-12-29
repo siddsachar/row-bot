@@ -123,6 +123,23 @@ def test_a_copy_set_aside_by_hand_goes_with_its_removed_document(shelf):
     assert _with_the_words(owner, "lease.txt") == [] and document_copies.held() == []
 
 
+def test_the_upload_of_a_document_that_couldnt_be_read_goes_too(shelf):
+    client, owner, clock = shelf
+
+    def unreadable(owner):
+        job = owner.claim_next("synthetic-worker")
+        owner.mark_failed(job.id, "parse_failed", "Synthetic parse failure", stage="parse")
+
+    (job,) = owner.list_jobs(add(client, owner, ["lease.txt"], through=unreadable))
+    assert documents.remove_document_details(job.id)["removed"]
+    owner.recover_unfinished()  # A start sets the upload of what left the list aside.
+    (copy,) = removed_copies.kept()
+    assert (copy.size, copy.deleted_on) == (job.size_bytes, "2027-01-23") and document_copies.found() == []
+    clock[0] = START + 30 * DAY
+    _sweep()
+    assert _with_the_words(owner, "lease.txt") == [] and removed_copies.kept() == []
+
+
 def test_it_isnt_called_deleted_while_a_copy_of_it_is_left(shelf, tmp_path, monkeypatch):
     from row_bot import file_replace
 
