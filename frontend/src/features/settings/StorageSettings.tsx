@@ -6,6 +6,7 @@ import {
   type ReactNode,
 } from 'react';
 import {
+  AppWindow,
   Archive,
   ArrowUpRight,
   BrushCleaning,
@@ -413,6 +414,7 @@ export function DownloadsLocation({
 
 const AREA_ICONS: Record<string, ReactNode> = {
   chats: <MessagesSquare size={16} aria-hidden />,
+  apps: <AppWindow size={16} aria-hidden />,
   learning: <GraduationCap size={16} aria-hidden />,
   sandboxes: <FlaskConical size={16} aria-hidden />,
   videos: <Video size={16} aria-hidden />,
@@ -1017,6 +1019,8 @@ export function StorageAreas() {
             <FolderOpen size={16} aria-hidden />
           </IconButton>
         ) : null;
+      case 'apps':
+        return <PageLink to="/settings/apps" label="Open Apps" />;
       case 'learning':
         return (
           <PageLink to="/settings/learning" label="Open Learning settings" />

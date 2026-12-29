@@ -38,7 +38,7 @@ import {
 import { ModalTask } from '../../ui/overlays';
 import { StatusLine } from '../settings/anatomy';
 import AccessSheet from './AccessSheet';
-import { idPath } from './parts';
+import { idPath, placedName } from './parts';
 import SignInWait from './SignInWait';
 
 const VERBS: Record<string, string> = {
@@ -120,6 +120,14 @@ export function usePlan(
       if (value.plan_id) {
         foundAgain.current = true;
         setPlan(value);
+        // Asked for one change while another is still under way: say so, never a press that does nothing (U71).
+        if (
+          ['turn_off', 'update', 'remove'].includes(intent) &&
+          value.intent !== intent
+        )
+          setError(
+            `${target.name} has a change that isn't finished yet. Finish or stop it, then try again.`,
+          );
       } else {
         // Looking things up only, except that signing in again starts from what they chose before, and Switch from
         // what the current connection may do, so allowing changes isn't lost unnoticed. An app whose reviewed way
@@ -324,12 +332,17 @@ const stepIcons = {
 /** Every step type renders the same way: title, state and message. */
 function Stepper({
   steps,
+  app,
   said = '',
 }: {
   steps: PlanStep[];
+  /** The app's name as the steps say it: they show it as its page does ("Files on your server"). */
+  app: string;
   /** The plan's own message, shown below the steps: a step saying the same is not repeated. */
   said?: string;
 }) {
+  const place = usePlace();
+  const shown = placedName(app, place);
   return (
     <ol className="plan-steps" aria-label="Setup steps">
       {steps
@@ -340,7 +353,7 @@ function Stepper({
             <li key={step.id} data-state={step.state}>
               <Icon size={16} aria-hidden />
               <span>
-                <strong>{step.title}</strong>
+                <strong>{step.title.replace(app, () => shown)}</strong>
                 <span className="visually-hidden">: {step.state}</span>
                 {step.message && step.message !== said && (
                   // A count that moves every second isn't read out each time.
@@ -506,6 +519,8 @@ function ReviewPanel({
   onContinue: (digest: string) => void;
   secondary?: ReactNode;
 }) {
+  const total = review.total ?? review.items.length;
+  const left = total - review.items.length;
   return (
     <div className="plan-wait stack">
       <p>
@@ -519,7 +534,7 @@ function ReviewPanel({
       {review.items.length > 0 && (
         <Disclosure
           summary="Exactly what will be installed"
-          meta={String(review.items.length)}
+          meta={total.toLocaleString('en')}
         >
           <ul className="plan-review-items">
             {review.items.map((item) => (
@@ -530,6 +545,13 @@ function ReviewPanel({
                 <code>{item.integrity}</code>
               </li>
             ))}
+            {left > 0 && (
+              <li>
+                <span>
+                  And {left.toLocaleString('en')} more, checked the same way
+                </span>
+              </li>
+            )}
           </ul>
         </Disclosure>
       )}
@@ -649,7 +671,7 @@ export function PlanProgress({
       aria-busy={plan.state === 'running'}
     >
       {!saving ? (
-        <Stepper steps={plan.steps} said={plan.message} />
+        <Stepper steps={plan.steps} app={plan.name} said={plan.message} />
       ) : plan.state === 'running' ? (
         <div className="app-banner" role="status">
           <LoaderCircle size={16} aria-hidden />
@@ -848,7 +870,10 @@ function facts(plan: InstallPlan, name: string, place: PlaceWords) {
     if (asks?.state === 'pending')
       lines.push(
         asks.inputs?.every((input) => input.secret)
-          ? 'You paste a key. It is kept in your system keychain.'
+          ? asks.title === 'Add your settings' && asks.inputs.length === 1
+            ? // An address that can hold a password (a database's) is kept as a key is.
+              `You add its ${inside(asks.inputs[0].label)}. It is kept in your system keychain.`
+            : 'You paste a key. It is kept in your system keychain.'
           : 'You add a few settings. Any key is kept in your system keychain.',
       );
     const signedIn = consent.signed_in;
