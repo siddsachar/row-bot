@@ -415,6 +415,13 @@ COMMANDS: dict[str, CommandSpec] = {
         "runtime-deps", "uv", "run", "python", "scripts/verify_runtime_dependencies.py", "all", env=TEST_ENV,
     ),
     "client-foundation": _cmd("client-foundation", "python", "scripts/run_client_checks.py", env=TEST_ENV),
+    # The client's unit tests with the clock ahead: a test whose fixed date runs out by then fails now, not on the
+    # day it turns every branch red. Two months ahead, and a week: a date a week old reads "last week", and one two
+    # months old "2 months ago" again, so a test that looks for "ago" fails only in between.
+    "client-ahead": _cmd("client-ahead", "python", "scripts/run_client_checks.py", "--days-ahead", "60", env=TEST_ENV),
+    "client-week-ahead": _cmd(
+        "client-week-ahead", "python", "scripts/run_client_checks.py", "--days-ahead", "7", env=TEST_ENV,
+    ),
     # The PR pass: every deterministic app test once. CI splits it by file with
     # ROW_BOT_TEST_SHARD=k/N (tests/conftest.py). Coverage is the nightly's: recording it nearly doubled
     # these tests' processor time, and nothing here read it. Each test's time is kept (and the slowest
@@ -493,6 +500,7 @@ QUALITY = (
 TIER_COMMANDS: dict[str, tuple[str, ...]] = {
     "quality": QUALITY,
     "client-foundation": ("client-foundation",),
+    "client-ahead": ("client-ahead", "client-week-ahead"),
     "python": ("python",),
     "platform": ("runtime-deps", "platform", "launcher-smoke"),
     "browser-smoke": ("browser-smoke",),
