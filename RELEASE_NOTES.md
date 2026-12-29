@@ -285,11 +285,11 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   blink, and the docked Buddy shows a turn's progress as it happens.
 - **Quit in the middle of a reply** - open Row-Bot again and the chat says "The response was interrupted", with
   **Resume** to go on from the words it had. Before, your question stood there with nothing under it.
-- **No chat called "</think>"** - some models put such a tag before the title they give a chat, and it became the
-  chat's name. Row-Bot now takes the title after it, or keeps the first words of your message.
 - **Tidier names, tables and charts** - a new chat's first name no longer shows Markdown marks such as `**`, a table's
   pinned first column has a visible edge, and an untitled chart with several series no longer heads itself with their
   names.
+- **No chat called "</think>"** - some models put such a tag before the title they give a chat, and it became the
+  chat's name. Row-Bot now takes the title after it, or keeps the first words of your message.
 - **Mockups you can click through** - in the chat of a landing page, app mockup or storyboard, ask Row-Bot to add
   screens and link them. Exported as HTML, the links work, and a small **Screens** menu leads to screens no link
   reaches. A shared app mockup now fits a phone's window instead of being cut off at the left.
