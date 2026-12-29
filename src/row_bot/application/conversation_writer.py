@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 import time
 from contextlib import contextmanager
 from threading import Event, Lock
 from typing import Callable, Iterator
 
+_LOG = logging.getLogger(__name__)
 # The turns that may work in a code folder, by run id: each takes its folder the first time it uses it.
 _TURNS: dict[str, "_FolderTurn"] = {}
 
@@ -21,7 +23,8 @@ class _FolderTurn:
         self.conversation_id, self.workspace_id, self.run_id = conversation_id, workspace_id, run_id
         self.key = f"developer:{workspace_id}"
         self.waiting = False
-        self._stop, self._on_status, self._patience = stop_event, on_status, patience
+        self._stop, self._on_status = stop_event, on_status
+        self._patience, self._until = patience, float("inf")
         self._lock, self._held, self._over = Lock(), False, False
 
     def say(self, status: str) -> None:
@@ -31,53 +34,65 @@ class _FolderTurn:
     def _taken(self) -> bool:
         from row_bot import agent_runs
 
-        return agent_runs.acquire_agent_write_lock(
-            self.key, self.run_id, thread_id=self.conversation_id, workspace_id=self.workspace_id,
-            metadata_json={"runtime_surface": "normal_chat"})
+        if agent_runs.acquire_agent_write_lock(
+                self.key, self.run_id, thread_id=self.conversation_id, workspace_id=self.workspace_id,
+                metadata_json={"runtime_surface": "normal_chat"}):
+            return True
+        # Its own already, when an earlier try failed just after taking it: it never waits for itself.
+        return (agent_runs.get_agent_write_lock(self.key) or {}).get("run_id") == self.run_id
 
-    def take(self) -> bool:
-        """Hold the folder, after whoever works in it now; False when a turn that can't wait long gave up."""
+    def _soon_free(self) -> bool:
+        """Whether the one who has the folder has ended, and only has to let it go."""
         from row_bot import agent_runs
 
+        holder = agent_runs.get_agent_write_lock(self.key)
+        run = agent_runs.get_agent_run(str(holder["run_id"])) if holder else None
+        return holder is None or str((run or {}).get("status") or "") in agent_runs.TERMINAL_STATUSES
+
+    def take(self) -> bool:
+        """Hold the folder, after whoever works in it now; False when the turn is over, or can't wait longer."""
         with self._lock:  # Two tools of one turn can come at once.
-            if self._held:
-                return not self._over
-            until = None if self._patience is None else time.monotonic() + self._patience
             try:
-                while not self._over and not self._taken():
+                while not self._held and not self._over:
+                    self._held = self._taken()
+                    if self._held:
+                        break
                     if self._stop.is_set():
                         raise RuntimeError("checkout_writer_cancelled")
-                    if until is not None and time.monotonic() > until:
-                        return False
+                    if self._patience is not None:
+                        self._until = min(self._until, time.monotonic() + self._patience)
+                        if time.monotonic() > self._until or not self._soon_free():
+                            break
                     if not self.waiting:
                         self._wait(True)
-                        agent_runs.update_agent_status(self.run_id, "queued", "Waiting for the code folder")
-                        self.say("queued")
                     self._stop.wait(0.1)
-                self._held = not self._over
             finally:
                 if self.waiting:
                     self._wait(False)
-                    agent_runs.update_agent_status(self.run_id, "running", "")
-                    self.say("running")
-            return self._held
+            return self._held and not self._over
 
     def _wait(self, waiting: bool) -> None:
-        """The lists that show this chat say what it waits for."""
+        """The chat and the lists that show it say whether it waits. Words that can't be said never stop the tool."""
+        from row_bot import agent_runs
         from row_bot.application.live_updates import publish
 
         self.waiting = waiting
-        publish("conversations")
-        publish("links")
+        status = "queued" if waiting else "running"
+        try:
+            agent_runs.update_agent_status(self.run_id, status, "Waiting for the code folder" if waiting else "")
+            self.say(status)
+            publish("conversations", "links")
+        except Exception:
+            _LOG.warning("A chat's wait for its code folder could not be shown", exc_info=True)
 
     def let_go(self) -> None:
-        """The turn is over: a tool of it that still waits gives up, and the folder is free."""
+        """The turn is over: a tool of it that still waits gives up, and the folder is free, whatever the tool's try
+        came to in the meantime."""
         from row_bot import agent_runs
 
         self._over = True
         with self._lock:
-            if self._held:
-                agent_runs.release_agent_write_lock(run_id=self.run_id)
+            agent_runs.release_agent_write_lock(run_id=self.run_id)
 
 
 @contextmanager
@@ -85,7 +100,8 @@ def writer_run(conversation_id: str, workspace_id: str, execution_id: str,
                stop_event: Event, on_status: Callable[[str, str], None] | None = None,
                final_status: Callable[[], str] | None = None, *, patience: float | None = None) -> Iterator[str]:
     """A turn that may work in a code folder. It is the folder's only writer from the first time it uses it until it
-    ends; before that it waits for the one who works there, no longer than *patience* seconds when given."""
+    ends; before that it waits for the one who works there. With *patience* it waits only for one that has ended and is
+    about to let the folder go, no longer than that many seconds."""
     from row_bot import agent_runs
 
     run_id = f"chat-{execution_id}"
