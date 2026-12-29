@@ -11078,6 +11078,21 @@ def create_router(
             raise ProtocolError(str(exc), 422) from None
         return await respond(request, dto.ModelVisibilityState, result.as_dict())
 
+    @router.post("/settings/models/check")
+    async def models_check(request: Request) -> JSONResponse:
+        # The person pressed Check on one model of a server they added. It runs in the background, and the
+        # models topic tells every open page when it ended.
+        current = await session(request, lane="mutation")
+        body = await _body(request, dto.ModelCheckRequest, 2048)
+        from row_bot.providers.custom import start_check
+
+        await call(dispatch_validation(request, current))
+        if not await call(start_check, body.model_ref):
+            raise ProtocolError("model_configuration_unavailable", 409)
+        return await respond(
+            request, dto.ModelCheckState, {"model_ref": body.model_ref}
+        )
+
     @router.get("/settings/models/agents")
     async def models_agent_settings(request: Request) -> JSONResponse:
         current = await session(request)

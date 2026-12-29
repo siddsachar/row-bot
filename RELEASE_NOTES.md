@@ -423,6 +423,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Chat at once with a server you just added** - a first message to a model Row-Bot has not checked yet waits for the
   check instead of being refused, and the server shows everywhere without a reload. **Tool calling: On** or **Off** now
   counts over what the check saw.
+- **Use any model on your own server** - when a server lists several models, the catalog in Settings › Models says which
+  ones are **Not checked yet**. You can star one or make it your main model, and **Check** checks just that one.
 - **A clearer first run** - choosing a model at first run opens your first chat with one suggestion, "What can you do
   for me?", and Setup Center says "Every area is optional." The **On this computer** card names Ollama only when it is
   installed or running.

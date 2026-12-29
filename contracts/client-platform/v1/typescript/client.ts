@@ -798,6 +798,7 @@ export type BuddyUpdatePayload = {
 };
 export type CachedModelRow = {
   "categories": Array<string>;
+  "check"?: "" | "waiting" | "running" | "failed";
   "configured": boolean;
   "context_window"?: number | null;
   "display_name": string;
@@ -9721,6 +9722,14 @@ export type ModelCatalogSummary = {
   "schema_version"?: 1;
   "surface": "chat" | "vision" | "image" | "video" | "voice";
 };
+export type ModelCheckRequest = {
+  "model_ref": string;
+};
+export type ModelCheckState = {
+  "check"?: "running";
+  "model_ref": string;
+  "schema_version"?: 1;
+};
 export type ModelContextMutation = {
   "cap"?: number | null;
 };
@@ -12767,6 +12776,7 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "categories": {"items":{"maxLength":80,"type":"string"},"maxItems":32,"title":"Categories","type":"array"},
+"check": {"default":"","enum":["","failed","running","waiting"],"title":"Check","type":"string"},
 "configured": {"title":"Configured","type":"boolean"},
 "context_window": {"anyOf":[{"minimum":1,"type":"integer"},{"type":"null"}],"default":null,"title":"Context Window"},
 "display_name": {"maxLength":256,"title":"Display Name","type":"string"},
@@ -29092,6 +29102,27 @@ const wireSchemas: Record<string, any> = {
 "title": "ModelCatalogSummary",
 "type": "object",
 },
+"ModelCheckRequest": {
+"additionalProperties": false,
+"description": "Check one model of a server the person added.",
+"properties": {
+"model_ref": {"maxLength":647,"minLength":1,"title":"Model Ref","type":"string"},
+},
+"required": ["model_ref"],
+"title": "ModelCheckRequest",
+"type": "object",
+},
+"ModelCheckState": {
+"additionalProperties": false,
+"properties": {
+"check": {"const":"running","default":"running","title":"Check","type":"string"},
+"model_ref": {"maxLength":647,"minLength":1,"title":"Model Ref","type":"string"},
+"schema_version": {"const":1,"default":1,"title":"Schema Version","type":"integer"},
+},
+"required": ["model_ref"],
+"title": "ModelCheckState",
+"type": "object",
+},
 "ModelContextMutation": {
 "additionalProperties": false,
 "description": "The Cloud reading limit; None reads as much as each cloud model allows.",
@@ -33414,6 +33445,8 @@ export const reloadLocalModelInLmStudio = (base: string, proof: SessionProof, bo
   jsonRequest(base, '/settings/models/local-model/reload', 'LocalModelSettingsView', proof, 'POST', body, undefined, signal);
 export const updateModelVisibility = (base: string, proof: SessionProof, body: ModelVisibilityMutation, signal?: AbortSignal): Promise<ModelVisibilityState> =>
   jsonRequest(base, '/settings/models/visibility', 'ModelVisibilityState', proof, 'POST', body, undefined, signal);
+export const checkModel = (base: string, proof: SessionProof, body: ModelCheckRequest, signal?: AbortSignal): Promise<ModelCheckState> =>
+  jsonRequest(base, '/settings/models/check', 'ModelCheckState', proof, 'POST', body, undefined, signal);
 export const getAgentRuntimeSettings = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<AgentRuntimeSettingsState> =>
   jsonRequest(base, '/settings/models/agents', 'AgentRuntimeSettingsState', proof, 'GET', undefined, undefined, signal);
 export const saveAgentRuntimeSettings = (base: string, proof: SessionProof, body: AgentRuntimeSettingsState, signal?: AbortSignal): Promise<AgentRuntimeSettingsState> =>
