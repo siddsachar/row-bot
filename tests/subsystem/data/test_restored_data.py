@@ -102,6 +102,20 @@ def test_a_damaged_database_is_said_with_what_is_known_of_the_restore(data, said
     assert damaged.read_bytes() == before, "never repaired by itself"
 
 
+def test_an_index_that_doesnt_fit_its_table_is_damage(data):
+    """What most of the damaged databases had. SQLite's quick check doesn't see this in every version."""
+    _restored(data)
+    with closing(sqlite3.connect(data / "threads.db")) as conn:
+        conn.execute("CREATE INDEX by_number ON rows (number)")
+        conn.execute("PRAGMA writable_schema=ON")
+        conn.execute("UPDATE sqlite_schema SET sql = 'CREATE INDEX by_number ON rows (words)'"
+                     " WHERE name = 'by_number'")
+        conn.commit()
+    with closing(sqlite3.connect(data / "threads.db")) as conn:
+        assert conn.execute("PRAGMA quick_check").fetchall() == [("ok",)]
+    assert restored_data.check()["holds"] == ["chats"]
+
+
 def test_the_backups_name_is_kept_when_the_restores_own_words_are_put_away_first(data):
     _restored(data)
     _database(data / "tasks.db", damaged=True)
