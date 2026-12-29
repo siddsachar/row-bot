@@ -45,8 +45,18 @@ function batchStatus(item: DocumentQueueItem, memoryOff: boolean) {
   if (item.cancel_requested && !terminal.has(item.status))
     return `${status} · cancelling`;
   // A failed document pauses the rest of its batch for the person to decide (B330).
-  if (item.status === 'paused' && item.failed_count)
-    return `${status} · ${item.failed_count} failed · ${memoryOff ? 'Make searchable takes' : 'Start reading reads'} the rest`;
+  // The words name the button beside them, and one document has no rest (U102).
+  if (item.status === 'paused' && item.failed_count) {
+    const failed = `${status} · ${item.failed_count} failed`;
+    if (item.failed_count >= (item.document_count ?? Infinity)) return failed;
+    return `${failed} · ${
+      !item.id.startsWith('client_')
+        ? 'Resume reads'
+        : memoryOff
+          ? 'Make searchable takes'
+          : 'Start reading reads'
+    } the rest`;
+  }
   // A reviewed upload waits, paused, until the person starts reading it (5.6 P4):
   // the same words as its documents and the project card.
   if (item.status === 'paused' && item.id.startsWith('client_'))

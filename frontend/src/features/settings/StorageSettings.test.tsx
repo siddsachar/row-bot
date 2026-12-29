@@ -108,7 +108,7 @@ it('frees up an area only after showing what goes and what stays', async () => {
     name: 'Free up backups',
   });
   expect(check).toHaveTextContent(
-    'Free up 80 MB? Row-Bot deletes 2 backups (80 MB). The newest 3 of each kind stay, and anything from the last 30 days.',
+    'Free up 80 MB? Row-Bot deletes 2 backups (80 MB). The newest 3 of each kind stay, and anything from the last 30 days. Copies of your memory go by themselves after 30 days.',
   );
   expect(controller.freeUpStorage).not.toHaveBeenCalled();
 

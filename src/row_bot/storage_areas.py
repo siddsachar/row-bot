@@ -23,8 +23,8 @@ from typing import Callable, Literal
 logger = logging.getLogger(__name__)
 
 Action = Literal["free_up", "move", "open", "learning", "sandboxes"]
-# Sizes older than this are summed again when the page is next opened.
-STALE_SECONDS = 300.0
+# Sizes older than this are summed again when the page is next opened; until then the page shows these.
+STALE_SECONDS = 30.0
 DOCUMENTS = "documents"
 
 

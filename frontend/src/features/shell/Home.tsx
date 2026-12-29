@@ -758,6 +758,21 @@ export default function Home({
             : 'Connect to open your workflows.'}
         </p>
       )}
+      {phone && tab === 'learning' && (
+        <PhonePlace
+          back={
+            <AppLink
+              to="/"
+              className="button ghost icon-action"
+              aria-label="Home"
+            >
+              <ChevronLeft size={20} aria-hidden />
+            </AppLink>
+          }
+        >
+          <h2>Learning</h2>
+        </PhonePlace>
+      )}
       {phone && tab === 'knowledge' && (
         // Knowledge opens from Home's own row on a phone (5.6 E1): the way back.
         <PhonePlace

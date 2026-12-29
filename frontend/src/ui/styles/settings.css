@@ -133,6 +133,7 @@
 }
 .settings-side-navigation ul {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1px;
   margin: 0;
   padding: 0;
@@ -183,6 +184,13 @@
   background: var(--surface-hover);
   box-shadow: inset 0 0 0 1px
     color-mix(in srgb, var(--accent-solid) 45%, transparent);
+}
+/* A long result shortens where it is found, not its name (U102). */
+.settings-search-results a > small {
+  flex: 0 999 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .settings-no-results {
   margin: 0;

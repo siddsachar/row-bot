@@ -1386,6 +1386,8 @@ it('shows the Learning tab at once on a reload while the Learning read is slow, 
   show();
   await waitFor(() => expect(reads).toHaveLength(3));
   expect(tabs()).not.toContain('Learning');
+  // The store is shared: a read left open would hold up the next test's.
+  act(() => reads[2](learningSnapshot({ state: 'off' })));
 });
 
 it('a phone opens ?tab=knowledge as the memory list, read as before', async () => {
@@ -1406,6 +1408,35 @@ it('a phone opens ?tab=knowledge as the memory list, read as before', async () =
       expect.any(AbortSignal),
       '',
     ),
+  );
+});
+
+it('a phone’s bar names Learning and leads back to Home (U105)', async () => {
+  onPhone();
+  const controller = mock.controller as Record<string, unknown>;
+  Object.assign(controller, {
+    subscribe: () => () => {},
+    getSnapshot: () => mock.state,
+    learning: vi.fn(async () => learningSnapshot({ state: 'on' })),
+  });
+  onTestFinished(() => {
+    for (const key of ['subscribe', 'getSnapshot', 'learning'])
+      delete controller[key];
+    localStorage.clear();
+  });
+  mock.state.handshake = {
+    instance_id: 'server-a',
+    client_session_id: 'session-d',
+  };
+  await loadHomeTab('learning');
+  show('/?tab=learning');
+  const bar = (await screen.findByRole('link', { name: 'Home' })).closest(
+    'header',
+  )!;
+  expect(within(bar).getByRole('heading', { name: 'Learning' })).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Home' })).toHaveAttribute(
+    'href',
+    '/',
   );
 });
 
