@@ -76,6 +76,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **What you write in the Markdown copy stays** - after **Sync vault edits**, the next export could replace text you
   had written in an article. Your text now stays. An article with an edit Row-Bot can't save is left exactly as you
   wrote it, not synced, and the sync says why.
+- **A lost quote no longer renames a memory** - in the Markdown copy, a `subject` line without its closing quote gave the
+  memory a wrong name at the next sync. Row-Bot now leaves an article whose top lines it can't read as it is, and says
+  so under the sync result.
 - **Exports that never replace your files** - exporting a conversation to your Markdown copy never replaces another
   file of the same name, and saving a finished video into the workspace asks first on **Ask**.
 - **Rebuild the wiki vault in Settings** - asked to rebuild your wiki vault, Row-Bot now points you to **Rebuild vault
