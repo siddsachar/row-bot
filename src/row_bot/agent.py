@@ -993,6 +993,18 @@ class _ReasoningTextStreamDecoder:
 
     def __init__(self) -> None:
         self.inline = InlineThinking()
+        self._call: Any = None
+        self._message_id: Any = None
+
+    def another_call_began(self, call: Any, message_id: Any) -> bool:
+        """Another model call's pieces follow: the one before may have been cut before its last piece.
+
+        LangGraph gives a call's pieces one metadata object. The message id alone doesn't tell: it changes inside a
+        message too (the Responses API's ``resp_…`` then ``msg_…``, or a server that sends its id late).
+        """
+        began = self._call is not None and call is not self._call and message_id != self._message_id
+        self._call, self._message_id = call, message_id
+        return began
 
 
 def _chunk_content_blocks(chunk) -> list[dict[str, Any]]:
@@ -1017,22 +1029,33 @@ def _decode_text_with_think_blocks(text: str, decoder: _ReasoningTextStreamDecod
     return [{"type": kind, "text": words} for kind, words in decoder.inline.feed(str(text or ""))]
 
 
-def decode_ai_stream_parts(chunk, decoder: _ReasoningTextStreamDecoder | None = None) -> list[dict[str, Any]]:
+def _held_words(decoder: _ReasoningTextStreamDecoder) -> list[dict[str, Any]]:
+    """The message ended: what the decoder still held back as a possible tag. The next piece starts afresh."""
+    return [{"type": kind, "text": words} for kind, words in decoder.inline.finish()]
+
+
+def decode_ai_stream_parts(chunk, decoder: _ReasoningTextStreamDecoder | None = None,
+                           call: Any = None) -> list[dict[str, Any]]:
     """Return canonical stream parts for a LangChain AI message/chunk.
 
     The decoder keeps legacy ``<think>`` state across chunks, and what may be a
     tag cut in two until its rest comes or the message ends. Provider-native
     reasoning metadata is emitted as reasoning only; it is never mixed into the
-    visible answer stream.
+    visible answer stream. *call* is the graph's metadata for the chunk. Whoever
+    reads a stream takes ``_held_words`` when it ends: a cut or stopped one has no
+    last piece.
     """
 
     alone = decoder is None
     decoder = decoder or _ReasoningTextStreamDecoder()
-    events = _message_stream_parts(chunk, decoder)
-    # A whole message, or a stream's last piece (LangChain marks it): nothing more of this message comes.
+    events = _held_words(decoder) if call is not None and decoder.another_call_began(
+        call, getattr(chunk, "id", None)) else []
+    events.extend(_message_stream_parts(chunk, decoder))
+    # A whole message, or a stream's last piece (LangChain marks it, adding one where a transport doesn't): nothing
+    # more of this message comes. A tool call doesn't end it: the saved message is read whole, words after it too.
     whole = isinstance(chunk, AIMessage) and not isinstance(chunk, AIMessageChunk)
     if alone or whole or getattr(chunk, "chunk_position", None) == "last":
-        events.extend({"type": kind, "text": words} for kind, words in decoder.inline.finish())
+        events.extend(_held_words(decoder))
     return events
 
 
@@ -9287,6 +9310,12 @@ def _stream_chat_only_events(
     thinking_signalled = False
     decoder = _ReasoningTextStreamDecoder()
 
+    def words_still_held() -> Iterator[tuple[str, str]]:
+        for part in _held_words(decoder):
+            answers = part["type"] == "text"
+            (full_answer if answers else full_reasoning).append(part["text"])
+            yield ("token" if answers else "thinking_token", part["text"])
+
     # Learning (preview): this turn's one model call, captured when it ends (off: one check).
     _learning_begin_turn(configurable)
     learning_turn = _current_learning_turn_var.get() if learning.is_enabled() else None
@@ -9427,6 +9456,7 @@ def _stream_chat_only_events(
                         )
                         full_reasoning.append(text)
                         yield ("thinking_token", text)
+            yield from words_still_held()
         except Exception as exc:
             # Refused as too long before anything streamed: compacted once and asked again (F27).
             if (_is_context_overflow_error(exc) and not overflow_retried
@@ -9439,6 +9469,7 @@ def _stream_chat_only_events(
                     continue
             if _is_context_overflow_error(exc):
                 _mark_context_overflow(preparation_inputs)
+            yield from words_still_held()
             learn(exc)
             backup_model.note_failure(exc)
             yield ("error", _friendly_api_error(str(exc), model_label))
@@ -10719,6 +10750,21 @@ def _stream_graph(agent, input_data, config: dict,
         _provider_calls.append(_public_provider_call(_current_provider_call))
         _current_provider_call = None
 
+    def _words_still_held() -> Iterator[tuple[str, str]]:
+        """The stream ended, perhaps cut or stopped: words held back as a possible tag are shown after all."""
+        nonlocal _new_step, _answer_chars, _answer_chunks, _reasoning_chars, _reasoning_chunks
+        for part in _held_words(decoder):
+            if part["type"] == "reasoning":
+                _reasoning_chars += len(part["text"])
+                _reasoning_chunks += 1
+                yield ("thinking_token", part["text"])
+                continue
+            _answer_chars += len(part["text"])
+            _answer_chunks += 1
+            _append_step_words(full_answer, part["text"], _new_step)
+            _new_step = False
+            yield ("token", part["text"])
+
     # Domain-specific Browser protection remains separate from the global
     # exact-repeat guard enforced at the tool invocation boundary. A real task
     # (a multi-step form) takes dozens of page actions; this only stops a
@@ -10965,7 +11011,7 @@ def _stream_graph(agent, input_data, config: dict,
             )
             if has_tool_call_chunk:
                 provider_call["tool_call_chunks"] = int(provider_call.get("tool_call_chunks") or 0) + 1
-            decoded_parts = decode_ai_stream_parts(msg, decoder)
+            decoded_parts = decode_ai_stream_parts(msg, decoder, meta)
             if not decoded_parts:
                 if has_tool_call_chunk:
                     continue
@@ -11005,6 +11051,7 @@ def _stream_graph(agent, input_data, config: dict,
             continue
 
     except (ExecutionBudgetExhausted, AgentNoProgress) as exc:
+        yield from _words_still_held()
         terminal = _handle_agent_terminal(
             agent,
             config,
@@ -11016,6 +11063,7 @@ def _stream_graph(agent, input_data, config: dict,
         yield ("done", terminal["message"])
         return
     except Exception as exc:
+        yield from _words_still_held()
         if stop_event and stop_event.is_set():
             # Stop ended the model call (it closes a request mid-way): stopped, not an API error.
             logger.info("_stream_graph: the model call ended after Stop (%s)", type(exc).__name__)
@@ -11098,10 +11146,10 @@ def _stream_graph(agent, input_data, config: dict,
                             continue
                         if meta.get("langgraph_node") != "agent":
                             continue
+                        parts = decode_ai_stream_parts(msg, decoder, meta)
                         if getattr(msg, "tool_calls", []) or getattr(msg, "tool_call_chunks", []):
                             continue
-                        content = "".join(str(part.get("text") or "") for part in decode_ai_stream_parts(msg, decoder)
-                                          if part.get("type") == "text")
+                        content = "".join(str(part.get("text") or "") for part in parts if part.get("type") == "text")
                         if content:
                             phase_timings.setdefault(
                                 "generation.provider_first_answer_token_ms",
@@ -11113,6 +11161,7 @@ def _stream_graph(agent, input_data, config: dict,
                             _new_step = False
                             yield ("token", content)
             except Exception as retry_exc:
+                yield from _words_still_held()
                 if _refused_by_caller(retry_exc):
                     logger.info("A model call was refused by its caller's limit: %s", retry_exc)
                     yield ("error", str(retry_exc))
@@ -11161,6 +11210,7 @@ def _stream_graph(agent, input_data, config: dict,
             yield ("error", _err)
         return
 
+    yield from _words_still_held()
     _stream_done_at = time.perf_counter()
     _finish_provider_call(_stream_done_at, "complete")
     phase_timings["generation.provider_stream_ms"] = (
