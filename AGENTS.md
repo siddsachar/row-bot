@@ -181,7 +181,8 @@ tiers.
   files show (`scripts/browser_near_specs.py`; `changed` prints them). That job only warns, in its summary and on the
   spec's line, and is always green: read a warning before merging.
 - Nightly (`.github/workflows/nightly.yml`): the whole deterministic suite with
-  the slow tests on Linux (with coverage), Windows and macOS, the browser
+  the slow tests on Linux (with coverage), Windows and macOS, the client's unit
+  tests with the clock 7 and 60 days ahead (`client-ahead`), the browser
   nightly set at desktop and phone and a Linux package smoke; weekly,
   installer-verify on Windows and macOS and the browser smoke on Firefox and
   WebKit. Started by hand it runs everything unless told to leave a part out
