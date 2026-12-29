@@ -24,9 +24,9 @@ L3a drafts **lessons**, **ways of working** and **skill** creates or patches as 
    **Use this change** puts it into use: a lesson becomes a ``self_knowledge`` memory (E5), a way of working a
    new overlay version (``behaviour``, E7), a skill edit is applied with its backup. **Undo** takes it back
    out at once; **Turn on again** (the person's own press only) puts a lesson or way of working back with the
-   test it passed, unless what it was drafted from is gone. **Not now** keeps it Ready without asking; **Don't suggest this again** turns it down
-   (rejection memory, so it isn't proposed again without new evidence); **Edit** marks it "Edited: test
-   again before using" and **Test again** tests the new words.
+   test it passed, unless what it was drafted from is gone. **Not now** keeps it Ready without asking; **Don't
+   suggest this again** turns it down (rejection memory, so it isn't proposed again without new evidence);
+   **Edit** marks it "Edited: test again before using" and **Test again** tests the new words.
 
 3. **Automatic mode** (D24: "Use changes that pass their tests"): a better lesson, way of working or skill
    edit goes into use by itself and is listed under Overnight with Undo; one resting only on tool or web

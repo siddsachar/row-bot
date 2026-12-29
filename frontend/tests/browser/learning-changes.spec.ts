@@ -337,22 +337,6 @@ test('Lessons: in use with how often it was used, a saved one to test; a reply s
   ).toBeVisible();
   await shoot(page, info, 'lessons');
 
-  // Turned off, its test still counts: one press puts it back, and nothing is tested anew.
-  const used = lessons.getByRole('button', {
-    name: 'More for Say which document you used',
-  });
-  await used.click();
-  await page.getByRole('menuitem', { name: 'Turn off' }).click();
-  await expect(lessons.getByText('Off', { exact: true })).toBeVisible();
-  await used.click();
-  await expect(
-    page.getByRole('menuitem', { name: 'Turn on again' }),
-  ).toBeVisible();
-  await shoot(page, info, 'lessons-turned-off');
-  await page.getByRole('menuitem', { name: 'Turn on again' }).click();
-  await expect(notice(page, 'In use again.')).toBeVisible();
-  await expect(lessons.getByText('In use', { exact: true })).toBeVisible();
-
   // Leaving the page cuts its live-updates stream, which Chromium may log once or twice; the
   // fixture's chat (made straight in the thread store) may have no Buddy view yet.
   for (const [signature, fixture] of [
@@ -379,6 +363,30 @@ test('Lessons: in use with how often it was used, a saved one to test; a reply s
   await expect(page.getByText(/^85 EUR a person, from POL-114/)).toBeVisible();
   await expect(page.getByText('Used a lesson')).toBeVisible();
   await shoot(page, info, 'chat-used-a-lesson');
+});
+
+test('a lesson turned off is turned on again in one press (U95)', async ({
+  page,
+}, info) => {
+  await turnOn(page);
+  await l3b(page, 'changes');
+  await open(page, 'lessons');
+  const lessons = page.getByRole('list', { name: 'Lessons' });
+  // Turned off, its test still counts: one press puts it back, and nothing is tested anew.
+  const used = lessons.getByRole('button', {
+    name: 'More for Say which document you used',
+  });
+  await used.click();
+  await page.getByRole('menuitem', { name: 'Turn off' }).click();
+  await expect(lessons.getByText('Off', { exact: true })).toBeVisible();
+  await used.click();
+  await expect(
+    page.getByRole('menuitem', { name: 'Turn on again' }),
+  ).toBeVisible();
+  await shoot(page, info, 'lessons-turned-off');
+  await page.getByRole('menuitem', { name: 'Turn on again' }).click();
+  await expect(notice(page, 'In use again.')).toBeVisible();
+  await expect(lessons.getByText('In use', { exact: true })).toBeVisible();
 });
 
 test('a skill edit never writes over later changes to its skill: Use and Undo say why (L-c)', async ({
