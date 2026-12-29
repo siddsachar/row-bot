@@ -46,9 +46,9 @@ WORDS = {
 # Said after the document's name in the held list: "Launch checklist.md · processing copy".
 SHORT = {FINISHED: "processing copy", REMOVED: "processing copy", INTERRUPTED: "processing copy",
          RECOVERY: "recovery copy"}
-_ID = re.compile(r"(?:upload_)?[a-f0-9]{32}")  # "upload_": added in the app.
-_ORPHAN = re.compile(r"(?:(?:work|staging)-[A-Za-z0-9_-]{1,128}-\d{8}T\d{12}|finalize-(?:upload_)?[a-f0-9]{32})")
-_JOB_IN = re.compile(r"(?:work|staging)-([A-Za-z0-9_-]{1,128})-\d{8}T\d{12}|finalize-((?:upload_)?[a-f0-9]{32})")
+_ID = re.compile(r"[a-f0-9]{32}")
+_ORPHAN = re.compile(r"(?:(?:work|staging)-[A-Za-z0-9_-]{1,128}-\d{8}T\d{12}|finalize-[a-f0-9]{32})")
+_JOB_IN = re.compile(r"(?:work|staging)-([A-Za-z0-9_-]{1,128})-\d{8}T\d{12}|finalize-([a-f0-9]{32})")
 _NAME_LENGTH = 120
 _DAY_NAME = re.compile(r"\d{8}")
 HOLD_ID = re.compile(r"(\d{8})-(finished|removed|interrupted|recovery)-([A-Za-z0-9_-]{1,200})")

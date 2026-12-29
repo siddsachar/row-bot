@@ -203,20 +203,17 @@ def vault(tmp_path, monkeypatch):
 
 
 def test_a_document_only_made_searchable_keeps_no_processing_folder_with_the_vault_on(library, vault):
-    """The vault gets no copy of it. A folder an earlier version left for want of one shows in Storage."""
-    from row_bot import document_copies
-
+    """The vault gets no copy of it, so none is asked for."""
     client, owner = library
     (job,) = owner.list_jobs(add(client, owner, ["only-searchable.txt"]))
     folder = owner.work_root / job.id
     folder.mkdir(parents=True)
     (folder / f"source-{job.content_sha256}.txt").write_bytes(b"synthetic")
     assert not (vault.get_vault_path() / "raw" / job.stored_name).exists()
-    assert [(copy.kind, copy.path) for copy in document_copies.found()] == [("finished", folder)]
 
     assert owner.drop_finished_work(job.id) is True
 
-    assert not folder.exists() and not document_copies.found()
+    assert not folder.exists()
     assert (owner.completed_root / job.id / job.stored_name).is_file(), "the document itself stays"
 
 

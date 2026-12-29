@@ -121,7 +121,7 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **An edited article holds no document up** - when an article you changed in your wiki vault waits for you, new
   documents are finished all the same.
 - **No second copies left behind** - with the wiki vault on, documents that were only made searchable kept their
-  working copy. It now goes like the others, and Settings › Storage › **Document copies** lists those left behind.
+  working copy. It now goes like the others.
 - **Removed documents stay out of search** - with the wiki vault on, rebuilding the document index could bring back
   documents you had removed, or keep one you removed afterwards. If you use the wiki vault and rebuilt the document
   index before 5.6, rebuild it once more: documents you removed since then leave search.
