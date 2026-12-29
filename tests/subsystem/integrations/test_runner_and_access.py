@@ -407,7 +407,7 @@ def test_a_chats_switch_turned_off_after_agreeing_stays_off_and_is_named(item, o
     (["Traceback (most recent call last):", "AttributeError: 'Server' object has no attribute 'list_resources'"],
      "Pin its mcp dependency"),
     (["Starting with key synthetic-secret and password shortpw99", "Could not reach the database"],
-     "What it wrote last is below."),
+     "What it wrote says why."),
 ])
 def test_a_server_that_fails_to_start_shows_what_it_wrote(item, owner, monkeypatch, wrote, says):
     """F22: the person sees why, in the program's own last lines, with what it was started with masked: its
@@ -532,6 +532,74 @@ def test_turn_off_and_remove_are_consented_plans_and_cleanup_is_part_of_the_cons
         api.start_plan(ctx(), plan_id=str(uuid4()), item_id=item, intent="remove", digest=keep["digest"], cleanup=True)
     removed = install_plans.start(ctx(), plan_id=str(uuid4()), item_id=item, intent="remove", digest=keep["digest"])
     assert removed["state"] == "completed" and "Synthetic" not in config.read_saved_configuration().document["servers"]
+
+
+def test_remove_takes_the_place_of_a_setup_that_waits_once_it_is_agreed_to(item, owner):
+    """U71: Remove… on an app whose setup waited got that setup back, so nothing opened and nothing was removed."""
+    _, plan = api.read_item(owner_id="owner", item_id=item)
+    waiting = install_plans.start(ctx(), plan_id=str(uuid4()), item_id=item, digest=plan["digest"])
+    assert waiting["pause"] == "access"
+    for intent in ("", "turn_off"):  # Anything else still finds the setup.
+        assert api.read_item(owner_id="owner", item_id=item, intent=intent)[0]["plan"]["plan_id"] == waiting["plan_id"]
+    detail, remove = api.read_item(owner_id="owner", item_id=item, intent="remove")
+    assert (remove["intent"], remove["supported"], detail["plan"]["plan_id"]) == ("remove", True, None)
+    assert plans.read_plan(ctx(), waiting["plan_id"])["state"] == "paused"  # Only looked at: the setup still waits.
+    removed = install_plans.start(ctx(), plan_id=str(uuid4()), item_id=item, intent="remove", digest=remove["digest"])
+    assert removed["state"] == "completed" and "Synthetic" not in config.read_saved_configuration().document["servers"]
+    assert plans.read_plan(ctx(), waiting["plan_id"])["state"] == "cancelled"
+
+
+def test_an_app_set_up_from_the_directory_is_removed_while_its_setup_waits(owner, monkeypatch):
+    """U71, as found: the setup belongs to the directory's app, the page to the connection it saved."""
+    monkeypatch.setitem(plans._HANDLERS, ("mcp", "runtime"), lambda ctx, record, step: "digest_changed")
+    facts.invalidate()
+    catalog_item = "mcp:curated:redis-mcp"
+    _, plan = api.read_item(owner_id="owner", item_id=catalog_item)
+    waiting = api.start_plan(ctx(), plan_id=str(uuid4()), item_id=catalog_item, digest=plan["digest"])
+    assert waiting["state"] == "paused" and waiting["installed_id"] != catalog_item
+    added = waiting["installed_id"]
+    _, remove = api.read_item(owner_id="owner", item_id=added, intent="remove")
+    removed = install_plans.start(ctx(), plan_id=str(uuid4()), item_id=added, intent="remove", digest=remove["digest"])
+    assert removed["state"] == "completed" and facts.read(added) is None
+    assert plans.read_plan(ctx(), waiting["plan_id"])["state"] == "cancelled"
+
+
+def test_removing_the_last_app_of_its_kind_frees_the_space_its_downloads_took(owner, monkeypatch, tmp_path):
+    """U72: npm's cache stayed after the last app that used it was removed."""
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr("row_bot.plugins.state._STATE_PATH", tmp_path / "plugin_state.json")
+    document = config.read_saved_configuration().document
+    document["servers"] = {name: {"transport": "stdio", "command": "npx", "args": ["-y", "fixture-mcp@1.0.0"], "enabled": False}
+                           for name in ("First", "Second")}
+    config.CONFIG_PATH.write_text(json.dumps(document), encoding="utf-8")
+    monkeypatch.setattr(config, "_config_cache", None)
+    cache = tmp_path / "mcp_packages" / ".npm-cache"
+    (cache / "_cacache").mkdir(parents=True)
+    for name, stays in (("First", True), ("Second", False)):
+        facts.invalidate()
+        item = next(row["id"] for row in facts.inventory()[0] if row["name"] == name)
+        _, plan = api.read_item(owner_id="owner", item_id=item, intent="remove")
+        done = install_plans.start(ctx(), plan_id=str(uuid4()), item_id=item, intent="remove", digest=plan["digest"])
+        assert done["state"] == "completed" and cache.exists() is stays
+
+
+def test_a_setup_that_connected_while_nobody_watched_is_finished_not_left_waiting(item, owner, monkeypatch):
+    """U71: left while its files were checked, the app was Ready, yet its page asked to Continue."""
+    _, plan = api.read_item(owner_id="owner", item_id=item)
+    plan_id = str(uuid4())
+    paused = install_plans.start(ctx(), plan_id=plan_id, item_id=item, digest=plan["digest"])
+    access = next(s for s in paused["steps"] if s["type"] == "access")["access"]
+    connection = plans._connection
+
+    def still_starting(ctx, record, name, operation, live=None):
+        found = connection(ctx, record, name, operation, live)
+        return {**found, "state": "connecting"} if name == "enable:connect" else found
+    monkeypatch.setattr(plans, "_connection", still_starting)  # It answers "still starting", then the page is left.
+    assert plans.resume(ctx(tools_digest=access["tools_digest"]), plan_id)["state"] == "running"
+    found = plans.read_plan(ctx(), plan_id)
+    assert (found["state"], {s["state"] for s in found["steps"]}) == ("completed", {"done"}) and found["message"]
+    page, _ = api.read_item(owner_id="owner", item_id=item)
+    assert page["entry"]["readiness"] == "ready" and not (page["plan"] or {}).get("plan_id")
 
 
 def test_a_recheck_keeps_earlier_allowances_and_applies_explicit_choices_to_earlier_tools(item, owner):

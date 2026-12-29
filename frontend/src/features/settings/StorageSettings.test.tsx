@@ -43,6 +43,7 @@ function storage(sizes: boolean, open_available = true): StorageView {
     areas: [
       area('chats', 'Chats and files', 'open', size(2_400_000_000)),
       area('models', 'Models and runtimes', 'move', size(9_000_000_000)),
+      area('apps', 'Apps', 'apps', size(677_000_000)),
       area('learning', 'Learning', 'learning', size(0)),
       area('sandboxes', 'Sandboxes', 'sandboxes', size(0)),
       area('backups', 'Backups', 'free_up', size(120_000_000)),
@@ -81,10 +82,10 @@ it('shows each area with a placeholder until its size is worked out, then the si
   vi.useFakeTimers({ shouldAdvanceTime: true });
   setup([storage(false)]);
   const list = await screen.findByRole('list', { name: 'What Row-Bot keeps' });
-  expect(within(list).getAllByRole('listitem')).toHaveLength(4);
+  expect(within(list).getAllByRole('listitem')).toHaveLength(5);
   expect(
     within(list).getAllByRole('status', { name: 'Working out the size' }),
-  ).toHaveLength(4);
+  ).toHaveLength(5);
   expect(list).not.toHaveTextContent('Models and runtimes');
 
   await act(async () => {
@@ -92,6 +93,11 @@ it('shows each area with a placeholder until its size is worked out, then the si
   });
 
   expect(await within(list).findByText('2.4 GB')).toBeInTheDocument();
+  const apps = within(list).getByText('677 MB').closest('li')!;
+  expect(within(apps).getByRole('link', { name: 'Open Apps' })).toHaveAttribute(
+    'href',
+    expect.stringMatching(/\/settings\/apps$/),
+  );
   expect(within(list).queryByRole('status')).not.toBeInTheDocument();
   expect(
     screen.getByText(/50\.0 GB free on drive C\. Row-Bot/),

@@ -5067,9 +5067,11 @@ def _prepare_agent_request(
 # 28 Oct): models that batch tool calls (GPT) often work in silence. It's added to this request only, at its
 # end: never stored, never in the cached prefix, and marked so Learning's capture can tell it apart. A
 # command-line run gets none: no one reads its lines, and a line sent alone costs another model call (the
-# airline A/B, 19 Nov: without the note, the same score in 16% fewer turns).
+# airline A/B, 19 Nov: without the note, the same score in 16% fewer turns). A model that leaves two unanswered
+# works on without a third: it isn't going to answer, and each one costs tokens and thought.
 SILENT_ROUNDS = 3
 _SILENT_AGAIN = 5
+_SILENT_NOTES = 2
 PROGRESS_NOTE = ("Row-Bot note, not from the person: you've worked through several tools without a word to the "
                  "person. Say in one short line what you found and what's next, in the same reply as your next "
                  "tool call.")
@@ -5280,6 +5282,8 @@ def _with_progress_note(messages: list, conversation: list) -> list:
     rounds = _silent_rounds(conversation)
     if rounds < SILENT_ROUNDS or (rounds - SILENT_ROUNDS) % _SILENT_AGAIN:
         return messages
+    if rounds >= SILENT_ROUNDS + _SILENT_NOTES * _SILENT_AGAIN:
+        return messages
     from row_bot.prompts import in_a_command_line_run
 
     if in_a_command_line_run():
@@ -5441,7 +5445,7 @@ def _request_after_overflow(exc: BaseException, config: dict | None) -> list | N
         (_current_thread_id_var.get() or "")[:8],
     )
     _remember_request_estimate(config, retried)
-    return llm_messages
+    return _with_progress_note(llm_messages, state["messages"])
 
 
 def _is_unparsed_tool_call_error(exc: BaseException) -> bool:
@@ -5469,7 +5473,7 @@ class _AgentModelCall:
     the provider call itself:
 
     * a call resumed after a failure has no prepared request (the request is never checkpointed,
-      F30), so it is prepared again, as the pre-model hook prepares it;
+      F30), so it is prepared again, as the pre-model hook prepares it, with the note it would end on;
     * a context-overflow error is followed by one compaction and one retry (F27). The provider
       refused the request before reading it, so the retry costs nothing extra; a second overflow
       stands;
@@ -5508,6 +5512,7 @@ class _AgentModelCall:
             _refuse_when_stopped()
             if resumed is not None:
                 messages, _created, _inputs, prepared = _prepare_agent_request(resumed, config)
+                messages = _with_progress_note(messages, resumed["messages"])
                 _remember_request_estimate(config, getattr(prepared, "raw_estimated_input_tokens", 0))
             # Learning (preview): the request as sent, the response raw and as kept (off: one check).
             turn = _current_learning_turn_var.get() if learning.is_enabled() else None
@@ -6494,13 +6499,18 @@ def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False, money: bool = F
     sync_target = getattr(original, "func", None) or original._run
     async_target = getattr(original, "coroutine", None) or original._arun
 
+    # A tool may settle what a call names before anyone is asked, so the card, its record and the call say the same.
+    settles = getattr(sync_target, "row_bot_settles", lambda given: given)
+
     @wraps(sync_target)
     def gated(*args, **kwargs):
+        kwargs = settles(kwargs)
         blocked, approval = refusal(args, kwargs)
         return blocked if blocked is not None else with_approval(approval, sync_target(*args, **kwargs))
 
     @wraps(async_target)
     async def gated_async(*args, **kwargs):
+        kwargs = settles(kwargs)
         blocked, approval = refusal(args, kwargs)
         return blocked if blocked is not None else with_approval(approval, await async_target(*args, **kwargs))
 

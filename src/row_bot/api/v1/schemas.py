@@ -5252,7 +5252,7 @@ class DownloadsMovePlan(WireModel):
     started: bool
 
 
-StorageAreaId = Literal["chats", "models", "learning", "sandboxes", "videos", "backups", "logs", "documents",
+StorageAreaId = Literal["chats", "models", "apps", "learning", "sandboxes", "videos", "backups", "logs", "documents",
                         "duplicates"]
 
 
@@ -5261,7 +5261,7 @@ class StorageAreaView(WireModel):
     area_id: StorageAreaId
     label: str = Field(max_length=80)
     explanation: str = Field(max_length=300)
-    action: Literal["free_up", "move", "open", "learning", "sandboxes"]
+    action: Literal["free_up", "move", "open", "apps", "learning", "sandboxes"]
     size_bytes: int | None = Field(default=None, ge=0)
     folder: str = Field(max_length=4096)
 
@@ -6516,6 +6516,8 @@ class LearningChangeView(WireModel):
     used_at: str | None = Field(default=None, max_length=64)
     # Not used: tested and not better, turned down ("Don't suggest this again") or undone.
     not_used: Literal["not_better", "turned_down", "undone"] | None = None
+    # Undone, with a test it passed and what it was drafted from still there: Turn on again puts it back.
+    can_turn_on: bool = False
     # Ready, and the person said Not now: it isn't asked about in Needs you.
     snoozed: bool = False
     # Its test was too small to tell: how many new chats like it were kept back since (0: Test now waits for more).
@@ -6792,6 +6794,9 @@ class LearningLessonView(WireModel):
     used: int = Field(default=0, ge=0)
     # The change it is (or its test), for Turn off, Undo and Experiment details.
     change_id: str = Field(default="", max_length=128)
+    # Taken back by the person after it passed its test: Turn on again puts it back (yes), or it stays off because
+    # what it was drafted from is gone (source_gone).
+    turn_on: Literal["yes", "source_gone"] | None = None
     updated_at: str = Field(max_length=64)
 
 
@@ -6822,7 +6827,7 @@ class LearningCommand(WireModel):
         "export_version", "delete_version", "save_advanced", "reset_advanced", "retrain_without", "dismiss",
         "review_version", "use_smaller_model", "change_starting_model",
         "test_change", "use_change", "undo_change", "not_now_change", "dont_suggest_change", "edit_change",
-        "test_lesson", "delete_lesson", "undo_method", "answer_question", "dismiss_question", "close_intro",
+        "turn_on_change", "test_lesson", "delete_lesson", "undo_method", "answer_question", "dismiss_question", "close_intro",
         "hf_sign_in", "hf_cancel_sign_in", "hf_sign_out", "hf_choose_model", "hf_choose_flavor", "hf_set_cap",
         "hf_start", "hf_cancel", "check_model", "stop_model_check", "forget_model",
         "hf_check_now",
@@ -13795,6 +13800,8 @@ class PlanReview(WireModel):
     summary: str = Field(max_length=256)
     lines: list[Annotated[str, StringConstraints(max_length=256)]] = Field(max_length=8)
     items: list[PlanReviewItem] = Field(max_length=200)
+    # How many there are, when ITEMS leaves some out.
+    total: int | None = Field(default=None, ge=0)
     digest: str = Field(max_length=80)
 
 

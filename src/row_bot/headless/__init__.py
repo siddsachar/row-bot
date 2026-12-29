@@ -7,5 +7,6 @@ names one; nothing else starts: no server, tray, window, update check or install
 
 - ``cli``: the subcommand's flags and the process set-up that must come before anything else is imported;
 - ``run``: the run itself (the model, the conversation, the answers to approvals nobody can give, the files);
+- ``commit_name``: the name on a commit the task asks for where Git has none;
 - ``atif``: the conversation as an ATIF trajectory (Harbor's Agent Trajectory Interchange Format).
 """
