@@ -436,6 +436,11 @@ def _write_call(connection: sqlite3.Connection, call: ToolCall) -> None:
     """One row per question of *call*: the first under the call's own id, the others under the question's too."""
 
     mine, questions = call.call_id[:230], by_question(call)
+    # A server may count its calls from 0 in every chat: an id another chat's row has gets this chat's in front.
+    own = f"{call.thread_id}:{mine}"[:230]
+    if mine and connection.execute("SELECT 1 FROM actions WHERE call_id = ? OR (call_id = ? AND conversation_id <> ?)",
+                                   (own, mine, call.thread_id[:256])).fetchone():
+        mine = own
     rows = {str(question): (str(row_id), str(outcome)) for row_id, question, outcome in connection.execute(
         "SELECT call_id, question, outcome FROM actions WHERE call_id = ? OR (call_id >= ? AND call_id < ?) ORDER BY id",
         (mine, f"{mine}#", f"{mine}$"))} if mine else {}

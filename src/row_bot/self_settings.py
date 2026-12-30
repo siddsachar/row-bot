@@ -1548,7 +1548,7 @@ _TOOL_ROWS = {
     "mcp": ("apps", "Apps", ""),
     "memory": ("knowledge", "Memory & documents", ""),
     **{name: ("tools", "Tools", "search-tools")
-       for name in ("web_search", "duckduckgo", "wolfram_alpha", "arxiv", "wikipedia", "youtube")},
+       for name in ("web_search", "youcom_search", "duckduckgo", "wolfram_alpha", "arxiv", "wikipedia", "youtube")},
 }
 
 
@@ -1556,6 +1556,10 @@ _TOOL_ROWS = {
 _OFF_MEANS = {
     "memory": ". Row-Bot stops recalling memories and saving new ones; what it remembers now is kept. What you say "
               "while it's off is never read for memories later.",
+}
+# What turning a tool on sends elsewhere, on its card: said before the person agrees.
+_ON_MEANS = {
+    "youcom_search": " Web searches then go to You.com: with your You.com key if you saved one, else to its free service.",
 }
 # What the model tells the person comes from here, not from its own guess.
 MEMORY_TURNED_OFF = (
@@ -1656,7 +1660,7 @@ def tool_change(name: str, label: str, on: bool, *, why: str = "") -> Change:
 
         cancelled = declined(label) + " Answer without it."
         description = (why or f"Row-Bot needs {label} for this.") + \
-            f" You can turn it off again in Settings › {page_title}."
+            _ON_MEANS.get(name, "") + f" You can turn it off again in Settings › {page_title}."
         title = f"Turn on {label}"
         if name == "memory":
             description = ("From your next message, Row-Bot remembers what it learns and recalls it, in every chat. "

@@ -344,7 +344,7 @@ def install_call_gate(ledger: CostLedger) -> Callable[[], None]:
 
 #: Hosts web search and the web knowledge tools answer from (Tavily, the keyless search engines, Wikipedia,
 #: arXiv). Every benchmark blocks them (H5): a benchmark turn answers from memory, never from the web.
-WEB_SEARCH_HOSTS = ("api.tavily.com", "duckduckgo.com", "bing.com", "www.google.com", "search.brave.com",
+WEB_SEARCH_HOSTS = ("api.tavily.com", "ydc-index.io", "api.you.com", "duckduckgo.com", "bing.com", "www.google.com", "search.brave.com",
                     "search.yahoo.com", "mojeek.com", "yandex.com", "wikipedia.org", "arxiv.org")
 #: Bound beside the pinned tools: B1's discovery bridge, skill discovery and the reader of shortened results.
 BENCH_BRIDGE_TOOLS = frozenset({"tool_search", "tool_invoke", "skill_search", "skill_load", "read_tool_output"})

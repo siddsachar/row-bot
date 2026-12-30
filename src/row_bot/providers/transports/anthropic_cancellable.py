@@ -17,6 +17,7 @@ API rejects them (``prompt_cache_breakpoints``).
 from __future__ import annotations
 
 import logging
+from collections.abc import AsyncIterator, Iterator
 from functools import cached_property
 from typing import Any
 
@@ -28,6 +29,7 @@ from langchain_core.messages import AIMessageChunk
 from row_bot.cancellation import current_cancellation_scope
 from row_bot.prompt_cache import conversation_cache_request
 from row_bot.providers.own_address import own_headers
+from row_bot.providers.stop_reason import ReplyCutOff
 from row_bot.providers.transports import prompt_cache_breakpoints as cache_breakpoints
 from row_bot.providers.transports.cancellable_http import (
     RequestStopped,
@@ -101,6 +103,14 @@ class CancellableChatAnthropic(ChatAnthropic):
         return payload
 
     def _create(self, payload: dict) -> Any:
+        reply = self._create_once_more(payload)
+        return _whole_stream(reply) if payload.get("stream") else reply
+
+    async def _acreate(self, payload: dict) -> Any:
+        reply = await self._acreate_once_more(payload)
+        return _whole_stream_async(reply) if payload.get("stream") else reply
+
+    def _create_once_more(self, payload: dict) -> Any:
         try:
             return super()._create(payload)
         except anthropic.BadRequestError as exc:
@@ -109,7 +119,7 @@ class CancellableChatAnthropic(ChatAnthropic):
                 raise
         return super()._create(retry)
 
-    async def _acreate(self, payload: dict) -> Any:
+    async def _acreate_once_more(self, payload: dict) -> Any:
         try:
             return await super()._acreate(payload)
         except anthropic.BadRequestError as exc:
@@ -264,6 +274,35 @@ class OpenCodeChatAnthropic(CancellableChatAnthropic):
         from row_bot.providers.opencode import add_opencode_request_headers, add_opencode_request_headers_async
 
         return [add_opencode_request_headers_async if asynchronous else add_opencode_request_headers]
+
+
+def _says_it_ended(event: Any) -> bool:
+    """The stream's last event, or the one before it with why the reply stopped (some gateways send only that)."""
+    return getattr(event, "type", "") == "message_stop" or bool(
+        getattr(event, "type", "") == "message_delta"
+        and getattr(getattr(event, "delta", None), "stop_reason", None))
+
+
+def _raise_if_cut_off(ended: bool) -> None:
+    scope = current_cancellation_scope()
+    if not ended and not (scope is not None and scope.is_cancelled()):
+        raise ReplyCutOff
+
+
+def _whole_stream(events: Any) -> Iterator[Any]:
+    ended = False
+    for event in events:
+        ended = ended or _says_it_ended(event)
+        yield event
+    _raise_if_cut_off(ended)
+
+
+async def _whole_stream_async(events: Any) -> AsyncIterator[Any]:
+    ended = False
+    async for event in events:
+        ended = ended or _says_it_ended(event)
+        yield event
+    _raise_if_cut_off(ended)
 
 
 def _event_input_transformations(event: Any) -> Any:

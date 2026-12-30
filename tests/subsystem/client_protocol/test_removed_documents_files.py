@@ -50,12 +50,14 @@ def _with_the_words(owner, name: str) -> list[Path]:
         try:
             return words in path.read_bytes()
         except FileNotFoundError:
-            if not path.name.endswith(("-wal", "-shm", "-journal")):
+            if not path.name.endswith(("-wal", "-journal")):
                 raise
             return False  # SQLite took its side file away with the last connection.
 
     return sorted(path for path in owner.root.rglob("*")
-                  if path.is_file() and path.name != "supervisor.lock" and holds_them(path))
+                  if path.is_file() and path.name != "supervisor.lock"
+                  and not path.name.endswith("-shm")  # Only an index of the -wal, and Windows refuses it while locked.
+                  and holds_them(path))
 
 
 def _homes(owner, name: str) -> set[Path]:

@@ -12,6 +12,7 @@ from langchain_core.runnables import Runnable
 
 from row_bot.cancellation import current_cancellation_scope
 from row_bot.prompt_cache import usage_metadata_from_provider_usage
+from row_bot.providers.tool_protocol import new_call_id
 
 
 OLLAMA_CLOUD_BASE_URL = "https://ollama.com"
@@ -202,6 +203,8 @@ class ChatOllamaCloud(BaseChatModel):
                         payload = json.loads(str(line))
                     except json.JSONDecodeError:
                         continue
+                    if isinstance(payload, dict) and payload.get("error"):  # Sent as a line once the answer began.
+                        raise RuntimeError(f"Ollama Cloud broke the reply off. Details: {str(payload['error'])[:300]}")
                     if isinstance(payload, dict):
                         yield payload
         except Exception:
@@ -444,7 +447,7 @@ def _tool_call_chunk_from_ollama(call: Any, index: int) -> dict[str, Any] | None
     arguments = function.get("arguments") or {}
     if not isinstance(arguments, str):
         arguments = json.dumps(arguments)
-    call_id = str(call.get("id") or f"ollama_cloud_call_{index}")
+    call_id = str(call.get("id") or new_call_id())
     return {
         "name": name,
         "args": arguments,

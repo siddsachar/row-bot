@@ -51,6 +51,7 @@ _UTILITY_PRESENTATION = {
 _SEARCH_TOOL_PRESENTATION = {
     "web_search": "Tavily web search",
     "duckduckgo": "DuckDuckGo",
+    "youcom_search": "You.com search",
     "wolfram_alpha": "Wolfram Alpha",
     "arxiv": "arXiv",
     "wikipedia": "Wikipedia",
@@ -59,7 +60,9 @@ _SEARCH_TOOL_PRESENTATION = {
 _TOOL_CREDENTIALS = {
     "web_search": (("Tavily API Key", "TAVILY_API_KEY"),),
     "wolfram_alpha": (("Wolfram Alpha App ID", "WOLFRAM_ALPHA_APPID"),),
+    "youcom_search": (("You.com API key", "YDC_API_KEY"),),
 }
+_OPTIONAL_KEYS = {"YDC_API_KEY"}  # The tool works without it.
 _WHISPER_OPTIONS = {
     "tiny": "Tiny (~78 MB, fastest)",
     "base": "Base (~148 MB, balanced)",
@@ -228,6 +231,12 @@ def _credential_status(name: str) -> dict[str, Any]:
         "source": _text(status.get("source") or "none", 64),
         "fingerprint": _text(status.get("fingerprint"), 128),
     }
+
+
+def _youcom_refused(fingerprint: str) -> bool:
+    """Whether You.com refused this key when it was last used, as the loaded tool knows (a read never loads it)."""
+    tool = sys.modules.get("row_bot.tools.youcom_search_tool")
+    return tool is not None and tool.key_refused(fingerprint)
 
 
 def _tool_documents(
@@ -1658,8 +1667,10 @@ def _tools(
     for tool_id, fallback_label in _SEARCH_TOOL_PRESENTATION.items():
         record = registered.get(tool_id, {})
         credentials = [
-            {"label": label, "name": name, **_credential_status(name)}
+            {"label": label, "name": name, "optional": name in _OPTIONAL_KEYS, **status,
+             "refused": name == "YDC_API_KEY" and _youcom_refused(status["fingerprint"])}
             for label, name in _TOOL_CREDENTIALS.get(tool_id, ())
+            for status in (_credential_status(name),)
         ]
         items.append(
             {
