@@ -51,6 +51,10 @@ class ProviderPreset:
     # Its list types no model and keeps retired ones (NVIDIA's still names adept/fuyu-8b and google/deplot),
     # so its chat models are those models.dev's catalogue of it lists as answering in text (I12).
     catalogue_lists_chat: bool = False
+    # Its list describes a model as OpenRouter's does: what it takes and answers in under "architecture", what a
+    # request may carry under "supported_parameters". Other lists carry fields of these names too, and are read
+    # by their own.
+    openrouter_rows: bool = False
 
 
 PRESETS: dict[str, ProviderPreset] = {
@@ -82,6 +86,8 @@ PRESETS: dict[str, ProviderPreset] = {
                        "credits", "OC", risk_label="third_party_router"),
         ProviderPreset("martllm", "MartLLM", "https://api.martllm.com/v1", "MARTLLM_API_KEY",
                        "credits", "ML", risk_label="third_party_router"),
+        ProviderPreset("trustedrouter", "TrustedRouter", "https://api.trustedrouter.com/v1", "TRUSTEDROUTER_API_KEY",
+                       "credits", "TR", risk_label="third_party_router", openrouter_rows=True),
     )
 }
 
@@ -134,6 +140,16 @@ def _positive(value: Any) -> int:
     return number if number > 0 else 0
 
 
+def _names(value: Any) -> set[str]:
+    return {item.strip().lower() for item in value if isinstance(item, str)} if isinstance(value, list) else set()
+
+
+def _modalities(preset: ProviderPreset, row: dict[str, Any], direction: Literal["input", "output"]) -> set[str]:
+    """What the row's ``architecture`` says the model takes or answers in; empty when it doesn't say."""
+    architecture = row.get("architecture") if preset.openrouter_rows else None
+    return _names(architecture.get(f"{direction}_modalities")) if isinstance(architecture, dict) else set()
+
+
 def _is_chat(preset: ProviderPreset, row: dict[str, Any]) -> bool:
     model_id = str(row.get("id") or "").lower()
     name = str(row.get("name") or "").lower()
@@ -154,6 +170,10 @@ def _is_chat(preset: ProviderPreset, row: dict[str, Any]) -> bool:
     endpoints = row.get("supported_endpoint_types")
     if isinstance(endpoints, list) and "openai" not in {str(kind).lower() for kind in endpoints}:
         return False
+    # TrustedRouter lists embedding, image, video and speech models with no type, but says what each answers in.
+    outputs = _modalities(preset, row, "output")
+    if outputs and "text" not in outputs:
+        return False
     return row.get("supports_chat") is not False
 
 
@@ -161,9 +181,10 @@ def row_metadata(preset: ProviderPreset, row: dict[str, Any]) -> dict[str, Any]:
     """What a model list row says about tools, images and context.
 
     A list that describes capabilities (Mistral's capabilities, Vercel's tags, Hugging
-    Face's per-provider flags, a supports_tools field) is believed, including what it
-    leaves out. Where a row says nothing, models.dev's catalogue fills in what it knows
-    about the model; otherwise the provider's chat models take tools.
+    Face's per-provider flags, a supports_tools field, TrustedRouter's supported_parameters)
+    is believed, including what it leaves out. Where a row says nothing, models.dev's
+    catalogue fills in what it knows about the model; otherwise the provider's chat models
+    take tools.
     """
     from row_bot.providers.capability_catalog import lookup
 
@@ -171,6 +192,7 @@ def row_metadata(preset: ProviderPreset, row: dict[str, Any]) -> dict[str, Any]:
     metadata: dict[str, Any] = {}
     capabilities = row.get("capabilities") if isinstance(row.get("capabilities"), dict) else None
     tags = {str(tag).lower() for tag in row["tags"]} if isinstance(row.get("tags"), list) else None
+    parameters = _names(row.get("supported_parameters")) if preset.openrouter_rows else set()
     routes = [item for item in row["providers"] if isinstance(item, dict)] if isinstance(row.get("providers"), list) else None
     if isinstance(row.get("supports_tools"), bool):
         metadata["tool_calling"] = row["supports_tools"]
@@ -180,12 +202,15 @@ def row_metadata(preset: ProviderPreset, row: dict[str, Any]) -> dict[str, Any]:
         metadata["tool_calling"] = "tool-use" in tags
     elif routes is not None:
         metadata["tool_calling"] = any(item.get("supports_tools") is True for item in routes)
+    elif parameters:
+        metadata["tool_calling"] = "tools" in parameters
     elif known:
         metadata["tool_calling"] = known.tool_calling
     vision = (
         row.get("supports_image_input") is True
         or row.get("supports_image_in") is True
         or row.get("supports_vision") is True
+        or "image" in _modalities(preset, row, "input")
         or (capabilities is not None and capabilities.get("vision") is True)
         or (tags is not None and "vision" in tags)
         or (capabilities is None and tags is None and known is not None and known.vision)

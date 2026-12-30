@@ -469,6 +469,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **OrcaRouter and MartLLM** - **Add a provider** › API key offers OrcaRouter, a router that passes your requests to
   the company serving the model you pick, and MartLLM, which runs them on sellers' provider accounts, each with a
   **Get a key** link. Thanks to @al-global-tech for MartLLM.
+- **TrustedRouter** - **Add a provider** › API key offers TrustedRouter too, a router that passes your requests to the
+  model's provider. Its sheet says so before you save a key. Thanks to @philchacko.
 - **Grok stays signed in** - Grok no longer shows as signed out once its hour-long access passes, or after a usage
   limit.
 - **Claude's sign-in finishes on Windows** - signing in to Claude through Claude Code no longer keeps showing as in

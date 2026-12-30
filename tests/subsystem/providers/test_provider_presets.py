@@ -1,6 +1,11 @@
 """The OpenAI-compatible providers that are rows in one table (5.3.3 PR 3)."""
 from __future__ import annotations
 
+from dataclasses import replace
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import threading
+
 import httpx
 from langchain_core.messages import HumanMessage
 import pytest
@@ -11,7 +16,7 @@ import row_bot.providers.runtime as runtime
 from row_bot.providers.auth_store import PROVIDER_API_KEY_ENV
 from row_bot.providers.catalog import get_provider_definition, provider_billing
 from row_bot.providers.models import AuthMethod
-from row_bot.providers.presets import PRESETS
+from row_bot.providers.presets import PRESETS, model_infos_from_catalog
 from row_bot.providers.readiness import evaluate_agent_readiness
 
 
@@ -57,7 +62,6 @@ def _snapshot(provider_id: str, model_id: str) -> dict:
 
 
 def test_every_preset_is_a_keyed_provider_with_its_own_key_and_billing():
-    assert len(PRESETS) == 14
     for preset in PRESETS.values():
         definition = get_provider_definition(preset.id)
         assert definition is not None and definition.display_name == preset.name
@@ -65,7 +69,7 @@ def test_every_preset_is_a_keyed_provider_with_its_own_key_and_billing():
         assert definition.base_url == preset.base_url
         assert PROVIDER_API_KEY_ENV[preset.id] == preset.key_env
         assert provider_billing(preset.id) in {"pay_per_use", "credits"}
-    assert len({preset.key_env for preset in PRESETS.values()}) == 14
+    assert len({preset.key_env for preset in PRESETS.values()}) == len(PRESETS)
 
 
 def test_a_keyed_preset_is_listed_among_configured_providers(monkeypatch):
@@ -188,6 +192,191 @@ def test_martllm_reads_its_tools_vision_and_context_fields(monkeypatch, cloud_ca
     assert get_provider_definition("martllm").risk_label == "third_party_router"
 
 
+def test_trustedrouter_reads_modalities_and_parameters_and_gets_only_the_bearer_header(monkeypatch, cloud_cache):
+    # The row shape TrustedRouter's /v1/models answers: no type; what a model takes and answers in is under
+    # "architecture", and what a request may carry under "supported_parameters".
+    def row(model_id, inputs, outputs, parameters, context):
+        return {"id": model_id, "name": model_id.rsplit("/", 1)[-1], "context_length": context,
+                "architecture": {"input_modalities": inputs, "output_modalities": outputs},
+                "supported_parameters": parameters}
+
+    seen = _serve(monkeypatch, "trustedrouter", {"data": [
+        row("openai/gpt-5-mini", ["text", "image"], ["text"], ["tools", "max_tokens"], 400_000),
+        row("trustedrouter/socrates-1.0", ["text"], ["text"], ["max_tokens"], 1_048_576),
+        row("baai/bge-m3-multi", ["text"], ["embeddings"], [], 8_192),
+        row("fireworks/rune", ["text"], ["decision"], [], 8_192),
+        row("example/film", ["text"], ["video"], [], None),
+    ]})
+
+    assert models.fetch_cloud_models("trustedrouter") == 2
+    assert seen["url"] == "https://api.trustedrouter.com/v1/models"
+    assert seen["headers"] == {"Authorization": "Bearer trustedrouter-key"}
+    listed = {key for key in cloud_cache if key.startswith("model:trustedrouter:")}
+    assert listed == {"model:trustedrouter:openai/gpt-5-mini", "model:trustedrouter:trustedrouter/socrates-1.0"}
+    seeing = _snapshot("trustedrouter", "openai/gpt-5-mini")
+    assert seeing["tool_calling"] is True and "image" in seeing["input_modalities"]
+    assert models.get_cloud_model_context("model:trustedrouter:openai/gpt-5-mini") == 400_000
+    text_only = _snapshot("trustedrouter", "trustedrouter/socrates-1.0")
+    assert text_only["tool_calling"] is False and "image" not in text_only["input_modalities"]
+    assert get_provider_definition("trustedrouter").risk_label == "third_party_router"
+
+
+# Fields only TrustedRouter's list is read by, as another list might carry them: saying the opposite of the row's
+# own fields, missing, or in a shape nobody expects.
+@pytest.mark.parametrize("extra", [
+    {"architecture": {"input_modalities": ["text", "image"], "output_modalities": ["image"]},
+     "supported_parameters": ["temperature"]},
+    {"architecture": {"input_modalities": ["text", "image"], "output_modalities": ["text"]},
+     "supported_parameters": []},
+    {"architecture": None, "supported_parameters": None},
+    {"architecture": "transformer", "supported_parameters": {"tools": True}},
+], ids=["no-tools-no-text", "sees-images", "null", "odd"])
+@pytest.mark.parametrize("provider_id", sorted(set(PRESETS) - {"trustedrouter"}))
+def test_no_other_list_is_read_by_trustedrouters_fields(monkeypatch, provider_id, extra):
+    from row_bot.providers import capability_catalog
+
+    catalogue = {name: {"known/reader-1": {"context": 64_000, "output": ["text"], "tool_call": True},
+                        "maker/chat-1": {"context": 32_000, "output": ["text"], "tool_call": False}}
+                 for name in set(capability_catalog.PROVIDERS.values())}
+    monkeypatch.setattr(capability_catalog, "_catalogue", lambda: catalogue)
+    # A row that says nothing more, one the catalogue knows, and each list's own way to describe a model.
+    rows = [
+        {"id": "maker/chat-1", "context_length": 131_072},
+        {"id": "known/reader-1"},
+        {"id": "maker/chat-2", "capabilities": {"completion_chat": True, "function_calling": True}},
+        {"id": "maker/chat-3", "tags": ["tool-use"]},
+        {"id": "maker/chat-4", "providers": [{"supports_tools": True, "context_length": 8_192}]},
+        {"id": "maker/chat-5", "supports_tools": True, "supports_vision": True},
+        {"id": "maker/chat-6", "supported_endpoint_types": ["openai"]},
+    ]
+    preset = PRESETS[provider_id]
+
+    plain = model_infos_from_catalog(preset, {"data": rows})
+
+    assert plain and model_infos_from_catalog(preset, {"data": [{**row, **extra} for row in rows]}) == plain
+
+
+@pytest.mark.parametrize("silent", [
+    {},
+    {"architecture": None, "supported_parameters": None},
+    {"architecture": {"input_modalities": None, "output_modalities": []}, "supported_parameters": []},
+    {"architecture": ["text"], "supported_parameters": "tools"},
+    {"architecture": {"output_modalities": [None]}, "supported_parameters": [{"name": "tools"}]},
+])
+def test_a_trustedrouter_row_that_doesnt_say_is_a_chat_model_like_any_other_presets(silent):
+    [listed] = model_infos_from_catalog(PRESETS["trustedrouter"], {"data": [{"id": "maker/chat-1", **silent}]})
+    [plain] = model_infos_from_catalog(PRESETS["orcarouter"], {"data": [{"id": "maker/chat-1"}]})
+
+    assert listed == replace(plain, provider_id="trustedrouter")
+
+
+def test_a_program_started_for_the_agent_gets_no_presets_key():
+    from row_bot.api_keys import child_environment
+
+    keys = {preset.key_env: "made-up-key" for preset in PRESETS.values()}
+
+    assert not set(keys) & set(child_environment({**keys, "LANG": "C"}))
+
+
+def test_a_hosted_row_bot_reads_a_presets_key_from_its_environment(monkeypatch):
+    for preset in PRESETS.values():
+        monkeypatch.setenv(preset.key_env, f"{preset.id}-hosted-key")
+
+    for preset in PRESETS.values():
+        assert auth_store.get_provider_secret(preset.id) == f"{preset.id}-hosted-key"
+        assert runtime.is_provider_available(preset.id)
+
+
+@pytest.fixture
+def router_server(monkeypatch):
+    """TrustedRouter's and MartLLM's API as a server on this computer that refuses, or breaks off, every chat."""
+    answer: dict = {}
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            if answer.get("status"):
+                body = json.dumps({"error": {"message": answer["message"], "code": answer["status"]}}).encode()
+                self.send_response(answer["status"])
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            event = b'data: {"choices": [{"index": 0, "delta": {"content": "Half a"}}]}\n\n'
+            self.wfile.write(b"%x\r\n%s\r\n" % (len(event), event))
+            self.close_connection = True  # No last chunk: the line breaks in the middle of the reply.
+
+        def log_message(self, *args):
+            return
+
+    from row_bot.providers.transports import openai_compatible
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    for provider_id in ("trustedrouter", "martllm"):
+        monkeypatch.setitem(PRESETS, provider_id, replace(
+            PRESETS[provider_id], base_url=f"http://127.0.0.1:{server.server_address[1]}/v1"))
+    monkeypatch.setattr(openai_compatible, "BUSY_WAITS_S", ())
+    monkeypatch.setattr(runtime, "get_provider_secret", lambda provider_id, *args: "sk-made-up-0123456789abcdef")
+    try:
+        yield answer
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
+
+
+@pytest.mark.parametrize(("answer", "said"), [
+    ({"status": 401, "message": "Invalid API key sk-made-up-0123456789abcdef"}, "API key"),
+    ({"status": 402, "message": "Insufficient credits"}, "Out of credits"),
+    ({"status": 429, "message": "Rate limit exceeded"}, "Rate limit reached"),
+    ({"status": 404, "message": "No such model: maker/gone"}, "No such model: maker/gone"),
+    ({}, "closed the streaming connection before the reply finished"),
+], ids=["key", "credit", "rate", "model", "broken"])
+def test_a_router_that_refuses_or_breaks_off_is_said_plainly_and_never_with_the_key(router_server, answer, said):
+    from row_bot.agent import _friendly_api_error
+    from row_bot.application.turn_failure import failure_reason
+
+    router_server.update(answer)
+    reasons = {}
+    for provider_id in ("trustedrouter", "martllm"):
+        with pytest.raises(Exception) as failure:
+            for _chunk in runtime.create_chat_model(f"model:{provider_id}:maker/chat-1").stream([HumanMessage("hi")]):
+                pass
+        reasons[provider_id] = failure_reason(_friendly_api_error(str(failure.value), f"model:{provider_id}:maker/chat-1"))
+
+    assert said in reasons["trustedrouter"] and "0123456789abcdef" not in reasons["trustedrouter"]
+    assert reasons["trustedrouter"] == reasons["martllm"].replace("MartLLM", "TrustedRouter")
+
+
+def test_a_trustedrouter_chat_request_says_nothing_about_the_app(monkeypatch):
+    monkeypatch.setattr(runtime, "get_provider_secret", lambda provider_id, *args: "trustedrouter-key")
+    sent: list[httpx.Request] = []
+
+    def send(client, request, **kwargs):
+        sent.append(request)
+        return httpx.Response(200, request=request, json={
+            "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "ok"}}],
+        })
+
+    monkeypatch.setattr(httpx.Client, "send", send)
+    runtime.create_chat_model("model:trustedrouter:openai/gpt-5-mini").invoke([HumanMessage(content="hi")])
+
+    assert str(sent[-1].url) == "https://api.trustedrouter.com/v1/chat/completions"
+    headers = {name.lower(): value for name, value in sent[-1].headers.items()}
+    assert headers["authorization"] == "Bearer trustedrouter-key"
+    assert not {"x-title", "http-referer", "referer", "origin"} & headers.keys()
+    assert "row" not in headers.get("user-agent", "").lower()
+
+
 def test_a_failed_list_keeps_the_saved_models(monkeypatch, cloud_cache):
     cloud_cache["model:groq:llama-3.3-70b-versatile"] = {"provider": "groq", "label": "Llama", "ctx": 131_072}
     _serve(monkeypatch, "groq", {"error": "busy"}, status_code=503)
@@ -286,7 +475,7 @@ def test_other_presets_keep_row_bots_system_messages_as_they_are(monkeypatch):
     roles = [message["role"] for message in _sent_messages(monkeypatch, "model:groq:openai/gpt-oss-120b")]
     assert roles == ["system", "system", "user"]
 
-@pytest.mark.parametrize(("status_code", "state"), [(200, "valid"), (401, "invalid")])
+@pytest.mark.parametrize(("status_code", "state"), [(200, "valid"), (401, "invalid"), (503, "unreachable")])
 def test_first_run_checks_a_preset_key_against_its_model_list(monkeypatch, status_code, state):
     from row_bot.application.client_first_run import check_provider_key
 
