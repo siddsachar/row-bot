@@ -707,66 +707,35 @@ def test_trace_adapter_serializes_specialization_without_raw_private_payload():
     assert private not in encoded
 
 
-def test_trace_adapter_rejects_duplicate_calls_results_and_conflicting_groups():
-    parent = {
-        "id": "assistant:checkpoint:parent",
-        "role": "assistant",
-        "blocks": [],
-    }
-    with pytest.raises(ValueError, match="duplicate_trace_call_id"):
-        project_assistant_row_traces(
-            [
-                {
-                    "row": parent,
-                    "tool_calls": [
-                        {"id": "same", "name": "first"},
-                        {"id": "same", "name": "second"},
-                    ],
-                }
-            ]
-        )
+def test_trace_adapter_rejects_conflicting_groups():
+    parent = {"id": "assistant:checkpoint:parent", "role": "assistant", "blocks": []}
     with pytest.raises(ValueError, match="trace_group_conflict"):
-        project_assistant_row_traces(
-            [
-                {
-                    "row": parent,
-                    "tool_calls": [
-                        {
-                            "id": "first",
-                            "name": "browser_click",
-                            "group_id": "group-a",
-                        },
-                        {
-                            "id": "second",
-                            "name": "browser_scroll",
-                            "group_id": "group-b",
-                        },
-                    ],
-                }
-            ]
-        )
-    records = [
-        {"row": parent, "tool_calls": [{"id": "same", "name": "fixture"}]},
-        {
-            "row": {
-                "id": "tool:checkpoint:first",
-                "role": "tool",
-                "tool_call_id": "same",
-                "blocks": [],
-            }
-        },
-        {
-            "row": {
-                "id": "tool:checkpoint:second",
-                "role": "tool",
-                "tool_call_id": "same",
-                "blocks": [],
-            }
-        },
-    ]
-    with pytest.raises(ValueError, match="duplicate_trace_result"):
-        project_assistant_row_traces(records)
+        project_assistant_row_traces([{"row": parent, "tool_calls": [
+            {"id": "first", "name": "browser_click", "group_id": "group-a"},
+            {"id": "second", "name": "browser_scroll", "group_id": "group-b"},
+        ]}])
 
+
+def test_a_chat_that_used_an_id_twice_shows_each_step_with_its_own_result():
+    def asked(name, *ids):
+        return {"row": {"id": f"assistant:checkpoint:{name}", "role": "assistant", "blocks": []},
+                "tool_calls": [{"id": call_id, "name": "fixture"} for call_id in ids]}
+
+    def told(name, status="success"):
+        return {"row": {"id": f"tool:checkpoint:{name}", "message_id": name, "role": "tool", "tool_call_id": "same",
+                        "status": status, "blocks": []}}
+
+    # The second reply uses the id twice, the third one's call was skipped, and one result has no call left.
+    rows = project_assistant_row_traces([
+        asked("a", "same"), told("1", "error"), asked("b", "same", "same"), told("2"), told("3", "error"), told("4"),
+        asked("c", "same", ""), {"row": {"id": "user:submission:u", "role": "user", "blocks": []}}])
+
+    steps = [[item for group in row["traces"] for item in group["items"]] for row in rows if row["role"] == "assistant"]
+    assert [[item["result_message_id"] for item in items] for items in steps] == [["1"], ["2", "3"], ["", ""]]
+    assert [[item["status"] for item in items] for items in steps] == [
+        ["failed"], ["succeeded", "failed"], ["cancelled", "cancelled"]]
+    ids = [item["call_id"] for items in steps for item in items]
+    assert ids[0] == "same" and len(set(ids)) == len(ids) == 5
 
 def test_a_step_says_it_scripts_a_mac_app_and_never_the_command() -> None:
     """macOS may stop such a command to ask the person, so the step must be able to say so (T29)."""

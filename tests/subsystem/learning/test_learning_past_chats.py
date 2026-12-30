@@ -133,6 +133,21 @@ def test_past_chats_in_the_window_become_partial_historical_episodes(learning_on
     assert store.find("signal") == []
 
 
+def test_two_calls_of_a_reply_that_share_an_id_keep_their_own_arguments(learning_on, clock, chats, source):
+    store = LearningStore(learning_on, clock=clock)
+    chats.chat("recent")
+    chat = _chat()
+    names = ["notes.txt", "other.txt"]
+    chat[1].tool_calls = [{"id": "c1", "name": "read_file", "args": {"path": name}, "type": "tool_call"} for name in names]
+    chat.insert(3, ToolMessage(content="more", tool_call_id="c1", name="read_file", id="t-more"))
+    source.add("recent", clock() - DAY, chat)
+
+    _run(store, source, chats, clock)
+
+    tools = sorted((item for item in store.find("decision") if item.kind == "tool_call"), key=lambda item: item.sequence)
+    assert [read_json_blob(store, item.arguments_blob)["args"]["path"] for item in tools] == names
+
+
 def test_live_voices_own_lines_are_never_read_as_replies_and_an_answer_to_one_follows_none(learning_on, clock,
                                                                                          chats, source):
     store = LearningStore(learning_on, clock=clock)

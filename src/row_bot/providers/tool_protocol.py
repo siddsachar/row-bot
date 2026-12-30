@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import re
+import secrets
+from collections.abc import Collection
 from typing import Any
 
 
@@ -11,6 +15,40 @@ VALIDATION_RETRY_MARKER = "ROW_BOT_TOOL_VALIDATION_RETRY_REQUIRED"
 # but wrote as something other than a JSON object (often a quote it didn't escape). It never runs on what a parser can
 # rescue of it; the model is told and writes it again.
 UNREADABLE_CALLS_KEY = "row_bot_unreadable_calls"
+
+
+# Row-Bot's own mark on a tool call it read out of a reply's text.
+TEXT_CALL_PREFIX = "text_call_"
+# Kimi's ids name the tool and count its calls, and its servers read the name back from them.
+KIMI_CALL_ID = re.compile(r"(functions\..+:)\d+")
+# Mistral's models, wherever they are served, take only ids of nine letters or digits.
+_MISTRAL_MODEL = re.compile(r"(?:mi|mini|magi|code|dev|pix|vox)stral|mixtral", re.IGNORECASE)
+
+
+def new_call_id(like: str = "", taken: Collection[str] = ()) -> str:
+    """A tool call id no other call has, in the shape of *like* where that shape says something. Nine letters or
+    digits otherwise: every provider takes those."""
+    kimi = KIMI_CALL_ID.fullmatch(like)
+    while True:
+        if kimi:
+            call_id = f"{kimi.group(1)}{secrets.randbelow(10 ** 9)}"
+        else:
+            call_id = (TEXT_CALL_PREFIX if like.startswith(TEXT_CALL_PREFIX) else "") + secrets.token_hex(5)[:9]
+        if call_id not in taken:
+            return call_id
+
+
+def accepted_call_id(call_id: str, *, provider_id: str = "", model_id: str = "", anthropic: bool = False) -> str:
+    """The id to send for a saved call: itself, or a short one when the model's API is known to refuse it (a chat
+    begun with another provider). The same id always gives the same one, so a call and its result stay together.
+    Other servers get any id as it is: some gateways keep data of their own in a long one."""
+    if _MISTRAL_MODEL.search(model_id):
+        accepted = re.fullmatch(r"[A-Za-z0-9]{9}", call_id)
+    elif anthropic:
+        accepted = re.fullmatch(r"[A-Za-z0-9_-]{1,64}", call_id)
+    else:
+        accepted = len(call_id) <= 40 or provider_id not in {"openai", "codex", "chatgpt_siwc"}
+    return call_id if accepted else hashlib.sha256(call_id.encode("utf-8")).hexdigest()[:9]
 
 
 def unclosed(text: str) -> tuple[bool, str]:
