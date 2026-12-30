@@ -321,7 +321,8 @@ def test_no_read_starts_the_github_cli_and_an_explicit_check_does(owners, keycha
         assert asked == []
         row = detail["entry"]
         assert listed["builtin:account:github"]["next_action"] == row["next_action"] == {"kind": "continue_setup",
-                                                                                        "label": "Continue setup"}
+                                                                                        "label": "Check GitHub"}
+        assert row["account_unchecked"]  # So its state says "Not checked yet": nobody began a setup.
         assert "Check GitHub" in row["blockers"][0]["message"]  # Not "connected", and not silently "not connected".
         assert "builtin:account:github" not in {app["item_id"] for app in composer} and card["name"]
         assert (settings["state"], settings["credential_source"]) == ("configured_unchecked", "github_cli")

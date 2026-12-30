@@ -185,7 +185,7 @@ it('adds starter workflows only from an explicit click in resumed setup', async 
   );
   expect(
     screen.getByRole('link', { name: 'Import from Hermes or OpenClaw' }),
-  ).toHaveAttribute('href', '/settings/data#migration');
+  ).toHaveAttribute('href', '/settings/data#import-everything');
   // The search model is chosen in Models, not Documents (A1).
   expect(
     screen.getByRole('link', { name: 'Set up private knowledge embeddings' }),

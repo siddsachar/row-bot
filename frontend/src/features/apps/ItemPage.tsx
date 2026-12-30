@@ -426,6 +426,23 @@ function ViewsSwitch({
   );
 }
 
+/** Where an app runs. A server at an address with no publisher behind it (this computer's, or a bare address on the
+ *  person's network) is never called its publisher's. */
+function runsAt(about: IntegrationDetail['about'], placeName: string) {
+  const host = about.destination ? hostOf(about.destination) : '';
+  const bare = host.replace(/:\d+$/, '');
+  if (
+    about.runs_locally ||
+    /^(?:localhost|\[::1\]|127(?:\.\d+){3})$/.test(bare)
+  )
+    return `On ${placeName}`;
+  return /^\[|^\d+(?:\.\d+){3}$|^[^.\s]+$|\.(?:local|lan|home|internal)$/.test(
+    bare,
+  )
+    ? `At ${host}`
+    : 'Hosted by its publisher';
+}
+
 export default function ItemPage({
   kind,
   param,
@@ -908,7 +925,7 @@ function Detail({
         action.kind === 'continue_setup' && (
           <p className="settings-help" role="status">
             {/* What is left, in words: never a stop with no reason (G33). What was replaced is not worth finishing. */}
-            Setup stopped before it finished.
+            Setup isn’t finished yet.
             {!old &&
               `${blocking ? ` ${blocking}` : ''} Anything already done is kept.`}
           </p>
@@ -1160,11 +1177,7 @@ function Detail({
                 {need.available ? 'Ready' : 'Needed'}
               </Fact>
             ))}
-            <Fact label="Runs">
-              {about.runs_locally
-                ? `On ${place.name}`
-                : 'Hosted by its publisher'}
-            </Fact>
+            <Fact label="Runs">{runsAt(about, place.name)}</Fact>
           </dl>
           {about.views && <ViewsSwitch itemId={entry.id} views={about.views} />}
         </SettingsGroup>

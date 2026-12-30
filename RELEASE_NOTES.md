@@ -57,8 +57,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   delete the chat. After a Forget, the words go once its 30-day Undo copy goes, or when you
   choose **Delete the copy now**, which takes it out of your wiki vault too and says first what stays there. The log no
   longer names memories, and the backups Row-Bot makes of your memory before a clean-up review or the first Dream
-  Cycle go after 30 days. Your own backups and the newest three copies set aside by a restore stay on purpose, and can
-  still hold it.
+  Cycle go after 30 days (copies an earlier version made, 30 days after you update). Your own backups and the newest
+  three copies set aside by a restore stay on purpose, and can still hold it.
 - **Where a memory came from** - a memory names the chat, document or import that taught it, and the last five
   times Row-Bot used it.
 - **A clearer Knowledge** - one header holds **Scope**, search and **+ Add**, above four views: **Memories** (graph
@@ -584,8 +584,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   token to make or paste.
 - **Composio for Gmail and Outlook** - **Use Composio** offers Composio, a separate service, as a way to connect
   without a Google Cloud or Microsoft app set-up. Nothing changes until you read its notice and turn it on.
-- **Accounts all say the same words** - Google, Outlook, GitHub and X show **Signed in**, **Not signed in** or
-  **Sign-in expired**, with **Sign in again**.
+- **Accounts all say the same words** - Google, Outlook, GitHub and X, and ChatGPT and Grok in Settings › Models, show
+  **Signed in**, **Not signed in** or **Sign-in expired**, with **Sign in again**.
 - **Questions with buttons in Slack and Discord** - when Row-Bot asks you something there, the question comes with a
   button for each answer, as in Telegram, and typing your own answer still works. Bold text in Slack no longer turns
   into italics.
@@ -851,8 +851,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Deleting folders** - Row-Bot never deletes the workspace, your home folder or a folder that holds them, at any
   approval level. A folder in the workspace is deleted with what is in it, on one card that names it and counts the
   items, and on Hands-off without a card.
-- **Account words changed** - Connected is now **Signed in**, Not connected **Not signed in**, Needs reconnecting
-  **Sign-in expired**, and Reconnect **Sign in again**.
+- **Account words changed** - for your accounts in Settings › Apps, and for ChatGPT, Claude and Grok in Settings ›
+  Models, Connected is now **Signed in**, Not connected **Not signed in**, Needs reconnecting **Sign-in expired**, and
+  Reconnect **Sign in again**. API keys and model servers still say Connected.
 - **Google goes through Google's own servers** - Gmail and Calendar keep working without signing in again, unless
   Google refuses an older client: then Row-Bot says what is missing, a client from **Quick setup** and a new sign-in.
   Each product's server must be on in your Google Cloud project: if one isn't, its row says so, with **Turn on**.
@@ -875,8 +876,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Copies Row-Bot deletes** - the second copies of documents, 30 days after you set them aside in Settings › Storage;
   copies of documents you removed, 30 days after you update; packages of apps you remove, and unused ones a day later;
   earlier app sign-ins in your system keychain; the backups Row-Bot made of your memory before a clean-up review or
-  the first Dream Cycle, 30 days after they were made, or 30 days after you update for an older Dream Cycle copy; a
-  damaged list of documents and an earlier search index it set aside, 30 days after you update, unless that index has
+  the first Dream Cycle, 30 days after they were made, or 30 days after you update for copies an earlier version made;
+  a damaged list of documents and an earlier search index it set aside, 30 days after you update, unless that index has
   the last text of a document you didn't remove; and what Learning kept from chats with Google results.
 - **Words that moved** - XHigh is **Extra high**; a code folder's sandbox is its container; ChatGPT's existing sign-in
   is **ChatGPT (Codex)**; **Search online catalogs** on Apps is **Refresh catalogs**; Settings › Memory and Settings ›

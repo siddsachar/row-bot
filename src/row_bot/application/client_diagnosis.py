@@ -306,6 +306,9 @@ def fix_for_check(check_id: str, entry: dict[str, Any]) -> dict[str, Any] | None
             # A refused API key is checked or replaced there (O3); a sign-in is the person's own step (G24).
             if name.endswith(" API key"):
                 return _fix("check_key", href, provider[1], provider[0])
+            # The sign-in works; Claude Code needs an update, with its steps there.
+            if provider[0] == "claude_subscription" and entry["status"] == "warn":
+                return _fix("open", href, provider[1], provider[0])
             return _fix("reconnect_account", href, provider[1], provider[0])
         return _fix("open", "/settings/models#providers-subscription", "Subscriptions")
     if check_id in _ACCOUNTS:

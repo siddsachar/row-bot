@@ -1096,6 +1096,27 @@ def test_atlascloud_anthropic_empty_stream_does_not_retry_non_stream():
     assert len(client.calls) == 1
 
 
+def _garbled(text: str):
+    """A server's answer that is not a model's: a web page, a proxy's note, or JSON of another shape."""
+    return httpx.Response(200, text=text, request=httpx.Request("POST", "http://192.0.2.1/v1/chat/completions"))
+
+
+@pytest.mark.parametrize("text", ["<html>It works!</html>", "", "[1, 2]"])
+@pytest.mark.parametrize("streaming", [True, False])
+def test_an_answer_that_is_not_a_models_says_so_and_names_the_server(text, streaming):
+    client = _EmptyStreamingClient()
+    client.post = lambda url, **kwargs: _garbled(text)
+    model = ChatOpenAICompatible(
+        model_name="qwen", base_url="http://192.0.2.1/v1", http_client=client,
+        endpoint={"provider_id": "custom_openai_den", "display_name": "Den server", "last_probe": {"streaming_ok": True}})
+
+    with pytest.raises(RuntimeError) as said:
+        list(model.stream([HumanMessage(content="hi")])) if streaming else model.invoke([HumanMessage(content="hi")])
+
+    assert str(said.value) == ("Den server answered with something Row-Bot can't read, not a model's reply. "
+                               "Check its address in Settings › Models, then try again.")
+
+
 def test_openai_compatible_transport_falls_back_when_probe_marks_streaming_bad():
     client = _Client()
     client.post = lambda url, **kwargs: client.calls.append((url, kwargs)) or _ReasoningResponse()

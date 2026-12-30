@@ -50,8 +50,7 @@ def fix_words(fix: dict | None) -> str:
     href = str(fix.get("href") or "")
     verb = {
         "restart_channel": f"Restart {name}",
-        # An account signs in again, as its row says; a model provider reconnects, as Models says.
-        "reconnect_account": f"Reconnect {name}" if href.startswith("/settings/models") else f"Sign in again to {name}",
+        "reconnect_account": f"Sign in again to {name}",
         "check_key": f"Check the {name} key",
         "choose_model": "Choose a model",
         "choose_folder": "Choose a folder",

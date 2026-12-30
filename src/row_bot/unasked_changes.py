@@ -39,6 +39,9 @@ class _Put:
 
 
 _PUT: dict[tuple[str, str], _Put] = {}
+# What a memory said before the running reply first wrote it, by its id: that reply, those words, and the reply's own.
+_BEFORE: dict[str, tuple[object, str, str]] = {}
+_BEFORE_MOST = 50  # Replies end without a word here: the oldest goes.
 
 
 def _id(change: Change) -> str:
@@ -69,6 +72,19 @@ def _still(entity: dict, change: Change) -> bool:
     """Whether the memory lacks what it said, and says the new words where there are any."""
     text = entity["description"] or ""
     return bool(unasked(change.said, text, names=_names(entity))) and put_back(text, change) is not None
+
+
+def before_reply(entity_id: str, reply: object, said: str, now: str) -> str:
+    """What a memory said before this *reply* first wrote it; the reply just wrote *now* over *said*. A reply may write
+    twice, and what it added itself the memory never lacked (U127)."""
+    with _LOCK:
+        held = _BEFORE.pop(entity_id, None)
+        if held and held[0] == reply and held[2] == said:  # Nobody else wrote in between.
+            said = held[1]
+        _BEFORE[entity_id] = (reply, said, now)
+        while len(_BEFORE) > _BEFORE_MOST:
+            del _BEFORE[next(iter(_BEFORE))]
+        return said
 
 
 def note(before: dict, after: dict, asked: str, *, conversation_id: str, call_id: str) -> None:
@@ -106,6 +122,7 @@ def deleted(entities: Iterable[Any], *, everything: bool = False) -> None:
         with _LOCK:
             for key in [key for key in _PUT if everything or any(key[0] == row["id"] for row in rows)]:
                 del _PUT[key]
+            _BEFORE.clear()
         with _records() as records:
             if everything:
                 records.clear()
@@ -155,6 +172,7 @@ def source_gone(*names: str) -> None:
                 del records[key]
             for pressed in [pressed for pressed, held in _PUT.items() if goes(pressed[0], held.record)]:
                 del _PUT[pressed]
+            _BEFORE.clear()
     except Exception as error:
         logger.warning("What an update changed in a forgotten chat couldn't be removed (%s)", type(error).__name__)
 

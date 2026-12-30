@@ -251,6 +251,9 @@ export function statusOf(entry: IntegrationEntry): [Tone, string] | null {
   // The person stopped it while it was starting: nothing is wrong with it.
   if (entry.blockers.some((b) => b.code === 'start_stopped'))
     return ['neutral', 'Stopped'];
+  // A sign-in found on the computer that nobody has checked: no setup was begun.
+  if (entry.account_unchecked && entry.readiness === 'needs_setup')
+    return ['info', 'Not checked yet'];
   if (
     entry.readiness === 'working' &&
     entry.blockers.some((b) => b.code === 'connecting')
