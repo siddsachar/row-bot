@@ -16,6 +16,7 @@ import sqlite3
 import sys
 import threading
 import time
+import traceback
 import unicodedata
 import uuid
 import weakref
@@ -3148,6 +3149,10 @@ class DocumentSupervisor:
                         )
                 except Exception as exc:
                     if self.service.put_back_unapproved(job.id):
+                        # Only its kind and place: the message can name a server or quote the document.
+                        at = traceback.extract_tb(exc.__traceback__)[-1]
+                        logger.info("Reading document %s was put back at %s (%s:%s)", job.id, type(exc).__name__,
+                                    pathlib.Path(at.filename).name, at.lineno)
                         continue
                     from row_bot.embedding_providers import search_model_failure
 

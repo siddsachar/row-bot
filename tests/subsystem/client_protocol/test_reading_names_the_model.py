@@ -292,6 +292,21 @@ def test_a_model_on_this_computer_goes_on_without_asking(library, box, restart, 
     assert box.near and not library.received
 
 
+@pytest.mark.slow
+def test_what_else_went_wrong_as_a_go_ahead_ended_is_in_the_log(library, box, restart, monkeypatch, caplog):
+    def breaks(*_args, **_kwargs):
+        library.read_with("remote")
+        raise RuntimeError("the words of document 0, for https://far.example")
+
+    monkeypatch.setattr(jobs.DocumentSupervisor, "_process_job", breaks)
+    with caplog.at_level("INFO", logger=jobs.logger.name):
+        batch = going_on(library, box, "uploaded", "meanwhile", restart, lambda: None)
+    first, _ = library.owner.list_jobs(batch)
+    lines = [record.getMessage() for record in caplog.records]
+    assert any(first.id in line and "RuntimeError" in line for line in lines)
+    assert not [line for line in lines if "words of document" in line or "far.example" in line]
+
+
 def test_the_model_changed_since_a_batch_started(library):
     library.read_with("local", "Here")
     batch = uploaded(library)
