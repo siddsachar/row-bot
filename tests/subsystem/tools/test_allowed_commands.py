@@ -408,8 +408,9 @@ def test_the_card_says_what_the_yes_covers(chat):
 
     programs, changes = words("npm test"), words("echo hi > a.txt")
 
-    assert "can’t see what a script does" in programs and "changes a file" in programs
-    assert "commands that change, replace or move files in this folder" in changes and "script" not in changes
+    assert "without Row-Bot seeing it" in programs and "itself changes a file" in programs
+    assert "commands that change, replace or move files" in changes and "rograms" not in changes
+    assert "in this folder" in programs and "in this folder" in changes
     assert all("outside the folder" in said and len(said) <= 240 for said in (programs, changes))
     assert "any site" in words("curl https://files.test/a -o new.txt")
     assert words("echo hi > ../other/mine.txt") == ""

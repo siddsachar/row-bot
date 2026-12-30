@@ -1057,7 +1057,7 @@ function offPhone() {
 
 it('says what allowing a command in this chat covers, in the server’s words', async () => {
   const covers =
-    'Approves this, and later commands that only read in this folder.';
+    'Approves this and, in this folder, later commands that only read.';
   approval.mockResolvedValue({ ...view, repeatable: true, covers });
   await renderCard();
 

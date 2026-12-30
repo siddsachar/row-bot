@@ -825,24 +825,25 @@ def allowance(command: str, cwd: str | os.PathLike[str], root: str | os.PathLike
 
 
 _WORDS = {
-    RUNS_PROGRAMS: "tests, scripts and commands like it", CHANGES_FILES: "commands that change, replace or move files",
-    "run_install": "installs", "run_network": "commands that go online, to any site", "git_commit": "commits",
-    "start_server": "commands that start a server", "run_safe_command": "commands that only read",
+    RUNS_PROGRAMS: ("tests", "scripts", "other programs"), "run_install": ("installs",), "git_commit": ("commits",),
+    "start_server": ("servers",), "run_safe_command": ("commands that only read",),
+    "run_network": ("commands that go online (any site)",),
+    CHANGES_FILES: ("commands that change, replace or move files",),
 }
 # How the command runs, by the tool that asks.
-_HOW = {"start_process": ", in the background", "wait_for": ", run again and again while this chat waits"}
+_HOW = {"start_process": " in the background", "wait_for": " as repeated checks"}
 
 
 def covers_in_words(kinds: Iterable[str], tool: str = "") -> str:
     """The line under "Allow in this chat" on a command's card: what the yes covers, and what still asks."""
     kinds = set(kinds)
-    said = [words for kind, words in _WORDS.items() if kind in kinds]
+    said = [words for kind, each in _WORDS.items() if kind in kinds for words in each]
     if not said:
         return ""
     what = f"{', '.join(said[:-1])} and {said[-1]}" if len(said) > 1 else said[0]
-    line = f"Approves this, and later {what} in this folder{_HOW.get(tool, '')}."
+    line = f"Approves this and, in this folder, later {what}{_HOW.get(tool, '')}."
     if kinds & {RUNS_PROGRAMS, "run_install", "start_server"}:
-        line += " Row-Bot can’t see what a script does: it may change or delete files."
+        line += " Programs can change or delete files without Row-Bot seeing it."
     if CHANGES_FILES in kinds:
         return f"{line} Deleting, or going outside the folder, still asks."
-    return f"{line} A command that changes a file, deletes or goes outside the folder still asks."
+    return f"{line} A command that itself changes a file, deletes or goes outside the folder still asks."
