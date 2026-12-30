@@ -507,12 +507,13 @@ class DocumentJobService:
                 f"jobs.corrupt-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S')}-{uuid.uuid4().hex[:8]}.db"
             )
             logger.error("Recovering corrupt document-ingestion DB to %s: %s", corrupt, exc)
-            if self.db_path.exists():
-                os.replace(self.db_path, corrupt)
+            # First what SQLite keeps beside it: a stop after the move would leave its last writes for the new one.
             for suffix in ("-wal", "-shm"):
                 sidecar = pathlib.Path(f"{self.db_path}{suffix}")
                 with contextlib.suppress(FileNotFoundError):
                     sidecar.unlink()
+            if self.db_path.exists():
+                os.replace(self.db_path, corrupt)
             self._initialize_schema()
 
     def _initialize_schema(self) -> None:

@@ -36,6 +36,7 @@ import {
   isCorrected,
   keyArgument,
   orderedSteps,
+  refusalOf,
   skipReason,
   splitApproval,
   stepElapsed,
@@ -189,8 +190,8 @@ function StepNode({ item }: { item: TranscriptTraceItem }) {
         <LoaderCircle className="activity-spinner" />
       </span>
     );
-  // Denied or stopped: it never ran or finished, and it is no failure (B234).
-  if (item.status === 'cancelled')
+  // Refused or stopped: it never ran or finished, and it is no failure (B234).
+  if (item.status === 'cancelled' || item.status === 'blocked')
     return (
       <span className="activity-node" data-state="skipped" aria-hidden>
         <Ban />
@@ -356,7 +357,8 @@ function TraceItem({
   const wait = approvalTiming(item);
   // A step that waited for you shows its run, not the wait.
   const duration = wait.text ? wait.ran : stepDuration(item);
-  const reason = skipReason(item);
+  // Refused by the person, the chat's level or a rule (U69), or stopped.
+  const reason = refusalOf(item)?.tag ?? skipReason(item);
   const decidedBy = approvedWithoutYou(approval.approval);
   const paused = computerPause(item.canonical_name, item.safe_summary);
   const cost = videoWatchCost(item.canonical_name, item.safe_summary);
@@ -532,6 +534,8 @@ export type LiveActivity = {
   local?: boolean;
   /** What that model's silent first wait is, when its server says (P1-6c). */
   modelWait?: 'checking' | 'loading' | 'reading';
+  /** Its tool waits for the code folder, where another chat works. */
+  folderWait?: boolean;
 };
 
 /** What holds the turn on screen: an approval, or Row-Bot's question. */
@@ -555,6 +559,9 @@ const MODEL_WAIT = {
   loading: { text: 'Loading the model…', said: 'Loading the model' },
   reading: { text: 'Reading your message…', said: 'Reading your message' },
 } as const;
+
+/** A tool of this turn waits its turn in the chat's code folder. */
+const CODE_FOLDER_WAIT = 'Waiting for the code folder: it is in use';
 
 /** A command that scripts another Mac app waits this long before its line says why that may be. */
 const MAC_PERMISSION_AFTER_MS = 10_000;
@@ -717,14 +724,12 @@ export default function TranscriptTrace({
           );
         })()
       : null;
-  // A step you denied or stopped is no failure (B234).
-  const cancelled = steps.filter((step) => step.status === 'cancelled').length;
-  const attention = summary.failed + summary.skipped - cancelled;
+  // A step that was refused or stopped is no failure (B234).
   const status = running
     ? 'pending'
-    : attention
+    : summary.failed
       ? 'failed'
-      : cancelled
+      : summary.skipped
         ? 'skipped'
         : 'succeeded';
   // The turn's check draws itself when this client watched it finish (the
@@ -763,29 +768,31 @@ export default function TranscriptTrace({
           ? waitingWords
           : browser && running
             ? browser
-            : macPermission
-              ? MAC_PERMISSION
-              : current && live?.reading
-                ? `${live.reading}…`
-                : current
-                  ? [
-                      current.app?.tool
-                        ? `${current.app.name} · ${current.app.tool}`
-                        : stepVerb(current.canonical_name, 'pending'),
-                      computing ? '' : keyArgument(current.safe_input),
-                    ]
-                      .filter(Boolean)
-                      // "Saving a memory · person": the detail apart from the verb.
-                      .join(' · ')
-                  : running && live?.writing
-                    ? `${live.writing}…`
-                    : silent
-                      ? silent.text
-                      : running && (live?.thinking || !steps.length)
-                        ? 'Thinking…'
-                        : running
-                          ? `Working · ${summary.total} ${summary.total === 1 ? 'tool' : 'tools'} so far`
-                          : activityLabel(summary);
+            : running && live?.folderWait
+              ? CODE_FOLDER_WAIT
+              : macPermission
+                ? MAC_PERMISSION
+                : current && live?.reading
+                  ? `${live.reading}…`
+                  : current
+                    ? [
+                        current.app?.tool
+                          ? `${current.app.name} · ${current.app.tool}`
+                          : stepVerb(current.canonical_name, 'pending'),
+                        computing ? '' : keyArgument(current.safe_input),
+                      ]
+                        .filter(Boolean)
+                        // "Saving a memory · person": the detail apart from the verb.
+                        .join(' · ')
+                    : running && live?.writing
+                      ? `${live.writing}…`
+                      : silent
+                        ? silent.text
+                        : running && (live?.thinking || !steps.length)
+                          ? 'Thinking…'
+                          : running
+                            ? `Working · ${summary.total} ${summary.total === 1 ? 'tool' : 'tools'} so far`
+                            : activityLabel(summary);
   // Screen readers hear the state change, never the ticking seconds.
   const announcement = !live
     ? ''
@@ -799,21 +806,23 @@ export default function TranscriptTrace({
             ? waitingWords
             : browser && running
               ? browser
-              : macPermission
-                ? MAC_PERMISSION
-                : current
-                  ? current.app?.tool
-                    ? `${current.app.name} · ${current.app.tool}`
-                    : stepVerb(current.canonical_name, 'pending')
-                  : answering
-                    ? 'Answering'
-                    : silent
-                      ? silent.said
-                      : running
-                        ? live.thinking || !steps.length
-                          ? 'Thinking'
-                          : 'Working'
-                        : '';
+              : running && live.folderWait
+                ? CODE_FOLDER_WAIT
+                : macPermission
+                  ? MAC_PERMISSION
+                  : current
+                    ? current.app?.tool
+                      ? `${current.app.name} · ${current.app.tool}`
+                      : stepVerb(current.canonical_name, 'pending')
+                    : answering
+                      ? 'Answering'
+                      : silent
+                        ? silent.said
+                        : running
+                          ? live.thinking || !steps.length
+                            ? 'Thinking'
+                            : 'Working'
+                          : '';
   // A finished turn that used Row-Bot's browser offers its pane, as the live step did (U16).
   const usedBrowser =
     offerBrowser &&
@@ -841,9 +850,9 @@ export default function TranscriptTrace({
             <span className="activity-summary-icon" aria-hidden>
               {running ? (
                 <LoaderCircle className="activity-spinner" />
-              ) : attention ? (
+              ) : summary.failed ? (
                 <CircleAlert />
-              ) : cancelled ? (
+              ) : summary.skipped ? (
                 <Ban />
               ) : (
                 <Check className={drawCheck ? 'icon-draw' : undefined} />

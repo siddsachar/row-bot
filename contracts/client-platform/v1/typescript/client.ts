@@ -1262,6 +1262,7 @@ export type ConversationLinkStartCommand = {
 };
 export type ConversationLinkView = {
   "conversation_id": string | null;
+  "folder_wait"?: boolean;
   "last"?: string;
   "link_id": string;
   "mode": "fresh" | "fork";
@@ -1411,11 +1412,13 @@ export type ConversationView = {
   "activity_phase"?: string;
   "activity_state"?: "active" | "attention" | "terminal" | null;
   "category"?: "chat" | "designer" | "code" | "workflow";
+  "folder_wait"?: boolean;
   "forked_from"?: ForkOrigin | null;
   "generation_state"?: Array<GenerationState>;
   "id": string;
   "incognito"?: boolean;
   "keep_going"?: ConversationKeepGoing | null;
+  "last_turn"?: "stopped" | "failed" | null;
   "parent_conversation_id"?: string | null;
   "pinned": boolean;
   "project_id"?: string | null;
@@ -1423,6 +1426,7 @@ export type ConversationView = {
   "revision": string;
   "started_from"?: string | null;
   "title": string;
+  "unsent"?: boolean;
   "updated_at"?: string;
 };
 export type ConversationWorkspace = {
@@ -6537,6 +6541,7 @@ export type ToolActivity = {
   "item_id"?: string;
   "message_id"?: string;
   "pass_id"?: string | null;
+  "refused"?: "block" | "policy" | "denied" | "changed" | "nobody" | null;
   "runtime_tool"?: string;
   "safe_input"?: string;
   "safe_summary"?: string;
@@ -6805,6 +6810,7 @@ export type TranscriptTraceItem = {
   "group_name": string;
   "group_order": number;
   "item_id": string;
+  "refused"?: "block" | "policy" | "denied" | "changed" | "nobody" | null;
   "result_message_id"?: string;
   "safe_input"?: string;
   "safe_summary": string;
@@ -13602,6 +13608,7 @@ const wireDefs: Record<string, any> = {
 "description": "A conversation another one started, proposed or messaged, as its card and the Chats list show it.",
 "properties": {
 "conversation_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},{"type":"null"}],"title":"Conversation Id"},
+"folder_wait": {"default":false,"title":"Folder Wait","type":"boolean"},
 "last": {"default":"","maxLength":240,"title":"Last","type":"string"},
 "link_id": {"pattern":"^[0-9a-f]{32}$","title":"Link Id","type":"string"},
 "mode": {"enum":["fork","fresh"],"title":"Mode","type":"string"},
@@ -13873,11 +13880,13 @@ const wireDefs: Record<string, any> = {
 "activity_phase": {"default":"","maxLength":64,"title":"Activity Phase","type":"string"},
 "activity_state": {"anyOf":[{"enum":["active","attention","terminal"],"type":"string"},{"type":"null"}],"default":null,"title":"Activity State"},
 "category": {"default":"chat","enum":["chat","code","designer","workflow"],"title":"Category","type":"string"},
+"folder_wait": {"default":false,"title":"Folder Wait","type":"boolean"},
 "forked_from": {"anyOf":[{"$ref":"#/$defs/ForkOrigin"},{"type":"null"}],"default":null},
 "generation_state": {"items":{"$ref":"#/$defs/GenerationState"},"maxItems":32,"title":"Generation State","type":"array"},
 "id": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Id","type":"string"},
 "incognito": {"default":false,"title":"Incognito","type":"boolean"},
 "keep_going": {"anyOf":[{"$ref":"#/$defs/ConversationKeepGoing"},{"type":"null"}],"default":null},
+"last_turn": {"anyOf":[{"enum":["failed","stopped"],"type":"string"},{"type":"null"}],"default":null,"title":"Last Turn"},
 "parent_conversation_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},{"type":"null"}],"default":null,"title":"Parent Conversation Id"},
 "pinned": {"title":"Pinned","type":"boolean"},
 "project_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},{"type":"null"}],"default":null,"title":"Project Id"},
@@ -13885,6 +13894,7 @@ const wireDefs: Record<string, any> = {
 "revision": {"pattern":"^(0|[1-9][0-9]{0,19})$","title":"Revision","type":"string"},
 "started_from": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},{"type":"null"}],"default":null,"title":"Started From"},
 "title": {"maxLength":256,"title":"Title","type":"string"},
+"unsent": {"default":false,"title":"Unsent","type":"boolean"},
 "updated_at": {"default":"","maxLength":80,"title":"Updated At","type":"string"},
 },
 "required": ["id","pinned","revision","title"],
@@ -23018,6 +23028,7 @@ const wireDefs: Record<string, any> = {
 "item_id": {"default":"","maxLength":256,"title":"Item Id","type":"string"},
 "message_id": {"default":"","maxLength":256,"title":"Message Id","type":"string"},
 "pass_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},{"type":"null"}],"default":null,"title":"Pass Id"},
+"refused": {"anyOf":[{"enum":["block","changed","denied","nobody","policy"],"type":"string"},{"type":"null"}],"default":null,"title":"Refused"},
 "runtime_tool": {"default":"","maxLength":64,"pattern":"^(designer_[a-z_]{1,55})?$","title":"Runtime Tool","type":"string"},
 "safe_input": {"default":"","maxLength":1024,"title":"Safe Input","type":"string"},
 "safe_summary": {"default":"","maxLength":512,"title":"Safe Summary","type":"string"},
@@ -23432,6 +23443,7 @@ const wireDefs: Record<string, any> = {
 "group_name": {"maxLength":180,"minLength":1,"title":"Group Name","type":"string"},
 "group_order": {"maximum":255,"minimum":0,"title":"Group Order","type":"integer"},
 "item_id": {"maxLength":256,"minLength":1,"title":"Item Id","type":"string"},
+"refused": {"anyOf":[{"enum":["block","changed","denied","nobody","policy"],"type":"string"},{"type":"null"}],"default":null,"title":"Refused"},
 "result_message_id": {"default":"","maxLength":256,"title":"Result Message Id","type":"string"},
 "safe_input": {"default":"","maxLength":1024,"title":"Safe Input","type":"string"},
 "safe_summary": {"maxLength":512,"title":"Safe Summary","type":"string"},

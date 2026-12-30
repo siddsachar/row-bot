@@ -10861,6 +10861,9 @@ class ApprovalQuestion(WireModel):
     options: list[ApprovalQuestionOption] = Field(min_length=2, max_length=4)
 
 
+TraceRefusal = Literal["block", "policy", "denied", "changed", "nobody"]
+
+
 class ToolActivity(WireModel):
     state: Literal["tool_call", "tool_done"]
     tool_name: str = Field(default="", max_length=128)
@@ -10888,6 +10891,9 @@ class ToolActivity(WireModel):
     specialization: TraceSpecialization | None = None
     # The app the tool belongs to, shown with its logo; absent for Row-Bot's own tools.
     app: TraceAppRef | None = None
+    # Who refused it, so nothing was done: the chat's Block, a policy, the person, a change after their yes, or a run
+    # with nobody to ask. Absent for a call that ran.
+    refused: TraceRefusal | None = None
 
 
 class GenerationActivity(WireModel):
@@ -11491,6 +11497,12 @@ class ConversationView(WireModel):
         default_factory=list, max_length=200
     )
     keep_going: ConversationKeepGoing | None = None
+    # How its last turn ended, when it was stopped or didn't finish.
+    last_turn: Literal["stopped", "failed"] | None = None
+    # Its turn waits for its code folder, where another chat or a helper works now.
+    folder_wait: bool = False
+    # A chat without a message yet holds one that isn't sent.
+    unsent: bool = False
 
 
 class ConversationPage(WireModel):
@@ -12072,6 +12084,9 @@ class TranscriptTraceItem(WireModel):
     specialization: TraceSpecialization | None = None
     # The app the tool belongs to, shown with its logo; absent for Row-Bot's own tools.
     app: TraceAppRef | None = None
+    # Who refused it, so nothing was done: the chat's Block, a policy, the person, a change after their yes, or a run
+    # with nobody to ask. Absent for a call that ran.
+    refused: TraceRefusal | None = None
 
 
 class TranscriptTraceGroup(WireModel):
@@ -12132,6 +12147,8 @@ class ConversationLinkView(WireModel):
     waits_on: str = Field(default="", max_length=240)
     # Told to stop, and its turn hasn't ended yet.
     stopping: bool = False
+    # It waits for its code folder, where another chat or a helper works now.
+    folder_wait: bool = False
     last: str = Field(default="", max_length=240)
     # Messages it hasn't read since before Row-Bot closed.
     waiting: int = Field(default=0, ge=0)

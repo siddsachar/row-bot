@@ -8,7 +8,7 @@ Each request that carries tools (an agent's model round) takes the next reply of
 repeats); a request without tools (a title, the stop check after a turn) gets ``side_reply``. Replies are
 streamed when the request asks for a stream, a tool call's arguments in two pieces. A reply's ``reasoning`` comes
 as ``reasoning_content`` (DeepSeek's form), or with ``details`` as ``reasoning`` and ``reasoning_details``
-(OpenRouter's). A request carrying a field in ``refuse`` (at its top or in a message) gets HTTP 400 naming it and
+(OpenRouter's). Its ``finish`` is the finish reason it gives, "length" for a reply cut at its limit. A request carrying a field in ``refuse`` (at its top or in a message) gets HTTP 400 naming it and
 is kept in ``refused``. ``GET /models`` lists the one model. Nothing leaves the machine.
 """
 
@@ -33,6 +33,7 @@ class ScriptedReply:
     usage: tuple[int, int] = (100, 10)
     reasoning: str = ""
     details: bool = False
+    finish: str = ""
 
 
 def text(words: str) -> ScriptedReply:
@@ -90,6 +91,10 @@ def _message(reply: ScriptedReply) -> dict[str, Any]:
     return message
 
 
+def _finish(reply: ScriptedReply) -> str:
+    return reply.finish or ("tool_calls" if reply.tool_calls else "stop")
+
+
 def _usage(reply: ScriptedReply) -> dict[str, int]:
     prompt, completion = reply.usage
     return {"prompt_tokens": prompt, "completion_tokens": completion, "total_tokens": prompt + completion}
@@ -131,7 +136,7 @@ def _handler(endpoint: FakeChatEndpoint) -> type[BaseHTTPRequestHandler]:
             if not body.get("stream"):
                 self._send({"id": "chatcmpl-fake", "object": "chat.completion", "model": MODEL,
                             "choices": [{"index": 0, "message": message,
-                                         "finish_reason": "tool_calls" if reply.tool_calls else "stop"}],
+                                         "finish_reason": _finish(reply)}],
                             "usage": _usage(reply)})
                 return
             self.send_response(200)
@@ -158,8 +163,7 @@ def _handler(endpoint: FakeChatEndpoint) -> type[BaseHTTPRequestHandler]:
                 *({"id": "chatcmpl-fake", "object": "chat.completion.chunk", "model": MODEL,
                    "choices": [{"index": 0, "delta": delta, "finish_reason": None}]} for delta in deltas),
                 {"id": "chatcmpl-fake", "object": "chat.completion.chunk", "model": MODEL,
-                 "choices": [{"index": 0, "delta": {},
-                              "finish_reason": "tool_calls" if reply.tool_calls else "stop"}]},
+                 "choices": [{"index": 0, "delta": {}, "finish_reason": _finish(reply)}]},
                 {"id": "chatcmpl-fake", "object": "chat.completion.chunk", "model": MODEL, "choices": [],
                  "usage": _usage(reply)},
             ]

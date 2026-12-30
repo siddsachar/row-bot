@@ -18,6 +18,7 @@ import json
 import threading
 
 import pytest
+from langchain_core.messages import AIMessage
 from langchain_core.tools import tool
 
 import row_bot.agent as agent_module
@@ -163,6 +164,42 @@ def test_a_provider_error_ends_the_run_with_its_own_exit_code(monkeypatch, tmp_p
 
     assert (result.status, result.exit_code) == ("provider_error", EXIT_PROVIDER)
     assert result.reason
+
+
+def _thought_to_the_limit() -> AIMessage:
+    return AIMessage(content="", additional_kwargs={"reasoning_content": "Let me think about every file."},
+                     response_metadata={"finish_reason": "length"})
+
+
+def test_a_reply_cut_off_while_thinking_does_not_end_the_run(monkeypatch, tmp_path):
+    """Asked the same again, this model thinks to its reply limit again, which ended the run after its good steps."""
+    from row_bot.providers.transports.openai_compatible import ChatOpenAICompatible
+    from tests.helpers.fake_chat_endpoint import MODEL, ScriptedReply, calls, fake_chat_endpoint, text
+
+    thought = ScriptedReply(reasoning="Let me think about every file.", finish="length")
+    with fake_chat_endpoint([thought]) as fake:
+        def reply_to(body):
+            results = sum(item["role"] == "tool" for item in body["messages"])
+            if not body.get("tools") or str(body["messages"][-1]["content"]).startswith("Row-Bot note"):
+                return text("Deleted both.") if results == 2 else calls(("delete_file", {"path": f"{results}.txt"}))
+            return thought
+
+        fake.reply_to = reply_to
+        model = ChatOpenAICompatible(model_name=MODEL, base_url=fake.url, endpoint={
+            "provider_id": "custom_openai_run", "transport": "openai_chat"})
+        result, _, _ = _run(monkeypatch, tmp_path, model=model, approval="hands-off")
+
+    assert DELETED == ["0.txt", "1.txt"]
+    assert (result.status, result.exit_code, result.answer) == ("done", EXIT_DONE, "Deleted both.")
+    assert len(fake.agent_requests()) == 6, "each step's reply was cut off once, and each got one next try"
+
+
+def test_two_in_a_row_end_the_run_saying_what_happened(monkeypatch, tmp_path):
+    result, model, _ = _run(monkeypatch, tmp_path, _thought_to_the_limit(), _thought_to_the_limit(), says("unused"))
+
+    assert (result.status, result.exit_code, result.answer) == ("provider_error", EXIT_PROVIDER, "")
+    assert "used its whole reply limit on thinking" in result.reason
+    assert len(model.seen) == 2
 
 
 def _wrap_up_model(monkeypatch) -> ScriptedModel:

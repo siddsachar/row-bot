@@ -464,8 +464,10 @@ is checked (foreign, newer, unsafe or secret-bearing archives are refused),
 described with what to sign in to again, and staged only after "Restore on
 restart" confirms that exact review; a staged restore can be cancelled. On
 the next start, before anything opens the profile, the server moves the
-current profile aside into `before-restore-<time>`, moves the backup in and
-rolls back on any failure, and the page then lists what to sign in to again.
+current profile aside into `before-restore-<time>` (each database with the
+`-wal`, `-shm` and `-journal` files SQLite keeps beside it), moves the backup
+in and rolls back on any failure; the marker records the phase, so a start after
+a stop in the middle finishes it. The page then lists what to sign in to again.
 *Import from another assistant* finds Hermes Agent or OpenClaw in its usual
 folder (`~/.hermes`, `~/.openclaw` and the older names; shown home-relative,
 never as a full path), or Browse picks the folder in the desktop app (a

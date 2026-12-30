@@ -388,8 +388,8 @@ DELETED_NOTE = ("A saved memory shown earlier in this chat was deleted since. Ea
                 "and were not made up. What else it said is no longer known.")
 DELETED_CLEARED = "The memory deleted earlier in this chat is saved again."
 # Where a model's thinking is kept for its next request, by provider: beside the reply, or as blocks of it.
-_THINKING_KEYS = frozenset({"reasoning_content", "reasoning_details", "reasoning", "responses_reasoning_replay"})
-_THINKING_BLOCKS = frozenset({"thinking", "redacted_thinking", "reasoning"})
+THINKING_KEYS = frozenset({"reasoning_content", "reasoning_details", "reasoning", "responses_reasoning_replay"})
+THINKING_BLOCKS = frozenset({"thinking", "redacted_thinking", "reasoning"})
 
 
 def _memories_shown(messages: Sequence[Any]) -> dict[int, set[str]]:
@@ -467,11 +467,11 @@ def _without_memories(message: Any, gone: set[str]) -> Any:
 def _without_thinking(message: Any) -> Any:
     beside = getattr(message, "additional_kwargs", None) or {}
     update: dict[str, Any] = {}
-    if _THINKING_KEYS & set(beside):
-        update["additional_kwargs"] = {key: value for key, value in beside.items() if key not in _THINKING_KEYS}
+    if THINKING_KEYS & set(beside):
+        update["additional_kwargs"] = {key: value for key, value in beside.items() if key not in THINKING_KEYS}
     if isinstance(message.content, list):
         kept = [block for block in message.content
-                if not (isinstance(block, dict) and block.get("type") in _THINKING_BLOCKS)]
+                if not (isinstance(block, dict) and block.get("type") in THINKING_BLOCKS)]
         if len(kept) < len(message.content):
             update["content"] = _without_item_ids(kept, message) or ""
     return message.model_copy(update=update) if update else message

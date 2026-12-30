@@ -682,6 +682,32 @@ it('keeps to one project: lists its chats, names the project of the others, and 
   );
 });
 
+it('says how many of the ticked chats the filter hides, and what is done covers them all (U67)', async () => {
+  await setup(5);
+  tick('Sample conversation 2');
+  tick('Sample conversation 3');
+  expect(within(bar()!).getByText('2 selected')).toBeVisible();
+  const type = (name: string) =>
+    fireEvent.click(
+      within(
+        screen.getByRole('radiogroup', { name: 'Conversation type' }),
+      ).getByRole('radio', { name }),
+    );
+  type('Designs');
+  expect(
+    within(bar()!).getByText('2 selected · 2 hidden by the filter'),
+  ).toBeVisible();
+  deleteSelected();
+  expect(
+    within(await screen.findByRole('alertdialog')).getByText(
+      /^Selected: (?=.*conversation 2)(?=.*conversation 3)/,
+    ),
+  ).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  type('All');
+  expect(within(bar()!).getByText('2 selected')).toBeVisible();
+});
+
 it('says there are no chats yet, and blames the filter only when one is chosen', async () => {
   const controller = new ClientController(
     new FixtureTransport({ conversationCount: 0 }),
@@ -1211,6 +1237,14 @@ describe('on a phone (D10)', () => {
     expect(
       within(toolbar).queryByRole('button', { name: 'Rename' }),
     ).toBeNull();
+
+    // Another type chosen: both stay ticked, and the bar says they aren't in view (U67).
+    fireEvent.click(
+      within(
+        screen.getByRole('radiogroup', { name: 'Conversation type' }),
+      ).getByRole('radio', { name: 'Designs' }),
+    );
+    expect(toolbar).toHaveTextContent('2 selected, 2 hidden');
 
     fireEvent.click(within(toolbar).getByRole('button', { name: 'Done' }));
     expect(onSelectingChange).toHaveBeenCalledWith(false);

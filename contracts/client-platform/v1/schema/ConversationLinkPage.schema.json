@@ -18,6 +18,11 @@
           ],
           "title": "Conversation Id"
         },
+        "folder_wait": {
+          "default": false,
+          "title": "Folder Wait",
+          "type": "boolean"
+        },
         "last": {
           "default": "",
           "maxLength": 240,
