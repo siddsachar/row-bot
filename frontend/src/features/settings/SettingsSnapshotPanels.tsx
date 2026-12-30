@@ -1818,7 +1818,7 @@ function SecretSetting({
   configured: boolean;
   source?: string | null;
   fingerprint?: string | null;
-  /** What removing it doesn't stop, said in the question. */
+  /** What else stops, or goes on, once it is removed: said in the question. */
   removeEffect?: string;
 }) {
   const notify = useNotify();
@@ -7192,6 +7192,11 @@ export function ToolConfigurationSnapshot({
                         configured={credential.configured}
                         source={credential.source}
                         fingerprint={credential.fingerprint}
+                        removeEffect={
+                          tool.enabled && searchesFail
+                            ? `Web searches then fail until you save a key again or turn ${tool.displayLabel} off.`
+                            : undefined
+                        }
                       />
                     ) : (
                       <div

@@ -3755,6 +3755,35 @@ describe('SearchApi search, which needs a key', () => {
       'This key was refused when it was last used: replace it',
     );
   });
+
+  it.each([
+    ['it is the one asked', true, false, false, true],
+    ['Tavily is asked first', true, false, true, false],
+    ['You.com is asked first', true, true, false, false],
+    ['it is off', false, false, false, false],
+  ])(
+    'before its key is removed, says web searches will fail only when they will: %s',
+    (_case, enabled, youcom, tavily, fails) => {
+      const item = row(enabled, youcom, tavily, {
+        configured: true,
+        refused: false,
+      });
+      fireEvent.click(
+        within(item).getByRole('button', {
+          name: 'Remove searchapi_search key',
+          hidden: true,
+        }),
+      );
+      const question = screen.getByRole('dialog', {
+        name: 'Remove the searchapi_search key?',
+      });
+      expect(question).toHaveTextContent('stops using it right away.');
+      const said =
+        'Web searches then fail until you save a key again or turn SearchApi search off.';
+      if (fails) expect(question).toHaveTextContent(said);
+      else expect(question).not.toHaveTextContent('Web searches');
+    },
+  );
 });
 
 describe('You.com search, whose key is optional', () => {
