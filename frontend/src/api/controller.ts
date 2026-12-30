@@ -4281,6 +4281,9 @@ export class ClientController {
   /** Settings › Storage (S1): each area with its size, Free up and Open folder. */
   storage = (signal?: AbortSignal) =>
     this.query(() => this.transport.storage?.(signal));
+  /** What an earlier restore damaged is read (U108): gone until another restore. */
+  dismissRestoredDamage = () =>
+    this.query(() => this.transport.dismissRestoredDamage?.());
   planStorageFreeUp = (area: string, signal?: AbortSignal) =>
     this.query(() => this.transport.planStorageFreeUp?.(area, signal));
   freeUpStorage = (area: string) =>

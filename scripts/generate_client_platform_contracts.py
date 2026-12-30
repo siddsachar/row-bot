@@ -78,7 +78,7 @@ MODELS = {name: getattr(schemas, name) for name in (
     "DataBackupState", "DataBackupCommand", "DataBackupReceipt", "DataRestoreReview",
     "DataBackupUploadRequest", "DataBackupUploadView",
     "DownloadsMoveView", "ProjectsPythonView", "DownloadsLocationView", "DownloadsMoveRequest", "DownloadsMovePlan",
-    "StorageAreaView", "StorageView", "StorageFreeUpItem", "StorageHeldItem", "StorageRemovedCopy", "StorageFreeUp",
+    "StorageAreaView", "StorageRestoredDamage", "StorageView", "StorageFreeUpItem", "StorageHeldItem", "StorageRemovedCopy", "StorageFreeUp",
     "StorageRemovedRequest",
     "StorageHeldRequest", "StorageOpenResult",
     "MemoryImportModel", "MemoryImportSource", "MemoryImportReceipt", "MemoryImportWaiting", "MemoryImportSources",
@@ -484,6 +484,7 @@ OPERATIONS = (
     ("post", "/storage/downloads/move", "DownloadsMoveRequest", "DownloadsMovePlan"),
     ("post", "/storage/downloads/move/cancel", None, "DownloadsLocationView"),
     ("get", "/storage", None, "StorageView"),
+    ("delete", "/storage/restored-damage", None, "StorageView"),
     ("get", "/storage/areas/{area_id}/free-up", None, "StorageFreeUp"),
     ("post", "/storage/areas/{area_id}/free-up", None, "StorageFreeUp"),
     ("post", "/storage/areas/{area_id}/held/put-back", "StorageHeldRequest", "StorageFreeUp"),
@@ -1951,6 +1952,9 @@ export const cancelDownloadsMove = (base: string, proof: SessionProof, signal?: 
   jsonRequest(base, '/storage/downloads/move/cancel', 'DownloadsLocationView', proof, 'POST', undefined, undefined, signal);
 export const getStorage = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<StorageView> =>
   jsonRequest(base, '/storage', 'StorageView', proof, 'GET', undefined, undefined, signal);
+/** The person read what an earlier restore damaged (U108): it stays away until another restore does. */
+export const dismissRestoredDamage = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<StorageView> =>
+  jsonRequest(base, '/storage/restored-damage', 'StorageView', proof, 'DELETE', undefined, undefined, signal);
 export const planStorageFreeUp = (base: string, proof: SessionProof, area: string, signal?: AbortSignal): Promise<StorageFreeUp> =>
   jsonRequest(base, `/storage/areas/${id(area)}/free-up`, 'StorageFreeUp', proof, 'GET', undefined, undefined, signal);
 export const freeUpStorage = (base: string, proof: SessionProof, area: string, signal?: AbortSignal): Promise<StorageFreeUp> =>

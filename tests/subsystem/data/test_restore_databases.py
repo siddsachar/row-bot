@@ -317,6 +317,82 @@ def test_what_a_program_wrote_after_a_stop_never_blocks_the_way_back(profile, st
                    for name in ("tasks.db", "tools_config.json", "tracker")}
 
 
+def test_what_was_written_over_the_restored_files_is_never_deleted_on_the_way_back(profile, tmp_path):
+    """After a stop, a program found the restored profile and used it: a new file, one of the backup's changed, one
+    added in its folder, newer rows in its database. The next start fails, and all goes back but that."""
+    tried = 0
+    for at in range(1, _moves_of_a_restore(profile, tmp_path) + 1):
+        data = Path(shutil.copytree(profile, tmp_path / f"used-{at}"))
+        with pytest.MonkeyPatch.context() as patch:
+            _Moves(patch, stop_at=at, after=True)
+            with pytest.raises(_Stopped):
+                profile_restore.apply_pending(data)
+        if profile_restore.pending(data)["phase"] != "moving_in":
+            continue
+        (data / "new.txt").write_text("new", encoding="utf-8")
+        used = {"new.txt"}
+        if (data / "tools_config.json").exists():
+            (data / "tools_config.json").write_text('"changed"', encoding="utf-8")
+            used.add("tools_config.json")
+        if (data / "tracker").exists():
+            (data / "tracker" / "note.txt").write_text("a note", encoding="utf-8")
+            used.add("tracker")
+        if (data / "tasks.db").exists():
+            _write(data, "new", "tasks.db")
+            used |= {"tasks.db", "tasks.db-wal", "tasks.db-shm"}
+        with pytest.MonkeyPatch.context() as patch:
+            _Moves(patch, fail_at=1, fail_until=2)
+            if profile_restore.apply_pending(data)["status"] == "applied":
+                continue  # Stopped after the last move: nothing was left to fail.
+        tried += 1
+
+        _is_what_was_there(data)
+        [aside] = _aside(data)
+        kept = aside / profile_restore.IN_BETWEEN
+        assert {path.name for path in kept.iterdir()} == used, "and nothing the backup has as it is"
+        assert (kept / "new.txt").read_text(encoding="utf-8") == "new"
+        if "tools_config.json" in used:
+            assert (kept / "tools_config.json").read_text(encoding="utf-8") == '"changed"'
+        if "tracker" in used:
+            assert (kept / "tracker" / "note.txt").read_text(encoding="utf-8") == "a note"
+        if "tasks.db" in used:
+            assert _rows(kept / "tasks.db") == OLD + NEWER, "whole, with its last writes"
+        _is_finished(data)
+    assert tried > 3
+
+
+def test_a_failure_while_setting_a_strangers_database_aside_leaves_none_of_it_beside_the_persons(
+        profile, stranger, tmp_path):
+    """The person's database has no last writes of its own beside it, so a stranger's left there would be played in."""
+    with closing(sqlite3.connect(profile / "tasks.db")) as conn:
+        assert conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 0
+    assert not (profile / "tasks.db-wal").exists()
+    seen = set()
+    for at in range(1, _moves_of_a_restore(profile, tmp_path) + 1):
+        stopped = Path(shutil.copytree(profile, tmp_path / f"stopped-{at}"))
+        with pytest.MonkeyPatch.context() as patch:
+            _Moves(patch, stop_at=at, after=True)
+            with pytest.raises(_Stopped):
+                profile_restore.apply_pending(stopped)
+        phase = profile_restore.pending(stopped)["phase"]
+        if phase in seen or "tasks.db" not in _written_in_between(stopped, stranger):
+            continue
+        seen.add(phase)
+        for fail_at in itertools.count(1):
+            data = Path(shutil.copytree(stopped, tmp_path / f"{phase}-{fail_at}"))
+            with pytest.MonkeyPatch.context() as patch:
+                moves = _Moves(patch, fail_at=fail_at, fail_until=fail_at + 1)
+                came = profile_restore.apply_pending(data)["status"]
+            [aside] = _aside(data)
+            assert _rows((data if came == "failed" else aside) / "tasks.db") == OLD + NEWER, (phase, fail_at)
+            found = [path for path in aside.rglob("tasks.db") if path.parent != aside]
+            assert [_rows(path) for path in found] == [NEWER], (phase, fail_at)
+            _is_finished(data)
+            if moves.count < fail_at:
+                break
+    assert seen == {"moving_aside", "moving_in"}
+
+
 def test_an_empty_workspace_made_after_a_stop_never_takes_the_place_of_the_persons(made, profile, tmp_path):
     files = profile / "Files"
     files.mkdir()

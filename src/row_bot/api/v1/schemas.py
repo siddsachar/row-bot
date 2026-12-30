@@ -5268,6 +5268,14 @@ class StorageAreaView(WireModel):
     folder: str = Field(max_length=4096)
 
 
+class StorageRestoredDamage(WireModel):
+    """Data an earlier Row-Bot's restore damaged (U108), until it is sound again or the person dismisses it."""
+    holds: list[Annotated[str, StringConstraints(max_length=40)]] = Field(min_length=1, max_length=20)
+    source_name: str = Field(max_length=200)  # The restored backup's file; "" when that isn't known any more.
+    restored_at: str = Field(max_length=40)
+    in_the_backup: bool  # A restore that keeps databases whole brought it back: the backup itself has it.
+
+
 class StorageView(WireModel):
     """Settings › Storage: each area with its size, and the free space on the data folder's disk."""
     areas: list[StorageAreaView] = Field(max_length=20)
@@ -5276,6 +5284,7 @@ class StorageView(WireModel):
     drive: str = Field(max_length=300)
     # Open folder opens the file manager on this computer's screen.
     open_available: bool
+    restored_damage: StorageRestoredDamage | None = None
 
 
 StorageCopyKind = Literal["finished", "removed", "interrupted", "recovery"]

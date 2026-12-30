@@ -1392,6 +1392,29 @@ def test_a_server_that_crashed_is_not_taken_for_one_that_refused(tmp_path):
     assert launcher._refusal(server) == ""
 
 
+def test_a_crash_right_after_a_refused_start_is_not_read_as_the_old_refusal(tmp_path, monkeypatch):
+    """Each start of the server has a log of its own, so what the last one said is no longer in it."""
+    said = iter([REFUSED, "ValueError: something else"])
+
+    class Ended:
+        pid = 4321
+
+        def __init__(self, _cmd, *, stdout, **_kwargs):
+            stdout.write(f"{next(said)}\n")
+
+        def poll(self):
+            return 1
+
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(launcher.subprocess, "Popen", Ended)
+    monkeypatch.setattr(launcher, "_end_with_this_launcher", lambda _process: True)
+    server = launcher._RowBotProcess(8092)
+    server.start()
+    assert launcher._refusal(server) == REFUSED
+    server.start()
+    assert launcher._refusal(server) == ""
+
+
 def test_crash_restarts_are_counted_over_ten_minutes():
     now = [0.0]
     crashes = launcher._CrashRestarts(clock=lambda: now[0])
