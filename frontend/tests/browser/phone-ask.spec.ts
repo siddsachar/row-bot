@@ -17,8 +17,14 @@ const WORKING = 'c1 working fixture';
 const QUESTION = 'Answer this instant reply fixture';
 
 const ask = (page: Page) => page.getByRole('textbox', { name: 'Ask Row-Bot' });
+/**
+ * The person's message once Row-Bot has it. Until then its bubble is "You message, sending": a test that
+ * loads a page on seeing that one cuts the message off on its way.
+ */
 const said = (page: Page, text: string) =>
-  page.getByRole('article', { name: 'You message' }).filter({ hasText: text });
+  page
+    .getByRole('article', { name: 'You message', exact: true })
+    .filter({ hasText: text });
 const chatId = (page: Page) =>
   new URL(page.url()).pathname.split('/').at(-1) ?? '';
 /** The lists of chats. */
