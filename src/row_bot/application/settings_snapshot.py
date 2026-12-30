@@ -208,16 +208,6 @@ def _local_path_is_file(value: str) -> bool:
         return False
 
 
-def _local_path_is_dir(value: str) -> bool:
-    normalized = value.replace("\\", "/")
-    if normalized.startswith("//") or "://" in normalized:
-        return False
-    try:
-        return Path(value).is_dir()
-    except OSError:
-        return False
-
-
 def _credential_status(name: str) -> dict[str, Any]:
     """Return display-safe credential metadata; never return the credential."""
 
@@ -680,6 +670,10 @@ def _system(
     if log_level not in {"DEBUG", "INFO", "WARNING", "ERROR"}:
         log_level = "INFO"
     workspace = _text(filesystem.get("workspace_root"), 4096)
+    from row_bot.application.workspace_notice import in_use_words
+    from row_bot.data_paths import workspace_now
+
+    used = workspace_now(workspace, for_a_page=True)
     selected_ops = _strings(
         filesystem.get("selected_operations"), allowed=_FILESYSTEM_OPERATIONS
     )
@@ -694,7 +688,9 @@ def _system(
         "workspace": {
             "label": Path(workspace).name if workspace else "",
             "configured": bool(workspace),
-            "exists": bool(workspace and _local_path_is_dir(workspace)),
+            "exists": not used.missing,
+            # Where Row-Bot works now: the chosen folder, else (none chosen, or it isn't there) its own.
+            "in_use": in_use_words(used),
         },
         "shell": {
             "available": "shell" in registered or "shell" in tools,
@@ -1226,6 +1222,13 @@ def read_document_processing_model() -> str | None:
     from row_bot.data_paths import get_row_bot_data_dir
 
     return _processing_model(get_row_bot_data_dir(create=False))
+
+
+def has_documents(root: Path) -> bool:
+    """Whether Knowledge holds documents the person added; also when the list can't be read."""
+    markers = _read_json(root / "processed_files.json", default=[])
+    names = {item for item in markers if isinstance(item, str)} if isinstance(markers, list) else set()
+    return _searchable_documents(root, names) != 0
 
 
 def _searchable_documents(root: Path, legacy_names: set[str]) -> int | None:

@@ -568,3 +568,24 @@ def test_a_backup_never_reads_claude_codes_sign_in_or_install(tmp_path, monkeypa
     assert applied["status"] == "applied"
     assert json.loads((claude / ".credentials.json").read_text(encoding="utf-8"))["claudeAiOauth"]
     assert (home / ".local" / "bin" / "claude").exists()
+
+
+def test_this_computers_own_download_folders_stay_with_it(tmp_path):
+    """Where downloads are kept, and the old copies still to delete there, are paths of one computer: a restore on
+    another would install into a folder of that name, or delete one."""
+    data = _profile(tmp_path)
+    here = {"downloads_location.json": '{"path": "D:/Models"}', "downloads_leftovers.json": '["D:/Old/kokoro"]'}
+    for name, text in here.items():
+        (data / name).write_text(text, encoding="utf-8")
+    made = backup.create_backup(data, tmp_path / "out")
+    assert not set(here) & set(zipfile.ZipFile(made["path"]).namelist())
+    assert not any("Knowledge" in item for item in made["left_out"])  # It has no documents.
+    # When it was made is read on a computer in any time zone (U130).
+    assert datetime.fromisoformat(made["created_at"]).tzinfo is not None
+
+    with zipfile.ZipFile(made["path"], "a") as older:  # A Row-Bot before 5.6 kept them in its backups.
+        for name in here:
+            older.writestr(name, '["/Users/previousowner/Models"]')
+    backup.stage_restore(Path(made["path"]), data, source_name="older.zip")
+    assert profile_restore.apply_pending(data)["status"] == "applied"
+    assert {name: (data / name).read_text(encoding="utf-8") for name in here} == here

@@ -51,6 +51,7 @@ def seed() -> None:
     from row_bot.tools.registry import set_tool_config
     # The workspace sits beside the data folder, as a person's does: Row-Bot never writes its files inside its
     # own private data folder (``data_paths.is_private_data_path``), so one there refuses Save to workspace.
+    WORKSPACE.mkdir(exist_ok=True)
     set_tool_config("filesystem", "workspace_root", str(WORKSPACE))
     state = default_docs_capture_demo_state()
     state["messages"] = []

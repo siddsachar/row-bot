@@ -198,14 +198,9 @@ def _command_scope(tool: str, payload: Mapping[str, Any]) -> Scope | None:
 def workspace_root() -> str:
     """The workspace folder the file tools work in, resolved; '' when there is none."""
 
-    from row_bot.tools import registry
+    from row_bot.data_paths import workspace_folder
 
-    root = str(registry.get_tool_config("filesystem", "workspace_root", "") or "")
-    if not root:
-        from row_bot.data_paths import default_workspace_root
-
-        root = str(default_workspace_root())
-    return _folder(root)
+    return _folder(str(workspace_folder(create=False)))
 
 
 def _move_scope(payload: Mapping[str, Any]) -> Scope | None:
