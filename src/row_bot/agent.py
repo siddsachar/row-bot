@@ -5203,8 +5203,9 @@ def _cut_while_thinking(message: Any) -> bool:
             or bool((usage.get("output_token_details") or {}).get("reasoning")))
 
 
-# A tool call the reply limit cut off never runs, nor does another in the same reply: the library repairs the unfinished
-# JSON, and half a file would be written. The turn goes on once (EMPTY_REPLY_CUT_NOTE); a second one in a row ends it.
+# A tool call the reply limit cut off never runs: the library repairs the unfinished JSON, and half a file would be
+# written. The others in its reply don't either, or the model would think that all of them had. The turn goes on once
+# (EMPTY_REPLY_CUT_NOTE); a second one in a row ends it.
 CUT_CALL_MESSAGE = ("The model reached its reply limit in the middle of a tool call, so nothing ran. Ask for smaller "
                     "steps, or choose a higher reply limit if its provider allows one, then try again.")
 
@@ -5241,6 +5242,9 @@ class _StreamedCalls(BaseCallbackHandler):
             self._arguments[key] = self._arguments.get(key, "") + str(call.get("args") or "")
             self._ids[key] = self._ids.get(key) or str(call.get("id") or "")
 
+    def __bool__(self) -> bool:
+        return bool(self._arguments)
+
     def cut(self, stop_reason: str) -> bool:
         return any(is_cut_call(arguments, stop_reason) for arguments in self._arguments.values())
 
@@ -5259,7 +5263,7 @@ def _wrote_no_call(message: Any) -> bool:
 
 
 def _without_broken_calls(message: Any, streamed: _StreamedCalls, name: str) -> Any:
-    """The model's reply with only tool calls that may run: none when its limit cut it off. A reply its provider broke
+    """The model's reply with only tool calls that may run: none when its limit cut one off. A reply its provider broke
     off (its filter, an error, a stream that ended inside a call) raises what the person is told. ``_post_model_hook``
     decides about an empty one whose call couldn't be written: right after a tool result, the turn goes on."""
     if not isinstance(message, AIMessage):
@@ -5275,7 +5279,13 @@ def _without_broken_calls(message: Any, streamed: _StreamedCalls, name: str) -> 
         if message.tool_calls and streamed.cut(finished):
             raise RuntimeError(cut_in_a_call(name))
         return _with_unreadable_calls_marked(message, streamed.faults())
-    if not calls:
+    # At the limit a reply can still hold only whole calls, but only the text the model wrote shows it: not a reply that
+    # wasn't streamed, nor Gemini or Ollama, which read the calls themselves.
+    metadata = message.response_metadata or {}
+    read_already = metadata.get("model_provider") == "google_genai" or "done_reason" in metadata
+    whole = streamed and not (read_already or streamed.cut(reason) or message.invalid_tool_calls
+                              or _had_a_cut_call(message))
+    if not calls or whole:
         return message
     logger.warning("A tool call was cut off at the reply limit, so none of the reply's %d ran", len(calls))
     # Only its words stay: a provider refuses a call without its result, and reasoning without what followed it.

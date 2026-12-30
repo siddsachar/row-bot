@@ -13,6 +13,7 @@ from langchain_core.tools import tool
 
 from row_bot import agent
 from row_bot.application.turn_failure import failure_reason
+from row_bot.providers.stop_reason import CUT_CALL_KEY
 from row_bot.providers.transports import openai_compatible
 from row_bot.providers.transports.openai_compatible import ChatOpenAICompatible
 
@@ -243,6 +244,22 @@ def test_a_tool_call_cut_at_the_reply_limit_is_left_out(provider, stream):
     assert failure is None and len(provider.requests) == 1
     assert not any(chunk.tool_calls for chunk in chunks)
     assert chunks[-1].response_metadata["finish_reason"] == "length"
+
+
+@pytest.mark.parametrize("stream", [True, False], ids=["stream", "whole"])
+def test_a_whole_call_beside_a_cut_one_says_that_one_was_cut(provider, stream):
+    """The agent runs neither: the model would think that both had run."""
+    calls = [{"index": index, "id": f"call_{index}", "function": {"name": "write_file", "arguments": arguments}}
+             for index, arguments in enumerate(['{"path": "notes.md"}', HALF])]
+    provider.answers.append(
+        [{"choices": [{"index": 0, "delta": {"tool_calls": calls}}]}, _finish("length")] if stream else
+        (200, {"choices": [{"message": {"content": None, "tool_calls": calls}, "finish_reason": "length"}]}))
+
+    _shown, failure, chunks = _run(provider(provider_id="somewhere" if stream else "custom_openai_fixture"),
+                                   tools=[TOOL])
+
+    assert failure is None and sum(len(chunk.tool_calls) for chunk in chunks) == 1
+    assert chunks[-1].response_metadata[CUT_CALL_KEY] is True
 
 
 def test_atlas_clouds_claude_stream_fails_the_same_way(provider):

@@ -459,7 +459,7 @@ class ChatOpenAICompatible(BaseChatModel):
                 reasoning_seen,
                 tool_seen,
             )
-        yield _final_usage_chunk(stream_usage, stop_reason)
+        yield _final_usage_chunk(stream_usage, stop_reason, cut_call=cut_call)
 
     def _leave_out_cut_call(self, stop_reason: str) -> None:
         """A tool call the stream stopped in the middle of never runs: repaired, it would run with half its input (a
@@ -539,7 +539,8 @@ class ChatOpenAICompatible(BaseChatModel):
                 bool(tool_calls),
             )
         token_usage = metadata.get("token_usage")
-        yield _final_usage_chunk(token_usage if isinstance(token_usage, dict) else {}, finish_reason)
+        yield _final_usage_chunk(token_usage if isinstance(token_usage, dict) else {}, finish_reason,
+                                 cut_call=bool(metadata.get(CUT_CALL_KEY)))
 
     def _request_body(
         self,
