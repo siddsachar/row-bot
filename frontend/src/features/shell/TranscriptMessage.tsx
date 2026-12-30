@@ -1,6 +1,7 @@
 import {
   memo,
   useEffect,
+  useEffectEvent,
   useId,
   useRef,
   useState,
@@ -261,9 +262,10 @@ export function MessageMedia({ media }: { media: GeneratedMedia[] }) {
   );
 }
 
-// The runtime appends a marker such as "⏹️ *[Stopped]*" to interrupted text.
+// The runtime appends a marker such as "⏹️ *[Stopped]*" or "⏹️ *[Cut off]*" to a reply that ended early;
+// "⏹️ *[Taken back]*" stands alone, for a reply Claude took back.
 const STOPPED =
-  /\s*(?:⏹️?\s*)?\*\[(Stopped|Browser task stopped|Computer task stopped|Browser automation paused for takeover)\]\*\s*$/;
+  /\s*(?:⏹️?\s*)?\*\[(Stopped|Cut off|Taken back|Browser task stopped|Computer task stopped|Browser automation paused for takeover)\]\*\s*$/;
 
 /** Split a trailing stop marker off the last text block. */
 export function stoppedMarker(blocks: TranscriptRow['blocks']): {
@@ -537,6 +539,8 @@ export const TranscriptMessage = memo(function TranscriptMessage({
   streaming = false,
   onRetry,
   onEditResend,
+  editAsked = false,
+  onEditShown,
   onFork,
   onRecover,
   toolbar = true,
@@ -576,6 +580,9 @@ export const TranscriptMessage = memo(function TranscriptMessage({
   onRetry?: () => void;
   /** Edit and resend (B5): a new conversation from before this message of the person's, sent the new text. */
   onEditResend?: (messageId: string, text: string) => Promise<void>;
+  /** A notice under the chat asks for this message's editor, once. */
+  editAsked?: boolean;
+  onEditShown?: () => void;
   /** Fork from here (B5): a new conversation from the end of this reply's turn. */
   onFork?: (messageId: string) => Promise<void>;
   /** Next steps for a runtime error row (switch model, providers, new chat). */
@@ -729,6 +736,13 @@ export const TranscriptMessage = memo(function TranscriptMessage({
     toolbar && (hasText || Boolean(copyText)) && !streaming && !editing;
   const messageId = row.message_id ?? '';
   const canEdit = row.role === 'user' && Boolean(onEditResend && messageId);
+  const openAskedEditor = useEffectEvent(() => {
+    if (canEdit) setEditing(true);
+    onEditShown?.();
+  });
+  useEffect(() => {
+    if (editAsked) openAskedEditor();
+  }, [editAsked]);
   const canFork = row.role === 'assistant' && Boolean(onFork && messageId);
   const canSaveSkill =
     row.role === 'assistant' &&

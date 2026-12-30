@@ -14,7 +14,6 @@ import {
   CircleDot,
   LoaderCircle,
   ShieldCheck,
-  TriangleAlert,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useRuntime } from '../../runtime';
@@ -37,6 +36,7 @@ import {
 } from '../../ui/primitives';
 import { ModalTask } from '../../ui/overlays';
 import { StatusLine } from '../settings/anatomy';
+import { PlainHttpWarning } from '../settings/PlainHttpWarning';
 import AccessSheet from './AccessSheet';
 import { idPath, placedName } from './parts';
 import SignInWait from './SignInWait';
@@ -480,16 +480,7 @@ export function InputsForm({
           </Field>
         );
       })}
-      {secret && step.plain_http && (
-        <p className="app-key-warning" role="note">
-          <TriangleAlert size={15} aria-hidden />
-          <span>
-            This address starts with http://, so your key travels unencrypted
-            and others on the network could read it. Use its https:// address if
-            it has one.
-          </span>
-        </p>
-      )}
+      {secret && step.plain_http && <PlainHttpWarning />}
       <p className="settings-help">
         {secret && plain
           ? `Keys are saved only ${keptSecret(place)}; other settings stay with this app.`

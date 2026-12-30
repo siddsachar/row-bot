@@ -644,3 +644,22 @@ def test_a_package_5_0_0_installed_from_the_marketplace_can_be_added_again_from_
     assert installer.install_plugin("kit", source_dir=again, source="marketplace",
                                     source_ref="https://github.com/example/market#plugins/kit").success
     assert state.get_plugin_secret("kit", "api_key") == "mine"
+
+
+def test_a_plugins_removal_with_its_keys_isnt_done_while_the_keychain_refuses(
+    plugin_modules: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """It said "Removed plugin and its saved data/credentials" though the key stayed, with nothing left naming it."""
+    from row_bot import secret_store
+
+    installer, state = plugin_modules["installer"], plugin_modules["state"]
+    assert installer.install_plugin("kit", source_dir=write_plugin(tmp_path / "sources", "kit")).success
+    state.set_plugin_secret("kit", "TOKEN", "synthetic-plugin-key")
+    keychain = secret_store._backend()
+    assert "synthetic-plugin-key" in keychain.values.values()
+    with monkeypatch.context() as locked:
+        locked.setattr(keychain, "delete_password", lambda *_: (_ for _ in ()).throw(OSError("synthetic locked keychain")))
+        refused = installer.uninstall_plugin("kit", purge_data=True)
+    assert (refused.success, refused.code) == (False, "plugin_remove_incomplete")
+    assert installer.uninstall_plugin("kit", purge_data=True).success
+    assert "synthetic-plugin-key" not in keychain.values.values()

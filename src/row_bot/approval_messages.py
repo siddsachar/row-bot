@@ -343,7 +343,7 @@ def _unnamed(said: str, args: Mapping[str, object]) -> list[str]:
 _NEVER_SHOWN = frozenset({
     "tool", "name", "label", "type", "id", "__interrupt_id", "tool_call_id", "call_id", "action", "approve_verb",
     "after_no", "grant_kind", "first_in_chat", "always_allow", "binding", "person_only", "folder_path", "review_files",
-    "x_post_files", "external_discovery_active"})
+    "x_post_files", "external_discovery_active", "command_covers"})
 _SAID_ELSEWHERE = frozenset({"description", "question", "args", "actions", "folder", "risk_class", "risk", "review",
                              "approval_reason", "reason"})
 

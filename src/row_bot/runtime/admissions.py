@@ -109,6 +109,7 @@ def transaction() -> Iterator[sqlite3.Connection]:
                 ("queue_checkpoint_revision", "TEXT NOT NULL DEFAULT ''"),
                 # Why an interrupted turn stopped, as the chat shows it: a reload after a restart keeps it.
                 ("failure_reason", "TEXT NOT NULL DEFAULT ''"),
+                ("withdrawn", "INTEGER NOT NULL DEFAULT 0"),  # Claude took the reply back: nothing to resume.
             ):
                 if name not in columns:
                     conn.execute(f"ALTER TABLE generation_passes ADD COLUMN {name} {definition}")
@@ -609,7 +610,8 @@ def start(pass_id: str, execution_id: str, epoch: str) -> None:
             raise AdmissionError("admission_conflict")
 
 
-def finish(pass_id: str, status: str, *, boundary: dict | None = None, failure_reason: str = "") -> str:
+def finish(pass_id: str, status: str, *, boundary: dict | None = None, failure_reason: str = "",
+           withdrawn: bool = False) -> str:
     with transaction() as conn:
         if status == "completed":
             proof = boundary or {}
@@ -620,10 +622,11 @@ def finish(pass_id: str, status: str, *, boundary: dict | None = None, failure_r
                  proof.get("message_id", ""), proof.get("checkpoint_revision", ""))).fetchone()
             if not matched and not proof.get("handed_over"):  # A message handed over is answered by another turn.
                 status = "interrupted"
-        conn.execute("UPDATE generation_passes SET state=?,terminal_status=?,failure_reason=? "
+        conn.execute("UPDATE generation_passes SET state=?,terminal_status=?,failure_reason=?,withdrawn=? "
                      "WHERE pass_id=? AND state='started'",
                      ("terminal" if status in {"completed", "stopped", "waiting_approval"} else "interrupted", status,
-                      failure_reason if status == "interrupted" else "", pass_id))
+                      failure_reason if status == "interrupted" else "", int(withdrawn and status == "interrupted"),
+                      pass_id))
         conn.execute("UPDATE generation_segments SET state='interrupted' WHERE pass_id=? AND state='started'", (pass_id,))
     return status
 

@@ -149,6 +149,7 @@ _STATUS = {
 _STATUS.update(
     {
         "approval_required": 409,
+        "reply_withdrawn": 409,
         "conversation_deleting": 409,
         "restore_expired": 409,
         "reasoning_model_mismatch": 422,
@@ -1098,6 +1099,7 @@ _STATUS.update(
         "command_metadata_unavailable": 503,
         "provider_settings_unavailable": 503,
         "provider_credential_unconfirmed": 409,
+        "provider_key_not_removed": 409,
         "provider_recovery_unavailable": 409,
         "invalid_api_key": 422,
         "provider_unavailable": 404,
@@ -7155,8 +7157,10 @@ def create_router(
         await session(request, lane="mutation")
         from row_bot import sandboxes
 
-        await _sandbox_call(sandboxes.delete, _row_bot_sandbox_id(sandbox_id))
-        return await respond(request, dto.RowBotSandboxPage, await call(_sandbox_page))
+        box = _row_bot_sandbox_id(sandbox_id)
+        left, keys = await _sandbox_call(sandboxes.delete, box)
+        return await respond(request, dto.RowBotSandboxPage,
+                             {**await call(_sandbox_page), "stayed": sandboxes.stayed(box, left, keys)})
 
     @router.get("/appearance")
     async def appearance_route(request: Request) -> JSONResponse:
@@ -13653,12 +13657,12 @@ def create_router(
 
     @router.get("/approvals/{approval_id}")
     async def approval_view(
-        approval_id: str, request: Request, include_summary: bool = False, whole: bool = False
+        approval_id: str, request: Request, include_summary: bool = False, whole: bool = False, covers: bool = False
     ) -> JSONResponse:
         # The card the person is looking at, like a conversation view: it does
         # not wait behind the background reads that a reply sets off.
         current = await session(request, lane="view")
-        view = await call(service.get_approval, approval_id, whole=whole)
+        view = await call(service.get_approval, approval_id, whole=whole, covers=covers)
         ttl = 300.0
         if view.get("expires_at"):
             expiry = datetime.fromisoformat(view["expires_at"].replace("Z", "+00:00"))
@@ -13693,6 +13697,7 @@ def create_router(
                 "setup",
                 "app",
                 "repeatable",
+                "covers",
                 "rule_eligible",
                 "reviewer_reason",
                 "question",

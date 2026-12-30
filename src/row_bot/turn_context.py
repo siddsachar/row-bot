@@ -37,8 +37,11 @@ OPEN_TAG = f"<{TAG}>"
 CLOSE_TAG = f"</{TAG}>"
 METADATA_KEY = TAG
 MESSAGE_ID_PREFIX = "row-bot-turn-context-"
-# On a reply Row-Bot's closing cut short, kept with the words it had: Resume asks the model to go on from them.
+# On a reply cut short (an error, Row-Bot closing), kept with the words it had: Resume asks the model to go on from them.
 CUT_REPLY_KEY = "row_bot_cut_reply"
+# On the empty reply that stands for one Claude took back: its turn, question included, goes to no model again
+# (``without_declined``). It holds the turn's first message ("from") and the tools that had run ("ran").
+DECLINED_KEY = "row_bot_declined"
 SCHEMA_VERSION = 1
 
 # Any opening or closing form of the tag, however spaced or cased, even without its ``>``.
@@ -128,6 +131,53 @@ def is_request_only(message: Any) -> bool:
 
 def without_turn_contexts(messages: Iterable[Any]) -> list[Any]:
     return [message for message in messages if not is_turn_context_message(message)]
+
+
+def is_declined(message: Any) -> bool:
+    """Whether *message* stands for a reply Claude took back."""
+    return _type_of(message) in {"ai", "assistant"} and isinstance(_kwargs_of(message).get(DECLINED_KEY), Mapping)
+
+
+def turn_start(messages: Sequence[Any], end: int, first_id: str = "") -> int:
+    """Where the turn that ends at *end* began: at its first message, or else at the last one sent before *end*."""
+    for index in range(end):
+        if first_id and str(getattr(messages[index], "id", "") or "") == first_id:
+            return index
+    for index in range(end - 1, -1, -1):
+        if is_declined(messages[index]):
+            break
+        if is_person_message(messages[index]) and not is_request_only(messages[index]):
+            return index
+    return end
+
+
+def _ran_note(ran: Mapping[str, Any]) -> str:
+    tools = ", ".join(f"{name} ({count} times)" if count != 1 else str(name) for name, count in ran.items())
+    return ("Row-Bot note, not from the person: an earlier message here was stopped before it was answered, so it isn't "
+            f"in this conversation. These tools had already run for it: {tools}. Check what they left before you do "
+            "the same again.")
+
+
+def without_declined(messages: Sequence[Any], *, note: bool = True) -> list[Any]:
+    """*messages* as a request sends them, without the turns whose reply Claude took back: while such a turn stays in
+    the history, the same model keeps refusing (Anthropic, "Streaming refusals"). The saved chat keeps them.
+
+    A list of the same length, so positions still fit the saved chat: each message left out is an empty reply, which
+    no request carries, and one line stands for the tools that had run (not for a reader of what was said: *note*
+    False)."""
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    result = list(messages)
+    for end, message in enumerate(messages):
+        if not is_declined(message):
+            continue
+        mark = _kwargs_of(message)[DECLINED_KEY]
+        for index in range(turn_start(messages, end, str(mark.get("from") or "")), end):
+            result[index] = AIMessage(content="")
+        ran = mark.get("ran")
+        result[end] = HumanMessage(content=_ran_note(ran), id=message.id, additional_kwargs={
+            "platform_note": "declined"}) if note and isinstance(ran, Mapping) and ran else AIMessage(content="", id=message.id)
+    return result
 
 
 # ── Neutralizing the tag outside Row-Bot's own block ───────────────────────

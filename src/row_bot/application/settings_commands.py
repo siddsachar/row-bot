@@ -1269,9 +1269,13 @@ def _apply(
 
         name = _SECRET_FIELDS[(page, field)]
         if value is None:
-            api_keys.delete_key(name)
+            try:
+                api_keys.remove_key(name)
+            except api_keys.secret_store.SecretStoreError:
+                raise _KeyNotRemoved from None
         else:
             api_keys.set_key(name, value)
+        _forget_cached_key(name)
     elif (
         page in {"tools", "tracker", "knowledge", "utilities"}
         or page == "system"
@@ -1403,6 +1407,18 @@ def execute_settings_update(
                 "action_result": {"code": "failed", "message": search_model.detail,
                                   "remediation": fallback_next_action(search_model.code)},
             }
+        elif isinstance(exc, _KeyNotRemoved):
+            _LOG.warning("Secure storage refused to delete the key of %s.%s", intent["page"], intent["field"])
+            result = {
+                "command_id": command_id,
+                "status": "rejected",
+                "code": "settings_action_failed",
+                "settings_revision": None,
+                "snapshot": None,
+                "action_result": {"code": "failed",
+                                  "message": "The key couldn’t be removed. It’s still saved and in use.",
+                                  "remediation": "Unlock your computer’s keychain, then try again."},
+            }
         elif (refused := _rebuild_refused(exc)) is not None:
             result = {
                 "command_id": command_id,
@@ -1446,6 +1462,18 @@ def execute_settings_update(
                 },
             }
     return admissions.complete_command(owner_id, key, result)
+
+
+class _KeyNotRemoved(Exception):
+    """Secure storage refused to delete a key: nothing changed, and it is still saved and used."""
+
+
+def _forget_cached_key(name: str) -> None:
+    """What this process keeps of a key that was just replaced or removed."""
+    if name == "GITHUB_TOKEN" and (github := sys.modules.get("row_bot.github_account")) is not None:
+        github.clear_github_caches()
+    if name == "NGROK_AUTHTOKEN" and (tunnel := sys.modules.get("row_bot.tunnel")) is not None:
+        tunnel.forget_authtoken()
 
 
 def _rebuild_refused(exc: BaseException):

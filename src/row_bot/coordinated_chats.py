@@ -144,21 +144,22 @@ def _plain(text: str) -> str:
     return " ".join(lines)
 
 
-def _messages(conversation_id: str, *, own: bool = False) -> list[tuple[str, str]]:
+def _messages(conversation_id: str, *, own: bool = False, to_a_model: bool = False) -> list[tuple[str, str]]:
     """(who, what the chat shows) for what another chat may read of this one, oldest first: all of it for the one
-    that started it (*own*), as incognito as it is."""
+    that started it (*own*), as incognito as it is; without the turns Claude declined when it goes *to_a_model*."""
     from row_bot import threads
-    from row_bot.turn_context import is_hidden_message
+    from row_bot.turn_context import is_hidden_message, without_declined
 
     messages = threads.get_latest_checkpoint_messages(conversation_id)
     found: list[tuple[str, str]] = []
     first = 0 if own else threads.incognito_state(conversation_id).readable_from(messages)
-    for message in messages[first:]:
+    for message in (without_declined(messages, note=False) if to_a_model else messages)[first:]:
         kind = getattr(message, "type", "")
         if kind not in {"human", "ai"} or is_hidden_message(message):
             continue
         extra = getattr(message, "additional_kwargs", None) or {}
-        text = extra.get("platform_public_content") or message.content
+        # A reply its provider's filter stopped has words for the screen only: no model reads them, here or there.
+        text = message.content if kind == "ai" else extra.get("platform_public_content") or message.content
         if not isinstance(text, str) or not text.strip():
             continue
         sender = ((extra.get("row_bot_ui") or {}).get("linked_from") or {}).get("title")
@@ -216,7 +217,7 @@ def read(service: Any, conversation_id: str, name: str, messages: int, *, privat
         return (f"“{name}” is incognito. What's in an incognito chat stays in it, so other chats can't read it or "
                 "write to it: only the person does.")
     head = f"{link(conversation_id, name)}: {state_words(status(service, conversation_id))}."
-    said = _messages(conversation_id, own=own)
+    said = _messages(conversation_id, own=own, to_a_model=True)
     shown: list[str] = []
     room = _READ_CHARS
     for who, text in reversed(said[-max(1, min(int(messages), MAX_MESSAGES)):]):

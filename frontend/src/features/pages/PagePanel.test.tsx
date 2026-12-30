@@ -148,6 +148,8 @@ it("sends the decisions only on the person's click, as one message from the page
       model_selection: { provider_id: 'fixture', model_ref: 'fixture::m' },
     }),
     '7',
+    undefined,
+    { seen: undefined },
   );
   expect(await screen.findByText('Sent to Row-Bot.')).toHaveAttribute(
     'role',

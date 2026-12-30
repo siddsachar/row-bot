@@ -209,7 +209,8 @@ def test_a_memory_changed_since_the_review_asks_for_a_new_review(stack) -> None:
     assert error.value.code == "review_stale"
 
 
-def test_the_person_record_becomes_a_short_profile_and_separate_memories_with_contacts_kept(stack) -> None:
+@pytest.mark.parametrize("edited", [False, True])
+def test_the_person_record_becomes_a_short_profile_and_separate_memories_with_contacts_kept(stack, edited) -> None:
     kg = stack.kg
     facts = [f"Prefers {thing} for {use}." for thing, use in (
         ("a standing desk", "work"), ("tea", "afternoons"), ("short answers", "chats"), ("trains", "travel"),
@@ -247,8 +248,15 @@ def test_the_person_record_becomes_a_short_profile_and_separate_memories_with_co
                for r in kg.get_relations(user["id"], "outgoing"))
     assert len(kg.list_entities(limit=500)) == 2 + len(facts) + 40
 
+    # One the person changed since stays when the review is undone (U122); every other one goes.
+    if edited:
+        kg.update_entity(tea["id"], "Prefers tea in the morning, too.")
     stack.service.undo(view["run_id"])
-    assert snapshot(kg.DB_PATH) == before
+    if edited:
+        assert kg.get_entity(tea["id"])["description"] == "Prefers tea in the morning, too."
+        assert len(kg.list_entities(limit=500)) == 3 and kg.get_entity(user["id"]) == user
+    else:
+        assert snapshot(kg.DB_PATH) == before
 
 
 def _older(outdated, replaced_by) -> dict:

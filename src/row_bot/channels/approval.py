@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from row_bot.approval_messages import ApprovalText, approval_words
+from row_bot.channels.agent_output import take_back_if_withdrawn
 
 log = logging.getLogger("row_bot.channels.approval")
 
@@ -70,6 +71,8 @@ def resume_agent_sync(
             answer_tokens.append(payload)
         elif event_type == "interrupt":
             interrupt_data = payload
+        elif event_type == "provider_refusal":
+            take_back_if_withdrawn(answer_tokens, payload)
         elif event_type == "done":
             if payload and not answer_tokens:
                 answer_tokens.append(payload)

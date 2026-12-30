@@ -970,7 +970,8 @@ export default function ApprovalCard({
       ? [
           {
             label: 'Allow in this chat',
-            description: ALLOW_IN_CHAT,
+            // A command says what later ones it covers.
+            description: view.covers || ALLOW_IN_CHAT,
             icon: <MessageSquare size={16} />,
             onSelect: () => void resolve('approve', false, 'chat'),
           },

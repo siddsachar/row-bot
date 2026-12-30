@@ -48,6 +48,7 @@ from row_bot.headless.cli import (
     RunOptions,
     UsageError,
 )
+from row_bot.providers.stop_reason import WITHDRAWN
 
 logger = logging.getLogger(__name__)
 
@@ -533,7 +534,7 @@ def _consume(events: Iterable[tuple[str, Any]], result: RunResult) -> list[dict[
     for kind, payload in events:
         if kind == "token":
             result.last_reply += str(payload or "")
-        elif kind == "tool_done":
+        elif kind == "tool_done" or (kind == "provider_refusal" and payload.get("code") == WITHDRAWN):
             result.last_reply = ""
         elif kind == "done":
             result.answer = str(payload or "")

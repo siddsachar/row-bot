@@ -190,8 +190,8 @@ def _plain(text: str) -> str:
     escaped angle bracket) become what they stand for, and markdown marks (**, `, #) go."""
     text = re.sub(r"\\u([0-9a-fA-F]{4})", lambda match: chr(int(match.group(1), 16)), text)
     text = re.sub(r"\\[nrt]", " ", text).replace('\\"', '"').replace("\\\\", "\\")
-    # The marker the runtime adds to a stopped reply, which the chat shows as "Stopped" beside it.
-    text = re.sub(r"\s*(?:⏹️?\s*)?\*\[(?:Stopped|Browser task stopped|Computer task stopped"
+    # The marker the runtime adds to a stopped reply, which the chat shows as a label beside it.
+    text = re.sub(r"\s*(?:⏹️?\s*)?\*\[(?:Stopped|Cut off|Taken back|Browser task stopped|Computer task stopped"
                   r"|Browser automation paused for takeover)\]\*", "", text)
     text = re.sub(r"\*\*|__|`+|^#+ |(?<=\s)#+ ", "", text)
     return re.sub(r"\s+", " ", text).strip()

@@ -428,9 +428,10 @@ def _persons_words_missing(conversation_id: str) -> bool:
 def _context_of(conversation_id: str) -> str:
     """What a forked conversation is given: the source's recent messages, newest last, bounded."""
     from row_bot import threads
+    from row_bot.turn_context import without_declined
 
     try:
-        messages = threads.get_latest_checkpoint_messages(conversation_id)
+        messages = without_declined(threads.get_latest_checkpoint_messages(conversation_id), note=False)
     except Exception:
         _LOG.debug("No context for a forked conversation", exc_info=True)
         return ""

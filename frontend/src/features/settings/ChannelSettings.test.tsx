@@ -525,7 +525,7 @@ it('connects a channel not set up yet: saves what was entered, then starts once 
   ]);
 });
 
-it('keeps Stop and Clear in the ⋯ menu, and offers Save changes once running', async () => {
+it('keeps Stop and Remove in the ⋯ menu, asks before a token goes, and offers Save changes once running', async () => {
   const props = options();
   props.load.mockResolvedValue({
     ...page,
@@ -546,7 +546,19 @@ it('keeps Stop and Clear in the ⋯ menu, and offers Save changes once running',
   expect(
     screen.getByRole('menuitem', { name: 'Stop Synthetic Slack' }),
   ).toBeVisible();
-  fireEvent.click(screen.getByRole('menuitem', { name: 'Clear Bot token' }));
+  props.execute.mockImplementationOnce(async (command) => ({
+    command_id: command.command_id,
+    status: 'completed',
+    operation: 'configure',
+    code: 'channel_secret_not_removed',
+  }));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Remove Bot token' }));
+  const question = await screen.findByRole('dialog', {
+    name: 'Remove Synthetic Slack’s Bot token?',
+  });
+  expect(question).toHaveTextContent('Synthetic Slack stops too.');
+  expect(props.review).not.toHaveBeenCalled();
+  fireEvent.click(within(question).getByRole('button', { name: 'Remove' }));
   await waitFor(() =>
     expect(props.review).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -557,6 +569,7 @@ it('keeps Stop and Clear in the ⋯ menu, and offers Save changes once running',
       expect.any(AbortSignal),
     ),
   );
+  expect(await screen.findByText(/It’s still saved and in use/)).toBeVisible();
 });
 
 it('retains an uncertain original and checks it without another review', async () => {

@@ -168,6 +168,7 @@ def test_merge_properties_combines_aliases_tags_and_evidence_without_clobbering(
             "evidence": "new evidence",
             "confidence": 0.7,
             "source_context": {"thread_id": "thread-1"},
+            "source_thread_id": "thread-1",
         },
     )
 
@@ -176,7 +177,8 @@ def test_merge_properties_combines_aliases_tags_and_evidence_without_clobbering(
     assert "old evidence" in merged["evidence"]
     assert "new evidence" in merged["evidence"]
     assert merged["confidence"] >= 0.95
-    assert merged["source_context"]["thread_id"] == "thread-1"
+    # Where the later words are from is never said of the memory itself (U122).
+    assert "thread-1" not in str(merged)
 
 
 def test_dedup_save_creates_updates_and_links_with_provenance(tmp_path, monkeypatch, reload_for_data_dir) -> None:

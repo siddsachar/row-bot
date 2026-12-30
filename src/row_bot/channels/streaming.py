@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from functools import wraps
 from typing import Any, Protocol
 
-from row_bot.channels.agent_output import assemble_agent_answer, break_before_tool
+from row_bot.channels.agent_output import assemble_agent_answer, break_before_tool, take_back_if_withdrawn
 
 log = logging.getLogger(__name__)
 
@@ -548,6 +548,8 @@ class ChannelStreamConsumer:
                 })
         elif event_type == "interrupt":
             self.interrupt_data = payload
+        elif event_type == "provider_refusal":
+            take_back_if_withdrawn(self.answer_tokens, payload)
         elif event_type == "error":
             self.answer_tokens.append(f"\nWarning: Error: {payload}")
         elif event_type == "done" and payload and not self.answer_tokens:

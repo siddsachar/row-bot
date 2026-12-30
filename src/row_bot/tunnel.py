@@ -156,6 +156,13 @@ def describe_tunnel_error(error: object) -> str:
     return "ngrok couldn't open the tunnel. Check the internet connection and the tunnel settings, then try again."
 
 
+def forget_authtoken() -> None:
+    """A removed token leaves this process's ngrok settings too. A link that is on stays on until it is stopped."""
+    conf = sys.modules.get("pyngrok.conf")
+    if conf is not None:
+        conf.get_default().auth_token = None
+
+
 def _ngrok_authtoken() -> str:
     """Return the ngrok token from Row-Bot's normal secret sources."""
     try:

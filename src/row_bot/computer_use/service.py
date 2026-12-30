@@ -1487,8 +1487,8 @@ class ComputerUseService:
         """What's typed into a terminal runs as a command: checked as the shell tool checks one.
 
         Blocked commands and Row-Bot's private data never run; anything that isn't plainly read-only asks
-        by the approval level, on the same card as run_command (so Allow in this chat counts commands by
-        what they do).
+        by the approval level, on the same card as run_command. Which folder the terminal is in isn't known, so
+        what the person allowed for the chat's other commands never covers one typed here: it asks each time.
         """
 
         from row_bot.tools import approval_gate, registry
