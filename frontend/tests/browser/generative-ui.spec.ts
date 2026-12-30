@@ -325,6 +325,16 @@ test('a drawing that looks like a payment approval says it is only the model’s
   );
   await screens(page, info, 'genui-not-approval', () => drawn);
 
+  // Also when the number and its currency are two parts, as a local model drew it (U112).
+  await newConversation(page);
+  await composer(page).fill('genui lookalike parts fixture');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(drawn.getByText('20 GBP')).toBeVisible();
+  await settled(page);
+  await dismissNotices(page);
+  await expect(note).toHaveText(/^Drawn by the model in its reply\./);
+  await screens(page, info, 'genui-not-approval-parts', () => drawn);
+
   // An ordinary drawing with prices and a button carries no such line.
   await newConversation(page);
   await composer(page).fill('genui trip fixture');

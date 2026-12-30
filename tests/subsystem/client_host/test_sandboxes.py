@@ -462,6 +462,19 @@ def test_row_bot_makes_and_starts_a_sandbox_without_an_approval_and_opens_it_onl
     assert "starts no sandboxes" in browser_tool.sandbox("list")
 
 
+def test_a_name_where_the_id_goes_is_told_the_field_and_the_id(fake_process, home):
+    """5.6: qwen gave the sandbox's name for its id, twice, and "isn't a sandbox here" didn't say what to change."""
+    from row_bot.tools import browser_tool
+
+    assert "no sandboxes yet" in browser_tool.sandbox("send", sandbox="Trial", message="Hello")
+    trial, other = sandboxes.create("Trial"), sandboxes.create("Other")
+    wanted = f'Put the id in the sandbox field: sandbox="{trial.sandbox_id}" for "Trial".'
+    assert browser_tool.sandbox("send", sandbox="trial", message="Hello").endswith(wanted)
+    assert browser_tool.sandbox("send", name="Trial", message="Hello").endswith(wanted), "given as name"
+    both = browser_tool.sandbox("send", message="Hello")
+    assert trial.sandbox_id in both and other.sandbox_id in both
+
+
 def test_help_says_how_each_action_works_and_makes_or_starts_nothing(fake_process, home):
     """The tool's short description sends the model to help for how each action works (5.4.1 steering)."""
     from row_bot.tools import browser_tool
@@ -675,6 +688,8 @@ def test_a_starting_point_holds_no_secret_and_needs_room_for_its_copy(fake_proce
     (data / "gmail").mkdir()
     (data / "gmail" / "token.json").write_text("{}", encoding="utf-8")
     (data / "threads.db").write_bytes(b"chats")
+    (data / "mobile.db").write_bytes(b"devices")
+    (data / "mobile.db-journal").write_bytes(b"a write of then")  # Goes where its database goes (U108).
     sandboxes.save_starting_point(box)
     point = home / "data" / "sandboxes" / box / "starting-point" / "data"
     assert sorted(path.name for path in point.iterdir()) == ["threads.db"]
@@ -688,8 +703,11 @@ def test_a_starting_point_holds_no_secret_and_needs_room_for_its_copy(fake_proce
 
     # A reset keeps the keys and tokens it has then, as it keeps its sign-in: a starting point never takes them.
     (data / "plugin_secrets.json").write_text('{"mailer": "set since"}', encoding="utf-8")
+    (data / "mobile.db-journal").write_bytes(b"a write of now")
     sandboxes.reset(box)
     assert (data / "plugin_secrets.json").read_text(encoding="utf-8") == '{"mailer": "set since"}'
+    assert (data / "mobile.db").read_bytes() == b"devices"
+    assert (data / "mobile.db-journal").read_bytes() == b"a write of now"
     assert (data / "gmail" / "token.json").is_file() and (data / "threads.db").read_bytes() == b"chats"
     sandboxes.reset(box, to_pack=True)
     assert (data / "plugin_secrets.json").is_file() and not (data / "threads.db").exists()

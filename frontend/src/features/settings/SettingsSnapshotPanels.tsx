@@ -997,6 +997,8 @@ export function ReviewedSettingsAction({
   const [confirmOpen, setConfirmOpen] = useState(false);
   const abort = useRef<AbortController | null>(null);
   const running = useRef(false);
+  // "Settings changed after you opened them": the next press reads them again first, as a setting's Retry does.
+  const stale = useRef(false);
   useEffect(() => () => abort.current?.abort(), []);
   // "Check again" is for an outcome Row-Bot doesn't know, never for one it is waiting for.
   const unconfirmed = Boolean(pendingCommand) && !sending;
@@ -1023,6 +1025,13 @@ export function ReviewedSettingsAction({
     setMessage('');
     let submitted = false;
     try {
+      if (stale.current && mutation.refreshSnapshot) {
+        const current = await mutation.refreshSnapshot();
+        if (abort.current.signal.aborted) return;
+        mutation.onSnapshot(current);
+        next.settings_revision = current.revision;
+        stale.current = false;
+      }
       const result = await mutation.review(next, abort.current.signal);
       if (
         result.settings_revision !== next.settings_revision ||
@@ -1059,7 +1068,9 @@ export function ReviewedSettingsAction({
       }
     } catch (cause) {
       if (!abort.current.signal.aborted) {
-        setError(clientError(cause).message);
+        const failure = clientError(cause);
+        stale.current = failure.code === 'settings_changed';
+        setError(failure.message);
         if (submitted)
           setMessage("Row-Bot couldn't confirm that. Check again.");
       }
@@ -2831,15 +2842,13 @@ export function VoiceSnapshotPanel({
         title="Read aloud"
         anchor="read-aloud"
         note={
-          cloudSpeak?.key_saved ? (
-            <span className="settings-note-sentences">{`Replies you read aloud, Talk’s answers and voice-note replies in chat apps are spoken by ${cloudSpeak.company}: their text goes to ${cloudSpeak.company}. ${
-              cloudSpeak.id === 'elevenlabs'
-                ? 'Voice files and videos use this voice too, and Row-Bot asks first in each chat, except on Hands-off.'
-                : `Voice files and videos speak with Kokoro, ${place.onAgain}.`
-            }`}</span>
-          ) : (
-            `Replies you read aloud, Talk’s answers and voice-note replies speak with Kokoro, ${place.onAgain}.`
-          )
+          cloudSpeak?.key_saved
+            ? `Replies you read aloud, Talk’s answers and voice-note replies in chat apps are spoken by ${cloudSpeak.company}: their text goes to ${cloudSpeak.company}. ${
+                cloudSpeak.id === 'elevenlabs'
+                  ? 'Voice files and videos use this voice too, and Row-Bot asks first in each chat, except on Hands-off.'
+                  : `Voice files and videos speak with Kokoro, ${place.onAgain}.`
+              }`
+            : `Replies you read aloud, Talk’s answers and voice-note replies speak with Kokoro, ${place.onAgain}.`
         }
       >
         {snapshot.speech_output_providers.length > 1 && (

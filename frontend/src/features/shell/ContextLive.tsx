@@ -40,7 +40,8 @@ import {
   useVideoEdits,
 } from './video-edits';
 import {
-  AGENT_STATE_WORDS,
+  CHAT_STATE_WORDS,
+  FOLDER_WAIT,
   AgentStatus,
   agentLive,
   type AgentState,
@@ -287,6 +288,7 @@ function waitingWords(results: number, messages: number) {
 /** What a chat is doing, in one line after its state. */
 function chatLine(link: ConversationLinkView) {
   if (link.waiting) return waitingWords(0, link.waiting);
+  if (link.folder_wait) return FOLDER_WAIT;
   if (link.state === 'working') return link.step ? stepLine(link.step) : '';
   return link.state === 'waiting' ? link.waits_on : link.last;
 }
@@ -333,7 +335,7 @@ function ChatsSection({ conversationId }: { conversationId: string }) {
   const chats = links
     .filter(
       (link) =>
-        link.conversation_id && Object.hasOwn(AGENT_STATE_WORDS, link.state),
+        link.conversation_id && Object.hasOwn(CHAT_STATE_WORDS, link.state),
     )
     .map((link) => ({ link, state: link.state as AgentState }))
     .sort((a, b) => Number(agentLive(b.state)) - Number(agentLive(a.state)));
@@ -420,7 +422,7 @@ function ChatsSection({ conversationId }: { conversationId: string }) {
             agentLive(now) &&
             (link.stopping || stopped.includes(link.conversation_id!));
           const line = stopping ? '' : chatLine(link);
-          const word = stopping ? 'Stopping…' : AGENT_STATE_WORDS[now];
+          const word = stopping ? 'Stopping…' : CHAT_STATE_WORDS[now];
           return (
             <li
               key={link.link_id}

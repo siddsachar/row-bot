@@ -184,7 +184,7 @@ export function SettingsPageMenu({
 /**
  * One quiet group of rows.
  * - `title`: the small heading (omit it for a lone group, then give `label`).
- * - `note`: one muted line beside the heading (under it on a phone).
+ * - `note`: one muted line under the heading.
  * - `meta`: the heading's right side: a count, a "Refresh" link, an icon.
  * - `anchor`: the settings-search target (`#anchor`).
  * - `surface={false}`: the children bring their own surface (a drop zone).

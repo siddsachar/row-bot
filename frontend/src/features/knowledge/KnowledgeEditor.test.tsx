@@ -74,8 +74,8 @@ describe('retained knowledge editor', () => {
     fireEvent.change(screen.getByRole('textbox', { name: 'Subject' }), {
       target: { value: 'Changed subject' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Save knowledge' }));
-    await screen.findByText(/Knowledge saved./);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText(/Saved\./);
     expect(transport.execute).toHaveBeenCalledTimes(1);
     expect(session.getSnapshot().draft.subject).toBe('Changed subject');
     expect(screen.getByText(/catch up in a moment/)).toBeInTheDocument();
@@ -109,15 +109,13 @@ describe('retained knowledge editor', () => {
     expect(screen.getByRole('textbox', { name: 'Subject' })).toHaveValue(
       'My draft',
     );
-    expect(
-      screen.getByRole('button', { name: 'Save knowledge' }),
-    ).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     fireEvent.click(
       screen.getByRole('button', {
         name: 'Check again',
       }),
     );
-    await screen.findByText(/Knowledge saved./);
+    await screen.findByText(/Saved\./);
     expect(transport.receipt).toHaveBeenCalledExactlyOnceWith(id);
     expect(transport.execute).toHaveBeenCalledTimes(1);
   });
@@ -259,10 +257,10 @@ describe('retained knowledge editor', () => {
       render(<KnowledgeEditor session={session} />);
       fireEvent.click(
         screen.getByRole('button', {
-          name: status === 'archived' ? 'Restore' : 'Resolve review',
+          name: status === 'archived' ? 'Restore' : 'Mark as reviewed',
         }),
       );
-      await screen.findByText(/Knowledge saved./);
+      await screen.findByText(/Saved\./);
       expect(transport.execute).toHaveBeenCalledTimes(1);
     },
   );

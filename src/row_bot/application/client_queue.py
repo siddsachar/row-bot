@@ -315,6 +315,23 @@ def pause_pending(service: Any, conversation_id: str) -> None:
         _publish(conversation_id, str(rows[0]["queue_source_generation_id"]), [str(row["submission_id"]) for row in rows], service)
 
 
+def _put_back(row: dict) -> None:
+    """A message whose turn never began waits again, to send, edit or discard, when the chat was read and
+    doesn't hold it. A chat that can't be read decides nothing: the next start looks again. The caller holds
+    the conversation's checkpoint lock."""
+    from row_bot import threads
+    try:
+        saved = threads.checkpointer.get_tuple({"configurable": {"thread_id": row["conversation_id"], "checkpoint_ns": ""}})
+    except Exception:
+        logger.warning("Whether a waiting message reached %s could not be read", row["conversation_id"], exc_info=True)
+        return
+    messages = saved.checkpoint.get("channel_values", {}).get("messages", []) if saved else []
+    if any(str(getattr(message, "id", "")) == row["submission_id"] for message in messages):
+        return
+    with admissions.transaction() as conn:
+        conn.execute("UPDATE generation_passes SET state='queued' WHERE pass_id=? AND state='admitting'", (row["pass_id"],))
+
+
 def dispatch(service: Any, conversation_id: str, *, submission_id: str = "", expected_revision: str | None = None, automatic: bool = False) -> dict | None:
     from row_bot import threads
     if service.registry.active(conversation_id):
@@ -348,6 +365,7 @@ def dispatch(service: Any, conversation_id: str, *, submission_id: str = "", exp
                                     resume=False, command_id=row["command_id"], queue_record=row, frozen_context=context,
                                     kept_out=_kept_out_ids(message))
         except Exception:
+            _put_back(row)
             pause_pending(service, conversation_id)
             raise
     _publish(conversation_id, row["queue_source_generation_id"], [row["submission_id"]], service)
@@ -448,10 +466,13 @@ def recover_queue(epoch: str) -> None:
     A message the turn already read (steered) is in the conversation: it never waits again. Earlier, recovery
     marked one paused, and it stayed listed as "Continues when you resume" for good, with nothing to resume;
     one left like that is put back as read.
+
+    A message whose turn was reserved but never reached the chat was read by nobody (#2132): it waits, paused,
+    until the person sends, edits or discards it.
     """
     with admissions.transaction() as conn:
         conn.execute("UPDATE generation_passes SET queue_state='steered',queue_revision=queue_revision+1 "
-                     "WHERE state='cancelled' AND queue_state='paused'")
+                     "WHERE state='cancelled' AND queue_state='paused' AND terminal_status=''")
         rows = [dict(row) for row in conn.execute("SELECT * FROM generation_passes WHERE queue_state!='' AND queue_epoch!=? AND queue_state NOT IN ('consumed','cancelled','steered')", (epoch,))]
     for row in rows:
         if row["state"] == "started" and admissions._owner_alive(row):
@@ -460,15 +481,17 @@ def recover_queue(epoch: str) -> None:
         with threads.checkpoint_mutation(row["conversation_id"]):
             _, values = _staged(row["conversation_id"])
             message = next((item for item in values.get("messages", []) if item.id == row["submission_id"]), None)
-            state = "queued" if message is not None and row["state"] == "queue_preparing" else row["state"]
+            # ``admissions.recover`` found its turn reserved and the chat without it: nothing ever read it.
+            unsent = row["state"] == "cancelled" and row["terminal_status"] == "cancelled"
+            state = "queued" if message is not None and (unsent or row["state"] == "queue_preparing") else row["state"]
             queue_state = "paused" if message is not None or state != "queue_preparing" else "cancelled"
-            if message is None and state == "queued":
+            if message is None and (unsent or state == "queued"):
                 queue_state = "cancelled"
             if queue_state == "cancelled":
                 state = "cancelled"
             revision = max(int(row["queue_revision"]), int(message.additional_kwargs["client_queue"]["revision"]) if message is not None else 0) + 1
             with admissions.transaction() as conn:
-                conn.execute("UPDATE generation_passes SET state=?,queue_state=?,queue_revision=?,queue_epoch=? WHERE pass_id=? AND queue_state NOT IN ('consumed','cancelled','steered')", (state, queue_state, revision, epoch, row["pass_id"]))
+                conn.execute("UPDATE generation_passes SET state=?,queue_state=?,queue_revision=?,queue_epoch=?,terminal_status=? WHERE pass_id=? AND queue_state NOT IN ('consumed','cancelled','steered')", (state, queue_state, revision, epoch, "" if unsent else row["terminal_status"], row["pass_id"]))
                 if row["command_id"] and message is not None:
                     result = {"command_id": row["command_id"], "conversation_id": row["conversation_id"],
                               "submission_id": row["submission_id"], "generation_id": row["generation_id"],

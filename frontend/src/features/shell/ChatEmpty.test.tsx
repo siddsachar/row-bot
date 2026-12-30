@@ -34,6 +34,37 @@ it('suggests work on the design in a chat working on one', () => {
   );
 });
 
+it("a project's coordinator says what it is for and suggests that", () => {
+  const onChoose = vi.fn();
+  render(
+    <ChatEmpty
+      conversationId="lead"
+      disabled={false}
+      onChoose={onChoose}
+      recent={[]}
+      onOpen={vi.fn()}
+      coordinates="Garden plan"
+    />,
+  );
+  expect(
+    screen.getByRole('heading', {
+      name: 'What should get done in Garden plan?',
+    }),
+  ).toBeVisible();
+  expect(screen.getByText(/starts a chat for each part/)).toBeVisible();
+  expect(suggestions()).toEqual([
+    'Plan and start the work',
+    'See where things stand',
+    'Split a task into chats',
+  ]);
+  fireEvent.click(
+    screen.getByRole('button', { name: 'See where things stand' }),
+  );
+  expect(onChoose).toHaveBeenCalledWith(
+    expect.stringContaining('where each one stands'),
+  );
+});
+
 it('lists recent chats without the never-used ones', () => {
   // Found live: three empty "New conversation" chats filled the list.
   const row = (id: string, title: string) =>

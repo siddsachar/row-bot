@@ -127,10 +127,10 @@ it('counts every correction in Why and says how many were kept back to test the 
     },
   } as unknown as Parameters<typeof whyWords>[0];
   expect(whyWords(change)).toBe(
-    'In 8 chats, you corrected Row-Bot 8 times (4 kept back to test the change).',
+    'Drafted after 8 chats: you corrected Row-Bot 8 times (4 kept back to test the change).',
   );
   expect(whyWords({ ...change, why: { ...change.why, held_back: 0 } })).toBe(
-    'In 8 chats, you corrected Row-Bot 8 times.',
+    'Drafted after 8 chats: you corrected Row-Bot 8 times.',
   );
 });
 

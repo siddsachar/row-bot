@@ -973,6 +973,26 @@ it('a local model whose server says so is loading, then reading, until its first
   expect(screen.queryByText('Reading your message…')).toBeNull();
 });
 
+it('says a step waits for the code folder another chat works in, then shows the step again', () => {
+  const view = (folderWait: boolean) => (
+    <TranscriptTrace
+      conversation="conversation-a"
+      groups={[]}
+      live={{ running: true, startedAt: 0, folderWait }}
+    />
+  );
+  const { rerender } = render(view(true));
+  // Once in the line, and once for a screen reader.
+  expect(
+    screen.getAllByText('Waiting for the code folder: it is in use'),
+  ).toHaveLength(2);
+  expect(screen.getByRole('status')).toHaveTextContent(
+    /^Waiting for the code folder: it is in use$/,
+  );
+  rerender(view(false));
+  expect(screen.queryByText(/code folder/)).toBeNull();
+});
+
 it('a command that scripts a Mac app says macOS may be asking, once it has not returned for a while (T29)', () => {
   vi.useFakeTimers();
   vi.setSystemTime(0);

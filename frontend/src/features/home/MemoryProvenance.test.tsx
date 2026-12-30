@@ -68,7 +68,7 @@ it('stands alone in a phone’s memory sheet: it reads, links and keeps long cha
   expect(first.querySelector('span')).toHaveAttribute('title', LONG);
   expect(second).toHaveTextContent('A message from a channel');
   await user.click(
-    within(first).getByRole('button', { name: `Open the chat “${LONG}”` }),
+    within(first).getByRole('link', { name: `Open the chat “${LONG}”` }),
   );
   expect(onOpenConversation).toHaveBeenCalledWith('chat-1');
 

@@ -331,6 +331,9 @@ def cancel_restore() -> bool:
 
 
 def dismiss_result() -> None:
+    from row_bot import restored_data
+
+    restored_data.remember()
     profile_restore.dismiss_result(_data_dir())
 
 

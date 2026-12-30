@@ -759,6 +759,72 @@ UNDO_DELETE_SECONDS = 30.0
 _purging: set[str] = set()
 
 
+# The unused space overwritten as soon as a chat is gone; more waits for the idle pass. A database up to the second
+# size is rewritten there after a delete, which takes a second or two; a larger one isn't, only its unused pages are.
+OVERWRITE_AT_ONCE_BYTES = 64 * 1024 ** 2
+REWRITE_BYTES = 256 * 1024 ** 2
+_overwrite_lock = threading.Lock()
+
+
+def overwrite_deleted_chats(*, idle: bool = False, rewritten: bool = False) -> bool:
+    """Take the words of deleted chats out of threads.db's unused space and its write-ahead log; True when done.
+
+    A chat's rows are overwritten as they go; this is for the older copies its saves left behind. Outside the idle
+    pass only a little space is done at once, and the log. No chat's rows are read, moved or changed here, so nothing
+    is lost if Row-Bot stops in the middle; whatever it can't do waits for the next idle pass, as does a database
+    that should have been *rewritten* just before and wasn't.
+    """
+    from contextlib import closing
+    from row_bot import sqlite_cleanup, threads
+
+    path = pathlib.Path(threads.DB_PATH)
+    if not path.is_file() or not _overwrite_lock.acquire(blocking=False):
+        return False
+    try:
+        with closing(sqlite3.connect(path, timeout=1)) as conn:
+            deletes = conn.execute("PRAGMA user_version").fetchone()[0]
+            if threads.overwritten_to_date(conn):
+                return True
+            space = idle or _sqlite_space_stats(path)["free_bytes"] <= OVERWRITE_AT_ONCE_BYTES
+            if space:
+                sqlite_cleanup.overwrite_free_pages(conn)
+            sqlite_cleanup.empty_log(conn)
+            if idle and (rewritten or path.stat().st_size > REWRITE_BYTES):
+                conn.execute(f"PRAGMA application_id={deletes + 1}")
+            return space
+    except (OSError, sqlite3.Error) as error:
+        logger.info("threads.db keeps words of deleted chats until the next idle pass (%s)", error)
+        return False
+    finally:
+        _overwrite_lock.release()
+
+
+def _chats_in_use() -> bool:
+    """A chat is answering, a workflow is running or an approval waits: no time to rewrite their database."""
+    from row_bot import tasks
+    from row_bot.runtime.executions import generation_registry
+
+    return bool(generation_registry.active() or tasks.get_running_tasks() or tasks.get_pending_approvals()
+                or tasks.count_waiting_runs())
+
+
+def _compact_chats() -> dict[str, Any]:
+    """threads.db by the S5 rule; and whatever its free space, unless it is large, after a chat was deleted, which
+    also clears the gaps between the rows. The first idle pass of 5.6 does it for the chats deleted before."""
+    from contextlib import closing
+    from row_bot import threads
+
+    path = pathlib.Path(threads.DB_PATH)
+    if _chats_in_use():
+        return {"path": str(path), "compacted": False, "reason": "in_use"}  # The next idle pass does it.
+    ratio = SQLITE_COMPACT_MIN_FREE_RATIO
+    if path.is_file() and path.stat().st_size <= REWRITE_BYTES:
+        with closing(sqlite3.connect(path, timeout=1)) as conn:
+            if not threads.overwritten_to_date(conn):
+                ratio = -1.0
+    return compact_sqlite_database(path, min_free_ratio=ratio)
+
+
 def _held_rows(conn: sqlite3.Connection) -> list[tuple[str, str]]:
     return [(str(row[0]), str(row[1])) for row in conn.execute(
         "SELECT thread_id, deleted_at FROM thread_meta WHERE COALESCE(deleted_at, '') <> ''")]
@@ -772,7 +838,7 @@ def _start_purge_timer(delay: float) -> None:
 
 
 def start_purge_timer() -> None:
-    """Remove what was deleted with Undo on offer (chats and projects) once Undo has ended."""
+    """Remove what was deleted with Undo on offer (chats and projects) once Undo has ended, and overwrite its words."""
     _start_purge_timer(UNDO_DELETE_SECONDS + 1)
 
 
@@ -787,7 +853,7 @@ def hold_thread_deletion(*thread_ids: str) -> None:
 
     threads._ensure_thread_db()  # noqa: SLF001
     now = datetime.now(timezone.utc).isoformat()
-    with _deletion_lock, closing(sqlite3.connect(threads.DB_PATH)) as conn, conn:
+    with _deletion_lock, closing(threads.open_to_write()) as conn, conn:
         conn.executemany("UPDATE thread_meta SET deleted_at=? WHERE thread_id=? AND COALESCE(deleted_at, '')=''",
                          [(now, thread_id) for thread_id in clean])
     _start_purge_timer(UNDO_DELETE_SECONDS + 1)
@@ -807,7 +873,7 @@ def restore_held_thread(thread_id: str) -> bool:
             return False
         if admissions.deletion_state(clean) not in {"active", "admission_closed"}:
             return False
-        with closing(sqlite3.connect(threads.DB_PATH)) as conn, conn:
+        with closing(threads.open_to_write()) as conn, conn:
             restored = conn.execute("UPDATE thread_meta SET deleted_at='' WHERE thread_id=? AND COALESCE(deleted_at, '')<>''",
                                     (clean,)).rowcount
         if restored:
@@ -848,6 +914,7 @@ def finish_held_deletions(*, now: datetime | None = None) -> int:
         finally:
             with _deletion_lock:
                 _purging.discard(thread_id)
+    overwrite_deleted_chats()
     from row_bot.chat_projects import finish_held_deletions as finish_held_projects
 
     finish_held_projects(now=now)
@@ -1378,12 +1445,13 @@ def run_idle_maintenance() -> dict[str, Any]:
         compaction = []
         checkpointer_lock = getattr(threads.checkpointer, "lock", None)
         if checkpointer_lock is None:
-            compaction.append(compact_sqlite_database(threads.DB_PATH))
+            compaction.append(_compact_chats())
             trim_sqlite_wal(threads.DB_PATH)
         else:
             with checkpointer_lock:
-                compaction.append(compact_sqlite_database(threads.DB_PATH))
+                compaction.append(_compact_chats())
                 trim_sqlite_wal(threads.DB_PATH)
+        overwrite_deleted_chats(idle=True, rewritten=bool(compaction[0]["compacted"]))
         compaction.append(compact_sqlite_database(tasks._DB_PATH))  # noqa: SLF001
         from row_bot.data_paths import get_activity_db_path, get_memory_db_path, get_usage_db_path
 

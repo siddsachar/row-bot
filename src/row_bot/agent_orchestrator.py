@@ -2537,6 +2537,30 @@ def _bind_recorded_parent_resources(
             pass
 
 
+def _as_folder_writer(
+    orchestration: Mapping[str, Any],
+    config: dict[str, Any],
+    go_on: Callable[[], str | dict[str, Any]],
+) -> str | dict[str, Any]:
+    """Go on with the parent's turn as its code folder's writer, which it stopped being when it ended, so it can put its
+    helpers' work together there. While someone else works in the folder it goes on without."""
+    from row_bot.application.conversation_writer import writer_run
+
+    configurable = config.setdefault("configurable", {})
+    workspace_id = str(configurable.get("developer_workspace_id") or "")
+    if not workspace_id or not str(configurable.get("agent_run_id") or "").startswith("chat-"):
+        return go_on()
+    outcome = "completed"
+    # The helper whose end woke the parent lets the folder go a moment later.
+    with writer_run(str(orchestration["parent_thread_id"]), workspace_id, uuid.uuid4().hex, threading.Event(),
+                    final_status=lambda: outcome, patience=10) as run_id:
+        configurable["agent_run_id"] = run_id
+        result = go_on()
+        if isinstance(result, Mapping) and result.get("type") == "interrupt":
+            outcome = "waiting_approval"
+        return result
+
+
 def _default_parent_executor(
     orchestration: dict[str, Any],
     event_context: str,
@@ -2561,7 +2585,7 @@ def _default_parent_executor(
         }
     )
     _bind_recorded_parent_resources(orchestration, config)
-    return invoke_agent(event_context, enabled_tools, config)
+    return _as_folder_writer(orchestration, config, lambda: invoke_agent(event_context, enabled_tools, config))
 
 
 def _interrupt_fingerprint(interrupts: object) -> str:
@@ -3134,13 +3158,13 @@ def resume_parent_orchestration(
                     interrupt_ids = [alone_id]
                     answered = {"resume_values": {
                         alone_id: bound_answer(True, str(alone["binding"])) if approved else False}}
-            result = resume_invoke_agent(
+            result = _as_folder_writer(orchestration, config, lambda: resume_invoke_agent(
                 enabled_tools,
                 config,
                 approved,
                 interrupt_ids=interrupt_ids,
                 **answered,
-            )
+            ))
         pass_result = complete_parent_pass(
             orchestration_id,
             result,

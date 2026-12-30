@@ -929,8 +929,40 @@ def awaits_check(provider_id: str, model_id: str) -> bool:
     return not custom_probe_for_model(endpoint, model_id)
 
 
-def _join_check(provider_id: str, model_id: str) -> _RunningCheck:
-    """The check of this model that is running, or one started now (one for two first messages at once)."""
+def can_check(provider_id: str, model_id: str) -> bool:
+    """A model the person can have checked by itself: one that a server they added lists and Row-Bot doesn't run."""
+    if not model_id or not is_custom_openai_provider(provider_id):
+        return False
+    endpoint = get_custom_endpoint(provider_id)
+    return bool(endpoint and endpoint.get("enabled", True) and endpoint.get("managed") not in MANAGED_SERVERS
+                and any(isinstance(item, dict) and model_id == str(item.get("model_id") or item.get("id") or "")
+                        for item in endpoint.get("models", [])))
+
+
+def start_check(model_ref: str) -> bool:
+    """Check one model now, in the background: the person pressed Check on it. False when it can't be checked.
+    Never more than the one asked for, as a server may load gigabytes for each."""
+    from row_bot.providers.selection import parse_model_ref
+
+    parsed = parse_model_ref(str(model_ref or ""))
+    if not parsed or not can_check(*parsed):
+        return False
+    _join_check(*parsed, tries=FIRST_CHECK_TRIES, again=True)
+    return True
+
+
+def check_once_chosen(model_ref: str) -> None:
+    """Check a model the person just made the main one, unless it has been checked."""
+    from row_bot.providers.selection import parse_model_ref
+
+    parsed = parse_model_ref(str(model_ref or ""))
+    if parsed and awaits_check(*parsed):
+        _join_check(*parsed, tries=FIRST_CHECK_TRIES)
+
+
+def _join_check(provider_id: str, model_id: str, *, tries: int = 1, again: bool = False) -> _RunningCheck:
+    """The check of this model that is running, or one started now (one for two first messages at once).
+    ``again``: also when it was checked before. ``tries``: how often one that ran out of time is asked."""
     with _running_checks_lock:
         for running in _running_checks:
             if (running.provider_id, running.model_id) == (provider_id, model_id):
@@ -940,9 +972,10 @@ def _join_check(provider_id: str, model_id: str) -> _RunningCheck:
 
     def run() -> None:
         try:
-            # A check that ended just before this one was listed has answered already.
-            if awaits_check(provider_id, model_id):
-                _probe_custom_endpoint(provider_id, model_id, keep_timed_out=False)
+            for attempt in range(tries):
+                # A check that ended just before this one was listed has answered already.
+                if awaits_check(provider_id, model_id) or (again and not attempt):
+                    _probe_custom_endpoint(provider_id, model_id, keep_timed_out=False)
         except Exception:  # noqa: BLE001 - what the model can do stays unknown; the turn says so
             logger.warning("The check of a model before its first use didn't finish", exc_info=True)
         finally:

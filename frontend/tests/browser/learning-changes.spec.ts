@@ -228,7 +228,7 @@ test('a test too small to tell says so, with every correction counted and what i
   });
   await expect(
     sheet.getByText(
-      'In 8 chats, you corrected Row-Bot 8 times (4 kept back to test the change).',
+      'Drafted after 8 chats: you corrected Row-Bot 8 times (4 kept back to test the change).',
     ),
   ).toBeVisible();
   await expect(
@@ -269,10 +269,12 @@ test('a gain too small to tell waits under Testing, never Ready; a saved lesson 
   const testNow = gain.getByRole('button', { name: 'Test now' });
   await expect(testNow).toBeDisabled();
   await expect(testNow).toHaveAccessibleDescription(
-    'Needs more chats like this to test again.',
+    'Needs more chats like this to test again. New ones count after the next quiet hours.',
   );
   await expect(
-    gain.getByText('Needs more chats like this to test again.'),
+    gain.getByText(
+      'Needs more chats like this to test again. New ones count after the next quiet hours.',
+    ),
   ).toBeVisible();
   await expect(
     gain.getByRole('button', { name: 'Use this change' }),
@@ -361,6 +363,27 @@ test('Lessons: in use with how often it was used, a saved one to test; a reply s
   await expect(page.getByText(/^85 EUR a person, from POL-114/)).toBeVisible();
   await expect(page.getByText('Used a lesson')).toBeVisible();
   await shoot(page, info, 'chat-used-a-lesson');
+});
+
+test('a lesson turned off is turned on again in one press (U95)', async ({
+  page,
+}, info) => {
+  await turnOn(page);
+  await l3b(page, 'changes');
+  await open(page, 'lessons');
+  const lessons = page.getByRole('list', { name: 'Lessons' });
+  // Turned off, its test still counts: one press puts it back, and nothing is tested anew.
+  const used = lessons.getByRole('button', {
+    name: 'More for Say which document you used',
+  });
+  await used.click();
+  await page.getByRole('menuitem', { name: 'Turn off' }).click();
+  await expect(lessons.getByText('Off', { exact: true })).toBeVisible();
+  await shoot(page, info, 'lessons-turned-off');
+  await used.click();
+  await page.getByRole('menuitem', { name: 'Turn on again' }).click();
+  await expect(notice(page, 'In use again.')).toBeVisible();
+  await expect(lessons.getByText('In use', { exact: true })).toBeVisible();
 });
 
 test('a skill edit never writes over later changes to its skill: Use and Undo say why (L-c)', async ({

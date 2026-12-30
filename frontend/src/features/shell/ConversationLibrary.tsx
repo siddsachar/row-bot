@@ -76,6 +76,7 @@ import {
 } from './delete-with-undo';
 import { listPlace, useListPlace } from './list-place';
 import { useLongPress } from './long-press';
+import { unusedAndEmpty } from './new-chat';
 import {
   CONVERSATION_TYPES,
   groupConversations,
@@ -458,6 +459,8 @@ export default function ConversationLibrary({
         ? 'A project'
         : 'All projects';
   const [query, setQuery] = useState(() => params.get('q') ?? '');
+  // Opened by a project's Search without words: the box is ready to type in.
+  const [typeAtOnce] = useState(() => params.get('q') === '');
   // Words a project's page searched for start the search once, then leave the address.
   useEffect(() => {
     if (!params.has('q')) return;
@@ -555,6 +558,8 @@ export default function ConversationLibrary({
       (row) =>
         matchesType(row, filter) &&
         !deleting.has(row.id) &&
+        // Never used: nothing to go back to, as in the sidebar.
+        !unusedAndEmpty(row, (id) => controller.getDraft(id)) &&
         (!project ||
           (project === 'none' ? !row.project_id : row.project_id === project)),
     ),
@@ -1264,6 +1269,7 @@ export default function ConversationLibrary({
               ? `Search ${scope.name}`
               : 'Search titles and messages'
         }
+        autoFocus={typeAtOnce}
         value={query}
         maxLength={200}
         onChange={(event) => {

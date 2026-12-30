@@ -307,7 +307,9 @@ def _query_memory() -> str:
             from row_bot import wiki_vault
 
             vault = wiki_vault.get_vault_stats()
-            if vault.get("enabled"):
+            if vault.get("enabled") and wiki_vault.folder_is_away():
+                lines.append(f"- Wiki vault: {wiki_vault.FOLDER_AWAY}")
+            elif vault.get("enabled"):
                 # Rebuilt from Settings › Memory & documents (D7: the agent has no rebuild tool).
                 lines.append(f"- Wiki vault: {vault['articles']} articles, {vault['conversations']} exported "
                              f"conversations, at {vault['vault_path']} (rebuilt from Settings › Memory & documents)")

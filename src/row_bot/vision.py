@@ -519,6 +519,8 @@ class VisionService:
         self._enabled: bool = saved.get("enabled", True)
         # How watch_video watches (5.6 W4): "frames" (Row-Bot's, on this computer) or a native route's id.
         self._watch_route: str = str(saved.get("watch_route") or "frames")
+        # Set by a ``row-bot run`` whose pictures go to its own endpoint only: the saved choices above don't apply.
+        self.only_chat_model = False
         self._lock = threading.Lock()
         from row_bot.tool_outputs import ConversationSlots
 
@@ -528,7 +530,7 @@ class VisionService:
     # ── Properties ───────────────────────────────────────────────────────
     @property
     def model(self) -> str:
-        return self._model
+        return "" if self.only_chat_model else self._model
 
     @model.setter
     def model(self, value: str):
@@ -537,7 +539,7 @@ class VisionService:
 
     def effective_model(self, chat_model: str | None = None) -> str:
         """The model that sees images: the chosen Vision model, else the chat model."""
-        return self._model or str(chat_model or "").strip() or _chat_model_for_vision()
+        return self.model or str(chat_model or "").strip() or _chat_model_for_vision()
 
     @property
     def camera_index(self) -> int:
@@ -559,7 +561,7 @@ class VisionService:
 
     @property
     def watch_route(self) -> str:
-        return self._watch_route
+        return "frames" if self.only_chat_model else self._watch_route
 
     @watch_route.setter
     def watch_route(self, value: str):
@@ -593,7 +595,7 @@ class VisionService:
     def unstated_endpoint(self, chat_model: str | None = None) -> str:
         """The custom endpoint to turn Vision input on for, when Row-Bot can't tell if its chat model sees images and
         no Vision model is chosen; empty otherwise."""
-        if not self._enabled or self._model:
+        if not self._enabled or self.model:
             return ""
         return str(vision_model_compatibility(self.effective_model(chat_model)).get("unstated_endpoint_id") or "")
 
@@ -610,7 +612,14 @@ class VisionService:
             return "No model is chosen yet, so Row-Bot can't look at images. Choose a model, then try again."
         compatibility = vision_model_compatibility(model)
         if compatibility.get("explicit") and not compatibility.get("usable"):
-            if not self._model:
+            if not self.model:
+                from row_bot.prompts import in_a_command_line_run
+
+                if in_a_command_line_run():  # Nobody there can open Settings.
+                    return ("Row-Bot can't tell if the chat model sees images, so it wasn't shown any. If it does, "
+                            "start the run with --sees-images."
+                            if compatibility.get("unstated_endpoint_id") else
+                            "The chat model can't see images. Start the run with a model that can (--model).")
                 if compatibility.get("unstated_endpoint_id"):
                     return (
                         "Row-Bot can't tell if the chat model sees images, so it wasn't shown any. If it does, turn "

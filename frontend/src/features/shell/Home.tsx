@@ -200,6 +200,18 @@ export default function Home({
   );
   const knowledgeDocument =
     (tab === 'knowledge' && search.get('doc')) || undefined;
+  // One memory a link opens (For you's Open memory); used up once it is open.
+  const knowledgeMemory =
+    (tab === 'knowledge' && search.get('memory')) || undefined;
+  const memoryOpened = () =>
+    setSearch(
+      (current) => {
+        const next = new URLSearchParams(current);
+        next.delete('memory');
+        return next;
+      },
+      { replace: true },
+    );
   const showDocument = (id: string | null) =>
     setSearch(
       (current) => {
@@ -913,6 +925,8 @@ export default function Home({
                   initialView={knowledgeView}
                   initialDocument={knowledgeDocument}
                   onDocument={showDocument}
+                  initialMemory={knowledgeMemory}
+                  onMemoryOpened={memoryOpened}
                   loading={knowledgeLoading}
                   error={knowledgeError}
                   reload={() => setKnowledgeReload((value) => value + 1)}

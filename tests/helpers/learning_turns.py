@@ -1,7 +1,7 @@
 """Real Agent turns with a fake model and fake tools, for Learning's capture tests.
 
 The graph is the one ``agent.get_agent_graph`` builds (the Agent's own model call, the pre-model
-hook, the budget hook, the platform tool wrapper, the checkpointer); only the provider and the
+hook, the hook after it, the platform tool wrapper, the checkpointer); only the provider and the
 tools are fakes, and turns go through ``agent.stream_agent`` and its resume.
 """
 
@@ -55,7 +55,7 @@ class AgentTurns:
         from langgraph.prebuilt import ToolNode
 
         from row_bot import threads
-        from row_bot.agent_budget import RowBotAgentState, post_model_budget_hook
+        from row_bot.agent_budget import RowBotAgentState
         from tests.helpers.agent_requests import MODEL_REF, AgentConversation
 
         self.agent = agent
@@ -68,7 +68,7 @@ class AgentTurns:
         bound = list(tool_node.tools_by_name.values()) if tool_node is not None else []
         self.graph = agent.create_react_agent(
             model=agent._AgentModelCall(model, bound), tools=tool_node if tool_node is not None else [],
-            prompt=None, pre_model_hook=agent._pre_model_trim, post_model_hook=post_model_budget_hook,
+            prompt=None, pre_model_hook=agent._pre_model_trim, post_model_hook=agent._post_model_hook,
             checkpointer=threads.checkpointer, name="row_bot_agent", state_schema=RowBotAgentState, version="v2",
         )
         self.canonical_tools = tuple(convert_to_openai_tool(tool) for tool in bound)

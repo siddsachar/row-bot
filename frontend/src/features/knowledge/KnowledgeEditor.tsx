@@ -76,6 +76,8 @@ type State = {
   draft: KnowledgeFields;
   review: KnowledgeReview | null;
   receipt: KnowledgeReceipt | null;
+  /** What the receipt is for. */
+  done: KnowledgeAction | null;
   busy: boolean;
   pending: boolean;
   revoked: boolean;
@@ -95,6 +97,7 @@ export function createKnowledgeEditorSession(
     draft: { ...empty },
     review: null,
     receipt: null,
+    done: null,
     busy: false,
     pending: false,
     revoked: false,
@@ -160,6 +163,7 @@ export function createKnowledgeEditorSession(
     const entity = state.saved?.entity;
     emit({
       receipt: result,
+      done: command.type,
       pending: result.status === 'partial',
       review: null,
       ...(result.status === 'completed' && state.saved && entity
@@ -210,6 +214,7 @@ export function createKnowledgeEditorSession(
           draft: { ...(value.entity?.fields ?? empty) },
           dirty: false,
           review: null,
+          receipt: null,
         });
       }),
     review: (action: KnowledgeAction) =>
@@ -336,9 +341,7 @@ export default function KnowledgeEditor({
       aria-label="Knowledge editor"
       aria-busy={state.busy}
     >
-      {heading && (
-        <h2>{session.getTarget() ? 'Edit knowledge' : 'Add memory'}</h2>
-      )}
+      {heading && <h2>{session.getTarget() ? 'Edit memory' : 'Add memory'}</h2>}
       {!state.saved && (
         <Button disabled={locked} onClick={() => perform(() => session.load())}>
           Open editor
@@ -408,7 +411,7 @@ export default function KnowledgeEditor({
                 )
               }
             >
-              Save knowledge
+              Save
             </Button>
             {state.saved.entity && (
               <>
@@ -435,7 +438,7 @@ export default function KnowledgeEditor({
                       perform(() => session.save('knowledge.resolve'))
                     }
                   >
-                    Resolve review
+                    Mark as reviewed
                   </Button>
                 )}
               </>
@@ -445,9 +448,7 @@ export default function KnowledgeEditor({
                 disabled={locked}
                 onClick={() => perform(() => session.load(true))}
               >
-                {state.dirty
-                  ? 'Discard draft and reload saved entry'
-                  : 'Reload saved entry'}
+                {state.dirty ? 'Discard changes and load again' : 'Load again'}
               </Button>
             )}
           </div>
@@ -455,18 +456,15 @@ export default function KnowledgeEditor({
       )}
       {state.receipt?.status === 'completed' && (
         <p role="status">
-          {state.receipt.reused
-            ? 'Existing knowledge reused.'
-            : 'Knowledge saved.'}{' '}
-          {state.receipt.projection_state === 'pending'
-            ? 'Search and the wiki catch up in a moment.'
-            : ''}{' '}
-          Reload the saved entry to continue.
+          {state.receipt.reused ? 'Row-Bot already had this memory.' : 'Saved.'}{' '}
+          {state.receipt.projection_state === 'pending' &&
+            'Search and the wiki vault catch up in a moment.'}
         </p>
       )}
       {state.receipt?.status === 'rejected' && (
         <p role="status">
-          The saved entry changed. Your draft is kept, so you can compare them.
+          This memory changed meanwhile, so nothing was saved. What you typed is
+          still here. To see the memory as it is now, discard it and load again.
         </p>
       )}
       {state.pending && (
@@ -481,9 +479,7 @@ export default function KnowledgeEditor({
         </Button>
       )}
       {state.error && (
-        <ErrorState title="Knowledge action unavailable">
-          {state.error}
-        </ErrorState>
+        <ErrorState title="That didn’t work">{state.error}</ErrorState>
       )}
     </section>
   );

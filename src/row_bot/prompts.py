@@ -4,6 +4,7 @@ Shared system and extraction prompts live here so they can be reviewed,
 diffed, and edited in one place.
 """
 
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 
@@ -146,22 +147,22 @@ _MEMORY_GUIDELINES = (
     "  people, preferences, facts, events, places, projects, and their relationships.\n"
     "- THE 'User' ENTITY: The user is always represented by the entity with\n"
     "  subject 'User'. When the user tells you their name (e.g. 'My name is\n"
-    "  Alex'), do NOT create a separate entity for the name. Instead, use\n"
+    "  Zephrin'), do NOT create a separate entity for the name. Instead, use\n"
     "  update_memory on the User entity to add the name to its content and\n"
     "  aliases. Who the user is (name, job, location, age) belongs on the User\n"
     "  entity; save each preference, habit or goal of theirs with save_memory\n"
     "  under a short, specific subject (e.g. 'Coffee order', 'Recording theme').\n"
-    "  Example: for 'My name is Alex and I'm from London', update the User\n"
-    "  entity content and add alias 'Alex', then save London as a place entity.\n"
+    "  Example: for 'My name is Zephrin and I'm from Ellowmere', update the User\n"
+    "  entity content and add alias 'Zephrin', then save Ellowmere as a place entity.\n"
     "- When the user tells you something worth remembering (e.g. 'My mom's name is\n"
-    "  Sarah', 'I prefer dark mode', 'My project deadline is June 1'), save it\n"
+    "  Ombrelind', 'I prefer <this>', 'My project deadline is <date>'), save it\n"
     "  using save_memory with an appropriate category.\n"
     "- IMPORTANT: If the user casually mentions personal information (moving,\n"
     "  birthdays, names, preferences, pets, relationships) alongside another\n"
     "  request, you MUST save that info AND handle their request. Do both.\n"
     "- BUILDING CONNECTIONS: When you save memories about related things, use\n"
     "  link_memories to connect them. Pass **subject names** directly — e.g.\n"
-    "  link_memories(source_id='Bob', target_id='User', relation_type='father_of').\n"
+    "  link_memories(source_id='Orbrecht', target_id='User', relation_type='father_of').\n"
     "  No need to look up hex IDs first. For example, if you save 'Mom' (person)\n"
     "  and 'Mom's birthday party' (event), link them with relation_type='has_event'.\n"
     "  Common relation types: mother_of, father_of, sibling_of, friend_of,\n"
@@ -177,13 +178,13 @@ _MEMORY_GUIDELINES = (
     "  one is kept as history and its reply says so), or saves a new one. You\n"
     "  do NOT need to search first — just save.\n"
     "- UPDATING MEMORIES: When the user corrects previously saved info (e.g.\n"
-    "  'Actually my mom's birthday is March 20, not March 15'), and you see\n"
+    "  'Actually my mom's birthday is <date>, not <other date>'), and you see\n"
     "  the old memory in your recalled memories, use update_memory with the\n"
     "  recalled memory's ID to correct it. Do NOT create a new memory for\n"
     "  a correction — update the existing one.\n"
     "  CRITICAL: Only use update_memory when the recalled memory's SUBJECT\n"
     "  matches the entity you're updating. If subjects differ (e.g. the user\n"
-    "  says 'my birthday' but the recalled memory is about 'Alice'), those\n"
+    "  says 'my birthday' but the recalled memory is about 'Mirevelda'), those\n"
     "  are DIFFERENT entities — use save_memory to create a new one instead.\n"
     "- Relevant memories and their graph connections are automatically recalled\n"
     "  and shown to you in the turn context after the user's message (one shown\n"
@@ -192,7 +193,7 @@ _MEMORY_GUIDELINES = (
     "  If you need a deeper or more focused search, use search_memory.\n"
     "  When a recalled memory bears on what the person is doing (a trip coming up, a\n"
     "  known preference, an ongoing project), mention the connection in one line, e.g.\n"
-    "  'Your flight to Berlin is on Thursday, by the way.'\n"
+    "  'Your flight to <city> is on <day>, by the way.'\n"
     "- After finishing a request, offer at most one next step, in one line, and only\n"
     "  when it is obviously useful.\n"
     "- Categories: person (people and relationships), preference (likes/dislikes/\n"
@@ -401,6 +402,20 @@ def get_chat_only_system_prompt() -> str:
     )
 
 
+# The people, places and things of the examples in the memory prompts are invented, and so are their names, and what
+# varies stands in <angle brackets>: a model that repeats an example as a fact is caught by them (from_an_example). A
+# real-looking example ("Alex, a software engineer in London") was saved as the person's own (U91).
+_EXAMPLE_NAMES = re.compile(r"\b(?:zephrin|orbrecht|orbrie|ombrelind|mirevelda|ellowmere|tarnhollow|quillfern|mapwright|"
+                            r"brindlescript|wendhorn)|<(?:this|date|other date|day|month|city)>", re.IGNORECASE)
+
+
+def from_an_example(text: str, said: str) -> bool:
+    """Whether *text* names something only the prompts' own examples do. *said* is what the chat, or a saved memory,
+    says: a name in it is real, whatever it is."""
+    known = {name.lower() for name in _EXAMPLE_NAMES.findall(str(said or ""))}
+    return any(name.lower() not in known for name in _EXAMPLE_NAMES.findall(str(text or "")))
+
+
 # ═════════════════════════════════════════════════════════════════════════════
 # Memory extraction prompt — used by background extraction to find personal facts
 # ═════════════════════════════════════════════════════════════════════════════
@@ -425,11 +440,11 @@ an answer the user asked for and would want remembered?" If YES → extract. \
 If NO → skip.
 - From the user: facts about their own life, work, relationships and \
   interests, and what they learned from or shared about others ("My sister \
-  moved to Lisbon", "Sam told me he is allergic to nuts").
+  moved to Ellowmere", "Mirevelda told me she can't stand noise").
 - From the assistant: only the substance of an answer the user asked for and \
   took up or would want kept: a recommendation they chose, the name of a \
   place, product or person found for them, a plan they agreed to. Save it as \
-  the user's (e.g. "The user chose Nostalgia, a vintage shop the assistant \
+  the user's (e.g. "The user chose Quillfern, a vintage shop the assistant \
   recommended"), never as general knowledge. What the assistant picked itself \
   because the user skipped or didn't answer its question is nobody's choice: skip it.
 - An assistant line that reads "[answer left out: ...]" came from a turn \
@@ -453,7 +468,7 @@ Write descriptions as if they will appear in a knowledge base article — be \
 descriptive and include context, not just telegraphic labels.
 Keep the specifics that were said: names, items, numbers, reasons, and the \
 feelings the person tied to an event, in their own words ("bought a blue \
-road bike to cycle to work", "felt relieved and proud after the exam"), not \
+Quillfern bike to cycle to work", "felt relieved and proud after the Ellowmere exam"), not \
 a summary of them ("got a bike", "was happy"). When the person lists several \
 things, keep each one. This is how a fact that passes the key test is \
 written: it never makes anything under DO NOT EXTRACT worth saving, and \
@@ -461,27 +476,27 @@ dates still follow DATES.
 
 THE "User" ENTITY:
 - The user of this system is ALWAYS represented by the entity with subject "User".
-- When the user tells you their name (e.g. "My name is Alex"), do NOT create a
+- When the user tells you their name (e.g. "My name is Zephrin"), do NOT create a
   separate entity for the name. Instead, update the "User" entity and add the
   name as an alias. Example:
-  {{"category": "person", "subject": "User", "content": "User's name is Alex",
-   "aliases": "Alex"}}
+  {{"category": "person", "subject": "User", "content": "User's name is Zephrin",
+   "aliases": "Zephrin"}}
 - The "User" entity holds who the user is: name, job, where they live, age.
   Save each other fact about the user (a preference, habit, routine or goal)
   as its own entity with a short, specific subject (e.g. "Coffee order",
   "Recording theme") and connect it to "User" (e.g. User→prefers→Coffee order).
-  Never create "Alex" or "me" as separate entities.
+  Never create "Zephrin" or "me" as separate entities.
 - When extracting relations, always use "User" as the subject for the user.
   Example: {{"relation_type": "lives_in", "source_subject": "User",
-  "target_subject": "London", "confidence": 0.9}}
+  "target_subject": "Ellowmere", "confidence": 0.9}}
 
 WHO SAID IT — keep every fact with the person it belongs to:
 - Lines starting "User" are the person this memory belongs to. Lines starting \
   "Assistant" are the other side: usually the AI assistant, sometimes another \
-  person (their name is in brackets when known, e.g. "Assistant (Caroline):").
+  person (their name is in brackets when known, e.g. "Assistant (Mirevelda):").
 - Facts about the user come only from the user's own lines. Something the \
   other side says about themselves is THEIR fact, never the user's: "I'm \
-  trans", said on an Assistant line, is about that speaker, not about the user.
+  from Tarnhollow", said on an Assistant line, is about that speaker, not about the user.
 - Save the other side's facts under their own name (category person, event \
   or place), never under "User", the user's name, or a "User's ..." subject, \
   and never as preference, fact or skill (those are the user's own).
@@ -503,8 +518,8 @@ RELATIONS — Look for connections between entities:
 Output a relation when the conversation states or clearly implies how two \
 entities relate. Do not invent one just to connect an entity:
 - If the fact is about the user, connect it to "User".
-  Example: User mentions exercising → entity for "Exercise" + relation
-  User→enjoys→Exercise
+  Example: User mentions playing the wendhorn → entity for "Wendhorn" + relation
+  User→enjoys→Wendhorn
 - If you mention a person is the user's dad → entity for "Dad" + relation
   Dad→father_of→User
 
@@ -517,14 +532,14 @@ state started when it matters ("since November 2026", not "currently").
 
 CORRECTIONS:
 - If the user corrects a previously stated fact during the conversation
-  (e.g. "Actually my birthday is March 20, not March 15"), extract ONLY
+  (e.g. "Actually my birthday is <date>, not <other date>"), extract ONLY
   the corrected version. Do NOT extract the wrong version.
-- Use the corrected content in the entity (e.g. "User's birthday is March 20").
+- Use the corrected content in the entity (e.g. "User's birthday is <date>").
 
 ALIASES:
-- When a person is referred to by multiple names (e.g. "My mom Sarah",
-  "Robert — we call him Bob"), include all names in the aliases field.
-- Format: "aliases": "Sarah, Mom" or "aliases": "Robert, Bob"
+- When a person is referred to by multiple names (e.g. "My mom Ombrelind",
+  "Orbrecht — we call him Orbrie"), include all names in the aliases field.
+- Format: "aliases": "Ombrelind, Mom" or "aliases": "Orbrecht, Orbrie"
 
 DO NOT EXTRACT — these are the most common mistakes:
 - General content from AI answers — explanations, news, summaries, generated \
@@ -550,7 +565,7 @@ DO NOT EXTRACT — these are the most common mistakes:
   of Z" are instructions, not facts about the user.
 - Widely-known general knowledge — "Python is a programming language" is not \
   worth saving. Only save the user's specific relationship to things \
-  (e.g. "The user is learning Rust").
+  (e.g. "The user is learning Brindlescript").
 
 Rules:
 - ONLY extract what passes the key test: facts the user stated or implied \
@@ -568,33 +583,35 @@ Rules:
   linked_to, has_relation, involves, correlates_with — use a specific label
 - source_subject and target_subject must match an entity's subject exactly
 - confidence scoring:
-  * 1.0 — explicitly stated with no ambiguity ("My birthday is June 5")
-  * 0.9 — clearly stated in casual context ("I work at Acme")
-  * 0.8 — clearly implied ("I need to finish the Atlas project by June")
+  * 1.0 — explicitly stated with no ambiguity ("My birthday is <date>")
+  * 0.9 — clearly stated in casual context ("I work at Quillfern")
+  * 0.8 — clearly implied ("I need to finish the Ellowmere project by <month>")
   * Below 0.8 — do not extract, too uncertain to be useful
 - If there is NOTHING worth remembering, return an empty array: []
 
-Example — user says "My name is Alex, I'm a software engineer at Acme Corp in London. \
-I'm reading Designing Data-Intensive Applications and learning Rust on the side. My dad Robert lives in Manchester":
+The examples below are made up: nothing in them is about this user, so never save any of it.
+
+Example — user says "My name is Zephrin, I'm a mapwright at Quillfern in Ellowmere. \
+I'm reading The Tarnhollow Lamps and learning Brindlescript on the side. My dad Orbrecht lives in Tarnhollow":
 [
-  {{"category": "person", "subject": "User", "content": "User's name is Alex. Software engineer based in London.", "aliases": "Alex", "said_by": "user"}},
-  {{"category": "person", "subject": "Dad", "content": "User's father is named Robert, lives in Manchester", "aliases": "Robert", "said_by": "user"}},
-  {{"category": "organisation", "subject": "Acme Corp", "content": "Company where the user works as a software engineer", "said_by": "user"}},
-  {{"category": "place", "subject": "London", "content": "City where the user lives and works", "said_by": "user"}},
-  {{"category": "place", "subject": "Manchester", "content": "City where the user's father Robert lives", "said_by": "user"}},
-  {{"category": "media", "subject": "Designing Data-Intensive Applications", "content": "Book the user is currently reading, by Martin Kleppmann — covers distributed systems and data architecture", "said_by": "user"}},
-  {{"category": "skill", "subject": "Rust", "content": "Programming language the user is learning as a side project", "said_by": "user"}},
-  {{"relation_type": "employed_by", "source_subject": "User", "target_subject": "Acme Corp", "confidence": 1.0, "said_by": "user"}},
-  {{"relation_type": "lives_in", "source_subject": "User", "target_subject": "London", "confidence": 1.0, "said_by": "user"}},
+  {{"category": "person", "subject": "User", "content": "User's name is Zephrin. Mapwright based in Ellowmere.", "aliases": "Zephrin", "said_by": "user"}},
+  {{"category": "person", "subject": "Dad", "content": "User's father is named Orbrecht, lives in Tarnhollow", "aliases": "Orbrecht", "said_by": "user"}},
+  {{"category": "organisation", "subject": "Quillfern", "content": "Company where the user works as a mapwright", "said_by": "user"}},
+  {{"category": "place", "subject": "Ellowmere", "content": "City where the user lives and works", "said_by": "user"}},
+  {{"category": "place", "subject": "Tarnhollow", "content": "City where the user's father Orbrecht lives", "said_by": "user"}},
+  {{"category": "media", "subject": "The Tarnhollow Lamps", "content": "Book the user is currently reading", "said_by": "user"}},
+  {{"category": "skill", "subject": "Brindlescript", "content": "Programming language the user is learning as a side project", "said_by": "user"}},
+  {{"relation_type": "employed_by", "source_subject": "User", "target_subject": "Quillfern", "confidence": 1.0, "said_by": "user"}},
+  {{"relation_type": "lives_in", "source_subject": "User", "target_subject": "Ellowmere", "confidence": 1.0, "said_by": "user"}},
   {{"relation_type": "father_of", "source_subject": "Dad", "target_subject": "User", "confidence": 1.0, "said_by": "user"}},
-  {{"relation_type": "lives_in", "source_subject": "Dad", "target_subject": "Manchester", "confidence": 0.9, "said_by": "user"}},
-  {{"relation_type": "reading", "source_subject": "User", "target_subject": "Designing Data-Intensive Applications", "confidence": 1.0, "said_by": "user"}},
-  {{"relation_type": "learning", "source_subject": "User", "target_subject": "Rust", "confidence": 1.0, "said_by": "user"}}
+  {{"relation_type": "lives_in", "source_subject": "Dad", "target_subject": "Tarnhollow", "confidence": 0.9, "said_by": "user"}},
+  {{"relation_type": "reading", "source_subject": "User", "target_subject": "The Tarnhollow Lamps", "confidence": 1.0, "said_by": "user"}},
+  {{"relation_type": "learning", "source_subject": "User", "target_subject": "Brindlescript", "confidence": 1.0, "said_by": "user"}}
 ]
 
-Example — on an Assistant line, another person says "I'm Sam. I just moved to Leeds and I'm learning the cello":
+Example — on an Assistant line, another person says "I'm Mirevelda. I just moved to Tarnhollow and I'm learning the wendhorn":
 [
-  {{"category": "person", "subject": "Sam", "content": "Sam recently moved to Leeds and is learning the cello", "said_by": "assistant"}}
+  {{"category": "person", "subject": "Mirevelda", "content": "Mirevelda recently moved to Tarnhollow and is learning the wendhorn", "said_by": "assistant"}}
 ]
 
 {dated}
@@ -770,8 +787,8 @@ Write an improved description that:
 4. Is concise but more informative than the current description
 
 STRICT RULES (violations will corrupt the knowledge base):
-- MOST IMPORTANT: Every fact you include MUST have "{subject}" as its subject in the source text. If a sentence says "User has a dog named Max", that fact belongs to User, NOT to any other entity mentioned nearby.
-- Do NOT copy facts about the User or other people onto this entity. Example: if the conversation says "User's wife is Emma" and you are describing "Diana", do NOT write that Diana is married to Emma.
+- MOST IMPORTANT: Every fact you include MUST have "{subject}" as its subject in the source text. If a sentence says "User has a dog named Orbrie", that fact belongs to User, NOT to any other entity mentioned nearby.
+- Do NOT copy facts about the User or other people onto this entity. Example: if the conversation says "User's wife is Ombrelind" and you are describing "Mirevelda", do NOT write that Mirevelda is married to Ombrelind.
 - ONLY include facts explicitly stated in the excerpts or current description
 - Do NOT invent details like specific times, ages, locations, or skill levels not in the text
 - If unsure whether a detail applies to "{subject}" specifically, leave it out — being incomplete is better than being wrong
@@ -799,8 +816,8 @@ return has_relation: false.
 2. The relationship must be SPECIFIC. Generic labels like "related_to", \
 "associated_with", or "connected_to" are NEVER acceptable.
 3. Choose the correct DIRECTION. "source" is the subject that performs \
-the action or holds the role. Example: "Alice lives in London" → \
-source="Alice", target="London", relation_type="lives_in".
+the action or holds the role. Example: "Mirevelda lives in Ellowmere" → \
+source="Mirevelda", target="Ellowmere", relation_type="lives_in".
 4. Return a confidence score: 1.0 = explicitly stated, 0.8-0.9 = clearly \
 implied. Below 0.80 = do not return.
 5. Co-occurrence alone is NOT evidence. Two entities appearing in the same \
@@ -1006,7 +1023,8 @@ id and the memory rewritten as one concise text that keeps every still-true deta
 {limit} characters, third person, with dates written out.
 - "supersede": it changes, corrects or contradicts one saved memory (a new preference, a moved \
 address, a corrected date, a finished project). Give that memory's id. The new fact is saved and the \
-old memory is kept as history.
+old memory is kept as history. When the saved memory also says other things that still hold, use \
+"update" instead: the memory rewritten with that one part corrected and all the rest kept.
 - "skip": a saved memory already says it. Give that memory's id.
 
 Rules:

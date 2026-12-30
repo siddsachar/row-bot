@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import closing
+from datetime import date, timedelta
 import json
 from pathlib import Path
 import sqlite3
@@ -47,16 +48,22 @@ def asked_to_delete(tasks, memory: dict, call_id: str, by: str = "person", outco
         conn.execute("UPDATE approval_requests SET status = 'approved'")
 
 
+def renews_tomorrow(kg, clock, memory_id: str) -> None:
+    """A date in the memory near enough for a reminder, whatever day the fake clock starts on."""
+    day = date.fromtimestamp(clock[0]) + timedelta(days=1)
+    conn = kg._get_conn()
+    with closing(conn), conn:
+        conn.execute("UPDATE entities SET properties = json_set(properties, '$.renewal', ?) WHERE id = ?",
+                     (day.isoformat(), memory_id))
+
+
 def test_a_deleted_memorys_words_leave_every_other_store(everywhere, clock):
     kg, tasks, proactive, learning = everywhere
     from row_bot.learning import changes
     from row_bot.proactive.dates import DatesWatcher
 
-    boat = learned(kg, "event", "Zanzibarquux boat", "The zanzibarquux boat's renewal is on 20 January 2027.", 1)
-    conn = kg._get_conn()
-    with closing(conn), conn:
-        conn.execute("UPDATE entities SET properties = json_set(properties, '$.renewal', '2027-01-16') WHERE id = ?",
-                     (boat["id"],))
+    boat = learned(kg, "event", "Zanzibarquux boat", "The zanzibarquux boat's renewal is on 20 January.", 1)
+    renews_tomorrow(kg, clock, boat["id"])
     found, _cursor = DatesWatcher().scan({}, clock[0])
     assert [proactive.add_moment(item, title=item.title, body=item.summary, now=clock[0]) for item in found]
     lesson = kg.save_entity("self_knowledge", "Zanzibarquux lesson", "Say zanzibarquux first.")
@@ -88,10 +95,7 @@ def dated(kg, proactive, clock, subject="Zanzibarquux boat", day=1) -> tuple[dic
     from row_bot.proactive.dates import DatesWatcher
 
     memory = learned(kg, "event", subject, f"The {subject.lower()} is insured.", day)
-    conn = kg._get_conn()
-    with closing(conn), conn:
-        conn.execute("UPDATE entities SET properties = json_set(properties, '$.renewal', '2027-01-16') WHERE id = ?",
-                     (memory["id"],))
+    renews_tomorrow(kg, clock, memory["id"])
     item, = [item for item in DatesWatcher().scan({}, clock[0])[0] if item.topic == subject]
     return memory, proactive.add_moment(item, title=item.title, body=item.summary, now=clock[0])
 
@@ -319,9 +323,7 @@ def test_a_rule_of_the_persons_stays_and_the_line_on_what_it_left_out_loses_the_
 
     kg, _tasks, proactive, _learning = everywhere
     boat = learned(kg, "event", "Zanzibarquux boat", "The boat is insured.", 1)
-    conn = kg._get_conn()
-    with closing(conn), conn:
-        conn.execute("UPDATE entities SET properties = json_set(properties, '$.renewal', '2027-01-16')")
+    renews_tomorrow(kg, clock, boat["id"])
     rule = proactive.save_rule(feedback.check_rule({"type": "never_about", "topic": "Zanzibarquux"}), now=clock[0])
     at = datetime.fromtimestamp(clock[0])
     assert engine._gather(DatesWatcher().scan({}, clock[0])[0], settings.load(), at) == []

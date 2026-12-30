@@ -8,6 +8,7 @@ import { Button, StatusDot } from '../../ui/primitives';
 import { ConsentSheet, PlanProgress, usePlan } from './SetupFlow';
 import {
   AppIcon,
+  communityLine,
   idPath,
   outdated,
   placedName,
@@ -39,6 +40,7 @@ export default function ChatConnect({
   // A service with no app of its own: said first, so a community server is never taken for its.
   const without = apps[0]?.no_app_from;
   const alone = without && apps.every((app) => app.no_app_from === without);
+  const community = apps.length > 0 && apps.every((app) => app.community);
   return (
     <div
       className="transcript-card chat-connect"
@@ -49,14 +51,16 @@ export default function ChatConnect({
       <span className="chat-connect-intro">
         {alone
           ? `${without} has no app of its own. ${apps.length > 1 ? 'These are community servers' : 'This is a community server'}, not made by ${without}.`
-          : `Row-Bot can do this with ${apps.length > 1 ? 'one of these apps' : 'an app'}.`}
+          : community
+            ? `Row-Bot can do this with ${apps.length > 1 ? 'one of these community servers' : 'a community server'}.`
+            : `Row-Bot can do this with ${apps.length > 1 ? 'one of these apps' : 'an app'}.`}
       </span>
       <ul className="chat-connect-apps">
         {apps.map((app) => (
           <SuggestedApp
             key={app.item_id}
             app={app}
-            choice={apps.length > 1 || Boolean(app.no_app_from)}
+            choice={apps.length > 1 || Boolean(app.community)}
             onContinue={onContinue}
           />
         ))}
@@ -183,8 +187,12 @@ function SuggestedApp({
             {entry ? (
               <Publisher entry={entry} />
             ) : (
-              app.publisher && (
-                <span className="app-publisher">by {app.publisher}</span>
+              (app.community || app.publisher) && (
+                <span className="app-publisher">
+                  {app.community
+                    ? communityLine(app.publisher, app.not_made_by)
+                    : `by ${app.publisher}`}
+                </span>
               )
             )}
             {entry && <UpkeepChip entry={entry} />}

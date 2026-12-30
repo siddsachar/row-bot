@@ -566,6 +566,31 @@ def _user_names(entries: list[dict], conversation_text: str) -> set[str]:
     return {name for name in names if name}
 
 
+def _without_the_examples(entries: list[dict], conversation_text: str) -> list[dict]:
+    """Leave out what a reply repeats of the prompt's own examples (U91), sentence by sentence: the rest of a memory
+    is kept, and so is any name the conversation itself says."""
+    from row_bot.prompts import from_an_example
+
+    kept: list[dict] = []
+    for entry in entries:
+        if any(from_an_example(entry.get(field, ""), conversation_text)
+               for field in ("subject", "source_subject", "target_subject")):
+            logger.info("Extraction: left out something of the prompt's own example")
+            continue
+        aliases = entry.get("aliases") or ""
+        names = [str(name).strip() for name in (aliases if isinstance(aliases, list) else str(aliases).split(","))]
+        if from_an_example(f"{entry.get('content', '')} {' '.join(names)}", conversation_text):
+            logger.info("Extraction: left out something of the prompt's own example")
+            content = " ".join(part for part in re.split(r"(?<=[.!?])\s+", str(entry["content"]))
+                               if not from_an_example(part, conversation_text))
+            if not content:
+                continue
+            entry = {**entry, "content": content, "aliases": ", ".join(
+                name for name in names if not from_an_example(name, conversation_text))}
+        kept.append(entry)
+    return kept
+
+
 def _attributed(entries: list[dict], conversation_text: str) -> list[dict]:
     """Keep who said what (the attribution guard), in code after the model's reply.
 
@@ -670,7 +695,7 @@ def _extract_from_conversation(conversation_text: str, *, dated: date | None = N
                 and entry.get("target_subject")
             ):
                 valid.append(entry)
-        return _attributed(valid, conversation_text)
+        return _attributed(_without_the_examples(valid, conversation_text), conversation_text)
     except Exception as exc:
         logger.warning("Memory extraction reply could not be read: %s", exc)
         return []
@@ -1249,7 +1274,7 @@ def _save_watermark(thread_id: str, watermark: dict) -> None:
 
     encoded = json.dumps(watermark, sort_keys=True, separators=(",", ":"))
     try:
-        with closing(sqlite3.connect(threads.DB_PATH, timeout=30)) as conn, conn:
+        with closing(threads.open_to_write(timeout=30)) as conn, conn:
             # Neither updated_at nor client_revision moves: the conversation did not change.
             conn.execute(
                 "UPDATE thread_meta SET memory_extraction_json = ? "

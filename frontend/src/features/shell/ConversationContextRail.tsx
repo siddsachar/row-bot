@@ -388,9 +388,10 @@ export default function ConversationContextRail({
             role="status"
             data-first={firstMark('writer')}
           >
-            Checkout busy · Waiting for the other coding run
+            Waiting for the code folder: another chat or helper is working in
+            it.
             <Button variant="ghost" onClick={onCancelWait}>
-              Cancel wait
+              Stop
             </Button>
           </p>
         )}

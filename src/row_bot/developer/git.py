@@ -153,7 +153,7 @@ def commit_changes(path: str, message: str, paths: list[str] | None = None) -> G
     try:
         _run_git(folder, ["commit", "-m", msg], timeout=60)
     except subprocess.CalledProcessError as exc:
-        if _NO_IDENTITY_RE.search(f"{exc.stderr or ''}\n{exc.stdout or ''}"):
+        if has_no_identity(f"{exc.stderr or ''}\n{exc.stdout or ''}"):
             raise ValueError(NO_GIT_IDENTITY) from exc
         raise
     return get_git_status(str(folder))
@@ -163,7 +163,25 @@ NO_GIT_IDENTITY = (
     "Git has no name and email for commits on this computer, so nothing was committed. "
     "Ask the person which name and email their commits should use; never choose or set one yourself."
 )
-_NO_IDENTITY_RE = re.compile(r"Please tell me who you are|Author identity unknown|empty ident name", re.I)
+_NO_IDENTITY_RE = re.compile(
+    r"Please tell me who you are|Author identity unknown|empty ident name|unable to auto-detect (?:email address|name)"
+    r"|no (?:email|name) was given and auto-detection is disabled", re.I)
+
+
+def has_no_identity(output: str) -> bool:
+    """Whether Git's *output* says it refused a commit for want of a name or email."""
+    return bool(_NO_IDENTITY_RE.search(output))
+
+
+def identity_in(path: str) -> tuple[str, str]:
+    """The name and email Git has for commits in the folder *path* ("" for one it lacks)."""
+    found = []
+    for key in ("user.name", "user.email"):
+        try:
+            found.append(_run_git(pathlib.Path(path), ["config", "--get", key]))
+        except (subprocess.SubprocessError, OSError):
+            found.append("")
+    return found[0], found[1]
 
 
 def fast_forward_merge(path: str, branch_name: str) -> GitStatus:

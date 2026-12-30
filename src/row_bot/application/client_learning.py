@@ -37,12 +37,12 @@ _ACTIONS = frozenset({
     "export_version", "delete_version", "save_advanced", "reset_advanced", "retrain_without", "dismiss",
     "review_version", "use_smaller_model", "change_starting_model",
     "test_change", "use_change", "undo_change", "not_now_change", "dont_suggest_change", "edit_change",
-    "test_lesson", "delete_lesson", "undo_method", "answer_question", "dismiss_question", "close_intro",
+    "turn_on_change", "test_lesson", "delete_lesson", "undo_method", "answer_question", "dismiss_question", "close_intro",
 })
 # Changes Learning drafted (L3b): test, use, undo, not now, don't suggest again, edit; a lesson Row-Bot saved
 # for itself tested, or deleted. Every one is the person's own choice (D24).
 _CHANGE_ACTIONS = frozenset({"test_change", "use_change", "undo_change", "not_now_change", "dont_suggest_change",
-                             "edit_change", "test_lesson", "delete_lesson"})
+                             "edit_change", "turn_on_change", "test_lesson", "delete_lesson"})
 _CHANGE_ERRORS = {
     "not_found": "learning_change_changed", "not_ready": "learning_change_changed",
     "edited": "learning_change_changed", "not_in_use": "learning_change_changed",
@@ -51,7 +51,7 @@ _CHANGE_ERRORS = {
     "unknown_slot": "invalid_learning_command", "slot_full": "learning_change_refused",
     "apply_failed": "learning_change_changed", "running": "learning_change_busy",
     "skill_changed": "learning_skill_changed", "skill_changed_since_use": "learning_skill_changed_in_use",
-    "needs_more_work": "learning_change_needs_more_work",
+    "needs_more_work": "learning_change_needs_more_work", "source_gone": "learning_change_source_gone",
 }
 # Using the personal model (L2c2): its comparison, trial, keep and undo, Export…, Delete version,
 # Advanced and Retrain without it. Every one of them is the person's own choice (D24).
@@ -502,6 +502,7 @@ def _changes() -> list[dict[str, Any]]:
             "used_at": _iso(meta.get("used_at")) if state == "in_use" else None,
             "not_used": ({"turned_down": "turned_down", "undone": "undone"}.get(reason, "not_better")
                          if state == "not_used" else None),
+            "can_turn_on": changes.can_turn_on(proposal, store) == "yes",
             "snoozed": bool(meta.get("snoozed_at")) and state == "ready",
             "agent_saved": meta.get("origin") == "agent_saved",
             "skill": _text(changes.skill_of(proposal), 200),
@@ -1566,6 +1567,7 @@ def read_learning_lessons(*, validate: Callable[[], None]) -> dict[str, Any]:
     try:
         from row_bot.learning import changes
 
+        store = _store() if learning.store_exists() else None
         for proposal in changes.learning_changes():
             if proposal.get("proposal_type") != "lesson":
                 continue
@@ -1587,6 +1589,7 @@ def read_learning_lessons(*, validate: Callable[[], None]) -> dict[str, Any]:
                     "status": status, "kind": kind if kind in _KINDS else "other",
                     "used": changes.used_this_month(memory_id) if status == "in_use" else 0,
                     "change_id": _text(proposal.get("id"), 128),
+                    "turn_on": changes.can_turn_on(proposal, store) or None,
                     "updated_at": _text(proposal.get("updated_at"), 64),
                 })
         tested = {str(changes.block(item).get("memory_id") or ""): item for item in changes.learning_changes()
@@ -1607,7 +1610,7 @@ def read_learning_lessons(*, validate: Callable[[], None]) -> dict[str, Any]:
         if not subject or (memory_id in linked and memory_id not in tested):
             continue
         status = "not_tested"
-        change_id = ""
+        change_id = turn_on = ""
         if memory_id in tested:
             from row_bot.learning import changes
 
@@ -1616,6 +1619,9 @@ def read_learning_lessons(*, validate: Callable[[], None]) -> dict[str, Any]:
             status = {"testing": "testing", "waiting_to_test": "testing", "ready": "tested_better",
                       "in_use": "tested_better", "not_used": "tested_not_better"}.get(changes.view_state(proposal),
                                                                                        "not_tested")
+            turn_on = changes.can_turn_on(proposal)
+            if turn_on:
+                status = "tested_better"  # The person took it back; its test still found it helps.
         items.append({
             "id": memory_id,
             "title": subject,
@@ -1625,6 +1631,7 @@ def read_learning_lessons(*, validate: Callable[[], None]) -> dict[str, Any]:
             "kind": None,
             "used": 0,
             "change_id": change_id,
+            "turn_on": turn_on or None,
             "updated_at": _text(row.get("updated_at"), 64),
         })
     validate()
@@ -2280,7 +2287,7 @@ def execute_learning(command: dict, *, owner_id: str, validate: Callable[[], Non
         raise ClientPlatformError("learning_revision_conflict", revision)
     state = _state(settings)
     setup_values = _setup_values(command.get("setup")) if action == "turn_on" else {}
-    if action in {"turn_off", "pause", "resume", "answer_download"} and state == "off":
+    if action in {"turn_off", "pause", "resume", "answer_download", "turn_on_change"} and state == "off":
         raise ClientPlatformError("learning_off")
     if action == "pause" and state == "paused" or action == "resume" and state != "paused":
         raise ClientPlatformError("learning_revision_conflict", revision)
@@ -2448,6 +2455,9 @@ def _change_action(action: str, wire: dict[str, Any]) -> str:
         if action == "use_change":
             changes.use(change_id)
             return "Now in use."
+        if action == "turn_on_change":
+            changes.turn_on(change_id)
+            return "In use again."
         if action == "undo_change":
             changes.undo(change_id)
             return "Undone. Row-Bot works as it did before."

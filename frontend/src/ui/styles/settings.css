@@ -3446,6 +3446,18 @@
 .data-backup-result {
   background: var(--surface-hover);
 }
+/* Settings › Storage: data an earlier restore damaged, what to do first. */
+.restored-damage-words {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  padding: 12px 16px;
+  font-size: var(--text-13);
+}
+.restored-damage-words p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
 .data-backup .settings-row-status > p {
   margin: 0;
 }
@@ -4338,17 +4350,15 @@ a.settings-row-open:hover {
   line-height: var(--leading-13);
   font-weight: var(--weight-semibold);
 }
-/* A note that fits stands at the right of the heading; a longer one goes under
-   it and starts at the left, like any other text. */
+/* The note stands under the heading it explains, whatever its length; what
+   the group counts or offers stays beside the heading (U83). */
 .settings-group-head > p {
-  flex: 0 1 auto;
+  flex: 1 0 100%;
+  order: 1;
   margin: 0;
   color: var(--text-muted);
   font-size: var(--text-12);
   line-height: var(--leading-12);
-}
-.settings-group-head > p + .settings-group-meta {
-  margin-inline-start: 0;
 }
 .settings-group-meta {
   display: flex;
@@ -4863,10 +4873,6 @@ a.settings-row-open:hover {
 /* A narrow page: the control moves under its label at full width;
    switches and small controls stay beside it. */
 @container settings-page (max-width: 560px) {
-  .settings-group-head > p {
-    flex-basis: 100%;
-    order: 3;
-  }
   .settings-row {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -5801,6 +5807,15 @@ a.settings-row-open:hover {
   .settings-page-content .settings-model-row-list > li > .model-billing {
     display: none;
   }
+  /* A model with a Check button has four: they take their own line, so its name shows whole. */
+  .settings-page-content
+    .settings-model-row-list
+    > li:has(.settings-model-check) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .settings-page-content .settings-model-check {
+    margin-inline-end: auto;
+  }
   .settings-page-content .document-dropzone {
     flex-wrap: wrap;
   }
@@ -6085,11 +6100,6 @@ button.settings-mcp-server-name:hover {
 .settings-channel-line {
   margin: 0;
   padding: 12px 16px;
-}
-/* Sentences (what a channel carries, where a cloud voice's words go) go under their heading, not beside it. */
-.settings-group-head > p:has(> .settings-note-sentences),
-.settings-channel-connect .settings-group-head > p {
-  flex-basis: 100%;
 }
 /* A saved field's or a save's status: small, with its icon (S1). */
 .settings-field-status {

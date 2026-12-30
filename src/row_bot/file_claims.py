@@ -6,8 +6,9 @@ more turn to make them or correct the reply.
 
 It is deliberately conservative: a wrong hit costs the person a turn, a miss costs nothing new. A claim is a
 past-tense verb right before the name ("saved it to `report.md`", "created notes.md") or a statement right
-after it ("`report.md` is ready"). Hedged, negated, future or question sentences, code blocks, URLs and
-names outside the given folders are ignored, and a name found anywhere under a folder counts as there. So is a
+after it ("`report.md` is ready"). Hedged, negated, future or question sentences, code blocks, URLs,
+names outside the given folders and files a program is described to write ("one result per run, saved to
+`<data dir>/run.json`") are ignored, and a name found anywhere under a folder counts as there. So is a
 name the reply also says is deleted, removed or gone ("wrote `a.txt`, then deleted it").
 
 Pure: it reads the disk under the given folders only and imports nothing from the app.
@@ -56,6 +57,11 @@ _HEDGE = re.compile(
     r"\b(?:not|never|no|cannot|can|could|would|will|shall|should|may|might|must|if|unless|once|when|whether|"
     r"want|wants|going|about|let|plan|planning|try|trying|tried|attempt|attempted|failed|unable|instead)\b"
     r"|n(?:'|’)t\b|(?:'|’)(?:ll|d)\b", re.IGNORECASE)
+# A path with a part to fill in ("<data dir>/run.json", "{date}.txt", "$OUT/a.csv", "*.png") names no one file.
+_PLACEHOLDER = re.compile(r"[<>{}*$%]|\.\.\.|…")
+# What a program does each time it runs, not what the reply did ("one result per run, saved to run.json").
+_EACH_TIME = re.compile(r"\b(?:per|each|every|whenever|at\s+run\s?time|at\s+start-?up)\b", re.IGNORECASE)
+_BY_THE_REPLY = re.compile(r"\b(?:I|[Ww]e)\b")
 # A clause ends at a sentence's end or a line break (a dot inside a file name doesn't end it).
 _CLAUSE_END = re.compile(r"[.!?;](?=\s|$)|\n")
 # Where a sub-clause starts: "I couldn't read a.csv, so I created b.md" judges only "I created b.md".
@@ -105,7 +111,7 @@ def claimed_missing(reply: str, roots: list[Path], *, known_names: frozenset[str
     mentions = _mentions(text)
     seen = _said_gone(text, mentions)
     for token, start, end in mentions:
-        if token.casefold() in seen or not _claimed(text, start, end, token):
+        if token.casefold() in seen or _PLACEHOLDER.search(token) or not _claimed(text, start, end, token):
             continue
         seen.add(token.casefold())
         if _present(token, roots, known) is False:
@@ -162,6 +168,8 @@ def _claimed(text: str, start: int, end: int, token: str) -> bool:
             return False
         claimed = _plain_claim(text[clause_start:start], text[end:clause_end])
     if not claimed:
+        return False
+    if _EACH_TIME.search(text[clause_start:clause_end]) and not _BY_THE_REPLY.search(text[clause_start:clause_end]):
         return False
     # A bare name said to be on the Desktop or a drive can't be checked under the given folders.
     clause = text[clause_start:start] + " " + text[end:clause_end]
