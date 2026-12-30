@@ -113,7 +113,7 @@ _WRITES = frozenset({
 })
 # Steps that only look something up or read it.
 _READS = frozenset({
-    "web_search", "duckduckgo", "wikipedia", "arxiv", "read_url", "youtube_search", "youtube_transcript",
+    "web_search", "youcom_search", "duckduckgo", "wikipedia", "arxiv", "read_url", "youtube_search", "youtube_transcript",
     "documents", "analyze_image", "calculate", "weather",
     "get_system_info", "read_terminal", "search_memory", "list_memories", "explore_connections",
     "search_conversations", "conversation_links", "conversation_read", "media_find", "page_read", "board_show",

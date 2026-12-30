@@ -9,7 +9,7 @@ import {
 } from '@testing-library/react';
 import { useState } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ClientController } from '../../api/controller';
 import type {
   AccountAuthCommand,
@@ -3471,6 +3471,101 @@ it('uses NiceGUI friendly research-tool labels and owner order', () => {
   expect(screen.queryByText('web_search')).not.toBeInTheDocument();
 });
 
+describe('You.com search, whose key is optional', () => {
+  const row = (
+    key: Partial<{ configured: boolean; refused: boolean }> = {},
+    enabled = false,
+    tavily = false,
+  ) => {
+    mutation.page = 'tools';
+    render(
+      <ToolConfigurationSnapshot
+        snapshot={{
+          ...snapshot.tools,
+          items: [
+            {
+              tool_id: 'youcom_search',
+              label: 'You.com Search',
+              available: true,
+              enabled,
+              configured_fields: [],
+              credentials: [
+                {
+                  label: 'You.com API key',
+                  name: 'YDC_API_KEY',
+                  optional: true,
+                  configured: false,
+                  source: 'none',
+                  fingerprint: '',
+                  ...key,
+                },
+              ],
+            },
+            {
+              tool_id: 'web_search',
+              label: 'Web Search',
+              available: true,
+              enabled: tavily,
+              configured_fields: [],
+              credentials: [
+                {
+                  label: 'Tavily API Key',
+                  name: 'TAVILY_API_KEY',
+                  configured: tavily,
+                  source: 'none',
+                  fingerprint: '',
+                },
+              ],
+            },
+          ],
+        }}
+        mutation={mutation}
+      />,
+    );
+    return screen
+      .getByLabelText('Enable You.com search')
+      .closest<HTMLElement>('.settings-row')!;
+  };
+  const free = /Without a key, your searches go to You\.com's free service\./;
+
+  it('says where searches go before it is turned on, and offers the key', () => {
+    const item = row();
+    expect(item).toHaveTextContent(free);
+    expect(item).not.toHaveTextContent('Needs a key');
+    fireEvent.click(within(item).getByRole('button', { name: 'Add key' }));
+    expect(
+      within(item).getByRole('button', { name: 'Add You.com API key' }),
+    ).toBeVisible();
+  });
+
+  it('says the same once it is on, never that it fails without a key', () => {
+    const item = row({}, true);
+    expect(item).toHaveTextContent(free);
+    expect(item).not.toHaveTextContent('it fails until you add one');
+    expect(item).not.toHaveTextContent('Tavily');
+  });
+
+  it('drops the free service once a key is saved', () => {
+    const item = row({ configured: true }, true);
+    expect(item).not.toHaveTextContent(free);
+    expect(item).toHaveTextContent('Key and setup');
+  });
+
+  it('says a refused key was refused, with its field at hand', () => {
+    const item = row({ configured: true, refused: true }, true);
+    expect(item).toHaveTextContent(
+      'This key was refused: searches fail until you replace or remove it',
+    );
+    expect(item).toHaveTextContent('Key and setup');
+  });
+
+  it('says Tavily is asked first while both are on', () => {
+    expect(row({}, true, true)).toHaveTextContent(
+      'Tavily web search is on too, and Row-Bot asks it first.',
+    );
+  });
+});
+
 it('installs the chosen Whisper size from Voice settings (B140)', () => {
   mutation.page = 'voice';
   const { rerender } = render(
@@ -3763,6 +3858,23 @@ it.each<SettingsLeafId>([
               {
                 label: 'Wolfram Alpha App ID',
                 name: 'app_id',
+                configured: false,
+                source: '',
+                fingerprint: '',
+              },
+            ],
+          },
+          {
+            tool_id: 'youcom_search',
+            label: 'You.com Search',
+            available: true,
+            enabled: false,
+            configured_fields: [],
+            credentials: [
+              {
+                label: 'You.com API key',
+                name: 'YDC_API_KEY',
+                optional: true,
                 configured: false,
                 source: '',
                 fingerprint: '',
