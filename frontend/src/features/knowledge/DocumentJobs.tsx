@@ -74,7 +74,7 @@ function batchStatus(
       : `${failed} · ${next} takes the rest`;
   }
   if (item.status === 'paused' && item.reason && STOPPED[item.reason])
-    return `${STOPPED[item.reason]} · ${next} goes on`;
+    return `${STOPPED[item.reason]}. ${next} continues it.`;
   if (item.status === 'queued' && item.reason === 'other_process')
     return `${status} · waits for another Row-Bot that is still closing`;
   if (item.status === 'queued' && behind)
