@@ -19,6 +19,7 @@ from langgraph.types import Command
 
 from tests.contracts.client_platform.test_headless_lifecycle import command, platform  # noqa: F401
 from tests.helpers.client_platform_fakes import fixture_id
+from tests.helpers.turn_workers import wait_until
 from tests.subsystem.client_platform.test_quit_while_answering import SELECTION, _quit, _start_again, _text
 from tests.subsystem.providers.test_replies_that_break_off import ROLE, _call, _finish, provider  # noqa: F401
 from tests.subsystem.providers.test_replies_that_break_off import _text as _words
@@ -202,6 +203,7 @@ def test_a_stop_or_a_quit_keeps_the_words(platform, chat, how):  # noqa: F811
     chat.models["main"] = _model([SAID, lambda: (talking.set(), go_on.wait(20)), " and more"])
     handle = chat.start("asked", "Why are there tides?")
     assert talking.wait(20)
+    assert wait_until(lambda: any(SAID in text for _, text in chat.shown()))  # The person sees them.
     if how == "stop":
         platform.stop_conversation(CONVERSATION)
         go_on.set()

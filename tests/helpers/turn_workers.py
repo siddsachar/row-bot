@@ -1,4 +1,4 @@
-"""The threads a test's turns and sign-ins start, which must end while the test's databases are still bound."""
+"""The threads a test's turns, sign-ins and deletes start, which must end while its databases are still bound."""
 
 from __future__ import annotations
 
@@ -51,6 +51,28 @@ def join_or_fail(thread: threading.Thread) -> None:
             _real_sleep(0.001)
     if thread.is_alive():
         pytest.fail(f"The thread {thread.name!r} still runs after {CEILING:.0f} s", pytrace=False)
+
+
+# The Undo of a deleted chat, project or file ends half a minute later on a timer, whatever folder is bound by then.
+UNDO_TIMERS = ("row-bot-held-deletes", "row-bot-held-files")
+
+
+def end_background_work(timeout: float) -> list[threading.Thread]:
+    """End what the test's deletes and reads started for later; returns any chat's refresh still running at the timeout.
+
+    It asks for the data folder when it runs, so it made the next test's, or removed that test's deleted chats.
+    """
+    platform = sys.modules.get("row_bot.application.client_platform")
+    settle = getattr(platform, "settle_background", None)  # Some tests stand a stub in for the module.
+    if callable(settle) and not settle(timeout):
+        return sorted(platform._BACKGROUND, key=lambda thread: thread.name)
+    for thread in threading.enumerate():
+        if isinstance(thread, threading.Timer) and thread.name in UNDO_TIMERS:
+            thread.cancel()
+            join_or_fail(thread)
+        elif thread.name == "builtin-ways-refresh":
+            join_or_fail(thread)
+    return []
 
 
 def wait_until(condition: Callable[[], object]) -> bool:
