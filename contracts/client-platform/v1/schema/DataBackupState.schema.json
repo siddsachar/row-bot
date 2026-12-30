@@ -203,6 +203,11 @@
           "default": null,
           "title": "Applied At"
         },
+        "documents_left_out": {
+          "default": false,
+          "title": "Documents Left Out",
+          "type": "boolean"
+        },
         "kept_aside": {
           "anyOf": [
             {
@@ -236,6 +241,17 @@
           ],
           "title": "Status",
           "type": "string"
+        },
+        "workspace_missing": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DataRestoreWorkspace"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -244,6 +260,28 @@
         "sign_in_again"
       ],
       "title": "DataRestoreResult",
+      "type": "object"
+    },
+    "DataRestoreWorkspace": {
+      "additionalProperties": false,
+      "description": "The restored settings' workspace folder isn't on this computer (U119).",
+      "properties": {
+        "folder": {
+          "maxLength": 200,
+          "title": "Folder",
+          "type": "string"
+        },
+        "in_use": {
+          "maxLength": 255,
+          "title": "In Use",
+          "type": "string"
+        }
+      },
+      "required": [
+        "folder",
+        "in_use"
+      ],
+      "title": "DataRestoreWorkspace",
       "type": "object"
     }
   },

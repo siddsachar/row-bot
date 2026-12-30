@@ -1193,6 +1193,8 @@ class SettingsWorkspaceSnapshot(WireModel):
     label: str = Field(max_length=255)
     configured: bool
     exists: bool
+    # The folder Row-Bot works in now, by its name ("Documents › Row-Bot" for its own; never a full path).
+    in_use: str = Field(max_length=255)
 
 
 class ToolSettingsResetWorkspace(WireModel):
@@ -5231,12 +5233,22 @@ class DataRestorePending(WireModel):
     sign_in_again: list[DataBackupSignIn] = Field(max_length=100)
 
 
+class DataRestoreWorkspace(WireModel):
+    """The restored settings' workspace folder isn't on this computer (U119)."""
+    folder: str = Field(max_length=200)
+    # The one Row-Bot works in instead, by its name ("Documents › Row-Bot").
+    in_use: str = Field(max_length=255)
+
+
 class DataRestoreResult(WireModel):
     status: Literal["applied", "failed"]
     applied_at: str | None = Field(default=None, max_length=40)
     source_created_at: str = Field(max_length=40)
     kept_aside: str | None = Field(default=None, max_length=120)
     sign_in_again: list[DataBackupSignIn] = Field(max_length=100)
+    # The backed-up Row-Bot had documents in Knowledge, which no backup holds (U120).
+    documents_left_out: bool = False
+    workspace_missing: DataRestoreWorkspace | None = None
 
 
 class DataBackupState(WireModel):
@@ -7183,7 +7195,8 @@ class AttentionProblem(WireModel):
     id: str = Field(min_length=1, max_length=64)
     title: str = Field(max_length=160)
     detail: str = Field(max_length=512)
-    # "health": a Monitor check whose last result is an error (B252); "data": a sandbox without a model (W12);
+    # "health": a Monitor check whose last result is an error (B252); "data": a sandbox without a model (W12), or
+    # the workspace folder saved in Settings isn't on this computer (U119);
     # "memory": Row-Bot restarted because the server ran out of memory (U8).
     place: Literal["channels", "plugins", "mcp", "access", "models", "workflows", "health", "data", "memory"]
     fix: ProblemFix | None = None

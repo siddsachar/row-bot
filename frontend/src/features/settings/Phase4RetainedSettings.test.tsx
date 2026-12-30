@@ -170,7 +170,12 @@ const snapshot = {
   },
   system: {
     availability: 'available',
-    workspace: { label: 'Workspace', configured: true, exists: true },
+    workspace: {
+      label: 'Workspace',
+      configured: true,
+      exists: true,
+      in_use: 'Workspace',
+    },
     shell: {
       available: true,
       enabled: true,
@@ -861,6 +866,37 @@ it('keeps the data folder closed to the agent until the person opts in', async (
       expect.any(AbortSignal),
     ),
   );
+});
+
+it('says where Row-Bot works while the workspace folder isn’t there, and offers to stay', () => {
+  mutation.page = 'system';
+  const workspace = (configured: boolean, exists: boolean) => (
+    <SystemSnapshotPanel
+      snapshot={{
+        ...snapshot.system,
+        workspace: {
+          label: configured ? 'Work' : '',
+          configured,
+          exists,
+          in_use: 'Documents › Row-Bot',
+        },
+      }}
+      mutation={mutation}
+    />
+  );
+  const view = render(workspace(true, false));
+  expect(screen.getByText('Workspace folder missing')).toBeVisible();
+  expect(screen.getByText(/Folder not found\. Row-Bot works in/)).toBeVisible();
+  expect(
+    screen.getByRole('button', { name: 'Keep using Documents › Row-Bot' }),
+  ).toBeEnabled();
+  view.unmount();
+
+  // None chosen: Row-Bot's own folder, and nothing is missing.
+  render(workspace(false, true));
+  expect(screen.getByText('Workspace folder ready')).toBeVisible();
+  expect(screen.getByText('Documents › Row-Bot')).toBeVisible();
+  expect(screen.queryByRole('button', { name: /Keep using/ })).toBeNull();
 });
 
 it('does not expose writable System fields when their tool owner is unavailable', () => {

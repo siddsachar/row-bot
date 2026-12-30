@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import type {
   DataBackupReceipt,
@@ -214,6 +215,35 @@ it('after a restore, lists what to sign in to again until dismissed', async () =
   ).toHaveTextContent('search (MCP server)');
   fireEvent.click(within(box).getByRole('button', { name: 'Done' }));
   expect(fake.send).toHaveBeenCalledWith('dismiss_result', undefined);
+});
+
+it('names the workspace folder that isn’t here and the documents a backup doesn’t hold', async () => {
+  const fake = owner({
+    ...idle,
+    restore_result: {
+      status: 'applied',
+      applied_at: '2026-09-29T08:00:00',
+      source_created_at: '2026-09-20T09:00:00',
+      kept_aside: null,
+      sign_in_again: [],
+      documents_left_out: true,
+      workspace_missing: {
+        folder: '/Users/sam/Documents/Row-Bot',
+        in_use: 'Documents › Row-Bot',
+      },
+    },
+  });
+  render(<DataBackup owner={fake} />, { wrapper: MemoryRouter });
+  const box = (await screen.findByText(/Restored the backup from/)).closest(
+    '[role="status"]',
+  ) as HTMLElement;
+  expect(box).toHaveTextContent(
+    'The workspace folder “/Users/sam/Documents/Row-Bot” isn’t on this computer. Row-Bot uses Documents › Row-Bot for now',
+  );
+  expect(
+    within(box).getByRole('link', { name: 'choose another' }),
+  ).toHaveAttribute('href', '/settings/system#workspace-folder');
+  expect(box).toHaveTextContent('the documents you added to Knowledge');
 });
 
 it('refused archives and other devices explain themselves', async () => {
@@ -665,7 +695,7 @@ it.each([
     expect(backUp).toHaveClass('secondary');
     expect(
       screen.getByText(
-        `Saves conversations, memories, workflows, designs and settings on ${server}. Passwords, keys, sign-ins, caches and logs are left out.`,
+        `Saves conversations, memories, workflows, designs and settings on ${server}. Passwords, keys, sign-ins, the documents you added to Knowledge, caches and logs are left out.`,
       ),
     ).toBeVisible();
     // Only a known host says what it does about backups, in its own words.
@@ -723,7 +753,7 @@ it('the desktop names no host and says where its backup went, as before (F3)', a
   render(<DataBackup owner={fake} host={railway} />);
   expect(
     await screen.findByText(
-      'Saves conversations, memories, workflows, designs and settings to the Row-Bot › Backups folder. Passwords, keys, sign-ins, caches and logs are left out.',
+      'Saves conversations, memories, workflows, designs and settings to the Row-Bot › Backups folder. Passwords, keys, sign-ins, the documents you added to Knowledge, caches and logs are left out.',
     ),
   ).toBeVisible();
   expect(screen.queryByText(/can also keep its own backups/)).toBeNull();

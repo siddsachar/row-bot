@@ -1528,8 +1528,8 @@ def _setup_guidance(tool_names: list[str]) -> str:
     return (" " + " ".join(parts)) if parts else ""
 
 
-def _code_folder() -> str:
-    """The code folder bound to this conversation, where its shell starts, or ''."""
+def _bound_code_folder() -> str:
+    """The code folder bound to this conversation, also one that isn't on this computer now, or ''."""
     try:
         from row_bot.developer import tool_context
         from row_bot.developer.storage import get_workspace
@@ -1540,20 +1540,34 @@ def _code_folder() -> str:
     except Exception:
         logger.debug("Code folder for the turn context skipped (non-fatal)", exc_info=True)
         return ""
-    return workspace.path if workspace and workspace.path and os.path.isdir(workspace.path) else ""
+    return str(workspace.path or "") if workspace else ""
+
+
+def _code_folder() -> str:
+    """The code folder bound to this conversation, where its shell starts, or ''."""
+    folder = _bound_code_folder()
+    return folder if folder and os.path.isdir(folder) else ""
 
 
 def _workspace_line() -> str:
     """Where the file tools and the shell start, ``~/…`` under the home folder so the account name isn't sent."""
-    from row_bot.data_paths import display_path, workspace_folder
+    from row_bot.data_paths import display_path, workspace_in_use
 
-    workspace = display_path(workspace_folder(create=False))
+    used = workspace_in_use()
+    workspace = display_path(used.folder)
+    # After a restore from another computer, or with its disk not connected: files the chat speaks of may be there.
+    missing = (f" The workspace folder saved in Settings, {used.missing[:300]}, isn't on this computer now, so files "
+               "kept there can't be read; if the person asks for one, say so." if used.missing else "")
     code_folder = _code_folder()
     if code_folder:
         return (f"Code folder: {display_path(code_folder)} (the shell and Developer tools start here). "
-                f"Workspace folder for other files: {workspace}.")
+                f"Workspace folder for other files: {workspace}.{missing}")
+    if gone := _bound_code_folder():  # After a restore from another computer, or with its disk not connected.
+        return (f"Code folder: {gone[:300]}. It isn't on this computer now (its disk isn't connected, or it was moved "
+                "or deleted), so nothing in it can be read or changed. Tell the person, who can bring it back or choose "
+                f"the folder again; don't make its files anew elsewhere. Workspace folder: {workspace}.{missing}")
     return (f"Workspace folder: {workspace}. File tools and the shell start here; relative paths are inside it, "
-            "and a file tool asks the person before it uses a full path elsewhere.")
+            f"and a file tool asks the person before it uses a full path elsewhere.{missing}")
 
 
 # A workspace skill's description is the file's own text: kept short in the turn context.
@@ -1616,6 +1630,14 @@ def _chat_documents_line(searchable: bool) -> str:
         return ""
 
 
+def _unbuilt_line() -> str:
+    unbuilt = list((_unbuilt_tools_var.get() or {}).values())[:8]
+    if not unbuilt:
+        return ""
+    return (f"TOOLS THAT COULDN'T START: {'; '.join(f'{label} ({why})' for label, why in unbuilt)} They are left out "
+            "of this turn. If what the person asks needs one, say so instead of trying another way.")
+
+
 def _runtime_turn_fields(tool_names: list[str]) -> list:
     """The runtime-mode values of the turn context: approval mode, workspace folder, tool groups, what is off."""
     from row_bot.turn_context import ContextField
@@ -1659,6 +1681,7 @@ def _runtime_turn_fields(tool_names: list[str]) -> list:
         ContextField("documents", _chat_documents_line("documents" in in_turn),
                      "This chat is no longer about particular documents."),
         ContextField("tools", tool_line),
+        ContextField("tools_unbuilt", _unbuilt_line(), "TOOLS THAT COULDN'T START: none; they work again."),
         ContextField("turn_scope", scope_line, "NOT IN THIS TURN: nothing; every tool listed can be used."),
         ContextField("device_zone", _device_zone_line(), "The person's device is in this computer's time zone."),
         ContextField("voice", VOICE_TURN_LINE if _current_voice_mode_var.get() else "", TYPED_TURN_LINE),
@@ -2628,6 +2651,7 @@ def _gather_turn_context_values(messages: list, *, shown_skill_ids: frozenset[st
         skills=tuple(skills),
         memories=tuple(memories),
         recall_block=recall_block,
+        workspace=_turn_folder(),
     )
 
 
@@ -6216,6 +6240,35 @@ def get_active_runtime_context() -> dict:
     }
 
 
+def _turn_folder() -> str:
+    from row_bot.data_paths import workspace_in_use
+
+    return str(workspace_in_use().folder)
+
+
+def _hold_turn_workspace(thread_id: str, *, goes_on: bool, restarted_turn: str = "") -> None:
+    """One workspace folder for the whole turn: the file tools, the shell, the approval rules and what the turn is
+    told. A turn that goes on (after a card, or its helpers), or that the backup model takes over
+    (*restarted_turn*, its id), keeps the one it began in, which its turn context names."""
+    from row_bot import data_paths
+
+    if not thread_id:
+        data_paths.let_go_of_workspace()
+        return
+    began_in = ""
+    if goes_on or restarted_turn:
+        from row_bot.threads import get_latest_checkpoint_messages
+
+        contexts = (turn_context.metadata_of(message) for message in reversed(get_latest_checkpoint_messages(thread_id)))
+        told = next((meta for meta in contexts if meta is not None), None) or {}
+        if goes_on or told.get("turn_id") == restarted_turn:
+            began_in = str(told.get("workspace") or "")
+    held = data_paths.hold_workspace(began_in)
+    from row_bot.application.workspace_notice import tell
+
+    tell(held)
+
+
 def _set_active_runtime_context(
     *,
     thread_id: str = "",
@@ -6244,6 +6297,10 @@ def _set_active_runtime_context(
     level_from: dict | None = None,
 ) -> None:
     _current_thread_id_var.set(thread_id or "")
+    from_event = bool((level_from or {}).get("thread_event_context"))
+    new_turn = bool((level_from or {}).get("thread_event_new_turn"))
+    _hold_turn_workspace(thread_id, goes_on=runtime_reason == "resume" or (from_event and not new_turn),
+                         restarted_turn=generation_id if from_event else "")
     _current_runtime_surface_var.set(runtime_surface or "")
     _current_prompt_cache_ttl_var.set("")
     _current_requested_runtime_mode_var.set(requested_runtime_mode or "")
@@ -6908,7 +6965,7 @@ def _call_with_optional_keyword(func, /, *args, **kwargs):
     try:
         return func(*args, **kwargs)
     except TypeError as exc:
-        optional = {"refresh", "refresh_mcp"} & set(kwargs)
+        optional = {"refresh", "refresh_mcp", "failed"} & set(kwargs)
         if not optional:
             raise
         reduced = {key: value for key, value in kwargs.items() if key not in optional}
@@ -6927,6 +6984,8 @@ def _collect_agent_tool_candidates(
     eager_core: list[dict[str, Any]] = []
     external: list[dict[str, Any]] = []
     destructive_names: set[str] = set()
+    # What couldn't be built is left out and named, to the model and the person; it never takes the rest with it.
+    unbuilt: dict[str, tuple[str, str]] = {}
 
     for name in enabled_tool_names:
         tool_obj = tool_registry.get_tool(name)
@@ -6955,8 +7014,12 @@ def _collect_agent_tool_candidates(
                 )
             except Exception as exc:
                 logger.debug("MCP local tool snapshot skipped: %s", exc, exc_info=True)
-                mcp_tools = tool_obj.as_langchain_tools() if allow_set is None or "mcp" in allow_set else []
-                destructive_names.update(tool_obj.destructive_tool_names)
+                try:
+                    mcp_tools = tool_obj.as_langchain_tools() if allow_set is None or "mcp" in allow_set else []
+                    destructive_names.update(tool_obj.destructive_tool_names)
+                except Exception as failed:
+                    _note_unbuilt(unbuilt, name, "Apps", failed)
+                    continue
             for lc_tool in mcp_tools:
                 external.append({
                     "tool": lc_tool,
@@ -6966,9 +7029,14 @@ def _collect_agent_tool_candidates(
             continue
         if allow_set is not None and name not in allow_set:
             continue
-        for lc_tool in tool_obj.as_langchain_tools():
-            eager_core.append({"tool": lc_tool, "source": "core", "parent": name})
-        destructive_names.update(tool_obj.destructive_tool_names)
+        try:
+            built = list(tool_obj.as_langchain_tools())
+            destructive = set(tool_obj.destructive_tool_names)  # Read first: no tool goes in without its card.
+        except Exception as exc:
+            _note_unbuilt(unbuilt, name, getattr(tool_obj, "display_name", ""), exc)
+            continue
+        eager_core.extend({"tool": lc_tool, "source": "core", "parent": name} for lc_tool in built)
+        destructive_names.update(destructive)
 
     try:
         from row_bot.plugins import registry as plugin_registry_mod
@@ -6977,6 +7045,7 @@ def _collect_agent_tool_candidates(
             plugin_registry_mod.get_langchain_tools,
             allow_names=allow_set,
             refresh_mcp=False,
+            failed=lambda plugin, label, exc: _note_unbuilt(unbuilt, f"plugin:{plugin}", label, exc),
         )
         destructive_names.update(plugin_registry_mod.get_destructive_names(allow_names=allow_set))
         metadata_by_name = {
@@ -7003,7 +7072,7 @@ def _collect_agent_tool_candidates(
                 "parent": str(metadata.get("parent_name") or plugin_id),
             })
     except Exception as exc:
-        logger.debug("Plugin tool injection skipped: %s", exc, exc_info=True)
+        _note_unbuilt(unbuilt, "plugins", "Plugins", exc)
 
     if allow_set is None:
         try:
@@ -7014,23 +7083,38 @@ def _collect_agent_tool_candidates(
             for channel in _running_channels():
                 try:
                     channel_tools = _create_ch_tools(channel)
+                    destructive = set(_channel_destructive_names(channel))  # Read first: none goes in without its card.
                     for lc_tool in channel_tools:
                         external.append({
                             "tool": lc_tool,
                             "source": f"channel:{channel.name}",
                             "parent": str(channel.name),
                         })
-                    try:
-                        destructive_names.update(_channel_destructive_names(channel))
-                    except Exception as exc:
-                        logger.debug("Channel destructive metadata for %s skipped: %s", channel.name, exc)
+                    destructive_names.update(destructive)
                     logger.debug("Injected %d tools for channel %s", len(channel_tools), channel.name)
                 except Exception as exc:
-                    logger.debug("Channel tool injection for %s skipped: %s", channel.name, exc)
+                    _note_unbuilt(unbuilt, f"channel:{channel.name}", getattr(channel, "display_name", ""), exc)
         except Exception as exc:
             logger.debug("Channel tool injection skipped: %s", exc)
 
+    from row_bot.application.workspace_notice import tell_unbuilt
+
+    tell_unbuilt(unbuilt, {entry["parent"] for entry in eager_core})
+    _unbuilt_tools_var.set(unbuilt)
     return eager_core, external, destructive_names
+
+
+# The tools this turn goes without because they couldn't be built: their id, their name and why.
+_unbuilt_tools_var: _contextvars.ContextVar[dict[str, tuple[str, str]]] = _contextvars.ContextVar(
+    "unbuilt_tools", default={})
+
+
+def _note_unbuilt(unbuilt: dict[str, tuple[str, str]], name: str, label: object, exc: Exception) -> None:
+    logger.warning("%s couldn't start and is left out of this turn: %s", name, type(exc).__name__, exc_info=exc)
+    said = re.sub(r"^[^\w]+", "", str(label or name)).strip() or name
+    # Only what the system says of a file or folder goes into the words: any other error may hold anything.
+    why = f"{exc.strerror}: {exc.filename}" if isinstance(exc, OSError) and exc.strerror and exc.filename else ""
+    unbuilt[name] = (said[:80], (why or "The log file says why.")[:300])
 
 
 # Small windows (F11): a first local turn on a 64k model spent half its window on tool schemas and guides.
@@ -7845,6 +7929,9 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
         f"apps_off:{sorted(app_scope.get('off_servers') or [])}:{sorted(app_scope.get('off_tools') or [])}",
         f"small_window:{small_window}:{small_profile}:{defer_to_core}:{has_code_folder}",
         f"project_info:{project_info_bound}",
+        # The file tools are built on this turn's folder, and a tool left out now may start next time.
+        f"workspace:{_turn_folder()}",
+        f"unbuilt:{sorted(_unbuilt_tools_var.get() or ())}",
         f"low_latency:{low_latency}",
         f"kept_bound:{sorted(kept_bound.groups)}:{sorted(kept_bound.tools)}",
     })
@@ -8642,6 +8729,9 @@ def _end_turn_resources(config: dict, started: set[str], *, paused: bool) -> Non
     or for its agents keeps them: its turn goes on in the same generation, and its next run ends them. A run
     with no generation id ends only the recordings it started itself (``started``)."""
 
+    from row_bot.data_paths import let_go_of_workspace
+
+    let_go_of_workspace()  # A paused turn takes it up again from its turn context.
     if paused:
         return
     configurable = (config or {}).get("configurable") or {}

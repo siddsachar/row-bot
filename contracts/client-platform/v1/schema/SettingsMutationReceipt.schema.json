@@ -2182,6 +2182,11 @@
           "title": "Exists",
           "type": "boolean"
         },
+        "in_use": {
+          "maxLength": 255,
+          "title": "In Use",
+          "type": "string"
+        },
         "label": {
           "maxLength": 255,
           "title": "Label",
@@ -2191,7 +2196,8 @@
       "required": [
         "label",
         "configured",
-        "exists"
+        "exists",
+        "in_use"
       ],
       "title": "SettingsWorkspaceSnapshot",
       "type": "object"

@@ -913,8 +913,16 @@ class ShellSession:
 
     def __init__(self, working_dir: str | None = None):
         self.cwd: str = working_dir or os.path.expanduser("~")
+        self._started_in = self.cwd
         self.own_folder: str = ""  # The code folder this conversation works in.
         self._lock = threading.Lock()
+
+    def start_in(self, folder: str) -> None:
+        """Move to *folder* when it isn't the one the session started in any more (another workspace since, or a disk
+        that came or went), or when the folder ``cd`` left it in has gone: commands run where the chat is told."""
+        with self._lock:
+            if folder != self._started_in or not os.path.isdir(self.cwd):
+                self.cwd = self._started_in = folder
 
     def run_command(
         self,
@@ -1033,7 +1041,10 @@ class ShellSessionManager:
         with self._lock:
             if thread_id not in self._sessions:
                 self._sessions[thread_id] = ShellSession(working_dir)
-            return self._sessions[thread_id]
+            session = self._sessions[thread_id]
+        if working_dir:
+            session.start_in(working_dir)
+        return session
 
     def kill_session(self, thread_id: str) -> None:
         with self._lock:

@@ -63,6 +63,8 @@ LEFT_OUT = (
 )
 # Learning (preview, O39): named only when the profile has personal-model files.
 LEFT_OUT_PERSONAL_MODEL = "Personal model files (they download or train again)"
+# Their files and search index stay with the computer (``profile_restore.LOCAL_ENTRIES``); named only when there are some.
+LEFT_OUT_DOCUMENTS = "Documents you added to Knowledge"
 
 
 class BackupError(Exception):
@@ -264,6 +266,9 @@ def create_backup(data_dir: Path, destination: Path, *, now: datetime | None = N
     mcp: list[str] = []
     skipped: list[str] = []
     webhooks = 0
+    from row_bot.application.settings_snapshot import has_documents
+
+    documents = has_documents(data_dir)
     try:
         with tempfile.TemporaryDirectory() as scratch, zipfile.ZipFile(
             partial, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True
@@ -299,8 +304,9 @@ def create_backup(data_dir: Path, destination: Path, *, now: datetime | None = N
                 "created_at": moment.isoformat(timespec="seconds"),
                 "files": files,
                 "bytes": total,
-                "left_out": [*LEFT_OUT, *((LEFT_OUT_PERSONAL_MODEL,)
-                                          if (data_dir / "learning_models").is_dir() else ())],
+                "left_out": [*LEFT_OUT, *((LEFT_OUT_DOCUMENTS,) if documents else ()),
+                             *((LEFT_OUT_PERSONAL_MODEL,) if (data_dir / "learning_models").is_dir() else ())],
+                "documents_left_out": documents,
                 "sign_in_again": _sign_in_again(data_dir, mcp, webhooks),
                 "skipped": skipped,
             }
@@ -372,6 +378,7 @@ def inspect_backup(archive: Path, *, app_version: str | None = None) -> dict:
         "files": int(manifest.get("files", 0) or 0),
         "bytes": size,
         "left_out": [str(item) for item in manifest.get("left_out", [])][:10],
+        "documents_left_out": manifest.get("documents_left_out") is True,  # A backup before 5.6 doesn't say.
         "sign_in_again": [
             {"kind": str(item.get("kind", "")), "name": str(item.get("name", ""))}
             for item in manifest.get("sign_in_again", [])
@@ -430,6 +437,7 @@ def stage_restore(archive: Path, data_dir: Path, *, source_name: str,
         "created_at": info["created_at"],
         "source_name": source_name[:200],
         "sign_in_again": info["sign_in_again"],
+        "documents_left_out": info["documents_left_out"],
         "outside_profile": kept,
     }
     (data_dir / profile_restore.PENDING_MARKER).write_text(json.dumps(marker, indent=2), encoding="utf-8")

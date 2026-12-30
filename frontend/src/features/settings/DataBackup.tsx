@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   ArchiveRestore,
   Download,
@@ -398,6 +399,24 @@ export function DataBackup({
                   folder inside Row-Bot’s data folder.
                 </p>
               )}
+              {result.workspace_missing && (
+                <p>
+                  The workspace folder “{result.workspace_missing.folder}” isn’t
+                  on this computer. Row-Bot uses{' '}
+                  {result.workspace_missing.in_use} for now;{' '}
+                  <Link to="/settings/system#workspace-folder">
+                    choose another
+                  </Link>{' '}
+                  or bring it back.
+                </p>
+              )}
+              {result.documents_left_out && (
+                <p>
+                  Backups don’t hold the documents you added to Knowledge. On
+                  the computer this backup was made on, they’re still there; on
+                  another one, add them again.
+                </p>
+              )}
               {result.sign_in_again.length > 0 && (
                 <p>
                   Backups never hold passwords or sign-ins. Set these up again:
@@ -470,7 +489,7 @@ export function DataBackup({
         label="Back up now"
         help={`Saves conversations, memories, workflows, designs and settings ${
           remote ? `on ${server}` : `to the ${state.folder} folder`
-        }. Passwords, keys, sign-ins, caches and logs are left out.`}
+        }. Passwords, keys, sign-ins, the documents you added to Knowledge, caches and logs are left out.`}
         bind={false}
         status={
           <>

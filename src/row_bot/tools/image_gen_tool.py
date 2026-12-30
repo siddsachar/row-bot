@@ -861,13 +861,10 @@ def _resolve_image_source(image_source: str) -> bytes:
         return path.read_bytes()
 
     # Try workspace-relative
-    tool = registry.get_tool("filesystem")
-    if tool:
-        ws_root = tool.get_config("workspace_root", "")
-        if ws_root:
-            ws_path = Path(ws_root) / image_source
-            if ws_path.exists() and ws_path.is_file():
-                return ws_path.read_bytes()
+    from row_bot.data_paths import workspace_folder
+    ws_path = workspace_folder(create=False) / image_source
+    if ws_path.is_file():
+        return ws_path.read_bytes()
 
     # A picture saved in this chat's files, by the name its result gave ("Saved in this chat's files as …").
     named = _chat_picture(image_source)
