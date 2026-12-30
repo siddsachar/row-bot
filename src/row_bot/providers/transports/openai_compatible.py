@@ -24,7 +24,7 @@ from row_bot.providers.model_visibility import is_personal_model_endpoint
 from row_bot.providers.reasoning import built_in_model_thinks, takes_per_chat_thinking
 from row_bot.providers.stop_reason import (CUT_CALL_KEY, THINKING_LIMIT_NOTE_KIND, broken_off, cut_in_a_call,
                                            is_cut_call, stopped_at_output_limit)
-from row_bot.providers.tool_protocol import UNREADABLE_CALLS_KEY, read_arguments
+from row_bot.providers.tool_protocol import TEXT_CALL_PREFIX, UNREADABLE_CALLS_KEY, new_call_id, read_arguments
 from row_bot.providers.tool_schema import gemini_openai_tool, is_gemini_model
 from row_bot.providers.transports import local_silence
 from row_bot.providers.transports import prompt_cache_breakpoints as cache_breakpoints
@@ -382,8 +382,12 @@ class ChatOpenAICompatible(BaseChatModel):
             if run_manager:
                 run_manager.on_llm_new_token(rest, chunk=chunk)
             yield chunk
+        streamed_ids: set[str] = set()
         for chunk_payload in finalized_tool_calls:
             tool_seen = True
+            if chunk_payload["id"] in streamed_ids:
+                chunk_payload["id"] = new_call_id(chunk_payload["id"], streamed_ids)
+            streamed_ids.add(chunk_payload["id"])
             arguments, fault = read_arguments(chunk_payload["args"])
             if not arguments:
                 chunk_payload["args"] = "{}"
@@ -984,7 +988,7 @@ def _reasoning_for_replay(message: BaseMessage) -> dict[str, Any]:
     if not isinstance(message, AIMessage):
         return {}
     for call in getattr(message, "tool_calls", None) or []:
-        if isinstance(call, dict) and str(call.get("id") or "").startswith("text_call_"):
+        if isinstance(call, dict) and str(call.get("id") or "").startswith(TEXT_CALL_PREFIX):
             return {}
     additional_kwargs = getattr(message, "additional_kwargs", None) or {}
     reasoning = additional_kwargs.get("reasoning_content") or additional_kwargs.get("reasoning")
@@ -1440,7 +1444,7 @@ class _StreamToolCallAssembler:
                     len("".join(state.get("arguments") or [])),
                 )
                 continue
-            call_id = str(state.get("id") or f"openai_call_{stream_index}")
+            call_id = str(state.get("id") or new_call_id())
             chunks.append({
                 "name": name,
                 "args": "".join(state.get("arguments") or []),
@@ -1504,7 +1508,7 @@ class _AnthropicStreamToolCallAssembler:
             chunks.append({
                 "name": name,
                 "args": arguments,
-                "id": str(state.get("id") or f"anthropic_call_{stream_index}"),
+                "id": str(state.get("id") or new_call_id()),
                 "index": int(stream_index),
             })
         return chunks
@@ -1565,12 +1569,16 @@ def _tool_call_to_openai(call: dict[str, Any], index: int) -> dict[str, Any]:
 def _tool_calls_from_openai(calls: list[Any], unreadable: dict[str, str]) -> list[dict[str, Any]]:
     """The calls of a whole answer; one whose arguments can't be read is noted in *unreadable*, by its id."""
     result: list[dict[str, Any]] = []
-    for index, call in enumerate(calls):
+    ids: set[str] = set()
+    for call in calls:
         if not isinstance(call, dict):
             continue
         function = call.get("function") if isinstance(call.get("function"), dict) else {}
         args, fault = read_arguments(function.get("arguments"))
-        call_id = str(call.get("id") or f"call_{index}")
+        call_id = str(call.get("id") or "")
+        if not call_id or call_id in ids:
+            call_id = new_call_id(call_id, ids)
+        ids.add(call_id)
         if fault:
             unreadable[call_id] = fault
         result.append({
@@ -1608,7 +1616,7 @@ def _tool_call_chunk_from_parsed(call: dict[str, Any], index: int) -> dict[str, 
     return {
         "name": str(call.get("name") or ""),
         "args": json.dumps(call.get("args") if isinstance(call.get("args"), dict) else {}),
-        "id": str(call.get("id") or f"text_call_{index}"),
+        "id": str(call.get("id") or new_call_id(TEXT_CALL_PREFIX)),
         "index": int(index),
     }
 
@@ -1701,7 +1709,7 @@ def _dedupe_text_tool_calls(calls: list[dict[str, Any]]) -> list[dict[str, Any]]
             continue
         seen.add(signature)
         next_call = dict(call)
-        next_call["id"] = f"text_call_{len(deduped)}"
+        next_call["id"] = new_call_id(TEXT_CALL_PREFIX)
         deduped.append(next_call)
     return deduped
 
@@ -1729,7 +1737,7 @@ def _text_tool_call_from_match(match: re.Match[str], index: int) -> dict[str, An
     return {
         "name": name,
         "args": args,
-        "id": f"text_call_{index}",
+        "id": new_call_id(TEXT_CALL_PREFIX),
         "type": "tool_call",
     }
 
