@@ -36,8 +36,8 @@ from row_bot import prompt_prefix_diff
 # Learning (preview): only the switch. Its seams call learning.is_enabled() first and import
 # nothing else of it while it is off.
 from row_bot import learning
-from row_bot.providers.stop_reason import (THINKING_LIMIT_MESSAGE, THINKING_LIMIT_NOTE_KIND, ThinkingLimitError,
-                                           is_thinking_limit, stop_reason as provider_stop_reason,
+from row_bot.providers.stop_reason import (CUT_CALL_KEY, THINKING_LIMIT_MESSAGE, THINKING_LIMIT_NOTE_KIND,
+                                           ThinkingLimitError, is_thinking_limit, stop_reason as provider_stop_reason,
                                            stopped_at_output_limit)
 from row_bot.providers.usage_ledger import with_usage_purpose
 from row_bot import external_content as _external_content
@@ -5176,6 +5176,17 @@ def _cut_while_thinking(message: Any) -> bool:
             or bool((usage.get("output_token_details") or {}).get("reasoning")))
 
 
+# A reply that was only a tool call, cut off at the reply limit: it doesn't run. After a tool result the turn goes on
+# once (EMPTY_REPLY_CUT_NOTE); anywhere else it ends saying so.
+CUT_CALL_MESSAGE = ("The model reached its reply limit in the middle of a tool call, so nothing ran. Ask for smaller "
+                    "steps, or choose a higher reply limit if its provider allows one, then try again.")
+
+
+def _only_a_cut_call(message: Any) -> bool:
+    return (CUT_CALL_KEY in (getattr(message, "response_metadata", None) or {})
+            and not getattr(message, "tool_calls", None) and not _has_visible_message_content(message))
+
+
 def _runs_on_this_computer(inputs: Any) -> bool:
     """Whether the model a request was prepared for runs on this computer."""
     policy = getattr(inputs, "policy", None)
@@ -5577,7 +5588,8 @@ class _AgentModelCall:
                 response = model.invoke(messages, run_config)
             except Exception as exc:
                 unparsed = _is_unparsed_tool_call_error(exc)
-                if not unparsed and not _is_context_overflow_error(exc):
+                # Once part of the reply was shown, asking again would say it twice.
+                if not unparsed and (getattr(exc, "reply_started", False) or not _is_context_overflow_error(exc)):
                     if turn is not None:
                         _learning_model_call(turn, sent, inputs=_last_preparation_inputs(config), error=exc,
                                              latency_ms=(time.perf_counter() - started) * 1000, ledger_call_id=ledger_id)
@@ -5616,6 +5628,8 @@ class _AgentModelCall:
                                      latency_ms=latency_ms, ledger_call_id=ledger_id, retry_of=refused)
             if next_try and _cut_while_thinking(kept):
                 raise ThinkingLimitError
+            if _only_a_cut_call(kept) and not (conversation and isinstance(conversation[-1], ToolMessage)):
+                raise RuntimeError(CUT_CALL_MESSAGE)
             return kept
 
         return RunnableLambda(call, name="row_bot_model_call")
@@ -8727,6 +8741,9 @@ def _wrap_platform_tool_call(request: Any, execute: Any) -> Any:
     state = getattr(request, "state", None)
     messages = state if isinstance(state, list) else (
         state.get("messages") if isinstance(state, dict) else getattr(state, "messages", None))
+    unreadable = _unreadable_call_message(request.tool_call or {}, messages)
+    if unreadable is not None:
+        return unreadable
     messages_token = _current_turn_messages_var.set(tuple(messages or ()))
     level_token = _approval_action_var.set(get_approval_mode())
     # The repeat stop knows which call this is: an approved call's replay, and a poll's result (5.6).
@@ -8843,6 +8860,24 @@ def tool_offered(name: str, *, parent: str) -> bool:
     offered = {str(entry.get("function", {}).get("name") or "") for entry in _current_canonical_tools_var.get() or ()}
     offered.update(_current_on_demand_tools_var.get())
     return not offered or (name in offered and _turn_scope_refusal(name, source="core", parent=parent) is None)
+
+
+def _unreadable_call_message(call: Mapping[str, Any], messages: Any) -> ToolMessage | None:
+    """The result of a tool call the model wrote as broken JSON, which doesn't run, else None. The model may write it
+    again; the repeat stop counts the ones in a row, whatever was wrong with each."""
+    from row_bot.providers.tool_protocol import UNREADABLE_CALLS_KEY, unreadable_call_result
+
+    reply = next((message for message in reversed(messages or ()) if isinstance(message, AIMessage)), None)
+    faults = (getattr(reply, "additional_kwargs", None) or {}).get(UNREADABLE_CALLS_KEY)
+    call_id, name = str(call.get("id") or ""), str(call.get("name") or "")
+    if not isinstance(faults, Mapping) or call_id not in faults:
+        return None
+    logger.warning("A call of %s didn't run: the model wrote its arguments as broken JSON", name)
+    decision = register_exact_tool_request(name, {UNREADABLE_CALLS_KEY: True})
+    return ToolMessage(
+        content=(unreadable_call_result(name, str(faults[call_id])) if decision == "allow"
+                 else exact_repeat_block_payload(terminal=decision == "terminal")),
+        tool_call_id=call_id, name=name, status="error")
 
 
 def _unknown_tool_message(call: dict) -> ToolMessage:

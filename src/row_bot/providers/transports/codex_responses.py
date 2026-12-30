@@ -691,7 +691,7 @@ def _sse_event_from_lines(event_name: str, data_lines: list[str]) -> dict[str, A
         return None
     if isinstance(payload, dict):
         payload.setdefault("type", event_name)
-        if payload.get("type") == "response.failed":
+        if payload.get("type") in ("response.failed", "error"):
             message = _response_error_message(payload)
             failed = CodexBusyError if _SERVER_SIDE.search(message) else RuntimeError
             exc = failed(f"Codex Responses stream failed: {message}")
@@ -706,7 +706,7 @@ def _response_error_message(payload: dict[str, Any]) -> str:
     error = response.get("error") if isinstance(response.get("error"), dict) else payload.get("error")
     if isinstance(error, dict):
         return str(error.get("message") or error.get("code") or "response.failed")[:300]
-    return "response.failed"
+    return str(payload.get("message") or payload.get("code") or "response.failed")[:300]  # An "error" event's own.
 
 
 def _response_error_code(payload: dict[str, Any]) -> str:
