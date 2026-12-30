@@ -234,7 +234,7 @@ def test_an_answer_the_system_code_page_lacks_is_still_printed_when_output_is_re
     for name in ("ROW_BOT_DATA_DIR", "ROW_BOT_WORKSPACE", "ROW_BOT_INSTALL_COUNT"):
         monkeypatch.setenv(name, os.environ.get(name, ""))  # what the command sets is put back
     monkeypatch.setattr(headless_run, "run", lambda *_args, **_kwargs: SimpleNamespace(
-        answer="pending → active ✓", status="done", reason="", exit_code=EXIT_DONE))
+        answer="pending → active ✓", status="done", reason="", exit_code=EXIT_DONE, left_busy=False))
     redirected = io.BytesIO()
     monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(redirected, encoding="cp1252"))
 

@@ -11,9 +11,12 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import socket
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -52,16 +55,40 @@ class Run:
         self.record = tmp_path / "guard.jsonl"
         self.before = _snapshot(self.profile)
 
-    def __call__(self, *args: str) -> subprocess.CompletedProcess[str]:
+    def _start(self, args: tuple[str, ...], **options) -> subprocess.Popen[str]:
         env = {name: value for name, value in os.environ.items()
                if name not in {"ROW_BOT_TEST_MODE", "ROW_BOT_INSTALL_COUNT"} and not name.startswith("ROW_BOT_RUN_")}
         env.update(HOME=str(self.home), USERPROFILE=str(self.home), ROW_BOT_DATA_DIR=str(self.profile),
                    TMP=str(self.temp), TEMP=str(self.temp), TMPDIR=str(self.temp), BENCH_KEY=KEY,
                    PYTHONIOENCODING="utf-8", HEADLESS_GUARD_PROTECTED=str(self.profile))
-        return subprocess.run(
+        return subprocess.Popen(
             [sys.executable, "-m", "tests.helpers.headless_guard", str(self.record), "run",
              "--workspace", str(self.workspace), "--output-dir", str(self.out), *args],
-            cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8", timeout=600, check=False)
+            cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", **options)
+
+    def __call__(self, *args: str) -> subprocess.CompletedProcess[str]:
+        process = self._start(args)
+        return self._finished(process, 600)
+
+    def stopped_when(self, ready: threading.Event | Path, number: int, *args: str) -> subprocess.CompletedProcess[str]:
+        """The run, sent the signal once *ready* is set (or there), which must end it within a minute."""
+        process = self._start(args, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if WINDOWS else 0)
+        deadline = time.monotonic() + 300
+        while not (ready.exists() if isinstance(ready, Path) else ready.is_set()) and process.poll() is None \
+                and time.monotonic() < deadline:
+            time.sleep(0.05)
+        process.send_signal(number)
+        return self._finished(process, 60)
+
+    @staticmethod
+    def _finished(process: subprocess.Popen[str], seconds: float) -> subprocess.CompletedProcess[str]:
+        try:
+            out, err = process.communicate(timeout=seconds)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.communicate()
+            raise
+        return subprocess.CompletedProcess(process.args, process.returncode, out, err)
 
     def guarded(self) -> list[dict[str, str]]:
         if not self.record.is_file():
@@ -136,3 +163,46 @@ def test_each_way_a_headless_run_ends_has_its_exit_code(tmp_path, case, code):
         assert trajectory["agent"]["extra"]["harness_text"] == summary["harness_text"]
     assert run.guarded() == []
     assert _snapshot(run.profile) == run.before
+
+
+# A real SIGTERM can't be caught on Windows (it ends the process there); Ctrl+Break is the one that reaches a process.
+STOPS = {"Ctrl+Break": signal.CTRL_BREAK_EVENT} if WINDOWS else {"SIGTERM": signal.SIGTERM, "Ctrl+C": signal.SIGINT}
+
+
+@pytest.mark.parametrize("name", list(STOPS))
+@pytest.mark.parametrize("busy", ["a request", "a command"])
+def test_a_run_stopped_from_outside_ends_what_it_is_doing_and_leaves_its_files(tmp_path, name, busy):
+    """The endpoint never answers, and the command would run for ten minutes."""
+    import psutil
+
+    run = Run(tmp_path)
+    asked, let_go = threading.Event(), threading.Event()
+    started = run.workspace / "started.txt"
+    worker = run.workspace / "worker.py"
+    worker.write_text("import os, pathlib, time\npathlib.Path('part').write_text(str(os.getpid()))\n"
+                      "os.replace('part', 'started.txt')\ntime.sleep(600)\n", encoding="utf-8")
+    command = f"& '{sys.executable}' worker.py" if WINDOWS else f"'{sys.executable}' worker.py"
+    with fake_chat_endpoint([calls(("run_command", {"command": command}))]) as endpoint:
+        if busy == "a request":
+            def never(_body):
+                asked.set()
+                let_go.wait(600)
+                return text("too late")
+
+            endpoint.reply_to = never
+        try:
+            finished = run.stopped_when(asked if busy == "a request" else started, STOPS[name], "--task", "Work",
+                                        "--base-url", endpoint.url, "--model", MODEL, "--approval", "hands-off")
+        finally:
+            let_go.set()
+
+    assert finished.returncode == EXIT_BUDGET, finished.stderr[-3000:]
+    summary = json.loads(run.output("summary.json"))
+    assert (summary["exit_code"], summary["reason"]) == (
+        EXIT_BUDGET, f"the run was stopped from outside ({name}) before it finished")
+    assert problems(json.loads(run.output("trajectory.json"))) == []
+    assert f"stopped by {name}" in run.output("row-bot.log")
+    if busy == "a command":
+        assert not psutil.pid_exists(int(started.read_text(encoding="utf-8"))), "the run's own command ended with it"
+    assert _snapshot(run.profile) == run.before
+    assert list(run.temp.iterdir()) == []
