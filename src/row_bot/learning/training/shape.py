@@ -420,18 +420,9 @@ def _arguments(call: Mapping[str, Any]) -> Any:
 
 
 def _found_in(content: Any) -> set[str]:
-    """Tool names a ``tool_search`` result found (its JSON, fenced or not)."""
+    from row_bot.tools.discovery import found_names
 
-    text = content if isinstance(content, str) else json.dumps(content, default=str)
-    start, end = text.find("{"), text.rfind("}")
-    if start < 0 or end <= start:
-        return set()
-    try:
-        value = json.loads(text[start:end + 1])
-    except ValueError:
-        return set(re.findall(r'"name":\s*"([^"]+)"', text))
-    results = value.get("results") if isinstance(value, Mapping) else None
-    return {str(item.get("name") or "") for item in results or () if isinstance(item, Mapping)} - {""}
+    return found_names(content)
 
 
 def _fenced_search(raw: str) -> str:
