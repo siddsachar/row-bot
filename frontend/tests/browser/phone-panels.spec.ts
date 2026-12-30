@@ -5,6 +5,7 @@ import { fixtureHeaders } from './surface-helpers';
 import {
   conversationState,
   newConversation,
+  openAddResource,
   openConversation,
   revealContextControl,
 } from './unified-helpers';
@@ -39,6 +40,46 @@ async function openFromHeader(
   if (await panel.isVisible()) return;
   await menu.click();
   await page.getByRole('menuitem', { name }).click();
+}
+
+/** Brought into view, all of it shows: nothing lies over any of its lines. */
+const readable = (target: Locator) =>
+  target.evaluate((node) => {
+    node.scrollIntoView({ block: 'center' });
+    const { left, top, width, height } = node.getBoundingClientRect();
+    const shows = (y: number) => {
+      const hit = document.elementFromPoint(left + width / 2, y);
+      return Boolean(hit && (node.contains(hit) || hit.contains(node)));
+    };
+    // What is taller than its place is read line by line as it scrolls by.
+    const room = node.closest('.dialog-body')!.clientHeight;
+    if (height > room) return room > 60 && shows(top + height / 2);
+    return shows(top + 3) && shows(top + height / 2) && shows(top + height - 3);
+  });
+
+const visibleHeight = (page: Page) =>
+  page.evaluate(() => Math.round(window.visualViewport!.height));
+
+/** The phone's keyboard, as the browser reports it: the page keeps its height,
+ * and the keyboard goes the moment no field has focus, before a tap's click. */
+async function openKeyboard(page: Page, height: number): Promise<void> {
+  await page.evaluate((keyboard) => {
+    const viewport = window.visualViewport!;
+    Object.defineProperty(viewport, 'height', {
+      configurable: true,
+      get: () =>
+        window.innerHeight -
+        (document.activeElement?.matches('input, textarea') ? keyboard : 0),
+    });
+    const resized = () => viewport.dispatchEvent(new Event('resize'));
+    document.addEventListener('focusin', resized);
+    document.addEventListener('focusout', resized);
+    resized();
+  }, height);
+  await expect(page.locator('html')).toHaveAttribute(
+    'data-virtual-keyboard',
+    '',
+  );
 }
 
 async function height(target: Locator): Promise<number> {
@@ -292,6 +333,89 @@ for (const phone of PHONES)
       await sheet.getByRole('button', { name: 'Close', exact: true }).tap();
       await expect(sheet).toHaveCount(0);
     });
+  });
+
+for (const viewport of [
+  { width: 360, height: 640 },
+  { width: 390, height: 844 },
+])
+  test.describe(`Add resource at ${viewport.width}`, () => {
+    onPhone({ name: 'phone', use: { ...PHONES[0].use, viewport } });
+    const { width } = viewport;
+
+    for (const large of [false, true])
+      test(`Add resource: every field and its words can be read above the button, over the keyboard too${large ? ', with large text' : ''}`, async ({
+        page,
+      }, info) => {
+        await newConversation(page);
+        if (large) {
+          await page.addStyleTag({
+            content: ':root { font-size: calc(87.5% * 2) !important }',
+          });
+          await expect(page.locator('html')).toHaveAttribute(
+            'data-large-text',
+            '',
+          );
+        }
+        await openAddResource(page);
+        const dialog = page.getByRole('dialog', { name: 'Add resource' });
+        const kind = (name: string) =>
+          dialog.getByRole('radio', { name, exact: true });
+        const design = [
+          dialog.getByRole('combobox', { name: 'Design type' }),
+          dialog.getByRole('combobox', { name: 'Template' }),
+          dialog.getByRole('textbox', { name: 'Name (optional)' }),
+          dialog.getByRole('textbox', { name: 'Brief (optional)' }),
+          dialog.getByText(/^Draft it now: /),
+        ];
+        const folder = [
+          dialog.getByRole('combobox', { name: 'Folder setup' }),
+          dialog.getByRole('textbox', { name: 'Name (optional)' }),
+          dialog.getByText('Tools follow the conversation’s approval policy.'),
+        ];
+        const check = async (fields: Locator[], button: string) => {
+          const foot = await dialog.locator('.dialog-footer').boundingBox();
+          // One row, one button: the header's × is the way out.
+          await expect(
+            dialog.locator('.dialog-footer').getByRole('button'),
+          ).toHaveText([button]);
+          for (const field of fields)
+            expect(await readable(field), String(field)).toBe(true);
+          expect(foot!.y + foot!.height).toBeLessThanOrEqual(
+            await visibleHeight(page),
+          );
+        };
+        const size = large ? '-large' : '';
+        await kind('Design').tap();
+        await screenshot(page, info, `phone-add-design${size}-${width}`);
+        await check(design, 'Create Deck');
+        await kind('Code folder').tap();
+        await check(folder, 'Create draft code folder');
+        await kind('Document').tap();
+        await expect(
+          dialog.locator('.dialog-footer').getByRole('button'),
+        ).toHaveText(['Cancel', 'Add']);
+
+        await kind('Design').tap();
+        await design[2].tap();
+        await openKeyboard(page, 300);
+        await check(design, 'Create Deck');
+        await design[3].scrollIntoViewIfNeeded();
+        await screenshot(page, info, `phone-add-keyboard${size}-${width}`);
+        await kind('Code folder').tap();
+        await folder[1].tap();
+        await expect(page.locator('html')).toHaveAttribute(
+          'data-virtual-keyboard',
+          '',
+        );
+        await check(folder, 'Create draft code folder');
+        await assertNoOverflow(page);
+        // One tap, though the keyboard is open.
+        await dialog
+          .getByRole('button', { name: 'Create draft code folder' })
+          .tap();
+        await expect(dialog).toBeHidden();
+      });
   });
 
 test.describe('desktop keeps every tool', () => {
