@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import type {
   ConversationWorkspace,
   ModelChoice,
@@ -624,8 +624,8 @@ it('retains an error on rejected controls and ignores a late failure from anothe
   await act(async () =>
     fireEvent.click(models.getByRole('radio', { name: 'Careful' })),
   );
-  expect(onError).toHaveBeenCalledTimes(1);
-  expect(onError.mock.calls[0][0]).not.toBe('');
+  // What an earlier choice said goes as this one is made.
+  expect(onError.mock.calls).toEqual([[''], [expect.stringMatching(/./)]]);
   expect(screen.getByRole('dialog', { name: 'Choose a model' })).toBeVisible();
   let fail!: (reason: unknown) => void;
   mock.controller.intent.mockImplementationOnce(
@@ -638,8 +638,49 @@ it('retains an error on rejected controls and ignores a late failure from anothe
     fireEvent.click(models.getByRole('radio', { name: 'Careful' })),
   );
   mock.version++;
+  onError.mockClear();
   await act(async () => fail({ code: 'not_found' }));
-  expect(onError).toHaveBeenCalledTimes(1);
+  expect(onError).not.toHaveBeenCalled();
+});
+
+it('shows the level at once, holds messages for it, and never clears what one says meanwhile (U131)', async () => {
+  let done!: () => void;
+  mock.controller.intent.mockImplementationOnce(
+    () => new Promise<void>((resolve) => (done = resolve)),
+  );
+  const changing = vi.fn();
+  Object.assign(mock.controller, { changing });
+  onTestFinished(
+    () => void Object.assign(mock.controller, { changing: undefined }),
+  );
+  const onError = vi.fn();
+  render(<ComposerControls onError={onError} onNotice={vi.fn()} working />);
+  const levels = await menu('Approvals: Ask');
+  await act(async () =>
+    fireEvent.click(levels.getByRole('menuitem', { name: /^Auto/ })),
+  );
+  expect(screen.getByRole('button', { name: 'Approvals: Auto' })).toBeVisible();
+  expect(changing).toHaveBeenCalledExactlyOnceWith(
+    'conversation-a',
+    'conversation.controls',
+    expect.any(Promise),
+    { approval_mode: 'auto', agent: false },
+  );
+  onError.mockClear();
+  await act(async () => done());
+  expect(onError).not.toHaveBeenCalled();
+});
+
+it('goes back to the level the chat is on when the choice is not saved (U131)', async () => {
+  mock.controller.intent.mockRejectedValueOnce({ code: 'not_found' });
+  const onError = vi.fn();
+  render(<ComposerControls onError={onError} onNotice={vi.fn()} working />);
+  const levels = await menu('Approvals: Ask');
+  await act(async () =>
+    fireEvent.click(levels.getByRole('menuitem', { name: /^Block/ })),
+  );
+  expect(screen.getByRole('button', { name: 'Approvals: Ask' })).toBeVisible();
+  expect(onError.mock.lastCall![0]).not.toBe('');
 });
 
 it('renders no stale controls while the next conversation is loading', () => {

@@ -31,6 +31,7 @@ import type {
   TranscriptPage,
   TranscriptRow,
 } from '../../api/types';
+import { ChangeNotSavedError } from '../../api/errors';
 import { networkFailure } from '../../api/network-failure';
 import { AgentAvatar, agentSeed } from '../../ui/AgentAvatar';
 import { commandReceipts } from './command-receipts';
@@ -177,6 +178,7 @@ vi.mock('../../runtime', () => {
       sendingBack: mock.sendingBack,
       releaseSending: mock.releaseSending,
       controlsSettled: mock.controlsSettled,
+      stillAsSeen: () => undefined,
       workspaceFor: mock.workspaceFor,
       waitingMessages: mock.waitingMessages,
       steering: mock.steering,
@@ -4454,6 +4456,121 @@ it('reserves before dispatch, coalesces synchronous clicks and clears only the u
   });
 });
 
+describe("a message queued right after the person's own change (U131)", () => {
+  const REFUSED = new ChangeNotSavedError({ code: 'generation_active' });
+  /** Enter, twice, while the change is still being saved. */
+  async function queuedMeanwhile() {
+    activeConversation();
+    mock.intent.mockImplementation(
+      async (_conversation, _type, payload, _revision, commandId) => ({
+        command_id: commandId,
+        conversation_id: 'conversation-a',
+        submission_id: payload.steering_id ?? payload.submission_id,
+        status: 'accepted',
+      }),
+    );
+    let saved!: (seen: object) => void, failed!: (cause: unknown) => void;
+    mock.controlsSettled.mockImplementationOnce(
+      () =>
+        new Promise((resolve, reject) => {
+          saved = resolve;
+          failed = reject;
+        }),
+    );
+    let view!: ReturnType<typeof conversation>;
+    await act(async () => {
+      view = conversation();
+    });
+    for (let press = 0; press < 2; press += 1)
+      await act(async () => {
+        fireEvent.keyDown(screen.getByRole('textbox', { name: 'Message' }), {
+          key: 'Enter',
+        });
+      });
+    expect(mock.intent).not.toHaveBeenCalled();
+    expect(mock.drafts.get('conversation-a')?.text).toBe(
+      'Original queued draft',
+    );
+    return { view, saved, failed };
+  }
+  const waitingRow = () => mock.intent.mock.calls;
+
+  it('goes once, at the version the change made', async () => {
+    const { saved } = await queuedMeanwhile();
+    const seen = { approval_mode: 'block', incognito: false };
+    await act(async () => {
+      mock.state.conversation = { ...mock.state.conversation!, revision: '2' };
+      saved(seen);
+    });
+    expect(waitingRow()).toEqual([
+      [
+        'conversation-a',
+        'conversation.steer',
+        expect.objectContaining({ text: 'Original queued draft' }),
+        '2',
+        expect.any(String),
+        { seen },
+      ],
+    ]);
+    expect(mock.drafts.get('conversation-a')?.text).toBe('');
+  });
+
+  it('goes as it was at the press; what is typed while it waits stays in the box', async () => {
+    const { saved } = await queuedMeanwhile();
+    mock.drafts.set('conversation-a', {
+      text: 'Original queued draft and more',
+      attachments: [],
+    });
+    await act(async () => saved({ approval_mode: 'block', incognito: false }));
+    expect(waitingRow().map(([, , payload]) => payload.text)).toEqual([
+      'Original queued draft',
+    ]);
+    expect(mock.drafts.get('conversation-a')?.text).toBe('and more');
+  });
+
+  it('stays in the box with why when the change failed, and goes on the next press', async () => {
+    const { failed } = await queuedMeanwhile();
+    await act(async () => failed(REFUSED));
+    expect(mock.intent).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent(REFUSED.message);
+    expect(mock.drafts.get('conversation-a')?.text).toBe(
+      'Original queued draft',
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Queue message' }));
+    });
+    expect(mock.intent).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(REFUSED.message)).toBeNull();
+  });
+
+  it('is sent as the next message when the reply ended meanwhile', async () => {
+    const { view, saved } = await queuedMeanwhile();
+    const { conversation: open } = mock.state;
+    await act(async () => {
+      idleConversation();
+      mock.state.conversation = open;
+      saved({ approval_mode: 'approve', incognito: false });
+    });
+    await act(async () => view.rerender(<Conversation onPanel={vi.fn()} />));
+    expect(waitingRow().map(([, type]) => type)).toEqual([
+      'conversation.submit',
+    ]);
+  });
+});
+
+it("doesn't send under the old level when the change made just before failed (U131)", async () => {
+  idleConversation();
+  const refused = new ChangeNotSavedError({ code: 'generation_active' });
+  mock.controlsSettled.mockRejectedValueOnce(refused);
+  await act(async () => conversation());
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  });
+  expect(mock.intent).not.toHaveBeenCalled();
+  expect(screen.getByRole('alert')).toHaveTextContent(refused.message);
+  expect(mock.drafts.get('conversation-a')?.text).toBe('Original queued draft');
+});
+
 it('retains the exact pending identity when a queue receipt belongs to another conversation', async () => {
   const key = activeConversation(),
     saved = { commandId: crypto.randomUUID(), steeringId: crypto.randomUUID() };
@@ -4497,6 +4614,7 @@ it('checks the exact lost queue receipt after remount and run completion, preser
     },
     '1',
     saved.commandId,
+    { seen: undefined },
   );
   expect(screen.getByRole('button', { name: 'Queue message' })).toBeDisabled();
   rendered.unmount();

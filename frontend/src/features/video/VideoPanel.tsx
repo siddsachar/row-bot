@@ -515,7 +515,7 @@ export default function VideoPanel({
     setProblem(null);
     setNotice('');
     try {
-      await controller.controlsSettled?.(conversationId);
+      const seen = await controller.controlsSettled?.(conversationId);
       const workspace = await controller.workspaceFor(conversationId);
       const selection = workspace.controls.model_selection;
       if (!selection) throw { code: 'model_selection_required' };
@@ -533,6 +533,8 @@ export default function VideoPanel({
         snapshot.conversation?.id === conversationId
           ? snapshot.conversation.revision
           : workspace.revision,
+        undefined,
+        { seen },
       );
       if (receipt.status !== 'accepted' && receipt.status !== 'completed')
         throw { code: receipt.code ?? 'operation_uncertain' };

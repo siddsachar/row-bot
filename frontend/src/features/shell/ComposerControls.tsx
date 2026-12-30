@@ -405,6 +405,10 @@ export default function ComposerControls({
     profiles.find((item) => item.id === currentProfile)?.label ?? 'Default';
   const mode = approvalLevel(controls.approval_mode);
   const approval = APPROVAL_LABELS[mode];
+  // The shield shows the choice at once: a message sent now waits for it, and goes under it (U131).
+  const shownMode = changingTo ?? mode;
+  const shownApproval = APPROVAL_LABELS[shownMode];
+  const ShownShield = APPROVAL_ICONS[shownMode];
   // The level can change while Row-Bot works; only a lost connection holds it.
   const levelWaits = offline ? OFFLINE : '';
   const workingNote = working
@@ -443,6 +447,7 @@ export default function ComposerControls({
       'conversation.apps',
       () => ({ item_id: itemId, on }),
       blocked,
+      {},
     );
   }
   function save(patch: Partial<ConversationControlsPayload>) {
@@ -457,14 +462,16 @@ export default function ComposerControls({
       }),
       // The approval level can change while Row-Bot works.
       offline ? OFFLINE : 'approval_mode' in patch ? '' : waits,
+      { approval_mode: patch.approval_mode, agent: 'profile_id' in patch },
     );
   }
   /** Saves a change to the chat after any still on its way, on what the chat is then. Every one is answered: it
-   * shows, or a line says why it didn't happen. */
+   * shows, or a line says why it didn't happen. A message sent meanwhile waits for it (U131). */
   function change(
     type: 'conversation.apps' | 'conversation.controls',
     payload: (current: ConversationControls) => object,
     refusal: string,
+    chosen: { approval_mode?: string; agent?: boolean },
   ): Promise<void> {
     const selectionVersion = controller.getSelectionVersion();
     const tell = (text: string) => {
@@ -477,33 +484,41 @@ export default function ComposerControls({
       (refusal === OFFLINE ? onError : onNotice)(refusal);
       return Promise.resolve();
     }
+    // What an earlier one said is over now, not once this one is saved: by then a message may say why it stayed.
+    tell('');
     const send = async () => {
       const now = controller.getSnapshot().workspace;
       const current = now?.conversation_id === id ? now : workspace!;
-      await controller.intent(
+      return controller.intent(
         id!,
         type,
         payload(current.controls!),
         current.revision,
       );
     };
-    const run = saves.current.then(async () => {
-      if (controller.getSelectionVersion() !== selectionVersion) return;
+    const saved = saves.current.then(async () => {
+      if (controller.getSelectionVersion() !== selectionVersion)
+        throw new DOMException('Cancelled', 'AbortError');
       setSaving(true);
       try {
-        await send().catch(async (cause) => {
+        return await send().catch(async (cause) => {
           // The chat changed since it was read (its name, another device): this choice still stands.
           if (clientError(cause).code !== 'revision_conflict') throw cause;
           await controller.refreshWorkspace();
-          await send();
+          return send();
         });
-        tell('');
       } catch (cause) {
         tell(clientError(cause).message);
+        throw cause;
       } finally {
         setSaving(false);
       }
     });
+    controller.changing?.(id!, type, saved, chosen);
+    const run = saved.then(
+      () => undefined,
+      () => undefined,
+    );
     saves.current = run;
     return run;
   }
@@ -1362,28 +1377,28 @@ export default function ComposerControls({
         anchor={singleLine ? anchor : undefined}
         returnFocusTo={singleLine ? () => plusRef.current : undefined}
       />
-      {!phone && !(singleLine && mode === 'full') && (
+      {!phone && !(singleLine && shownMode === 'full') && (
         <Menu
           // The level in its name under every level: "Approvals: Ask" (U7).
-          label={`Approvals: ${approval}`}
+          label={`Approvals: ${shownApproval}`}
           hint={
-            mode === 'full'
+            shownMode === 'full'
               ? 'Hands-off is on: almost nothing asks before it runs'
-              : `Approvals: ${approval}`
+              : `Approvals: ${shownApproval}`
           }
           variant="ghost"
-          iconOnly={mode !== 'full'}
+          iconOnly={shownMode !== 'full'}
           triggerRef={shieldRef}
-          className={`composer-shield${mode === 'full' ? ' composer-shield-full' : ''}`}
+          className={`composer-shield${shownMode === 'full' ? ' composer-shield-full' : ''}`}
           disabled={offline}
           note={workingNote}
           actions={levelActions}
         >
-          <Shield size={17} aria-hidden data-mode={mode} />
-          {mode === 'full' && <span>{approval}</span>}
+          <ShownShield size={17} aria-hidden data-mode={shownMode} />
+          {shownMode === 'full' && <span>{shownApproval}</span>}
         </Menu>
       )}
-      {(singleLine || phone) && mode === 'full' && (
+      {(singleLine || phone) && shownMode === 'full' && (
         // Unmistakable while on, even when the control sits in the + menu,
         // and a tap on it opens the levels: it looks like a control.
         <button
@@ -1396,7 +1411,7 @@ export default function ComposerControls({
             plusMenu.onOpenChange(true);
           }}
         >
-          <Shield size={14} aria-hidden data-mode={mode} />
+          <ShownShield size={14} aria-hidden data-mode={shownMode} />
           Hands-off
         </button>
       )}
