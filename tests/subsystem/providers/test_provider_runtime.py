@@ -1281,6 +1281,9 @@ def test_minimax_validation_rejects_auth_failure(monkeypatch):
 
     assert models.validate_minimax_key("bad-key") is False
 
+    _Response.status_code, _Response.text = 500, '{"error":{"message":"login fail (1004)"}}'
+    assert models.validate_minimax_key("bad-key") is False
+
 
 def test_minimax_pre_model_trim_uses_anthropic_message_consolidation(tmp_path, monkeypatch):
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))

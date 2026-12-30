@@ -546,6 +546,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **No stray `</think>` in answers** - a model running on your computer could leave the end mark of its thinking in an
   answer, on screen and in the saved chat. It no longer shows or is saved, and code that writes about these marks
   keeps them.
+- **A key nobody could check isn't called wrong** - saving a provider's key without internet, or while the provider is
+  down, said that the provider didn't accept it. Row-Bot now says that it couldn't check the key and that nothing was
+  saved; what you typed stays in the field, so you can try again.
 - **Row-Bot says when it can't tell if a model sees pictures** - with a server you added yourself that doesn't say it,
   Row-Bot no longer claims the model can't see images. **Open endpoint** takes you to **Vision input** to turn it on.
 
