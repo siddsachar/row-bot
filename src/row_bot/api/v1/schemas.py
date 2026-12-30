@@ -10980,9 +10980,10 @@ class GenerationActivity(WireModel):
 
 
 class GenerationWait(WireModel):
-    """Before a local model's first word: it is being checked, loading into memory, or reading the message (P1-6c)."""
+    """Before a reply's first word: Row-Bot looks through the memories, or a local model is being checked, loading into
+    memory, or reading the message (P1-6c, U128). ``model``: the look is over, and its server tells nothing more."""
 
-    phase: Literal["checking", "loading", "reading"]
+    phase: Literal["memories", "checking", "loading", "reading", "model"]
 
 
 class SandboxAsking(WireModel):

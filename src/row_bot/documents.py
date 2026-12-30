@@ -1214,6 +1214,83 @@ def _indexed_chunks(chunks: Iterable[Document], metadata: dict[str, Any]) -> Ite
         raise _UnreadableCopy(str(metadata.get("stored_name"))) from exc
 
 
+def _left_by_a_removal(path: pathlib.Path, left_behind: dict[str, tuple[float, str | None, bool]],
+                       by_copy: dict[str, str]) -> bool:
+    """Whether this is the copy a removal left in the vault's ``raw`` (``removed_names``), and not one the person has
+    put there since. *by_copy*: the listed documents known only by name, by the copy each would have."""
+    asked, content_hash, shared = left_behind.get(path.name.casefold(), (0.0, None, False))
+    if path.name in by_copy and not shared:
+        return False  # The one listed document with this name; a file moved here keeps its old dates.
+    if content_hash and _hash_file(path) != content_hash:
+        return False
+    info = path.stat()
+    return max(getattr(info, "st_birthtime", info.st_ctime), info.st_mtime) < asked
+
+
+def _raw_details(path: pathlib.Path) -> pathlib.Path:
+    """What Row-Bot saved about a file in the vault's ``raw``."""
+    return path.parent / ".metadata" / f"{path.name}.json"
+
+
+def _marked_removed(path: pathlib.Path) -> bool:
+    """Whether the backup this file came from says a removal held it back (``vault_copies_for_a_backup``)."""
+    try:
+        saved = json.loads(_raw_details(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(saved, dict) or saved.get("removed") is not True:
+        return False
+    return not saved.get("removed_sha256") or saved["removed_sha256"] == _hash_file(path)
+
+
+def vault_copies_for_a_backup(raw_dirs: Iterable[pathlib.Path]) -> tuple[set[pathlib.Path], dict[pathlib.Path, bytes]]:
+    """What a backup does with files in the vault's ``raw`` whose document the person removed.
+
+    The list of removals (``document_ingestion``) isn't in a backup, so on another computer nothing else could keep
+    them out of search. First what isn't written: a copy that still is the document's, and what Row-Bot saved about a
+    removed document. Then files that are, each with the details to write for it: one the person edited, or one that
+    may be another's, is theirs to keep, and a rebuild leaves it out by those details (``_marked_removed``)."""
+    service = DocumentJobService(DATA_DIR)
+    removed, removed_ids = service.removed_hashes(), service.removed_document_ids()
+    listed: dict[str, set[str]] = {}
+    for row in service.list_document_records():
+        if str(row["document_id"]) not in removed_ids:
+            listed.setdefault(str(row["stored_name"]), set()).add(str(row["content_sha256"]))
+    _unfinished, left_behind = service.removed_names()
+    try:
+        names = _strict_names(PROCESSED_FILES_PATH)
+    except ValueError:
+        names = set()  # Damaged: a copy that may be a removed document's is then marked, never left out.
+    by_copy = {copy: name for name in names if (copy := _vault_name(name, names))}
+    left_out: set[pathlib.Path] = set()
+    marked: dict[pathlib.Path, bytes] = {}
+    for raw_dir in raw_dirs:
+        for path in raw_dir.iterdir() if raw_dir.is_dir() else ():
+            if path.is_symlink() or not path.is_file():
+                continue
+            details: dict[str, Any] = {"stored_name": path.name, "removed": True}
+            try:
+                if path.name in removed:
+                    content_hash = _hash_file(path)
+                    if content_hash in listed.get(path.name, ()):
+                        continue  # Another document's, which has the same stored name.
+                    if content_hash in removed[path.name]:
+                        left_out.add(path)
+                        continue
+                elif path.name not in listed and (_marked_removed(path)
+                                                  or _left_by_a_removal(path, left_behind, by_copy)):
+                    details["removed_sha256"] = _hash_file(path)
+                else:
+                    continue
+            except OSError:  # In use, say. The backup may still get it, so it is marked, whatever it holds.
+                logger.warning("A removed document's copy in the vault couldn't be compared for the backup")
+            marked[path] = json.dumps(details, ensure_ascii=False).encode("utf-8")
+        for name in removed.keys() - listed.keys():
+            if raw_dir / name not in marked:
+                left_out.add(_raw_details(raw_dir / name))
+    return left_out, marked
+
+
 def rebuild_vector_store_from_vault() -> int:
     """Rebuild the index of every document in the library, and of the person's own files in the vault's ``raw``.
 
@@ -1226,7 +1303,8 @@ def rebuild_vector_store_from_vault() -> int:
     crash leaves the old one in use.
 
     Each keeps its document's id, so removing the document finds it. The copy of a document the person removed is
-    left out: Remove all kept those in ``raw`` before 5.6, and a copy they edited stays there. A document added
+    left out: Remove all kept those in ``raw`` before 5.6, and a copy they edited stays there. So is one that came
+    with a backup and is marked as such (``vault_copies_for_a_backup``). A document added
     while this runs stays in search. Returns how many documents the index has: 0 when there are none at all."""
     from row_bot import earlier_indexes
     from row_bot.document_index import (
@@ -1257,20 +1335,11 @@ def rebuild_vector_store_from_vault() -> int:
     names = _strict_names(PROCESSED_FILES_PATH) - {str(row["original_name"]) for row in everything} - unfinished
     by_copy = {copy: name for name in names if (copy := _vault_name(name, names))}
 
-    def was_removed(path: pathlib.Path) -> bool:
-        """Whether this is the copy a removal left here, and not one the person has put here since."""
-        asked, content_hash, shared = left_behind.get(path.name.casefold(), (0.0, None, False))
-        if path.name in by_copy and not shared:
-            return False  # The one listed document with this name; a file moved here keeps its old dates.
-        if content_hash and _hash_file(path) != content_hash:
-            return False
-        info = path.stat()
-        return max(getattr(info, "st_birthtime", info.st_ctime), info.st_mtime) < asked
-
     own_files = [path for path in sorted(raw_dir.iterdir() if raw_dir.is_dir() else (),
                                          key=lambda item: item.name.casefold())
                  if path.is_file() and path.suffix.lower() in DocumentLoader.supported_file_types
-                 and path.name not in recorded and path.name not in removed and not was_removed(path)]
+                 and path.name not in recorded and path.name not in removed
+                 and not _left_by_a_removal(path, left_behind, by_copy) and not _marked_removed(path)]
     # In search without a record: read from the vault by a rebuild on another computer, say.
     known = {str(row["document_id"]) for row in records} | {job.id for job in service.list_jobs()}
     entries = read_corpus_manifest(DOCUMENT_INDEX_DIR)["documents"]
@@ -1420,7 +1489,7 @@ def rebuild_vector_store_from_vault() -> int:
         for path in own_files:
             content_hash = _hash_file(path)
             try:
-                metadata = json.loads((raw_dir / ".metadata" / f"{path.name}.json").read_text(encoding="utf-8"))
+                metadata = json.loads(_raw_details(path).read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 metadata = None
             called = metadata.get("original_name") if isinstance(metadata, dict) else None

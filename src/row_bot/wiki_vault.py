@@ -169,6 +169,13 @@ def _vaults_known() -> list[pathlib.Path]:
     return list({os.path.normcase(path): pathlib.Path(path) for path in (cfg["vault_path"], *past)}.values())
 
 
+def raw_folders(data_dir: pathlib.Path) -> list[pathlib.Path]:
+    """The folders for documents' copies in the vaults that are inside *data_dir*, in use or used before."""
+    inside = os.path.normcase(os.path.abspath(data_dir)) + os.sep
+    return [folder / "raw" for folder in _vaults_known()
+            if os.path.normcase(os.path.abspath(folder)).startswith(inside)]
+
+
 def _vaults_written() -> list[pathlib.Path]:
     """Those that are there and have files Row-Bot wrote."""
     return [folder for folder in _vaults_known() if (folder / "wiki" / ".row-bot-ownership.json").is_file()]
