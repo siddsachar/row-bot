@@ -1274,7 +1274,7 @@ def _save_watermark(thread_id: str, watermark: dict) -> None:
 
     encoded = json.dumps(watermark, sort_keys=True, separators=(",", ":"))
     try:
-        with closing(sqlite3.connect(threads.DB_PATH, timeout=30)) as conn, conn:
+        with closing(threads.open_to_write(timeout=30)) as conn, conn:
             # Neither updated_at nor client_revision moves: the conversation did not change.
             conn.execute(
                 "UPDATE thread_meta SET memory_extraction_json = ? "

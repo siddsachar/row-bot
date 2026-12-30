@@ -3379,6 +3379,10 @@ const CATALOG: Record<string, Entry> = {
     'Needs more chats like this to test again.',
     'none',
   ],
+  learning_change_source_gone: [
+    'What this was learned from is gone: its chats were deleted or left out of Learning, or Learning’s data was deleted. It stays off.',
+    'none',
+  ],
   learning_skill_changed_in_use: [
     'The skill changed after this change went in, so Undo would remove those later changes too. Change the skill in Skills instead.',
     'none',

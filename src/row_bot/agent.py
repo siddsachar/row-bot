@@ -2606,8 +2606,12 @@ def _gather_turn_context_values(messages: list, *, shown_skill_ids: frozenset[st
         memories, recall_block = _turn_recall(messages, max_tokens)
     except Exception as exc:
         logger.debug("Auto-recall failed (non-fatal): %s", what_failed(exc))
+    from row_bot.schedule_zones import is_bare_utc, local_zone_name
+
+    zone = local_zone_name()
     return TurnContextValues(
         now=now,
+        zone="" if is_bare_utc(zone) else zone,
         fields=tuple(fields),
         skills=tuple(skills),
         memories=tuple(memories),
@@ -5067,9 +5071,11 @@ def _prepare_agent_request(
 # 28 Oct): models that batch tool calls (GPT) often work in silence. It's added to this request only, at its
 # end: never stored, never in the cached prefix, and marked so Learning's capture can tell it apart. A
 # command-line run gets none: no one reads its lines, and a line sent alone costs another model call (the
-# airline A/B, 19 Nov: without the note, the same score in 16% fewer turns).
+# airline A/B, 19 Nov: without the note, the same score in 16% fewer turns). A model that leaves two unanswered
+# works on without a third: it isn't going to answer, and each one costs tokens and thought.
 SILENT_ROUNDS = 3
 _SILENT_AGAIN = 5
+_SILENT_NOTES = 2
 PROGRESS_NOTE = ("Row-Bot note, not from the person: you've worked through several tools without a word to the "
                  "person. Say in one short line what you found and what's next, in the same reply as your next "
                  "tool call.")
@@ -5279,6 +5285,8 @@ def _with_progress_note(messages: list, conversation: list) -> list:
                                         additional_kwargs={"ephemeral": True, "row_bot_note": "empty_reply"})]
     rounds = _silent_rounds(conversation)
     if rounds < SILENT_ROUNDS or (rounds - SILENT_ROUNDS) % _SILENT_AGAIN:
+        return messages
+    if rounds >= SILENT_ROUNDS + _SILENT_NOTES * _SILENT_AGAIN:
         return messages
     from row_bot.prompts import in_a_command_line_run
 

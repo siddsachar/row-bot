@@ -39,6 +39,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   one being recalled until you check it. Until then the model only hears that something is held when it searches your
   memories, never the memory's name or words. You still see it in Knowledge, and can ask for it to be changed or deleted
   by its name.
+- **Dates that say when they are** - a birthday or renewal in For you says "in 3 days", counted to the day itself, also
+  after **Not now**. **Open memory** opens that memory, not the whole list. A morning brief written in plain sentences
+  shows its words.
 - **Forget what a chat taught** - a chat's **⋯** menu has **Forget what Row-Bot learned from this chat…**. It counts
   the memories before you decide, and you can bring them back for 30 days or delete the copy sooner. Some memories
   saved before 5.6 don't record their chat, and the review says how many. The chat itself, earlier backups and notes you
@@ -73,6 +76,11 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **No false warning under the Markdown copy** - Settings › Memory & documents no longer asks you to choose the folder
   again each time you open it. On this computer it says whether edits of yours wait to be synced, and the number of
   articles counts those Row-Bot wrote, without its own lists or notes of yours in the same folder.
+- **A moved vault folder is never made again empty** - with the folder missing, saving a memory made a new empty one
+  under the old name, and the warning went away. Row-Bot now writes nothing there, keeps the warning, and writes
+  what waited once the folder is back or you choose where it is now.
+- **Settings save while Row-Bot works** - a switch pressed after a document had been read or a memory saved in the
+  background was refused with "Settings changed after you opened them". Only a setting someone changed says that now.
 - **What you write in the Markdown copy stays** - after **Sync vault edits**, the next export could replace text you
   had written in an article. Your text now stays. An article with an edit Row-Bot can't save is left exactly as you
   wrote it, not synced, and the sync says why.
@@ -108,15 +116,22 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   pages".
 - **Documents take half the space** - Row-Bot no longer keeps a second copy of each document it has finished reading.
   Copies left by earlier versions show in Settings › Storage › **Document copies**: **Set aside** keeps them 30 days
-  with **Put back**, then deletes them.
-- **Removed documents are really gone after 30 days** - when you remove a document, Row-Bot deletes its copy of the file
-  30 days later, and the copy in your wiki vault unless you edited it. **This also covers documents you removed before
+  with **Put back**, then deletes them. The second name Row-Bot gave each document's file while finishing it goes too.
+- **Removed documents are really gone after 30 days** - when you remove a document, Row-Bot deletes every copy it made
+  of the file 30 days later, and the copy in your wiki vault unless you edited it. **This also covers documents you removed before
   this update**: earlier versions kept those copies for good, and now their 30 days start when you update. A damaged
   list of your documents that Row-Bot set aside goes the same way, and so does an earlier search index, unless it has
   the last text of a document you didn't remove. That one stays until you delete it in Settings › Storage, and until
   then it can also have text of documents you did remove. Rebuilding the document index brings back the documents it
   can; once they are all back, the old index goes after 30 days too. To keep a file, copy it somewhere else within
   those 30 days; to delete copies sooner, use Settings › Storage.
+- **A restart no longer leaves a document hanging** - reading that Row-Bot's closing interrupted says so at once, with
+  **Start reading** to go on, and documents added after a start no longer wait a minute and a half. A waiting upload
+  says what it waits for.
+- **An edited article holds no document up** - when an article you changed in your wiki vault waits for you, new
+  documents are finished all the same.
+- **No second copies left behind** - with the wiki vault on, documents that were only made searchable kept their
+  working copy. It now goes like the others.
 - **Removed documents stay out of search** - with the wiki vault on, rebuilding the document index could bring back
   documents you had removed, or keep one you removed afterwards. If you use the wiki vault and rebuilt the document
   index before 5.6, rebuild it once more: documents you removed since then leave search.
@@ -346,6 +361,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Suggested apps that are the right ones** - name an app in a chat and the card offers only that app's own way to
   connect, never look-alikes from other people. If a service has no app of its own, the card says so and offers at most
   two well-kept community servers, marked "Not made by" that service, and none for money, email, files or accounts.
+  Ask for your Revolut balance, and it says that the bank offers no app Row-Bot can connect. A community server's card
+  always says who made it, and one named after a well-known bank, broker, wallet or payment company says that the
+  company didn't, in Settings › Apps too.
   When an app doesn't say it can do what you asked, Row-Bot tells you so and points to its browser.
   Everyday words stay words: "send a plain text email" offers your email, not the app called Plain.
 - **Ask in your own words** - "what's on my calendar tomorrow", "post an update in our team chat" or "email Sam
@@ -377,8 +395,11 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   ID, so a service that refuses unnamed programs, such as Algolia, now connects.
 - **Large apps install and start** - DBHub and Firebase now install, big apps install in about half the time, and
   setup shows progress with **Stop** while an app installs or checks its files before it starts.
+- **Setup asks for what an app needs** - DBHub asks for your database's address before it starts, and keeps it in the
+  system keychain because it can hold a password. Google Analytics asks for its credentials file.
 - **Removing an app frees its space** - **Remove** deletes the package downloaded for the app, and folders no app uses
-  any more are cleared a day later.
+  any more are cleared a day later. What npm and uv kept goes with the last app that used it, **Settings › Storage**
+  has a line for **Apps**, and **Remove** also works while an app's setup waits for you.
 - **An app's card always has a way on** - a card that can't load its app says so with **Open in Apps** and **Try
   again**, and an app still starting says **Connecting…**. The apps screens say what each approval level does to a
   change.
@@ -415,6 +436,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Chat at once with a server you just added** - a first message to a model Row-Bot has not checked yet waits for the
   check instead of being refused, and the server shows everywhere without a reload. **Tool calling: On** or **Off** now
   counts over what the check saw.
+- **Use any model on your own server** - when a server lists several models, the catalog in Settings › Models says which
+  ones are **Not checked yet**. You can star one or make it your main model, and **Check** checks just that one.
 - **A clearer first run** - choosing a model at first run opens your first chat with one suggestion, "What can you do
   for me?", and Setup Center says "Every area is optional." The **On this computer** card names Ollama only when it is
   installed or running.
@@ -527,6 +550,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **No change used on a test too small to tell** - Learning no longer marks a change Ready, or uses it by itself, when
   its test came from too few chats: it shows **Too small a test to tell**, and is tested again as you do more work
   like it.
+- **Turn a lesson on again** - a lesson or way of working you turned off can go back into use with the test it passed,
+  with **Turn on again**. When the chats it was learned from are gone, it says so and stays off.
 - **Hugging Face stays signed in** - when Hugging Face is busy or failing, Learning keeps your sign-in, and the
   training run can be tried again.
 - **Learning's monthly limit counts every cloud model** - including the ones Ollama runs in its own cloud. With **No
@@ -545,8 +570,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   says it wasn't compared with your budget.
 - **"Show me pictures" shows the products** - after Row-Bot finds products, asking to see pictures draws the product
   cards again with their photos.
-- **A drawing is never a payment approval** - a button such as Approve or Pay that a reply draws next to an amount has
-  a line under it: "Drawn by the model in its reply. Payments are approved only on Row-Bot's own card."
+- **A drawing is never a payment approval** - a button such as Approve, Pay, Send or Buy that a reply draws with an
+  amount has a line under it: "Drawn by the model in its reply. Payments are approved only on Row-Bot's own card." The
+  amount counts however it is drawn, also in a chart or table or with its currency beside it.
 - **Pause payments from a chat** - with the Payments preview on, ask Row-Bot to stop all payments and it pauses them,
   as **Pause payments** in Settings › Payments does. Only you can resume them, there.
 
@@ -629,6 +655,11 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   Before, the earlier version stayed open, or opened again, until you quit it once more. If Row-Bot can't be closed,
   the installer says so and changes nothing. Windows' Apps list shows the right version after a background update too.
   On Linux, `install.sh` says when an earlier Row-Bot is still running.
+- **A project's own browser tests** - commands Row-Bot runs no longer point Playwright at Row-Bot's own browsers, so
+  your project's tests find the ones installed for them. A folder you chose yourself is kept.
+- **Fewer interruptions from Row-Bot's own checks** - a reply that only describes a file your program writes no longer
+  gets a second turn saying the file isn't there. A model that twice doesn't say what it's doing isn't asked a third
+  time.
 - **Links that land where they say** - in the command palette, "Toggle Context" is now **Conversation details**, and
   the **End-of-day wrap** has a time picker for the end of your day.
 - **Fewer "isn't responding" errors** - on a very busy computer, Row-Bot waits longer before an action gives up.
@@ -638,6 +669,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   before it replaces it. Before, the earlier one went on with the new version's files, and its chats and settings
   failed. On every system, opening a newly installed Row-Bot while an earlier one still runs asks to restart into the
   new one. If you drag the new app into Applications yourself, quit Row-Bot before you replace the app.
+- **Background programs in more places** - on an old Linux kernel, and in some containers, starting a server failed
+  at once with exit code 126 and no reason. It now starts, after the same approval as before, and Row-Bot says that it
+  isn't isolated there: a program that detaches itself can keep running after you stop it.
 - **An invitation on its own** - `row-bot access invite` prints only the invitation.
 - **File edits on Fedora and other SELinux systems** - on Linux with SELinux, Row-Bot refused every file edit, and
   some of its own settings, because of the label SELinux puts on each file. Edits now save; a file whose label was set
@@ -645,6 +679,10 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **`row-bot run` keeps its recordings, and a Stop is final** - a recording still running when a `row-bot run` task
   ends is saved before the command exits; it waits up to 15 seconds, and Ctrl+C skips the wait. After a Stop or the
   run's time limit, Row-Bot no longer asks the model again or sends an answer that came after it.
+- **`row-bot run` commits when Git has no name** - a Hands-off run whose task asks for a commit left its work
+  uncommitted on a computer where Git has no name and email. It now makes that commit as "Row-Bot" with a placeholder
+  address, and says so in its answer and in `summary.json`. A name Git already has is always used, and Git's settings
+  don't change. Chats and workflows never do this.
 
 ### Privacy
 
@@ -661,6 +699,10 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   own browser no longer signs itself in to the Microsoft account Windows or Edge uses.
 - **Cua sends no usage data** - computer use always runs the Cua Driver with its own usage reporting and update check
   off.
+- **A deleted chat's words leave the disk space too** - Row-Bot now overwrites what a deleted chat leaves in its chat
+  database, about half a minute after you delete it, or the next time it's idle when there is a lot. The first idle time
+  after the update does it for chats you deleted before 5.6. If that database is larger than 256 MB, small pieces
+  of deleted chats can stay in it. Backups and other copies you made still hold deleted chats.
 - **Google's data stays out of Learning** - once Google results come into a chat, nothing more from that chat goes to
   Learning, and what Learning kept from such chats before 5.6 is deleted.
 

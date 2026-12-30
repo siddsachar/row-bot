@@ -68,7 +68,7 @@ def _connect() -> Iterator[sqlite3.Connection]:
     from row_bot import threads
 
     threads._ensure_thread_db()
-    connection = sqlite3.connect(threads.DB_PATH)
+    connection = threads.open_to_write()
     connection.row_factory = sqlite3.Row
     try:
         with connection:

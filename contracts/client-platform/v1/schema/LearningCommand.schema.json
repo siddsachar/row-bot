@@ -152,6 +152,7 @@
         "not_now_change",
         "dont_suggest_change",
         "edit_change",
+        "turn_on_change",
         "test_lesson",
         "delete_lesson",
         "undo_method",

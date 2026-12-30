@@ -652,7 +652,8 @@ class DocumentJobService:
             # Keep in Knowledge (H2): the chat a batch was kept from, and "search" when its documents are only
             # made searchable. '' is any batch from before, or read in full.
             for table, column in (("document_batch_admissions", "source_conversation_id"),
-                                  ("document_batch_admissions", "read_depth"), ("document_records", "read_depth")):
+                                  ("document_batch_admissions", "read_depth"), ("document_records", "read_depth"),
+                                  ("document_batch_admissions", "stop_reason")):  # Why Row-Bot paused the batch.
                 if column not in {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}:
                     conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
             integrity = conn.execute("PRAGMA quick_check").fetchone()[0]
@@ -899,7 +900,7 @@ class DocumentJobService:
                 raise DocumentJobError("Document processing proof unavailable")
             uuid.UUID(proof["processing_command_id"])
             validate()
-            conn.execute("UPDATE document_batch_admissions SET state='authorized',processing_command_id=?,processing_owner_id=?,conversation_id=?,policy_digest=?,source_digest=?,authority_digest=?,read_depth=? WHERE batch_id=?",
+            conn.execute("UPDATE document_batch_admissions SET state='authorized',processing_command_id=?,processing_owner_id=?,conversation_id=?,policy_digest=?,source_digest=?,authority_digest=?,read_depth=?,stop_reason='' WHERE batch_id=?",
                 (proof["processing_command_id"],proof["processing_owner_id"],proof["conversation_id"],proof["policy_digest"],proof["source_digest"],proof["authority_digest"],proof.get("depth",""),batch_id))
             conn.execute("UPDATE document_batches SET status='queued',pause_requested=0,updated_at=? WHERE id=?",(self._now(),batch_id))
             validate()
@@ -1789,10 +1790,10 @@ class DocumentJobService:
         searchable record is saved and whose removal isn't under way; a failed, paused or unfinished job keeps
         it for its retry. Called once the parser's snapshot is closed (Windows holds it open while parsing).
 
-        Two more guards, since it deletes. The kept source must be there, whole: the document's saved copy and,
-        with the vault on, the vault's copy, each with the size and hash the job recorded; otherwise the
-        folder stays. And only a real folder directly in ``work``, holding no link or junction, is deleted:
-        nothing is followed, and nothing outside ``work`` can be reached.
+        Two more guards, since it deletes. The document's saved copy must be there, whole, with the size and hash
+        the job recorded; otherwise the folder stays. (The vault may have none: only a document read in full gets
+        one, and it can wait for the vault's folder.) And only a real folder directly in ``work``, holding no link
+        or junction, is deleted: nothing is followed, and nothing outside ``work`` can be reached.
         """
         with self._write_lock:
             try:
@@ -1812,9 +1813,8 @@ class DocumentJobService:
             if not self._plain_folder(folder):
                 logger.warning("A finished document's processing folder holds a link, so it stays")
                 return False
-            missing = self._kept_source_missing(job)
-            if missing:
-                logger.warning("A finished document's processing copy stays: its %s copy isn't whole", missing)
+            if not self._saved_source_whole(job):
+                logger.warning("A finished document's processing copy stays: its saved copy isn't whole")
                 return False
             try:
                 shutil.rmtree(folder)
@@ -1835,25 +1835,13 @@ class DocumentJobService:
                 return False
         return True
 
-    def _kept_source_missing(self, job: DocumentJob) -> str:
-        """Which kept copy of a finished document isn't whole ("" when both are): its saved copy in ``completed``
-        and, with the vault on, the vault's copy in ``raw``."""
-        kept = [("saved", self.completed_root / job.id / job.stored_name)]
+    def _saved_source_whole(self, job: DocumentJob) -> bool:
+        path = self.completed_root / job.id / job.stored_name
         try:
-            from row_bot import wiki_vault
-
-            if wiki_vault.is_enabled():
-                kept.append(("vault", wiki_vault.get_vault_path() / "raw" / job.stored_name))
-        except Exception:
-            return "vault"
-        for name, path in kept:
-            try:
-                if (path.is_symlink() or not path.is_file() or path.stat().st_size != job.size_bytes
-                        or self._source_hash(path) != job.content_sha256):
-                    return name
-            except OSError:
-                return name
-        return ""
+            return (not path.is_symlink() and path.is_file() and path.stat().st_size == job.size_bytes
+                    and self._source_hash(path) == job.content_sha256)
+        except OSError:
+            return False
 
     def mark_completed(self, job_id: str, *, validate: Callable[[], None] | None = None) -> DocumentJob:
         initial = self.get_job(job_id)
@@ -1890,10 +1878,11 @@ class DocumentJobService:
                 completed = self._completed_source(job, validate=authority) if validate is not None else self._completed_source(job)
                 if job.status != "completed":
                     self.raise_if_cancelled(job_id)
-                if job.status == "completed" and not job.error_code and self._record_is_current(job, completed):
-                    return job
-                return (self._publish_job_record(job, "completed", completed, validate=authority) if validate is not None
-                        else self._publish_job_record(job, "completed", completed))
+                if not (job.status == "completed" and not job.error_code and self._record_is_current(job, completed)):
+                    job = (self._publish_job_record(job, "completed", completed, validate=authority)
+                           if validate is not None else self._publish_job_record(job, "completed", completed))
+                self._drop_second_names(job.id, completed)
+                return job
             except DocumentCancelled:
                 raise
             except Exception as exc:
@@ -1902,6 +1891,15 @@ class DocumentJobService:
                 authority()
                 self._record_finalization_failure(job_id, exc)
                 raise
+
+    def _drop_second_names(self, job_id: str, kept: pathlib.Path) -> None:
+        """The name finishing gave the saved source, for a finish that is interrupted, goes once it is finished."""
+        from row_bot import document_copies
+
+        try:
+            document_copies.drop_second_names(job_id, kept)
+        except OSError as error:
+            logger.warning("A finished document's second name stays until the next sweep (%s)", type(error).__name__)
 
     def _record_is_current(self, job: DocumentJob, source: pathlib.Path) -> bool:
         if self._saved_source(job.staged_path) != source.absolute() or not job.searchable_at or not job.completed_at:
@@ -2153,6 +2151,37 @@ class DocumentJobService:
             after = os.stat(destination, dir_fd=descriptor, follow_symlinks=False)
             if (before.st_dev, before.st_ino) != (after.st_dev, after.st_ino):
                 raise DocumentJobError("Document retry work changed; retained for review")
+
+    def stop_batch(self, batch_id: str, reason: str) -> None:
+        """Row-Bot itself pauses a batch added in the app, until the person starts it again; its page says why."""
+        with self._write_lock, contextlib.closing(self._connect()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            self._stop_batch_in_connection(conn, batch_id, reason)
+            conn.commit()
+
+    def _stop_batch_in_connection(self, conn: sqlite3.Connection, batch_id: str, reason: str) -> None:
+        stopped = conn.execute("UPDATE document_batches SET status='paused',pause_requested=1,updated_at=? WHERE id=? "
+                               "AND status IN ('queued','running')", (self._now(), batch_id)).rowcount
+        if stopped:
+            conn.execute("UPDATE document_batch_admissions SET stop_reason=? WHERE batch_id=?", (reason, batch_id))
+            logger.info("Reading documents stopped (%s); it goes on once the person starts it again", reason)
+
+    def begin_alone(self) -> int:
+        """What an ended process left, once this one holds the queue's process lock: nobody else works on it.
+
+        Its lease ends now rather than when it runs out. An approval belongs to the run it was given in, so what
+        was being read stops here, at once and with its reason, for the person to start again.
+        """
+        with self._write_lock, contextlib.closing(self._connect()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("DELETE FROM document_worker_leases")
+            waiting = [] if self.processing_policy_resolver is not None else conn.execute(
+                "SELECT id FROM document_batches WHERE id LIKE 'client~_%' ESCAPE '~' "
+                "AND status IN ('queued','running') AND cancel_requested=0").fetchall()
+            for row in waiting:
+                self._stop_batch_in_connection(conn, row["id"], "restarted")
+            conn.commit()
+        return len(waiting)
 
     def pause_batch(self, batch_id: str, paused: bool = True, *, expected_snapshot: dict | None = None,
                     validate: Callable[[], None] | None = None) -> DocumentBatch:
@@ -2413,8 +2442,8 @@ class DocumentJobService:
                 if str(batch["id"]).startswith("client_"):
                     try:
                         self._processing_admission_in_connection(conn,batch["id"])
-                    except Exception:
-                        conn.execute("UPDATE document_batches SET status='paused',pause_requested=1 WHERE id=?",(batch["id"],))
+                    except Exception as error:
+                        self._stop_batch_in_connection(conn, batch["id"], stop_reason(error))
                         continue
                 while True:
                     queued = conn.execute(
@@ -2868,6 +2897,16 @@ class DocumentJobService:
             file_replace.remove_tree(path)
 
 
+def stop_reason(error: Exception, *, finishing: bool = False) -> str:
+    """Why an approved batch can't go on: what it was approved with changed, the approval itself ended or, while
+    *finishing* it, search over what was read couldn't be brought up to date."""
+    if getattr(error, "code", "") == "document_processing_policy_changed":
+        return "changed"
+    refused = getattr(error, "code", "") or (
+        isinstance(error, DocumentJobError) and not isinstance(error, _KnowledgeNotSaved))
+    return "approval" if refused or not finishing else "saving"
+
+
 class _SupervisorProcessLock:
     def __init__(self, path: pathlib.Path) -> None:
         self.path = path
@@ -2876,12 +2915,11 @@ class _SupervisorProcessLock:
     def acquire(self) -> bool:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.handle = self.path.open("a+b")
-        self.handle.seek(0)
-        if self.handle.read(1) == b"":
-            self.handle.seek(0)
-            self.handle.write(b"0")
-            self.handle.flush()
         try:
+            # Its size, not its byte: Windows refuses to read a byte another process has locked.
+            if os.fstat(self.handle.fileno()).st_size == 0:
+                self.handle.write(b"0")
+                self.handle.flush()
             if os.name == "nt":
                 import msvcrt
 
@@ -2924,6 +2962,7 @@ class DocumentSupervisor:
         self._wake = threading.Event()
         self._thread: threading.Thread | None = None
         self._process_lock = _SupervisorProcessLock(service.root / "supervisor.lock")
+        self.waits = False  # Another Row-Bot process, usually one that is closing, still works on the queue.
 
     @property
     def running(self) -> bool:
@@ -2933,15 +2972,21 @@ class DocumentSupervisor:
         if self.running:
             return False
         if not self._process_lock.acquire():
-            logger.info("Document supervisor already owns the process lock")
+            if not self.waits:
+                logger.info("Another Row-Bot process still works on the document queue; this one waits for it")
+            self.waits = True
             return False
+        self.waits = False
         try:
+            stopped = self.service.begin_alone()
             recovery = self.service.recover_unfinished()
         except BaseException:
             self._process_lock.release()  # Kept, no later start could ever take it.
             raise
         if any(recovery.values()):
             logger.info("Recovered unfinished document ingestion: %s", recovery)
+        if stopped:
+            _notify_reading_stopped()
         self._thread = threading.Thread(
             target=self._run,
             daemon=True,
@@ -3062,7 +3107,7 @@ class DocumentSupervisor:
                     if cancelled():
                         continue
                     batch = self.service.finalize_batch(batch_id, **strict)
-            except Exception:
+            except Exception as error:
                 logger.warning(
                     "Document batch final consistency refresh failed for %s",
                     batch_id,
@@ -3071,9 +3116,16 @@ class DocumentSupervisor:
                 if not cancelled():
                     # Resume is explicit approval to retry failed projection
                     # work; completed source/extraction jobs are not repeated.
-                    self.service.pause_batch(batch_id)
+                    if batch_id.startswith("client_"):
+                        self.service.stop_batch(batch_id, stop_reason(error, finishing=True))
+                    else:
+                        self.service.pause_batch(batch_id)
                 continue
             _notify_batch_complete(self.service, batch)
+
+
+class _KnowledgeNotSaved(DocumentJobError):
+    """What was read is saved, but search over it couldn't be brought up to date."""
 
 
 def _finalize_shared_knowledge_indexes(*, cancelled: Callable[[], bool] | None = None, validate: Callable[[], None] | None = None) -> bool | None:
@@ -3082,13 +3134,26 @@ def _finalize_shared_knowledge_indexes(*, cancelled: Callable[[], bool] | None =
     outcome = kg.repair_projections(max_entities=1000, cancelled=cancelled, **({"validate":validate} if validate is not None else {}))
     if cancelled is not None and cancelled():
         raise DocumentCancelled("Document projection finalization cancelled")
-    if outcome["failures"]:
-        raise DocumentJobError("Saved document knowledge needs projection repair; resume the batch to retry")
-    if outcome["pending"]["semantic"] or (outcome["wiki_enabled"] and outcome["pending"]["wiki"]):
+    # An article that can't be written now is the vault's own matter: it stays waiting there, Settings says so, and the
+    # document is finished without it.
+    vault_waits = "wiki_projection_incomplete" in outcome["failures"]
+    if set(outcome["failures"]) - {"wiki_projection_incomplete"}:
+        raise _KnowledgeNotSaved("Saved document knowledge needs projection repair; resume the batch to retry")
+    if outcome["pending"]["semantic"] or (outcome["wiki_enabled"] and outcome["pending"]["wiki"] and not vault_waits):
         return False
     # Obsolete generation cleanup has its own truthful pending status. It does
     # not invalidate the complete current document knowledge projections.
     return None
+
+
+def _notify_reading_stopped() -> None:
+    try:
+        from row_bot.notifications import notify
+
+        notify("Documents", "Reading your documents stopped when Row-Bot closed. Go on in Knowledge › Documents.",
+               toast_type="warning", source="documents", requested=True)
+    except Exception:
+        logger.debug("The notice that reading stopped was skipped", exc_info=True)
 
 
 def _notify_batch_complete(service: DocumentJobService, batch: DocumentBatch) -> None:
@@ -3125,10 +3190,18 @@ def ensure_document_supervisor(
             _supervisor.start()
         elif not _supervisor.running:
             _supervisor.start()
-        return _supervisor
+        supervisor = _supervisor
+    if getattr(supervisor, "waits", False):
+        _open_queue_later(service)
+    return supervisor
+
+
+def queue_waits_for_another_process() -> bool:
+    return bool(getattr(_supervisor, "waits", False))
 
 
 _QUEUE_RETRY_SECONDS = 30.0
+_PROCESS_RETRY_SECONDS = 2.0  # A process that closes is gone in seconds.
 _queue_opener: threading.Thread | None = None
 
 
@@ -3148,9 +3221,10 @@ def _open_queue_later(service: DocumentJobService | None = None) -> None:
 
     def keep_trying() -> None:
         while True:
-            time.sleep(_QUEUE_RETRY_SECONDS)
+            time.sleep(_PROCESS_RETRY_SECONDS if queue_waits_for_another_process() else _QUEUE_RETRY_SECONDS)
             try:
-                ensure_document_supervisor(service)
+                if getattr(ensure_document_supervisor(service), "waits", False):
+                    continue
             except (sqlite3.Error, OSError) as error:
                 logger.debug("The document queue still can't be opened: %s", type(error).__name__)
             else:

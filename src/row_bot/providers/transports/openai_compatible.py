@@ -1134,6 +1134,9 @@ def _endpoint_streaming_supported(
         from row_bot.providers.custom import custom_probe_for_model
 
         probe = custom_probe_for_model(endpoint, model_name)
+        if has_tools and probe.get("streaming_tool_calling") is None:
+            # This client may be older than the check (the first run asks the model before it): read the saved one.
+            probe = custom_probe_for_model(str(endpoint.get("provider_id") or ""), model_name) or probe
     except Exception:
         probe = {}
     if probe.get("streaming_ok") is False:

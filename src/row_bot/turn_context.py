@@ -192,24 +192,26 @@ class TurnContextValues:
     """Everything one turn's context is built from, gathered once per turn."""
 
     now: datetime
+    zone: str = ""  # The computer's IANA zone, when it is a place's.
     fields: tuple[ContextField, ...] = ()
     skills: tuple[SkillEntry, ...] = ()
     memories: tuple[dict, ...] = ()
     recall_block: Any = None  # callable(memories) -> str: formats the memories not shown yet
 
 
-def _date_value(now: datetime) -> str:
-    return f"{now.strftime('%A, %B %d, %Y')} UTC{now.isoformat(timespec='minutes')[-6:]}"
+def _date_value(now: datetime, zone: str = "") -> str:
+    return f"{now.strftime('%A, %B %d, %Y')} UTC{now.isoformat(timespec='minutes')[-6:]}{f' {zone}' if zone else ''}"
 
 
-def date_time_line(now: datetime, *, with_date: bool) -> str:
+def date_time_line(now: datetime, *, with_date: bool, zone: str = "") -> str:
     utc = now.astimezone(timezone.utc)
     if with_date:
         # The UTC offset and the time in UTC: a model that needs UTC (a date search) never reaches
-        # for a tool, which in a workflow would wait for an approval.
+        # for a tool, which in a workflow would wait for an approval. The zone's name: from "UTC+00:00"
+        # alone it set a Londoner's workflow in UTC, an hour late in summer.
         return (
             f"Current date and time: {now.strftime('%A, %B %d, %Y at %I:%M %p')}, "
-            f"UTC{now.isoformat(timespec='minutes')[-6:]} ({utc.strftime('%Y-%m-%d %H:%M')} UTC)."
+            f"{f'{zone}, ' if zone else ''}UTC{now.isoformat(timespec='minutes')[-6:]} ({utc.strftime('%Y-%m-%d %H:%M')} UTC)."
         )
     return f"Current time: {now.strftime('%I:%M %p')} ({utc.strftime('%Y-%m-%d %H:%M')} UTC)."
 
@@ -290,9 +292,10 @@ def _render_skills(entries: Sequence[SkillEntry], shown: frozenset[str]) -> tupl
 def render(values: TurnContextValues, baseline: Baseline) -> tuple[str, dict[str, Any]]:
     """The block's text and the comparison data to keep with it."""
     full = baseline.full
-    date_value = _date_value(values.now)
+    date_value = _date_value(values.now, values.zone)
     digests = {"date": _digest(date_value)}
-    lines = [date_time_line(values.now, with_date=full or baseline.fields.get("date") != digests["date"])]
+    lines = [date_time_line(values.now, with_date=full or baseline.fields.get("date") != digests["date"],
+                            zone=values.zone)]
     blocks: list[str] = []
     for item in values.fields:
         digest = _digest(item.text + item.about)

@@ -170,6 +170,8 @@ export function createKnowledgeSessions(
         );
         if (existing) {
           emit({ selected: existing[0], error: '' });
+          // Nothing typed waits in it: show the memory as it is now.
+          if (!retained(existing[1])) void existing[1].load().catch(() => {});
           return;
         }
       }

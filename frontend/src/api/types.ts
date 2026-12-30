@@ -2295,6 +2295,10 @@ export interface ClientTransport {
     body: Wire.ModelVisibilityMutation,
     signal?: AbortSignal,
   ): Promise<Wire.ModelVisibilityState>;
+  checkModel?(
+    body: Wire.ModelCheckRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.ModelCheckState>;
   agentRuntimeSettings?(
     signal?: AbortSignal,
   ): Promise<Wire.AgentRuntimeSettingsState>;

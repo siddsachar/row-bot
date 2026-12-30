@@ -219,7 +219,7 @@ def delete_design(service: Any, conversation_id: str, binding_id: str, *,
         service.projection.publish(conversation, "resource.changed", {"revision": str(snapshot.revision)})
     # A conversation still naming the design as its old-style design would be
     # swept away at the next start once the design's file is gone.
-    with closing(sqlite3.connect(threads.DB_PATH)) as connection, connection:
+    with closing(threads.open_to_write()) as connection, connection:
         connection.execute("UPDATE thread_meta SET project_id = '' WHERE project_id = ?", (design,))
     receipt = {"conversation_id": conversation_id,
                "revision": str(revision or service._metadata(conversation_id)["client_revision"]),

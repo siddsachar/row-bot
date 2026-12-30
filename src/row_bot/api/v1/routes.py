@@ -470,6 +470,7 @@ _STATUS.update(
         "learning_skill_changed": 409,
         "learning_skill_changed_in_use": 409,
         "learning_change_needs_more_work": 409,
+        "learning_change_source_gone": 409,
         "learning_method_changed": 409,
         "learning_question_changed": 409,
         "learning_hugging_face_unavailable": 409,
@@ -11076,6 +11077,21 @@ def create_router(
         except ValueError as exc:
             raise ProtocolError(str(exc), 422) from None
         return await respond(request, dto.ModelVisibilityState, result.as_dict())
+
+    @router.post("/settings/models/check")
+    async def models_check(request: Request) -> JSONResponse:
+        # The person pressed Check on one model of a server they added. It runs in the background, and the
+        # models topic tells every open page when it ended.
+        current = await session(request, lane="mutation")
+        body = await _body(request, dto.ModelCheckRequest, 2048)
+        from row_bot.providers.custom import start_check
+
+        await call(dispatch_validation(request, current))
+        if not await call(start_check, body.model_ref):
+            raise ProtocolError("model_configuration_unavailable", 409)
+        return await respond(
+            request, dto.ModelCheckState, {"model_ref": body.model_ref}
+        )
 
     @router.get("/settings/models/agents")
     async def models_agent_settings(request: Request) -> JSONResponse:

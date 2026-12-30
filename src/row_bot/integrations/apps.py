@@ -22,7 +22,7 @@ import unicodedata
 from typing import Any, TypeVar
 from urllib.parse import urlsplit
 
-from row_bot.integrations import inputs, pack
+from row_bot.integrations import inputs, money, pack
 
 T = TypeVar("T")
 _FIRST_READ = threading.RLock()  # One for all of them: each is worked out from others.
@@ -169,6 +169,9 @@ class App:
     # Hosts where customers can put a server of their own, by path or query ("api.salesforce.com"). There, only an
     # address of ``ways`` is this app's, exactly as written.
     shared_hosts: tuple[str, ...] = ()
+    # A well-known bank, broker, wallet or payment company with no app Row-Bot can connect: known so that a server
+    # named after it says who didn't make it and a chat offers none, never listed as an app to add.
+    company: bool = False
 
     def ref(self, *, verified: bool = False) -> dict:
         """The small public identity carried by every entry of this app."""
@@ -268,6 +271,17 @@ def _app(row: dict) -> App:
                   "local_check": tuple(sorted((row.get("local_check") or {}).items()))})
 
 
+def _company(row: dict) -> App:
+    """One of ``companies`` in ``apps.json``: a name, what it is ("bank") and the domains it runs."""
+    row = dict(row)
+    kind, domains = row.pop("kind"), tuple(row.pop("domains"))
+    if not kind or not domains:
+        raise ValueError("invalid_app_catalog: " + str(row.get("id")))
+    return App(**{"ordinary_name": False, **row}, publisher=row["name"], category="finance", summary=f"A {kind}.",
+               refs=(), variants=(), domains=domains, docs_url=f"https://{domains[0]}/", company=True,
+               note=f"{row['name']} offers no app Row-Bot can connect.")
+
+
 @_read_once
 def catalog() -> tuple[dict[str, App], dict[str, str]]:
     """Every app by id, and the reviewed reference index (reference -> app id)."""
@@ -275,8 +289,7 @@ def catalog() -> tuple[dict[str, App], dict[str, str]]:
     if raw.get("schema_version") != 2:
         raise ValueError("invalid_app_catalog")
     apps, index, ranks = {}, {}, set()
-    for row in raw["apps"]:
-        app = _app(dict(row))
+    for app in (*(_app(dict(row)) for row in raw["apps"]), *map(_company, raw.get("companies", ()))):
         links = [link for link in (app.docs_url, app.key_url, *app.sources) if link]
         if (not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", app.id) or app.id in apps or app.category not in CATEGORIES
                 or set(app.variants) - set(VARIANTS) or not all(_REF.fullmatch(ref) for ref in app.refs)
@@ -686,6 +699,7 @@ def names(app: App | None) -> list[str]:
 # Words around a name that ask for nothing but the app itself ("connect my Box account").
 _ASKING = frozenset("a account add an app apps connect connection connector for in integration link mcp my of official on "
                     "open plugin please server set the to tool tools up use using with".split())
+_HELD_THERE = frozenset("account accounts card cards deposit statement statements transactions transfer".split())
 _PLACING = frozenset("at from in into my on our using via with".split())
 _FILLER = frozenset("""about and any are back but can did does find from get has have her him his how into its keep last latest make
     more new not now one only our out show some than that their them then there these they this today tomorrow was week
@@ -905,6 +919,8 @@ def _called(app: App, text: str, hit: re.Match, loosely: bool) -> bool:
     after = re.findall(r"\w+", text[hit.end():].casefold())
     if {*before, *after} <= _ASKING:
         return True
+    if app.company:  # "My Chase card", never "ask Chase about lunch" or "hotels in Santander".
+        return money.about(text) or not {*before, *after}.isdisjoint(_HELD_THERE)
     if after[:1] and after[0] in _DETERMINERS or after[:1] == ["of"]:
         return False  # "craft a message", "in front of everyone".
     if hit.group() == app.name and not app.name.islower():

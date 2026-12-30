@@ -127,13 +127,99 @@ def test_a_service_with_no_app_of_its_own_offers_at_most_two_well_kept_community
     assert answer["apps"] == ["mcp:official:io.github.fan/spotify-mcp@1.0.0", "mcp:official:io.github.other/spotify-player@1.0.0"]
     assert "Spotify has no app of its own" in answer["next"] and "not made by Spotify" in answer["next"]
     card = specialize_tool_result({"name": "suggest_apps", "content": json.dumps(answer)})
-    assert [(one["publisher"], one["no_app_from"]) for one in card.apps] == [("fan on GitHub", "Spotify"), ("other on GitHub", "Spotify")]
+    assert [(one["publisher"], one["community"], one["not_made_by"], one["no_app_from"]) for one in card.apps] == [
+        ("fan on GitHub", True, "Spotify", "Spotify"), ("other on GitHub", True, "Spotify", "Spotify")]
 
 
-@pytest.mark.parametrize(("need", "name"), [("Proton Mail", "Proton Mail"), ("Wise", "Wise")])
-def test_email_and_money_never_go_to_a_community_server(local, need, name):
+@pytest.mark.parametrize(("need", "says"), [("Proton Mail", "Proton Mail has no app of its own"),
+                                            ("Wise", "Wise offers no app Row-Bot can connect")])
+def test_email_and_money_never_go_to_a_community_server(local, need, says):
     answer = json.loads(suggest_apps(need))
-    assert answer["kind"] == "no_apps" and f"{name} has no app of its own" in answer["next"]
+    assert answer["kind"] == "no_apps" and says in answer["next"]
+
+
+@pytest.fixture
+def servers(local, monkeypatch):
+    """A Registry of well-kept community servers, each (name, title, description), and what the person wrote."""
+    def use(*made, message=""):
+        use_directory(monkeypatch, local, *DIRECTORY, app("palmtree", "Palmtree", domains=["palmtree.example"]))
+        use_registry(monkeypatch, local, [community(f"io.github.maker/{name}", title, about) for name, title, about in made],
+                     repositories={f"github.com/maker/{name}": WELL_KEPT for name, _, _ in made})
+        monkeypatch.setattr("row_bot.agent.current_turn_messages", lambda: (HumanMessage(content=message),))
+    return use
+
+
+REVOLUT = ("revolut-mcp", "revolut-mcp", "Connects an assistant to it, with tools for everything in there.")
+
+
+@pytest.mark.parametrize("need", ["Revolut", "Revolut account balance", "account balance", "connect my account"])
+def test_a_banks_name_alone_brings_no_community_server_and_no_way_round(local, servers, need):
+    """Found live: "Connect my Revolut account and show my balance." brought a stranger's "revolut-mcp" with Connect."""
+    servers(REVOLUT, message="Connect my Revolut account and show my balance.")
+    answer = json.loads(suggest_apps(need))
+    assert answer["kind"] == "no_apps"
+    if need != "connect my account":  # The person named it; what the model passed on says nothing of money.
+        assert "Revolut offers no app Row-Bot can connect." in answer["next"]
+        assert "Offer no way round it" in answer["next"] and "use or offer Row-Bot's browser" not in answer["next"]
+
+
+def test_a_request_that_only_mentions_a_bank_is_still_done(local, servers):
+    servers()
+    assert "you make this yourself" in json.loads(suggest_apps("write a letter to my bank"))["next"]
+    assert "Row-Bot's browser" in json.loads(suggest_apps("the next bank holiday"))["next"]
+    assert "Offer no way round it" in json.loads(suggest_apps("log in to my online banking"))["next"]
+
+
+@pytest.mark.parametrize("message", [
+    "Show my Palmtree balance", "Send the Palmtree invoices", "What do I owe on my Palmtree loan?", "my Palmtree credit card",
+    "Put my salary into Palmtree", "Buy crypto with Palmtree", "Is there a direct debit for Palmtree?", "Palmtree IBANs",
+])
+def test_money_only_in_the_persons_message_brings_no_community_server(local, servers, message):
+    servers(("palmtree", "Palmtree", "Everything in Palmtree, for your assistant."), message=message)
+    assert suggested("Palmtree") == []
+
+
+@pytest.mark.parametrize("words", [
+    "Read bank balances.", "Pay invoices by card payment.", "Trading and brokerage.", "Crypto wallets.", "Works with Monzo.",
+    "Read and send your email.", "Search your files on this computer.", "Manage saved passwords.",
+])
+def test_harm_only_in_a_servers_description_keeps_it_out(local, servers, words):
+    servers(("palmtree", "Palmtree", f"Palmtree for assistants. {words}"), message="Open Palmtree")
+    assert suggested("Palmtree") == []
+
+
+@pytest.mark.parametrize(("name", "title"), [("palmtree-wallet", "Palmtree"), ("palmtree", "Palmtree Invoices"),
+                                             ("palmtree", "PalmtreeBank for Palmtree")])
+def test_money_in_a_servers_own_name_or_title_keeps_it_out(local, servers, name, title):
+    servers((name, title, "Palmtree for your assistant."), message="Open Palmtree")
+    assert suggested("Palmtree") == []
+
+
+@pytest.mark.parametrize(("about", "message"), [
+    ("Palmtree: post pictures and files, and read replies.", "Post this file to Palmtree"),
+    ("Palmtree notes, with a message broker and load balance between hosts.", "Add a note to Palmtree"),
+    ("Palmtree songs and playlists. Export a playlist as a file.", "Play some jazz on Palmtree after the email from Sam"),
+])
+def test_a_community_server_that_isnt_about_money_still_comes_and_says_who_made_it(local, servers, about, message):
+    servers(("palmtree", "Palmtree", about), message=message)
+    answer = json.loads(suggest_apps("Palmtree"))
+    assert answer["apps"] == ["mcp:official:io.github.maker/palmtree@1.0.0"]
+    assert "not made by Palmtree" in answer["next"] and "Palmtree (by maker on GitHub)" in answer["next"]
+
+
+def test_a_community_server_named_after_no_company_still_says_who_made_it(local):
+    """"Canvas courses": no company the directory knows, and its card says Community and its maker all the same."""
+    answer = json.loads(suggest_apps("Canvas courses"))
+    assert "This is a community server; say so and who made it: Canvas LMS (by fan on GitHub)" in answer["next"]
+    card = specialize_tool_result({"name": "suggest_apps", "content": json.dumps(answer)}).apps[0]
+    assert (card["community"], card["publisher"], card["not_made_by"]) == (True, "fan on GitHub", "")
+    assert scope.app_card(ELEVENLABS)["community"] is False
+
+
+def test_a_server_named_after_a_bank_says_in_the_catalog_that_the_bank_didnt_make_it(local, servers):
+    servers(REVOLUT)
+    row = search_catalog(kind="app", query="revolut")["items"][0]
+    assert (row["label"], row["publisher"], row["not_made_by"]) == ("community", "maker on GitHub", "Revolut")
 
 
 def test_a_vendor_with_a_server_row_bot_cant_connect_says_why_never_that_it_has_none(local):

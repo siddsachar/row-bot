@@ -88,6 +88,36 @@ export function readPath(model: unknown, path: string, scope?: Scope): unknown {
   return node;
 }
 
+/** What a Row, Column or List holds: the components named, or one for each item of a list in the data. */
+export function childList(
+  value: unknown,
+  model: DataModel,
+  scope: Scope,
+): { id: string; scope: Scope; key: string }[] {
+  if (Array.isArray(value))
+    return value
+      .filter((id): id is string => typeof id === 'string')
+      .map((id) => ({ id, scope, key: id }));
+  if (value && typeof value === 'object') {
+    const template = value as { path?: string; componentId?: string };
+    if (!template.path || !template.componentId) return [];
+    const items = readPath(model, template.path, scope);
+    if (!Array.isArray(items)) return [];
+    const base =
+      template.path.startsWith('/') || !scope
+        ? template.path.startsWith('/')
+          ? template.path
+          : `/${template.path}`
+        : `${scope.base}/${template.path}`;
+    return items.slice(0, 200).map((_item, index) => ({
+      id: template.componentId!,
+      scope: { base: `${base}/${index}`, index },
+      key: `${template.componentId}:${index}`,
+    }));
+  }
+  return [];
+}
+
 /** A copy of the model with the value at the path; missing objects are made on the way. */
 export function writePath(
   model: DataModel,

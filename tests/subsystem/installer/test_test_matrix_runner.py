@@ -178,7 +178,8 @@ def test_changed_tier_runs_the_quick_checks_a_change_can_fail_anywhere(changed, 
     assert [Path(path).name for path in paths if Path(path).name in whole_tree] == tests
 
 
-def test_client_checks_never_install_and_fail_fast(tmp_path, monkeypatch) -> None:
+def _fake_client_checks(tmp_path, monkeypatch, returncode: int):
+    """The client checks with every command answered *returncode*, and the calls they make."""
     import scripts.run_client_checks as client
 
     frontend = tmp_path / "frontend"
@@ -187,15 +188,31 @@ def test_client_checks_never_install_and_fail_fast(tmp_path, monkeypatch) -> Non
     compiler.touch()
     monkeypatch.setattr(client, "FRONTEND", frontend)
     monkeypatch.setattr(client.shutil, "which", lambda _name: "fixture-node")
-    monkeypatch.setenv("VITE_ENABLE_FIXTURES", "1")
-    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "https://invalid.example")
     calls = []
 
     def run(argv, **kwargs):
         calls.append((argv, kwargs))
-        return subprocess.CompletedProcess(argv, 7)
+        return subprocess.CompletedProcess(argv, returncode)
 
     monkeypatch.setattr(client.subprocess, "run", run)
+    return client, calls
+
+
+def test_the_nightly_runs_the_clients_unit_tests_a_week_and_two_months_ahead(tmp_path, monkeypatch) -> None:
+    client, calls = _fake_client_checks(tmp_path, monkeypatch, 0)
+    specs = matrix.commands_for_tier("client-ahead")
+
+    assert [client.main(list(spec.argv[2:])) for spec in specs] == [0, 0]
+    assert [kwargs["env"]["SHIFT_DAYS"] for _argv, kwargs in calls] == ["60", "7"]
+    assert all("node_modules/vitest/vitest.mjs" in argv for argv, _kwargs in calls)  # The unit tests alone.
+    # A pull request keeps today's clock.
+    assert not any(spec in matrix.commands_for_tier("pr") for spec in specs)
+
+
+def test_client_checks_never_install_and_fail_fast(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("VITE_ENABLE_FIXTURES", "1")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "https://invalid.example")
+    client, calls = _fake_client_checks(tmp_path, monkeypatch, 7)
     assert client.main([]) == 7
     assert len(calls) == 1
     assert "VITE_ENABLE_FIXTURES" not in calls[0][1]["env"]

@@ -139,7 +139,7 @@ test('the night’s look: next look, Overnight, what Row-Bot is learning, and th
   });
   await expect(
     sheet.getByText(
-      /^In 2 chats about tool workflows, you stopped it twice and you asked it to try again once\..+never used by itself\.$/,
+      /^Drafted after 2 chats about tool workflows: you stopped it twice and you asked it to try again once\..+never used by itself\.$/,
     ),
   ).toBeVisible();
   await expect(sheet.getByText(/^Not tested yet\./)).toBeVisible();
