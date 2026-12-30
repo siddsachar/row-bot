@@ -25,6 +25,7 @@ from typing import Callable
 
 from row_bot.google_content import is_google_source, merged_source
 from row_bot.log_redaction import memory_logger
+from row_bot.memory_statements import added, corrects, leaves_out, replaces
 
 logger = memory_logger(__name__)
 
@@ -101,18 +102,6 @@ def _about_the_person(memory: NewMemory) -> None:
                 None, memory.subject, lambda entity: entity["id"] != user["id"]) is not None:
             return
     memory.subject = "User"
-
-
-# A rewrite of the person's record may correct a few words of it; one that leaves out more has lost the rest.
-_REWRITE_MAY_DROP = 6
-
-
-def _keeps_the_record(text: str, target: dict) -> bool:
-    """Whether a model's rewrite of a memory may be written: the person's own record never loses what it said."""
-    if not _is_person(target):
-        return True
-    said = fact_words(target.get("description") or "")
-    return len(said - fact_words(text)) <= min(_REWRITE_MAY_DROP, len(said) // 2 + 1)
 
 
 def _is_lesson(category: str) -> bool:
@@ -427,19 +416,38 @@ def plan(memories: list[NewMemory], *, invoke: Callable[[str], str] | None = Non
                 # The model saw only the start of this memory: rewriting it would cut the rest, and replacing
                 # it would hide all of it (a long record, such as a log a workflow keeps). Kept as it is.
                 planned.append(("add", memory, None, _add_subject(memory, str(decision.get("subject") or ""))))
-            elif action in {"update", "supersede"} and target is not None and (
-                    _is_person(target) and (action == "supersede" or not _keeps_the_record(text, target))):
-                # The person's record is never replaced, nor rewritten without what it said: the fact is added to it.
-                planned.append(("add", memory, None, _add_subject(memory, "")))
+            elif target is not None and (
+                    action == "update" and (text or _is_person(target))
+                    and not corrects(target.get("description") or "", text)
+                    or action == "supersede" and (
+                        _is_person(target) or not replaces(target.get("description") or "", memory.content))):
+                # It says something else too, which the rewrite or the new fact doesn't: it keeps all of it, and says
+                # the new fact after it (U90). The person's own record is never replaced.
+                planned.append(_kept_with(memory, target, changes=action == "supersede"))
             elif action == "update" and target is not None and text:
                 planned.append(("update", memory, target, text[:MEMORY_TEXT_CHARS * 2]))
             elif action == "supersede" and target is not None:
                 planned.append(("supersede", memory, target, _add_subject(memory, str(decision.get("subject") or ""))))
-            elif action == "skip" and target is not None:
+            elif action == "skip" and target is not None and not leaves_out(
+                    memory.content, target.get("description") or ""):
                 planned.append(("skip", memory, target, ""))
+            elif is_user_subject(memory.subject) and (user := next(filter(_is_person, candidates), None)) is not None:
+                planned.append(_kept_with(memory, user, changes=False))
             else:
                 planned.append(("add", memory, None, _add_subject(memory, str(decision.get("subject") or ""))))
     return planned
+
+
+def _kept_with(memory: NewMemory, target: dict, *, changes: bool) -> tuple[str, NewMemory, dict | None, str]:
+    """The plan for a fact that goes into a memory which keeps what it says; nothing when it says the fact already."""
+    said = target.get("description") or ""
+    text = added(said, memory.content, f"{target.get('subject') or ''} {target.get('aliases') or ''}", changes=changes)
+    if text == said:
+        return "skip", memory, target, ""
+    if _is_person(target) and memory.content.strip() in text and said.strip() in text:
+        # Only added to: the person's record takes a fact in with its names, source and chats (save_entity).
+        return "add", memory, None, _add_subject(memory, "")
+    return "update", memory, target, text
 
 
 def _add_subject(memory: NewMemory, suggested: str) -> str:
