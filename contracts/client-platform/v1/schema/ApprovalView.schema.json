@@ -739,6 +739,12 @@
       "title": "Changes",
       "type": "array"
     },
+    "covers": {
+      "default": "",
+      "maxLength": 400,
+      "title": "Covers",
+      "type": "string"
+    },
     "cut": {
       "default": false,
       "title": "Cut",

@@ -57,7 +57,7 @@ from row_bot.process_cancellation import run_cancellable_subprocess
 from row_bot.secret_store import SERVER_SECRETS_DIR_ENV
 from row_bot.tools.base import BaseTool
 from row_bot.tools import registry
-from row_bot.tools import approval_gate
+from row_bot.tools import approval_gate, command_effects
 from row_bot.tools.command_paths import CommandPaths, Reach, command_words
 from row_bot.tools.reading_commands import CMD, Word, only_reads, pipeline, shells_here
 from row_bot.tools.workspace_delete import (UNREAD_DELETE_REFUSAL, UNREAD_DELETE_RISK, delete_check, refuse_delete,
@@ -1410,6 +1410,9 @@ class ShellTool(BaseTool):
                 "folder_path": str(session.cwd),
                 # The scripts it runs, which the Auto reviewer reads whole (J4; never shown on the card).
                 "review_files": review_files,
+                # What "Allow in this chat" may cover (never shown as it is).
+                "command_covers": command_effects.allowance(
+                    command, session.cwd, self._workspace_root_for(runtime_config)),
             },
             risks=risks,
             private_description=(
@@ -1548,6 +1551,8 @@ class ShellTool(BaseTool):
         if unread_refusal:
             return unread_refusal
         payload = start_process_approval(command, str(where), variables, label, approval_reason)
+        payload["command_covers"] = command_effects.allowance(
+            command, where, self._workspace_root_for(runtime_config), variables=variables)
         if unread_delete:
             payload["description"] = str(payload.get("description") or "") + UNREAD_DELETE_LINE
         if lookalike:
