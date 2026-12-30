@@ -38,15 +38,16 @@ def new_call_id(like: str = "", taken: Collection[str] = ()) -> str:
             return call_id
 
 
-def accepted_call_id(call_id: str, *, model_id: str = "", anthropic: bool = False) -> str:
-    """The id to send for a saved call: itself, or a short one when the model's API would refuse it (a chat begun
-    with another provider). The same id always gives the same one, so a call and its result stay together."""
+def accepted_call_id(call_id: str, *, provider_id: str = "", model_id: str = "", anthropic: bool = False) -> str:
+    """The id to send for a saved call: itself, or a short one when the model's API is known to refuse it (a chat
+    begun with another provider). The same id always gives the same one, so a call and its result stay together.
+    Other servers get any id as it is: some gateways keep data of their own in a long one."""
     if _MISTRAL_MODEL.search(model_id):
         accepted = re.fullmatch(r"[A-Za-z0-9]{9}", call_id)
     elif anthropic:
         accepted = re.fullmatch(r"[A-Za-z0-9_-]{1,64}", call_id)
     else:
-        accepted = len(call_id) <= 40 or "kimi" in model_id.lower()  # OpenAI's limit.
+        accepted = len(call_id) <= 40 or provider_id not in {"openai", "codex", "chatgpt_siwc"}
     return call_id if accepted else hashlib.sha256(call_id.encode("utf-8")).hexdigest()[:9]
 
 

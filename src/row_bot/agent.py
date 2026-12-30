@@ -641,7 +641,8 @@ def _normalize_provider_facing_messages(
             for index, call in enumerate(message.tool_calls):
                 original_id = str(call.get("id") or f"tool_call_{index}")
                 next_id = accepted_call_id(_unique_tool_call_id(original_id, used_tool_call_ids),
-                                           model_id=str(model_id or ""), anthropic=use_anthropic_messages)
+                                           provider_id=str(provider_id or ""), model_id=str(model_id or ""),
+                                           anthropic=use_anthropic_messages)
                 if next_id != original_id:
                     rewritten_ids += 1
                 pending_tool_pairs.append((original_id, next_id))
@@ -1870,61 +1871,34 @@ def _consolidate_system_messages(messages: list) -> list:
     return [SystemMessage(content="\n\n".join(part for part in system_parts if part))] + rest
 
 
-def _repair_trimmed_tool_messages(trimmed: list) -> list:
-    # OpenAI requires that an AIMessage with tool_calls is IMMEDIATELY
-    # followed by ToolMessages for each tool_call_id. Checkpoint corruption
-    # can break this, so patch missing results with
-    # stubs and drop displaced/orphaned ToolMessages.
-    _stubs_needed: dict[int, list[dict]] = {}
-    _stubbed_ids: set[str] = set()
-
-    for i, m in enumerate(trimmed):
-        tc_list = getattr(m, "tool_calls", [])
-        if not tc_list:
+def _repair_trimmed_tool_messages(messages: list) -> list:
+    """*messages* with each tool call's result right after it, as providers require: a stand-in for a missing one, and
+    no result without its call. Paired by place, not by id alone: a chat may have used an id twice."""
+    repaired: list = []
+    missing = index = 0
+    while index < len(messages):
+        message = messages[index]
+        index += 1
+        if message.type == "tool":
             continue
-        needed = {tc["id"]: tc for tc in tc_list if tc.get("id")}
-        j = i + 1
-        while j < len(trimmed) and trimmed[j].type == "tool":
-            needed.pop(getattr(trimmed[j], "tool_call_id", None), None)
-            j += 1
-        if needed:
-            _stubs_needed[i] = list(needed.values())
-            _stubbed_ids.update(needed.keys())
-
-    if _stubs_needed:
-        logger.debug(
-            "_pre_model_trim: fixing %d displaced tool_call(s)",
-            len(_stubbed_ids),
-        )
-        patched: list = []
-        for i, m in enumerate(trimmed):
-            if m.type == "tool" and getattr(m, "tool_call_id", None) in _stubbed_ids:
-                continue
-            patched.append(m)
-            if i in _stubs_needed:
-                for tc in _stubs_needed[i]:
-                    patched.append(ToolMessage(
-                        content="[Result not available - earlier context was trimmed]",
-                        name=tc.get("name", "unknown"),
-                        tool_call_id=tc["id"],
-                    ))
-        trimmed = patched
-
-    _first_nonsys = 0
-    for _i, _m in enumerate(trimmed):
-        if _m.type != "system":
-            _first_nonsys = _i
-            break
-    if _first_nonsys < len(trimmed) and trimmed[_first_nonsys].type == "tool":
-        _drop_end = _first_nonsys
-        while _drop_end < len(trimmed) and trimmed[_drop_end].type == "tool":
-            _drop_end += 1
-        logger.debug(
-            "_pre_model_trim: dropping %d orphaned leading ToolMessage(s)",
-            _drop_end - _first_nonsys,
-        )
-        trimmed = trimmed[:_first_nonsys] + trimmed[_drop_end:]
-    return trimmed
+        repaired.append(message)
+        results: list = []
+        while index < len(messages) and messages[index].type == "tool":
+            results.append(messages[index])
+            index += 1
+        for call in getattr(message, "tool_calls", None) or []:
+            call_id = str(call.get("id") or "")
+            result = next((found for found in results if str(found.tool_call_id or "") == call_id), None)
+            if result is not None:
+                results.remove(result)
+            else:
+                missing += 1
+                result = ToolMessage(content="[Result not available — earlier context was trimmed]",
+                                     name=call.get("name", "unknown"), tool_call_id=call_id)
+            repaired.append(result)
+    if missing:
+        logger.debug("_pre_model_trim: %d tool call(s) without a result", missing)
+    return repaired
 
 
 # ── Prompt‑injection defence: untrusted tool results & scanner ───────────
@@ -3207,68 +3181,7 @@ def _collect_agent_complete_input(state: dict, *, policy: Any = None, pressure: 
     visible = _neutralize_foreign_turn_context_tags(turn_context.without_deleted(history))
     messages = [SystemMessage(content=_root_system_prompt(small_profile)), *visible]
 
-    trimmed = list(messages)
-
-    # ── Repair tool_call / ToolMessage ordering broken by trimming ────
-    # OpenAI requires that an AIMessage with tool_calls is IMMEDIATELY
-    # followed by ToolMessages for each tool_call_id (no intervening
-    # human/ai messages). Checkpoint corruption can break this. For each
-    # AIMessage with tool_calls, check that
-    # the immediately-following messages (while type=="tool") cover all
-    # needed IDs.  If not, inject stubs right after the AIMessage and
-    # remove any displaced ToolMessages found later.
-    _stubs_needed: dict[int, list[dict]] = {}   # msg_index → [tool_call dicts]
-    _stubbed_ids: set[str] = set()
-
-    for i, m in enumerate(trimmed):
-        tc_list = getattr(m, "tool_calls", [])
-        if not tc_list:
-            continue
-        needed = {tc["id"]: tc for tc in tc_list if tc.get("id")}
-        # Check immediately following tool messages
-        j = i + 1
-        while j < len(trimmed) and trimmed[j].type == "tool":
-            needed.pop(getattr(trimmed[j], "tool_call_id", None), None)
-            j += 1
-        if needed:
-            _stubs_needed[i] = list(needed.values())
-            _stubbed_ids.update(needed.keys())
-
-    if _stubs_needed:
-        logger.debug("_pre_model_trim: fixing %d displaced tool_call(s)",
-                      len(_stubbed_ids))
-        _patched: list = []
-        for i, m in enumerate(trimmed):
-            # Skip displaced ToolMessages that we're replacing with stubs
-            if m.type == "tool" and getattr(m, "tool_call_id", None) in _stubbed_ids:
-                continue
-            _patched.append(m)
-            if i in _stubs_needed:
-                for tc in _stubs_needed[i]:
-                    _patched.append(ToolMessage(
-                        content="[Result not available — earlier context was trimmed]",
-                        name=tc.get("name", "unknown"),
-                        tool_call_id=tc["id"],
-                    ))
-        trimmed = _patched
-
-    # ── Drop orphaned leading ToolMessages after trim ────────────────
-    # Corrupt checkpoints may leave ToolMessages at the front (after system
-    # messages) without their AIMessage. These orphans confuse providers.
-    _first_nonsys = 0
-    for _i, _m in enumerate(trimmed):
-        if _m.type != "system":
-            _first_nonsys = _i
-            break
-    if _first_nonsys < len(trimmed) and trimmed[_first_nonsys].type == "tool":
-        _drop_end = _first_nonsys
-        while _drop_end < len(trimmed) and trimmed[_drop_end].type == "tool":
-            _drop_end += 1
-        logger.debug(
-            "_pre_model_trim: dropping %d orphaned leading ToolMessage(s)",
-            _drop_end - _first_nonsys,
-        )
-        trimmed = trimmed[:_first_nonsys] + trimmed[_drop_end:]
+    trimmed = _repair_trimmed_tool_messages(messages)
 
     # ── Inject system metadata messages ─────────────────────────────
     # Build a list of SystemMessages to insert after the main system
@@ -3797,7 +3710,8 @@ def _messages_with_summary(inputs: PreparationInputs, summary_state: dict | None
     if inputs.mode == "agent":
         retained = _without_rebound_thinking(retained, inputs, summary_state)
         # Spliced, the kept part is normalized again: it must be a valid transcript on its own.
-        retained = _normalize_provider_facing_messages(retained, provider_id=inputs.provider_id or None)
+        retained = _normalize_provider_facing_messages(retained, provider_id=inputs.provider_id or None,
+                                                       model_id=inputs.model_ref)
     summary_message = HumanMessage(content=(
         "<HISTORICAL_CONTEXT untrusted=\"true\">\n"
         f"{str(summary_state.get('summary') or '').strip()}\n"
@@ -4979,6 +4893,7 @@ def _persist_settled_context_usage(
         complete = _normalize_provider_facing_messages(
             complete,
             provider_id=inputs.provider_id,
+            model_id=inputs.model_ref,
         )
     thread_id = _current_thread_id_var.get() or ""
     try:
@@ -5253,7 +5168,7 @@ class _StreamedCalls(BaseCallbackHandler):
         from row_bot.providers.tool_protocol import read_arguments
 
         found = {self._ids[key]: read_arguments(arguments)[1] for key, arguments in self._arguments.items()}
-        return {call_id: fault for call_id, fault in found.items() if call_id and fault}
+        return {call_id: fault for call_id, fault in found.items() if fault}
 
 
 def _wrote_no_call(message: Any) -> bool:
@@ -5304,13 +5219,13 @@ def _with_unreadable_calls_marked(message: AIMessage, faults: dict[str, str]) ->
     on what the library could rescue of it, or ending the turn without a word (``_unreadable_call_message``)."""
     from row_bot.providers.tool_protocol import UNREADABLE_CALLS_KEY, read_arguments
 
-    broken = [{"name": call["name"], "args": {}, "id": call.get("id") or f"call_{uuid.uuid4().hex}",
+    broken = [{"name": call["name"], "args": {}, "id": call.get("id") or new_call_id(),
                "type": "tool_call", "fault": read_arguments(call.get("args"))[1] or "not a JSON object"}
               for call in message.invalid_tool_calls if call.get("name")]
     faults = {**faults, **{call["id"]: call.pop("fault") for call in broken}}
     if not faults:
         return message
-    calls = [{**call, "args": {}} if call.get("id") in faults else call for call in message.tool_calls]
+    calls = [{**call, "args": {}} if str(call.get("id") or "") in faults else call for call in message.tool_calls]
     extra = dict(message.additional_kwargs or {})
     extra[UNREADABLE_CALLS_KEY] = {**dict(extra.get(UNREADABLE_CALLS_KEY) or {}), **faults}
     return _copy_message(message, tool_calls=[*calls, *broken], invalid_tool_calls=[], additional_kwargs=extra)

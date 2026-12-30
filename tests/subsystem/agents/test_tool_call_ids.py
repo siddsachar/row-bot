@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 import httpx
 import pytest
@@ -164,6 +165,17 @@ def test_a_chat_saved_with_repeated_ids_goes_on(chat):
         assert calls == [message.tool_call_id for message in request if isinstance(message, ToolMessage)]
 
 
+def test_a_skipped_calls_stand_in_never_takes_another_calls_place():
+    first, second = _call("one", "a"), _call("two", "b")
+    kept = ToolMessage("saved two", tool_call_id="b", name="save_note")
+
+    sent = agent._normalize_provider_facing_messages(agent._repair_trimmed_tool_messages(
+        [HumanMessage("Hi"), AIMessage("", tool_calls=[first, second]), kept, HumanMessage("Go on")]))
+
+    assert [message.tool_call_id for message in sent if isinstance(message, ToolMessage)] == ["a", "b"]
+    assert sent[2].content.startswith("[Result not available") and sent[3].content == "saved two"
+
+
 def test_a_new_id_reaches_the_replys_own_blocks_and_what_it_keeps_by_id():
     blocks = [{"type": "text", "text": "Now."}, {"type": "tool_use", "id": "a", "name": "save_note", "input": {}},
               {"type": "tool_use", "id": "a", "name": "save_note", "input": {}}]
@@ -186,8 +198,6 @@ def test_a_new_id_reaches_the_replys_own_blocks_and_what_it_keeps_by_id():
     ("anthropic", "claude-sonnet-5-6", r"[A-Za-z0-9_-]{1,64}"), ("openai", "gpt-5.5", r".{1,40}"),
 ])
 def test_a_chat_begun_elsewhere_is_sent_with_ids_the_provider_takes(provider, model, shape):
-    import re
-
     ids = [KIMI, "toolu_01A09q90qw90lq917835lq9", "x" * 64, "call_0", "call_0"]
     chat = [message for index, call_id in enumerate(ids) for message in (
         AIMessage("", tool_calls=[_call(str(index), call_id)]), ToolMessage(str(index), tool_call_id=call_id))]
@@ -202,6 +212,8 @@ def test_a_chat_begun_elsewhere_is_sent_with_ids_the_provider_takes(provider, mo
 
 def test_a_provider_gets_its_own_ids_back_unchanged():
     for provider, model, call_id in (("moonshot", "kimi-k3", "functions.a_tool_with_quite_a_long_name_indeed:12"),
+                                     # A gateway that keeps Gemini's thought signature in the id.
+                                     ("custom_openai_gateway", "gemini-3-pro", "call_1__thought__" + "Cv+/=" * 60),
                                      ("mistral", "mistral-large", "D681PevKs"), ("anthropic", "claude", "toolu_01A09q90")):
         [reply] = agent._normalize_provider_facing_messages(
             [AIMessage("", tool_calls=[_call("one", call_id)])], provider_id=provider, model_id=model)
@@ -226,7 +238,8 @@ def test_a_call_a_server_gives_no_id_gets_one_of_its_own(route, stream):
 
         named = [{"index": index, "type": "function", "function": {**each, "arguments": json.dumps(each["arguments"])}}
                  for index, each in enumerate((function, other))]
-        text = "".join(f"<tool_call>{json.dumps(each)}</tool_call>" for each in (function, other))
+        text = "".join(f"<tool_call><function=save_note><parameter=text>{each}</parameter></function></tool_call>"
+                       for each in ("one", "two"))
         message = {"content": text} if route == "compatible-text" else {"content": None, "tool_calls": named}
 
         def answer(request):
