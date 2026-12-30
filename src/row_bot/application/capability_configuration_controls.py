@@ -803,19 +803,46 @@ def _execute_saved_change(
         return complete(result, ids, list(names))
 
 
+def _settle_unnamed_save(owner_id: str, command_id: str, key: str, pending: dict, validate: Callable[[], None]) -> dict:
+    """End a save that is about no connection: one of the whole file (MCP on or off, an import), or one cut short
+    before it said which. Nobody waits for its result and nothing runs because of it, so once nothing works on it,
+    what the settings file holds is how it ended (#2137). Nothing is saved or connected."""
+    from row_bot.runtime import admissions
+    with config.configuration_transaction():
+        validate()
+        admissions.close_leftovers(targets.admission_target(None))  # A file it had only set aside is put back first.
+        if admissions.being_run(owner_id, command_id):
+            return {**pending, "running": True, "message": "Row-Bot is still saving this change."}
+        private = (admissions.read_command_receipt(owner_id, command_id) or {}).get("_mcp_configuration") or {}
+        try:
+            landed = _confirmed_publication(config.read_saved_configuration(), private.get("publication") or {},
+                                            owner_id, key, command_id)
+        except (OSError, ValueError):  # Settings nobody can read say nothing about it.
+            return pending
+        if landed:
+            admissions.complete_command(owner_id, key, {"command_id": command_id, "status": "completed"})
+        else:  # It never landed, or was saved over since: the settings in use stay as they are.
+            admissions.reject_command(owner_id, key, "change_superseded")
+    return {**pending, "settled": True, "message": "The settings in use are the saved ones. Nothing was repeated."}
+
+
 def reconcile_mcp_configuration_operation(*, owner_id: str, command_id: str, validate: Callable[[], None]) -> dict:
     """Explicitly settle exact publication proof, without repeating a save."""
     from row_bot.runtime import admissions
     import psutil
     validate()
     metadata = admissions.read_command_metadata(owner_id, command_id)
-    if metadata is None or metadata["type"] not in {"mcp.configuration.save", "mcp.configuration.control", "mcp.catalog.accept", "mcp.package.prepare"}:
+    whole_file = metadata is not None and metadata["type"] == "mcp.configuration.legacy_save"
+    if metadata is None or not whole_file and metadata["type"] not in {
+            "mcp.configuration.save", "mcp.configuration.control", "mcp.catalog.accept", "mcp.package.prepare"}:
         raise CapabilityConfigurationError("not_found")
     result = admissions.read_command_receipt(owner_id, command_id) or {}
     pending = {"command_id": command_id, "settled": False,
         "message": "The original configuration outcome is unconfirmed. No save or connection was repeated; keep the current files and inspect Advanced connection settings."}
     if metadata["status"] in {"completed", "rejected"}:
         return {**pending, "settled": True, "message": "The original operation is complete."}
+    if whole_file or "_mcp_configuration" not in result and metadata["target"] == targets.admission_target(None):
+        return _settle_unnamed_save(owner_id, command_id, metadata["key"], pending, validate)
     private = result.get("_mcp_configuration", {})
     process = private.get("process", {})
     if not process:

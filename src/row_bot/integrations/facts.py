@@ -669,15 +669,14 @@ def holding(target: dict | None, server_id: str = "") -> dict | None:
     return row and {"item_id": row["id"], "name": str((row.get("app") or {}).get("name") or row["name"])[:128]}
 
 
-def _unfinished(indexed: dict | None = None) -> dict:
-    """Unfinished owner commands by admission target, read once per listing (of the ``indexed`` items)."""
+def _unfinished() -> dict:
+    """Unfinished owner commands by admission target, read once per listing."""
     from row_bot.runtime import admissions
     try:
         pending = admissions.read_unfinished_commands(prefixes=("settings:mcp", "settings:skill:", "settings:plugin:lifecycle:"))
     except admissions.AdmissionError:
         return {"overflow": True}
-    known = {row["owner_ref"] for row in (indexed or {}).values() if row["kind"] == "mcp"}
-    by_target: dict = {"overflow": pending["overflow"], "settled": {}, "about": {}, "known": known}
+    by_target: dict = {"overflow": pending["overflow"], "settled": {}, "about": {}}
     for command in pending["items"]:
         by_target.setdefault(command["target"], []).append(command)
     return by_target
@@ -697,11 +696,12 @@ def _reconcile(row: dict, validate: Callable[[], None], pending: dict, *, connec
                 found.append(blocker("change_unconfirmed"))
                 continue
             if target == "settings:mcp":
-                # Every connection's settings are one file: a change to another connection isn't this one's.
+                # Every connection's settings are one file: a change to another connection isn't this one's, also
+                # when that one isn't there (Row-Bot closed while adding it).
                 if command["command_id"] not in pending["about"]:
                     pending["about"][command["command_id"]] = _servers_of(command)
                 about = pending["about"][command["command_id"]]
-                if about is not None and row["owner_ref"] not in about and pending["known"].intersection(about):
+                if about is not None and row["owner_ref"] not in about:
                     continue
             settled = pending["settled"].get(command["command_id"])
             if command["command_id"] not in pending["settled"]:
@@ -776,7 +776,7 @@ def inventory(validate: Callable[[], None] = lambda: None) -> tuple[list[dict], 
     validate()
     indexed, errors = _index(validate)
     rows = list(indexed.values())
-    statuses, pending = _statuses(rows), _unfinished(indexed)
+    statuses, pending = _statuses(rows), _unfinished()
     result = [_live(row, statuses, validate, pending) for row in rows]
     validate()
     return result, copy.deepcopy(errors)
@@ -790,7 +790,7 @@ def read(item_id: str, validate: Callable[[], None] = lambda: None) -> dict | No
         if item_id.startswith(row["id"] + ":") and any(c["id"] == item_id for c in row["children"])), None)
     if parent is None:
         return None
-    row = _live(parent, _statuses([parent]), validate, _unfinished(indexed))
+    row = _live(parent, _statuses([parent]), validate, _unfinished())
     validate()
     return row if row["id"] == item_id else next(c for c in row["children"] if c["id"] == item_id)
 
