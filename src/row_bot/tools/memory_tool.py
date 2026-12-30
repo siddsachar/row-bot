@@ -502,6 +502,11 @@ def _search_memory(query: str, category: str | None = None) -> str:
                                for saved in kg.iter_entities_snapshot(category or None)):
             return ("Error: Row-Bot couldn't search the saved memories by meaning, so one may exist that doesn't have "
                     f"these words. {unsearched}{held}")
+    elif count := how.get("semantic_waiting"):
+        held += ("\n1 new or changed memory isn't in the search by meaning yet, so it was looked for by its words "
+                 "only. Row-Bot adds it by itself." if count == 1 else
+                 f"\n{count} new or changed memories aren't in the search by meaning yet, so they were looked for by "
+                 "their words only. Row-Bot adds them by itself.")
     if not results:
         return "No memories found matching that query." + held + _left_out_note(scopes, project_id)
     kg.touch_recalled([m["id"] for m in results if m.get("id")])

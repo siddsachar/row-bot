@@ -2118,7 +2118,7 @@ export type DocumentRemoveCommand = {
 };
 export type DocumentRuntimeStatus = {
   "detail": string;
-  "state": "current" | "stale" | "partial" | "inactive" | "idle" | "loading" | "ready" | "cached" | "missing" | "pending" | "failed" | "not_checked" | "unavailable";
+  "state": "current" | "stale" | "partial" | "inactive" | "idle" | "loading" | "ready" | "cached" | "missing" | "pending" | "updating" | "failed" | "not_checked" | "unavailable";
 };
 export type DocumentSection = {
   "index": number;
@@ -15233,7 +15233,7 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "detail": {"maxLength":512,"title":"Detail","type":"string"},
-"state": {"enum":["cached","current","failed","idle","inactive","loading","missing","not_checked","partial","pending","ready","stale","unavailable"],"title":"State","type":"string"},
+"state": {"enum":["cached","current","failed","idle","inactive","loading","missing","not_checked","partial","pending","ready","stale","unavailable","updating"],"title":"State","type":"string"},
 },
 "required": ["detail","state"],
 "title": "DocumentRuntimeStatus",

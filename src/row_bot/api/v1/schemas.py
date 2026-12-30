@@ -1486,6 +1486,7 @@ class DocumentRuntimeStatus(WireModel):
         "cached",
         "missing",
         "pending",
+        "updating",
         "failed",
         "not_checked",
         "unavailable",
