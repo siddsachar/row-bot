@@ -643,7 +643,7 @@ const CATALOG: Record<string, Entry> = {
   ],
   // A message that stayed unsent, and why (U113). The client's own codes: Row-Bot sends the ones in NOT_SENT.
   message_behind_chat: [
-    "Your message wasn't sent, because this chat was being changed somewhere else at the same moment. It's still here: send it again.",
+    "Your message wasn't sent, because this chat was being changed at the same moment. It's still here: send it again.",
     'none',
   ],
   message_behind_resource: [
@@ -651,7 +651,11 @@ const CATALOG: Record<string, Entry> = {
     'none',
   ],
   message_chat_changed: [
-    "Your message wasn't sent, because this chat's approval level or incognito was just changed somewhere else. It's still here: check them, then send it again.",
+    "Your message wasn't sent, because this chat's approval level or incognito was changed at the same moment, here or on another device. It's still here: check them, then send it again.",
+    'none',
+  ],
+  message_change_failed: [
+    "Your message wasn't sent, because your last change to this chat wasn't saved. It's still here: check the chat's settings, then send it again.",
     'none',
   ],
   message_resource_gone: [
@@ -3806,6 +3810,21 @@ export function notSent(value: unknown): ClientError {
     ? clientError({ code: NOT_SENT[error.code] })
     : error;
 }
+
+/** A message that stayed unsent because the person's own change just before it failed (U131), and why that did. */
+export class ChangeNotSavedError extends Error {
+  readonly code = 'message_change_failed';
+  constructor(cause: unknown) {
+    super(
+      cause instanceof LevelNotSavedError
+        ? `Your message wasn't sent. ${cause.message} Your message is still here.`
+        : `Your message wasn't sent, because your last change to this chat wasn't saved. ${clientError(cause).message} Your message is still here.`,
+    );
+  }
+}
+
+/** An approval level that wasn't saved: its message says which one the chat is on, and why. */
+export class LevelNotSavedError extends Error {}
 
 /** Never display a server title, arbitrary exception message, path or response body. */
 export function clientError(value: unknown): ClientError {

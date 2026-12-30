@@ -343,6 +343,12 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   refused with "This changed somewhere else", and Talk could refuse to start. A message now waits for your change to
   save and goes with it. One you wrote while Row-Bot was changing the design is no longer left paused either. If the
   design is gone, or the chat's approval level was changed elsewhere, the chat says your message wasn't sent and why.
+- **Change a setting and send at once** - on a slow connection, a message sent while Row-Bot was answering, right after
+  you picked another approval level, stayed in the box and the reason was gone before you could read it. A message now
+  waits for the level, model, agent, mode, thinking level, folder or incognito you just changed, then goes once, with
+  it. If the change isn't saved, the message stays in the box and the chat says why until you do something about it.
+  An approval level that wasn't saved, after a lost connection for example, is always said now, and the button shows
+  the level the chat is on.
 - **A waiting message says why it stopped** - when the code folder a waiting message was written for moved, now leads
   somewhere else or got other settings, the message says what each was and is now, and **Send now** sends it for the
   folder as it is. Before, it stayed refused until you discarded it.

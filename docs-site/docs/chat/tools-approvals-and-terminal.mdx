@@ -65,7 +65,7 @@ A new conversation, workflow or Developer workspace starts at the level you last
 
 **An agent can have its own approval level** (**Approval mode** in its profile, in the sidebar's **Agents** dialog), and the stricter of the two counts: in a conversation on Hands-off, an agent on Ask still asks. The Approvals control shows the level Row-Bot really works on, and marks the levels past the agent's as not available. Your own choice for the conversation is kept, and counts again when you choose another agent.
 
-**You can change the level while Row-Bot works.** It counts from its next action; one already running finishes.
+**You can change the level while Row-Bot works.** It counts from its next action; one already running finishes. A message you send right after picking a level waits until the level is saved, then goes with it; if it can't be saved, the message stays in the box and the chat says why.
 
 - **A stricter level** reaches everything at work in the chat, helper agents and workflows too. **Block** lets no further change through.
 - **A looser level** reaches only the reply to a message you sent in Row-Bot, never past what the chat's agent allows. `/approval` in a chat app never loosens work that is running: a looser level from there counts from the next message. A workflow, a goal's next step, a helper agent, or Row-Bot going on after its helpers keeps the level it started with, or a stricter one.
