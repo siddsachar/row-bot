@@ -9,6 +9,7 @@ import pytest
 
 from row_bot import embedding_providers as owner
 from row_bot import memory_policy
+from row_bot.embedding_config import LOCAL_MODELS
 from tests.subsystem.knowledge_graph.test_knowledge_projection_recovery import add, projection_stack  # noqa: F401
 
 pytestmark = pytest.mark.subsystem
@@ -165,6 +166,85 @@ def test_the_real_layers_let_look_ups_in_and_the_vectors_stay_the_same(monkeypat
         together = lane.submit(torch.inference_mode()(lambda: model(texts, ask_at=2))).result(LONG)
     assert torch.equal(together, alone) and torch.equal(waiting[0].result(LONG), one)
     assert ran == ["layer 0", "layer 1", 2, "layer 2", "layer 3"]
+
+
+def offered_model(folder, key, *, layers=3, size=32, heads=4, inner=64):
+    """The search model *key* as Download leaves it, small and with made-up weights: its architecture, number format
+    and pooling are the real one's, from its published settings."""
+    import json
+
+    import torch
+    from tokenizers import Tokenizer, models, pre_tokenizers
+    from transformers import BertConfig, BertModel, NomicBertConfig, NomicBertModel, PreTrainedTokenizerFast
+    from transformers import Qwen3Config, Qwen3Model
+
+    words = {word: number for number, word in enumerate(["[PAD]", "[UNK]", *(f"w{n}" for n in range(98))])}
+    common = {"vocab_size": len(words), "hidden_size": size, "num_hidden_layers": layers, "num_attention_heads": heads,
+              "intermediate_size": inner, "pad_token_id": 0}
+    torch.manual_seed(128)
+    model, pooling = {
+        "mxbai-large-v1": lambda: (BertModel(BertConfig(**common, max_position_embeddings=512)).to(torch.float16),
+                                   "cls_token"),
+        "nomic-v1.5": lambda: (NomicBertModel(NomicBertConfig(**common, head_dim=size // heads)), "mean_tokens"),
+        "qwen3-0.6b": lambda: (Qwen3Model(Qwen3Config(**common, num_key_value_heads=heads // 2, use_cache=True,
+                                                      head_dim=2 * size // heads)).to(torch.bfloat16), "lasttoken"),
+    }[key]()
+    model.save_pretrained(folder)
+    tokenizer = Tokenizer(models.WordLevel(words, unk_token="[UNK]"))
+    tokenizer.pre_tokenizer = pre_tokenizers.WhitespaceSplit()
+    PreTrainedTokenizerFast(tokenizer_object=tokenizer, pad_token="[PAD]", unk_token="[UNK]",
+                            model_max_length=512).save_pretrained(folder)
+    parts = ["Transformer", "Pooling", *(["Normalize"] if key == "qwen3-0.6b" else [])]
+    (folder / "modules.json").write_text(json.dumps([
+        {"idx": number, "name": str(number), "path": f"{number}_{part}" if number else "",
+         "type": f"sentence_transformers.models.{part}"} for number, part in enumerate(parts)]), encoding="utf-8")
+    (folder / "1_Pooling").mkdir()
+    (folder / "1_Pooling" / "config.json").write_text(json.dumps(
+        {"word_embedding_dimension": size, f"pooling_mode_{pooling}": True,
+         "pooling_mode_mean_tokens": pooling == "mean_tokens"}), encoding="utf-8")
+
+
+def words(start, count):
+    return " ".join(f"w{(start * 7 + number * (start % 5 + 1)) % 98}" for number in range(count))
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("key", LOCAL_MODELS)
+def test_look_ups_between_every_layer_change_no_vector_of_any_model_offered(monkeypatch, tmp_path, key):
+    """The model runs again inside its own run, so nothing it keeps on itself may leak from one into the other: with
+    shorter and longer texts than the portion's, asked before each of its layers."""
+    offered_model(tmp_path, key)
+    asked, layers = [], []
+
+    class Asking(owner._LocalEmbeddingLane):
+        def let_lookups_in(self):
+            if not self._letting_in:
+                layers.append(threading.current_thread().name)
+                for method, value in lookups if asking else ():
+                    asked.append(self.submit(getattr(search.inner, method), value, first=True))
+            super().let_lookups_in()
+
+    monkeypatch.setattr(owner, "_LOCAL_EMBEDDING_EXECUTOR", Asking())
+    monkeypatch.setattr(owner, "_require_cached_snapshot", lambda _key: tmp_path)
+    search = owner._build_local_provider({"provider": "local", "local_model": key, "dimension": None, "batch_size": 4})
+    search = getattr(search, "inner", search) if isinstance(search, owner._DimensionAdapter) else search
+    portion = [words(number, 20 + 9 * number) for number in range(8)]
+    lookups = [("embed_query", words(50, 3)), ("embed_query", words(51, 300)),
+               ("embed_documents", [words(52, 5), words(53, 200)])]
+    asking = False
+    alone = search.embed_documents(portion)
+    expected = [getattr(search, method)(value) for method, value in lookups]
+    assert len({tuple(vector) for vector in alone}) == len(portion)
+
+    layers.clear()
+    asking = True
+    together = search.embed_documents(portion)
+    asking = False
+
+    assert len(layers) == 2 * 3 and len(asked) == len(layers) * len(lookups)  # Two runs of four texts, three layers.
+    assert together == alone
+    assert [future.result(LONG) for future in asked] == expected * len(layers)
+    assert search.embed_documents(portion) == alone
 
 
 def test_an_answer_goes_on_by_the_words_and_says_so_when_the_model_stays_busy(projection_stack, lane, monkeypatch):  # noqa: F811
