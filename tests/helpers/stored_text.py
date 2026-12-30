@@ -9,8 +9,14 @@ _TRIES = 50
 
 
 def files_holding(text: bytes, folder: Path) -> list[str]:
-    """The names of the files under *folder* that hold *text*. What Windows won't let be read while it is open must be
-    a lock or a database's ``-shm`` (where its pages are, never what they say; ``-wal`` has that, and is read)."""
+    """The names of the files under *folder* that hold *text* (``paths_holding``)."""
+    return [path.name for path in paths_holding(text, folder)]
+
+
+def paths_holding(text: bytes, folder: Path) -> list[Path]:
+    """The files under *folder* that hold *text*. What Windows won't let be read while it is open must be a lock or a
+    database's ``-shm`` (where its pages are, never what they say; ``-wal`` has that, and is read). A ``-wal`` is also
+    refused for the moment in which it is being deleted; a file that stays refused fails the test."""
     for attempt in range(1, _TRIES + 1):
         try:
             return _holding(text, folder)
@@ -21,7 +27,7 @@ def files_holding(text: bytes, folder: Path) -> list[str]:
     return []
 
 
-def _holding(text: bytes, folder: Path) -> list[str]:
+def _holding(text: bytes, folder: Path) -> list[Path]:
     found = []
     for path in folder.rglob("*"):
         if not path.is_file():
@@ -33,5 +39,5 @@ def _holding(text: bytes, folder: Path) -> list[str]:
                 continue
             raise
         if text in data:
-            found.append(path.name)
+            found.append(path)
     return found
