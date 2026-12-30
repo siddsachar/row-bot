@@ -31,6 +31,28 @@ class ScriptedModel(FakeMessagesListChatModel):
         return super()._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
 
 
+class ChatModels(ScriptedModel):
+    """Each chat's own replies in order, by its id or name; an exception is raised, a function makes the reply.
+    Requests are kept by chat."""
+
+    replies: dict[str, list[Any]] = {}
+    asked: dict[str, list[list[Any]]] = {}
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        from langchain_core.outputs import ChatGeneration, ChatResult
+
+        from row_bot import linked_conversations
+        from row_bot.runtime.executions import current_execution
+
+        chat = current_execution().conversation_id
+        name = chat if chat in self.replies else linked_conversations._name(chat)
+        self.asked.setdefault(name, []).append(list(messages))
+        reply = self.replies[name].pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return ChatResult(generations=[ChatGeneration(message=reply() if callable(reply) else reply)])
+
+
 def call(tool_name: str, call_id: str, /, **args: Any) -> dict[str, Any]:
     return {"name": tool_name, "args": args, "id": call_id, "type": "tool_call"}
 
@@ -139,4 +161,4 @@ def model_call_in_turn(conversation: Any, model: Any) -> AIMessage:
     return contextvars.copy_context().run(run)
 
 
-__all__ = ["AgentTurns", "ScriptedModel", "asks", "call", "model_call_in_turn", "says"]
+__all__ = ["AgentTurns", "ChatModels", "ScriptedModel", "asks", "call", "model_call_in_turn", "says"]
