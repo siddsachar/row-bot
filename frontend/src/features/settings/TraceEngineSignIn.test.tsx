@@ -56,7 +56,7 @@ it('shows the code to approve, then says it is connected', async () => {
   await nextRead();
   expect(onConnected).toHaveBeenCalledOnce();
   expect(screen.getByRole('status')).toHaveTextContent(
-    'Trace Engine is connected. 2 models are ready to choose.',
+    'Trace Engine is connected, with 2 models to choose from.',
   );
   expect(
     screen.getByText(/treats it as a server over the internet/),
@@ -151,13 +151,13 @@ it('says so when it is connected and lists no models', async () => {
   controller.traceEngineSignIn.mockResolvedValue(
     flow('done', {
       model_count: 0,
-      execution_location: 'local',
+      execution_location: 'remote',
       message: 'Trace Engine is connected, but it listed no models.',
     }),
   );
   await nextRead();
   expect(screen.getByRole('status')).toHaveTextContent('listed no models');
-  // The person already said it runs on their own network.
+  // One thing to do at a time: where it runs can wait until there is a model.
   expect(screen.queryByText(/over the internet/)).toBeNull();
 });
 

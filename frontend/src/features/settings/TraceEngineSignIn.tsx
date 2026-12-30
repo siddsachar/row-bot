@@ -132,7 +132,7 @@ export default function TraceEngineSignIn({
           ? 'Saving the connection…'
           : done
             ? flow.message ||
-              `Trace Engine is connected. ${flow.model_count === 1 ? '1 model is' : `${flow.model_count ?? 0} models are`} ready to choose.`
+              `Trace Engine is connected, with ${flow.model_count === 1 ? '1 model' : `${flow.model_count ?? 0} models`} to choose from.`
             : '';
   const ended = error || (!busy && !done && flow?.message) || '';
 
@@ -172,7 +172,7 @@ export default function TraceEngineSignIn({
             different, decline it there.
           </p>
         )}
-        {done && flow.execution_location === 'remote' && (
+        {done && !!flow.model_count && flow.execution_location === 'remote' && (
           <p className="settings-help">
             Row-Bot treats it as a server over the internet. If your models only
             run on your own computers, you can change that: Edit Trace Engine ›
@@ -189,7 +189,7 @@ export default function TraceEngineSignIn({
         ) : busy ? (
           !saving && (
             <div className="actions">
-              <Button variant="ghost" onClick={() => void cancel()}>
+              <Button variant="secondary" onClick={() => void cancel()}>
                 Cancel
               </Button>
             </div>
