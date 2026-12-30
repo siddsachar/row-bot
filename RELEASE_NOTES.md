@@ -492,6 +492,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Free means your own server** - Row-Bot calls a model free only when its server is on this computer or your own
   network. An incognito chat's backup model follows the same rule, so such a chat never moves to a public address or
   to one of Ollama's cloud models.
+- **No stray `</think>` in answers** - a model running on your computer could leave the end mark of its thinking in an
+  answer, on screen and in the saved chat. It no longer shows or is saved, and code that writes about these marks
+  keeps them.
 - **Row-Bot says when it can't tell if a model sees pictures** - with a server you added yourself that doesn't say it,
   Row-Bot no longer claims the model can't see images. **Open endpoint** takes you to **Vision input** to turn it on.
 

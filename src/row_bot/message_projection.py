@@ -6,6 +6,7 @@ owned by ConversationProjection; importing this converter loads no UI state.
 from __future__ import annotations
 
 from row_bot.file_context import ATTACHMENT_CONTEXT_START, ATTACHMENT_CONTEXT_END
+from row_bot.providers.inline_thinking import split_inline_thinking
 from row_bot.rendered_results import chart_of_artifact
 from row_bot.turn_context import is_turn_context_message
 
@@ -227,10 +228,11 @@ def langchain_messages_to_ui_messages(messages: list) -> list[dict]:
             ak = ai_kwargs
             if ak.get("reasoning_content"):
                 thinking = ak["reasoning_content"]
-            think_parts = _re.findall(r"<think>(.*?)</think>", ai_content, flags=_re.DOTALL)
+            answer, think_parts = split_inline_thinking(ai_content)
             if think_parts:
                 thinking = (thinking + "\n" + "\n".join(think_parts)).strip()
-                ai_content = _re.sub(r"<think>.*?</think>", "", ai_content, flags=_re.DOTALL).strip()
+            if answer != ai_content:
+                ai_content = answer.strip()
             if not ai_content:
                 continue
             msg_dict = {"role": "assistant", "content": ai_content}
