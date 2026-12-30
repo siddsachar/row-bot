@@ -4251,6 +4251,20 @@ a.settings-row-open:hover {
   min-height: 24px;
   padding-inline: 6px;
 }
+/* A sentence fills its line on a phone, so the button under it lines up with it. */
+@media (max-width: 640px) {
+  .settings-tool-needs-key[data-optional] .settings-row-status-line {
+    flex-basis: 100%;
+  }
+  .settings-tool-needs-key[data-optional] .button.small {
+    margin-inline-start: -7px; /* Its padding and border. */
+  }
+}
+@media (max-width: 640px) and (pointer: coarse) {
+  .settings-tool-needs-key[data-optional] .button.small {
+    margin-inline-start: -13px;
+  }
+}
 
 /* ======================================================================= */
 /* Settings anatomy (B258; anatomy.tsx). One control height: 32px on a     */
