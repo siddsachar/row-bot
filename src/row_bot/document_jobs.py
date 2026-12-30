@@ -3149,9 +3149,12 @@ def _finalize_shared_knowledge_indexes(*, cancelled: Callable[[], bool] | None =
 
 def _notify_reading_stopped() -> None:
     try:
+        from row_bot import memory_switch
         from row_bot.notifications import notify
 
-        notify("Documents", "Reading your documents stopped when Row-Bot closed. Go on in Knowledge › Documents.",
+        button = "Start reading" if memory_switch.memory_on() else "Make searchable"  # As the page's own is named.
+        notify("Documents", f"Reading your documents stopped when Row-Bot closed. Press {button} in Knowledge › "
+                            "Documents to continue.",
                toast_type="warning", source="documents", requested=True)
     except Exception:
         logger.debug("The notice that reading stopped was skipped", exc_info=True)
