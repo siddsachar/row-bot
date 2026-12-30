@@ -52,6 +52,9 @@ def http(monkeypatch):
             if said is None:  # It never answers.
                 over.wait(30)
                 return
+            if said == "hangs up":
+                self.close_connection = True
+                return
             data = said.text.encode()
             self.send_response(said.status)
             for name, value in said.headers.items():
@@ -170,14 +173,13 @@ def test_a_redirect_is_not_followed_so_the_key_stays_put(http):
 
 
 def test_a_service_that_cant_be_reached_or_is_too_slow_says_so(http, monkeypatch):
+    # A connection that is dropped, not a closed port: Windows takes about 2 seconds to refuse one.
+    http["reply"] = "hangs up"
+    assert "it couldn't be reached" in http["search"]()
+
     http["reply"] = None
     monkeypatch.setattr(sa, "_TIMEOUT_SECONDS", 0.2)
     assert "it timed out" in http["search"]()
-
-    monkeypatch.setattr(sa, "SEARCHAPI_URL", "http://127.0.0.1:1/api/v1/search")
-    # Windows tries a refused connection again for longer than the timeout here.
-    gone = http["search"]()
-    assert "it couldn't be reached" in gone or "it timed out" in gone
 
 
 def test_a_too_long_answer_is_cut_off(http, monkeypatch):
