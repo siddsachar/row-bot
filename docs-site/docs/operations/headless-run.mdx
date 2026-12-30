@@ -41,6 +41,8 @@ Row-Bot doesn't test the endpoint first. It takes the endpoint at its word that 
 
 Pass the model's real window with `--context-window`. Without it, your own endpoint runs in a 32k window with a smaller tool set: only the core tools are loaded (files, shell, web, memory and tasks), and others, such as waiting for a long job, are only reachable through tool search.
 
+**Pictures.** Row-Bot can't tell whether your own endpoint's model takes images, so by default the agent never shows it any. If the model does, add `--sees-images`. The agent can then look at image files, pages in Row-Bot's browser and frames of a video. Row-Bot takes your word for it and sends no test request. Those pictures go only to your endpoint, even when a `--data-dir` folder has a Vision model or a backup model of its own.
+
 **A provider Row-Bot knows.** `--model` is `provider:model`, for example:
 
 - `ollama:qwen3:8b` (Ollama at `OLLAMA_HOST`);
@@ -90,6 +92,7 @@ The model reads Row-Bot's normal prompts. A headless run adds one rule to its to
 | `--workspace DIR` | The folder the agent works in. File tools and the shell start here. The default is the current folder. |
 | `--model REF` | The model, as above. |
 | `--base-url URL`, `--api-style STYLE`, `--api-key-env NAME` | Your own endpoint, and the variable that holds its key. |
+| `--sees-images` | The model at `--base-url` takes images. Without it, the agent shows it none. |
 | `--context-window TOKENS` | The context window to work within. Older messages are trimmed or summarised to fit. |
 | `--max-output-tokens TOKENS` | The longest reply the model may write. |
 | `--reasoning-effort LEVEL` | The model's reasoning effort, where it has one (`low`, `medium`, `high`, ...). |
@@ -99,7 +102,7 @@ The model reads Row-Bot's normal prompts. A headless run adds one rule to its to
 | `--output-dir DIR` | Where the output files go. |
 | `--data-dir DIR` | A data folder to keep, instead of a throwaway one. |
 
-Every flag except `--task`, `--task-file`, `--workspace`, `--approval` and `--data-dir` can also come from an environment variable, `ROW_BOT_RUN_<FLAG>`. For example, `ROW_BOT_RUN_MODEL`, `ROW_BOT_RUN_BASE_URL`, `ROW_BOT_RUN_API_STYLE`, `ROW_BOT_RUN_API_KEY_ENV` or `ROW_BOT_RUN_CONTEXT_WINDOW`.
+Every flag except `--task`, `--task-file`, `--workspace`, `--approval` and `--data-dir` can also come from an environment variable, `ROW_BOT_RUN_<FLAG>`. For example, `ROW_BOT_RUN_MODEL`, `ROW_BOT_RUN_BASE_URL`, `ROW_BOT_RUN_API_STYLE`, `ROW_BOT_RUN_API_KEY_ENV` or `ROW_BOT_RUN_CONTEXT_WINDOW`. For `--sees-images`, set `ROW_BOT_RUN_SEES_IMAGES` to `yes` or `no`.
 
 With `--data-dir`, the run saves its endpoint, context window and workspace in that folder's settings.
 
