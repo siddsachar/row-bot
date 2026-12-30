@@ -101,6 +101,8 @@ export class LiveUpdates {
   private baseline: Pick<LiveFrame, 'epoch' | 'topics'> | null = null;
   // The next frame starts a later connection: every topic reads again.
   private resync = false;
+  // The window couldn't sign in: what its screens read meanwhile was lost.
+  private unread = false;
   private receiving = false;
   private run: AbortController | null = null;
   private failures = 0;
@@ -190,6 +192,11 @@ export class LiveUpdates {
     this.resync = true;
   }
 
+  /** The window couldn't sign in: the next frame, even its first, reads every topic again. */
+  away(): void {
+    this.unread = true;
+  }
+
   /** Stop listening; the next frame reads every topic again. */
   stop(): void {
     this.run?.abort();
@@ -247,16 +254,19 @@ export class LiveUpdates {
     this.receiving = true;
     // The window's first frame is where things stand: its screens read as
     // they open. Only what moved on since the window signed in (its
-    // baseline, before any screen read) is read again.
+    // baseline, before any screen read) is read again. A window that first
+    // tried in vain has screens whose reads were lost: they all read again.
     const since = previous ?? frame.baseline;
     const everything =
-      Boolean(previous) && (this.resync || previous?.epoch !== frame.epoch);
+      this.unread ||
+      (Boolean(previous) && (this.resync || previous?.epoch !== frame.epoch));
     this.resync = false;
-    if (!since) return;
+    this.unread = false;
+    if (!since && !everything) return;
     for (const [topic, listeners] of this.listeners) {
       if (
         !everything &&
-        (frame.topics[topic] ?? 0) === (since.topics[topic] ?? 0)
+        (frame.topics[topic] ?? 0) === (since?.topics[topic] ?? 0)
       )
         continue;
       for (const listener of [...listeners]) {

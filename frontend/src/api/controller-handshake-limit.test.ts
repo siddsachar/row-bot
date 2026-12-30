@@ -4,9 +4,10 @@ import {
   FIRST_READS_LIMIT_MS,
   HANDSHAKE_LIMITS_MS,
   LIST_AGAIN_MS,
-  LIST_LIMIT_MS,
+  LIST_LIMITS_MS,
 } from './controller';
 import { FixtureTransport } from './fixtures';
+import { networkFailure } from './network-failure';
 
 /*
  * The handshake that never gets its answer (U138): a restart or a change of
@@ -219,10 +220,75 @@ describe('the first list without an answer', () => {
     expect(controller.getSnapshot().status).toBe('ready');
     expect(controller.getSnapshot().conversations).toEqual([]);
 
-    await vi.advanceTimersByTimeAsync(LIST_LIMIT_MS + LIST_AGAIN_MS);
+    await vi.advanceTimersByTimeAsync(LIST_LIMITS_MS[0] + LIST_AGAIN_MS);
     expect(transport.lists).toBe(2);
     expect(controller.getSnapshot().conversations).not.toEqual([]);
     expect(controller.getSnapshot().loadingConversations).toBe(false);
     expect(controller.getSnapshot().conversationListError).toBeNull();
+  });
+
+  it('comes in on a computer that needs longer than the first try waits', async () => {
+    vi.useFakeTimers();
+    const takes = LIST_LIMITS_MS[0] + 15_000;
+    let lists = 0;
+    class Slow extends FixtureTransport {
+      override async listConversations(
+        ...args: Parameters<FixtureTransport['listConversations']>
+      ) {
+        if (args[2] && args[2] !== 'all')
+          return super.listConversations(...args);
+        lists += 1;
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(resolve, takes);
+          args[1]!.addEventListener('abort', () => {
+            clearTimeout(timer);
+            reject(new DOMException('Cancelled', 'AbortError'));
+          });
+        });
+        return super.listConversations(...args);
+      }
+    }
+    const controller = opened(new Slow());
+    void controller.start();
+    await vi.advanceTimersByTimeAsync(
+      LIST_LIMITS_MS[0] + LIST_AGAIN_MS + takes + 1000,
+    );
+    expect(lists).toBe(2);
+    expect(controller.getSnapshot().conversations).not.toEqual([]);
+    expect(controller.getSnapshot().conversationListError).toBeNull();
+  });
+});
+
+describe('a page opened while Row-Bot is not there', () => {
+  it('has every screen read again once it is, though nothing changed since', async () => {
+    vi.useFakeTimers();
+    const frame = { epoch: 'server', revision: 1, topics: {} };
+    class Away extends FixtureTransport {
+      gone = true;
+      override async connect(signal?: AbortSignal) {
+        if (this.gone) throw networkFailure();
+        return super.connect(signal);
+      }
+      async *observeLive(signal: AbortSignal) {
+        yield { ...frame, baseline: frame };
+        await new Promise((_, reject) =>
+          signal.addEventListener('abort', () =>
+            reject(new DOMException('Cancelled', 'AbortError')),
+          ),
+        );
+      }
+    }
+    const transport = new Away();
+    const controller = opened(transport);
+    const projects = vi.fn();
+    controller.live.subscribe('projects', projects);
+    await controller.start();
+    expect(controller.getSnapshot().status).toBe('reconnecting');
+    expect(projects).not.toHaveBeenCalled();
+
+    transport.gone = false;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(controller.getSnapshot().status).toBe('ready');
+    expect(projects).toHaveBeenCalledTimes(1);
   });
 });

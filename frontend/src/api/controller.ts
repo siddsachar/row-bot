@@ -120,8 +120,11 @@ const SESSION_RECOVERY_ATTEMPTS = 3;
 export const HANDSHAKE_LIMITS_MS = [12000, 20000, 30000, 60000];
 /** The page opens with what has arrived this long after the handshake; the rest shows when it comes. */
 export const FIRST_READS_LIMIT_MS = 10000;
-/** A read of the sidebar's list without an answer for this long counts as lost, and goes again. */
-export const LIST_LIMIT_MS = 30000;
+/**
+ * A read of the sidebar's list without an answer for this long counts as lost,
+ * and goes again. Each try waits longer, so a slow computer's list gets in.
+ */
+export const LIST_LIMITS_MS = [30000, 60000, 120000, 300000];
 /** The server's largest conversation page (`GET /conversations?limit=`). */
 const LIBRARY_PAGE = 200;
 /** With no conversation stream open, background notices are read this often. */
@@ -1223,6 +1226,8 @@ export class ClientController {
       ]).finally(() => clearTimeout(waited));
     } catch (error) {
       if (authentication === this.authenticationNumber) this.failed(error);
+      // What the open screens ask for meanwhile is lost: they read again.
+      this.live.away();
       // Nothing waits for a screen that didn't open; its reads say so themselves.
       this.firstScreenIn(FIRST_SCREEN_SETTLE_MS);
     }
@@ -1236,6 +1241,8 @@ export class ClientController {
       this.loadMoreTypedConversations(true),
     ]);
   }
+  /** The list reads given up in a row, by listing. */
+  private unansweredLists = new Map<string, number>();
   /** One listing page, whose cursor must move while more remain. */
   private async conversationPage(
     group: import('./types').ConversationListGroup,
@@ -1244,7 +1251,11 @@ export class ClientController {
     const request = new AbortController();
     const stop = () => request.abort();
     const { signal } = this.lifetime;
-    const timer = setTimeout(stop, LIST_LIMIT_MS);
+    const tries = this.unansweredLists.get(group) ?? 0;
+    const timer = setTimeout(
+      stop,
+      LIST_LIMITS_MS[Math.min(tries, LIST_LIMITS_MS.length - 1)],
+    );
     signal.addEventListener('abort', stop);
     let answer: unknown;
     try {
@@ -1256,11 +1267,13 @@ export class ClientController {
       );
     } catch (error) {
       if (signal.aborted || !request.signal.aborted) throw error;
+      this.unansweredLists.set(group, tries + 1);
       throw networkFailure();
     } finally {
       clearTimeout(timer);
       signal.removeEventListener('abort', stop);
     }
+    this.unansweredLists.delete(group);
     const page = validateWire<import('./types').ConversationPage>(
       'ConversationPage',
       answer,
