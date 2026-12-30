@@ -20,7 +20,7 @@ from row_bot.runtime import admissions
 from tests.fixtures.channels import FakeChannel
 
 
-pytestmark = pytest.mark.subsystem
+pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
 
 
 class ConfigOwner:

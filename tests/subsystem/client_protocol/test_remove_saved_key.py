@@ -10,7 +10,7 @@ from row_bot import api_keys, secret_store
 from row_bot.application import settings_commands, settings_snapshot
 from tests.subsystem.client_protocol.test_settings_snapshot_api import BASE, _execute, _review, api  # noqa: F401
 
-pytestmark = pytest.mark.subsystem
+pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
 
 KEY = "synthetic-saved-key-4417"
 # The shared fixture fakes the key store; these tests use the real one over a fake keychain.
