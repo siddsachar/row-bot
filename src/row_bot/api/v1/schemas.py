@@ -11491,6 +11491,12 @@ class ConversationView(WireModel):
         default_factory=list, max_length=200
     )
     keep_going: ConversationKeepGoing | None = None
+    # How its last turn ended, when it was stopped or didn't finish.
+    last_turn: Literal["stopped", "failed"] | None = None
+    # Its turn waits for its code folder, where another chat or a helper works now.
+    folder_wait: bool = False
+    # A chat without a message yet holds one that isn't sent.
+    unsent: bool = False
 
 
 class ConversationPage(WireModel):
@@ -12132,6 +12138,8 @@ class ConversationLinkView(WireModel):
     waits_on: str = Field(default="", max_length=240)
     # Told to stop, and its turn hasn't ended yet.
     stopping: bool = False
+    # It waits for its code folder, where another chat or a helper works now.
+    folder_wait: bool = False
     last: str = Field(default="", max_length=240)
     # Messages it hasn't read since before Row-Bot closed.
     waiting: int = Field(default=0, ge=0)

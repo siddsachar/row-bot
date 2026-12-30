@@ -17,14 +17,15 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Instructions for every chat** - a project's instructions reach every chat in it, and new chats start with its
   model, agent, approval level and code folder. Chats already in it keep their own settings.
 - **Documents for a project** - add documents from Knowledge or upload new ones on the project's page. Its chats
-  search only those, and **Always include** sends a short one in full with every message.
+  search only those, and **Always include** sends a short one in full with every message. **Upload** offers **Add and
+  read**, so a new document is ready for its chats in one press.
 - **Memory that stays with the project** - what Row-Bot learns from a project's chats and documents is recalled
   there, never in another project's chats. What it knows about you stays general memory, and chats outside projects recall
   everything as before. Knowledge filters memories by project, and **Move to general memory** shares one with every
   chat. To keep a chat out of memory, make it incognito, in a project or not.
 - **Run a project from one chat** - **Run from one chat** makes a coordinator chat that plans the work and starts the
-  other chats, with a board on the project's page showing each chat's state and time, and the tokens of a chat that
-  keeps going.
+  other chats, with a board on the project's page showing each chat's state and time, which ones were stopped or
+  didn't finish, and the tokens of a chat that keeps going.
 - **Find and organise** - search a project's chats and messages from its page, filter the Library by project, give
   a workflow a project so its runs land there, and use `/project` in a chat app to show or change a conversation's
   project. Archive a project to set it aside; delete it with **Undo**, keeping its chats unless you choose otherwise.
@@ -217,6 +218,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 
 ### Chats, Tools And Answers
 
+- **Chats share a code folder without standing still** - a chat takes its code folder when it first uses it, not when
+  its turn starts, so chats that don't touch the code work side by side. One that has to wait says **Waiting for the
+  code folder**, with **Stop**, and a project's board shows it too.
 - **Keep going until it's done** - press **∞** beside Send, or type `/keepgoing` and what to do, and Row-Bot keeps
   working until it's done. One row above the message box shows how long it has run, its tokens and what it costs, with
   **Stop**. What you asked shows as your message, with its files. In a chat with a code folder it offers a
@@ -450,6 +454,11 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   provider** in Settings › Models, instead of the top of the page. A few other links to Settings had the same fault.
 - **Stop ends a Gemini reply at once** - with a Gemini model, Stop did nothing until Google answered. It now ends the
   request straight away, as with the other providers.
+- **A chat puts its helpers' work together** - in a chat with a code folder, Row-Bot can change files there again when it
+  goes on after its helpers have finished. Before, it could only say what they had done.
+- **Stop ends the helper a chat waits for** - when Row-Bot waited for a helper, Stop left the helper working. Now both
+  end at once. And Row-Bot no longer waits a minute for a helper that can't start before the reply ends, because both
+  write in the same folder.
 - **Stop while a provider is busy** - when a provider is overloaded, Row-Bot waits before it tries again. Stop now ends
   that wait too, which could last a minute.
 - **A silent Gemini no longer holds a chat forever** - when nothing arrives for 10 minutes, the reply ends and says so.

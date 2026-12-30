@@ -1182,6 +1182,11 @@
           "title": "Category",
           "type": "string"
         },
+        "folder_wait": {
+          "default": false,
+          "title": "Folder Wait",
+          "type": "boolean"
+        },
         "forked_from": {
           "anyOf": [
             {
@@ -1223,6 +1228,22 @@
             }
           ],
           "default": null
+        },
+        "last_turn": {
+          "anyOf": [
+            {
+              "enum": [
+                "stopped",
+                "failed"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Last Turn"
         },
         "parent_conversation_id": {
           "anyOf": [
@@ -1290,6 +1311,11 @@
           "maxLength": 256,
           "title": "Title",
           "type": "string"
+        },
+        "unsent": {
+          "default": false,
+          "title": "Unsent",
+          "type": "boolean"
         },
         "updated_at": {
           "default": "",
