@@ -4,6 +4,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import PluginSettings, {
@@ -175,7 +176,40 @@ it('keeps path-like settings and saved secrets write-only', async () => {
   expect(screen.getByLabelText(/Region/)).toHaveValue('');
   expect(screen.getByLabelText(/Workspace/)).toHaveValue('');
   expect(screen.getByLabelText(/Token/)).toHaveValue('');
-  expect(screen.getByText(/saved value is never displayed/)).toBeVisible();
+  expect(screen.getByText(/never shows it in full again/)).toBeVisible();
+});
+
+it('removes a saved key at once after one question, and sends nothing else typed (U135)', async () => {
+  const props = options();
+  props.execute.mockImplementationOnce(async (command) => ({
+    command_id: command.command_id,
+    status: 'rejected',
+    code: 'plugin_secret_not_removed',
+  }));
+  await manage(props);
+  fireEvent.change(screen.getByLabelText(/Region/), {
+    target: { value: 'us' },
+  });
+  const remove = async () => {
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Remove Token' }),
+    );
+    fireEvent.click(
+      within(
+        await screen.findByRole('dialog', {
+          name: 'Remove Sample Plugin’s Token?',
+        }),
+      ).getByRole('button', { name: 'Remove' }),
+    );
+  };
+  await remove();
+  expect(await screen.findByText(/It’s still saved and in use/)).toBeVisible();
+  await remove();
+  expect(await screen.findByText(/Plugin change completed/)).toBeVisible();
+  expect(props.execute.mock.calls[1][0].payload).toMatchObject({
+    settings: {},
+    secrets: { token: null },
+  });
 });
 
 it('saves exact configuration with a write-only secret in one click', async () => {

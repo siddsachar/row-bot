@@ -142,6 +142,7 @@ export function SandboxPanel({
   const [name, setName] = useState('');
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
+  const [stayed, setStayed] = useState('');
   // Sign-ins the person switched on for the next one: none at first, so
   // nothing is lent or copied unless they choose it.
   const [lent, setLent] = useState<ReadonlySet<string>>(new Set());
@@ -202,6 +203,11 @@ export function SandboxPanel({
   // use, then New sandbox at its foot. The panel's title and text name them.
   return (
     <SettingsGroup className="sandbox-settings">
+      {stayed && (
+        <p role="alert" className="settings-divided settings-error">
+          {stayed}
+        </p>
+      )}
       {page.items.length > 0 && (
         <ul className="sandbox-list settings-divided" aria-label="Sandboxes">
           {page.items.map((sandbox) => (
@@ -209,6 +215,7 @@ export function SandboxPanel({
               key={sandbox.sandbox_id}
               sandbox={sandbox}
               onChanged={reread}
+              onStayed={setStayed}
             />
           ))}
         </ul>

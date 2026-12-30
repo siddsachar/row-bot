@@ -158,6 +158,11 @@ def test_a_forgotten_word_is_nowhere_in_the_data_folder_after_thirty_days(store,
     monkeypatch.setattr(dream, "_llm_call", answer)
     summary = dream.run_dream_cycle()
     assert [len(summary[key]) for key in ("merges", "superseded", "enrichments", "inferred_relations")] == [1, 1, 1, 1]
+    # Enriched from two other conversations, it would stay (U122): here it is as if both were the forgotten chat.
+    enriched_now = json.loads(kg.get_entity(marina["id"])["properties"])
+    assert {"chat:t1", "chat:t2"} < set(enriched_now["learned_from"])
+    kg.update_entity(marina["id"], None, origin="", properties={
+        **enriched_now, "learned_from": [f"chat:{enriched_now['source_thread_id']}"]})
     wiki_vault.rebuild_vault()
     memory_review.backup()
     evolution.mark_needs_review(fee["id"], "10 pounds at zanzibarquux, or 20?", actor="extraction")

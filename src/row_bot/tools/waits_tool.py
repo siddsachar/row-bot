@@ -72,7 +72,7 @@ def _when(at: str, in_minutes: float) -> datetime | None:
 def _check_approval(command: str, every_minutes: float, label: str) -> str | None:
     """A check's command is classified as run_command classifies it, once, when the wait is set; the refusal or None."""
     from row_bot.data_paths import workspace_folder
-    from row_bot.tools import approval_gate
+    from row_bot.tools import approval_gate, command_effects
     from row_bot.tools.shell_tool import UNREAD_DELETE_LINE, classify_command
     from row_bot.tools.workspace_delete import UNREAD_DELETE_REFUSAL, UNREAD_DELETE_RISK, delete_check
     from row_bot.utils.times import interval_words
@@ -93,7 +93,8 @@ def _check_approval(command: str, every_minutes: float, label: str) -> str | Non
          "question": f"Run a command {interval_words(every_minutes)} while this chat waits?",
          "description": f"Run `{command}` {interval_words(every_minutes)} until “{label}”"
                         + (UNREAD_DELETE_LINE if unread else ""),
-         "args": {"command": command, "every_minutes": every_minutes}},
+         "args": {"command": command, "every_minutes": every_minutes},
+         "command_covers": command_effects.allowance(command, workspace_folder(), workspace_folder())},
         risks=("runs a command repeatedly while it waits", *((UNREAD_DELETE_RISK,) if unread else ())),
         blocked_message=f"{BLOCKED_PREFIX}checking with a command needs approval, and this chat is on Block: {command}",
         cancelled_message="The person didn't allow that check; nothing waits.",
@@ -107,7 +108,7 @@ def _watch_approval(here: str, command: str, every_minutes: float, hours: float)
     A command that can't run here or reads Row-Bot's private data is refused, and on Block only one that just
     reads. One that just reads needs no card; anything else asks by the approval level."""
     from row_bot import goal_checks, waits
-    from row_bot.tools import approval_gate
+    from row_bot.tools import approval_gate, command_effects
     from row_bot.tools.shell_tool import UNREAD_DELETE_LINE
     from row_bot.tools.workspace_delete import UNREAD_DELETE_REFUSAL, UNREAD_DELETE_RISK
 
@@ -118,6 +119,7 @@ def _watch_approval(here: str, command: str, every_minutes: float, hours: float)
     if approval["classification"].get("read_only"):
         return None, approval
     unread = goal_checks.deletes_unread(here, command)
+    place = goal_checks.place_for(here)
     if unread and approval_gate.current_approval_mode() == "full":
         return UNREAD_DELETE_REFUSAL, {}
     refusal, _line = approval_gate.approval_check(
@@ -125,7 +127,8 @@ def _watch_approval(here: str, command: str, every_minutes: float, hours: float)
          "question": f"Run a command {waits.how_often(every_minutes)} to watch for a change?",
          "description": (f"Run `{command}` {waits.how_often(every_minutes)} in {approval['runs_in']} while it watches "
                          f"(up to {hours or waits.WATCH_HOURS:g} h)" + (UNREAD_DELETE_LINE if unread else "")),
-         "args": {"command": command, "every_minutes": every_minutes}},
+         "args": {"command": command, "every_minutes": every_minutes},
+         "command_covers": command_effects.allowance(command, place.folder, place.folder, container=place.docker)},
         risks=("runs a command again and again while it watches", *((UNREAD_DELETE_RISK,) if unread else ())),
         blocked_message=f"{BLOCKED_PREFIX}watching with a command needs approval, and this chat is on Block: {command}",
         cancelled_message="The person didn't allow that watch; nothing watches.",

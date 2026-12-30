@@ -20,6 +20,7 @@ from typing import Any
 
 from row_bot import earlier_texts, kept_copies
 from row_bot.log_redaction import memory_logger
+from row_bot.memory_origins import AS_SAID
 from row_bot.memory_statements import Change, put_back, unasked
 
 logger = memory_logger(__name__)
@@ -118,17 +119,35 @@ def deleted(entities: Iterable[Any], *, everything: bool = False) -> None:
         logger.warning("What an update of a deleted memory changed couldn't be removed (%s)", type(error).__name__)
 
 
+def _goes_with(entity: dict | None, record: dict, names: Iterable[str]) -> bool:
+    """Whether what an update changed in a memory goes when these sources are forgotten."""
+    from row_bot import knowledge_graph as kg
+
+    if entity is None or kg.is_the_person(entity):
+        return True
+    where = f"{record['conversation_id']} {entity['source']} {entity['properties']}"
+    return any(name and name in where for name in names)
+
+
+def on_offer(read: Callable[[str], dict | None], source_id: str) -> dict[str, bool]:
+    """By id, the memories whose Put it back goes once this chat or document is forgotten, for the question asked
+    first; True where it was that chat that changed them. *read* gives a memory by its id."""
+    found: dict[str, bool] = {}
+    for key, held in earlier_texts._state()["updates"].items():  # noqa: SLF001
+        entity = read(key)
+        shown = _shown(entity)
+        if shown and shown[1] and _goes_with(entity, held, (source_id,)):
+            found[key] = held["conversation_id"] == source_id
+    return found
+
+
 def source_gone(*names: str) -> None:
     """What Row-Bot learned from this chat, document or account was forgotten (*names*: its ids). A memory more is in
     stays, but not what an update changed in it: nothing says whose words those were. Never raises."""
     from row_bot import knowledge_graph as kg
 
     def goes(key: str, record: dict) -> bool:
-        entity = kg.get_entity(key)
-        if entity is None or kg.is_the_person(entity):
-            return True
-        where = f"{record['conversation_id']} {entity['source']} {entity['properties']}"
-        return any(name and name in where for name in names)
+        return _goes_with(kg.get_entity(key), record, names)
 
     try:
         with _records() as records:
@@ -182,7 +201,8 @@ def put(entity_id: str, change_id: str, *, validate: Callable[[], None] | None =
             return "changed"
         properties = evolution.user_modified_properties(
             entity, source_context={"surface": "knowledge_client", "action": "put_back"})
-        saved = kg.update_entity(entity_id, text, properties=properties, expected_entity=entity, validate=validate)
+        saved = kg.update_entity(entity_id, text, properties=properties, expected_entity=entity, validate=validate,
+                                 origin=AS_SAID)  # Its own earlier words.
         if saved is None:
             return "changed"
         now = time.monotonic()
@@ -209,7 +229,7 @@ def undo(entity_id: str, change_id: str, *, validate: Callable[[], None] | None 
         if text is None:
             return "changed"
         same = entity["description"] == held.after
-        saved = kg.update_entity(entity_id, text, expected_entity=entity, validate=validate,
+        saved = kg.update_entity(entity_id, text, expected_entity=entity, validate=validate, origin=AS_SAID,
                                  properties=evolution.get_properties(held.before) if same else None)
         if saved is None:
             return "changed"

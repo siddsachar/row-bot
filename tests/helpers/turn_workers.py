@@ -1,4 +1,4 @@
-"""The threads a test's turns and sign-ins start, which must end while the test's databases are still bound."""
+"""The threads a test's turns, sign-ins and deletes start, which must end while its databases are still bound."""
 
 from __future__ import annotations
 
@@ -29,8 +29,13 @@ def join_turn_workers(before: set[threading.Thread], timeout: float) -> list[thr
     A turn's worker keeps going after its handle reports done (queue dispatch, follow-ups that
     read the goals), so waiting on the handle alone isn't enough.
     """
+    return _join_all(lambda: [thread for thread in running_turn_workers() if thread not in before], timeout)
+
+
+def _join_all(running: Callable[[], list[threading.Thread]], timeout: float) -> list[threading.Thread]:
+    """Join what ``running`` lists until it lists nothing; returns what it still lists at the timeout."""
     deadline = _real_monotonic() + timeout
-    while left := [thread for thread in running_turn_workers() if thread not in before]:
+    while left := running():
         if (remaining := deadline - _real_monotonic()) <= 0:
             break
         try:
@@ -51,6 +56,27 @@ def join_or_fail(thread: threading.Thread) -> None:
             _real_sleep(0.001)
     if thread.is_alive():
         pytest.fail(f"The thread {thread.name!r} still runs after {CEILING:.0f} s", pytrace=False)
+
+
+# The Undo of a deleted chat, project or file ends half a minute later on a timer, whatever folder is bound by then.
+UNDO_TIMERS = ("row-bot-held-deletes", "row-bot-held-files")
+
+
+def end_background_work(timeout: float) -> list[threading.Thread]:
+    """End what the test's deletes and reads started for later; returns any chat's refresh still running at the timeout.
+
+    It asks for the data folder when it runs, so it made the next test's, or removed that test's deleted chats.
+    """
+    # Not by the app's settle_background: it reads time.monotonic, and the test's may stand still or have run out.
+    refreshes = getattr(sys.modules.get("row_bot.application.client_platform"), "_BACKGROUND", ())
+    left = _join_all(lambda: [thread for thread in threading.enumerate() if thread in refreshes], timeout)
+    for thread in threading.enumerate():
+        if isinstance(thread, threading.Timer) and thread.name in UNDO_TIMERS:
+            thread.cancel()
+            join_or_fail(thread)
+        elif thread.name == "builtin-ways-refresh":
+            join_or_fail(thread)
+    return left
 
 
 def wait_until(condition: Callable[[], object]) -> bool:

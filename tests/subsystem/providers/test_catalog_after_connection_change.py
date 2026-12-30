@@ -136,7 +136,7 @@ def test_a_saved_or_cleared_api_key_shows_in_the_catalog(store, monkeypatch, ope
     monkeypatch.setattr(cache, "provider_connection_changed",
                         lambda provider_id, *, connected: changed.append((provider_id, connected)))
     if operation == "restore":
-        credential_commands.execute(credential_commands.intent("clear"))
+        credential_commands.execute(credential_commands.intent("save"))
         changed.clear()
 
     credential_commands.execute(credential_commands.intent(operation))

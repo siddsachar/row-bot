@@ -359,6 +359,11 @@
           ],
           "title": "Status",
           "type": "string"
+        },
+        "withdrawn": {
+          "default": false,
+          "title": "Withdrawn",
+          "type": "boolean"
         }
       },
       "required": [

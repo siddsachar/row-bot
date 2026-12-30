@@ -494,7 +494,8 @@ def test_allow_in_this_chat_answers_in_the_gate_for_the_chat_and_its_helpers(dat
         with in_conversation("chat-grants-d1"):
             assert decide(delete)[2], "a delete still asks"
             git = ({"tool": "run_command", "label": "Run shell command", "description": "git config user.name",
-                    "args": {"command": "git config user.name Sam"}}, (COMMAND_RISK, approval_gate.GIT_IDENTITY_RISK))
+                    "args": {"command": "git config user.name Sam"},
+                    "command_covers": {"kinds": ["run_command"], "folder": "work"}}, (COMMAND_RISK, approval_gate.GIT_IDENTITY_RISK))
             approval_grants.grant("chat-grants-d1", approval_grants.approval_kinds(git[0]), "chat")
             assert decide(git, mode="auto")[2], "an action only the person approves still asks"
     finally:

@@ -414,9 +414,10 @@ class ChatSource:
         """The person's own messages in one chat, oldest first: none from a payment's turn on."""
         from row_bot import threads
         from row_bot.approval_review import person_messages
+        from row_bot.turn_context import without_declined
 
         messages = threads.get_latest_checkpoint_messages(conversation_id)
-        messages = messages[:threads.readable_before_payment(conversation_id, messages)]
+        messages = without_declined(messages[:threads.readable_before_payment(conversation_id, messages)])
         return [ChatLine(conversation_id, title, text) for text in person_messages(messages, limit=200)]
 
     def still_there(self, conversation_id: str, line_id: str) -> bool | None:

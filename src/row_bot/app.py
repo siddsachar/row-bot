@@ -1317,6 +1317,7 @@ async def _run_startup_sequence():
         from row_bot import sandboxes
         with _startup_phase("sandbox_left_overs"):
             sandboxes.end_left_overs()
+            await asyncio.to_thread(sandboxes.finish_deletes)
     except Exception as exc:
         logger.warning("Could not check for sandboxes left running: %s", exc)
     try:

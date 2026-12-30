@@ -686,7 +686,7 @@ async def _consume_stream_events(
     update_interval_seconds: float = 1.5,
     min_update_chars: int = 40,
 ) -> _AgentTurn:
-    from row_bot.channels.agent_output import assemble_agent_answer, break_before_tool
+    from row_bot.channels.agent_output import assemble_agent_answer, break_before_tool, take_back_if_withdrawn
     from row_bot.channels.media_capture import left_out_note
 
     stream_active = bool(use_stream and callbacks.start_stream and callbacks.update_stream)
@@ -757,6 +757,8 @@ async def _consume_stream_events(
                 tool_reports.append(f"{name} done")
             elif event_type == "interrupt":
                 interrupt_data = payload
+            elif event_type == "provider_refusal":
+                take_back_if_withdrawn(answer_tokens, payload)
             elif event_type == "error":
                 answer_tokens.append(f"\nWarning: Error: {payload}")
             elif event_type == "done" and payload and not answer_tokens:

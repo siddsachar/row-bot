@@ -2506,12 +2506,15 @@ test('Remove all documents shows only for Everything, which is where Settings op
 test('A document is removed from its row, and one that stopped part way is finished there', async ({
   page,
 }, info) => {
-  const seeded = await page.request.post('/__p4_fixture/document-removal', {
-    headers: {
-      'X-Fixture-Token': process.env.ROW_BOT_BROWSER_CONTROL_TOKEN!,
-      Origin: new URL(process.env.ROW_BOT_BROWSER_BASE_URL!).origin,
+  const seeded = await page.request.post(
+    '/__p4_fixture/document-removal?added=true',
+    {
+      headers: {
+        'X-Fixture-Token': process.env.ROW_BOT_BROWSER_CONTROL_TOKEN!,
+        Origin: new URL(process.env.ROW_BOT_BROWSER_BASE_URL!).origin,
+      },
     },
-  });
+  );
   expect(seeded.ok()).toBe(true);
   const target = await seeded.json();
   await page.goto(KNOWLEDGE_DOCUMENTS);
@@ -2559,7 +2562,13 @@ test('A document is removed from its row, and one that stopped part way is finis
     name: `Remove ${target.name}?`,
     exact: true,
   });
-  await expect(ask).toBeVisible();
+  // For good, so the question names the memories that go and those that stay.
+  await expect(
+    ask.getByRole('list', { name: 'Memories to delete' }),
+  ).toHaveText('Synthetic removed knowledge');
+  await expect(
+    ask.getByRole('list', { name: 'Memories that stay' }),
+  ).toHaveText('Synthetic added knowledge');
   for (const appearance of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: appearance });
     await screenshot(page, info, `document-removal-ask-${appearance}`);
@@ -2588,10 +2597,26 @@ test('A document is removed from its row, and one that stopped part way is finis
     })
     .click();
   await expect(
-    page.getByText(`Removed ${target.name} and 1 memory from it.`, {
-      exact: true,
-    }),
+    page.getByText(
+      `Removed ${target.name} and 1 memory from it. 1 memory stays: something else may be in it too.`,
+      { exact: true },
+    ),
   ).toBeVisible();
+  await screenshot(page, info, 'document-removed-notice');
+  await page
+    .getByRole('button', { name: 'Show the memories that stay' })
+    .click();
+  const stayed = page.getByRole('dialog', { name: '1 memory stays' });
+  await expect(
+    stayed.getByRole('link', { name: 'Synthetic added knowledge' }),
+  ).toBeVisible();
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await screenshot(page, info, `document-removed-stays-${appearance}`);
+    await accessibility(page, info, `document-removed-stays-${appearance}`);
+  }
+  await page.keyboard.press('Escape');
+  await expect(stayed).toHaveCount(0);
   await expect(unfinished).toHaveCount(0);
   // The open page says so at once: Removed, with nothing left to remove (S5).
   row = await findDocumentRow(page, target, { removed: true });

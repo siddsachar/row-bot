@@ -39,3 +39,14 @@ def test_a_longer_request_says_so_and_its_review_has_all_of_it(platform, client)
 
     assert card["cut"] is True and "changes" not in card and len(card["reason"]) < len(LONG)
     assert review["reason"].strip() == LONG.strip() and not {"cut", "changes"} & review.keys()
+
+
+def test_a_command_says_what_the_chats_yes_covers_only_to_a_page_that_asks(platform, client):
+    at = waiting(platform, client, {"tool": "run_command", "description": "Run npm test", "args": {
+        "command": "npm test"}, "command_covers": {"kinds": ["run_command"], "folder": "work"}})
+
+    old, new = client.get(at).json(), client.get(at + "?covers=true").json()
+
+    assert old["repeatable"] is True and "covers" not in old
+    assert "in this folder" in new["covers"]
+    assert not {"cut", "command_covers"} & new.keys(), "its card shows the whole request"

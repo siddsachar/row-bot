@@ -454,6 +454,7 @@ def _run_command(command: str, timeout: int = 120, approval_reason: str = "") ->
         confirmed=False,
     )
     if result.decision and result.decision.requires_approval:
+        from row_bot.tools import command_effects
         from row_bot.tools.approval_gate import decided_by
         from row_bot.tools.shell_tool import GIT_LOOKALIKE_LINE, UNREAD_DELETE_LINE, git_reads_a_lookalike
         from row_bot.tools.workspace_delete import UNREAD_DELETE_RISK, delete_check
@@ -473,6 +474,9 @@ def _run_command(command: str, timeout: int = 120, approval_reason: str = "") ->
             "args": {"workspace": workspace.name, "command": command},
             # Where it runs, for a standing rule's scope (never shown, never to the reviewer).
             "folder_path": str(workspace.path),
+            # What "Allow in this chat" may cover (never shown as it is).
+            "command_covers": command_effects.allowance(command, workspace.path, workspace.path,
+                                                        container=workspace.execution_mode == "docker"),
         }, *((UNREAD_DELETE_RISK,) if unread else ()))
         if not approval:
             return "Command cancelled by user."

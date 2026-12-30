@@ -62,6 +62,11 @@ class ExecutionHandle:
     # Segments whose words were kept as they stood when another model took the turn over.
     kept_segments: set[str] = field(default_factory=set)
 
+    @property
+    def withdrawn(self) -> bool:
+        """Claude took this turn's reply back: nothing of it is kept, and there is nothing to resume."""
+        from row_bot.providers.stop_reason import WITHDRAWN
+        return (self.refusal or {}).get("code") == WITHDRAWN
 
     def view(self) -> dict:
         return {

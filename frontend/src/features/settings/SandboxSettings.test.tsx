@@ -169,6 +169,29 @@ it('lists sandboxes with their state, opens a running one signed in, and confirm
   expect(controller.deleteRowBotSandbox).toHaveBeenCalledWith('box-0a0b0c0d');
 });
 
+it('says what stayed of a deleted sandbox, and where (U136)', async () => {
+  const { controller } = setup({
+    items: [box()],
+    sign_ins: [],
+    available: true,
+  });
+  const stayed =
+    'The sandbox was deleted, but data/tasks.db stayed: another program is using it.';
+  vi.mocked(controller.deleteRowBotSandbox).mockResolvedValueOnce({
+    items: [],
+    sign_ins: [],
+    available: true,
+    stayed,
+  });
+  await userEvent.click(
+    await screen.findByRole('button', { name: 'Delete Demo shop' }),
+  );
+  await userEvent.click(screen.getByRole('button', { name: 'Delete' }));
+  // In the panel itself: a notice would be behind its dialog.
+  expect(await screen.findByRole('alert')).toHaveTextContent(stayed);
+  expect(screen.queryByText(stayed, { selector: '.toast *' })).toBeNull();
+});
+
 it('takes back the person’s yes to Row-Bot using it', async () => {
   const { controller } = setup({
     items: [box({ row_bot_use: true })],

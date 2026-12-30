@@ -355,10 +355,14 @@ def _public_removal(result: dict) -> dict:
     codes = sorted({str(item.get("code")) for item in failures if isinstance(item, dict)
         and item.get("code") in {"cancellation_pending", "bulk_removal_failed", *(name + "_failed" for name in known_stages)}})
     count = result.get("derived_entities_removed")
+    kept = result.get("kept_memory_ids", [])  # Not said by a removal from before 5.6.
+    if not isinstance(kept, list) or any(not isinstance(key, str) for key in kept):
+        raise ClientPlatformError("document_operation_unavailable")
     if type(count) is not int or not 0 <= count <= 2**53 - 1 or type(result.get("removed")) is not bool:
         raise ClientPlatformError("document_operation_unavailable")
     return {"removal_id": result["removal_id"], "document_id": None if result["document_id"] == "*" else _public_target(result["document_id"]),
         "status": status, "removed": result["removed"], "derived_entities_removed": count,
+        "derived_entities_kept": len(kept), "kept_memory_ids": kept[:20],
         "retained_copy_count": len(retained), "retained_kinds": kinds, "stages": stage_rows,
         "stage_counts": counts, "failure_codes": codes}
 

@@ -52,7 +52,7 @@ import threading
 import networkx as nx
 import numpy as np
 
-from row_bot import kept_copies, memory_traces, sqlite_cleanup
+from row_bot import kept_copies, memory_origins, memory_traces, sqlite_cleanup
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.log_redaction import memory_logger
 
@@ -806,6 +806,14 @@ def projection_batch(*, max_entities: int = 256, cancelled: Callable[[], bool] |
     finally:
         if token is not None:
             _projection_batch.reset(token)
+        _tell_retry()  # What it queued and didn't add to search itself is added soon.
+
+
+def _tell_retry() -> None:
+    """Search work may wait: ``memory_index_retry`` looks, and adds it to search by itself."""
+    from row_bot import memory_index_retry
+
+    memory_index_retry.wake()
 
 
 class KnowledgeProjectionIncomplete(RuntimeError):
@@ -1331,16 +1339,71 @@ DEFERRED_PROJECTION_CODES = frozenset({"upsert_incomplete", "removal_incomplete"
 
 
 def deferred_search_work() -> bool:
-    """Whether a save or removal left search work waiting for the search model (``memory_index_retry``)."""
+    """Whether memories wait for search that ``memory_index_retry`` adds by itself: every change is queued, whoever
+    made it. An index made with another search model, or memories from before there was one that a cloud model would
+    be sent, wait for the person's Rebuild, as Settings says."""
     if not os.path.isfile(DB_PATH):
         return False
     conn = _get_conn()
     try:
-        row = conn.execute("SELECT vector_error FROM knowledge_projection_state WHERE singleton=1").fetchone()
-        # A repair that publishes clears it (with any queued work), so it is waiting until then.
-        return (str(row[0] or "").split(":", 1)[0] if row is not None else "") in DEFERRED_PROJECTION_CODES
+        state = _projection_state(conn)
+        first = conn.execute("SELECT MIN(revision) FROM knowledge_projection_work WHERE semantic_pending=1").fetchone()[0]
     finally:
         conn.close()
+    # A repair that publishes clears the code (with any queued work), so it is waiting until then.
+    deferred = str(state["vector_error"] or "").split(":", 1)[0] in DEFERRED_PROJECTION_CODES
+    waits = deferred or first is not None
+    from row_bot.embedding_config import active_embedding_metadata, get_embedding_config
+
+    cloud = get_embedding_config().get("provider") == "cloud"
+    if not state["generation"]:
+        return waits and (deferred or first > 0 or not cloud)
+    try:
+        made_with = _load_vector_generation(state, validate_vectors=False)[0]["embedding"]
+    except (OSError, ValueError, TypeError, KeyError):
+        return waits or not cloud  # Its files are gone (a restored backup has none) or damaged: made again.
+    return waits and made_with == active_embedding_metadata()
+
+
+def waiting_for_search() -> set[str]:
+    """The ids of memories whose last change isn't in search yet: they are found by their words."""
+    conn = _get_conn()
+    try:
+        return {str(row[0]) for row in conn.execute(
+            "SELECT entity_id FROM knowledge_projection_work WHERE semantic_pending=1")}
+    finally:
+        conn.close()
+
+
+_CATCH_UP_PORTION = 16  # A save waits for a portion at most, and search has each one as soon as it is done.
+
+
+def add_waiting_to_search(*, cancelled: Callable[[], bool] | None = None) -> None:
+    """Add what waits to search, a small portion at a time. Raises, with why kept for Settings, when it can't."""
+    from row_bot import memory_index_retry
+    from row_bot.embedding_config import active_embedding_metadata
+
+    portion: int | None = _CATCH_UP_PORTION
+    if (state := _projection_state())["generation"]:
+        try:
+            _load_vector_generation(state, fingerprint=active_embedding_metadata(), validate_vectors=False)
+        except (OSError, ValueError, TypeError, KeyError):
+            portion = None  # Nothing to add to: the whole index is made again.
+    with memory_index_retry.at_work():
+        tries = 0
+        while deferred_search_work():
+            before = len(waiting_for_search())
+            try:
+                _publish_vector_projection(cancelled=cancelled, max_embeddings=portion, incremental=True)
+            except KnowledgeProjectionRaced:
+                pass  # The person changed a memory meanwhile.
+            except Exception as exc:
+                if not (cancelled is not None and cancelled()):
+                    _persist_projection_failure("upsert_incomplete", exc)
+                raise
+            tries = 0 if len(waiting_for_search()) < before else tries + 1
+            if tries == _UPSERT_ATTEMPTS:
+                raise KnowledgeProjectionIncomplete("Memories still wait for search")
 
 
 def projection_failure_cause(exc: BaseException | None) -> str:
@@ -1374,15 +1437,16 @@ def _persist_projection_failure(code: str, exc: BaseException | None = None) -> 
             before = str(row[0] or "").split(":", 1)[0] if row is not None else ""
             if before in DEFERRED_PROJECTION_CODES:
                 code = before
+            elif not before and conn.execute(
+                    "SELECT 1 FROM knowledge_projection_work WHERE semantic_pending=1 LIMIT 1").fetchone():
+                code = "upsert_incomplete"
         conn.execute("UPDATE knowledge_projection_state SET vector_error=? WHERE singleton=1",
                      (f"{code}:{cause}" if cause else code,))
         conn.commit()
     finally:
         conn.close()
     if code in DEFERRED_PROJECTION_CODES:
-        from row_bot import memory_index_retry
-
-        memory_index_retry.wake()
+        _tell_retry()
 
 
 def _projection_source_batches(conn: sqlite3.Connection, batch_size: int) -> Iterator[list[sqlite3.Row]]:
@@ -1410,15 +1474,18 @@ def _publish_vector_projection(*, cancelled=None, allow_embedding: bool = True,
                                max_embeddings: int | None = None,
                                entity_ids: set[str] | None = None,
                                incremental: bool = False) -> None:
+    from row_bot import memory_index_retry
+
     with _generation_access():
         if _reuse_current_vector_projection(cancelled=cancelled) is None:
-            # A single save or removal is published as a delta over the selected
-            # generation's base; a batch drain, a rebuild or a large delta is complete.
-            if not (incremental and _append_vector_projection(
-                    cancelled=cancelled, allow_embedding=allow_embedding,
-                    max_embeddings=max_embeddings, entity_ids=entity_ids)):
-                _build_vector_projection(cancelled=cancelled, allow_embedding=allow_embedding,
-                                         max_embeddings=max_embeddings, entity_ids=entity_ids)
+            with memory_index_retry.at_work():
+                # A single save or removal is published as a delta over the selected
+                # generation's base; a batch drain, a rebuild or a large delta is complete.
+                if not (incremental and _append_vector_projection(
+                        cancelled=cancelled, allow_embedding=allow_embedding,
+                        max_embeddings=max_embeddings, entity_ids=entity_ids)):
+                    _build_vector_projection(cancelled=cancelled, allow_embedding=allow_embedding,
+                                             max_embeddings=max_embeddings, entity_ids=entity_ids)
     _retire_vector_generations(**({"cancelled":cancelled} if cancelled is not None else {}))
 
 
@@ -1507,6 +1574,11 @@ def _select_vector_generation(generation: str, encoded: bytes, captured: dict, f
         conn.executemany("""UPDATE knowledge_projection_work SET semantic_pending=0
             WHERE entity_id=? AND revision<=?""",
                          ((identifier, captured["revision"]) for identifier in pending if identifier in live_ids))
+        # What it leaves out (a first build in portions) waits too, so the queue says all that isn't in search.
+        conn.executemany("""INSERT INTO knowledge_projection_work(entity_id,revision,semantic_pending,wiki_pending)
+            VALUES(?,?,1,0) ON CONFLICT(entity_id) DO UPDATE SET semantic_pending=1""",
+                         [(row[0], captured["revision"]) for row in conn.execute("SELECT id FROM entities")
+                          if row[0] not in live_ids])
         conn.execute("DELETE FROM knowledge_projection_work WHERE semantic_pending=0 AND wiki_pending=0")
         _cancel_projection(cancelled)
         conn.commit()
@@ -1545,6 +1617,9 @@ def _build_vector_projection(*, cancelled=None, allow_embedding: bool = True,
             except (OSError, ValueError, TypeError, KeyError):
                 if not allow_embedding:
                     raise KnowledgeProjectionIncomplete("Existing knowledge vectors require recovery before removal")
+                if entity_ids is not None:
+                    # Made with another search model, or unreadable: an index of this one memory would replace it.
+                    raise KnowledgeProjectionIncomplete("The memory index has to be made again first")
                 previous = None
         elif not allow_embedding:
             # No selected semantic projection ever exposed these entities.
@@ -1824,6 +1899,7 @@ def rebuild_index(*, cancelled: Callable[[], bool] | None = None) -> None:
     try:
         _publish_vector_projection(cancelled=cancelled)
     except KnowledgeProjectionRaced:
+        _tell_retry()
         raise  # Nothing is broken: the change that came first is indexed by its own save, or stays queued.
     except Exception as exc:
         _persist_projection_failure("rebuild_incomplete", exc)
@@ -2048,7 +2124,10 @@ def repair_projections(*, max_entities: int = 256, cancelled: Callable[[], bool]
     except Exception as exc:
         if validate is not None:
             raise
-        _persist_projection_failure("repair_incomplete", exc)
+        if isinstance(exc, KnowledgeProjectionRaced) or (cancelled is not None and cancelled()):
+            _tell_retry()  # Overtaken or stopped, not broken: what is left stays queued.
+        else:
+            _persist_projection_failure("repair_incomplete", exc)
         failures.append("semantic_projection_incomplete")
     completed = 0
     try:
@@ -2147,7 +2226,8 @@ def semantic_search(query: str, top_k: int = 5, threshold: float = 0.5, *, for_a
                     stats: dict | None = None, accept: Callable[[dict], bool] | None = None,
                     calibrated_min: float = 0.0) -> list[dict]:
     """The memories closest in meaning to *query*. With ``stats``, also sets ``stats["mean"]``: the query's
-    mean similarity to every memory, the level an unrelated memory scores at with this embedding model.
+    mean similarity to every memory, the level an unrelated memory scores at with this embedding model; and
+    ``stats["partial"]`` when some memories wait to be added (``waiting_for_search``) and couldn't be searched.
 
     With ``accept``, the closest of the memories it takes: one it leaves out never uses up a place. The caller's own
     ``calibrated_min`` (how far above that mean a memory must be) then ends the search there.
@@ -2183,29 +2263,27 @@ def _search_vector_generation(query: str, top_k: int, threshold: float, *, for_a
     status, loaded = _vector_readiness()
     if not status["ready"]:
         batch = _projection_batch.get()
-        if batch is not None:
-            # Internal dedup may reuse unchanged prior candidates while its own
-            # new rows remain pending. It never repairs implicitly or advertises
-            # this incomplete cut as ready to ordinary application recall.
-            if status["state"] == "missing" and batch.empty_at_start:
-                return []
+        if batch is not None and status["state"] == "missing" and batch.empty_at_start:
+            return []
+        if batch is None and not for_auto_recall:
+            with suppress(KnowledgeProjectionRaced):
+                rebuild_index()
+            status, loaded = _vector_readiness()
+        if loaded is None:
             if status["state"] != "pending":
                 raise MemorySemanticUnavailable(f"memory_index_{status['state']}", str(status["detail"]))
+            # Some memories wait to be added: the others are searched, and a changed one's old vector is left out
+            # below. Nothing is repaired here; whoever asked says what waits (``waiting_for_search``).
             from row_bot.embedding_config import active_embedding_metadata
             try:
                 loaded = _load_vector_generation(_projection_state(), fingerprint=active_embedding_metadata())
             except (OSError, ValueError, TypeError, KeyError):
                 raise MemorySemanticUnavailable("memory_index_failed", "Row-Bot couldn't read its memory search index.") from None
-        elif for_auto_recall:
-            raise MemorySemanticUnavailable(f"memory_index_{status['state']}", str(status["detail"]))
-        else:
-            with suppress(KnowledgeProjectionRaced):
-                rebuild_index()
-            status, loaded = _vector_readiness()
-    if loaded is None:
-        raise MemorySemanticUnavailable(f"memory_index_{status['state']}", str(status["detail"]))
+            if stats is not None:
+                stats["partial"] = True
     metadata, directory = loaded
-    if all(identifier is None for identifier in metadata["ids"]):
+    # While the first memories wait, recall goes on to the search model all the same: a missing one is what it says.
+    if all(identifier is None for identifier in metadata["ids"]) and (status["ready"] or not for_auto_recall):
         return []
     dimension = metadata["embedding"]["dimension"]
     from row_bot.embedding_config import active_embedding_metadata, get_embedding_config
@@ -2619,6 +2697,9 @@ def is_the_person(entity: dict) -> bool:
 # is no single source's, so it never goes with one (versions before 5.6 kept naming the first).
 SHARED_RECORD = ("(updated_at<>created_at AND (lower(trim(subject))='user'"
                   " OR ','||replace(lower(aliases),' ','')||',' LIKE '%,user,%'))")
+#: The facts that go with a document (``document:<id>``, given twice), forgotten or removed: only it taught them.
+DOCUMENT_ALONE = (f"(source=? AND {memory_origins.ALONE} AND NOT {memory_origins.DOCUMENT_ENTRY}"
+                  f" AND NOT {SHARED_RECORD})")
 
 
 def joined_text(said: str, more: str) -> str:
@@ -2642,6 +2723,16 @@ def _joined_source(held: str, new: str) -> str:
     if is_google_source(held) and is_google_source(new):
         return merged_source(held, new)
     return "live" if goes_with_its_source(new) else new
+
+
+def merged_memory_source(kept: dict, folded: dict) -> str | None:
+    """The source of a memory another is folded into, None when it stays as it is. One known only from Google stops
+    being so once anything else is in it: disconnecting Google never takes that."""
+    from row_bot.google_content import is_google_source
+
+    held = str(kept.get("source") or "")
+    source = _joined_source(held, str(folded.get("source") or "")) if is_google_source(held) else held
+    return None if source == held else source
 
 
 def save_entity(
@@ -2694,7 +2785,7 @@ def save_entity(
 
     entity_id = entity_id or uuid.uuid4().hex[:12]
     now = datetime.now().isoformat()
-    props_json = json.dumps(properties or {})
+    props_json = json.dumps(memory_origins.first(source.strip(), properties))
 
     conn = _get_conn()
     _subject = _sanitize_text(subject.strip())
@@ -2740,9 +2831,12 @@ def save_entity(
                 if new_desc and new_desc.lower() not in old_desc.lower():
                     merged = joined_text(old_desc, new_desc)
                 entity_id = current["id"]
-                conn.execute("UPDATE entities SET description=?,entity_type='person',source=?,updated_at=? WHERE id=?",
+                told = memory_origins.after(dict(current), None, text_changed=merged != old_desc,
+                                            origin=memory_origins.of_new(source.strip(), properties))
+                conn.execute("UPDATE entities SET description=?,entity_type='person',source=?,updated_at=?,"
+                             "properties=? WHERE id=?",
                              (_sanitize_text(merged.strip()), _joined_source(current["source"] or "", source.strip()),
-                              now, entity_id))
+                              now, current["properties"] if told is None else json.dumps(told), entity_id))
                 row = conn.execute("SELECT * FROM entities WHERE id=?", (entity_id,)).fetchone()
         if row is None:
             conn.execute(
@@ -2808,12 +2902,15 @@ def update_entity(
     expected_updated_at: str | None = None,
     expected_entity: dict | None = None,
     validate: Callable[[], None] | None = None,
+    origin: str | Iterable[str] | None = None,
 ) -> dict | None:
     """Update an existing entity's fields.
 
     Only ``description`` is required (None keeps the text as it is at the write).  Pass other kwargs to update
     those fields as well. Returns None if missing or an optional revision/snapshot
     changed. The full snapshot also protects properties updated without a timestamp.
+    ``origin`` is whose words the change brings (``memory_origins``): a new text that doesn't say counts as nobody's
+    the memory could be forgotten with.
     The person's own record keeps "User" among its names whatever it is renamed to, so there is never a second one.
     """
     now = datetime.now().isoformat()
@@ -2844,29 +2941,38 @@ def update_entity(
     if tags is not None:
         fields.append("tags = ?")
         params.append(_sanitize_text(tags.strip()))
-    if properties is not None:
-        fields.append("properties = ?")
-        params.append(json.dumps(properties))
     if source is not None:
         fields.append("source = ?")
         params.append(source.strip())
 
-    params.append(entity_id)
-    revision_clause = ""
-    if expected_updated_at is not None:
-        revision_clause = " AND updated_at = ?"
-        params.append(expected_updated_at)
+    revision_clause = " AND updated_at = ?" if expected_updated_at is not None else ""
     conn = _get_conn()
     try:
-        if expected_entity is not None or validate is not None:
-            conn.execute("BEGIN IMMEDIATE")
+        # Read and written as one: what the memory was learned from is worked out from the row it changes.
+        conn.execute("BEGIN IMMEDIATE")
         if validate is not None:
             validate()
         if expected_entity is not None:
             current = conn.execute("SELECT * FROM entities WHERE id = ?", (entity_id,)).fetchone()
             if current is None or dict(current) != expected_entity:
                 return None
-        said = conn.execute("SELECT description FROM entities WHERE id = ?", (entity_id,)).fetchone()
+        before = conn.execute("SELECT * FROM entities WHERE id = ?", (entity_id,)).fetchone()
+        if before is None:
+            return None
+        said = before["description"] or ""
+        told = memory_origins.after(
+            dict(before), properties, origin=origin,
+            text_changed=description is not None and _sanitize_text(description.strip()) != said)
+        if subject is not None:
+            called = memory_origins.renamed(dict(before), _sanitize_text(subject.strip()),
+                                            properties if told is None else told, origin)
+            told = told if called is None else called
+        if told is not None or properties is not None:
+            fields.append("properties = ?")
+            params.append(json.dumps(properties if told is None else told))
+        params.append(entity_id)
+        if expected_updated_at is not None:
+            params.append(expected_updated_at)
         cur = conn.execute(
             f"UPDATE entities SET {', '.join(fields)} WHERE id = ?{revision_clause}",
             params,
@@ -2884,10 +2990,10 @@ def update_entity(
 
     if row:
         entity = dict(row)
-        if description is not None and said is not None:
+        if description is not None:
             from row_bot import earlier_texts, unasked_changes
 
-            earlier_texts.changed(entity_id, said[0] or "", entity["description"] or "")
+            earlier_texts.changed(entity_id, said, entity["description"] or "")
             unasked_changes.changed(entity)
         _upsert_fts_entity(entity)
         if not _skip_reindex:
@@ -2918,7 +3024,7 @@ def update_entity_properties_pair(first: tuple[dict, dict], second: tuple[dict, 
             if validate is not None:
                 validate()
             conn.execute("UPDATE entities SET properties=?,updated_at=? WHERE id=?",
-                         (json.dumps(props), now, expected["id"]))
+                         (json.dumps(memory_origins.same_text(expected, props)), now, expected["id"]))
         rows = tuple(dict(conn.execute("SELECT * FROM entities WHERE id=?", (expected["id"],)).fetchone())
                      for expected, _props in pairs)
         if validate is not None:
@@ -3323,6 +3429,45 @@ def _held_path(hold_id: str) -> pathlib.Path | None:
     return None
 
 
+def _release_replaced(conn: sqlite3.Connection, gone: Collection[str]) -> list[dict[str, Any]]:
+    """The memories that only the *gone* ones replaced are in use again, or point to what replaced those: nothing
+    stays hidden behind a memory that isn't there. In the caller's transaction; what each was, for an Undo."""
+    from row_bot import memory_evolution
+
+    released = []
+    for row, successor in memory_evolution.left_replaced(conn, gone):
+        properties = memory_evolution.get_properties(row)
+        kept = memory_origins.same_text(row, memory_evolution.released_properties(row, successor))
+        was = {key: properties.get(key) for key in ("status", "superseded_by", "evolution_reason")}
+        now = datetime.now().isoformat()
+        conn.execute("UPDATE entities SET properties=?,updated_at=? WHERE id=?",
+                     (json.dumps(kept), now, row["id"]))
+        released.append({"id": row["id"], "was": was, "updated_at": now})
+    return released
+
+
+def _released(released: list[dict[str, Any]], *, source: str) -> None:
+    """After the commit: search, the vault and the history learn that these are in use again. What was to go is gone
+    already, so none of it fails that."""
+    from row_bot import memory_evolution
+
+    for item in released:
+        entity = get_entity(item["id"])
+        if entity is None:
+            continue
+        try:
+            _upsert_fts_entity(entity)
+            if not _skip_reindex:
+                _upsert_index(entity["id"])
+            _wiki_export_entity(entity)
+            memory_evolution.append_journal(
+                "set_status", entity_id=entity["id"], actor="system", source=source, old_status="superseded",
+                reason="The memory that replaced it was removed",
+                new_status=memory_evolution.get_properties(entity).get("status"))
+        except Exception as error:
+            logger.warning("A memory in use again couldn't be listed for search (%s)", type(error).__name__)
+
+
 def forget_reviewed_source(kind: str, source_id: str, *, selection_revision: str, hold_id: str,
                            validate: Callable[[], None]) -> dict[str, Any]:
     """Forget what Row-Bot learned from one chat or one document, exactly as reviewed (5.6 F2).
@@ -3351,9 +3496,10 @@ def forget_reviewed_source(kind: str, source_id: str, *, selection_revision: str
         recall = {str(row[0]): str(row[1]) for row in conn.execute(
             f"SELECT entity_id, recalled_at FROM knowledge_recall_stamps WHERE entity_id IN ({marks})", ids)
         } if ids and _has_table(conn, "knowledge_recall_stamps") else {}
+        released = _release_replaced(conn, ids)
         now = kept_copies.now()
         kept_copies.write(path, {
-            "schema_version": 1, "hold_id": hold_id, "kind": kind, "source_id": source_id,
+            "schema_version": 1, "hold_id": hold_id, "kind": kind, "source_id": source_id, "released": released,
             "forgotten_at": now, "undo_until": now + kept_copies.KEEP_SECONDS, "status": "held",
             "entity_count": len(selection.entities), "link_count": len(selection.links),
             "entities": list(selection.entities), "relations": [*attached, *selection.links], "recall": recall,
@@ -3375,6 +3521,7 @@ def forget_reviewed_source(kind: str, source_id: str, *, selection_revision: str
     _memories_deleted(captured)
     unasked_changes.source_gone(source_id)
     cleanup = _cleanup_deleted(captured)
+    _released(released, source=f"{kind}:{source_id}")
     try:
         from row_bot import memory_evolution
 
@@ -3427,6 +3574,7 @@ def bring_back_forgotten(hold_id: str, *, validate: Callable[[], None] | None = 
     # A forgotten memory that is in the store came back before: what it says now stays.
     restore_entities(entities, held.get("relations") or [], recall=held.get("recall") or {}, keep_existing=True,
                      validate=validate)
+    _replace_again(held.get("released") or [])
     # Brought back, the memories are in the store again: the copy keeps only a note, so a second Undo is once.
     try:
         kept_copies.write(path, {
@@ -3444,6 +3592,24 @@ def bring_back_forgotten(hold_id: str, *, validate: Callable[[], None] | None = 
     except Exception:
         logger.debug("The undo couldn't be journaled", exc_info=True)
     return {"status": "restored", "restored_count": len(entities)}
+
+
+def _replace_again(released: list[dict[str, Any]]) -> None:
+    """An Undo: the memories the forget put in use again are replaced as before, unless something changed them since."""
+    from row_bot import memory_evolution
+
+    for item in released:
+        entity = get_entity(str(item.get("id") or ""))
+        was = item.get("was")
+        if entity is None or entity["updated_at"] != item.get("updated_at") or not isinstance(was, dict):
+            continue
+        properties = memory_evolution.get_properties(entity)
+        for key, value in was.items():
+            if value is None:
+                properties.pop(key, None)
+            else:
+                properties[key] = value
+        update_entity(entity["id"], None, properties=properties, expected_updated_at=entity["updated_at"])
 
 
 def forgotten_copies(kind: str, source_id: str) -> list[dict[str, Any]]:
@@ -3537,7 +3703,9 @@ def delete_entities_by_source(source: str, *, retry_entities: list[dict] | None 
                               validate: Callable[[], None] | None = None) -> int:
     """Delete all entities (and their relations via FK CASCADE) matching *source*.
 
-    Re-syncs the NetworkX graph and rebuilds the vector index once at the end.
+    Of a document's memories only those go that forgetting it takes (``DOCUMENT_ALONE``), and its own entry; the
+    others stay, and are the document's no longer. Re-syncs the NetworkX graph and rebuilds the vector index once at
+    the end.
     Returns the number of entities deleted. A durable removal owner may supply
     previously captured entities to retry projection/wiki cleanup after commit.
     """
@@ -3548,14 +3716,15 @@ def delete_entities_by_source(source: str, *, retry_entities: list[dict] | None 
         conn.execute("BEGIN IMMEDIATE")
         if validate is not None:
             validate()
-        # The person's own record, once more than this document is in it, stays. (One whose source is Google's is
-        # all Google's: _joined_source.)
-        stays = f" AND NOT {SHARED_RECORD}" if source.startswith("document:") else ""
-        rows = conn.execute(
-            f"SELECT * FROM entities WHERE source = ?{stays}",
-            (source,),
-        ).fetchall()
-        if not rows and retry_entities is None:
+        kept: list[sqlite3.Row] = []
+        if source.startswith("document:"):
+            goes = f"({DOCUMENT_ALONE} OR source=? AND {memory_origins.DOCUMENT_ENTRY})"
+            rows = conn.execute(f"SELECT * FROM entities WHERE {goes}", (source,) * 3).fetchall()
+            kept = conn.execute(f"SELECT * FROM entities WHERE (source=? OR {memory_origins.AMONG})"
+                                f" AND NOT COALESCE({goes},0)", (source,) * 5).fetchall()
+        else:  # Google's: all of it goes, as disconnecting says.
+            rows = conn.execute("SELECT * FROM entities WHERE source = ?", (source,)).fetchall()
+        if not rows and not kept and retry_entities is None:
             unasked_changes.source_gone(source, source.partition(":")[2])
             return 0
 
@@ -3568,6 +3737,10 @@ def delete_entities_by_source(source: str, *, retry_entities: list[dict] | None 
                     raise ValueError("Derived knowledge changed after removal capture; preserve for review")
 
         current_ids = [row["id"] for row in rows]
+        for row in kept:
+            label, properties = memory_origins.without(dict(row), source)
+            conn.execute("UPDATE entities SET source=?,properties=? WHERE id=?",
+                         (label, json.dumps(properties), row["id"]))
         cleanup_entities = {}
         for entity in retry_entities or []:
             current = conn.execute("SELECT source FROM entities WHERE id=?", (str(entity["id"]),)).fetchone()
@@ -3575,9 +3748,8 @@ def delete_entities_by_source(source: str, *, retry_entities: list[dict] | None 
                 cleanup_entities[str(entity["id"])] = entity
         cleanup_entities.update({str(row["id"]): dict(dict(row), wiki_revision=wiki_vault._source_revision(dict(row)))
                                  for row in rows})
-        conn.execute(
-            f"DELETE FROM entities WHERE source = ?{stays}", (source,),
-        )
+        conn.executemany("DELETE FROM entities WHERE id=?", [(key,) for key in current_ids])
+        released = _release_replaced(conn, current_ids)
         # Also delete relations that reference this source (orphaned by other docs)
         conn.execute("DELETE FROM relations WHERE source = ?", (source,))
         if validate is not None:
@@ -3587,7 +3759,9 @@ def delete_entities_by_source(source: str, *, retry_entities: list[dict] | None 
         conn.close()
     _memories_deleted(rows)
     unasked_changes.source_gone(source, source.partition(":")[2])
-
+    _released(released, source=source)
+    for entity in filter(None, (get_entity(row["id"]) for row in kept)):
+        _wiki_export_entity(entity)
 
     if validate is None:
         _remove_from_index("")
@@ -4691,9 +4865,9 @@ def retrieve_memory_candidates(
         )
     result_by_id: dict[str, dict] = {}
     seeds: list[dict] = []
+    similarity: dict = {}
     semantic_started = time.perf_counter()
     try:
-        similarity: dict = {}
         seeds = semantic_search(
             query,
             top_k=top_k * room,
@@ -4723,6 +4897,11 @@ def retrieve_memory_candidates(
             diagnostics["semantic_wait_ms"] = round(
                 (time.perf_counter() - semantic_started) * 1000
             )
+
+    waiting = waiting_for_search() if similarity.get("partial") else set()
+    if waiting and diagnostics is not None:
+        diagnostics["semantic_waiting"] = sum((accept is None or accept(entity)) and (wanted is None or wanted(entity))
+                                              for entity in _entities_by_id(list(waiting)).values())
 
     stamps = recall_stamps()
     decay_floor = threshold * 0.7
@@ -4784,6 +4963,10 @@ def retrieve_memory_candidates(
     _expand_graph_recall_candidates(result_by_id, expansion_seeds, hops=hops, stamps=stamps, accept=accept)
 
     result = sorted(filter(wanted, result_by_id.values()), key=lambda m: m.get("score", 0), reverse=True)
+    if waiting:
+        for candidate in result:
+            if candidate["id"] in waiting:  # Not in search by meaning yet: its words are all there is to go by.
+                candidate.setdefault("retrieval_debug", {})["waiting"] = True
     return result[:max_results]
 
 def graph_enhanced_recall(
@@ -4939,7 +5122,8 @@ def consolidate_duplicates(threshold: float = 0.90) -> int:
                 # Merge properties
                 keep_props = json.loads(keep.get("properties", "{}")) if isinstance(keep.get("properties"), str) else keep.get("properties", {})
                 drop_props = json.loads(drop.get("properties", "{}")) if isinstance(drop.get("properties"), str) else drop.get("properties", {})
-                merged_props = {**drop_props, **keep_props}  # keep's values win
+                # keep's values win, and where drop was learned isn't where keep was.
+                merged_props = {**memory_origins.without_labels(drop_props), **keep_props}
 
                 kept = update_entity(
                     keep["id"],
@@ -4948,6 +5132,8 @@ def consolidate_duplicates(threshold: float = 0.90) -> int:
                     aliases=merged_aliases,
                     properties=merged_props,
                     expected_updated_at=keep["updated_at"],
+                    origin=memory_origins.of(drop),
+                    source=merged_memory_source(keep, drop),
                 )
                 still = get_entity(drop["id"])
                 if kept is not None:

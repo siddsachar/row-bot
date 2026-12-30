@@ -290,6 +290,38 @@ def test_a_window_that_still_shows_the_old_level_never_puts_it_back(chat, platfo
     assert threads._get_thread_approval_mode(CHAT) == "block"
 
 
+@pytest.mark.parametrize("kind", ["conversation.steer", "conversation.submit"])
+def test_a_message_written_at_an_older_version_of_the_chat_is_refused(chat, platform, kind):
+    """The window waits for the person's own change (U131); a level changed anywhere else still holds the message."""
+    from row_bot import threads
+    from row_bot.application.client_platform import ClientPlatformError
+    from tests.contracts.client_platform.test_headless_lifecycle import command
+    from tests.helpers.client_platform_fakes import fixture_id
+
+    refused = []
+
+    def while_answering():
+        chat.while_answering = lambda: None
+        shown = str(threads.get_thread_composer_context(CHAT)["client_revision"])
+        chat.level("full")
+        payload = {"text": "And then tidy up", "attachment_refs": []}
+        payload |= ({"steering_id": fixture_id("late")} if kind == "conversation.steer" else
+                    {"submission_id": fixture_id("late"),
+                     "model_selection": {"provider_id": "fixture", "model_ref": "fixture::model"}})
+        with pytest.raises(ClientPlatformError) as error:
+            platform.execute(owner_id="owner", idempotency_key="late", target=CHAT,
+                             command=command(kind, "late", payload, shown))
+        refused.append(error.value.code)
+
+    chat.works_as(says("Done."), asks(DELETE), says("Tidied."))
+    chat.level("block")
+    chat.while_answering = while_answering
+    chat.says("Hello")
+
+    assert chat.waiting() == [] and not chat.did(DELETE)
+    assert refused == ["revision_conflict"]
+
+
 def test_the_chat_app_says_the_level_the_chats_agent_works_on(chat):
     careful_agent(chat)
     chat.works_as(says("Done."))

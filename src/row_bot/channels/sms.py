@@ -30,7 +30,7 @@ import time
 from typing import Any
 
 from row_bot.app_port import get_app_port
-from row_bot.channels.agent_output import break_before_tool
+from row_bot.channels.agent_output import break_before_tool, take_back_if_withdrawn
 from row_bot.channels.approval import NO_LONGER_PENDING
 from row_bot.channels.base import Channel, ChannelCapabilities, CheckedSecret, ConfigField
 from row_bot.channels.auth_store import get_channel_secret
@@ -322,6 +322,8 @@ def _run_agent_sync(user_text: str, config: dict) -> tuple[str, dict | None, lis
                     "event_id": int(payload["event_id"]),
                     "display_copy": str(payload.get("display_copy") or ""),
                 })
+        elif event_type == "provider_refusal":
+            take_back_if_withdrawn(full_answer, payload)
         elif event_type == "error":
             full_answer.append(f"⚠️ Error: {payload}")
         elif event_type == "done":
@@ -376,6 +378,8 @@ def _resume_agent_sync(config: dict, approved: bool,
                     "event_id": int(payload["event_id"]),
                     "display_copy": str(payload.get("display_copy") or ""),
                 })
+        elif event_type == "provider_refusal":
+            take_back_if_withdrawn(full_answer, payload)
         elif event_type == "error":
             full_answer.append(f"Error: {payload}")
         elif event_type == "done":

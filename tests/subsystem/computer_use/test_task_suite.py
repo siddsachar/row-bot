@@ -1343,6 +1343,8 @@ def test_a_terminal_takes_commands_checked_as_the_shell_tool_checks_them(turn, d
 
     assert [card["label"] for card in turn.asked[1:]] == ["Run shell command", "Run shell command"]
     assert turn.asked[1]["args"] == {"command": "npm install left-pad"}
+    # Which folder the terminal is in isn't known: what the person allowed never covers a command typed there.
+    assert [approval_grants.approval_kinds(card) for card in turn.asked[1:]] == [None, None]
     assert [text for _window, text in desktop.typed] == ["ls -la dir", "npm test\n"]
 
 
@@ -1357,7 +1359,8 @@ def test_git_typed_into_a_terminal_asks_because_its_folder_isnt_known(turn, desk
     assert not desktop.typed
 
     # Allowing the chat's other read-only commands doesn't cover it; allowing this one covers only its own kind.
-    others = approval_grants.approval_kinds({"tool": "run_command", "args": {"command": "ls"}})
+    others = approval_grants.approval_kinds({"tool": "run_command", "args": {"command": "ls"},
+                                             "command_covers": {"kinds": ["run_safe_command"], "folder": "work"}})
     own = approval_grants.approval_kinds(card)
     assert own and others and not own & others
 

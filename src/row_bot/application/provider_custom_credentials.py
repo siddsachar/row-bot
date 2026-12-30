@@ -137,7 +137,10 @@ def execute_custom_provider_credentials(*, owner_id: str, key: str, command: dic
             validate_review({name: value for name, value in review.items() if name != "snapshot"})
         try:
             auth_store.replace_provider_api_key(provider_id, normalized, restore=operation == "restore",
-                validate=authority, command_proof=proof)
+                forget=operation == "clear", validate=authority, command_proof=proof)
+        except auth_store.KeyNotRemoved:
+            admissions.reject_command(owner_id, key, "provider_key_not_removed")
+            raise CredentialControlError("provider_key_not_removed") from None
         except Exception:
             raise CredentialControlError("provider_credential_unconfirmed") from None
         invalidate_provider_runtime()

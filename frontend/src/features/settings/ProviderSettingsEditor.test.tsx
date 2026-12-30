@@ -4,6 +4,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { ProviderSettingsSnapshot } from '../../api/types';
@@ -296,7 +297,7 @@ it.each(['clear', 'restore'] as const)(
     });
     expect(screen.queryByLabelText('New API key')).not.toBeInTheDocument();
     const button = screen.getByRole('button', {
-      name: operation === 'clear' ? 'Disconnect key' : 'Restore key',
+      name: operation === 'clear' ? 'Remove key' : 'Restore key',
     });
     fireEvent.click(button);
     await waitFor(() => expect(options.apply).toHaveBeenCalledOnce());
@@ -514,7 +515,49 @@ it('says a key from the old api_keys.json is there, and OpenCode Go uses the Con
   ).toBeVisible();
   // Its own key can be saved instead; there is none of its own to clear.
   expect(screen.getByRole('button', { name: 'Save key' })).toBeVisible();
-  expect(screen.queryByRole('button', { name: 'Clear key' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Remove key' })).toBeNull();
+});
+
+it('removes a key at once after one question that names it, or says that it is still there (U135)', async () => {
+  const options = props();
+  options.apply
+    .mockRejectedValueOnce({ code: 'provider_key_not_removed', status: 409 })
+    .mockResolvedValueOnce({
+      ...snapshot,
+      configured: false,
+      source: 'unknown',
+      revision: 'b'.repeat(64),
+    });
+  render(<ProviderSettingsEditor {...options} compact />);
+  const remove = async () => {
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove key' }));
+    const question = await screen.findByRole('dialog', {
+      name: 'Remove the OpenAI API key?',
+    });
+    expect(question).toHaveTextContent('This can’t be undone');
+    return question;
+  };
+  fireEvent.click(
+    within(await remove()).getByRole('button', { name: 'Cancel' }),
+  );
+  expect(options.review).not.toHaveBeenCalled();
+
+  fireEvent.click(
+    within(await remove()).getByRole('button', { name: 'Remove' }),
+  );
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    "The key couldn't be removed. It's still saved and in use.",
+  );
+  expect(screen.getByText(/^Connected/)).toBeVisible();
+  // Nothing happened, so there is nothing to check: it can be pressed again.
+  expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull();
+
+  fireEvent.click(
+    within(await remove()).getByRole('button', { name: 'Remove' }),
+  );
+  expect(await screen.findByText('API key removed.')).toBeVisible();
+  expect(screen.getByText(/No saved key/)).toBeVisible();
+  expect(options.apply.mock.calls[1].slice(2, 4)).toEqual(['clear', undefined]);
 });
 
 it('says where a saved key is kept: this computer’s keychain, or encrypted on the server (U7)', async () => {
