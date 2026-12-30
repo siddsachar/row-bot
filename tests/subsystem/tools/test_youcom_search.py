@@ -17,7 +17,7 @@ import pytest
 
 from row_bot.tools import youcom_search_tool as yc
 
-pytestmark = pytest.mark.subsystem
+pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
 
 KEY = "ydc-test-key"
 WEB = {
@@ -264,6 +264,47 @@ def test_stop_ends_the_request(http, answer):
 
     assert result == "The web search was stopped."
     assert time.monotonic() - began < 10  # Not the twenty seconds it would wait for an answer.
+
+
+@pytest.mark.parametrize("key", ["", KEY], ids=["keyless", "keyed"])
+@pytest.mark.parametrize("ending", ["quiet", "error"])
+def test_a_stop_in_the_middle_of_an_answer_is_a_stop_however_the_connection_ends(http, monkeypatch, key, ending):
+    """The closed connection ends the answer without an error on Linux, and with one on Windows."""
+    import httpx
+
+    from row_bot.cancellation import CancellationScope, use_cancellation_scope
+
+    http["key"] = key
+    http["reply"] = reply(text='{"results": ')
+    scope = CancellationScope()
+    whole = httpx.Response.iter_bytes
+
+    def cut_short(self, *args, **kwargs):
+        yield from whole(self, *args, **kwargs)
+        scope.cancel()
+        if ending == "error":
+            raise httpx.StreamClosed()
+
+    monkeypatch.setattr(httpx.Response, "iter_bytes", cut_short)
+    with use_cancellation_scope(scope):
+        assert http["tool"].invoke({"query": "boat race"}) == "The web search was stopped."
+
+
+@pytest.mark.parametrize("answer", [reply(status=503, text=""), reply(status=429, text=""), reply(status=401, text=""),
+                                    reply(text=""), reply(text="", headers={"Content-Encoding": "gzip"})],
+                         ids=["503", "429", "refused", "nothing", "encoded"])
+def test_what_a_stopped_request_answers_is_never_reported_as_a_failure(http, monkeypatch, answer):
+    import httpx
+
+    from row_bot.cancellation import CancellationScope, use_cancellation_scope
+    from row_bot.providers.transports import cancellable_http
+
+    http.update(key=KEY, reply=answer)
+    scope = CancellationScope()
+    monkeypatch.setattr(cancellable_http, "cancellable_http_client", lambda **kwargs: httpx.Client(
+        event_hooks={"response": [lambda _response: scope.cancel()]}, **kwargs))
+    with use_cancellation_scope(scope):
+        assert http["tool"].invoke({"query": "boat race"}) == "The web search was stopped."
 
 
 def test_only_web_links_and_one_line_of_each_field_reach_the_model(http):

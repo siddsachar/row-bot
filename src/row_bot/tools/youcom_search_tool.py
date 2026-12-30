@@ -191,7 +191,8 @@ def _ask(method: str, url: str, *, headers: dict[str, str] | None = None,
          complete: Callable[[bytes], bool] = lambda body: False, **request: Any) -> bytes:
     """One request to You.com and its answer, up to ``_MAX_BYTES``; ``complete`` says when enough has arrived.
 
-    No failure keeps the error it came from: one about a header names the key in it.
+    Once Stop is pressed the search was stopped, however the closed connection then ends: with an error, a status or
+    half an answer (Linux). No failure keeps the error it came from: one about a header names the key in it.
     """
     import httpx
 
@@ -228,12 +229,14 @@ def _ask(method: str, url: str, *, headers: dict[str, str] | None = None,
                         raise _Stopped()
                     if time.monotonic() > ends:
                         raise YouComSearchError("it timed out")
-                return bytes(body)
-    except RequestStopped:
-        raise _Stopped() from None
-    except httpx.HTTPError as exc:
         if stopped():
+            raise _Stopped()
+        return bytes(body)
+    except Exception as exc:
+        if stopped() or isinstance(exc, RequestStopped):
             raise _Stopped() from None
+        if not isinstance(exc, (httpx.HTTPError, httpx.StreamError)):
+            raise
         slow = isinstance(exc, httpx.TimeoutException)
         raise YouComSearchError("it timed out" if slow else "it couldn't be reached") from None
 
