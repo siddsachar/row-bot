@@ -453,6 +453,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   limit.
 - **Claude's sign-in finishes on Windows** - signing in to Claude through Claude Code no longer keeps showing as in
   progress after it has worked.
+- **What Ollama has installed can be chosen at once** - models Ollama has on this computer are in every model picker
+  as soon as Row-Bot finds them, without pressing **Refresh**.
 - **Slow local servers are still found** - an Ollama or other server on this computer that takes a moment to list its
   models is no longer left out of **On this computer**. A Rapid-MLX server's thinking shows apart from its answer.
 - **Importing keeps your own API keys** - an import from Hermes or OpenClaw no longer replaces a key you already have.

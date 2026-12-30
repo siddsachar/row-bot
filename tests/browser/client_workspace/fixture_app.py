@@ -88,6 +88,8 @@ _claude_plan.discover_claude_plan_models = lambda: _claude_plan.model_infos_from
 from row_bot.providers import model_catalog_cache as _catalog_cache  # noqa: E402
 
 _catalog_cache.provider_connection_changed = lambda _provider_id, **_how: None
+# Nor is the Ollama of whoever runs the specs read for its installed models (U86).
+_catalog_cache.offer_installed_ollama = lambda _names: False
 
 # Each spec sets its own look in its own browser. One server serves a whole shard of specs, so a look it kept
 # (SB2) would carry from one spec into the next: here it keeps none, and a look handed to it is checked and
