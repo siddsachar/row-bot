@@ -118,6 +118,10 @@ const SESSION_RECOVERY_ATTEMPTS = 3;
  * a Mac waiting for its Keychain question isn't asked over and over.
  */
 export const HANDSHAKE_LIMITS_MS = [12000, 20000, 30000, 60000];
+/** The page opens with what has arrived this long after the handshake; the rest shows when it comes. */
+export const FIRST_READS_LIMIT_MS = 10000;
+/** A read of the sidebar's list without an answer for this long counts as lost, and goes again. */
+export const LIST_LIMIT_MS = 30000;
 /** The server's largest conversation page (`GET /conversations?limit=`). */
 const LIBRARY_PAGE = 200;
 /** With no conversation stream open, background notices are read this often. */
@@ -1210,7 +1214,13 @@ export class ClientController {
       }
       this.startNoticeReads();
       if (!opening) void this.readNotices();
-      await Promise.all([library, opening]);
+      let waited: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        Promise.all([library, opening]),
+        new Promise((resolve) => {
+          waited = setTimeout(resolve, FIRST_READS_LIMIT_MS);
+        }),
+      ]).finally(() => clearTimeout(waited));
     } catch (error) {
       if (authentication === this.authenticationNumber) this.failed(error);
       // Nothing waits for a screen that didn't open; its reads say so themselves.
@@ -1231,13 +1241,29 @@ export class ClientController {
     group: import('./types').ConversationListGroup,
     cursor: string | undefined,
   ): Promise<import('./types').ConversationPage> {
+    const request = new AbortController();
+    const stop = () => request.abort();
+    const { signal } = this.lifetime;
+    const timer = setTimeout(stop, LIST_LIMIT_MS);
+    signal.addEventListener('abort', stop);
+    let answer: unknown;
+    try {
+      signal.throwIfAborted();
+      answer = await this.transport.listConversations(
+        cursor,
+        request.signal,
+        group,
+      );
+    } catch (error) {
+      if (signal.aborted || !request.signal.aborted) throw error;
+      throw networkFailure();
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', stop);
+    }
     const page = validateWire<import('./types').ConversationPage>(
       'ConversationPage',
-      await this.transport.listConversations(
-        cursor,
-        this.lifetime.signal,
-        group,
-      ),
+      answer,
     );
     if (page.has_more && (!page.next_cursor || page.next_cursor === cursor))
       throw new Error('protocol_incompatible');

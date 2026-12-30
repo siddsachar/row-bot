@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ClientController, HANDSHAKE_LIMITS_MS } from './controller';
+import {
+  ClientController,
+  FIRST_READS_LIMIT_MS,
+  HANDSHAKE_LIMITS_MS,
+  LIST_AGAIN_MS,
+  LIST_LIMIT_MS,
+} from './controller';
 import { FixtureTransport } from './fixtures';
 
 /*
@@ -173,5 +179,50 @@ describe('a page that connects again', () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(controller.getSnapshot().status).toBe('ready');
     expect(transport.asked).toHaveLength(asked);
+  });
+});
+
+/** Holds the first `held` reads of the list until they are given up. */
+class SwallowsLists extends FixtureTransport {
+  lists = 0;
+  constructor(public held: number) {
+    super();
+  }
+  override async listConversations(
+    ...[cursor, signal, group]: Parameters<
+      FixtureTransport['listConversations']
+    >
+  ) {
+    if (group && group !== 'all')
+      return super.listConversations(cursor, signal, group);
+    this.lists += 1;
+    if (this.held-- <= 0) return super.listConversations(cursor, signal, group);
+    return new Promise<never>((_, reject) =>
+      signal!.addEventListener('abort', () =>
+        reject(new DOMException('Cancelled', 'AbortError')),
+      ),
+    );
+  }
+}
+
+describe('the first list without an answer', () => {
+  it('does not hold the page, and is read again by itself', async () => {
+    vi.useFakeTimers();
+    const transport = new SwallowsLists(1);
+    const controller = opened(transport);
+    let up = false;
+    const started = controller.start().then(() => (up = true));
+    await vi.advanceTimersByTimeAsync(FIRST_READS_LIMIT_MS - 1);
+    expect(up).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await started;
+    expect(controller.getSnapshot().status).toBe('ready');
+    expect(controller.getSnapshot().conversations).toEqual([]);
+
+    await vi.advanceTimersByTimeAsync(LIST_LIMIT_MS + LIST_AGAIN_MS);
+    expect(transport.lists).toBe(2);
+    expect(controller.getSnapshot().conversations).not.toEqual([]);
+    expect(controller.getSnapshot().loadingConversations).toBe(false);
+    expect(controller.getSnapshot().conversationListError).toBeNull();
   });
 });
