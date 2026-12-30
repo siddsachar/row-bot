@@ -383,8 +383,13 @@ HUNG_TESTS = ("-p", "tests.helpers.hung_tests", "-o", "hung_test_seconds=600",
               "-o", "faulthandler_timeout=900", "-o", "faulthandler_exit_on_timeout=true")
 
 
+# The end of the log names what failed, and what was skipped and why: a tool missing on one system skipped every
+# test that needs it there, and nothing said so.
+SUMMARY = "-rfEs"
+
+
 def _pytest(name: str, *args: str, marker: str = DETERMINISTIC, env: dict[str, str] = TEST_ENV) -> CommandSpec:
-    return _cmd(name, "uv", "run", "python", "-m", "pytest", *args, *HUNG_TESTS, "-m", marker, "-q", env=env)
+    return _cmd(name, "uv", "run", "python", "-m", "pytest", *args, *HUNG_TESTS, "-m", marker, "-q", SUMMARY, env=env)
 
 
 COMMANDS: dict[str, CommandSpec] = {
