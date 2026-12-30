@@ -6294,6 +6294,11 @@ button.settings-mcp-server-name:hover {
   border-radius: 0;
   background: none;
 }
+.sandbox-settings > .settings-error,
+.sandbox-settings > * > .settings-error {
+  margin: 0;
+  padding: 12px 16px;
+}
 .sandbox-settings .sandbox-new-foot {
   display: flex;
   justify-content: flex-end;

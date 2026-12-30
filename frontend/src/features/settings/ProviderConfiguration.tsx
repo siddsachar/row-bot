@@ -1271,6 +1271,7 @@ export default function ProviderConfiguration(
         {removing && (
           <ModalTask
             open
+            className="alert-dialog"
             title={`Remove ${removing.fields.display_name}?`}
             description="Row-Bot forgets this endpoint and deletes its saved key. Models it served disappear from pickers. This can’t be undone."
             ariaLabel={`Remove ${removing.fields.display_name}`}

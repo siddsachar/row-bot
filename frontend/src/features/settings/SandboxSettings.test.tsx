@@ -187,9 +187,9 @@ it('says what stayed of a deleted sandbox, and where (U136)', async () => {
     await screen.findByRole('button', { name: 'Delete Demo shop' }),
   );
   await userEvent.click(screen.getByRole('button', { name: 'Delete' }));
-  expect(
-    await screen.findByText(stayed, { selector: '.toast *' }),
-  ).toBeVisible();
+  // In the panel itself: a notice would be behind its dialog.
+  expect(await screen.findByRole('alert')).toHaveTextContent(stayed);
+  expect(screen.queryByText(stayed, { selector: '.toast *' })).toBeNull();
 });
 
 it('takes back the person’s yes to Row-Bot using it', async () => {

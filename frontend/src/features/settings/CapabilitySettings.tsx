@@ -1367,6 +1367,7 @@ export default function CapabilitySettings({
         onOpenChange={(open) => {
           if (!open) session.update({ removing: null });
         }}
+        className="alert-dialog"
         title={`Remove ${state.removing?.name ?? 'server'}?`}
         description="This deletes its saved settings and keys and stops its connection."
       >
