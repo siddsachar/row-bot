@@ -344,6 +344,20 @@ def test_without_its_model_here_nothing_is_tried_and_settings_offers_the_downloa
     assert status(kg, {"state": "missing"}) == {"state": "missing", "detail": MODEL_GONE}
 
 
+def test_the_first_memory_waits_and_a_missing_model_is_still_what_the_search_names(memories):
+    from row_bot.embedding_providers import LocalEmbeddingUnavailable
+    from row_bot.tools import memory_tool
+
+    kg, embedding, _kept, _fingerprint, _config = memories
+    kg.delete_all_entities()
+    add_by_hand(kg, "Kombucha", "The user has it in the cellar.")
+    found = memory_tool._search_memory("piano lessons")
+    assert found.startswith("No memories found") and "by meaning yet" in found
+    embedding.failure = LocalEmbeddingUnavailable("local_model_missing", "The search model isn't downloaded yet.")
+    failed = memory_tool._search_memory("piano lessons")
+    assert failed.startswith("Error:") and "The search model isn't downloaded yet." in failed and "Download" in failed
+
+
 def test_after_choosing_another_search_model_only_a_rebuild_sends_the_memories(memories):
     """A cloud model gets the memories' text: the person's Rebuild starts that, never a change to one of them."""
     kg, embedding, _kept, fingerprint, config = memories

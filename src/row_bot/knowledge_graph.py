@@ -2282,7 +2282,8 @@ def _search_vector_generation(query: str, top_k: int, threshold: float, *, for_a
             if stats is not None:
                 stats["partial"] = True
     metadata, directory = loaded
-    if all(identifier is None for identifier in metadata["ids"]):
+    # While the first memories wait, recall goes on to the search model all the same: a missing one is what it says.
+    if all(identifier is None for identifier in metadata["ids"]) and (status["ready"] or not for_auto_recall):
         return []
     dimension = metadata["embedding"]["dimension"]
     from row_bot.embedding_config import active_embedding_metadata, get_embedding_config
