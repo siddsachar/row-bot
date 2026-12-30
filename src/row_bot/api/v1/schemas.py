@@ -12781,6 +12781,8 @@ class ApprovalView(WireModel):
     app: TraceAppRef | None = None
     # Whether "Allow in this chat" is offered for this action (F21, 5.3.1 B2).
     repeatable: bool = False
+    # What it covers, in words, for a command; only for a page that asks for it (covers=true).
+    covers: str = Field(default="", max_length=400)
     # Whether "Always allow…" is offered: one action a standing rule may cover (D1); the server makes the rule.
     rule_eligible: bool = False
     # Under Auto: why the reviewer asked the person rather than approving ("The reviewer asked you: …").

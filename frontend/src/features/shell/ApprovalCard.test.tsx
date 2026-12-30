@@ -1055,6 +1055,17 @@ function offPhone() {
   );
 }
 
+it('says what allowing a command in this chat covers, in the server’s words', async () => {
+  const covers =
+    'Approves this, and later commands that only read in this folder.';
+  approval.mockResolvedValue({ ...view, repeatable: true, covers });
+  await renderCard();
+
+  expect(await choice('Allow in this chat')).toHaveAccessibleDescription(
+    covers,
+  );
+});
+
 it('on a phone keeps Deny and Approve in reach and the other choices, explained, under More choices (D4)', async () => {
   onPhone();
   try {

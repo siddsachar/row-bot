@@ -56,10 +56,11 @@ _PS_PATH_OF = re.compile(r"\.(?:path|fullname|providerpath|pspath)\b(?!\()", re.
 _PS_MEMBER = re.compile(r"[.\[][\w.\[\]]*")
 
 
-def read_text(command: str, *, powershell: bool) -> tuple[str, list[Inner]]:
-    """*command* with what it substitutes read, and each thing that runs inside it, by its number in the text."""
+def read_text(command: str, *, powershell: bool, sent: list[str] | None = None) -> tuple[str, list[Inner]]:
+    """*command* with what it substitutes read, and each thing that runs inside it, by its number in the text. *sent*
+    gets each ``>`` with where it sends output, as written; "" for one that can't be read."""
     inners: list[Inner] = []
-    text = _powershell(command.translate(_QUOTES), inners) if powershell else _sh(command, inners)
+    text = _powershell(command.translate(_QUOTES), inners, sent) if powershell else _sh(command, inners, sent)
     return text, inners
 
 
@@ -87,7 +88,7 @@ def _new_word(out: list[str]) -> bool:
 # sh.
 
 
-def _sh(command: str, inners: list[Inner]) -> str:
+def _sh(command: str, inners: list[Inner], sends: list[str] | None = None) -> str:
     out: list[str] = []
     waiting: list[tuple[str, bool, int]] = []  # Heredocs whose text begins on the next line.
     line_from = 0
@@ -154,6 +155,8 @@ def _sh(command: str, inners: list[Inner]) -> str:
                 continue
             if char == ">" or (char == "&" and command.startswith("&>", i)):
                 sent = _REDIRECT.match(command, i + (char == "&"))
+                if sends is not None:
+                    sends.append(sent[0] if sent else "")
                 if sent:
                     _without_number(out)
                     i = sent.end()
@@ -264,7 +267,7 @@ def _closing(text: str, start: int, *, powershell: bool) -> int:
 # PowerShell.
 
 
-def _powershell(command: str, inners: list[Inner]) -> str:
+def _powershell(command: str, inners: list[Inner], sends: list[str] | None = None) -> str:
     command = re.sub(r"\$\{([\w:]+)\}", "$\ue004\\1\ue005", command)  # Its braces aren't a block's.
     command = _PS_SCOPED.sub("$", _PS_TYPED.sub(r"\1\2", _PS_TEMP.sub("$" + TEMP_FOLDER_NAME, command)))
     around = _HERE_STRING.sub(" ", command)
@@ -280,7 +283,7 @@ def _powershell(command: str, inners: list[Inner]) -> str:
             continue
         if command.startswith("$(", i):
             end = _closing(command, i + 1, powershell=True)
-            values = _value(command[i + 2:end], inners)
+            values = _value(command[i + 2:end], inners, sends)
             i = end + 1
             out.append(values[0] if len(values) == 1 else UNREAD)
             continue
@@ -315,6 +318,8 @@ def _powershell(command: str, inners: list[Inner]) -> str:
             i = len(command) if end < 0 else end
             continue
         elif char == ">" and (sent := _REDIRECT.match(command, i)):
+            if sends is not None:
+                sends.append(sent[0])
             _without_number(out)
             i = sent.end()
             continue
@@ -324,7 +329,7 @@ def _powershell(command: str, inners: list[Inner]) -> str:
             continue
         elif char == "$" and _starts(before) and (named := _PS_BARE_VALUE.match(command, i)):
             end = _statement_end(command, named.end())  # $root = Get-Location
-            values = _value(command[named.end():end], inners)
+            values = _value(command[named.end():end], inners, sends)
             out.append(named[0] + _as_words(values))
             i = end
             continue
@@ -336,7 +341,7 @@ def _powershell(command: str, inners: list[Inner]) -> str:
                     out.append("Get-Item ")
             if char == "@" or not (_starts(before) or _PS_GRAMMAR.search(before)):
                 end = _closing(command, opens, powershell=True)
-                values = _value(command[opens + 1:end], inners)
+                values = _value(command[opens + 1:end], inners, sends)
                 calls = char == "(" and out[-1][-1:] not in " \t:,="  # The arguments of a method.
                 i = end + 1
                 if path := _PS_PATH_OF.match(command, i):
@@ -388,11 +393,11 @@ def _as_words(values: list[str]) -> str:
     return ",".join(f'"{value}"' for value in values)
 
 
-def _value(inner: str, inners: list[Inner]) -> list[str]:
+def _value(inner: str, inners: list[Inner], sends: list[str] | None = None) -> list[str]:
     """The paths a PowerShell expression gives; the name of what runs there when they can't be read."""
     if inner.lstrip()[:1] in {"'", '"'}:
         inner = re.sub(r"(?<=['\",])\s*\n\s*(?=['\"])", ",", inner.strip())  # A list, one to a line.
-    values = _plain_value(_powershell(inner, inners))
+    values = _plain_value(_powershell(inner, inners, sends))
     return ["$" + _runs(inners, inner)] if values is None else values
 
 
