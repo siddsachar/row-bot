@@ -952,7 +952,11 @@ it('a local model whose server says so is loading, then reading, until its first
       live={{ running: true, startedAt: 0, local: true, ...live }}
     />
   );
-  const { rerender } = render(view({ modelWait: 'checking', local: false }));
+  // Row-Bot's own look-up comes first, whatever the model (U128).
+  const { rerender } = render(view({ modelWait: 'memories', local: false }));
+  expect(screen.getByText('Looking through your memories…')).toBeVisible();
+
+  rerender(view({ modelWait: 'checking', local: false }));
   expect(
     screen.getByText('Checking the model before its first answer…'),
   ).toBeVisible();

@@ -2405,10 +2405,11 @@ class ClientPlatformService:
                     if not model_waits.is_set():  # never after the model's first output
                         self.projection.publish(conversation_id, "generation.wait", {"phase": phase})
 
-            # Until a local model's first output, the chat says whether it is loading or reading (P1-6c).
+            # Until the first output, the chat says what it waits for: the memories, or a local model that is loading
+            # or reading (P1-6c, U128).
             from row_bot.application.model_wait import watch
             model_waits = threading.Event()
-            watch(model_ref, waiting, model_waits)
+            watch(model_ref, waiting, model_waits, generation_id=generation_id)
             try:
                 # A chat on one local runtime: Row-Bot's own model on the other leaves the card first (G15).
                 from row_bot.local_release import before_turn
