@@ -39,7 +39,7 @@ _CUT_RETRY_SECONDS = 5.0
 def _schedule(delay: float, run: Callable[[], None]) -> None:
     """Run ``run`` once, ``delay`` seconds from now."""
     timer = threading.Timer(delay, run)
-    timer.daemon = True
+    timer.name, timer.daemon = "row-bot-follow-up", True
     timer.start()
 
 
