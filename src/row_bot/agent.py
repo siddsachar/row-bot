@@ -36,8 +36,8 @@ from row_bot import prompt_prefix_diff
 # Learning (preview): only the switch. Its seams call learning.is_enabled() first and import
 # nothing else of it while it is off.
 from row_bot import learning
-from row_bot.providers.stop_reason import (THINKING_LIMIT_MESSAGE, THINKING_LIMIT_NOTE_KIND, ThinkingLimitError,
-                                           is_thinking_limit, stop_reason as provider_stop_reason,
+from row_bot.providers.stop_reason import (CUT_CALL_KEY, THINKING_LIMIT_MESSAGE, THINKING_LIMIT_NOTE_KIND,
+                                           ThinkingLimitError, is_thinking_limit, stop_reason as provider_stop_reason,
                                            stopped_at_output_limit)
 from row_bot.providers.usage_ledger import with_usage_purpose
 from row_bot import external_content as _external_content
@@ -5172,6 +5172,17 @@ def _cut_while_thinking(message: Any) -> bool:
             or bool((usage.get("output_token_details") or {}).get("reasoning")))
 
 
+# A reply that was only a tool call, cut off at the reply limit: it doesn't run. After a tool result the turn goes on
+# once (EMPTY_REPLY_CUT_NOTE); anywhere else it ends saying so.
+CUT_CALL_MESSAGE = ("The model reached its reply limit in the middle of a tool call, so nothing ran. Ask for smaller "
+                    "steps, or choose a higher reply limit if its provider allows one, then try again.")
+
+
+def _only_a_cut_call(message: Any) -> bool:
+    return (CUT_CALL_KEY in (getattr(message, "response_metadata", None) or {})
+            and not getattr(message, "tool_calls", None) and not _has_visible_message_content(message))
+
+
 def _runs_on_this_computer(inputs: Any) -> bool:
     """Whether the model a request was prepared for runs on this computer."""
     policy = getattr(inputs, "policy", None)
@@ -5573,7 +5584,8 @@ class _AgentModelCall:
                 response = model.invoke(messages, run_config)
             except Exception as exc:
                 unparsed = _is_unparsed_tool_call_error(exc)
-                if not unparsed and not _is_context_overflow_error(exc):
+                # Once part of the reply was shown, asking again would say it twice.
+                if not unparsed and (getattr(exc, "reply_started", False) or not _is_context_overflow_error(exc)):
                     if turn is not None:
                         _learning_model_call(turn, sent, inputs=_last_preparation_inputs(config), error=exc,
                                              latency_ms=(time.perf_counter() - started) * 1000, ledger_call_id=ledger_id)
@@ -5612,6 +5624,8 @@ class _AgentModelCall:
                                      latency_ms=latency_ms, ledger_call_id=ledger_id, retry_of=refused)
             if next_try and _cut_while_thinking(kept):
                 raise ThinkingLimitError
+            if _only_a_cut_call(kept) and not (conversation and isinstance(conversation[-1], ToolMessage)):
+                raise RuntimeError(CUT_CALL_MESSAGE)
             return kept
 
         return RunnableLambda(call, name="row_bot_model_call")

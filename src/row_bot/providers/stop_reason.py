@@ -50,6 +50,9 @@ def stopped_at_output_limit(reason: str | None) -> bool:
     return (reason or "") in OUTPUT_LIMIT_STOP_REASONS
 
 
+# In a reply's metadata: it reached its output limit in the middle of a tool call, which was left out.
+CUT_CALL_KEY = "row_bot_cut_call"
+
 # The ``row_bot_note`` of the note a request ends on after a reply that held only thinking when it reached its limit:
 # a transport that sends a reasoning effort sends a lower one with that request.
 THINKING_LIMIT_NOTE_KIND = "thinking_limit"
