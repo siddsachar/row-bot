@@ -7,16 +7,16 @@ import importlib.util
 import logging
 import math
 import pathlib
-import queue
 import sys
 import threading
 import time
+from collections import deque
 from copy import deepcopy
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from concurrent.futures import Future
+from concurrent.futures import Future, wait
 from typing import Any
 
 from row_bot import search_model_files, torch_threads
@@ -34,32 +34,58 @@ _captured_provider: ContextVar[tuple | None] = ContextVar("document_captured_emb
 
 
 class _LocalEmbeddingLane:
-    """One stable caller thread for local inference; a daemon, so it never holds up exit."""
+    """One stable caller thread for local inference; a daemon, so it never holds up exit.
+
+    A look-up (*first*) goes before the texts of documents that wait, and into the portion being worked on: that takes
+    half a minute on a slow computer, so the model calls ``let_lookups_in`` between its layers (U128)."""
 
     def __init__(self) -> None:
-        self._calls: queue.SimpleQueue = queue.SimpleQueue()
-        self._lock = threading.Lock()
+        self._lookups: deque = deque()
+        self._calls: deque = deque()
+        self._came = threading.Condition()
         self._thread: threading.Thread | None = None
+        self._letting_in = False
 
-    def submit(self, function: Callable[..., Any], *args: Any) -> Future:
+    def submit(self, function: Callable[..., Any], *args: Any, first: bool = False) -> Future:
         future: Future = Future()
-        with self._lock:
+        with self._came:
             if self._thread is None:
                 # Kept only once it runs: after one the system couldn't start, every call would wait forever.
                 thread = threading.Thread(target=self._run, name="row-bot-local-embedding", daemon=True)
                 thread.start()
                 self._thread = thread
-        self._calls.put((future, function, args))
+            (self._lookups if first else self._calls).append((future, function, args))
+            self._came.notify()
         return future
+
+    def _next(self) -> tuple[Future, Callable[..., Any], tuple]:
+        with self._came:
+            while not (self._lookups or self._calls):
+                self._came.wait()
+            return (self._lookups or self._calls).popleft()
 
     def _run(self) -> None:
         while True:
-            future, function, args = self._calls.get()
-            if future.set_running_or_notify_cancel():
-                try:
-                    future.set_result(function(*args))
-                except BaseException as exc:
-                    future.set_exception(exc)
+            self._do(*self._next())
+
+    @staticmethod
+    def _do(future: Future, function: Callable[..., Any], args: tuple) -> None:
+        if future.set_running_or_notify_cancel():
+            try:
+                future.set_result(function(*args))
+            except BaseException as exc:
+                future.set_exception(exc)
+
+    def let_lookups_in(self) -> None:
+        """Run the look-ups that wait, in the middle of the call this thread works on."""
+        if not self._lookups or self._letting_in or threading.current_thread() is not self._thread:
+            return
+        self._letting_in = True
+        try:
+            while self._lookups:
+                self._do(*self._lookups.popleft())
+        finally:
+            self._letting_in = False
 
 
 _LOCAL_EMBEDDING_EXECUTOR = _LocalEmbeddingLane()
@@ -67,6 +93,21 @@ _LOCAL_EMBEDDING_EXECUTOR = _LocalEmbeddingLane()
 PARTLY_DOWNLOADED = "Partly downloaded: Download finishes it, keeping the files already here."
 
 RECALL_EMBEDDING_WAIT_SECONDS = 30.0
+
+# How long an answer waits for the local model to read the message for its memories, once the model is loaded.
+ANSWER_LOOKUP_SECONDS = 5.0
+_lookup_seconds: ContextVar[float | None] = ContextVar("local_lookup_seconds", default=None)
+
+
+@contextmanager
+def lookups_within(seconds: float) -> Iterator[None]:
+    """In here, a look-up the local model hasn't done in time fails with ``local_model_busy``."""
+    token = _lookup_seconds.set(seconds)
+    try:
+        yield
+    finally:
+        _lookup_seconds.reset(token)
+
 
 _load_state_lock = threading.Lock()
 _load_generation = 0
@@ -483,16 +524,25 @@ class _SerializedLocalEmbeddings(Embeddings):
         self.inner = inner
 
     def embed_query(self, text: str) -> list[float]:
-        return _LOCAL_EMBEDDING_EXECUTOR.submit(
-            self.inner.embed_query,
-            text,
-        ).result()
+        future = _LOCAL_EMBEDDING_EXECUTOR.submit(self.inner.embed_query, text, first=True)
+        if not wait([future], _lookup_seconds.get()).done:
+            future.cancel()
+            raise LocalEmbeddingUnavailable("local_model_busy", "The search model on this computer was too busy.")
+        return future.result()
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
-        return _LOCAL_EMBEDDING_EXECUTOR.submit(
-            self.inner.embed_documents,
-            texts,
-        ).result()
+        # One or two are a memory being saved, which an answer may wait for; more are read in the background.
+        return _LOCAL_EMBEDDING_EXECUTOR.submit(self.inner.embed_documents, texts, first=len(texts) <= 2).result()
+
+
+def _let_lookups_in(model: Any) -> None:
+    """Have the model let waiting look-ups in before each of its layers: the vectors of the portion it works on stay
+    exactly the same, which smaller portions would change."""
+    import torch
+
+    layers = max((part for part in model.modules() if isinstance(part, torch.nn.ModuleList)), key=len, default=())
+    for layer in layers:
+        layer.register_forward_pre_hook(lambda *_: _LOCAL_EMBEDDING_EXECUTOR.let_lookups_in())
 
 
 def _embedding_key(cfg: dict[str, Any]) -> tuple[Any, ...]:
@@ -924,6 +974,8 @@ def _build_local_provider(cfg: dict[str, Any]) -> Any:
     finally:
         _sys.stderr = old_stderr
         _os.environ.pop("TQDM_DISABLE", None)
+    if (model := getattr(provider, "_client", None)) is not None:
+        _let_lookups_in(model)
     logger.info("Local embedding model loaded: %s", model_def["model"])
     provider = _SerializedLocalEmbeddings(provider)
     if dimension == int(model_def["dimension"]):

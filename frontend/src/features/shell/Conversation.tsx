@@ -1353,7 +1353,8 @@ export default function Conversation({
         )
       : undefined;
   const answering = Boolean(running) && answerStreaming(rows, state.activity);
-  // What a local model's silent wait is, when its server says (P1-6c): the
+  // What a reply's silent wait is: Row-Bot's own look through the memories,
+  // or a local model's, when its server says (P1-6c). The
   // newest word from the model's side, whatever else the turn reports.
   const lastModelWord = state.activity
     .filter(({ event }) =>
@@ -1363,7 +1364,9 @@ export default function Conversation({
     )
     .at(-1)?.event;
   const modelWait =
-    running && lastModelWord?.type === 'generation.wait'
+    running &&
+    lastModelWord?.type === 'generation.wait' &&
+    lastModelWord.payload.phase !== 'model'
       ? lastModelWord.payload.phase
       : undefined;
   // The sidebar row follows this conversation's agents and turn as they end,
