@@ -177,6 +177,20 @@ def clear_replaced_in_background() -> threading.Thread:
             return
         if deleted:
             logger.info("Deleted %d replaced app sign-in(s) from the keychain", deleted)
-    thread = threading.Thread(target=clear, daemon=True, name="replaced-sign-ins")
+
+    def clear_keys() -> None:
+        from row_bot.providers.auth_store import clear_left_endpoint_keys
+        try:
+            deleted = clear_left_endpoint_keys()
+        except Exception as error:
+            logger.warning("Keys of removed custom endpoints were not cleared (%s)", type(error).__name__)
+            return
+        if deleted:
+            logger.info("Deleted the key(s) of %d removed custom endpoint(s) from the keychain", deleted)
+
+    def both() -> None:
+        clear()
+        clear_keys()
+    thread = threading.Thread(target=both, daemon=True, name="replaced-sign-ins")
     thread.start()
     return thread

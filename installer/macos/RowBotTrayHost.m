@@ -733,8 +733,12 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
             break;
         }
     }
-    if (link.length == 0 || link.length > 4096) {
+    if (link.length == 0) {
         return;
+    }
+    if (link.length > 4096) {
+        // Longer than any link Row-Bot opens: the launcher refuses it and says so.
+        link = @"row-bot://";
     }
     RowBotLog(self.dataDir, @"install_link_opened");
     if (self.pythonTask && self.pythonTask.running) {

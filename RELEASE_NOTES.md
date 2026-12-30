@@ -47,7 +47,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   after **Not now**. **Open memory** opens that memory, not the whole list. A morning brief written in plain sentences
   shows its words.
 - **Forget what a chat taught** - a chat's **⋯** menu has **Forget what Row-Bot learned from this chat…**. It counts
-  the memories before you decide, and you can bring them back for 30 days or delete the copy sooner. Some memories
+  the memories before you decide, and you can bring them back for 30 days or delete the copy sooner. A memory that also
+  holds something from elsewhere, such as one you wrote yourself, stays, and the review names it. Some memories
   saved before 5.6 don't record their chat, and the review says how many. The chat itself, earlier backups and notes you
   wrote in your wiki vault stay.
 - **Less is left of a deleted memory** - its words now go from Dream Cycle's history, the memory database, the
@@ -126,6 +127,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Documents take half the space** - Row-Bot no longer keeps a second copy of each document it has finished reading.
   Copies left by earlier versions show in Settings › Storage › **Document copies**: **Set aside** keeps them 30 days
   with **Put back**, then deletes them. The second name Row-Bot gave each document's file while finishing it goes too.
+- **Removing a document keeps what you added** - the memories learned only from it are deleted for good, and the
+  question names them. One that you, a chat or another document added to stays, and so does one from before 5.6 that was
+  changed since. **Show** lists what stayed.
 - **Removed documents are really gone after 30 days** - when you remove a document, Row-Bot deletes every copy it made
   of the file 30 days later, and the copy in your wiki vault unless you edited it. **This also covers documents you removed before
   this update**: earlier versions kept those copies for good, and now their 30 days start when you update. A damaged
@@ -165,6 +169,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   Review too. **Deny** is always there. While Row-Bot uses your computer, Buddy's bar grows to show the whole request
   with **Approve** and **Deny**, clear of what it asks about, and goes back once you answer; one that needs more than a
   third of the screen is approved in Row-Bot.
+- **Allow in this chat says exactly what it covers** - on a command's card, the line under it now says which later
+  commands your yes covers in the chat's folder. Running programs and changing files that are there count apart, and a
+  command that deletes or goes outside the folder asks each time.
 - **See what changes in a code folder** - the card to apply container changes lists each file and shows the change
   itself, and Row-Bot asks again if a file changed before you answered. Cards for commits, pushes, merges and pull
   requests list what goes in them. Ask and Auto now say that Row-Bot edits files in a code folder without asking.
@@ -340,6 +347,12 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   refused with "This changed somewhere else", and Talk could refuse to start. A message now waits for your change to
   save and goes with it. One you wrote while Row-Bot was changing the design is no longer left paused either. If the
   design is gone, or the chat's approval level was changed elsewhere, the chat says your message wasn't sent and why.
+- **Change a setting and send at once** - on a slow connection, a message sent while Row-Bot was answering, right after
+  you picked another approval level, stayed in the box and the reason was gone before you could read it. A message now
+  waits for the level, model, agent, mode, thinking level, folder or incognito you just changed, then goes once, with
+  it. If the change isn't saved, the message stays in the box and the chat says why until you do something about it.
+  An approval level that wasn't saved, after a lost connection for example, is always said now, and the button shows
+  the level the chat is on.
 - **A waiting message says why it stopped** - when the code folder a waiting message was written for moved, now leads
   somewhere else or got other settings, the message says what each was and is now, and **Send now** sends it for the
   folder as it is. Before, it stayed refused until you discarded it.
@@ -403,7 +416,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **More apps to connect** - the Apps directory lists 265 apps, up from 107, and apps that moved are listed at their
   current addresses. Apps also searches a newer MCP Registry: about 98,800 servers, up from about 40,100.
 - **Install links from an app's website** - an **Add to Row-Bot** link on a web page opens Settings › Apps with **Add
-  from link or file** filled in. Nothing is looked up or added until you continue and review the app.
+  from link or file** filled in. Nothing is looked up or added until you continue and review the app. A link that
+  isn't safe to open is refused and Row-Bot says so, whether it is open or not.
 - **Suggested apps that are the right ones** - name an app in a chat and the card offers only that app's own way to
   connect, never look-alikes from other people. If a service has no app of its own, the card says so and offers at most
   two well-kept community servers, marked "Not made by" that service, and none for money, email, files or accounts.
@@ -456,8 +470,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Only the vendor's own server gets its badge** - an app's name and Official badge follow its address: a connection
   to another server, or one whose address you changed, keeps its tools, access and sign-in, but shows as unlisted.
 - **App connections use your proxy** - behind an office proxy, app sign-ins and remote app connections go through the
-  system or environment proxy. When you give a key to an app over plain http:// beyond your own network, the form
-  warns that it travels unencrypted.
+  system or environment proxy. When you give a key to an app, a custom connection or a custom endpoint over plain
+  http:// beyond your own network, the form warns that it travels unencrypted.
 - **No false "needs attention" for apps** - Home no longer marks an app whose last change later worked, or every app
   after one app's sign-in. On Apps, **Search online catalogs** is now **Refresh catalogs**.
 - **Old app sign-ins leave your keychain** - signing in to an app again replaces its earlier sign-in. The earlier one
@@ -493,6 +507,11 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   your screen and are not sent to a model again. A tool call cut in half never runs, so a file is never saved half
   written: the model is asked once to carry on in smaller steps. One the model wrote wrongly goes back to it to write
   again.
+- **When Claude takes a reply back** - Claude can stop a reply under its usage rules partway through. As Anthropic asks,
+  its words then leave the chat and are saved nowhere, and a notice says why, with **Edit question**, **Switch model**
+  and **Try again**. Your question stays in the chat, but your next messages go to the model without it, and the notice
+  says so: the chat goes on normally instead of being refused again and again. If tools had already run for it, you
+  still see those steps, and the model is told which ones ran.
 - **No tool call is skipped** - with servers that give tool calls no id, or the same one again, Row-Bot could leave out
   the second call and stop without a word. The chat then didn't open again, and each new message in it failed. Now every
   call runs, and such chats open and go on.
@@ -664,9 +683,9 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Chats open faster** - Row-Bot asks for a chat the moment you tap it, and coming from a long chat costs less time than
   before. Back brings you to the same place in Chats, also far down the list.
 - **A calmer, tighter look** - text, icons and buttons on a phone are smaller and the same size everywhere, on one
-  background, with a box only around what needs you. The filters in Chats, Files, Workflows, Knowledge, Apps and Skills
-  are icons, and the chosen one says its name. Sheets and menus follow the same sizes. Everything is as easy to hit as
-  before. In **Apps**, the other filters are inside the search box once you type, and **Advanced** is in the header's **⋯**. Who made
+  background, with a box only around what needs you. The filters in Chats, Files, Workflows, Knowledge and Apps
+  are icons, and the chosen one says its name; in Skills, one icon opens the list of filters. Sheets and menus follow
+  the same sizes. Everything is as easy to hit as before. In **Apps**, the other filters are inside the search box once you type, and **Advanced** is in the header's **⋯**. Who made
   an app, whether it is out of date and what it may do still show without a tap. In a chat, the message field is one
   row until you type, and a new chat's suggestions are names: a tap puts the whole message in the field to read first.
 - **Your phone's text size** - on an Android phone, Row-Bot now follows the text size set on the phone, larger and
@@ -708,7 +727,10 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Nothing covers the buttons at the foot of the screen** - on a phone, notices, Buddy's strip and the offer to
   install no longer lie over buttons such as Home's Ask box, and they stay clear of the keyboard and readable with
   large text. A notice waits while an approval or a question is on the screen, and **Close** stays in reach in
-  Learning's **Starting model** sheet.
+  Learning's **Starting model** sheet. In **Add resource**, **Create** has a row of its own and no longer lies over
+  the fields, and a form that fills the screen keeps its buttons above the keyboard.
+- **Home says what runs, and lists a busy chat once** - Home no longer says "All quiet." while Row-Bot answers in a chat.
+  A chat listed under **Now** isn't in **Recent** a second time, so Recent shows the next ones.
 - **Buddy's suggestions open on a phone** - **Review draft** opens the draft, and **Open For you** takes you to a list
   on Home, there while something waits. A suggestion is ticked off only once its draft has opened. In 5.5.2 the draft
   didn't open and the suggestion disappeared.
@@ -805,6 +827,17 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   of deleted chats can stay in it. Backups and other copies you made still hold deleted chats.
 - **Google's data stays out of Learning** - once Google results come into a chat, nothing more from that chat goes to
   Learning, and what Learning kept from such chats before 5.6 is deleted.
+- **Remove really removes a key** - in Settings, **Remove** beside a saved key, token or password asks once, then deletes
+  it from your keychain and stops using it at once. Before, some keys stayed in use until you pressed **Save** too, and
+  a provider's cleared key was still kept in the keychain. If your keychain refuses, Row-Bot says so and shows the key
+  as still saved. Removing a running channel's token stops the channel. After **Save**, the form closes and the key you
+  typed leaves the page.
+- **Removing a server removes its key** - removing a custom endpoint, or a server of your own under **Apps**, now deletes
+  its saved key as its question says. The key used to stay in your keychain. If your keychain refuses, Row-Bot says so
+  and you can remove it again. Keys left by endpoints you removed earlier are deleted at the next start.
+- **A deleted sandbox leaves nothing unsaid** - if another program is using one of its files, Row-Bot tries again for a
+  moment, then says what stayed and where, and deletes it at its next start. It says so too when your keychain wouldn't
+  delete the sandbox's keys.
 
 ### Before You Upgrade
 

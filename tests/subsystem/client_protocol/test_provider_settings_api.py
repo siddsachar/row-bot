@@ -54,13 +54,32 @@ def test_review_is_passive_save_clear_restore_and_private_receipt(service, store
         assert receipt.headers['Cache-Control'] == 'no-store'
         assert 'synthetic-api-replacement' not in receipt.text + result.text
         assert client.get(BASE.replace('openai', 'anthropic') + '/receipts/' + command['command_id'], headers=headers).status_code == 404
-        for operation in ('clear', 'restore'):
+        for operation, key in (('restore', 'old-synthetic-secret'), ('clear', '')):
             value = reviewed(client, headers, operation)
             assert send(client, headers, value).status_code == 200
-        assert auth_store.get_provider_secret('openai') == 'synthetic-api-replacement'
+            assert auth_store.get_provider_secret('openai') == key
+        assert store.values == {}
         with admissions.transaction() as conn:
             stored = str([tuple(row) for row in conn.execute('SELECT * FROM client_commands')])
         assert 'synthetic-api-replacement' not in stored and command['payload']['nonce'] not in stored
+
+
+def test_a_removal_the_keychain_refuses_is_said_and_can_be_pressed_again(service, store, monkeypatch):
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        real = store.delete_password
+
+        def refuse(service_name, account):
+            raise OSError('synthetic keychain is locked')
+
+        monkeypatch.setattr(store, 'delete_password', refuse)
+        response = send(client, headers, reviewed(client, headers, 'clear'))
+        assert (response.status_code, response.json()['code']) == (409, 'provider_key_not_removed')
+        assert client.get(BASE + '/credential', headers=headers).json()['configured'] is True
+        assert auth_store.get_provider_secret('openai') == 'old-synthetic-secret'
+        monkeypatch.setattr(store, 'delete_password', real)
+        assert send(client, headers, reviewed(client, headers, 'clear')).json()['credential']['configured'] is False
+        assert store.values == {}
 
 
 def test_exact_review_nonce_and_endpoint_reject_modified_or_foreign_commands(service, store):

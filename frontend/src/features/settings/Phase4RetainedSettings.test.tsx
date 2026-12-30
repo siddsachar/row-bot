@@ -2460,9 +2460,7 @@ it('retains an unsaved draft across pages and Escape puts the saved value back',
 it('does not carry a write draft into a new authenticated session owner', () => {
   const first = renderSetting('accounts');
   fireEvent.click(screen.getByText('GitHub'));
-  fireEvent.click(
-    screen.getByRole('button', { name: 'Replace or remove GitHub token' }),
-  );
+  fireEvent.click(screen.getByRole('button', { name: 'Replace GitHub token' }));
   fireEvent.change(screen.getByLabelText('GitHub token'), {
     target: { value: 'sensitive-local-draft' },
   });
@@ -2471,13 +2469,171 @@ it('does not carry a write draft into a new authenticated session owner', () => 
   mutation = { ...mutation, drafts: new SettingsDraftOwner() };
   renderSetting('accounts');
   fireEvent.click(screen.getByText('GitHub'));
-  fireEvent.click(
-    screen.getByRole('button', { name: 'Replace or remove GitHub token' }),
-  );
+  fireEvent.click(screen.getByRole('button', { name: 'Replace GitHub token' }));
   expect(screen.getByLabelText('GitHub token')).toHaveValue('');
   expect(mutation.review).not.toHaveBeenCalled();
   expect(mutation.execute).not.toHaveBeenCalled();
 });
+
+/** GitHub's row over what is saved now; *removal* answers a Remove. */
+function renderGitHubKey(
+  removal?: (saved: SettingsMutationReceipt) => SettingsMutationReceipt,
+) {
+  const withKey = (configured: boolean): SettingsSnapshot => ({
+    ...snapshot,
+    revision: configured ? 'settings-saved' : 'settings-removed',
+    accounts: {
+      ...snapshot.accounts,
+      github: {
+        ...snapshot.accounts.github,
+        credential: {
+          configured,
+          source: configured ? 'keyring' : 'none',
+          fingerprint: configured ? '***4417' : '',
+        },
+      },
+    },
+  });
+  const execute = vi.fn(
+    async (
+      request: SettingsMutationRequest,
+      _review: SettingsMutationReview,
+      commandId: string,
+    ): Promise<SettingsMutationReceipt> => {
+      const next = withKey(request.value !== null);
+      const saved: SettingsMutationReceipt = {
+        command_id: commandId,
+        status: 'completed',
+        settings_revision: next.revision,
+        snapshot: next,
+      };
+      return request.value === null && removal ? removal(saved) : saved;
+    },
+  );
+  function Page() {
+    const [shown, setShown] = useState(withKey(true));
+    return (
+      <AccountsSnapshotPanel
+        snapshot={shown.accounts}
+        mutation={{
+          ...mutation,
+          page: 'accounts',
+          execute,
+          onSnapshot: setShown,
+        }}
+      />
+    );
+  }
+  render(
+    <MemoryRouter>
+      <OverlayProvider>
+        <Page />
+      </OverlayProvider>
+    </MemoryRouter>,
+  );
+  fireEvent.click(screen.getByText('How to set up GitHub'));
+  return execute;
+}
+
+it('Remove asks once, names the key, removes it at once and the row says so (U135)', async () => {
+  const execute = renderGitHubKey();
+  const remove = () =>
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove GitHub token' }),
+    );
+  remove();
+  const question = await screen.findByRole('dialog', {
+    name: 'Remove the GitHub token?',
+  });
+  expect(question).toHaveTextContent('This can’t be undone');
+  // Cancel, where the focus is, changes nothing.
+  const cancel = within(question).getByRole('button', { name: 'Cancel' });
+  expect(cancel).toHaveFocus();
+  fireEvent.click(cancel);
+  expect(execute).not.toHaveBeenCalled();
+  remove();
+  fireEvent.click(
+    within(await screen.findByRole('dialog')).getByRole('button', {
+      name: 'Remove',
+    }),
+  );
+  expect(await screen.findByText('No key saved')).toBeVisible();
+  // No Save to press as well.
+  expect(execute).toHaveBeenCalledOnce();
+  expect(execute.mock.calls[0][0]).toMatchObject({
+    field: 'github.credential',
+    value: null,
+  });
+  expect(await notice('GitHub token removed')).toBeVisible();
+  expect(
+    screen.queryByRole('button', { name: 'Remove GitHub token' }),
+  ).toBeNull();
+  expect(
+    screen.getByRole('button', { name: 'Add GitHub token' }),
+  ).toBeVisible();
+});
+
+it('a removal that fails says so and still shows the key as saved (U135)', async () => {
+  renderGitHubKey((saved) => ({
+    command_id: saved.command_id,
+    status: 'rejected',
+    code: 'settings_action_failed',
+    action_result: {
+      code: 'failed',
+      message: 'The key couldn’t be removed. It’s still saved and in use.',
+      remediation: 'Unlock your computer’s keychain, then try again.',
+    },
+  }));
+  fireEvent.click(screen.getByRole('button', { name: 'Remove GitHub token' }));
+  fireEvent.click(
+    within(await screen.findByRole('dialog')).getByRole('button', {
+      name: 'Remove',
+    }),
+  );
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'The key couldn’t be removed. It’s still saved and in use. Unlock your computer’s keychain, then try again.',
+  );
+  expect(screen.getByText(/Key saved/)).toBeVisible();
+  expect(
+    screen.getByRole('button', { name: 'Remove GitHub token' }),
+  ).toBeEnabled();
+});
+
+it.each(['at once', 'after Check again'])(
+  'a saved key closes its form and leaves the page, %s (U135)',
+  async (when) => {
+    const execute = renderGitHubKey();
+    if (when !== 'at once') {
+      const saved = execute.getMockImplementation()!;
+      execute.mockImplementation(async (request, review, commandId) => {
+        vi.mocked(mutation.receipt).mockResolvedValue(
+          await saved(request, review, commandId),
+        );
+        return { command_id: commandId, status: 'partial' };
+      });
+    }
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Replace GitHub token' }),
+    );
+    fireEvent.change(screen.getByLabelText('GitHub token'), {
+      target: { value: 'synthetic-typed-key' },
+    });
+    expect(mutation.drafts.has('accounts', 'github.credential')).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    if (when !== 'at once')
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'Check again' }),
+      );
+    await waitFor(() =>
+      expect(screen.queryByLabelText('GitHub token')).toBeNull(),
+    );
+    expect(mutation.drafts.has('accounts', 'github.credential')).toBe(false);
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Replace GitHub token' }),
+    );
+    expect(screen.getByLabelText('GitHub token')).toHaveValue('');
+  },
+);
 
 it('renders System, Tracker, Accounts, and Utilities controls from one snapshot', () => {
   const system = renderSetting('system');
@@ -2515,9 +2671,7 @@ it('renders System, Tracker, Accounts, and Utilities controls from one snapshot'
   expect(screen.getByText('Not checked yet')).toBeVisible();
   fireEvent.click(screen.getByText('How to set up GitHub'));
   expect(screen.queryByLabelText('GitHub token')).not.toBeInTheDocument();
-  fireEvent.click(
-    screen.getByRole('button', { name: 'Replace or remove GitHub token' }),
-  );
+  fireEvent.click(screen.getByRole('button', { name: 'Replace GitHub token' }));
   expect(screen.getByLabelText('GitHub token')).toHaveAttribute(
     'type',
     'password',
@@ -2793,6 +2947,40 @@ it('while the search model is repaired, its row shows only the progress', async 
   expect(within(row).queryByText("Couldn't load")).toBeNull();
 });
 
+it.each([
+  ['updating', 2000],
+  ['pending', 10_000],
+] as const)(
+  'a memory index that is %s is read again until it is done',
+  async (state, every) => {
+    vi.useFakeTimers();
+    try {
+      mutation.page = 'models';
+      const documents = (memory: 'updating' | 'pending' | 'not_checked') => ({
+        ...snapshot.documents,
+        local_runtime: { state: 'cached' as const, detail: '' },
+        memory_index: { state: memory, detail: '' },
+      });
+      const done = { ...snapshot, documents: documents('not_checked') };
+      mutation.refreshSnapshot = vi.fn(async () => done);
+      const page = render(
+        <SearchModel snapshot={documents(state)} mutation={mutation} />,
+      );
+      await act(() => vi.advanceTimersByTimeAsync(every - 1));
+      expect(mutation.onSnapshot).not.toHaveBeenCalled();
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(mutation.onSnapshot).toHaveBeenCalledWith(done);
+      page.rerender(
+        <SearchModel snapshot={done.documents} mutation={mutation} />,
+      );
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(mutation.refreshSnapshot).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
 it('a search model that loads is followed until it is ready', async () => {
   vi.useFakeTimers();
   try {
@@ -2824,7 +3012,8 @@ it('a search model that loads is followed until it is ready', async () => {
 it.each([
   ['missing', 'Not built yet'],
   ['not_checked', 'Not checked'],
-  ['pending', 'Updating…'],
+  ['pending', 'Waiting'],
+  ['updating', 'Updating…'],
   ['ready', 'Ready'],
   ['current', 'Up to date'],
   ['stale', 'Needs a rebuild'],
@@ -3072,7 +3261,7 @@ it('renders editable document, tool, and preference owners', async () => {
   ).not.toHaveAttribute('open');
   fireEvent.click(screen.getByText('Search index'));
   expect(screen.getAllByText('Downloaded')[0]).toBeVisible();
-  expect(screen.getByText('Updating…')).toBeVisible();
+  expect(screen.getByText('Waiting')).toBeVisible();
   expect(
     screen.getByRole('button', { name: 'Rebuild document index' }),
   ).toBeEnabled();
@@ -3138,7 +3327,7 @@ it('renders editable document, tool, and preference owners', async () => {
   expect(screen.queryByLabelText('Search API key')).not.toBeInTheDocument();
   fireEvent.click(screen.getByText('Key and setup'));
   fireEvent.click(
-    screen.getByRole('button', { name: 'Replace or remove Search API key' }),
+    screen.getByRole('button', { name: 'Replace Search API key' }),
   );
   expect(screen.getByLabelText('Search API key')).toHaveAttribute(
     'type',

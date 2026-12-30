@@ -20,6 +20,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.subsystem, pytest.mark.platfo
 
 TEXT = "Ada keeps the harbour records and has plenty to say."
 LATER = "Ada moved the harbour records to the new office."
+CHAT = "chat:chat-a"  # Whose words a change brings: the chat's that is forgotten, so the memory goes with it.
 
 
 @pytest.fixture
@@ -60,7 +61,7 @@ def _with_note(ada, where="a section below Connections"):
 
 def _learn_more(ada, text=LATER):
     """Something newer replaces the article, so an older copy of it is put aside."""
-    ada["kg"].update_entity(ada["id"], text)
+    ada["kg"].update_entity(ada["id"], text, origin=CHAT)
     assert ada["wiki_vault"].export_entity_projection(ada["kg"].get_entity(ada["id"])).complete
 
 
@@ -143,7 +144,7 @@ def test_without_notes_nothing_is_said_or_kept(ada):
 
 
 def test_a_short_memorys_text_leaves_the_list_of_its_kind(ada):
-    ada["kg"].update_entity(ada["id"], "Likes kippers.")
+    ada["kg"].update_entity(ada["id"], "Likes kippers.", origin=CHAT)
     ada["wiki_vault"].export_entity(ada["kg"].get_entity(ada["id"]))
     index = ada["vault"] / "wiki" / "person" / "_index.md"
     assert "Likes kippers." in index.read_text(encoding="utf-8")
@@ -166,7 +167,7 @@ def test_syncing_an_article_nobody_changed_does_nothing(ada):
 
 
 def _short(ada, text="Likes kippers."):
-    ada["kg"].update_entity(ada["id"], text)
+    ada["kg"].update_entity(ada["id"], text, origin=CHAT)
     index = ada["vault"] / "wiki" / "person" / "_index.md"
     assert text in index.read_text(encoding="utf-8")
     return index
@@ -183,7 +184,7 @@ def test_a_list_drops_a_short_text_when_its_memory_changes(ada, change, together
     index = _short(ada)
 
     kg._skip_reindex = together
-    kg.update_entity(ada["id"], **change)
+    kg.update_entity(ada["id"], **change, origin=CHAT)
     if together:
         assert wiki.export_entities_projection([kg.get_entity(ada["id"])])[0].complete
         kg._skip_reindex = False
@@ -785,7 +786,7 @@ def test_an_edit_of_the_text_itself_still_goes_into_the_memory(alone, edit):
 
 def test_a_section_an_older_version_synced_is_said_to_go(alone):
     kg = alone["kg"]
-    kg.update_entity(alone["id"], f"{TEXT}\n\n## My notes\n\n{NOTE}")
+    kg.update_entity(alone["id"], f"{TEXT}\n\n## My notes\n\n{NOTE}", origin=CHAT)
     alone["wiki_vault"].export_entity(kg.get_entity(alone["id"]))
 
     reviewed = _review(alone)

@@ -1,9 +1,10 @@
 """Memory search updates that had to wait catch up by themselves.
 
-A memory saved (or removed) while the search model couldn't embed it is still saved, and its search work stays
-queued; recall matches it by its words meanwhile. This retries that work soon and then less often, 1, 2, 4 and
-8 minutes after it waited and then every 15, until none is left, so the person never has to press Rebuild for
-it. It never loads a search model whose files aren't on this computer: a finished download wakes it at once.
+A memory changed by hand, or saved (or removed) while the search model couldn't embed it, is still saved, and its
+search work stays queued; recall matches it by its words meanwhile. This does that work a few seconds later and, when
+it fails, less and less often: 1, 2, 4 and 8 minutes later and then every 15, until none is left, so the person never
+has to press Rebuild for it. What an earlier run of Row-Bot left is done a minute after the start. It never loads a
+search model whose files aren't on this computer: a finished download wakes it at once.
 
 The app starts it once (``start``) and stops it at shutdown (``stop``); until then ``wake`` only notes that work
 waits. It stops by itself if the data folder changes under it.
@@ -13,19 +14,41 @@ from __future__ import annotations
 import os
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 
 from row_bot.log_redaction import memory_logger
 
 logger = memory_logger(__name__)
 
-BACKOFF_SECONDS = (60.0, 120.0, 240.0, 480.0, 900.0)
+BACKOFF_SECONDS = (5.0, 60.0, 120.0, 240.0, 480.0, 900.0)
+IDLE_LOOK_SECONDS = 900.0  # With nothing known to wait, one small question to the database this often.
 
 _wake = threading.Event()
 _now = threading.Event()
 _stop = threading.Event()
 _thread: threading.Thread | None = None
 _thread_lock = threading.Lock()
+_working = 0
+_working_lock = threading.Lock()
+
+
+@contextmanager
+def at_work() -> Iterator[None]:
+    """While something is being added to memory search, whoever does it."""
+    global _working
+    with _working_lock:
+        _working += 1
+    try:
+        yield
+    finally:
+        with _working_lock:
+            _working -= 1
+
+
+def working() -> bool:
+    """Whether memory search is being updated now, for Settings and Knowledge to say so."""
+    return _working > 0
 
 
 def _pending() -> bool:
@@ -50,7 +73,9 @@ def _repair() -> bool:
     from row_bot.embedding_config import get_embedding_config
 
     try:
-        return bool(knowledge_graph.repair_projections(max_entities=1000).get("complete"))
+        knowledge_graph.add_waiting_to_search(cancelled=_stop.is_set)
+        # The word index and the wiki articles that waited beside it.
+        return bool(knowledge_graph.repair_projections(max_entities=1000, cancelled=_stop.is_set).get("complete"))
     finally:
         if get_embedding_config().get("auto_unload", False):  # the person's choice: its memory back after use
             from row_bot.embedding_providers import release_embedding_resources
@@ -92,7 +117,7 @@ class Retrier:
 
 
 def wake(*, now: bool = False) -> None:
-    """Search work started waiting (a save or removal), or the search model is back (*now*, after a download)."""
+    """Search work may wait (a change, a save that failed), or the search model is back (*now*, after a download)."""
     if now:
         _now.set()
     _wake.set()
@@ -109,7 +134,7 @@ def _loop(retrier: Retrier, clock: Callable[[], float] = time.monotonic,
     due: float | None = None
     started_for = folder()
     while not _stop.is_set():
-        _wake.wait(None if due is None else max(0.0, due - clock()))
+        _wake.wait(IDLE_LOOK_SECONDS if due is None else max(0.0, due - clock()))
         if _stop.is_set():
             return
         if folder() != started_for:
@@ -119,13 +144,11 @@ def _loop(retrier: Retrier, clock: Callable[[], float] = time.monotonic,
         woken, now = _wake.is_set(), _now.is_set()
         _wake.clear()
         _now.clear()
-        if woken and not now:
-            if due is None:  # work just started waiting: the first try is a minute away, not now
-                delay = retrier.first_delay()
-                due = None if delay is None else clock() + delay
+        if woken and due is not None and not now:
             continue  # already scheduled: another save waiting doesn't put the next try off
         try:
-            delay = retrier.step()
+            # Work that just started waiting is tried seconds later, together with what comes next.
+            delay = retrier.first_delay() if due is None and not now else retrier.step()
         except Exception:  # noqa: BLE001 - the loop never dies
             logger.warning("Memory search retry failed", exc_info=True)
             delay = BACKOFF_SECONDS[-1]
@@ -145,7 +168,10 @@ def start(*, retrier: Retrier | None = None, clock: Callable[[], float] | None =
         if _thread is not None and _thread.is_alive():
             return True
         _stop.clear()
-        _thread = threading.Thread(target=_loop, args=(retrier or Retrier(), clock or time.monotonic),
+        if retrier is None:
+            retrier = Retrier()
+            retrier.tries = 1  # What an earlier run left waits a minute, for the start to be over.
+        _thread = threading.Thread(target=_loop, args=(retrier, clock or time.monotonic),
                                    name="row-bot-memory-index-retry", daemon=True)
         _thread.start()
     wake()

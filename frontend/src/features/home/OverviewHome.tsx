@@ -1073,8 +1073,15 @@ export default function OverviewHome({
         running.length === 1
           ? `${titleOf(running[0])} is working`
           : `${plural(running.length, 'agent')} are working`,
-      label: 'Open Monitor: agents at work',
-      onOpen: () => onOpenTab('monitor'),
+      // One is named, so it opens; several are counted, and Monitor lists them.
+      label:
+        running.length === 1
+          ? `Open ${titleOf(running[0])}`
+          : 'Open Monitor: agents at work',
+      onOpen: () =>
+        running.length === 1
+          ? onOpenConversation(running[0].id)
+          : onOpenTab('monitor'),
     });
   if (next)
     today.push({
@@ -1155,7 +1162,8 @@ export default function OverviewHome({
     healthFailed && 'health checks',
   ].filter((name): name is string => Boolean(name));
 
-  // The phone's Now (D2): what runs, each opening its chat or workflow.
+  // The phone's Now (D2): what runs, each opening its chat or workflow. Home's sentence counts
+  // it on every screen.
   const nowItems = usePhoneNow({
     conversations,
     tasks,
@@ -1192,8 +1200,16 @@ export default function OverviewHome({
     ),
   }));
 
+  // A chat stands on Home once: one named under Needs you, Now or Today is
+  // left out of Recent, which shows the next ones.
+  const named = new Set(
+    [
+      ...conversationsWaiting(conversations, waiting),
+      ...(phone || running.length === 1 ? running : []),
+    ].map((row) => row.id),
+  );
   const recent = conversations
-    .filter((row) => !row.parent_conversation_id)
+    .filter((row) => !row.parent_conversation_id && !named.has(row.id))
     .map((row) => ({ row, at: parseTimestamp(row.updated_at)?.getTime() ?? 0 }))
     .sort((left, right) => right.at - left.at)
     .slice(0, RECENT_COUNT)
@@ -1221,7 +1237,11 @@ export default function OverviewHome({
           ? `Next: ${next.name} ${relativeTime(next.next_run, now)}.`
           : waits.length
             ? `Waiting for ${plural(waits.length, 'thing')}.`
-            : 'All quiet.';
+            : !nowItems.length
+              ? 'All quiet.'
+              : nowItems.every((item) => item.key.startsWith('chat:'))
+                ? `Working in ${plural(nowItems.length, 'chat')}.`
+                : `${plural(nowItems.length, 'thing')} running.`;
 
   const quickStarts = [
     onNewResource && (

@@ -614,7 +614,9 @@ def build_auto_recall(
         props = _props(candidate)
         status = str(props.get("status") or "active").lower()
         tier = _memory_tier(candidate, props)
-        score, rank, debug = _candidate_score(candidate, query, semantic_ran=semantic_ran, semantic_mean=semantic_mean,
+        # One that waits to be added to search can only be found by its words.
+        by_meaning = semantic_ran and not (candidate.get("retrieval_debug") or {}).get("waiting")
+        score, rank, debug = _candidate_score(candidate, query, semantic_ran=by_meaning, semantic_mean=semantic_mean,
                                               semantic_baseline=semantic_baseline)
         if scopes.own(candidate, project_id):
             rank += project_memory.OWN_PROJECT_BOOST
@@ -700,7 +702,8 @@ def build_auto_recall(
         subject = " ".join(str(candidate.get("subject") or "").lower().split())
         if subject in subjects:  # Two records with one name ("Row-Bot", "row-bot"): the better one.
             continue
-        words_only = semantic_ran and not debug["semantic"] and not debug["graph"]
+        words_only = (semantic_ran and not (candidate.get("retrieval_debug") or {}).get("waiting")
+                      and not debug["semantic"] and not debug["graph"])
         if words_only and len(_terms(str(candidate.get("subject") or ""))) < 2:
             # A one-word name ("Row-Bot", "X") turns up in most messages; its memory, when it matters, is
             # found by meaning.

@@ -16,6 +16,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import re
 import sqlite3
 import sys
 import time
@@ -1509,14 +1510,26 @@ MODEL_PARTLY_DOWNLOADED = (
     f"Download finishes it in {SEARCH_MODEL_PLACE}. {_STILL_SAVED}"
 )
 DEFERRED_INDEX = (
-    "New memories are waiting to be added to search; Row-Bot will add them when its search model is free."
+    "New memories are waiting to be added to search. Row-Bot adds them by itself, and finds them by their words until then."
 )
+
+
+def _waiting_words(failure: str) -> str:
+    """A failed build's words for memories that wait and are tried again: why, without a Rebuild to press."""
+    why = failure.replace("Building it failed: ", "").replace(", then Rebuild", "")
+    why = re.sub(r" Rebuild [^.]*\.", "", why)
+    return f"New memories are waiting to be added to search: {why} Row-Bot tries again by itself."
+
+
+# Why the last try to add them didn't work, where it is known.
+_WAITING_WORDS = {cause: _waiting_words(words) for cause, words in _INDEX_FAILURE_WORDS.items()}
 
 
 # The same sentences beside the search model's own Download and Repair: no page to go to.
 _IN_PLACE = {
     words: words.replace(f" in {SEARCH_MODEL_PLACE}", "")
-    for words in (MODEL_GONE, MODEL_NOT_YET, MODEL_PARTLY_DOWNLOADED, _INDEX_FAILURE_WORDS["local_model_failed"])
+    for words in (MODEL_GONE, MODEL_NOT_YET, MODEL_PARTLY_DOWNLOADED, _INDEX_FAILURE_WORDS["local_model_failed"],
+                  _WAITING_WORDS["local_model_failed"])
 }
 
 
@@ -1549,8 +1562,9 @@ def memory_index_status(path: Path, *, model: Mapping[str, str] | None = None) -
     """Read bounded projection bookkeeping without importing its initializing owner.
 
     *model* is the local search model's status (None for a cloud one): without its files no build can work, so
-    that is what the index says. A save or removal whose search update waits reads as pending and catches up by
-    itself (``memory_index_retry``); only a rebuild or repair that failed says so, and why where it is known.
+    that is what the index says. A change whose search update waits reads as pending and catches up by itself
+    (``memory_index_retry``), as updating while it does; only a rebuild or repair that failed says so, and why where
+    it is known.
     """
 
     if not path.is_file():
@@ -1601,12 +1615,10 @@ def memory_index_status(path: Path, *, model: Mapping[str, str] | None = None) -
             state_row = connection.execute(
                 "SELECT generation, vector_error FROM knowledge_projection_state WHERE singleton = 1"
             ).fetchone()
-            pending = int(
-                connection.execute(
-                    "SELECT COUNT(*) FROM knowledge_projection_work "
-                    "WHERE semantic_pending = 1"
-                ).fetchone()[0]
-            )
+            pending, first = connection.execute(
+                "SELECT COUNT(*), MIN(revision) FROM knowledge_projection_work "
+                "WHERE semantic_pending = 1"
+            ).fetchone()
         finally:
             connection.close()
     except (OSError, sqlite3.Error, TypeError, ValueError):
@@ -1625,6 +1637,10 @@ def memory_index_status(path: Path, *, model: Mapping[str, str] | None = None) -
 
         built = state_row is not None and index_holds_memories(path.parent, str(state_row[0] or ""))
         return {"state": "missing", "detail": MODEL_GONE if built else MODEL_NOT_YET}
+    # Said only while it runs (memory_index_retry, a save or a rebuild).
+    retry = sys.modules.get("row_bot.memory_index_retry")
+    if (pending or code) and retry is not None and retry.working():
+        return {"state": "updating", "detail": "New memories are being added to it."}
     if code and code not in _DEFERRED_INDEX_CODES:
         return {
             "state": "failed",
@@ -1633,17 +1649,16 @@ def memory_index_status(path: Path, *, model: Mapping[str, str] | None = None) -
     if code:
         # Saved, and found by their words meanwhile: memory_index_retry adds them to search by itself (and builds
         # the index first if it never was, as 5.5.2 left some).
-        return {"state": "pending", "detail": DEFERRED_INDEX}
-    if state_row is None or not state_row[0]:
+        return {"state": "pending", "detail": _WAITING_WORDS.get(cause, DEFERRED_INDEX)}
+    # A cloud model isn't sent the memories saved before there was an index until the person rebuilds it.
+    never_built = state_row is None or not state_row[0]
+    if never_built and not (pending and (model is not None or first)):
         return {
             "state": "missing",
             "detail": "Rebuild to make it from your saved memories.",
         }
     if pending:
-        return {
-            "state": "pending",
-            "detail": "New memories are being added to it.",
-        }
+        return {"state": "pending", "detail": DEFERRED_INDEX}
     return {
         "state": "not_checked",
         "detail": "Its records are up to date. The index itself is checked when memories are searched.",

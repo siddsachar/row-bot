@@ -200,6 +200,11 @@ class CancellableChatAnthropic(ChatAnthropic):
             # when it reports something, keep it on the chunk's metadata.
             if log_input_transformations(transformations, model=self.model) and chunk is not None:
                 chunk.response_metadata["input_transformations"] = list(transformations)
+        # Why Claude refused, which langchain-anthropic drops from streams too.
+        details = getattr(getattr(event, "delta", None), "stop_details", None)
+        if details and chunk is not None:
+            chunk.response_metadata["stop_details"] = (
+                dict(details) if isinstance(details, dict) else details.model_dump(mode="json"))
         return chunk, block_start_event
 
     def _format_output(self, data: Any, **kwargs: Any) -> Any:

@@ -453,6 +453,12 @@ export function useAccountAuth(
                     : 'Also delete memories saved from Google'}
                 </span>
               </label>
+              {!keepMemories && (
+                <p>
+                  Those you edited go too. Deleted memories can’t be brought
+                  back.
+                </p>
+              )}
             </>
           )}
           <p className="settings-account-revoke">
