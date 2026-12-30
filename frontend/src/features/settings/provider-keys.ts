@@ -51,7 +51,11 @@ export const PROVIDER_KEYS: Readonly<Record<string, ProviderKeyInfo>> = {
     notice:
       "MartLLM runs your requests on sellers' provider accounts. A seller may be able to read what you send.",
   },
-  trustedrouter: { url: 'https://trustedrouter.com/console/api-keys' },
+  trustedrouter: {
+    url: 'https://trustedrouter.com/console/api-keys',
+    notice:
+      "Your requests go to TrustedRouter, which passes them to the model's provider.",
+  },
 };
 
 /** Recommended first in Setup; every other API-key provider sits under "More providers". */
