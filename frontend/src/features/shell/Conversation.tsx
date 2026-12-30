@@ -27,7 +27,7 @@ import type {
   TranscriptRow,
   WriteTarget,
 } from '../../api/types';
-import { clientError, rejectedBeforeRunning } from '../../api/errors';
+import { clientError, notSent, rejectedBeforeRunning } from '../../api/errors';
 import { networkFailure } from '../../api/network-failure';
 import { usePlace } from '../../api/place';
 import { typingAheadFor, useTypedAhead } from './typed-ahead';
@@ -2084,6 +2084,18 @@ export default function Conversation({
           sendControls = latest.workspace.controls;
         if (latest.conversation?.id === target)
           sendRevision = latest.conversation.revision;
+        // The person's own edit of the design, saved just now, made a version of its own (U113).
+        const attached = latest.workspace;
+        if (attached?.conversation_id === target)
+          targets = targets.map((item) => {
+            const of = (rows: ResourceView[]) =>
+              rows.find((row) => row.binding.binding_id === item.binding_id);
+            const now = of(attached.resources);
+            // Never one that writes somewhere else than what the person saw.
+            return now && now.write_scope === of(resources)?.write_scope
+              ? { ...item, resource_revision: now.resource_revision }
+              : item;
+          });
         if (!text || !capturedDraft || !sendControls?.model_selection) return;
         if (resumeKey && commandReceipts.read(resumeKey)) {
           setResumeClaim({
@@ -2225,7 +2237,7 @@ export default function Conversation({
           controller.showLatest();
         }
       } else if (current()) {
-        const refused = clientError({ code: receipt.code });
+        const refused = notSent({ code: receipt.code });
         if (receipt.status === 'rejected' && rejectedBeforeRunning(refused)) {
           dropClaim(scope, claim.commandId);
           setError(refused);
@@ -2233,7 +2245,7 @@ export default function Conversation({
       }
     } catch (cause) {
       if (current()) {
-        const safe = clientError(cause);
+        const safe = notSent(cause);
         if (cause instanceof ReceiptStorageError) setError(cause.message);
         else if (claim && cause instanceof NeverSentError) {
           dropClaim(scope, claim.commandId);
@@ -2244,11 +2256,7 @@ export default function Conversation({
           // the request is dropped instead of blocking the composer (B107).
           dropClaim(scope, claim.commandId);
           // The chat is read again by now, so pressing Send once more is enough.
-          setError(
-            safe.code === 'revision_conflict'
-              ? 'This chat just changed in another window or on another device. Your message is still here: check the chat, then send it again.'
-              : safe,
-          );
+          setError(safe);
         } else setError(claim ? '' : safe);
       }
     } finally {
@@ -3810,6 +3818,10 @@ export default function Conversation({
             submission_id: item.id,
             expected_queue_revision: revision,
             ...(action === 'edit' ? { text } : {}),
+            // For exactly what the list showed; Row-Bot compares it again.
+            ...(action === 'dispatch' && item.stopped?.shown
+              ? { shown: item.stopped.shown }
+              : {}),
           },
           current.revision,
         );
@@ -5301,7 +5313,12 @@ export default function Conversation({
                 <ErrorFix
                   action={error.action}
                   retry={error.retry}
-                  sendNow={nextWaiting ? sendWaitingNow : undefined}
+                  // One that stopped goes only by its own button, beside why.
+                  sendNow={
+                    nextWaiting && !nextWaiting.stopped
+                      ? sendWaitingNow
+                      : undefined
+                  }
                   chooseModel={
                     controls ? () => setModelPickerOpen(true) : undefined
                   }
@@ -5357,6 +5374,7 @@ export default function Conversation({
               items={waitingItems}
               running={turnInFlight}
               busy={busy || state.status !== 'ready'}
+              onCheck={waiting.reload}
               onAction={waitingAction}
             />
             {/* Conversation details list the waits while they show. */}

@@ -953,6 +953,7 @@ export type ClientQueueItem = {
   "removable": boolean;
   "revision": string;
   "state": "queued" | "dispatching" | "consumed" | "cancelled" | "paused" | "steered";
+  "stopped"?: QueueStopped | null;
   "submission_id": string;
   "text": string;
 };
@@ -1310,7 +1311,7 @@ export type ConversationQueueDispatchCommand = {
   "client_session_id": string;
   "command_id": string;
   "expected_revision": string;
-  "payload": QueueItemCommand;
+  "payload": QueueDispatchPayload;
   "type": "conversation.queue.dispatch";
 };
 export type ConversationQueueEditCommand = {
@@ -5274,6 +5275,12 @@ export type ProviderSubscriptionSubmitCommand = {
   "payload": SubscriptionActionPayload;
   "type": "provider.subscription.submit";
 };
+export type QueueChange = {
+  "before": string;
+  "folder": string;
+  "now": string;
+  "part": "folder" | "leads_to" | "repository" | "runs" | "network" | "image" | "environment" | "trusted" | "level";
+};
 export type QueueChanged = {
   "generation_id": string;
   "submission_ids": Array<string>;
@@ -5293,6 +5300,11 @@ export type QueueChangedEvent = {
   "topic": string;
   "type": "queue.changed";
 };
+export type QueueDispatchPayload = {
+  "expected_queue_revision": string;
+  "shown"?: string;
+  "submission_id": string;
+};
 export type QueueEditPayload = {
   "expected_queue_revision": string;
   "submission_id": string;
@@ -5301,6 +5313,12 @@ export type QueueEditPayload = {
 export type QueueItemCommand = {
   "expected_queue_revision": string;
   "submission_id": string;
+};
+export type QueueStopped = {
+  "changes"?: Array<QueueChange>;
+  "kind": "workspace" | "artifact";
+  "reason": "another" | "deleted" | "missing" | "unknown" | "untrusted" | "changed";
+  "shown"?: string;
 };
 export type QueueUpdated = {
   "revision": string;
@@ -5493,6 +5511,7 @@ export type ResourceView = {
   "resource_ref": string;
   "resource_revision": string;
   "title": string;
+  "write_scope"?: string;
 };
 export type ResumePayload = {
   "model_selection": ModelSelection;
@@ -13046,6 +13065,7 @@ const wireDefs: Record<string, any> = {
 "removable": {"title":"Removable","type":"boolean"},
 "revision": {"pattern":"^(0|[1-9][0-9]{0,19})$","title":"Revision","type":"string"},
 "state": {"enum":["cancelled","consumed","dispatching","paused","queued","steered"],"title":"State","type":"string"},
+"stopped": {"anyOf":[{"$ref":"#/$defs/QueueStopped"},{"type":"null"}],"default":null},
 "submission_id": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Submission Id","type":"string"},
 "text": {"maxLength":16000,"title":"Text","type":"string"},
 },
@@ -13694,7 +13714,7 @@ const wireDefs: Record<string, any> = {
 "client_session_id": {"format":"uuid","title":"Client Session Id","type":"string"},
 "command_id": {"format":"uuid","title":"Command Id","type":"string"},
 "expected_revision": {"pattern":"^(0|[1-9][0-9]{0,19})$","title":"Expected Revision","type":"string"},
-"payload": {"$ref":"#/$defs/QueueItemCommand"},
+"payload": {"$ref":"#/$defs/QueueDispatchPayload"},
 "type": {"const":"conversation.queue.dispatch","title":"Type","type":"string"},
 },
 "required": ["client_session_id","command_id","expected_revision","payload","type"],
@@ -20757,6 +20777,18 @@ const wireDefs: Record<string, any> = {
 "title": "ProviderSubscriptionSubmitCommand",
 "type": "object",
 },
+"QueueChange": {
+"additionalProperties": false,
+"properties": {
+"before": {"maxLength":512,"title":"Before","type":"string"},
+"folder": {"maxLength":256,"title":"Folder","type":"string"},
+"now": {"maxLength":512,"title":"Now","type":"string"},
+"part": {"enum":["environment","folder","image","leads_to","level","network","repository","runs","trusted"],"title":"Part","type":"string"},
+},
+"required": ["before","folder","now","part"],
+"title": "QueueChange",
+"type": "object",
+},
 "QueueChanged": {
 "additionalProperties": false,
 "properties": {
@@ -20788,6 +20820,17 @@ const wireDefs: Record<string, any> = {
 "title": "QueueChangedEvent",
 "type": "object",
 },
+"QueueDispatchPayload": {
+"additionalProperties": false,
+"properties": {
+"expected_queue_revision": {"pattern":"^(0|[1-9][0-9]{0,19})$","title":"Expected Queue Revision","type":"string"},
+"shown": {"default":"","maxLength":64,"title":"Shown","type":"string"},
+"submission_id": {"format":"uuid","title":"Submission Id","type":"string"},
+},
+"required": ["expected_queue_revision","submission_id"],
+"title": "QueueDispatchPayload",
+"type": "object",
+},
 "QueueEditPayload": {
 "additionalProperties": false,
 "properties": {
@@ -20807,6 +20850,19 @@ const wireDefs: Record<string, any> = {
 },
 "required": ["expected_queue_revision","submission_id"],
 "title": "QueueItemCommand",
+"type": "object",
+},
+"QueueStopped": {
+"additionalProperties": false,
+"description": "Why a waiting message can't go as it was written: what it may write to changed (U113).",
+"properties": {
+"changes": {"items":{"$ref":"#/$defs/QueueChange"},"maxItems":64,"title":"Changes","type":"array"},
+"kind": {"enum":["artifact","workspace"],"title":"Kind","type":"string"},
+"reason": {"enum":["another","changed","deleted","missing","unknown","untrusted"],"title":"Reason","type":"string"},
+"shown": {"default":"","maxLength":64,"title":"Shown","type":"string"},
+},
+"required": ["kind","reason"],
+"title": "QueueStopped",
 "type": "object",
 },
 "QueueUpdated": {
@@ -21150,6 +21206,7 @@ const wireDefs: Record<string, any> = {
 "resource_ref": {"maxLength":256,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Resource Ref","type":"string"},
 "resource_revision": {"maxLength":128,"title":"Resource Revision","type":"string"},
 "title": {"maxLength":256,"title":"Title","type":"string"},
+"write_scope": {"default":"","maxLength":64,"title":"Write Scope","type":"string"},
 },
 "required": ["available","binding","conversation_revision","resource_ref","resource_revision","title"],
 "title": "ResourceView",

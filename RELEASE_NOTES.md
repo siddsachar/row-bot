@@ -331,8 +331,15 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   Pin, Move, Export and Delete still act on them. The bar now says how many you can't see, such as "2 selected · 2
   hidden by the filter". On a phone, **Delete** no longer hangs over the edge of that bar when one chat is ticked.
 - **Pin a chat and keep writing** - after you pinned, unpinned or moved the chat you had open, its next message was
-  refused with "This changed somewhere else" until a reload. It now sends. If another window really changed the chat
-  first, your message stays in the box to send again.
+  refused with "This changed somewhere else" until a reload. It now sends, also when another window changed the chat
+  first.
+- **Change a design by hand and keep writing** - right after you changed a design yourself, your next message could be
+  refused with "This changed somewhere else", and Talk could refuse to start. A message now waits for your change to
+  save and goes with it. One you wrote while Row-Bot was changing the design is no longer left paused either. If the
+  design is gone, or the chat's approval level was changed elsewhere, the chat says your message wasn't sent and why.
+- **A waiting message says why it stopped** - when the code folder a waiting message was written for moved, now leads
+  somewhere else or got other settings, the message says what each was and is now, and **Send now** sends it for the
+  folder as it is. Before, it stayed refused until you discarded it.
 - **New design and New code folder close when they're done** - the window no longer stays on top of the chat it opened,
   and the next one starts fresh.
 

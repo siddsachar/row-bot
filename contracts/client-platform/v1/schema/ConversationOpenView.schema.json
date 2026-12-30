@@ -2301,6 +2301,12 @@
           "maxLength": 256,
           "title": "Title",
           "type": "string"
+        },
+        "write_scope": {
+          "default": "",
+          "maxLength": 64,
+          "title": "Write Scope",
+          "type": "string"
         }
       },
       "required": [

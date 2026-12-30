@@ -159,6 +159,7 @@ _STATUS.update(
         "capability_unavailable": 403,
         "resource_unavailable": 404,
         "resource_revision_conflict": 409,
+        "resource_target_changed": 409,
         "resource_ambiguous": 409,
         "resource_limit": 413,
         "resource_binding_revoked": 403,

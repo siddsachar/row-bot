@@ -36,6 +36,10 @@ class ClientPlatformError(ValueError):
         self.current_revision = current_revision
 
 
+class MovedOn(ClientPlatformError):
+    """Refused over a version before anything was written or could run: a message may go again under its own id."""
+
+
 _COMMAND_LOCK = threading.RLock()
 # What ends a local model's silent wait: its first output, or the turn ending without one (P1-6c).
 _MODEL_OUTPUT = frozenset({"thinking", "thinking_token", "token", "tool_call", "tool_start", "tool_writing", "done",
@@ -1557,7 +1561,8 @@ class ClientPlatformService:
                 raise ClientPlatformError(str(exc), exc.current_revision) from exc
             except ClientPlatformError as exc:
                 if claimed and exc.code != "checkpoint_unavailable":
-                    admissions.reject_command(owner_id, idempotency_key, exc.code, exc.current_revision)
+                    admissions.reject_command(owner_id, idempotency_key, exc.code, exc.current_revision,
+                                              wrote_nothing=isinstance(exc, MovedOn))
                 elif claimed and sending:
                     return _sent_or_refused(owner_id, sending, exc)
                 raise
@@ -1665,7 +1670,7 @@ class ClientPlatformService:
         row = self._metadata(target)
         expected = command.get("expected_revision")
         if expected is None or str(expected) != str(row["client_revision"]):
-            raise ClientPlatformError("revision_conflict", str(row["client_revision"]))
+            raise MovedOn("revision_conflict", str(row["client_revision"]))
         if kind == "resource.discard":
             from row_bot.application.conversation_resource_commands import discard
             return discard(self, target, str(payload["binding_id"]), expected_revision=str(expected))
@@ -1890,7 +1895,7 @@ class ClientPlatformService:
             from row_bot.application import client_queue
             if kind.endswith("dispatch"):
                 return client_queue.dispatch(self, target, submission_id=str(payload["submission_id"]),
-                    expected_revision=str(payload["expected_queue_revision"]))
+                    expected_revision=str(payload["expected_queue_revision"]), shown=str(payload.get("shown") or ""))
             return client_queue.change(self, target, str(payload["submission_id"]),
                 str(payload["expected_queue_revision"]), text=payload.get("text"), remove=kind.endswith("remove"))
         if kind == "conversation.delete":
@@ -2038,13 +2043,12 @@ class ClientPlatformService:
                frozen_context: dict | None = None,
                runtime_surface: str = "normal_chat",
                followup: Any = None, kept_out: tuple[str, ...] = (),
-               editor: dict[str, str] | None = None) -> dict:
-        """Run a turn. ``kept_out``: what was already removed from a queued message's text (V17). ``editor``: the editor that sent it (``row-bot mcp``)."""
+               editor: dict[str, str] | None = None, accepted: str = "") -> dict:
+        """Run a turn. ``kept_out``: what was already removed from a queued message's text (V17). ``accepted``: what the
+        person saw a waiting message may write to now, when they pressed Send now on it (``client_queue.dispatch``).
+        ``editor``: the editor that sent it (``row-bot mcp``)."""
         if self.registry.active(conversation_id):
             raise ClientPlatformError("generation_active")
-        if not resume:
-            from row_bot.application import approval_grants
-            approval_grants.end_turn(conversation_id)
         from row_bot.application import client_queue
         frozen_config = (frozen_context or {}).get("configurable") or {}
         selection = payload.get("model_selection") or {}
@@ -2098,18 +2102,19 @@ class ClientPlatformService:
         # Designs and code folders are created by the assistant's own tools
         # when the work needs one (conversation_setup_tool), never from the
         # wording of a message.
-        from row_bot.conversation_resources import list_bindings, describe
+        from row_bot.conversation_resources import list_bindings, describe, same_place, write_place
         captured_bindings = list_bindings(conversation_id).bindings
+        write_places: dict[str, dict] = {}
         targets = frozen_context.get("write_targets") if frozen_context is not None else payload.get("write_targets")
         if frozen_context is not None:
             from row_bot.conversation_resources import ResourceBinding
-            frozen_bindings = tuple(ResourceBinding(**value) for value in frozen_context["bindings"])
-            if any(binding not in captured_bindings for binding in frozen_bindings):
-                raise ClientPlatformError("resource_binding_revoked")
-            captured_bindings = frozen_bindings
-            for binding in frozen_bindings:
-                if describe(binding).resource_revision != frozen_context["resource_revisions"].get(binding.binding_id):
-                    raise ClientPlatformError("resource_revision_conflict")
+            stopped, places = client_queue.held_back(conversation_id, frozen_context, waited=queue_record is not None)
+            # Only the person's own press on this message, and only for exactly what it showed them.
+            if stopped and not (stopped.shown and accepted == stopped.shown):
+                raise ClientPlatformError(client_queue.STOPPED_CODES.get(stopped.reason, "resource_target_changed"))
+            captured_bindings = tuple(ResourceBinding(**value) for value in frozen_context["bindings"])
+            write_places.update(places)
+            frozen_context = {**frozen_context, "write_places": places}  # What is written during this turn waits on this.
         if targets is not None:
             from row_bot.application.workspace_setup import generation_readiness
             if not generation_readiness(self, {"model_selection": selection, "runtime_mode": runtime_mode},
@@ -2124,11 +2129,17 @@ class ClientPlatformService:
                 if binding.kind in seen_kinds:
                     raise ClientPlatformError("resource_ambiguous")
                 seen_kinds.add(binding.kind)
+                write_places[binding.binding_id] = write_place(binding)
                 descriptor = describe(binding)
-                if not descriptor.available or descriptor.resource_revision != target["resource_revision"]:
-                    raise ClientPlatformError("resource_revision_conflict")
+                if not descriptor.available:
+                    raise ClientPlatformError("resource_unavailable")
+                if frozen_context is None and descriptor.resource_revision != target["resource_revision"]:
+                    raise MovedOn("resource_revision_conflict")
                 selected.append(binding)
             captured_bindings = tuple(selected)
+        if not resume:
+            from row_bot.application import approval_grants
+            approval_grants.end_turn(conversation_id)
         submission_id = str(payload.get("submission_id") or uuid.uuid4())
         # An approved turn keeps the paused turn's identity when its computer
         # session is still held: the lease belongs to that generation.
@@ -2268,7 +2279,7 @@ class ClientPlatformService:
                 routed.pop("reasoning_snapshot", None)
                 freeze_reasoning(routed, conversation_id)
                 learning_route = learning_route.with_configurable(routed)
-        queue_context = frozen_context or client_queue.freeze_context(config, captured_bindings, targets)
+        queue_context = frozen_context or client_queue.freeze_context(config, captured_bindings, targets, write_places)
         if frozen_context is not None:  # Remembered for a resume: this turn's own apps, not those it was queued behind.
             kept = {key: value for key, value in queue_context["configurable"].items() if key != "app_scope"}
             queue_context = {**queue_context, "configurable": {**kept, **({"app_scope": deepcopy(narrowed)} if narrowed else {})}}
@@ -2413,22 +2424,34 @@ class ClientPlatformService:
                         handle.input_checkpoint_revision = replace_admitted_human_content(
                             conversation_id, submission_id, prepared_text, expected_revision=handle.input_checkpoint_revision)
                     self.registry.check_dispatch(handle)
+
+                    def writes_where_it_did(binding: Any) -> None:
+                        was, now = write_places[binding.binding_id], write_place(binding)
+                        if not same_place(was, now, waited=queue_record is not None):
+                            raise ClientPlatformError("resource_target_changed")
+                        if was != now:
+                            write_places[binding.binding_id] = now
+                            client_queue.found_place(conversation_id, handle.generation_id, binding.binding_id, now)
+
                     if frozen_context is not None:
                         current = list_bindings(conversation_id)
                         for binding in captured_bindings:
-                            if binding not in current.bindings or describe(binding).resource_revision != frozen_context["resource_revisions"].get(binding.binding_id):
+                            if binding not in current.bindings or not describe(binding).available:
                                 raise ClientPlatformError("resource_binding_revoked")
+                            writes_where_it_did(binding)
                     if targets is not None:
                         # Scheduling/attachment preparation can yield to a resource
-                        # edit. Recheck the accepted cut at the effect boundary.
+                        # change. Recheck at the effect boundary that it is still this
+                        # chat's and writes to the same place; an edit of its content
+                        # meanwhile doesn't stop the message.
                         current = list_bindings(conversation_id)
                         for target in targets:
                             binding = next((item for item in current.bindings if item.binding_id == target["binding_id"]), None)
                             if binding not in captured_bindings or binding is None:
                                 raise ClientPlatformError("resource_binding_revoked")
-                            descriptor = describe(binding)
-                            if not descriptor.available or descriptor.resource_revision != target["resource_revision"]:
-                                raise ClientPlatformError("resource_revision_conflict")
+                            if not describe(binding).available:
+                                raise ClientPlatformError("resource_unavailable")
+                            writes_where_it_did(binding)
                     if learning_route is not None:
                         from row_bot.learning import routing as learning_routing
                         # Learning finishes a stuck personal model with the main model: no backup on top.
