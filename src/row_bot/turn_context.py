@@ -197,6 +197,7 @@ class TurnContextValues:
     skills: tuple[SkillEntry, ...] = ()
     memories: tuple[dict, ...] = ()
     recall_block: Any = None  # callable(memories) -> str: formats the memories not shown yet
+    workspace: str = ""  # The folder the turn works in, kept for when it goes on after a pause.
 
 
 def _date_value(now: datetime, zone: str = "") -> str:
@@ -351,6 +352,7 @@ def build_message(
         "sequence": int(sequence),
         # When the turn began, in local time: memory extraction dates what was said by it.
         "at": values.now.isoformat(timespec="seconds"),
+        **({"workspace": values.workspace} if values.workspace else {}),
         **data,
         **({"left_out": left_out} if left_out else {}),  # Deleted memories' ids (``without_deleted``).
     }

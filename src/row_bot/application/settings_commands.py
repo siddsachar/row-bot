@@ -24,7 +24,7 @@ from typing import Any
 from uuid import UUID
 
 from row_bot import file_replace, google_mcp, learning
-from row_bot.data_paths import get_row_bot_data_dir
+from row_bot.data_paths import get_row_bot_data_dir, in_program_folder
 from row_bot.voice import cloud_speech
 from row_bot.runtime import admissions
 
@@ -203,6 +203,7 @@ _ACTION_FIELDS = {
     ("system", "tunnel.stop_main"),
     ("system", "logging.open"),
     ("system", "tools.reset_unreadable"),
+    ("system", "workspace.use_default"),
     ("documents", "vectors.rebuild"),
     ("documents", "memory_index.rebuild"),
     ("documents", "local_model.retry"),
@@ -500,7 +501,8 @@ def review_settings_update(
     if (page, field) == ("system", "workspace.folder_grant"):
         if resolve_folder_grant is None:
             raise SettingsCommandError("settings_action_unavailable")
-        resolve_folder_grant(intent["value"])
+        if in_program_folder(Path(resolve_folder_grant(intent["value"]))):
+            raise SettingsCommandError("workspace_in_program_folder")
     if page == "preferences" and field in {
         "dream_cycle.window_start",
         "dream_cycle.window_end",
@@ -543,6 +545,8 @@ def review_settings_update(
         )
     elif (page, field) == ("system", "workspace.folder_grant"):
         summary = "Use the explicitly selected local folder as the filesystem workspace"
+    elif (page, field) == ("system", "workspace.use_default"):
+        summary = "Use Row-Bot's own workspace folder instead of the one chosen before"
     elif (page, field) == ("learning", "enabled"):
         summary = (
             "Turn on Learning: Row-Bot keeps a private record of how it handled your "
@@ -1247,6 +1251,8 @@ def _apply(
             raise SettingsCommandError("settings_action_unavailable")
         selected = resolve_folder_grant(value)
         _write_tool_setting(root, "system", "workspace.path", selected)
+    elif (page, field) == ("system", "workspace.use_default"):
+        _write_tool_setting(root, "system", "workspace.path", "")
     elif page == "voice" and (page, field) in _ACTION_FIELDS:
         with settings_downloads.running(field):
             action_result = _run_voice_action(field)

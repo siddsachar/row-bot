@@ -120,6 +120,7 @@ def test_get_agent_graph_without_allowlist_progressively_exposes_plugin_and_chan
     monkeypatch.setattr(plugin_registry, "get_destructive_names", lambda allow_names=None: set())
     monkeypatch.setattr(channel_registry, "running_channels", lambda: [SimpleNamespace(name="sms")])
     monkeypatch.setattr(tool_factory, "create_channel_tools", lambda channel: [channel_tool])
+    monkeypatch.setattr(tool_factory, "destructive_channel_tool_names", lambda channel: {"channel_send"})
 
     graph = agent.get_agent_graph(["filesystem"])
 

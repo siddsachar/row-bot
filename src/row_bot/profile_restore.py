@@ -76,6 +76,8 @@ LOCAL_ENTRIES = frozenset({
     "doc_staging", "stale_plugins", "document_ingestion", "document_removals", ".checkpoint-locks", PENDING_DIR, UPLOADS_DIR,
     "memory_import", "memory_review", "kept_copies_first_days.json", "earlier_memory_texts.json",
     "backup_state.json", RESULT_FILE, CHECK_FILE, "launcher_state.json",
+    # Where this computer keeps its downloads, and the old copies there still to delete: another computer's paths.
+    "downloads_location.json", "downloads_leftovers.json",
 })
 LOCAL_NAMES = re.compile(
     r"(.*_cache\.json|.*\.log|.*\.log\.prev|.*\.lock|launcher-.*|tmp.*|.*-wal|.*-shm"
@@ -372,6 +374,7 @@ def apply_pending(data_dir: Path, *, now: datetime | None = None) -> dict | None
             # Before 5.6 the old last writes could stay beside a database (U108): row_bot.restored_data.
             "databases_whole": True,
             "sign_in_again": marker.get("sign_in_again", []),
+            "documents_left_out": marker.get("documents_left_out") is True,
         }
         logger.info("Restored the profile from a backup; the previous one is in %s", aside.name)
     try:

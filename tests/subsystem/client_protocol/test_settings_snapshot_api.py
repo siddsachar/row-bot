@@ -1149,6 +1149,7 @@ def test_workspace_folder_uses_ephemeral_local_owner_grant_without_path_input(ap
         "label": "selected-workspace",
         "configured": True,
         "exists": True,
+        "in_use": "selected-workspace",
     }
     assert str(data / "selected-workspace") not in result.text
     saved = json.loads((data / "tools_config.json").read_text(encoding="utf-8"))
@@ -2715,3 +2716,25 @@ def test_an_english_only_talk_model_says_so_for_another_language_and_offers_whis
         assert after["revision"] == before["revision"]
     finally:
         languages.forget_heard()
+
+
+def test_a_workspace_folder_that_is_not_here_is_kept_until_the_person_keeps_the_one_in_use(api, monkeypatch, tmp_path):
+    client, headers, data, _ = api
+    monkeypatch.setenv("ROW_BOT_WORKSPACE", str(tmp_path / "Documents" / "Row-Bot"))
+    path = data / "tools_config.json"
+    document = json.loads(path.read_text(encoding="utf-8"))
+    document["tool_configs"]["filesystem"]["workspace_root"] = "/Users/previousowner/Work"
+    path.write_text(json.dumps(document), encoding="utf-8")
+
+    snapshot = client.get(BASE, headers=headers).json()
+
+    assert snapshot["system"]["workspace"] == {
+        "label": "Work", "configured": True, "exists": False, "in_use": "Documents › Row-Bot"}
+    assert json.loads(path.read_text(encoding="utf-8")) == document  # Looking changes nothing.
+    request = {"settings_revision": snapshot["revision"], "page": "system",
+               "field": "workspace.use_default", "value": True}
+    result = _execute(client, headers, request, _review(client, headers, request))
+    assert result.status_code == 200, result.text
+    assert result.json()["status"] == "completed"
+    after = client.get(BASE, headers=headers).json()["system"]["workspace"]
+    assert after["configured"] is False and after["exists"] is True and after["in_use"] == "Documents › Row-Bot"

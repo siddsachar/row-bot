@@ -42,7 +42,7 @@ from row_bot.approval_policy import (
     legacy_safety_mode_to_approval_mode,
     normalize_approval_mode,
 )
-from row_bot.data_paths import get_tasks_db_path, get_row_bot_data_dir
+from row_bot.data_paths import folder_is_here, get_tasks_db_path, get_row_bot_data_dir
 from row_bot.application.live_updates import publish as _publish_live, publishes as _publishes_live
 
 if TYPE_CHECKING:
@@ -3705,7 +3705,7 @@ def code_folder_state(workspace_id: str) -> tuple[str, bool]:
     if workspace is None:
         return "", False
     try:
-        on_disk = pathlib.Path(workspace.path).is_dir()
+        on_disk = folder_is_here(workspace.path)
     except OSError:
         on_disk = False
     return workspace.name, bool(on_disk and not workspace.hidden)

@@ -590,6 +590,16 @@ def _health_problems() -> list[dict[str, str]]:
     return attention_problems()
 
 
+def _workspace_problems() -> list[dict[str, Any]]:
+    """The workspace folder chosen in Settings isn't there: Row-Bot works in its own until it is, or the person
+    chooses (U119)."""
+    from row_bot.application.workspace_notice import files_elsewhere, missing
+
+    return [_problem(f"workspace:{name}", found["title"], found["detail"], "data",
+                     _open(found["href"], "Workspace folder"))
+            for name, found in (("missing", missing()), ("elsewhere", files_elsewhere())) if found is not None]
+
+
 def _memory_problems() -> list[dict[str, Any]]:
     """Row-Bot restarted because the server ran out of memory (H12, U8): its size, what needs more, and
     how to resize, with the host's own page when a known host runs it. Only where there is a limit."""
@@ -630,7 +640,7 @@ def _memory_problems() -> list[dict[str, Any]]:
 def read_attention(*, include_update: bool) -> dict[str, Any]:
     """What needs the person now, for the sidebar's one indicator."""
     problems: list[dict[str, Any]] = []
-    for reader in (_memory_problems, _channel_problems, _tunnel_problems, _plugin_problems,
+    for reader in (_memory_problems, _workspace_problems, _channel_problems, _tunnel_problems, _plugin_problems,
                    _app_problems, _mcp_problems, _workflow_problems, _sandbox_problems, _health_problems):
         try:
             found = reader()
