@@ -81,10 +81,12 @@ export function useAddAndRead(
         .batches?.items.find((item) => item.id === batchId);
     let done = false;
     let again: number | undefined;
+    let limit = 0;
     let stop = () => {};
     const finish = () => {
       done = true;
       window.clearTimeout(again);
+      window.clearTimeout(limit);
       stop();
     };
     const settled = () => {
@@ -109,7 +111,7 @@ export function useAddAndRead(
     if (settled()) return;
     stop = queue.session.subscribe(() => void settled());
     void queue.session.load().catch(() => undefined);
-    window.setTimeout(finish, 30_000);
+    limit = window.setTimeout(finish, 30_000);
   };
 }
 
