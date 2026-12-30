@@ -180,6 +180,25 @@ def test_the_words_leave_the_file_with_what_they_were_learned_from(stack, gone) 
     assert ("Hull" in kept) == (gone != "all deleted")
 
 
+@pytest.mark.parametrize("gone", ["forgot the chat of the update", "its words deleted elsewhere"])
+def test_undo_never_brings_the_words_back_into_the_file_after_that(stack, gone) -> None:
+    """Everything was put back, so the file has nothing more; the ten minutes for Undo still run."""
+    kg = stack["kg"]
+    user = _user(stack)
+    other = kg.save_entity("fact", "Medicine", "Is allergic to penicillin.")["id"]
+    _update(stack, user, MOVED)
+    home, allergy = _ids(user)
+    assert unasked_changes.put(user, home) == unasked_changes.put(user, allergy) == "put_back"
+
+    if gone == "its words deleted elsewhere":
+        kg.delete_entity(other)
+    else:
+        _forget(stack, "chat", "chat-a")
+
+    unasked_changes.undo(user, allergy)
+    assert "penicillin" not in _file(stack)
+
+
 def test_it_goes_after_30_days_and_is_never_in_a_backup(stack, monkeypatch) -> None:
     from row_bot import memory_traces
 

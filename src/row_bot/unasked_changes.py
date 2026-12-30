@@ -108,10 +108,10 @@ def deleted(entities: Iterable[Any], *, everything: bool = False) -> None:
         with _records() as records:
             if everything:
                 records.clear()
-            for row in rows if records else ():
+            for row in rows if records or _PUT else ():
                 records.pop(row["id"], None)
                 said = f"{row.get('subject') or ''}. {row.get('description') or ''}"
-                for record in records.values():
+                for record in (*records.values(), *(held.record for held in _PUT.values())):
                     record["changes"] = [[change.said, change.now] for change in _changes(record)
                                          if unasked(change.said, said)]
     except Exception as error:
@@ -123,15 +123,19 @@ def source_gone(*names: str) -> None:
     stays, but not what an update changed in it: nothing says whose words those were. Never raises."""
     from row_bot import knowledge_graph as kg
 
+    def goes(key: str, record: dict) -> bool:
+        entity = kg.get_entity(key)
+        if entity is None or kg.is_the_person(entity):
+            return True
+        where = f"{record['conversation_id']} {entity['source']} {entity['properties']}"
+        return any(name and name in where for name in names)
+
     try:
         with _records() as records:
-            for key in list(records):
-                entity = kg.get_entity(key)
-                where = f"{records[key]['conversation_id']} {entity['source']} {entity['properties']}" if entity else ""
-                if entity is None or kg.is_the_person(entity) or any(name and name in where for name in names):
-                    del records[key]
-                    for put in [put for put in _PUT if put[0] == key]:
-                        del _PUT[put]
+            for key in [key for key, record in records.items() if goes(key, record)]:
+                del records[key]
+            for pressed in [pressed for pressed, held in _PUT.items() if goes(pressed[0], held.record)]:
+                del _PUT[pressed]
     except Exception as error:
         logger.warning("What an update changed in a forgotten chat couldn't be removed (%s)", type(error).__name__)
 
