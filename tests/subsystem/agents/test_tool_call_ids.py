@@ -1,5 +1,6 @@
 """Every tool call of a chat has an id of its own: the graph skips a call whose id already has a result."""
 
+# ruff: noqa: F811 -- reused pytest fixture.
 from __future__ import annotations
 
 import json
@@ -17,6 +18,7 @@ from langgraph.types import Command, interrupt
 from row_bot import agent
 from row_bot.agent_budget import RowBotAgentState, new_execution_budget
 from tests.subsystem.agents.test_interactive_progress_contract import _quiet_prompt_dependencies
+from tests.subsystem.providers.test_cut_tool_calls import STREAMS, provider  # noqa: F401
 
 pytestmark = pytest.mark.subsystem
 
@@ -193,30 +195,88 @@ def test_a_new_id_reaches_the_replys_own_blocks_and_what_it_keeps_by_id():
 # ── What a provider is sent ─────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize(("provider", "model", "shape"), [
+@pytest.mark.parametrize(("name", "model", "shape"), [
     ("mistral", "mistral-large-latest", r"[A-Za-z0-9]{9}"), ("openrouter", "mistralai/devstral-2", r"[A-Za-z0-9]{9}"),
     ("anthropic", "claude-sonnet-5-6", r"[A-Za-z0-9_-]{1,64}"), ("openai", "gpt-5.5", r".{1,40}"),
 ])
-def test_a_chat_begun_elsewhere_is_sent_with_ids_the_provider_takes(provider, model, shape):
+def test_a_chat_begun_elsewhere_is_sent_with_ids_the_provider_takes(name, model, shape):
     ids = [KIMI, "toolu_01A09q90qw90lq917835lq9", "x" * 64, "call_0", "call_0"]
     chat = [message for index, call_id in enumerate(ids) for message in (
         AIMessage("", tool_calls=[_call(str(index), call_id)]), ToolMessage(str(index), tool_call_id=call_id))]
 
     def sent():
-        return agent._normalize_provider_facing_messages(chat, provider_id=provider, model_id=model)
+        return agent._normalize_provider_facing_messages(chat, provider_id=name, model_id=model)
 
     calls = [call["id"] for message in sent() for call in getattr(message, "tool_calls", None) or []]
     assert all(re.fullmatch(shape, call_id) for call_id in calls) and len(set(calls)) == len(ids)
     assert calls == [message.tool_call_id for message in sent() if isinstance(message, ToolMessage)]
 
 
+ROUTES = {"claude": ("anthropic", "claude-fixture", r"[A-Za-z0-9_-]{1,64}"),
+          "openai-chat": ("openai", "gpt-fixture", r".{1,40}"), "openai-responses": ("openai", "gpt-fixture", r".{1,40}"),
+          "chatgpt-plan": ("codex", "gpt-fixture", r".{1,40}"), "grok-plan": ("xai_oauth", "grok-fixture", r".+"),
+          "compatible": ("mistral", "mistral-large", r"[A-Za-z0-9]{9}"), "openrouter": ("openrouter", "maker/chat-1", r".+"),
+          "gemini": ("google", "gemini-3-flash", r".+"), "ollama-cloud": ("ollama_cloud", "fixture", r".+")}
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_a_chat_switched_to_another_provider_goes_on(provider, route):
+    """The whole request, from a chat whose calls four other providers wrote, each in its own shape."""
+    asked = {
+        "toolu_01A09q90qw90lq917835lq9": {"content": [
+            {"type": "text", "text": "Saving."},
+            {"type": "tool_use", "id": "toolu_01A09q90qw90lq917835lq9", "name": "save_note", "input": {"text": "0"}}]},
+        "call_" + "x" * 45: {"content": [
+            {"type": "function_call", "id": "fc_1", "call_id": "call_" + "x" * 45, "name": "save_note",
+             "arguments": '{"text": "1"}'}], "response_metadata": {"model_provider": "openai"}},
+        KIMI: {"content": "", "additional_kwargs": {"reasoning_content": "Hm"}},
+        "9d1f0a52-3f5c-4e6e-8f57-0c5a5f0f6a11": {"content": ""},
+    }
+    chat = [HumanMessage("Save them")]
+    for index, call_id in enumerate([*asked, KIMI]):
+        chat += [AIMessage(**asked[call_id], tool_calls=[_call(str(index), call_id)]),
+                 ToolMessage(f"saved {index}", tool_call_id=call_id, name="save_note")]
+    provider_id, model_id, shape = ROUTES[route]
+    provider.answers.append(STREAMS[route]("Done."))
+
+    list(provider.model(route).stream(agent._normalize_provider_facing_messages(
+        [*chat, HumanMessage("Go on")], provider_id=provider_id, model_id=model_id,
+        google_genai=route == "gemini")))
+
+    calls, results = [], []
+
+    def look(value, key=""):
+        if isinstance(value, list):
+            for item in value:
+                look(item, key)
+        elif isinstance(value, dict):
+            if key == "tool_calls" or value.get("type") in {"tool_use", "function_call"}:
+                calls.append(value.get("call_id") or value.get("id"))
+            elif "functionCall" in value:
+                calls.append(value["functionCall"]["args"]["text"])
+            elif "functionResponse" in value:
+                results.append(json.dumps(value["functionResponse"]["response"]).split("saved ")[1][0])
+            elif value.get("tool_call_id") or value.get("tool_use_id") or value.get("type") == "function_call_output":
+                results.append(value.get("tool_call_id") or value.get("tool_use_id") or value.get("call_id"))
+            for name, item in value.items():
+                look(item, name)
+
+    [request] = provider.requests
+    look(json.loads(request))
+    if route != "ollama-cloud":  # Its API pairs them by order.
+        assert calls == results and all(re.fullmatch(shape, call_id) for call_id in calls)
+        assert len(set(calls)) == 5
+    assert [request.index(f"saved {index}") for index in range(5)] == sorted(
+        request.index(f"saved {index}") for index in range(5))
+
+
 def test_a_provider_gets_its_own_ids_back_unchanged():
-    for provider, model, call_id in (("moonshot", "kimi-k3", "functions.a_tool_with_quite_a_long_name_indeed:12"),
+    for name, model, call_id in (("moonshot", "kimi-k3", "functions.a_tool_with_quite_a_long_name_indeed:12"),
                                      # A gateway that keeps Gemini's thought signature in the id.
                                      ("custom_openai_gateway", "gemini-3-pro", "call_1__thought__" + "Cv+/=" * 60),
                                      ("mistral", "mistral-large", "D681PevKs"), ("anthropic", "claude", "toolu_01A09q90")):
         [reply] = agent._normalize_provider_facing_messages(
-            [AIMessage("", tool_calls=[_call("one", call_id)])], provider_id=provider, model_id=model)
+            [AIMessage("", tool_calls=[_call("one", call_id)])], provider_id=name, model_id=model)
         assert reply.tool_calls[0]["id"] == call_id
 
 
