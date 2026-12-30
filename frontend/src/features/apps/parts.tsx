@@ -342,6 +342,12 @@ const LABELS: Record<
   },
 };
 
+/** Who made a community server, and the company it is named after that didn't. */
+export const communityLine = (publisher?: string, notMadeBy?: string) =>
+  [LABELS.community.text, publisher, notMadeBy && `Not made by ${notMadeBy}`]
+    .filter(Boolean)
+    .join(' · ');
+
 /**
  * Who stands behind a result, decided by rule on the server: Official (its vendor), Reviewed (by Row-Bot),
  * Built in, or Community with who published it. Never what a listing calls itself.
@@ -361,13 +367,7 @@ export function Publisher({ entry }: { entry: IntegrationEntry }) {
   if (label === 'community')
     return (
       <span className="app-publisher" title={tip(publisher)}>
-        {[
-          text,
-          entry.publisher,
-          entry.not_made_by && `Not made by ${entry.not_made_by}`,
-        ]
-          .filter(Boolean)
-          .join(' · ')}
+        {communityLine(entry.publisher, entry.not_made_by)}
       </span>
     );
   return (

@@ -291,32 +291,21 @@ def test_block_refuses_without_asking_or_downloading(index, gate):
     assert gate.asked == [] and index.web.served == []
 
 
-def test_auto_s_reviewer_may_approve_and_otherwise_asks(index, gate):
+def test_auto_asks_the_person_and_never_its_reviewer(index, gate):
+    """The owner's "Always ask": Row-Bot's own downloads are never the reviewer's to approve."""
     index.serve(_wheel())
     gate.mode = "auto"
-
-    found, line = ffmpeg_runtime.ensure("screen", "computer_use")
-
-    [reviewed] = gate.reviewed
-    assert reviewed["label"] == "Download ffmpeg"
-    assert gate.asked == []
-    assert line.startswith("Approval: approved by the reviewer")
-    assert found is not None
-
-
-def test_auto_asks_the_person_when_the_reviewer_does(index, gate):
-    from row_bot.approval_review import ReviewVerdict
-
-    index.serve(_wheel())
-    gate.mode = "auto"
-    gate.verdict = ReviewVerdict("ask", "The person didn't ask for a video.")
     gate.answer = False
 
     found, refusal = ffmpeg_runtime.ensure("edit", "edit_video")
 
     [asked] = gate.asked
-    assert asked["review"] == {"decision": "ask", "reason": "The person didn't ask for a video."}
+    assert gate.reviewed == [] and asked["review"]["reason"] == "Only you can decide what Row-Bot downloads for itself."
     assert found is None and index.web.served == []
+
+    gate.answer = True
+    found, _line = ffmpeg_runtime.ensure("edit", "edit_video")
+    assert found is not None and gate.reviewed == []
 
 
 def test_hands_off_allows_and_records_it(index, gate):

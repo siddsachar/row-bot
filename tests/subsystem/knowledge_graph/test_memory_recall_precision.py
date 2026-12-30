@@ -182,6 +182,10 @@ def test_a_request_for_a_suggestion_brings_in_the_persons_own_taste(tmp_path, mo
     "Find me the cheapest flight from London to Edinburgh next Friday morning",
     "Book me a flight from London to Edinburgh next Friday morning",
     "Look for flights from London to Edinburgh next Friday morning",
+    "Plan me a weekend trip to Edinburgh",
+    "Could you plan us two days in Edinburgh?",
+    "Help us plan a trip to Edinburgh",
+    "How do we get to Edinburgh by Friday morning?",
 ])
 def test_a_standing_preference_reaches_a_request_to_find_or_book(tmp_path, monkeypatch, reload_for_data_dir,
                                                                  request_words):
@@ -202,6 +206,54 @@ def test_a_standing_preference_reaches_a_request_to_find_or_book(tmp_path, monke
     assert plain.selected == [] and any(r["reason"] == "below_threshold" for r in plain.trace["rejected"])
     assert [m["id"] for m in planned.selected] == [train["id"], seat["id"]], "the best two preferences, no fact"
     assert planned.trace["plan_request"] is True
+
+
+@pytest.mark.parametrize("request_words", [
+    "Help me plan next Friday in Edinburgh",
+    "How should I get to Edinburgh on Saturday?",
+    "What's the best way to get from London to Edinburgh?",
+])
+def test_a_plan_that_also_asks_for_advice_brings_the_preference_along(tmp_path, monkeypatch, reload_for_data_dir,
+                                                                      request_words):
+    """U109: these ask for ideas too, whose bar is lower but still above this preference."""
+    kg, policy = _modules(tmp_path, monkeypatch, reload_for_data_dir)
+    train = kg.save_entity("preference", "Travel preference", "Only travels by train; doesn't fly.")
+    office = kg.save_entity("fact", "Edinburgh office", "The Edinburgh office opens at nine on Fridays.")
+    _meaning(kg, monkeypatch, {train["id"]: 0.44, office["id"]: 0.44}, mean=0.40)
+
+    planned = _recall(policy, request_words)
+
+    assert [m["id"] for m in planned.selected] == [train["id"]]
+    assert planned.trace["open_request"] is True and planned.trace["plan_request"] is True
+
+
+@pytest.mark.parametrize("words", [
+    "The plan me and Tom made for Edinburgh didn't work out",
+    "Did you see the plan us two wrote for Edinburgh?",
+    "How do I get to the settings page?",
+    "How can I get to the Friday report's folder",
+    "Edinburgh is how we got there last year",
+])
+def test_words_that_only_look_like_a_plan_bring_no_preference_along(tmp_path, monkeypatch, reload_for_data_dir, words):
+    kg, policy = _modules(tmp_path, monkeypatch, reload_for_data_dir)
+    train = kg.save_entity("preference", "Travel preference", "Only travels by train; doesn't fly.")
+    _meaning(kg, monkeypatch, {train["id"]: 0.50}, mean=0.40)
+
+    recalled = _recall(policy, words)
+
+    assert recalled.selected == [] and not recalled.trace.get("plan_request")
+
+
+def test_a_plan_that_asks_for_ideas_keeps_every_preference_that_fits_it(tmp_path, monkeypatch, reload_for_data_dir):
+    kg, policy = _modules(tmp_path, monkeypatch, reload_for_data_dir)
+    fits = [kg.save_entity("preference", f"Trip note {n}", f"Something the person likes on trips, number {n}.")
+            for n in range(4)]
+    train = kg.save_entity("preference", "Travel preference", "Only travels by train; doesn't fly.")
+    _meaning(kg, monkeypatch, {**{e["id"]: 0.80 for e in fits}, train["id"]: 0.50}, mean=0.40)
+
+    asked = _recall(policy, "Help me plan a weekend by the coast")
+
+    assert {m["id"] for m in asked.selected} == {train["id"], *(e["id"] for e in fits)}
 
 
 def test_a_word_like_suggested_in_a_correction_is_not_a_request(tmp_path, monkeypatch, reload_for_data_dir):

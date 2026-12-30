@@ -110,6 +110,7 @@ it('lists a removed document as Removed, with its note and nothing left to remov
   );
   expect(gone.getByText('Removed')).toBeVisible();
   expect(gone.queryByText('Read in full')).toBeNull();
+  expect(screen.getByText('1 document · 1 removed or skipped')).toBeVisible();
   expect(gone.queryByRole('button', { name: /Remove/ })).toBeNull();
   fireEvent.click(gone.getByText('Removed'));
   expect(

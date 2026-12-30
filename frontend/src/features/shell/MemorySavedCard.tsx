@@ -1,10 +1,22 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react';
 import { Brain, Pencil, Redo2, Undo2 } from 'lucide-react';
 import { clientError } from '../../api/errors';
 import { useOptionalRuntime } from '../../runtime';
 import { useOverlay } from '../../ui/overlays';
 import { IconButton } from '../../ui/primitives';
 import KnowledgeEditorDialog from '../knowledge/KnowledgeEditorDialog';
+import { watchForgotten } from '../knowledge/forget-by-source';
+import {
+  UnaskedLines,
+  unaskedChangesIO,
+  useUnaskedChanges,
+} from '../knowledge/UnaskedChanges';
 import type { KnowledgeSessions } from '../knowledge/knowledge-sessions';
 
 /** What the save did, as its step's result says (G1). */
@@ -23,12 +35,17 @@ export function MemorySavedCard({
   action,
   messageId,
   conversation,
+  onEdited,
+  children,
 }: {
   memoryId: string;
   subject: string;
   action: MemorySaveAction;
   messageId: string;
   conversation?: string | null;
+  onEdited?(): void;
+  /** What the step did that the person should see, under the memory's name. */
+  children?: ReactNode;
 }) {
   const runtime = useOptionalRuntime();
   const { notify } = useOverlay();
@@ -44,6 +61,8 @@ export function MemorySavedCard({
   const [note, setNote] = useState('');
   const [editing, setEditing] = useState(false);
   const [reload, setReload] = useState(0);
+  // Forgotten or brought back from the chat's menu: say so without a reload (U79).
+  useEffect(() => watchForgotten(() => setReload((value) => value + 1)), []);
   useEffect(() => {
     if (!controller) return;
     const abort = new AbortController();
@@ -52,12 +71,14 @@ export function MemorySavedCard({
         if (abort.signal.aborted || !detail) return;
         if (detail.availability === 'missing')
           setCurrent({ exists: false, subject: '', revision: '' });
-        else if (detail.availability === 'available')
+        else if (detail.availability === 'available') {
           setCurrent({
             exists: true,
             subject: detail.subject,
             revision: detail.revision,
           });
+          setState((value) => (value === 'forgotten' ? 'idle' : value));
+        }
       },
       () => undefined,
     );
@@ -184,6 +205,7 @@ export function MemorySavedCard({
           </IconButton>
         )}
       </div>
+      {children}
       {note && (
         <p role="status" className="transcript-card-error">
           {note}
@@ -193,10 +215,57 @@ export function MemorySavedCard({
         <MemoryEditor
           owner={owner}
           onClosed={() => setEditing(false)}
-          onMutation={() => setReload((value) => value + 1)}
+          onMutation={() => {
+            setReload((value) => value + 1);
+            onEdited?.();
+          }}
         />
       )}
     </div>
+  );
+}
+
+/**
+ * Updated memory: <subject>, only where the update changed something the
+ * person said nothing of (U92), with the words it took and a way to put them
+ * back. An ordinary update shows nothing here.
+ */
+export function MemoryChangedCard({
+  memoryId,
+  subject,
+  callId,
+  conversation,
+}: {
+  memoryId: string;
+  subject: string;
+  callId: string;
+  conversation?: string | null;
+}) {
+  const controller = useOptionalRuntime()?.controller;
+  const service = useMemo(
+    () => (controller ? unaskedChangesIO(controller) : null),
+    [controller],
+  );
+  const [reload, setReload] = useState(0);
+  useEffect(() => watchForgotten(() => setReload((value) => value + 1)), []);
+  const changes = useUnaskedChanges(memoryId, reload, service);
+  // A later update of the memory has its own line, at its own step.
+  const here =
+    changes.view?.call_id === callId &&
+    changes.view.conversation_id === conversation &&
+    changes.view.changes.length > 0;
+  if (!here && !changes.said) return null;
+  return (
+    <MemorySavedCard
+      memoryId={memoryId}
+      subject={subject}
+      action="updated"
+      messageId=""
+      conversation={conversation}
+      onEdited={() => setReload((value) => value + 1)}
+    >
+      <UnaskedLines {...changes} view={here ? changes.view : null} />
+    </MemorySavedCard>
   );
 }
 

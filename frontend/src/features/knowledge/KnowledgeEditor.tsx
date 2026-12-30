@@ -76,6 +76,8 @@ type State = {
   draft: KnowledgeFields;
   review: KnowledgeReview | null;
   receipt: KnowledgeReceipt | null;
+  /** What the receipt is for. */
+  done: KnowledgeAction | null;
   busy: boolean;
   pending: boolean;
   revoked: boolean;
@@ -95,6 +97,7 @@ export function createKnowledgeEditorSession(
     draft: { ...empty },
     review: null,
     receipt: null,
+    done: null,
     busy: false,
     pending: false,
     revoked: false,
@@ -160,6 +163,7 @@ export function createKnowledgeEditorSession(
     const entity = state.saved?.entity;
     emit({
       receipt: result,
+      done: command.type,
       pending: result.status === 'partial',
       review: null,
       ...(result.status === 'completed' && state.saved && entity
@@ -210,6 +214,7 @@ export function createKnowledgeEditorSession(
           draft: { ...(value.entity?.fields ?? empty) },
           dirty: false,
           review: null,
+          receipt: null,
         });
       }),
     review: (action: KnowledgeAction) =>
@@ -319,10 +324,13 @@ export type KnowledgeEditorSession = ReturnType<
 export default function KnowledgeEditor({
   session,
   heading = true,
+  summaryOnly = false,
 }: {
   session: KnowledgeEditorSession;
   /** False inside a dialog whose title already names the editor. */
   heading?: boolean;
+  /** A document's summary: its text alone, in one box (U87). */
+  summaryOnly?: boolean;
 }) {
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const perform = (call: () => Promise<unknown>) => {
@@ -336,9 +344,7 @@ export default function KnowledgeEditor({
       aria-label="Knowledge editor"
       aria-busy={state.busy}
     >
-      {heading && (
-        <h2>{session.getTarget() ? 'Edit knowledge' : 'Add memory'}</h2>
-      )}
+      {heading && <h2>{session.getTarget() ? 'Edit memory' : 'Add memory'}</h2>}
       {!state.saved && (
         <Button disabled={locked} onClick={() => perform(() => session.load())}>
           Open editor
@@ -346,59 +352,70 @@ export default function KnowledgeEditor({
       )}
       {state.saved && (
         <>
-          <Field label="Subject">
-            <Input
-              required
-              maxLength={256}
-              value={state.draft.subject}
-              disabled={locked}
-              onChange={(e) => session.setField('subject', e.target.value)}
-            />
-          </Field>
-          <Field label="Type">
-            <Select
-              value={state.draft.entity_type}
-              disabled={locked}
-              onChange={(e) => session.setField('entity_type', e.target.value)}
-            >
-              {state.saved.entity_types.map((type) => (
-                <option key={type} value={type}>
-                  {humanizeToken(type)}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="Description">
+          {!summaryOnly && (
+            <>
+              <Field label="Subject">
+                <Input
+                  required
+                  maxLength={256}
+                  value={state.draft.subject}
+                  disabled={locked}
+                  onChange={(e) => session.setField('subject', e.target.value)}
+                />
+              </Field>
+              <Field label="Type">
+                <Select
+                  value={state.draft.entity_type}
+                  disabled={locked}
+                  onChange={(e) =>
+                    session.setField('entity_type', e.target.value)
+                  }
+                >
+                  {state.saved.entity_types.map((type) => (
+                    <option key={type} value={type}>
+                      {humanizeToken(type)}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            </>
+          )}
+          <Field label={summaryOnly ? 'Summary' : 'Description'}>
             <textarea
               className="input"
-              rows={5}
+              rows={summaryOnly ? 10 : 5}
               maxLength={32768}
               value={state.draft.description}
               disabled={locked}
               onChange={(e) => session.setField('description', e.target.value)}
             />
           </Field>
-          <Field label="Aliases (comma-separated)">
-            <Input
-              maxLength={4096}
-              value={state.draft.aliases}
-              disabled={locked}
-              onChange={(e) => session.setField('aliases', e.target.value)}
-            />
-          </Field>
-          <Field label="Tags (comma-separated)">
-            <Input
-              maxLength={4096}
-              value={state.draft.tags}
-              disabled={locked}
-              onChange={(e) => session.setField('tags', e.target.value)}
-            />
-          </Field>
-          {state.saved.entity && (
-            <p>Status: {humanizeToken(state.saved.entity.status)}.</p>
+          {!summaryOnly && (
+            <>
+              <Field label="Aliases (comma-separated)">
+                <Input
+                  maxLength={4096}
+                  value={state.draft.aliases}
+                  disabled={locked}
+                  onChange={(e) => session.setField('aliases', e.target.value)}
+                />
+              </Field>
+              <Field label="Tags (comma-separated)">
+                <Input
+                  maxLength={4096}
+                  value={state.draft.tags}
+                  disabled={locked}
+                  onChange={(e) => session.setField('tags', e.target.value)}
+                />
+              </Field>
+              {state.saved.entity && (
+                <p>Status: {humanizeToken(state.saved.entity.status)}.</p>
+              )}
+            </>
           )}
-          <div className="field-row">
+          <div className="button-row">
             <Button
+              variant="primary"
               disabled={locked || !state.draft.subject.trim()}
               onClick={() =>
                 perform(() =>
@@ -408,9 +425,9 @@ export default function KnowledgeEditor({
                 )
               }
             >
-              Save knowledge
+              Save
             </Button>
-            {state.saved.entity && (
+            {state.saved.entity && !summaryOnly && (
               <>
                 <Button
                   disabled={locked || state.dirty}
@@ -435,7 +452,7 @@ export default function KnowledgeEditor({
                       perform(() => session.save('knowledge.resolve'))
                     }
                   >
-                    Resolve review
+                    Mark as reviewed
                   </Button>
                 )}
               </>
@@ -445,9 +462,7 @@ export default function KnowledgeEditor({
                 disabled={locked}
                 onClick={() => perform(() => session.load(true))}
               >
-                {state.dirty
-                  ? 'Discard draft and reload saved entry'
-                  : 'Reload saved entry'}
+                {state.dirty ? 'Discard changes and load again' : 'Load again'}
               </Button>
             )}
           </div>
@@ -455,18 +470,15 @@ export default function KnowledgeEditor({
       )}
       {state.receipt?.status === 'completed' && (
         <p role="status">
-          {state.receipt.reused
-            ? 'Existing knowledge reused.'
-            : 'Knowledge saved.'}{' '}
-          {state.receipt.projection_state === 'pending'
-            ? 'Search and the wiki catch up in a moment.'
-            : ''}{' '}
-          Reload the saved entry to continue.
+          {state.receipt.reused ? 'Row-Bot already had this memory.' : 'Saved.'}{' '}
+          {state.receipt.projection_state === 'pending' &&
+            'Search and the wiki vault catch up in a moment.'}
         </p>
       )}
       {state.receipt?.status === 'rejected' && (
         <p role="status">
-          The saved entry changed. Your draft is kept, so you can compare them.
+          This memory changed meanwhile, so nothing was saved. What you typed is
+          still here. To see the memory as it is now, discard it and load again.
         </p>
       )}
       {state.pending && (
@@ -481,9 +493,7 @@ export default function KnowledgeEditor({
         </Button>
       )}
       {state.error && (
-        <ErrorState title="Knowledge action unavailable">
-          {state.error}
-        </ErrorState>
+        <ErrorState title="That didn’t work">{state.error}</ErrorState>
       )}
     </section>
   );

@@ -222,3 +222,36 @@ def test_the_reviewer_hands_its_delete_to_the_person_unread(stack, lock) -> None
         "args": {"memory_id": lock}})
 
     assert action.unseen and action.summary == ""
+
+
+def test_turning_down_an_example_says_nothing_of_it(stack, lock, caplog) -> None:
+    caplog.set_level("DEBUG")
+    with chat_turn():
+        answer = stack["memory_tool"]._update_memory(NAME, "The spare key is with Ombrelind.")
+
+    assert "nothing was changed" in answer and stack["kg"].get_entity(lock)["description"] == TEXT
+    _says_nothing_of_it(answer + caplog.text)
+
+
+@pytest.mark.parametrize("subject, action", [("User", "supersede"), ("User", "update"), ("User", "add"),
+                                             ("Bicycle", "supersede"), ("Bicycle", "update")])
+def test_a_new_fact_never_rewrites_it_whatever_the_model_says(stack, lock, caplog, subject, action) -> None:
+    caplog.set_level("DEBUG")
+    import row_bot.memory_reconcile as reconcile
+
+    kg = stack["kg"]
+    held = lock
+    if subject == "User":
+        held = kg.save_entity("person", "User", TEXT)["id"]
+        _hold(stack, held)
+    asked = []
+
+    def model(prompt: str) -> str:
+        asked.append(prompt)
+        return json.dumps({"decisions": [{"fact": 1, "action": action, "memory_id": held, "subject": "", "text": "Gone."}]})
+
+    reconcile.reconcile([reconcile.NewMemory("person", subject, "The code of the lock is 9, by Ben.")], invoke=model)
+
+    said = kg.get_entity(held)
+    assert TEXT in said["description"] and "Gone" not in said["description"] and _status(stack, held) == "needs_review"
+    _says_nothing_of_it(" ".join(asked) + caplog.text)

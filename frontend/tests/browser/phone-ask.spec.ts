@@ -1,6 +1,12 @@
 import type { Page, Route, TestInfo } from '@playwright/test';
 import { expect, screenshot, test } from './evidence';
-import { asPairedPhone, onPhone, PHONES, tapPath } from './phone-helpers';
+import {
+  asPairedPhone,
+  clearPhoneFixture,
+  onPhone,
+  PHONES,
+  tapPath,
+} from './phone-helpers';
 import { fixtureHeaders } from './surface-helpers';
 import { composer } from './unified-helpers';
 
@@ -103,11 +109,7 @@ async function looks(page: Page, info: TestInfo, name: string) {
   }
 }
 
-test.afterEach(async ({ page }) => {
-  await page.request.post('/__phone_c1_fixture/release', {
-    headers: fixtureHeaders(),
-  });
-});
+test.afterEach(async ({ page }) => clearPhoneFixture(page));
 
 test.describe(PHONES[0].name, () => {
   onPhone(PHONES[0]);

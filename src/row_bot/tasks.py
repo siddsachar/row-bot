@@ -2527,6 +2527,12 @@ def _active_run_for_task(task_id: str, *, besides: str = "") -> dict | None:
     return dict(row) if row else None
 
 
+def still_running(task_id: str) -> bool:
+    """Whether a run of it is going, so another would be skipped. One waiting on its card would be replaced."""
+    active = _active_run_for_task(task_id)
+    return active is not None and active["status"] != "waiting"
+
+
 def forget_active_run(thread_id: str) -> None:
     with _active_lock:
         _active_runs.pop(thread_id, None)

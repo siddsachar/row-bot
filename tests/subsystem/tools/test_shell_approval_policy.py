@@ -175,6 +175,8 @@ def test_shell_full_autonomy_and_an_approving_reviewer_run_without_asking(tmp_pa
                                                                           reload_for_data_dir):
     approval_gate, shell_tool = _fresh_shell_modules(tmp_path, reload_for_data_dir)
     monkeypatch.setattr(approval_gate, "current_approval_mode", lambda: mode)
+    # A computer with Python, whatever this one has: without it, Row-Bot asks to install it first.
+    monkeypatch.setattr("row_bot.python_runtime.on_path", lambda _path: "python")
     reviewed = _reviewer(monkeypatch, "approve")
 
     def fail_interrupt(_payload):

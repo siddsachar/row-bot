@@ -341,7 +341,9 @@ export function DocumentUploads({
   const duplicates =
     added?.files?.filter((file) => file.status === 'skipped_duplicate')
       .length ?? 0;
-  const one = added?.files?.length === 1;
+  // The same file twice is one document (U87).
+  const count = (added?.files?.length ?? state.files.length) - duplicates;
+  const one = count === 1;
   return (
     <section
       aria-label="Document uploads"
@@ -462,20 +464,23 @@ export function DocumentUploads({
         <p role="status" className="document-added">
           <Check size={15} aria-hidden />
           <span>
-            {plural(added.files?.length ?? state.files.length, 'document')}{' '}
-            added
+            {count
+              ? `${plural(count, 'document')} added`
+              : 'Nothing new to add'}
             {duplicates > 0 && ` (${duplicates} already in your documents)`}
-            {memoryOff
-              ? processing
-                ? `. Memory is off, so Row-Bot only makes ${one ? 'it' : 'them'} searchable, below.`
-                : `. ${one ? 'It waits' : 'They wait'} until you choose Make searchable.`
-              : processing === 'search'
-                ? `. Memory is on now, so choose below whether Row-Bot reads ${one ? 'it' : 'them'}.`
-                : processing
-                  ? '. Reading starts below, unless a cloud model needs your OK or memory is off.'
-                  : one
-                    ? '. It waits until you start reading it.'
-                    : '. They wait until you start reading them.'}
+            {!count
+              ? '.'
+              : memoryOff
+                ? processing
+                  ? `. Memory is off, so Row-Bot only makes ${one ? 'it' : 'them'} searchable, below.`
+                  : `. ${one ? 'It waits' : 'They wait'} until you choose Make searchable.`
+                : processing === 'search'
+                  ? `. Memory is on now, so choose below whether Row-Bot reads ${one ? 'it' : 'them'}.`
+                  : processing
+                    ? '. Reading starts below, unless a cloud model needs your OK or memory is off.'
+                    : one
+                      ? '. It waits until you start reading it.'
+                      : '. They wait until you start reading them.'}
           </span>
           {onView && (
             <Button variant="ghost" className="settings-link" onClick={onView}>

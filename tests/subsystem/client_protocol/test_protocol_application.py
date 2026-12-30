@@ -31,7 +31,7 @@ def _isolated_service():
 @pytest.fixture
 def service(tmp_path, monkeypatch):
     import row_bot.agent  # noqa: F401 - the first turn loads it: no test's own wait pays for that.
-    from row_bot import threads, tasks, agent_profiles
+    from row_bot import threads, tasks, agent_profiles, thread_cleanup
     from row_bot.application.client_platform import settle_background
     from row_bot.tools import registry as tools
 
@@ -46,6 +46,8 @@ def service(tmp_path, monkeypatch):
     connection = sqlite3.connect(threads.DB_PATH, check_same_thread=False)
     monkeypatch.setattr(threads, "checkpointer", threads._DeletionAwareSqliteSaver(connection))
     monkeypatch.setattr(tools, "get_enabled_tools", lambda: [])
+    # A delete's clean-up runs half a minute later: in another test, and its data folder.
+    monkeypatch.setattr(thread_cleanup, "_start_purge_timer", lambda _delay: None)
     result = _isolated_service()
     before = set(threading.enumerate())
     yield result

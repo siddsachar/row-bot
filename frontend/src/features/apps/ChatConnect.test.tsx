@@ -458,6 +458,8 @@ const spotify = (id: string, publisher: string): TraceAppRef => ({
   name: 'Spotify MCP',
   icon: 'letter:S',
   publisher,
+  community: true,
+  not_made_by: 'Spotify',
   no_app_from: 'Spotify',
 });
 
@@ -489,13 +491,47 @@ it('says a service has no app of its own, and who made each community server', a
       'Spotify has no app of its own. These are community servers, not made by Spotify.',
     ),
   ).toBeVisible();
+  expect(await screen.findAllByText('Trends for Spotify songs.')).toHaveLength(
+    2,
+  );
   // Two rows of one name are told apart by who publishes them.
   for (const who of ['fan', 'other'])
     expect(
-      await screen.findByText(
-        `Community · ${who} on GitHub · Not made by Spotify`,
-      ),
+      screen.getByText(`Community · ${who} on GitHub · Not made by Spotify`),
     ).toBeVisible();
+});
+
+it('always says who made a community server, before its details are read too', async () => {
+  show(
+    { integrationDetail: vi.fn(() => Promise.reject(new Error('offline'))) },
+    vi.fn(),
+    false,
+    [
+      {
+        item_id: 'mcp:official:canvas',
+        name: 'Canvas LMS',
+        icon: 'letter:C',
+        publisher: 'fan on GitHub',
+        community: true,
+      },
+    ],
+  );
+  expect(
+    screen.getByText('Row-Bot can do this with a community server.'),
+  ).toBeVisible();
+  expect(await screen.findByText('Community · fan on GitHub')).toBeVisible();
+});
+
+it('says a server was not made by the company it is named after, before its details are read', async () => {
+  show(
+    { integrationDetail: vi.fn(() => Promise.reject(new Error('offline'))) },
+    vi.fn(),
+    false,
+    [spotify('fan', 'fan on GitHub')],
+  );
+  expect(
+    await screen.findByText('Community · fan on GitHub · Not made by Spotify'),
+  ).toBeVisible();
 });
 
 it('names the publisher even while, or when, the app’s details can’t be read', async () => {

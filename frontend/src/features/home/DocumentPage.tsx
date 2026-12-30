@@ -3,6 +3,7 @@ import {
   useContext,
   useEffect,
   useRef,
+  useSyncExternalStore,
   useState,
   type ReactNode,
 } from 'react';
@@ -148,6 +149,8 @@ function CitedPassage({ id, page, part }: { id: string } & CitedPlace) {
   );
 }
 
+const unchanging = () => () => {};
+
 /**
  * A document's own page (5.6 C2), at `/?tab=knowledge&view=documents&doc=<id>`:
  * what it is, who read it, the summary Row-Bot wrote, its sections and the
@@ -173,6 +176,7 @@ export default function DocumentPage({
   onRetry?: (item: Summary) => void;
 }) {
   const { controller, knowledgeOwner } = useRuntime();
+  const editor = knowledgeOwner?.get();
   const workspace = useContext(WorkspaceActionsContext);
   const [detail, setDetail] = useState<DocumentDetail | null>(null);
   const [problem, setProblem] = useState('');
@@ -249,6 +253,16 @@ export default function DocumentPage({
     return () => window.clearTimeout(timer);
   }, [working, detail, failures]);
 
+  // The summary or a fact was open for editing: what was saved shows here too (U87).
+  const editing = useSyncExternalStore(editor?.subscribe ?? unchanging, () =>
+    Boolean(editor?.selected()),
+  );
+  const wasEditing = useRef(editing);
+  useEffect(() => {
+    if (wasEditing.current && !editing) setTick((value) => value + 1);
+    wasEditing.current = editing;
+  }, [editing]);
+
   const showMore = async (part: Part) => {
     const from = shown.current[part];
     if (!from.next_cursor || more) return;
@@ -318,7 +332,6 @@ export default function DocumentPage({
 
   const removed = item.record_state === 'removed';
   const failure = documentFailure(item.status, item.error_code);
-  const editor = knowledgeOwner?.get();
   const file = fileWords(detail);
   const added = detail.created_at;
   // Before 5.6, Clear finished took a document's sections with its upload.
@@ -406,7 +419,7 @@ export default function DocumentPage({
             <IconButton
               size="sm"
               label="Edit summary"
-              onClick={() => editor.open(detail.summary_id)}
+              onClick={() => editor.open(detail.summary_id, item.name)}
             >
               <Pencil size={14} aria-hidden />
             </IconButton>

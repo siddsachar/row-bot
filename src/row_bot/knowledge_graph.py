@@ -1943,17 +1943,56 @@ def _ack_wiki_work(entity_id: str, revision: int, *, validate=None) -> None:
         conn.close()
 
 
+def _waiting_wiki_work(limit: int = -1) -> list[dict[str, Any]]:
+    conn = _get_conn()
+    try:
+        return [dict(row) for row in conn.execute("""SELECT * FROM knowledge_projection_work
+            WHERE wiki_pending=1 ORDER BY revision,entity_id LIMIT ?""", (limit,))]
+    finally:
+        conn.close()
+
+
+def write_waiting_vault_work(*, batch: int = 50) -> int:
+    """Write what waited for the vault's folder, once it is back or chosen again: articles, the articles of memories
+    deleted meanwhile, and document copies. Run every minute; when nothing waits it only looks for one small file.
+    Returns how many articles were done. Each is forgotten only once it is written: whatever fails, or was cut off
+    when Row-Bot was closed, is written the next time."""
+    from row_bot import document_extraction, wiki_vault
+
+    documents = wiki_vault.what_waits()
+    if documents is None or not wiki_vault.is_enabled() or wiki_vault.folder_is_away():
+        return 0
+    done = 0
+    try:
+        work = _waiting_wiki_work()
+        for start in range(0, len(work), batch):  # Small steps: saving a memory waits for each.
+            done += _write_wiki_work(work[start:start + batch])[0]
+        wiki_vault.settle_deletions()
+        wiki_vault.settle_copies()
+        for document in sorted(documents):
+            if document_extraction.copy_waiting_document(document):
+                wiki_vault.stop_waiting(document)
+        wiki_vault.stop_waiting()
+    except Exception as error:
+        logger.warning("What waited for the vault's folder isn't all written yet (%s)", type(error).__name__)
+    return done
+
+
 def _repair_wiki_work(*, max_entities: int, cancelled=None, validate=None) -> tuple[int, bool]:
     from row_bot import wiki_vault
 
     if not wiki_vault.is_enabled():
         return 0, True
-    conn = _get_conn()
-    try:
-        work = [dict(row) for row in conn.execute("""SELECT * FROM knowledge_projection_work
-            WHERE wiki_pending=1 ORDER BY revision,entity_id LIMIT ?""", (max_entities,))]
-    finally:
-        conn.close()
+    if wiki_vault.folder_is_away():
+        if _waiting_wiki_work(1):
+            wiki_vault.wait_for_folder()
+        return 0, True
+    return _write_wiki_work(_waiting_wiki_work(max_entities), cancelled=cancelled, validate=validate)
+
+
+def _write_wiki_work(work: list[dict[str, Any]], *, cancelled=None, validate=None) -> tuple[int, bool]:
+    from row_bot import wiki_vault
+
     live, deleted = [], []
 
     def captured_entities():
@@ -2019,7 +2058,7 @@ def repair_projections(*, max_entities: int = 256, cancelled: Callable[[], bool]
             failures.append("wiki_projection_incomplete")
     except Exception:
         if validate is not None:
-            raise
+            _cancel_projection(cancelled)  # An approval that ended, or a Stop, still ends the work.
         failures.append("wiki_projection_incomplete")
     conn = _get_conn()
     try:
@@ -2028,7 +2067,8 @@ def repair_projections(*, max_entities: int = 256, cancelled: Callable[[], bool]
     finally:
         conn.close()
     from row_bot import wiki_vault
-    wiki_enabled = wiki_vault.is_enabled()
+    # Articles that wait for the vault's folder hold nothing up: they are written once it is back.
+    wiki_enabled = wiki_vault.is_enabled() and not wiki_vault.folder_is_away()
     retirement_pending = _retirement_pending()
     return {"complete": not failures and not pending["semantic"] and (not wiki_enabled or not pending["wiki"])
             and not retirement_pending,
@@ -2842,9 +2882,10 @@ def update_entity(
     if row:
         entity = dict(row)
         if description is not None and said is not None:
-            from row_bot import earlier_texts
+            from row_bot import earlier_texts, unasked_changes
 
             earlier_texts.changed(entity_id, said[0] or "", entity["description"] or "")
+            unasked_changes.changed(entity)
         _upsert_fts_entity(entity)
         if not _skip_reindex:
             _upsert_index(entity_id)
@@ -2894,10 +2935,11 @@ def update_entity_properties_pair(first: tuple[dict, dict], second: tuple[dict, 
 
 def _memories_deleted(entities: Iterable[Any] = (), *, everything: bool = False) -> None:
     """What every delete tells others, with the rows as they were. Never raises into the deletion."""
-    from row_bot import earlier_texts
+    from row_bot import earlier_texts, unasked_changes
 
     rows = [entity for entity in entities if entity]
     earlier_texts.deleted(rows)
+    unasked_changes.deleted(rows, everything=everything)
     _learning_memories_deleted(rows, everything=everything)
 
 
@@ -3212,7 +3254,7 @@ def delete_reviewed_entities(
         try:
             from row_bot import wiki_vault
 
-            wiki_vault.clear_wiki_folder()
+            wiki_vault.clear_wiki_folder(captured)
         except Exception:
             cleanup["wiki"] = "failed"
     else:
@@ -3286,7 +3328,7 @@ def forget_reviewed_source(kind: str, source_id: str, *, selection_revision: str
     changes (``knowledge_changed``). Before the delete commits, a kept copy of every forgotten row, its links and
     recall stamps is written to the data folder, so :func:`bring_back_forgotten` can put them back exactly.
     """
-    from row_bot import knowledge_views
+    from row_bot import knowledge_views, unasked_changes
 
     if not _FORGET_ID.fullmatch(hold_id):
         raise ValueError("invalid_knowledge_maintenance")
@@ -3328,6 +3370,7 @@ def forget_reviewed_source(kind: str, source_id: str, *, selection_revision: str
         _graph_ready = False
     captured = list(selection.entities)
     _memories_deleted(captured)
+    unasked_changes.source_gone(source_id)
     cleanup = _cleanup_deleted(captured)
     try:
         from row_bot import memory_evolution
@@ -3495,6 +3538,8 @@ def delete_entities_by_source(source: str, *, retry_entities: list[dict] | None 
     Returns the number of entities deleted. A durable removal owner may supply
     previously captured entities to retry projection/wiki cleanup after commit.
     """
+    from row_bot import unasked_changes
+
     conn = _get_conn()
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -3508,6 +3553,7 @@ def delete_entities_by_source(source: str, *, retry_entities: list[dict] | None 
             (source,),
         ).fetchall()
         if not rows and retry_entities is None:
+            unasked_changes.source_gone(source, source.partition(":")[2])
             return 0
 
         from row_bot import wiki_vault
@@ -3537,6 +3583,7 @@ def delete_entities_by_source(source: str, *, retry_entities: list[dict] | None 
     finally:
         conn.close()
     _memories_deleted(rows)
+    unasked_changes.source_gone(source, source.partition(":")[2])
 
 
     if validate is None:
@@ -4782,6 +4829,7 @@ def graph_enhanced_recall(
 def delete_all_entities() -> int:
     """Delete every entity and relation.  Returns entity count deleted."""
     conn = _get_conn()
+    deleted = [dict(row) for row in conn.execute("SELECT id, entity_type FROM entities")]
     conn.execute("DELETE FROM relations")
     cur = conn.execute("DELETE FROM entities")
     _empty_old_table(conn)
@@ -4802,7 +4850,7 @@ def delete_all_entities() -> int:
     # Clean wiki vault files
     try:
         import row_bot.wiki_vault as wiki_vault
-        wiki_vault.clear_wiki_folder()
+        wiki_vault.clear_wiki_folder(deleted)
     except Exception as exc:
         logger.debug("Wiki cleanup skipped: %s", exc)
     memory_traces.clean_up()

@@ -40,10 +40,12 @@ import {
 } from '../../ui/primitives';
 import { ConversationGlyph } from '../shell/ConversationGlyph';
 import { shortTime } from '../shell/conversation-groups';
+import { unusedAndEmpty } from '../shell/new-chat';
 import { useOverlay } from '../../ui/overlays';
 import {
-  AGENT_STATE_WORDS,
   AgentStatus,
+  CHAT_STATE_WORDS,
+  FOLDER_WAIT,
   type AgentState,
 } from '../shell/agent-status';
 import {
@@ -342,16 +344,25 @@ function ProjectChats({
   const searchMessages = (words: string) =>
     navigate(
       `/library?project=${encodeURIComponent(project.id)}` +
-        (words ? `&q=${encodeURIComponent(words)}` : ''),
+        // Without words the search opens empty, ready to type in.
+        `&q=${encodeURIComponent(words)}`,
     );
+  // A chat started and never used has nothing to go back to, as in the sidebar.
+  const listed = useMemo(
+    () =>
+      chats.rows.filter(
+        (row) => !unusedAndEmpty(row, (id) => controller.getDraft(id)),
+      ),
+    [chats.rows, controller],
+  );
   const shown = useMemo(() => {
     const words = filter.trim().toLowerCase();
-    return chats.rows
+    return listed
       .filter((row) => !words || row.title.toLowerCase().includes(words))
       .sort(
         (a, b) => Number(b.id === coordinator) - Number(a.id === coordinator),
       );
-  }, [chats.rows, filter, coordinator]);
+  }, [listed, filter, coordinator]);
   const waiting = useWaitingResults(coordinator);
   // While a chat works, the board reads again every few seconds, so it shows
   // each one finishing even if no live update arrives (as the sidebar does).
@@ -391,7 +402,7 @@ function ProjectChats({
     <section className="project-chats" aria-labelledby={headingId}>
       <div className="project-section-head">
         <h2 id={headingId}>Chats</h2>
-        {chats.rows.length > 8 ? (
+        {listed.length > 8 ? (
           <form
             role="search"
             onSubmit={(event) => {
@@ -408,7 +419,7 @@ function ProjectChats({
             />
           </form>
         ) : (
-          chats.rows.length > 0 && (
+          listed.length > 0 && (
             <IconButton
               size="sm"
               label={`Search ${project.name}'s chats and messages`}
@@ -420,7 +431,7 @@ function ProjectChats({
         )}
       </div>
       {/* With two chats or more, one quiet way in to running them together (P9). */}
-      {!coordinator && !project.archived && chats.rows.length >= 2 && (
+      {!coordinator && !project.archived && listed.length >= 2 && (
         <button
           type="button"
           className="project-text-action"
@@ -441,7 +452,7 @@ function ProjectChats({
         </p>
       ) : chats.loading && !chats.rows.length ? (
         <ListSkeleton label="Reading chats" rows={3} />
-      ) : !chats.rows.length ? (
+      ) : !listed.length && !chats.hasMore ? (
         <p className="project-empty">
           No chats yet. Start one above, or move chats here from their menu.
         </p>
@@ -452,15 +463,17 @@ function ProjectChats({
             const leads = row.id === coordinator;
             // A chat that keeps going shows its run's state, time and tokens (5.6 K4).
             const run = row.keep_going;
-            const runState = run
-              ? run.status === 'waiting_approval'
-                ? {
-                    tone: 'warning' as const,
-                    label: AGENT_STATE_WORDS.waiting,
-                    pulse: false,
-                  }
-                : keepGoingState(run, now === 'working', run.resting)
-              : null;
+            const waitsForFolder = now === 'working' && row.folder_wait;
+            const runState =
+              run && !waitsForFolder
+                ? run.status === 'waiting_approval'
+                  ? {
+                      tone: 'warning' as const,
+                      label: CHAT_STATE_WORDS.waiting,
+                      pulse: false,
+                    }
+                  : keepGoingState(run, now === 'working', run.resting)
+                : null;
             const usage = run
               ? keepGoingUsage(
                   {
@@ -504,14 +517,27 @@ function ProjectChats({
                       showLabel
                     />
                   ) : now ? (
-                    <AgentStatus state={now} label={AGENT_STATE_WORDS[now]} />
+                    <AgentStatus
+                      state={now}
+                      label={
+                        waitsForFolder ? FOLDER_WAIT : CHAT_STATE_WORDS[now]
+                      }
+                    />
                   ) : (
-                    <time
-                      dateTime={row.updated_at}
-                      title={absoluteTime(row.updated_at)}
-                    >
-                      {shortTime(row.updated_at)}
-                    </time>
+                    <>
+                      {row.last_turn && (
+                        <AgentStatus
+                          state={row.last_turn}
+                          label={CHAT_STATE_WORDS[row.last_turn]}
+                        />
+                      )}
+                      <time
+                        dateTime={row.updated_at}
+                        title={absoluteTime(row.updated_at)}
+                      >
+                        {shortTime(row.updated_at)}
+                      </time>
+                    </>
                   )}
                 </Link>
                 {leads && waiting.words && (

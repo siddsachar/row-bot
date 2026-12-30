@@ -87,6 +87,18 @@ def test_each_area_has_its_size_summed_in_the_background_and_nothing_counted_twi
                      "logs": 10, "documents": 0, "duplicates": 0}
 
 
+def test_opening_the_page_again_soon_after_sums_what_was_added(folders):
+    """U102: 6 MB more showed only after a restart."""
+    data = folders[0]
+    storage_areas._sum_all()
+    before = {item["area_id"]: item["size_bytes"] for item in storage_areas.view()["areas"]}["logs"]
+    _file(data / "logs" / "more.log", 600)
+
+    assert storage_areas.view(now=time.time() + 60)["summing"] is True
+    after = {item["area_id"]: item["size_bytes"] for item in storage_areas.view()["areas"]}["logs"]
+    assert after == before + 600
+
+
 def test_free_up_shows_what_goes_then_deletes_only_that(folders):
     _data, workspace = folders
     backups = [_file(workspace / "Backups" / f"Row-Bot backup 2026-0{index + 1}-01 1200.zip", 10, days_old=age)

@@ -525,7 +525,7 @@ def _agent(row: dict) -> dict | None:
 def conversation_workspace(service: Any, identity: str) -> dict:
     from row_bot import threads
     from row_bot.agent_profiles import list_agent_profiles
-    from row_bot.conversation_resources import list_bindings, describe
+    from row_bot.conversation_resources import list_bindings, describe, write_scope
     from row_bot.providers.selection import model_choice_value
     from row_bot.models import get_current_model
     from row_bot.application.conversation_composer import read_conversation_composer
@@ -542,7 +542,7 @@ def conversation_workspace(service: Any, identity: str) -> dict:
         descriptor = describe(binding)
         resources.append({"resource_ref": identity + ":" + binding.binding_id, "conversation_revision": str(row["client_revision"]),
                           "binding": asdict(binding), "title": descriptor.title, "resource_revision": descriptor.resource_revision,
-                          "available": descriptor.available})
+                          "available": descriptor.available, "write_scope": write_scope(binding)})
     status = model_status(service, controls, identity)
     # The backup model answers while the chat's own model can't (#140); one being checked answers after it.
     ready = status["state"] in {"ready", "checking"} or bool(status["backup_name"])

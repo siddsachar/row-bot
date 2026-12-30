@@ -10,6 +10,7 @@ from contextlib import closing
 
 import pytest
 
+from row_bot import file_replace
 from row_bot.learning import contracts
 from row_bot.learning.store import (
     BLOB_GRACE_SECONDS,
@@ -332,6 +333,27 @@ def test_delete_all_without_opt_outs_leaves_no_learning_data(learning_on, clock)
     assert learning_files(learning_on) == ["learning_config.json"]
     assert LearningStore(clock=clock).delete_all().deleted is False  # nothing left, nothing created
     assert learning_files(learning_on) == ["learning_config.json"]
+
+
+def test_delete_all_deletes_nothing_while_its_last_writes_cant_go(learning_on, clock, monkeypatch):
+    """Left behind, they would come back in the next store: SQLite reads a -wal file into the database beside it."""
+    store = LearningStore(clock=clock)
+    store.put(episode("chat-1"))
+    unlink = file_replace.unlink
+
+    def held(path):
+        if str(path).endswith("-wal"):
+            raise PermissionError("another program has the file open")
+        unlink(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(file_replace, "unlink", held)
+        with pytest.raises(LearningStoreError) as error:
+            store.delete_all()
+    assert error.value.code == "learning_data_busy"
+    assert len(store.find("episode")) == 1, "nothing was deleted, and it says so"
+    assert store.delete_all().deleted is True
+    assert store.find("episode") == []
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows refuses to move a file another handle has open")

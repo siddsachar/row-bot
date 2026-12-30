@@ -120,6 +120,20 @@ def test_a_missing_file_is_still_a_hit_when_something_else_is_gone(workspace, re
     assert claimed_missing(reply, [workspace]) == ["report.md"]
 
 
+@pytest.mark.parametrize("reply", [
+    # What the program the reply is about writes when it runs, not a file the reply made.
+    "- **Saved state**: one outcome per attempt, written atomically to `<data dir>/state.json`.",
+    "One outcome per attempt, written atomically to `state.json`.",
+    "Every run's totals are now saved to totals.csv.",
+    "The log is written to `logs/{date}.txt`.",
+    "Exports are saved as `$OUT_DIR/export.csv`.",
+    "Thumbnails are saved as `thumbs/*.png`.",
+])
+def test_a_file_the_reply_only_describes_is_no_hit(workspace, reply):
+    """The follow-up turn it cost replaced the finished report with an argument about the file."""
+    assert claimed_missing(reply, [workspace]) == []
+
+
 def test_a_name_in_a_second_folder_counts_as_there(workspace, tmp_path):
     code_folder = tmp_path / "app"
     (code_folder / "src").mkdir(parents=True)

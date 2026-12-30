@@ -270,15 +270,17 @@ def test_after_its_card_such_a_turn_still_leaves_the_goal_alone(linked, platform
     from row_bot.tasks import _get_conn
     from row_bot.tools.goal_tool import GoalTool
     from row_bot.tools.linked_conversations_tool import LinkedConversationsTool
-    from tests.helpers.learning_turns import AgentTurns, ScriptedModel, asks, call, says
+    from tests.helpers.learning_turns import AgentTurns, ChatModels, asks, call, says
 
     monkeypatch.setattr(linked, "origin", linked.real_origin)
     tools = [tool for tool in (*LinkedConversationsTool().as_langchain_tools(), *GoalTool().as_langchain_tools())
              if tool.name in {"conversation_send", "goal_update"}]
-    model = ScriptedModel(responses=[
-        asks(call("conversation_send", "c1", conversation=B, message="And again.", reply=False)),
-        *([asks(call("goal_update", "c2", progress=FOUND, next_step=ASKED))] if yes else []),
-        *(says(f"Okay {number}.") for number in range(8))], seen=[])
+    # The yes sends B its message, so both chats' models are asked at once: each has its own replies.
+    model = ChatModels(responses=[], seen=[], asked={}, replies={
+        A: [asks(call("conversation_send", "c1", conversation=B, message="And again.", reply=False)),
+            *([asks(call("goal_update", "c2", progress=FOUND, next_step=ASKED))] if yes else []),
+            *(says(f"Okay {number}.") for number in range(8))],
+        B: [says("Okay.")]})
     AgentTurns(monkeypatch, model, tools, thread_id=A)
     threads._set_thread_model_override(A, "fixture/model")
     platform.stream_factory, platform.resume_factory = agent.stream_agent, agent.resume_stream_agent

@@ -24,6 +24,7 @@ import row_bot.memory as memory_db
 import row_bot.knowledge_graph as kg
 import row_bot.memory_evolution as memory_evo
 from row_bot import memory_switch, project_memory
+from row_bot.prompts import from_an_example
 
 
 # ── Pydantic schemas for structured input ────────────────────────────────────
@@ -40,7 +41,7 @@ _LIST_MEMORIES_CHARS = 40_000  # Beyond this the list is saved, and read on with
 class _SaveMemoryInput(BaseModel):
     category: MemoryCategory  # type: ignore[valid-type]
     subject: str = Field(description="Short name, e.g. 'Mom', 'Python 3.13'.")
-    content: str = Field(description="e.g. 'Mom's birthday is March 15'.")
+    content: str = Field(description="e.g. 'Mom's birthday is <date>'.")
     tags: _Tags = Field(default="", description="Comma-separated.")
 
 
@@ -298,6 +299,7 @@ def _payment_hold(*texts: str) -> str | None:
 _MASKED = re.compile(r"\[(?:email|phone)\]")
 # How a refused update starts: the chat shows the person a quiet line for it (conversation_traces._REQUEST_TO_FIX).
 NOT_CHANGED = "Memory not changed yet: "
+_ONLY_AN_EXAMPLE = "that is an example from your instructions, not something the person said."
 
 
 def _masks_added(text: str, saved: str) -> bool:
@@ -411,6 +413,8 @@ def _save_memory(category: str, subject: str, content: str, tags: str = "") -> s
     if _masks_added(content, ""):
         return ("Error: nothing was saved. [phone] and [email] stand for words recall leaves out; search_memory "
                 "gives them in full.")
+    if from_an_example(f"{subject} {content}", _persons_own_words()):
+        return f"Error: nothing was saved: {_ONLY_AN_EXAMPLE}"
     from row_bot.google_content import saved_memory_source
 
     # Google's when it is saved in a chat Google's data came into (A1): disconnecting Google deletes it.
@@ -595,6 +599,10 @@ def _update_memory(
                 f"{not_found} Row-Bot couldn't read which project this chat is in just now.")
         whole = _was_shown_whole(existing)
         unread = memory_evo.on_hold(existing) and not whole
+        if from_an_example(f"{subject or ''} {said} {aliases or ''}", _persons_own_words() + (
+                "" if unread else f" {existing['content']} {existing.get('aliases') or ''}")):
+            # Never the memory's own text here: a chat may name one it wasn't shown.
+            return f"Error: nothing was changed: {_ONLY_AN_EXAMPLE}"
         if unread:
             if _masks_added(said, ""):
                 return "Error: nothing was changed. [phone] and [email] stand for words recall leaves out."
@@ -635,6 +643,8 @@ def _update_memory(
     old_status = memory_evo.normalize_status(memory_evo.get_properties(existing).get("status"))
     memory_evo.append_journal("changed_in_chat", entity_id=memory_id, actor="chat", reason="memory_tool_update",
                               source=result.get("source", "live"), old_status=old_status, new_status=props["status"])
+    if not unread:
+        _note_unasked(memory_id, existing["content"])
     if unread:
         return (f"Memory updated successfully.\n{_STAYS_HELD}This was added to what it said, which isn't shown here "
                 f"until then.\nID: {result['id']}")
@@ -647,6 +657,18 @@ def _update_memory(
         f"Type: {result.get('category', result.get('entity_type', ''))}\n"
         f"New content: {result['content']}"
     )
+
+
+def _note_unasked(memory_id: str, said: str) -> None:
+    """What this update changed or left out though the person said nothing of it, for the chat's own line about it
+    (U92). The model isn't told, and an incognito chat keeps nothing."""
+    from row_bot import unasked_changes
+    from row_bot.agent_budget import current_tool_call_id
+
+    asked, chat_id, saved = _persons_own_words(), _saved_in_chat(), kg.get_entity(memory_id)
+    if asked.strip() and chat_id and saved is not None:
+        unasked_changes.note({"description": said}, saved, asked, conversation_id=chat_id,
+                             call_id=current_tool_call_id())
 
 
 def _settle_delete(arguments: dict) -> dict:

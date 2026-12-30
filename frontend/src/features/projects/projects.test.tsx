@@ -91,8 +91,14 @@ async function setup(
     page = null,
     onNewProjectChat,
     onNewIncognitoChat,
+    before,
   }: {
     path?: string;
+    /** Once this window is running, before the page is drawn. */
+    before?: (
+      controller: ClientController,
+      transport: FixtureTransport,
+    ) => void;
     page?: React.ReactNode;
     onNewProjectChat?: (projectId: string) => void;
     onNewIncognitoChat?: () => void;
@@ -103,6 +109,7 @@ async function setup(
   const controller = new ClientController(transport, () => 1);
   clients.push(controller);
   await controller.start();
+  before?.(controller, transport);
   render(
     <MemoryRouter initialEntries={[path]}>
       <CurrentRoute />
@@ -692,10 +699,13 @@ it("a project's page searches its chats' titles and messages in the Library, kep
   expect(
     screen.getByRole('status', { name: 'Current route' }),
   ).toHaveTextContent('/library');
-  await user.type(
-    await screen.findByRole('searchbox', { name: 'Search Writing' }),
-    'needle',
+  // Ready to type in: no click first.
+  await waitFor(() =>
+    expect(
+      screen.getByRole('searchbox', { name: 'Search Writing' }),
+    ).toHaveFocus(),
   );
+  await user.keyboard('needle');
   await waitFor(() =>
     expect(search).toHaveBeenCalledWith(
       'needle',
@@ -1096,6 +1106,129 @@ it("a project's board puts its coordinator first and stops a working chat (5.6 P
   expect(stopOther).toHaveBeenCalledWith(working.id);
 });
 
+it("a project's board says which working chat only waits for the code folder", async () => {
+  const { transport } = await setup(
+    (fixture) => {
+      fixture.projectsData.push(project('p-writing', 'Writing', 3));
+      fixture.conversations.forEach((row) => (row.project_id = 'p-writing'));
+      const [, working, waiting] = fixture.conversations;
+      working.activity_state = 'active';
+      Object.assign(waiting, { activity_state: 'active', folder_wait: true });
+    },
+    { path: '/projects/p-writing' },
+  );
+  const [, working, waiting] = transport.conversations;
+  const chats = await screen.findByRole('region', { name: 'Chats' });
+  const row = async (title: string) =>
+    within(
+      (
+        await within(chats).findByRole('link', {
+          name: new RegExp(`^${title}`),
+        })
+      ).closest('li')!,
+    );
+  expect(
+    (await row(waiting.title)).getByText('Waiting for the folder'),
+  ).toBeVisible();
+  expect(
+    (await row(waiting.title)).getByRole('button', {
+      name: `Stop ${waiting.title}`,
+    }),
+  ).toBeVisible();
+  expect((await row(working.title)).getByText('Working')).toBeVisible();
+});
+
+it("a project's board says which chats were stopped or didn't finish, beside their time", async () => {
+  const { transport } = await setup(
+    (fixture) => {
+      fixture.projectsData.push(project('p-writing', 'Writing', 3));
+      fixture.conversations
+        .slice(0, 3)
+        .forEach((row) => (row.project_id = 'p-writing'));
+      const [, stopped, failed] = fixture.conversations;
+      stopped.last_turn = 'stopped';
+      failed.last_turn = 'failed';
+    },
+    { path: '/projects/p-writing' },
+  );
+  const [done, stopped, failed] = transport.conversations;
+  const chats = await screen.findByRole('region', { name: 'Chats' });
+  const row = async (title: string) =>
+    within(
+      await within(chats).findByRole('link', {
+        name: new RegExp(`^${title}`),
+      }),
+    );
+  expect((await row(stopped.title)).getByText('Stopped')).toBeVisible();
+  expect((await row(failed.title)).getByText("Didn't finish")).toBeVisible();
+  for (const { title } of [done, stopped, failed])
+    expect((await row(title)).getByRole('time')).toBeVisible();
+  expect(
+    (await row(done.title)).queryByText(/Stopped|Didn't finish/),
+  ).toBeNull();
+});
+
+it("a project's page leaves out a chat that was started and never used, until something is written in it", async () => {
+  const { controller, transport } = await setup(
+    (fixture) => {
+      fixture.projectsData.push(project('p-writing', 'Writing', 3));
+      fixture.conversations.slice(0, 3).forEach((row) => {
+        row.project_id = 'p-writing';
+      });
+      fixture.conversations
+        .slice(1, 3)
+        .forEach((row) =>
+          Object.assign(row, { title: 'New conversation', category: 'chat' }),
+        );
+    },
+    {
+      path: '/projects/p-writing',
+      before: (client, fixture) =>
+        client.setDraft(fixture.conversations[2].id, {
+          text: 'Half a thought',
+          attachments: [],
+        }),
+    },
+  );
+  const [used, , drafted] = transport.conversations;
+  const chats = await screen.findByRole('region', { name: 'Chats' });
+  await within(chats).findByRole('link', {
+    name: new RegExp(`^${used.title}`),
+  });
+  expect(
+    within(chats)
+      .getAllByRole('link')
+      .map((link) => link.getAttribute('href')),
+  ).toEqual(
+    expect.arrayContaining([
+      expect.stringContaining(used.id),
+      expect.stringContaining(drafted.id),
+    ]),
+  );
+  expect(within(chats).getAllByRole('link')).toHaveLength(2);
+  expect(controller.getDraft(drafted.id).text).toBe('Half a thought');
+});
+
+it("a project's page keeps a new chat whose unsent message the server has", async () => {
+  const { transport } = await setup(
+    (fixture) => {
+      fixture.projectsData.push(project('p-writing', 'Writing', 2));
+      fixture.conversations.slice(1, 3).forEach((row, index) =>
+        Object.assign(row, {
+          project_id: 'p-writing',
+          title: 'New conversation',
+          category: 'chat',
+          unsent: index === 1,
+        }),
+      );
+    },
+    { path: '/projects/p-writing' },
+  );
+  const chats = await screen.findByRole('region', { name: 'Chats' });
+  const link = await within(chats).findByRole('link');
+  expect(link.getAttribute('href')).toContain(transport.conversations[2].id);
+});
+
 it("a project's board shows a chat writing its reply as Working, and one asking as Waiting for you (5.6 P10)", async () => {
   const generation = (id: string, status: 'running' | 'waiting_approval') => ({
     execution_id: `execution-${id}`,
@@ -1231,7 +1364,7 @@ it('deletes a project keeping its chats unless asked, and Undo brings it back', 
   );
   expect(
     within(dialog).getByRole('radio', {
-      name: /^Move the chats out and keep them/,
+      name: /^Move the chat out and keep it/,
     }),
   ).toBeChecked();
   await user.click(
@@ -1253,6 +1386,46 @@ it('deletes a project keeping its chats unless asked, and Undo brings it back', 
   ).toBeVisible();
   expect(chat.project_id).toBe('p-writing');
 });
+
+it.each([
+  [
+    1,
+    'its chat',
+    /^Move the chat out and keep it\s*Its chat stays in your chat list\.$/,
+    /^Delete the chat too\s*Its chat is deleted with it\.$/,
+  ],
+  [
+    2,
+    'its 2 chats',
+    /^Move the chats out and keep them\s*Its 2 chats stay in your chat list\.$/,
+    /^Delete the chats too\s*Its 2 chats are deleted with it\.$/,
+  ],
+])(
+  'deleting a project with %i of its chats asks about them in words that fit',
+  async (count, whose, keep, remove) => {
+    const user = userEvent.setup();
+    await setup(
+      (fixture) => {
+        fixture.projectsData.push(project('p-writing', 'Writing', count));
+        fixture.conversations
+          .slice(0, count)
+          .forEach((row) => (row.project_id = 'p-writing'));
+      },
+      { path: '/projects/p-writing' },
+    );
+    await user.click(
+      await screen.findByRole('button', { name: 'Project actions' }),
+    );
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete…' }));
+    const choices = await screen.findByRole('group', {
+      name: `What happens to ${whose}`,
+    });
+    expect(within(choices).getByRole('radio', { name: keep })).toBeChecked();
+    expect(
+      within(choices).getByRole('radio', { name: remove }),
+    ).not.toBeChecked();
+  },
+);
 
 it("a project page's Memory card says what stays with the project and opens its memories in Knowledge", async () => {
   await setup(

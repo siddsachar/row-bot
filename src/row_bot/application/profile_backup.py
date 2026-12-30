@@ -31,7 +31,8 @@ from typing import TYPE_CHECKING, Iterable
 
 from row_bot import file_replace, kept_copies, profile_restore
 from row_bot.chat_file_delete import HELD
-from row_bot.profile_restore import SECRET_ENTRIES, SECRET_NAMES, is_outside, kept_in_place, outside_profile
+from row_bot.profile_restore import (SECRET_ENTRIES, SECRET_NAMES, beside_a_database, is_outside, kept_in_place,
+                                     outside_profile)
 
 if TYPE_CHECKING:
     from row_bot.disk_space import Shortfall
@@ -100,7 +101,7 @@ def _files(data_dir: Path, outside: dict) -> list[Path]:
         if kept_in_place(entry.name) or entry.is_symlink() or is_outside((entry.name,), outside):
             continue
         if entry.is_file():
-            if not SECRET_NAMES.fullmatch(entry.name):
+            if not SECRET_NAMES.fullmatch(entry.name) and not beside_a_database(entry.name):
                 chosen.append(entry)
             continue
         for path in sorted(entry.rglob("*")):
@@ -111,7 +112,7 @@ def _files(data_dir: Path, outside: dict) -> list[Path]:
                 continue
             if is_outside(relative.parts, outside):
                 continue  # the workspace and this backup's own folder, when they sit in the data folder
-            if any(part.endswith(("-wal", "-shm")) for part in relative.parts):
+            if any(part.endswith(("-wal", "-shm")) for part in relative.parts) or beside_a_database(path.name):
                 continue
             # What the person removed (5.6 F2): its 30-day copy is only for Undo, and a backup that kept it
             # would outlive the 30 days.
@@ -411,6 +412,8 @@ def stage_restore(archive: Path, data_dir: Path, *, source_name: str,
                     continue
                 if kept_in_place(PurePosixPath(member.filename).parts[0]):
                     continue  # machine-local: never restored (B181)
+                if beside_a_database(PurePosixPath(member.filename).name):
+                    continue  # an older backup's journal of a write in progress: its databases are whole without it
                 if is_outside(PurePosixPath(member.filename).parts, kept):
                     continue  # not the profile: an older backup that held it
                 target = staged.joinpath(*PurePosixPath(member.filename).parts)

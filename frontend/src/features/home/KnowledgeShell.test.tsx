@@ -1020,7 +1020,7 @@ describe('the saved library in Knowledge', () => {
     expect(status).toHaveValue('');
   });
 
-  it('reviews every memory Row-Bot was unsure about: mark reviewed, edit, archive or open', async () => {
+  it('reviews every memory that waits for a check: mark reviewed, edit, archive or open', async () => {
     const user = userEvent.setup();
     const onEdit = vi.fn();
     const onLifecycle = vi.fn(async () => true);
@@ -1056,7 +1056,7 @@ describe('the saved library in Knowledge', () => {
     const far = await within(review).findByRole('group', {
       name: 'Far memory',
     });
-    expect(review).toHaveTextContent('2 memories Row-Bot was unsure about.');
+    expect(review).toHaveTextContent('2 memories wait for you to check.');
 
     // Each change is reviewed at the memory's current revision.
     await user.click(
@@ -1343,6 +1343,16 @@ describe('the saved library in Knowledge', () => {
           candidates: [{ subject: 'Alpha project', score: 0.91 }],
           rejection_reasons: [],
         },
+        {
+          timestamp: '2026-09-19T09:00:00Z',
+          outcome: 'skipped' as const,
+          reason: 'no_valid_candidates',
+          candidate_count: 1,
+          selected_count: 0,
+          context_characters: 0,
+          candidates: [],
+          rejection_reasons: ['below_threshold'],
+        },
       ],
     }));
     render(<KnowledgeHome {...props({ loadChangeLog, loadRecalls })} />);
@@ -1364,6 +1374,13 @@ describe('the saved library in Knowledge', () => {
       within(recalls).getByText('Candidates: Alpha project (0.91)'),
     ).toBeVisible();
     expect(within(recalls).getByText(/1 of 2 used/)).toBeVisible();
+    // Why nothing was used, in plain words (U83).
+    expect(
+      within(recalls).getByText('no memory was close enough'),
+    ).toBeVisible();
+    expect(
+      within(recalls).getByText('Skipped because: not close enough'),
+    ).toBeVisible();
     // Times read in words, with the full date on hover (U59).
     expect(document.body.textContent).not.toMatch(/\d{4}-\d{2}-\d{2}T\d{2}:/);
     expect(loadChangeLog).toHaveBeenCalledOnce();
@@ -2080,5 +2097,48 @@ describe('the Knowledge header and views', () => {
       await screen.findByRole('dialog', { name: 'Alpha project' }),
     ).toBeInTheDocument();
     expect(screen.getByRole('radio', { name: 'Memories' })).toBeChecked();
+  });
+});
+
+describe('a link to one memory (U99)', () => {
+  it('opens that memory once the map is read, and only once', async () => {
+    const onMemoryOpened = vi.fn();
+    const link = { initialMemory: 'alpha', onMemoryOpened };
+    const { rerender } = render(
+      <KnowledgeHome {...props({ ...link, snapshot: null, loading: true })} />,
+    );
+    expect(onMemoryOpened).not.toHaveBeenCalled();
+    rerender(<KnowledgeHome {...props(link)} />);
+    expect(
+      await screen.findByRole('dialog', { name: 'Alpha project' }),
+    ).toBeVisible();
+    expect(onMemoryOpened).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens from the view shown last, also a memory the map does not hold', async () => {
+    const loadDetail = vi.fn(async (id: string) => ({
+      ...detail(id),
+      subject: 'Tom',
+    }));
+    render(
+      <KnowledgeHome
+        {...props({
+          initialMemory: 'far-away',
+          initialView: 'activity',
+          loadDetail,
+        })}
+      />,
+    );
+    expect(await screen.findByRole('dialog', { name: 'Tom' })).toBeVisible();
+    expect(screen.getByRole('radio', { name: 'Memories' })).toBeChecked();
+    expect(loadDetail).toHaveBeenCalledWith('far-away');
+  });
+
+  it('says so when the memory is gone', async () => {
+    const loadDetail = vi.fn(async () => {
+      throw new Error('That memory is gone.');
+    });
+    render(<KnowledgeHome {...props({ initialMemory: 'gone', loadDetail })} />);
+    expect(await screen.findByText('That memory is gone.')).toBeVisible();
   });
 });

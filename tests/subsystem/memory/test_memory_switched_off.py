@@ -305,6 +305,7 @@ _DOES_NOT_ASK = {
     "application/memory_review.py": "clean-up suggestions the person opened and chose",
     "application/used_memories.py": "undoing a change from the chat",
     "earlier_texts.py": "adding back what an earlier copy says, sentence by sentence, in Knowledge",
+    "unasked_changes.py": "putting back what an update changed, by the person's press",
     "application/client_learning.py": "lists lessons on Learning's page",
     "learning/eval_worker.py": "a throwaway profile a test runs in",
 }

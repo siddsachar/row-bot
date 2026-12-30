@@ -42,6 +42,9 @@ _INSTRUCTION = (
     "Answer with the title only, on one line, without quotes or final punctuation."
 )
 _LABEL = re.compile(r"^title\s*:\s*", re.IGNORECASE)
+# What a model may write before its title though nobody sees it as such: thinking between tags, a thought up to a
+# closing tag that ends its line, and a lone closing tag. An opening tag never closed was cut off by the token cap.
+_THINKING = re.compile(r"\A\s*(?:<think>.*?(?:</think>|\Z)|.*</think>[ \t]*$|</think>)", re.DOTALL | re.MULTILINE)
 _WRAPPING = "\"'`“”‘’«»*# "
 _TRAILING = ".!?,;:。！？…"
 # Markdown that starts a line and means nothing in a title: a heading's hashes, a
@@ -104,10 +107,15 @@ def _first_words(text: str) -> str:
 
 
 def _clean_title(raw: str) -> str:
-    """One line without Markdown, quotes, a "Title:" label or final punctuation, at most 60 characters."""
-    line = _plain(next((part for part in str(raw or "").splitlines() if part.strip()), ""))
+    """One line without thinking, Markdown, quotes, a "Title:" label or final punctuation, at most 60 characters;
+    "" when nothing is left."""
+    text, found = str(raw or ""), 1
+    while found:
+        text, found = _THINKING.subn("", text, count=1)
+    line = _plain(next((part for part in text.splitlines() if part.strip()), ""))
     line = _LABEL.sub("", line.strip(_WRAPPING)).strip(_WRAPPING)
-    return _at_word(line).rstrip(_TRAILING + _WRAPPING)
+    title = _at_word(line).rstrip(_TRAILING + _WRAPPING)
+    return "" if title in {"<think>", "</think>"} else title
 
 
 def _automatic(conversation_id: str) -> bool:
@@ -133,7 +141,7 @@ def _write(conversation_id: str, name: str, *, replacing: str | None = None) -> 
     if replacing is not None:
         query += " AND name=?"
         params.append(replacing)
-    with closing(sqlite3.connect(threads.DB_PATH)) as conn, conn:
+    with closing(threads.open_to_write()) as conn, conn:
         return conn.execute(query, params).rowcount == 1
 
 

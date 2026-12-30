@@ -56,6 +56,20 @@ if [ -f "$PWD/on_exit.sh" ]; then
 fi
 exit "$code"
 """
+# Read by every bash the wrapper starts (BASH_ENV): the wrapper gets its stop at the first test, or the first
+# wait, it makes once the app's process exists.
+STOP_ONCE = """stop_once() {
+    set +u; local made=$!; set -u
+    if builtin [ -n "$made" ] && builtin [ ! -e "$STOP_SENT" ]; then
+        : > "$STOP_SENT"
+        builtin kill -TERM $$
+    fi
+}
+case "$STOP_AT" in
+    test) function [ { stop_once; builtin [ "$@"; } ;;
+    wait) wait() { stop_once; builtin wait "$@"; } ;;
+esac
+"""
 # What an applied update does: the next release becomes active and unverified.
 SWITCH_TO = """"$REAL_PYTHON" - "$ROW_BOT_INSTALL_ROOT" {version} {remove} <<'PY'
 import json, os, shutil, sys
@@ -368,6 +382,41 @@ def test_a_stop_while_the_app_starts_never_leaves_it_running(tmp_path):
                 left.append(pid)
                 os.kill(pid, signal.SIGKILL)
         assert not left, f"stopped after {delay}s: the app was left running"
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("moment", ["test", "wait"])
+def test_a_stop_just_after_the_app_was_started_is_never_lost(tmp_path, moment):
+    """Before 5.1 (macOS, Ubuntu 20.04, RHEL 8), bash lost about half the stops passed on to a process it had
+    only just made: the app ran on and the wrapper waited for it. Eight at once keep the machine busy."""
+    (tmp_path / "stop.sh").write_text(STOP_ONCE, encoding="utf-8")
+    for attempt in range(2):
+        started = []
+        for number in range(8):
+            here = tmp_path / f"{attempt}-{number}"
+            root = here / "row-bot"
+            _release(root, "1.0.0", "sleep")
+            layout.set_linux_current(root, "1.0.0")
+            env = _env(here, BASH_ENV=str(tmp_path / "stop.sh"), STOP_AT=moment, STOP_SENT=str(here / "sent"))
+            started.append((here, subprocess.Popen([str(root / "current" / "bin" / "row-bot"), "serve"], env=env)))
+        deadline = time.monotonic() + 30
+        waiting = left = 0
+        for here, process in started:
+            try:
+                process.wait(timeout=max(0.1, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                waiting += 1
+                process.kill()
+                process.wait()
+            for run in _runs(here):
+                try:
+                    os.kill(int(run[1]), signal.SIGKILL)
+                    left += 1
+                except ProcessLookupError:
+                    pass
+        assert all((here / "sent").exists() for here, _process in started)
+        assert (waiting, left) == (0, 0), "wrappers that never ended, apps left running"
+        assert not list(tmp_path.glob("*/row-bot/.launcher-stop-*"))
 
 
 @pytest.mark.slow

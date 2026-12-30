@@ -128,6 +128,8 @@ export function artifactEdits(
       .finally(() => {
         attempt.result = undefined;
       });
+    // A message sent now goes after this edit, at the version it makes (U113).
+    controller.holdSends(conversation, attempt.result);
     return attempt.result;
   };
 }

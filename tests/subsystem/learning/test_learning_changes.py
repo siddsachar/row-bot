@@ -345,6 +345,120 @@ def test_a_way_of_working_goes_into_use_as_a_new_overlay_version_and_undo_restor
     assert behaviour.read().active == 0 and behaviour.section_text() == ""
 
 
+# ── Turn on again (U95) ─────────────────────────────────────────────────────
+
+
+def _lesson_row(change: str) -> dict:
+    from row_bot.application import client_learning
+
+    [row] = [item for item in client_learning.read_learning_lessons(validate=lambda: None)["items"]
+             if item["change_id"] == change]
+    return row
+
+
+def test_a_lesson_turned_off_can_be_turned_on_again_with_the_test_it_passed(store, memories):
+    change = _tested(store)
+    test = changes.block(changes.get(change))["test"]
+    changes.use(change)
+    changes.undo(change)
+    runs = len(store.find("test_run"))
+    assert (_lesson_row(change)["status"], _lesson_row(change)["turn_on"]) == ("off", "yes")
+
+    again = changes.turn_on(change)
+
+    meta = changes.block(again)
+    assert changes.view_state(again) == "in_use" and meta["used_by"] == "person"
+    assert meta["test"] == test and len(store.find("test_run")) == runs  # Nothing was tested anew.
+    assert memories.get_entity(meta["memory_id"])["description"] == LESSON
+    assert changes.lesson_memories() == {meta["memory_id"]: change}
+    assert store.get("lesson", meta["lesson_id"]).status == "in_use"
+    assert (_lesson_row(change)["status"], _lesson_row(change)["turn_on"]) == ("in_use", None)
+    assert evolution.list_rejected_proposals() == []  # It isn't remembered as turned down.
+    changes.undo(change)
+    assert memories.get_entity(meta["memory_id"]) is None and _lesson_row(change)["turn_on"] == "yes"
+
+
+def test_a_way_of_working_undone_can_be_turned_on_again_and_stays_off_when_its_place_is_full(store, memories):
+    change = _tested(store, kind="behaviour", title="Check the calendar first",
+                     text="Check the calendar before booking.", kind_of_work="tool_workflows")
+    changes.use(change)
+    changes.undo(change)
+
+    changes.turn_on(change)
+
+    assert "Check the calendar before booking." in behaviour.section_text()
+    changes.undo(change)
+    for number in range(behaviour.MAX_PER_SLOT):
+        behaviour.use(f"other_{number}", "tool_guidance", f"Way {number}.")
+    with pytest.raises(changes.ChangeError) as refused:
+        changes.turn_on(change)
+    assert refused.value.code == "slot_full"
+    assert changes.view_state(changes.get(change)) == "not_used" and changes.can_turn_on(changes.get(change)) == "yes"
+
+
+@pytest.mark.parametrize("gone", ["chat deleted", "chat left out", "learning data deleted"])
+def test_a_lesson_whose_source_is_gone_says_so_and_stays_off(store, memories, gone):
+    store.put(Attempt(id="att_1", change_kind="lesson", hypothesis="h", created_at=1.0,
+                      kind_of_work="document_lookups", source_thread_ids=("chat_1", "chat_2")))
+    change = _tested(store, attempt_id="att_1")
+    changes.use(change)
+    if gone == "chat deleted":
+        store.purge_thread("chat_1")
+    elif gone == "chat left out":
+        store.set_chat_opt_out("chat_1", True)
+    else:
+        store.delete_all()
+    assert changes.view_state(changes.get(change)) == "in_use"  # In use, it stays in use.
+    changes.undo(change)
+    before = memories.list_entity_summaries("self_knowledge")
+
+    assert (_lesson_row(change)["status"], _lesson_row(change)["turn_on"]) == ("off", "source_gone")
+    with pytest.raises(changes.ChangeError) as refused:
+        changes.turn_on(change)
+
+    assert refused.value.code == "source_gone"
+    assert changes.view_state(changes.get(change)) == "not_used"
+    assert memories.list_entity_summaries("self_knowledge") == before == []
+
+
+def test_a_change_its_test_found_no_better_can_t_be_turned_on(store, memories):
+    change = _draft()
+    _tester(store, _helps_on(set())).test(change)
+
+    with pytest.raises(changes.ChangeError) as refused:
+        changes.turn_on(change)
+
+    assert refused.value.code == "not_ready" and changes.view_state(changes.get(change)) == "not_used"
+
+
+def test_a_lesson_edited_or_turned_down_since_can_t_be_turned_on_again(store, memories):
+    edited = _tested(store, title="Say which document you used")
+    changes.use(edited)
+    changes.undo(edited)
+    changes.edit(edited, "Say which document the answer came from.")
+    turned_down = _tested(store, title="Ask which one")
+    changes.dont_suggest(turned_down)
+
+    for change in (edited, turned_down):
+        assert changes.can_turn_on(changes.get(change)) == ""
+        with pytest.raises(changes.ChangeError) as refused:
+            changes.turn_on(change)
+        assert refused.value.code == "not_ready"
+    assert memories.list_entity_summaries("self_knowledge") == []
+
+
+def test_row_bot_never_turns_a_change_on_again_by_itself(store, memories, learning_on):
+    change = _tested(store)
+    changes.use(change)
+    changes.undo(change)
+    save_learning_settings(learning_on, apply_mode="automatic")
+
+    report = changes.test_waiting(_tester(store, _helps_on({"document_lookups"})), night="2026-12-29")
+
+    assert (report.state, report.used) == ("nothing", 0)
+    assert changes.view_state(changes.get(change)) == "not_used"
+
+
 def test_ways_of_working_in_use_stay_in_use_after_learning_is_turned_off_or_its_data_deleted(store, memories, learning_on):
     change = _tested(store, kind="behaviour", title="Check the calendar first", text="Check the calendar before booking.",
                      kind_of_work="tool_workflows")
@@ -516,6 +630,10 @@ def test_a_lesson_row_bot_saved_for_itself_can_be_tested_and_is_never_used_by_it
     assert changes.block(used)["memory_id"] == saved["id"]  # the same memory, no copy
     changes.undo(str(draft["id"]))
     assert memories.get_entity(saved["id"]) is not None  # Undo keeps the memory it was
+    row = _lesson_row(str(draft["id"]))
+    assert (row["status"], row["turn_on"]) == ("tested_better", "yes")
+    again = changes.turn_on(str(draft["id"]))
+    assert changes.view_state(again) == "in_use" and changes.block(again)["memory_id"] == saved["id"]
 
 
 def test_deleting_a_lesson_in_use_takes_it_out_of_use_and_deletes_its_memory(store, memories):
