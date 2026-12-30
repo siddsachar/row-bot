@@ -78,6 +78,16 @@ function typingTarget(target: EventTarget | null) {
   );
 }
 
+/** A search result's words: its name, and where it is found when that fits whole beside it. */
+function ResultWords({ label, place }: { label: string; place: string }) {
+  return (
+    <span className="settings-search-words" title={`${label} · ${place}`}>
+      <span>{label}</span>
+      <small aria-hidden>{place}</small>
+    </span>
+  );
+}
+
 export default function SettingsShell({
   leaf,
   more = false,
@@ -359,8 +369,10 @@ export default function SettingsShell({
                             onClick={() => setQuery('')}
                           >
                             <SettingIcon id={item.id} size={16} />
-                            <span>{item.label}</span>
-                            <small aria-hidden>{item.category}</small>
+                            <ResultWords
+                              label={item.label}
+                              place={item.category}
+                            />
                           </Link>
                         </li>
                       ))}
@@ -381,8 +393,10 @@ export default function SettingsShell({
                             onClick={() => setQuery('')}
                           >
                             <SettingIcon id={row.leaf} size={16} />
-                            <span>{row.label}</span>
-                            <small aria-hidden>{leafLabel(row.leaf)}</small>
+                            <ResultWords
+                              label={row.label}
+                              place={leafLabel(row.leaf)}
+                            />
                           </Link>
                         </li>
                       ))}
@@ -395,8 +409,10 @@ export default function SettingsShell({
                             onClick={() => setQuery('')}
                           >
                             <SettingIcon id="profiles" size={16} />
-                            <span>{agentProfileLibrary.label}</span>
-                            <small aria-hidden>Agents</small>
+                            <ResultWords
+                              label={agentProfileLibrary.label}
+                              place="Agents"
+                            />
                           </Link>
                         </li>
                       )}

@@ -242,7 +242,7 @@ it('a chat Row-Bot learned nothing from says so and asks nothing', async () => {
     }),
   );
   expect(
-    await screen.findByText('Row-Bot hasn’t learned anything from this chat.'),
+    await screen.findByText('Row-Bot has nothing to forget from this chat.'),
   ).toBeVisible();
   expect(screen.queryByRole('alertdialog')).toBeNull();
   expect(io.executeKnowledgeMaintenance).not.toHaveBeenCalled();

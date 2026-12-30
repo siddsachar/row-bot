@@ -58,10 +58,23 @@ function batchStatus(
   if (item.cancel_requested && !terminal.has(item.status))
     return `${status} · cancelling`;
   // A failed document pauses the rest of its batch for the person to decide (B330).
-  if (item.status === 'paused' && item.failed_count)
-    return `${status} · ${item.failed_count} failed · ${memoryOff ? 'Make searchable takes' : 'Start reading reads'} the rest`;
+  // The words name the button beside them, and one document has no rest (U102).
+  const next = !item.id.startsWith('client_')
+    ? 'Resume'
+    : memoryOff
+      ? 'Make searchable'
+      : 'Start reading';
+  if (item.status === 'paused' && item.failed_count) {
+    const failed = `${status} · ${item.failed_count} failed`;
+    if (item.failed_count >= (item.document_count ?? Infinity)) return failed;
+    // With memory off no button reads anything, Resume included.
+    if (!memoryOff) return `${failed} · ${next} reads the rest`;
+    return next === 'Resume'
+      ? `${failed} · Resume makes the rest searchable`
+      : `${failed} · ${next} takes the rest`;
+  }
   if (item.status === 'paused' && item.reason && STOPPED[item.reason])
-    return `${STOPPED[item.reason]} · ${memoryOff ? 'Make searchable' : 'Start reading'} goes on`;
+    return `${STOPPED[item.reason]} · ${next} goes on`;
   if (item.status === 'queued' && item.reason === 'other_process')
     return `${status} · waits for another Row-Bot that is still closing`;
   if (item.status === 'queued' && behind)

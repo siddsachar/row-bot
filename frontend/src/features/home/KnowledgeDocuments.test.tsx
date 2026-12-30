@@ -13,6 +13,7 @@ import { RuntimeContext } from '../../runtime';
 import { OverlayProvider } from '../../ui/overlays';
 import type { DocumentQueuePage } from '../knowledge/DocumentJobs';
 import type { DocumentRemovalCommand } from '../knowledge/DocumentRemoval';
+import { createDocumentProcessingSession } from '../knowledge/DocumentProcessingPanel';
 import { createDocumentQueueSession } from '../knowledge/DocumentQueuePanel';
 import { createDocumentRemovals } from '../knowledge/DocumentRemovals';
 import KnowledgeDocuments from './KnowledgeDocuments';
@@ -24,6 +25,7 @@ function open(
   empty: boolean | 'missing' = false,
   id = 'one',
   memoryOff = false,
+  batchId = 'batch',
 ) {
   const removed = new Set<string>();
   const batches = { status: 'running' };
@@ -114,13 +116,17 @@ function open(
           next_cursor: null,
           items: [
             {
-              id: 'batch',
+              id: batchId,
               name: 'notes.md',
               status: batches.status,
               pause_requested: false,
               cancel_requested: false,
               revision: 'row',
-              ...(memoryOff && { status: 'paused', failed_count: 1 }),
+              ...(memoryOff && {
+                status: 'paused',
+                pause_requested: true,
+                failed_count: 1,
+              }),
             },
           ],
         }) as unknown as DocumentQueuePage,
@@ -157,11 +163,13 @@ function open(
     receipt: vi.fn(),
   };
   const queue = createDocumentQueueSession(controller as never);
+  const processing = createDocumentProcessingSession(controller as never);
   const runtime = {
     controller,
     platform: {},
     documentRemovalsOwner: owner(createDocumentRemovals(transport)),
     documentQueueOwner: owner(queue),
+    documentProcessingOwner: owner(processing),
   } as never;
   const view = (scope: string) => (
     <RuntimeContext.Provider value={runtime}>
@@ -548,16 +556,30 @@ it("opens a document's page from its row, removes it there, and goes back to the
   expect((await row()).getByText('Removed')).toBeVisible();
 });
 
-it('promises no reading while memory is off: the intro and the queue say searchable', async () => {
-  open(true, 'one', true);
-  expect(
-    await screen.findByText(
-      'Memory is off, so for now it only makes them searchable.',
-    ),
-  ).toBeVisible();
-  expect(
-    await screen.findByText(
-      'Paused · 1 failed · Make searchable takes the rest',
-    ),
-  ).toBeVisible();
-});
+it.each([
+  [
+    'added here',
+    'client_1',
+    'Make notes.md searchable',
+    'Paused · 1 failed · Make searchable takes the rest',
+  ],
+  [
+    'from a chat',
+    'batch',
+    'Resume',
+    'Paused · 1 failed · Resume makes the rest searchable',
+  ],
+])(
+  'promises no reading while memory is off, for an upload %s: the intro and the queue say searchable',
+  async (_from, batchId, button, words) => {
+    open(true, 'one', true, batchId);
+    expect(
+      await screen.findByText(
+        'Memory is off, so for now it only makes them searchable.',
+      ),
+    ).toBeVisible();
+    expect(await screen.findByText(words)).toBeVisible();
+    // The words name the button that is there.
+    expect(screen.getByRole('button', { name: button })).toBeVisible();
+  },
+);

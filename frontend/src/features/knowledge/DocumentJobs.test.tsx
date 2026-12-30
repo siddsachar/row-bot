@@ -463,6 +463,33 @@ it('says a failed document paused the rest of its batch, and what Process does (
   ).toBeVisible();
 });
 
+it('names the button a paused upload has, and no rest when it is one document (U102)', async () => {
+  const { session, transport } = fixture();
+  const paused = {
+    ...batch,
+    status: 'paused',
+    pause_requested: true,
+    failed_count: 1,
+  } as const;
+  vi.mocked(transport.batches).mockResolvedValue(
+    page([
+      { ...paused, id: 'from-a-chat', name: 'Lease.pdf', document_count: 4 },
+      { ...paused, id: 'one-file', name: 'Boiler.pdf', document_count: 1 },
+      { ...paused, id: 'stopped', failed_count: 0, reason: 'restarted' },
+    ]),
+  );
+  await session.load();
+  render(<DocumentJobs session={session} onProcess={vi.fn()} />);
+  expect(screen.getAllByRole('button', { name: 'Resume' })).toHaveLength(3);
+  expect(
+    screen.getByText('Paused · 1 failed · Resume reads the rest'),
+  ).toBeVisible();
+  expect(screen.getByText('Paused · 1 failed')).toBeVisible();
+  expect(
+    screen.getByText('Stopped when Row-Bot closed · Resume goes on'),
+  ).toBeVisible();
+});
+
 it.each([
   ['restarted', 'Stopped when Row-Bot closed · Start reading goes on'],
   [

@@ -727,6 +727,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   before it replaces it. Before, the earlier one went on with the new version's files, and its chats and settings
   failed. On every system, opening a newly installed Row-Bot while an earlier one still runs asks to restart into the
   new one. If you drag the new app into Applications yourself, quit Row-Bot before you replace the app.
+- **Settings › Storage says more** - its sizes are up to date when you open the page again, and **Free up** on Backups
+  says that copies of your memory go by themselves after 30 days. On a phone, Learning has its name and a way back.
 - **Background programs in more places** - on an old Linux kernel, and in some containers, starting a server failed
   at once with exit code 126 and no reason. It now starts, after the same approval as before, and Row-Bot says that it
   isn't isolated there: a program that detaches itself can keep running after you stop it.

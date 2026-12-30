@@ -172,7 +172,8 @@ export function useForgetBySource(): (
       if (count === 0 && linkCount === 0) {
         const unrecorded = review.unrecorded_count ?? 0;
         overlay.notify(
-          `Row-Bot hasn’t learned anything ${learned}.` +
+          // Also true right after a forget, when it did learn something (U102).
+          `Row-Bot has nothing to forget ${learned}.` +
             (source.kind === 'chat' && unrecorded > 0
               ? unrecorded === 1
                 ? ' 1 memory saved by Row-Bot before 5.6 doesn’t record its chat.'

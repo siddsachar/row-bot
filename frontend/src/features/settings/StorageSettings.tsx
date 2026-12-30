@@ -436,9 +436,14 @@ const AREA_ICONS: Record<string, ReactNode> = {
 
 /** What Free up leaves, by area: the clean-up rule, or the received files' own copies. */
 function staysWords(area: StorageAreaView): string {
-  return area.area_id === 'duplicates'
-    ? 'Their copies in your workspace’s Received Files stay.'
-    : 'The newest 3 of each kind stay, and anything from the last 30 days.';
+  if (area.area_id === 'duplicates')
+    return 'Their copies in your workspace’s Received Files stay.';
+  const rule =
+    'The newest 3 of each kind stay, and anything from the last 30 days.';
+  // Those go by their own date, however few there are (U105).
+  return area.area_id === 'backups'
+    ? `${rule} Copies of your memory go by themselves after 30 days.`
+    : rule;
 }
 
 /** Models have their own section above; duplicate received files and document copies show only while
