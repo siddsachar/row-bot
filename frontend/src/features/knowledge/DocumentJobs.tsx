@@ -67,7 +67,11 @@ function batchStatus(
   if (item.status === 'paused' && item.failed_count) {
     const failed = `${status} · ${item.failed_count} failed`;
     if (item.failed_count >= (item.document_count ?? Infinity)) return failed;
-    return `${failed} · ${next} ${next === 'Make searchable' ? 'takes' : 'reads'} the rest`;
+    // With memory off no button reads anything, Resume included.
+    if (!memoryOff) return `${failed} · ${next} reads the rest`;
+    return next === 'Resume'
+      ? `${failed} · Resume makes the rest searchable`
+      : `${failed} · ${next} takes the rest`;
   }
   if (item.status === 'paused' && item.reason && STOPPED[item.reason])
     return `${STOPPED[item.reason]} · ${next} goes on`;
