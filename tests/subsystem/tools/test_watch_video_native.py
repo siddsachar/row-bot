@@ -112,6 +112,7 @@ def watching(tmp_path, monkeypatch):
                         if value == "clip.mp4" else [])
     monkeypatch.setattr("row_bot.ffmpeg_runtime.ensure", lambda *_a, **_k: (object(), ""))
     monkeypatch.setattr("row_bot.video_edits.probe_video", lambda *_a: state["info"])
+    monkeypatch.setattr("row_bot.video_check.watched", lambda *_a: state.get("measured", ""))
     monkeypatch.setattr(video_watch, "_run", run)
     monkeypatch.setattr(sound, "can_transcribe", lambda: False)
     monkeypatch.setattr("row_bot.tools.sound_tool.speech_model_consent", lambda *_a, **_k: ("", ""))
@@ -356,3 +357,11 @@ def test_a_youtube_link_is_suggested_only_to_a_route_that_takes_links(watching, 
 
     assert offered.splitlines()[1].startswith("Linky Flash (your Linky key) could watch this link itself: it sends "
                                               "the link to Linky, about $0.01 a minute.")
+
+
+def test_what_row_bot_measured_goes_with_a_routes_answer(watching):
+    watching["openai"] = FakeOpenAI(_answer("It plays smoothly."))
+    watching["measured"] = "Measured frame by frame, the whole video: no sudden change between frames."
+
+    assert watch_video_tool.watch_video("clip.mp4").splitlines()[-2:] == [
+        "What it saw and heard: It plays smoothly.", watching["measured"]]

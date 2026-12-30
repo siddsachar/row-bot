@@ -11,11 +11,12 @@ from pathlib import Path
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from row_bot import sound, video_watch
+from row_bot import sound, video_check, video_watch
 from row_bot.browser import model_view
 from row_bot.media_sources import Media
 from row_bot.tools import watch_video_tool
-from row_bot.video_editing import VideoInfo
+from row_bot.video_check import Measures
+from row_bot.video_editing import EditError, VideoInfo
 
 pytestmark = pytest.mark.subsystem
 
@@ -50,7 +51,13 @@ def watching(tmp_path, monkeypatch):
     clip = tmp_path / "clip.mp4"
     clip.write_bytes(b"video")
     state = {"vision": FakeVision(), "sees": True, "info": VideoInfo(134.0, 1920, 1080, 30.0, True), "reads": 0,
-             "asked": []}
+             "asked": [], "measures": Measures(None, None), "measured": []}
+
+    def measure(_ffmpeg, _path, _folder, *, info, seek, timeout):
+        state["measured"].append(seek)
+        if isinstance(state["measures"], Exception):
+            raise state["measures"]
+        return info, state["measures"]
 
     def run(_ffmpeg, args, _folder):
         state["reads"] += 1
@@ -74,6 +81,8 @@ def watching(tmp_path, monkeypatch):
                         if value == "clip.mp4" else [])
     monkeypatch.setattr("row_bot.ffmpeg_runtime.ensure", lambda *_a, **_k: (object(), ""))
     monkeypatch.setattr("row_bot.video_edits.probe_video", lambda *_a: state["info"])
+    monkeypatch.setattr("row_bot.video_edits.measure_file", measure)
+    monkeypatch.setattr(video_check, "_MEASURED", {})
     monkeypatch.setattr(video_watch, "_run", run)
     monkeypatch.setattr(sound, "can_transcribe", lambda: True)
     monkeypatch.setattr(sound, "transcribe", transcribe)
@@ -323,3 +332,67 @@ def test_analyze_image_points_a_video_to_watch_video(watching, monkeypatch):
     said = vision_tool._analyze_image("What happens?", files=["clip.mp4"])
 
     assert said.endswith("Those were evenly spread stills: use watch_video to look at chosen moments.")
+
+
+def _measures(*changes: float, seconds: float = 5.0, **found) -> Measures:
+    """A read of a smooth video at 30 frames a second whose picture changes suddenly at *changes*."""
+    at = {round(change * 30) for change in changes}
+    return Measures(loudness=found.pop("loudness", None), peak=None, **found,
+                    steps=[(round(index / 30, 4), 0.6 if index in at else 0.04) for index in range(round(seconds * 30))])
+
+
+def test_a_sudden_change_is_measured_and_said_with_its_time(watching):
+    watching["info"], watching["measures"] = VideoInfo(5.0, 1280, 720, 30.0, False), _measures(1.2)
+
+    with model_view.collect_frames():
+        said = watch_video_tool.watch_video("clip.mp4", question="Does it play fine?")
+        closer = watch_video_tool.watch_video("clip.mp4", start=1, end=1.4, fps=10)
+
+    line = ("Measured frame by frame, the whole video: the picture changes suddenly from one frame to the next at "
+            "0:01.2. That's a cut, a new page, a flash, or something jumping as if frames were missing: say which, from "
+            "frames just before and after it.")
+    assert line in said.splitlines() and line in closer.splitlines()
+    assert watching["measured"] == [None], "a closer look doesn't read the video again"
+
+
+def test_a_video_without_a_sudden_change_says_so_too(watching):
+    watching["info"], watching["measures"] = VideoInfo(5.0, 1280, 720, 30.0, False), _measures()
+
+    with model_view.collect_frames():
+        said = watch_video_tool.watch_video("clip.mp4")
+
+    assert said.splitlines()[-1] == "Measured frame by frame, the whole video: no sudden change between frames."
+
+
+def test_black_still_and_quiet_stretches_are_said_and_many_cuts_are_counted(watching):
+    watching["info"] = VideoInfo(40.0, 1280, 720, 30.0, True)
+    watching["measures"] = _measures(3, 9, 15, 21, seconds=40, loudness=-40.0, black=[(0.0, 0.8), (12.0, 13.5)],
+                                     frozen=[(5.0, 4.0), (22.0, 12.0)])
+
+    with model_view.collect_frames():
+        said = watch_video_tool.watch_video("clip.mp4")
+
+    assert ("changes suddenly from one frame to the next 4 times, the largest at 0:09, 0:15, 0:21; black 0:12–0:13.5; "
+            "nothing moves 0:22 for 12 s; sound: too quiet (-40.0 LUFS") in said
+
+
+def test_of_a_long_video_only_the_stretch_watched_is_measured_in_the_videos_time(watching):
+    watching["info"], watching["measures"] = VideoInfo(3600.0, 1280, 720, 30.0, False), _measures(2.0)
+
+    with model_view.collect_frames():
+        assert "Measured" not in watch_video_tool.watch_video("clip.mp4")
+        said = watch_video_tool.watch_video("clip.mp4", start=600, end=604)
+
+    assert watching["measured"] == [(599.5, 5.0)]
+    assert "Measured frame by frame, 9:59.5 to 10:04.5: " in said and " to the next at 10:01.5." in said
+
+
+def test_a_video_that_cant_be_measured_is_still_watched(watching):
+    watching["measures"] = EditError("Checking took too long.")
+
+    with model_view.collect_frames() as shown:
+        said = watch_video_tool.watch_video("clip.mp4", start=12, end=14, fps=1)
+        watch_video_tool.watch_video("clip.mp4", start=12, end=14, fps=2)
+
+    assert shown and "Measured" not in said and "took too long" not in said
+    assert watching["measured"] == [None], "it isn't tried again on every closer look"

@@ -659,16 +659,18 @@ def _save_frames(edit: VideoEdit, folder: Path, names: list[str], times: list[fl
          mime_type=str(saved["mime_type"]), size_bytes=len(sheet))
 
 
-def measure_file(ffmpeg: Any, path: Path, folder: Path, *, narrated: bool = False) -> tuple[Any, Any]:
-    """One read of a finished video by ffmpeg (``video_check.measure_arguments``): what it is, and what was found."""
+def measure_file(ffmpeg: Any, path: Path | str, folder: Path, *, narrated: bool = False, info: Any = None,
+                 seek: tuple[float, float] | None = None, timeout: int = 1800) -> tuple[Any, Any]:
+    """One read of a finished video by ffmpeg (``video_check.measure_arguments``): what it is, and what was found.
+    *info*: what it is, when that's known. *seek*: only (from, seconds) of it, its times counted from there."""
     from row_bot.video_check import measure_arguments, read_measures
     from row_bot.video_editing import EditError
 
-    info = probe_video(ffmpeg, str(path), folder)
+    info = info or probe_video(ffmpeg, str(path), folder)
     try:
         done = subprocess.run(  # noqa: S603 - the resolved ffmpeg, arguments built by video_check
-            ffmpeg.command(*measure_arguments(path, has_audio=info.has_audio, narrated=narrated)), cwd=folder,
-            capture_output=True, text=True, timeout=1800, check=False,
+            ffmpeg.command(*measure_arguments(path, has_audio=info.has_audio, narrated=narrated, seek=seek)), cwd=folder,
+            capture_output=True, text=True, timeout=timeout, check=False,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), encoding="utf-8", errors="replace",
         )
     except subprocess.TimeoutExpired:

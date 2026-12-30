@@ -666,10 +666,11 @@ MOVING_QUESTION = (
 )
 
 
-def skips(render: Render | None, measures: Measures) -> list[tuple[float, float]]:
+def skips(render: Render | None, measures: Measures, most: int | None = MAX_SKIPS) -> list[tuple[float, float]]:
     """Where the finished video may skip: (the frame before, the frame after), in seconds, the largest first. A step
     that stands out from all but one of those around it (``SKIP_TIMES``), so even motion, a start, a stop and a held
-    frame aren't any. *render*: its cuts and the scenes that move are known; None for a video Row-Bot didn't make."""
+    frame aren't any. *render*: its cuts and the scenes that move are known; None for a video Row-Bot didn't make.
+    *most*: how many at most (None: all)."""
     from bisect import bisect_left, bisect_right
 
     steps = measures.steps
@@ -691,7 +692,7 @@ def skips(render: Render | None, measures: Measures) -> list[tuple[float, float]
         middle = median(around)
         if size >= SKIP_MORE * around[1] and size - middle >= SKIP_TIMES * (around[1] - middle):
             found.append((size, times[index - 1], moment))
-    return [(before, after) for _size, before, after in sorted(found, reverse=True)[:MAX_SKIPS]]
+    return [(before, after) for _size, before, after in sorted(found, reverse=True)[:most]]
 
 
 def _looks(render: Render | None, measures: Measures) -> list[tuple[float, float]]:
@@ -1012,6 +1013,74 @@ def _sound(info: VideoInfo, measures: Measures, target: float | None = None,
     return None
 
 
+def _black_inside(measures: Measures, duration: float) -> list[tuple[float, float]]:
+    """The black stretches, without a fade at the very start or end: that isn't a problem."""
+    return [(a, b) for a, b in measures.black if not (a <= 1.0 and b - a <= 1.5)
+            and not (b >= duration - 1.0 and b - a <= 1.5)]
+
+
+# What watch_video measures beside its frames: at most this many seconds of the video, for at most this long.
+WATCHED_SECONDS, WATCHED_TIMEOUT = 180.0, 20
+# What was measured lately, by the video's key and the stretch, so a closer look doesn't read it again ("": it couldn't).
+_MEASURED: dict[tuple[str, float, float], str] = {}
+
+
+def watched(ffmpeg: Any, path: Path | str, folder: Path, key: str, info: VideoInfo, start: float, end: float) -> str:
+    """What the check measures, for a video being watched (``watch_video``): its sudden changes, black and still
+    stretches and its loudness, as facts with their times, since frames apart in time show none of them surely. ffmpeg
+    alone, no model: a sudden change may be a cut, a flash or a jump, so whoever watches says which. The whole video,
+    or, when it's long, the stretch watched; "" when that is long too or can't be measured."""
+    from row_bot import video_edits
+    from row_bot.video_editing import EditError
+
+    seek = None
+    if info.duration > WATCHED_SECONDS:
+        start = max(0.0, start - SKIP_AROUND)
+        end = min(info.duration, (end if end > 0 else info.duration) + SKIP_AROUND)
+        if not 0 < end - start <= WATCHED_SECONDS:
+            return ""
+        seek = (start, end - start)
+    asked = (key, *(seek or (0.0, 0.0)))
+    if asked not in _MEASURED:
+        try:
+            _info, measures = video_edits.measure_file(ffmpeg, path, folder, info=info, seek=seek, timeout=WATCHED_TIMEOUT)
+            said = _measured(info, measures, seek) if measures.steps else ""
+        except (EditError, OSError, ValueError, subprocess.SubprocessError):
+            logger.info("A watched video couldn't be measured", exc_info=True)
+            said = ""
+        while len(_MEASURED) >= 64:
+            _MEASURED.pop(next(iter(_MEASURED)))
+        _MEASURED[asked] = said
+    return _MEASURED[asked]
+
+
+def _measured(info: VideoInfo, measures: Measures, seek: tuple[float, float] | None) -> str:
+    """The measured facts as one line. *seek*: the stretch they're of (its times start at 0 there), None: all of it."""
+    begin = seek[0] if seek else 0.0
+    changes = [after for _before, after in skips(None, measures, None)]  # The largest first.
+    changes += [at for at, score in measures.jumps if score >= JUMP_SCORE and all(abs(at - other) > 0.05 for other in changes)]
+    facts = []
+    if changes:
+        at = ", ".join(clock(begin + moment) for moment in sorted(changes[:MAX_SKIPS]))
+        facts.append(f"the picture changes suddenly from one frame to the next at {at}" if len(changes) <= MAX_SKIPS else
+                     f"the picture changes suddenly from one frame to the next {len(changes)} times, the largest at {at}")
+    black = _black_inside(measures, info.duration) if seek is None else measures.black
+    if black:
+        facts.append("black " + ", ".join(f"{clock(begin + a)}–{clock(begin + b)}" for a, b in black[:5]))
+    held = [(a, d) for a, d in measures.frozen if d >= LONG_STILL_SECONDS]
+    if held:
+        facts.append("nothing moves " + ", ".join(f"{clock(begin + a)} for {d:.0f} s" for a, d in held[:5]))
+    sound = _sound(info, measures) if seek is None and measures.loudness is not None else None
+    if sound is not None:
+        facts.append(sound.line[0].lower() + sound.line[1:].rstrip("."))
+    where = f"{clock(begin)} to {clock(begin + seek[1])}" if seek else "the whole video"
+    if not changes:
+        facts.append("no sudden change between frames")
+    line = f"Measured frame by frame, {where}: " + "; ".join(facts) + "."
+    return line + (" That's a cut, a new page, a flash, or something jumping as if frames were missing: say which, from frames just "
+                   "before and after it." if changes else "")
+
+
 def checks(info: VideoInfo, measures: Measures, found: list[Finding], *, narrated: bool = False,
            review: list[str] | None = None, target: float | None = None,
            silent: bool | None = None) -> Checks:
@@ -1021,9 +1090,7 @@ def checks(info: VideoInfo, measures: Measures, found: list[Finding], *, narrate
     lines = [f"Length {clock(info.duration)}, {info.width}×{info.height}."]
     sound = _sound(info, measures, target, silent)
     fixes = [sound] if sound is not None else []
-    # A fade at the very start or end isn't a problem.
-    inside = [(a, b) for a, b in measures.black if not (a <= 1.0 and b - a <= 1.5)
-              and not (b >= info.duration - 1.0 and b - a <= 1.5)]
+    inside = _black_inside(measures, info.duration)
     if inside:
         fixes.append(Finding("Black: " + ", ".join(f"{clock(a)}–{clock(b)}" for a, b in inside[:5])
                              + ". Cut it, or put a picture there."))
