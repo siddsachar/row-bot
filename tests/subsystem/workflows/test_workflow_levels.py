@@ -251,12 +251,13 @@ def test_what_was_refused_is_not_done_through_a_workflow_there_is_already(chat, 
 
 
 @pytest.mark.parametrize("level", ["block", "approve"])
-def test_a_time_a_minute_ahead_on_a_looser_workflow_is_not_set_after_a_no(chat, loose, level):
-    """What a chat was refused must not run by itself a minute later."""
+def test_a_time_just_ahead_on_a_looser_workflow_is_not_set_after_a_no(chat, loose, level):
+    """What a chat was refused must not run by itself moments later."""
     from datetime import datetime, timedelta
 
     before = chat.tasks.get_task(loose)
-    soon = (datetime.now() + timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%S")
+    # Two minutes: a time is kept to the minute, so "in one" has passed when the minute turns before the call.
+    soon = (datetime.now() + timedelta(minutes=2)).strftime("%Y-%m-%dT%H:%M:%S")
     for _again in range(2):
         call = chat.on(level).call("task_update", task_id=loose, run_at=soon)
         if level == "block":
