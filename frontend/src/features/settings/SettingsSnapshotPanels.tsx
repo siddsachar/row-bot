@@ -6910,11 +6910,19 @@ export function ToolConfigurationSnapshot({
     web_search: Globe2,
     wikipedia: BookOpen,
     wolfram_alpha: Sigma,
+    youcom_search: Search,
     youtube: Play,
   };
   const toolPresentation: Record<
     string,
-    { label: string; order: number; description: string; setupUrl?: string }
+    {
+      label: string;
+      order: number;
+      description: string;
+      setupUrl?: string;
+      /** Said before it is turned on: where it goes while its optional key isn't saved. */
+      withoutKey?: string;
+    }
   > = {
     arxiv: {
       label: 'arXiv',
@@ -6944,9 +6952,16 @@ export function ToolConfigurationSnapshot({
       description: 'Run advanced computation and scientific queries.',
       setupUrl: 'https://developer.wolframalpha.com/',
     },
+    youcom_search: {
+      label: 'You.com search',
+      order: 5,
+      description: 'Search the live web with You.com.',
+      setupUrl: 'https://you.com/platform',
+      withoutKey: "Without a key, your searches go to You.com's free service.",
+    },
     youtube: {
       label: 'YouTube',
-      order: 5,
+      order: 6,
       description: 'Search videos and retrieve available transcripts.',
     },
   };
@@ -6961,6 +6976,7 @@ export function ToolConfigurationSnapshot({
         toolPresentation[tool.tool_id]?.description ??
         'Saved research capability.',
       setupUrl: toolPresentation[tool.tool_id]?.setupUrl,
+      withoutKey: toolPresentation[tool.tool_id]?.withoutKey,
     }))
     .filter((tool) => !only || tool.tool_id === only)
     .sort(
@@ -6969,14 +6985,29 @@ export function ToolConfigurationSnapshot({
           (toolPresentation[right.tool_id]?.order ?? Number.MAX_SAFE_INTEGER) ||
         left.displayLabel.localeCompare(right.displayLabel),
     );
+  // The web is asked one service at a time, and Tavily comes first while it can answer.
+  const tavilyFirst = snapshot.items.some(
+    (tool) =>
+      tool.tool_id === 'web_search' &&
+      tool.available &&
+      tool.enabled &&
+      tool.credentials.every((credential) => credential.configured),
+  );
   const toolList = (expanded = false) => (
     <>
       {tools.map((tool) => {
         // A tool that needs a key says so before it is turned on (U50); its
         // key field opens on Add key rather than standing open (audit).
-        const missingKey =
-          tool.credentials.length > 0 &&
-          tool.credentials.some((credential) => !credential.configured);
+        const unsaved = tool.credentials.filter(
+          (credential) => !credential.configured,
+        );
+        const missingKey = unsaved.length > 0;
+        const needsKey = unsaved.some((credential) => !credential.optional);
+        const refusedKey = tool.credentials.some(
+          (credential) => credential.refused,
+        );
+        const waits =
+          tool.tool_id === 'youcom_search' && tool.enabled && tavilyFirst;
         const keysShown = expanded || keysOpen.has(tool.tool_id);
         const showKeys = (open: boolean) =>
           setKeysOpen((current) => {
@@ -6999,16 +7030,26 @@ export function ToolConfigurationSnapshot({
             icon={<ToolIcon size={16} aria-hidden />}
             tone="neutral"
             label={tool.displayLabel}
-            help={`${tool.description}${tool.configured_fields.length ? ` · ${tool.configured_fields.length} configured fields` : ''}`}
+            help={`${tool.description}${waits ? ' Tavily web search is on too, and Row-Bot asks it first.' : ''}${tool.configured_fields.length ? ` · ${tool.configured_fields.length} configured fields` : ''}`}
             status={
               !tool.available ? (
                 <StatusLine tone="warning">Unavailable</StatusLine>
+              ) : refusedKey && !missingKey ? (
+                <StatusLine tone="warning">
+                  This key was refused: searches fail until you replace or
+                  remove it
+                </StatusLine>
               ) : missingKey ? (
-                <span className="settings-tool-needs-key">
-                  <StatusLine tone="warning">
-                    {tool.enabled
-                      ? 'On, but it has no key yet: it fails until you add one'
-                      : 'Needs a key'}
+                <span
+                  className="settings-tool-needs-key"
+                  data-optional={!needsKey || undefined}
+                >
+                  <StatusLine tone={needsKey ? 'warning' : undefined}>
+                    {!needsKey
+                      ? (tool.withoutKey ?? 'Works without a key')
+                      : tool.enabled
+                        ? 'On, but it has no key yet: it fails until you add one'
+                        : 'Needs a key'}
                   </StatusLine>
                   {!keysShown && (
                     <Button
@@ -7060,7 +7101,8 @@ export function ToolConfigurationSnapshot({
                   )}
                   {tool.credentials.map((credential) =>
                     tool.tool_id === 'web_search' ||
-                    tool.tool_id === 'wolfram_alpha' ? (
+                    tool.tool_id === 'wolfram_alpha' ||
+                    tool.tool_id === 'youcom_search' ? (
                       <SecretSetting
                         key={credential.name}
                         mutation={mutation}

@@ -1366,6 +1366,16 @@
           "title": "Name",
           "type": "string"
         },
+        "optional": {
+          "default": false,
+          "title": "Optional",
+          "type": "boolean"
+        },
+        "refused": {
+          "default": false,
+          "title": "Refused",
+          "type": "boolean"
+        },
         "source": {
           "maxLength": 64,
           "title": "Source",

@@ -290,7 +290,7 @@ def _conversation_records(
         episode_id = _derived_id("eph", thread_id, number)
         # Turns carry no time of their own: they are ordered within the conversation's first day.
         turn_at = started_at + number * 0.001
-        calls: dict[str, dict[str, Any]] = {}
+        calls: dict[str, list[dict[str, Any]]] = {}  # An older chat may have used an id twice, also in one reply.
         sequence = 0
         last_reply: str | None = None
         for index in range(start + 1, end):
@@ -299,9 +299,10 @@ def _conversation_records(
             if kind == "ai" and is_voice_front(message):
                 continue  # Live voice's own line (V4): context in the requests after it, never a reply to learn
             if kind == "ai":
-                for call in getattr(message, "tool_calls", None) or []:
-                    if isinstance(call, dict) and call.get("id"):
-                        calls[str(call["id"])] = call
+                asked = [call for call in getattr(message, "tool_calls", None) or [] if call.get("id")]
+                calls.update({str(call["id"]): [] for call in asked})
+                for call in asked:
+                    calls[str(call["id"])].append(call)
                 request = sink.blob(_canonical({
                     "format": REQUEST_FORMAT,
                     "version": 1,
@@ -329,7 +330,8 @@ def _conversation_records(
                 sequence += 1
             elif kind == "tool":
                 call_id = str(getattr(message, "tool_call_id", "") or "")
-                call = calls.get(call_id, {})
+                waiting = calls.get(call_id)
+                call = waiting.pop(0) if waiting else {}
                 name = str(call.get("name") or getattr(message, "name", "") or "tool")
                 arguments, _ = redaction.redact_arguments(call.get("args"))
                 arguments_sha = sink.blob(_canonical({

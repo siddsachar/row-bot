@@ -194,6 +194,23 @@ def test_a_question_asked_anew_because_its_details_changed_leaves_no_unanswered_
     assert (_only()["summary"], _only()["outcome"]) == ("Post: draft two", "approved_by_you")
 
 
+def test_two_chats_whose_server_gives_the_same_call_id_keep_a_row_each(data):
+    def run(chat, *, paused=False):
+        stage = {"stage": "asking"} if paused else {"stage": "decided", "outcome": "allow", "by": "person"}
+        activity_log.record(activity_log.ToolCall(
+            call_id="call_0", tool="publish_post", thread_id=chat, paused=paused,
+            decisions=({"tool": "publish_post", "label": "Post", "description": f"Post to {chat}", **stage},)))
+
+    run("first", paused=True)
+    run("second", paused=True)
+    assert {row["summary"]: row["outcome"] for row in _rows()} == {"Post to first": "asked", "Post to second": "asked"}
+
+    run("second")
+    run("first")
+    assert {row["summary"]: row["outcome"] for row in _rows()} == {
+        "Post to first": "approved_by_you", "Post to second": "approved_by_you"}
+
+
 def test_the_reviewer_approves_under_auto_with_its_reason(data, monkeypatch, reviewer):
     turns = _turns(monkeypatch, asks(call("delete_file", "d1", path="old.txt")), says("Deleted."), mode="auto")
     turns.send("Delete old.txt")

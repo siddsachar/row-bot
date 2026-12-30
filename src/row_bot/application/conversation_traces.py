@@ -9,6 +9,7 @@ string format accepted is size-limited JSON.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from dataclasses import dataclass
@@ -1296,14 +1297,16 @@ def project_assistant_row_traces(
     user or assistant row) never ran and is cancelled, as histories recorded
     before B234 left denied calls.  Orphan result rows stay untouched.
 
-    Caller-supplied call IDs are the stable item identities.  A canonical
+    Caller-supplied call IDs are the stable item identities.  An older chat may
+    have used one twice, or left one out: such a call gets an identity from its
+    place, and a result belongs to the nearest call before it.  A canonical
     group uses the first matching call ID as its stable group identity unless
     that call supplies ``group_id`` explicitly.  Numeric call/group order is
     derived from the supplied list order and emitted explicitly.
     """
 
     output: list[dict[str, Any]] = []
-    calls: dict[str, dict[str, Any]] = {}
+    calls: dict[str, list[dict[str, Any]]] = {}
     parent_calls: dict[str, list[dict[str, Any]]] = {}
     known_apps: dict[str, dict | None] = {}
 
@@ -1326,9 +1329,9 @@ def project_assistant_row_traces(
         for raw_call in raw_calls:
             if not isinstance(raw_call, dict):
                 raise ValueError("trace_tool_call_invalid")
-            call_id = _identifier(raw_call.get("id"), "call_id")
-            if call_id in calls:
-                raise ValueError("duplicate_trace_call_id")
+            saved_id = _identifier(raw_call.get("id"), "call_id", required=False)
+            call_id = saved_id if saved_id and saved_id not in calls else "call-" + hashlib.sha256(
+                f"{parent_id}\0{call_order}".encode()).hexdigest()[:24]
             # A discovered tool runs through tool_invoke: its step is the tool it ran, as it was live, so
             # its card (a video edit, a video project) still shows after a reload.
             raw_name, args = raw_call.get("name"), raw_call.get("args")
@@ -1365,11 +1368,10 @@ def project_assistant_row_traces(
                 "result": None,
                 "result_row": None,
             }
-            calls[call_id] = projected
+            calls.setdefault(saved_id, []).append(projected)
             parent_calls.setdefault(parent_id, []).append(projected)
             call_order += 1
 
-    matched_results: set[str] = set()
     for record_index, (record, row) in enumerate(zip(records, output)):
         if str(row.get("role") or "") != "tool":
             continue
@@ -1381,12 +1383,11 @@ def project_assistant_row_traces(
                    for field_name in ("status", "error", "ok", "media", "media_error") if field_name in row}
         refused = str(row.pop("refused", "") or "")
         call_id = str(row.get("tool_call_id") or "").strip()
-        call = calls.get(call_id)
-        if call is None or int(call["record_index"]) >= record_index:
+        before = [call for call in calls.get(call_id, []) if int(call["record_index"]) < record_index]
+        call = next((call for call in before if call["record_index"] == before[-1]["record_index"]
+                     and call["result"] is None), None)
+        if call is None:
             continue
-        if call_id in matched_results:
-            raise ValueError("duplicate_trace_result")
-        matched_results.add(call_id)
         row["trace_parent_id"] = call["parent_id"]
         result: dict[str, Any] = {
             "name": call["tool_name"],

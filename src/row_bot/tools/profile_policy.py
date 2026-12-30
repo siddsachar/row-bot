@@ -39,6 +39,7 @@ _READ_OPERATIONS = {
     # The one web_search runs under the parent of the first source this chat has (tools audit WP3); every
     # source is a search.
     "duckduckgo": {"web_search"},
+    "youcom_search": {"web_search"},
     "wikipedia": {"web_search"},
     "arxiv": {"web_search"},
     "url_reader": {"read_url"},
@@ -54,6 +55,7 @@ _RETRIEVAL_PARENTS = {
     "web_search",
     "wikipedia",
     "wolfram_alpha",
+    "youcom_search",
 }
 _BRIDGE_READS = {"tool_search", "skill_search", "skill_load"}
 # The read halves of the mail and calendar tools: a proactive preparation (a meeting brief, a drafted
