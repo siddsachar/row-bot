@@ -651,7 +651,7 @@ def _sse_event_from_lines(event_name: str, data_lines: list[str]) -> dict[str, A
     if not isinstance(payload, dict):
         return None
     payload.setdefault("type", event_name)
-    if payload.get("type") == "response.failed":
+    if payload.get("type") in ("response.failed", "error"):
         raise RuntimeError(f"xAI OAuth Responses stream failed: {_response_error_message(payload)}")
     return payload
 
@@ -670,7 +670,7 @@ def _response_error_message(payload: dict[str, Any]) -> str:
     error = response.get("error") if isinstance(response.get("error"), dict) else payload.get("error")
     if isinstance(error, dict):
         return str(error.get("message") or error.get("code") or "response.failed")[:300]
-    return "response.failed"
+    return str(payload.get("message") or payload.get("code") or "response.failed")[:300]  # An "error" event's own.
 
 
 def _assistant_text_from_events(events: list[dict[str, Any]]) -> str:
@@ -715,7 +715,7 @@ def _tool_call_chunk_from_item(item: dict[str, Any], index: int) -> dict[str, An
     call_id = str(item.get("call_id") or item.get("id") or "").strip()
     if not name or not call_id:
         return None
-    arguments = item.get("arguments") or "{}"
+    arguments = "{}" if item.get("arguments") is None else item["arguments"]
     if not isinstance(arguments, str):
         arguments = _json_tool_arguments(arguments)
     return {"name": name, "args": arguments, "id": call_id, "index": index}

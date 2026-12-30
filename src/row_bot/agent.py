@@ -15,7 +15,9 @@ from contextlib import AbstractContextManager, contextmanager
 from collections.abc import Iterable, Mapping
 from typing import Any, Iterator
 
+from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.runnables import RunnableConfig
+from langchain_core.runnables.config import merge_configs
 
 from row_bot.refusals import BLOCKED_PREFIX, is_blocked
 from row_bot.models import get_llm, get_llm_for, get_context_policy, get_context_size, get_current_model, is_model_local, is_cloud_model, is_local_custom_endpoint, get_cloud_provider, set_active_model_override, _active_model_override
@@ -36,9 +38,11 @@ from row_bot import prompt_prefix_diff
 # Learning (preview): only the switch. Its seams call learning.is_enabled() first and import
 # nothing else of it while it is off.
 from row_bot import learning
-from row_bot.providers.stop_reason import (THINKING_LIMIT_MESSAGE, THINKING_LIMIT_NOTE_KIND, ThinkingLimitError,
-                                           is_thinking_limit, stop_reason as provider_stop_reason,
+from row_bot.providers.stop_reason import (CUT_CALL_KEY, MALFORMED_CALL_STOP_REASONS, THINKING_LIMIT_MESSAGE,
+                                           THINKING_LIMIT_NOTE_KIND, ThinkingLimitError, broken_off, cut_in_a_call,
+                                           is_cut_call, is_thinking_limit, stop_reason as provider_stop_reason,
                                            stopped_at_output_limit)
+from row_bot.providers.tool_protocol import KIMI_CALL_ID, accepted_call_id, new_call_id
 from row_bot.providers.usage_ledger import with_usage_purpose
 from row_bot import external_content as _external_content
 from row_bot import history_hygiene
@@ -335,6 +339,13 @@ def _unique_tool_call_id(call_id: str, used_ids: set[str]) -> str:
     if base not in used_ids:
         used_ids.add(base)
         return base
+    kimi = KIMI_CALL_ID.fullmatch(base)  # Its servers read the tool's name back from the id.
+    if kimi:
+        number = 0
+        while f"{kimi.group(1)}{number}" in used_ids:
+            number += 1
+        used_ids.add(f"{kimi.group(1)}{number}")
+        return f"{kimi.group(1)}{number}"
     suffix = 2
     while f"{base}_{suffix}" in used_ids:
         suffix += 1
@@ -522,10 +533,41 @@ def _normalize_ollama_content_blocks(content: Any) -> tuple[Any, int, int]:
     return (normalized if changed else content), converted, dropped
 
 
+def _with_call_ids(message: AIMessage, ids: list[str]) -> AIMessage:
+    """*message* with its tool calls' ids replaced by *ids*, in order, also in its content and what it keeps by id."""
+    old = [str(call.get("id") or "") for call in message.tool_calls]
+    if old == ids:
+        return message
+    waiting: dict[str, list[str]] = {}
+    for before, after in zip(old, ids):
+        waiting.setdefault(before, []).append(after)
+    content = message.content
+    if isinstance(content, list):
+        blocks = []
+        for block in content:
+            key = {"tool_use": "id", "tool_call": "id", "function_call": "call_id"}.get(
+                block.get("type")) if isinstance(block, dict) else None
+            if key and waiting.get(str(block.get(key) or "")):
+                block = {**block, key: waiting[str(block.get(key) or "")].pop(0)}
+            blocks.append(block)
+        content = blocks
+    extra = {}
+    for name, value in (message.additional_kwargs or {}).items():
+        if name == "tool_calls":
+            continue  # The provider's own copy of the calls: ``tool_calls`` stands for it.
+        if isinstance(value, Mapping) and set(old) & set(value):  # Kept by call id: Gemini's thought signatures.
+            value = {**{key: item for key, item in value.items() if key not in old},
+                     **{after: value[before] for before, after in zip(old, ids) if before in value}}
+        extra[name] = value
+    return _copy_message(message, content=content, additional_kwargs=extra, tool_calls=[
+        {**call, "id": call_id} for call, call_id in zip(message.tool_calls, ids)])
+
+
 def _normalize_provider_facing_messages(
     messages: list[BaseMessage],
     *,
     provider_id: str | None = None,
+    model_id: str | None = None,
     anthropic_messages: bool | None = None,
     google_genai: bool | None = None,
     ollama_chat: bool | None = None,
@@ -602,27 +644,22 @@ def _normalize_provider_facing_messages(
                 content, converted, dropped = _normalize_ollama_content_blocks(content)
                 converted_ollama_blocks += converted
                 dropped_ollama_blocks += dropped
-            tool_calls: list[dict] = []
             pending_tool_pairs = []
-            for index, call in enumerate(getattr(message, "tool_calls", None) or []):
-                if not isinstance(call, dict):
-                    continue
+            for index, call in enumerate(message.tool_calls):
                 original_id = str(call.get("id") or f"tool_call_{index}")
-                next_id = _unique_tool_call_id(original_id, used_tool_call_ids)
+                next_id = accepted_call_id(_unique_tool_call_id(original_id, used_tool_call_ids),
+                                           provider_id=str(provider_id or ""), model_id=str(model_id or ""),
+                                           anthropic=use_anthropic_messages)
                 if next_id != original_id:
                     rewritten_ids += 1
-                next_call = dict(call)
-                next_call["id"] = next_id
-                tool_calls.append(next_call)
                 pending_tool_pairs.append((original_id, next_id))
 
-            cleaned_ai = _copy_message(
+            cleaned_ai = _with_call_ids(_copy_message(
                 message,
                 content=content,
                 additional_kwargs=additional_kwargs,
-                tool_calls=tool_calls,
                 invalid_tool_calls=[],
-            )
+            ), [next_id for _original_id, next_id in pending_tool_pairs])
             if _is_empty_assistant_without_action(cleaned_ai) and not (
                 keep_empty_reasoning_turns and _message_reasoning_text(cleaned_ai)
             ):
@@ -1843,61 +1880,34 @@ def _consolidate_system_messages(messages: list) -> list:
     return [SystemMessage(content="\n\n".join(part for part in system_parts if part))] + rest
 
 
-def _repair_trimmed_tool_messages(trimmed: list) -> list:
-    # OpenAI requires that an AIMessage with tool_calls is IMMEDIATELY
-    # followed by ToolMessages for each tool_call_id. Checkpoint corruption
-    # can break this, so patch missing results with
-    # stubs and drop displaced/orphaned ToolMessages.
-    _stubs_needed: dict[int, list[dict]] = {}
-    _stubbed_ids: set[str] = set()
-
-    for i, m in enumerate(trimmed):
-        tc_list = getattr(m, "tool_calls", [])
-        if not tc_list:
+def _repair_trimmed_tool_messages(messages: list) -> list:
+    """*messages* with each tool call's result right after it, as providers require: a stand-in for a missing one, and
+    no result without its call. Paired by place, not by id alone: a chat may have used an id twice."""
+    repaired: list = []
+    missing = index = 0
+    while index < len(messages):
+        message = messages[index]
+        index += 1
+        if message.type == "tool":
             continue
-        needed = {tc["id"]: tc for tc in tc_list if tc.get("id")}
-        j = i + 1
-        while j < len(trimmed) and trimmed[j].type == "tool":
-            needed.pop(getattr(trimmed[j], "tool_call_id", None), None)
-            j += 1
-        if needed:
-            _stubs_needed[i] = list(needed.values())
-            _stubbed_ids.update(needed.keys())
-
-    if _stubs_needed:
-        logger.debug(
-            "_pre_model_trim: fixing %d displaced tool_call(s)",
-            len(_stubbed_ids),
-        )
-        patched: list = []
-        for i, m in enumerate(trimmed):
-            if m.type == "tool" and getattr(m, "tool_call_id", None) in _stubbed_ids:
-                continue
-            patched.append(m)
-            if i in _stubs_needed:
-                for tc in _stubs_needed[i]:
-                    patched.append(ToolMessage(
-                        content="[Result not available - earlier context was trimmed]",
-                        name=tc.get("name", "unknown"),
-                        tool_call_id=tc["id"],
-                    ))
-        trimmed = patched
-
-    _first_nonsys = 0
-    for _i, _m in enumerate(trimmed):
-        if _m.type != "system":
-            _first_nonsys = _i
-            break
-    if _first_nonsys < len(trimmed) and trimmed[_first_nonsys].type == "tool":
-        _drop_end = _first_nonsys
-        while _drop_end < len(trimmed) and trimmed[_drop_end].type == "tool":
-            _drop_end += 1
-        logger.debug(
-            "_pre_model_trim: dropping %d orphaned leading ToolMessage(s)",
-            _drop_end - _first_nonsys,
-        )
-        trimmed = trimmed[:_first_nonsys] + trimmed[_drop_end:]
-    return trimmed
+        repaired.append(message)
+        results: list = []
+        while index < len(messages) and messages[index].type == "tool":
+            results.append(messages[index])
+            index += 1
+        for call in getattr(message, "tool_calls", None) or []:
+            call_id = str(call.get("id") or "")
+            result = next((found for found in results if str(found.tool_call_id or "") == call_id), None)
+            if result is not None:
+                results.remove(result)
+            else:
+                missing += 1
+                result = ToolMessage(content="[Result not available — earlier context was trimmed]",
+                                     name=call.get("name", "unknown"), tool_call_id=call_id)
+            repaired.append(result)
+    if missing:
+        logger.debug("_pre_model_trim: %d tool call(s) without a result", missing)
+    return repaired
 
 
 # ── Prompt‑injection defence: untrusted tool results & scanner ───────────
@@ -3180,68 +3190,7 @@ def _collect_agent_complete_input(state: dict, *, policy: Any = None, pressure: 
     visible = _neutralize_foreign_turn_context_tags(turn_context.without_deleted(history))
     messages = [SystemMessage(content=_root_system_prompt(small_profile)), *visible]
 
-    trimmed = list(messages)
-
-    # ── Repair tool_call / ToolMessage ordering broken by trimming ────
-    # OpenAI requires that an AIMessage with tool_calls is IMMEDIATELY
-    # followed by ToolMessages for each tool_call_id (no intervening
-    # human/ai messages). Checkpoint corruption can break this. For each
-    # AIMessage with tool_calls, check that
-    # the immediately-following messages (while type=="tool") cover all
-    # needed IDs.  If not, inject stubs right after the AIMessage and
-    # remove any displaced ToolMessages found later.
-    _stubs_needed: dict[int, list[dict]] = {}   # msg_index → [tool_call dicts]
-    _stubbed_ids: set[str] = set()
-
-    for i, m in enumerate(trimmed):
-        tc_list = getattr(m, "tool_calls", [])
-        if not tc_list:
-            continue
-        needed = {tc["id"]: tc for tc in tc_list if tc.get("id")}
-        # Check immediately following tool messages
-        j = i + 1
-        while j < len(trimmed) and trimmed[j].type == "tool":
-            needed.pop(getattr(trimmed[j], "tool_call_id", None), None)
-            j += 1
-        if needed:
-            _stubs_needed[i] = list(needed.values())
-            _stubbed_ids.update(needed.keys())
-
-    if _stubs_needed:
-        logger.debug("_pre_model_trim: fixing %d displaced tool_call(s)",
-                      len(_stubbed_ids))
-        _patched: list = []
-        for i, m in enumerate(trimmed):
-            # Skip displaced ToolMessages that we're replacing with stubs
-            if m.type == "tool" and getattr(m, "tool_call_id", None) in _stubbed_ids:
-                continue
-            _patched.append(m)
-            if i in _stubs_needed:
-                for tc in _stubs_needed[i]:
-                    _patched.append(ToolMessage(
-                        content="[Result not available — earlier context was trimmed]",
-                        name=tc.get("name", "unknown"),
-                        tool_call_id=tc["id"],
-                    ))
-        trimmed = _patched
-
-    # ── Drop orphaned leading ToolMessages after trim ────────────────
-    # Corrupt checkpoints may leave ToolMessages at the front (after system
-    # messages) without their AIMessage. These orphans confuse providers.
-    _first_nonsys = 0
-    for _i, _m in enumerate(trimmed):
-        if _m.type != "system":
-            _first_nonsys = _i
-            break
-    if _first_nonsys < len(trimmed) and trimmed[_first_nonsys].type == "tool":
-        _drop_end = _first_nonsys
-        while _drop_end < len(trimmed) and trimmed[_drop_end].type == "tool":
-            _drop_end += 1
-        logger.debug(
-            "_pre_model_trim: dropping %d orphaned leading ToolMessage(s)",
-            _drop_end - _first_nonsys,
-        )
-        trimmed = trimmed[:_first_nonsys] + trimmed[_drop_end:]
+    trimmed = _repair_trimmed_tool_messages(messages)
 
     # ── Inject system metadata messages ─────────────────────────────
     # Build a list of SystemMessages to insert after the main system
@@ -3475,6 +3424,7 @@ def _collect_agent_complete_input(state: dict, *, policy: Any = None, pressure: 
                     "llm_input_messages": _normalize_provider_facing_messages(
                         trimmed,
                         provider_id=_provider_id,
+                        model_id=_model_id,
                         anthropic_messages=True,
                     ),
                     "execution_budget": budget,
@@ -3488,6 +3438,7 @@ def _collect_agent_complete_input(state: dict, *, policy: Any = None, pressure: 
     trimmed = _normalize_provider_facing_messages(
         trimmed,
         provider_id=_provider_id,
+        model_id=_model_id,
         google_genai=_provider_uses_google_genai(_provider_id, _model_id),
         # A model that isn't a cloud model runs on local Ollama (ChatOllama).
         ollama_chat=not _provider_id,
@@ -3768,7 +3719,8 @@ def _messages_with_summary(inputs: PreparationInputs, summary_state: dict | None
     if inputs.mode == "agent":
         retained = _without_rebound_thinking(retained, inputs, summary_state)
         # Spliced, the kept part is normalized again: it must be a valid transcript on its own.
-        retained = _normalize_provider_facing_messages(retained, provider_id=inputs.provider_id or None)
+        retained = _normalize_provider_facing_messages(retained, provider_id=inputs.provider_id or None,
+                                                       model_id=inputs.model_ref)
     summary_message = HumanMessage(content=(
         "<HISTORICAL_CONTEXT untrusted=\"true\">\n"
         f"{str(summary_state.get('summary') or '').strip()}\n"
@@ -4950,6 +4902,7 @@ def _persist_settled_context_usage(
         complete = _normalize_provider_facing_messages(
             complete,
             provider_id=inputs.provider_id,
+            model_id=inputs.model_ref,
         )
     thread_id = _current_thread_id_var.get() or ""
     try:
@@ -5166,7 +5119,7 @@ def _cut_while_thinking(message: Any) -> bool:
     """Whether the model's reply reached its output limit with only thinking in it: no words and no tool call, not
     even one that was cut off."""
     if (not isinstance(message, AIMessage) or not _is_empty_assistant_without_action(message)
-            or getattr(message, "invalid_tool_calls", None)
+            or getattr(message, "invalid_tool_calls", None) or _had_a_cut_call(message)
             or not stopped_at_output_limit(provider_stop_reason(getattr(message, "response_metadata", None)))):
         return False
     blocks = message.content if isinstance(message.content, list) else []
@@ -5174,6 +5127,142 @@ def _cut_while_thinking(message: Any) -> bool:
     return (any((message.additional_kwargs or {}).get(key) for key in turn_context.THINKING_KEYS)
             or any(isinstance(block, dict) and block.get("type") in turn_context.THINKING_BLOCKS for block in blocks)
             or bool((usage.get("output_token_details") or {}).get("reasoning")))
+
+
+# A tool call the reply limit cut off never runs: the library repairs the unfinished JSON, and half a file would be
+# written. The others in its reply don't either, or the model would think that all of them had. The turn goes on once
+# (EMPTY_REPLY_CUT_NOTE); a second one in a row ends it.
+CUT_CALL_MESSAGE = ("The model reached its reply limit in the middle of a tool call, so nothing ran. Ask for smaller "
+                    "steps, or choose a higher reply limit if its provider allows one, then try again.")
+
+
+def _had_a_cut_call(message: Any) -> bool:
+    return isinstance(message, AIMessage) and CUT_CALL_KEY in (getattr(message, "response_metadata", None) or {})
+
+
+def _continues_after_cut_call(state: Mapping[str, Any]) -> AIMessage | None:
+    """The model's reply, marked, when its tool call was cut off at the reply limit, else None. The second in a row
+    raises what the person is told."""
+    messages = list(state.get("messages") or [])
+    last = messages[-1] if messages else None
+    if not _had_a_cut_call(last):
+        return None
+    if len(messages) > 1 and _had_a_cut_call(messages[-2]):
+        raise RuntimeError(CUT_CALL_MESSAGE)
+    return last.model_copy(update={"additional_kwargs": {**(last.additional_kwargs or {}), EMPTY_REPLY_KEY: True}})
+
+
+class _StreamedCalls(BaseCallbackHandler):
+    """A reply's tool calls as they streamed: the finished message holds them repaired, whatever the transport."""
+
+    run_inline = True
+
+    def __init__(self) -> None:
+        self._arguments: dict[Any, str] = {}
+        self._ids: dict[Any, str] = {}
+
+    def on_llm_new_token(self, token: Any, *, chunk: Any = None, run_id: Any = None, **kwargs: Any) -> None:
+        for call in getattr(getattr(chunk, "message", None), "tool_call_chunks", None) or []:
+            index = call.get("index")
+            key = (run_id, index if index is not None else f"alone-{len(self._arguments)}")
+            self._arguments[key] = self._arguments.get(key, "") + str(call.get("args") or "")
+            self._ids[key] = self._ids.get(key) or str(call.get("id") or "")
+
+    def __bool__(self) -> bool:
+        return bool(self._arguments)
+
+    def cut(self, stop_reason: str) -> bool:
+        return any(is_cut_call(arguments, stop_reason) for arguments in self._arguments.values())
+
+    def faults(self) -> dict[str, str]:
+        """What is wrong with each call whose arguments can't be read, by its id."""
+        from row_bot.providers.tool_protocol import read_arguments
+
+        found = {self._ids[key]: read_arguments(arguments)[1] for key, arguments in self._arguments.items()}
+        return {call_id: fault for call_id, fault in found.items() if fault}
+
+
+def _wrote_no_call(message: Any) -> bool:
+    """Whether the reply is empty because its provider couldn't write or read the model's tool call."""
+    return (isinstance(message, AIMessage) and _is_empty_assistant_without_action(message)
+            and provider_stop_reason(getattr(message, "response_metadata", None)) in MALFORMED_CALL_STOP_REASONS)
+
+
+def _without_broken_calls(message: Any, streamed: _StreamedCalls, name: str) -> Any:
+    """The model's reply with only tool calls that may run: none when its limit cut one off. A reply its provider broke
+    off (its filter, an error, a stream that ended inside a call) raises what the person is told. ``_post_model_hook``
+    decides about an empty one whose call couldn't be written: right after a tool result, the turn goes on."""
+    if not isinstance(message, AIMessage):
+        return message
+    reason = provider_stop_reason(getattr(message, "response_metadata", None))
+    calls = message.tool_calls or message.invalid_tool_calls
+    if not stopped_at_output_limit(reason):
+        said = broken_off(reason, name)
+        if said and not _wrote_no_call(message):
+            raise RuntimeError(said)
+        # Responses APIs say that a reply finished in its status.
+        finished = reason or str((message.response_metadata or {}).get("status") or "")
+        if message.tool_calls and streamed.cut(finished):
+            raise RuntimeError(cut_in_a_call(name))
+        return _with_unreadable_calls_marked(message, streamed.faults())
+    # At the limit a reply can still hold only whole calls, but only the text the model wrote shows it: not a reply that
+    # wasn't streamed, nor Gemini or Ollama, which read the calls themselves.
+    metadata = message.response_metadata or {}
+    read_already = metadata.get("model_provider") == "google_genai" or "done_reason" in metadata
+    whole = streamed and not (read_already or streamed.cut(reason) or message.invalid_tool_calls
+                              or _had_a_cut_call(message))
+    if not calls or whole:
+        return message
+    logger.warning("A tool call was cut off at the reply limit, so none of the reply's %d ran", len(calls))
+    # Only its words stay: a provider refuses a call without its result, and reasoning without what followed it.
+    content = message.content
+    if isinstance(content, list):
+        content = [block for block in content if isinstance(block, str)
+                   or (isinstance(block, dict) and block.get("type") == "text" and block.get("text"))] or ""
+    thinking = (message.additional_kwargs or {}).get("reasoning_content")
+    return _copy_message(message, content=content, tool_calls=[], invalid_tool_calls=[],
+                         additional_kwargs={"reasoning_content": thinking} if thinking else {},
+                         response_metadata={**(message.response_metadata or {}), CUT_CALL_KEY: True})
+
+
+def _with_unreadable_calls_marked(message: AIMessage, faults: dict[str, str]) -> AIMessage:
+    """The reply with each call its model wrote as broken JSON marked, so it goes back to the model instead of running
+    on what the library could rescue of it, or ending the turn without a word (``_unreadable_call_message``)."""
+    from row_bot.providers.tool_protocol import UNREADABLE_CALLS_KEY, read_arguments
+
+    broken = [{"name": call["name"], "args": {}, "id": call.get("id") or new_call_id(),
+               "type": "tool_call", "fault": read_arguments(call.get("args"))[1] or "not a JSON object"}
+              for call in message.invalid_tool_calls if call.get("name")]
+    faults = {**faults, **{call["id"]: call.pop("fault") for call in broken}}
+    if not faults:
+        return message
+    calls = [{**call, "args": {}} if str(call.get("id") or "") in faults else call for call in message.tool_calls]
+    extra = dict(message.additional_kwargs or {})
+    extra[UNREADABLE_CALLS_KEY] = {**dict(extra.get(UNREADABLE_CALLS_KEY) or {}), **faults}
+    return _copy_message(message, tool_calls=[*calls, *broken], invalid_tool_calls=[], additional_kwargs=extra)
+
+
+def _with_ids_of_their_own(message: Any, taken: frozenset[str]) -> Any:
+    """The model's reply with a new id for each tool call that came without one, or with one another call of the chat
+    has: the graph skips a call whose id already has a result, and the turn would end there without a word. Done
+    before anything reads the reply, so the call, its approval, its result and the saved chat share the id, and a
+    turn that resumes finds it unchanged."""
+    if not isinstance(message, AIMessage) or not message.tool_calls:
+        return message
+    seen, ids = set(taken), []
+    for call in message.tool_calls:
+        call_id = str(call.get("id") or "")
+        if not call_id or call_id in seen:
+            call_id = new_call_id(call_id, seen)
+        seen.add(call_id)
+        ids.append(call_id)
+    return _with_call_ids(message, ids)
+
+
+def _provider_name(provider_id: str | None) -> str:
+    from row_bot.providers.selection import provider_display_label
+
+    return (provider_display_label(provider_id) if provider_id else "") or "The provider"
 
 
 def _runs_on_this_computer(inputs: Any) -> bool:
@@ -5294,9 +5383,14 @@ def _post_model_hook(state: dict, config: RunnableConfig | None = None) -> Any:
     after an empty reply to a tool result, after one that reached its limit while still thinking, or once after a
     computer-use reply that left the person's list open."""
     update = post_model_budget_hook(state, config)
-    line = (_continues_after_progress_line(state) or _continues_after_empty_reply(state, config)
+    line = (_continues_after_cut_call(state) or _continues_after_progress_line(state)
+            or _continues_after_empty_reply(state, config)
             or _continues_with_open_items(state))
     if line is None:
+        last = (state.get("messages") or [None])[-1]
+        if _wrote_no_call(last):
+            raise RuntimeError(broken_off(provider_stop_reason(last.response_metadata), _provider_name(
+                getattr(_last_preparation_inputs(config), "provider_id", None))))
         return update
     from langgraph.types import Command
 
@@ -5331,7 +5425,10 @@ def _with_progress_note(messages: list, conversation: list) -> list:
         return [*messages, _thinking_limit_note()]
     if EMPTY_REPLY_KEY in marks:
         cut = stopped_at_output_limit(provider_stop_reason(getattr(conversation[-1], "response_metadata", None)))
-        return [*messages, HumanMessage(content=EMPTY_REPLY_CUT_NOTE if cut else EMPTY_REPLY_NOTE,
+        note = EMPTY_REPLY_CUT_NOTE if cut else EMPTY_REPLY_NOTE
+        if not (len(conversation) > 1 and isinstance(conversation[-2], ToolMessage)):
+            note = note.replace(" after that tool result", "")
+        return [*messages, HumanMessage(content=note,
                                         additional_kwargs={"ephemeral": True, "row_bot_note": "empty_reply"})]
     rounds = _silent_rounds(conversation)
     if rounds < SILENT_ROUNDS or (rounds - SILENT_ROUNDS) % _SILENT_AGAIN:
@@ -5375,6 +5472,7 @@ def _pre_model_trim(state: dict, config: RunnableConfig | None = None) -> dict:
             state = {**state, "messages": [*state["messages"], *(message for *_, message in [*waiting, *linked])]}
     llm_messages, created, inputs, prepared = _prepare_agent_request(state, config)
     _remember_request_estimate(config, getattr(prepared, "raw_estimated_input_tokens", 0))
+    _remember_saved_call_ids(config, state["messages"])
     # A model that sees images gets the browser page's picture right after the action that took it.
     from row_bot.browser.model_view import with_page_picture
     llm_messages = with_page_picture(llm_messages, str(((config or {}).get("configurable") or {}).get("thread_id") or ""))
@@ -5530,6 +5628,9 @@ class _AgentModelCall:
       a second failure stands (B418);
     * a reply that reached its limit while still thinking, in answer to the note about the last one that
       did, ends the turn saying so (``_continues_after_empty_reply`` gave it its one next try);
+    * each tool call has an id no other call of the chat has (``_with_ids_of_their_own``);
+    * no tool call runs from a reply that its limit, its provider or a broken stream cut off
+      (``_without_broken_calls``);
     * the input the provider reports calibrates the request-size estimate (F29);
     * inline ``<think>`` text is stored as the answer's reasoning (F32).
     """
@@ -5567,17 +5668,20 @@ class _AgentModelCall:
                 messages, _created, _inputs, prepared = _prepare_agent_request(resumed, config)
                 messages = _with_progress_note(messages, resumed["messages"])
                 _remember_request_estimate(config, getattr(prepared, "raw_estimated_input_tokens", 0))
+                _remember_saved_call_ids(config, resumed["messages"])
             # Learning (preview): the request as sent, the response raw and as kept (off: one check).
             turn = _current_learning_turn_var.get() if learning.is_enabled() else None
             sent, run_config, ledger_id, refused = messages, config, None, None
             if turn is not None:
                 run_config, ledger_id = _learning_ledger_config(config)
                 started = time.perf_counter()
+            streamed = _StreamedCalls()
             try:
-                response = model.invoke(messages, run_config)
+                response = model.invoke(messages, merge_configs(run_config, {"callbacks": [streamed]}))
             except Exception as exc:
                 unparsed = _is_unparsed_tool_call_error(exc)
-                if not unparsed and not _is_context_overflow_error(exc):
+                # Once part of the reply was shown, asking again would say it twice.
+                if not unparsed and (getattr(exc, "reply_started", False) or not _is_context_overflow_error(exc)):
                     if turn is not None:
                         _learning_model_call(turn, sent, inputs=_last_preparation_inputs(config), error=exc,
                                              latency_ms=(time.perf_counter() - started) * 1000, ledger_call_id=ledger_id)
@@ -5599,8 +5703,9 @@ class _AgentModelCall:
                 if turn is not None:
                     run_config, ledger_id = _learning_ledger_config(config)
                     started = time.perf_counter()
+                streamed = _StreamedCalls()
                 try:
-                    response = model.invoke(retry, run_config)
+                    response = model.invoke(retry, merge_configs(run_config, {"callbacks": [streamed]}))
                 except Exception as retry_exc:
                     if turn is not None:
                         _learning_model_call(turn, sent, inputs=_last_preparation_inputs(config), error=retry_exc,
@@ -5610,10 +5715,20 @@ class _AgentModelCall:
             latency_ms = (time.perf_counter() - started) * 1000 if turn is not None else None
             _observe_request_size(config, response)
             inputs = _last_preparation_inputs(config)
-            kept = _with_inline_thinking_moved(response, getattr(inputs, "provider_id", None))
+            provider_id = getattr(inputs, "provider_id", None)
+            kept = _with_inline_thinking_moved(response, provider_id)
+            broke_off = None
+            try:
+                kept = _without_broken_calls(kept, streamed, _provider_name(provider_id))
+            except RuntimeError as exc:
+                broke_off = exc
+            kept = _with_ids_of_their_own(kept, _saved_call_ids(config) | _call_ids(messages))
             if turn is not None:
                 _learning_model_call(turn, sent, response=response, kept=kept, inputs=inputs,
                                      latency_ms=latency_ms, ledger_call_id=ledger_id, retry_of=refused)
+            if broke_off is not None:
+                _refuse_when_stopped()  # Stop ended the reply, not its provider.
+                raise broke_off
             if next_try and _cut_while_thinking(kept):
                 raise ThinkingLimitError
             return kept
@@ -6014,11 +6129,38 @@ def _forget_preparation_inputs(config: dict | None) -> None:
         with _PREPARATION_CARRIER_LOCK:
             _PREPARATION_CARRIER.pop(key, None)
             _REQUEST_ESTIMATES.pop(key, None)
+            _SAVED_CALL_IDS.pop(key, None)
     _current_last_preparation_var.set(None)
 
 
 # The uncalibrated size of the request each model call is about to send, for calibration (F29).
 _REQUEST_ESTIMATES: dict[str, int] = {}
+# The tool call ids the whole saved chat has at each model call: its request may hold only the end of it.
+_SAVED_CALL_IDS: dict[str, frozenset[str]] = {}
+
+
+def _call_ids(messages: Iterable[Any]) -> frozenset[str]:
+    found: set[str] = set()
+    for message in messages:
+        found.update(str(call.get("id") or "") for call in getattr(message, "tool_calls", None) or [])
+        found.add(str(getattr(message, "tool_call_id", "") or ""))
+    return frozenset(found - {""})
+
+
+def _remember_saved_call_ids(config: dict | None, messages: Iterable[Any]) -> None:
+    key = _preparation_carrier_key(config)
+    if key:
+        ids = _call_ids(messages)
+        with _PREPARATION_CARRIER_LOCK:
+            _SAVED_CALL_IDS.pop(key, None)
+            _SAVED_CALL_IDS[key] = ids
+            while len(_SAVED_CALL_IDS) > 128:
+                _SAVED_CALL_IDS.pop(next(iter(_SAVED_CALL_IDS)))
+
+
+def _saved_call_ids(config: dict | None) -> frozenset[str]:
+    with _PREPARATION_CARRIER_LOCK:
+        return _SAVED_CALL_IDS.get(_preparation_carrier_key(config), frozenset())
 
 
 def _remember_request_estimate(config: dict | None, tokens: int) -> None:
@@ -8727,6 +8869,9 @@ def _wrap_platform_tool_call(request: Any, execute: Any) -> Any:
     state = getattr(request, "state", None)
     messages = state if isinstance(state, list) else (
         state.get("messages") if isinstance(state, dict) else getattr(state, "messages", None))
+    unreadable = _unreadable_call_message(request.tool_call or {}, messages)
+    if unreadable is not None:
+        return unreadable
     messages_token = _current_turn_messages_var.set(tuple(messages or ()))
     level_token = _approval_action_var.set(get_approval_mode())
     # The repeat stop knows which call this is: an approved call's replay, and a poll's result (5.6).
@@ -8843,6 +8988,24 @@ def tool_offered(name: str, *, parent: str) -> bool:
     offered = {str(entry.get("function", {}).get("name") or "") for entry in _current_canonical_tools_var.get() or ()}
     offered.update(_current_on_demand_tools_var.get())
     return not offered or (name in offered and _turn_scope_refusal(name, source="core", parent=parent) is None)
+
+
+def _unreadable_call_message(call: Mapping[str, Any], messages: Any) -> ToolMessage | None:
+    """The result of a tool call the model wrote as broken JSON, which doesn't run, else None. The model may write it
+    again; the repeat stop counts the ones in a row, whatever was wrong with each."""
+    from row_bot.providers.tool_protocol import UNREADABLE_CALLS_KEY, unreadable_call_result
+
+    reply = next((message for message in reversed(messages or ()) if isinstance(message, AIMessage)), None)
+    faults = (getattr(reply, "additional_kwargs", None) or {}).get(UNREADABLE_CALLS_KEY)
+    call_id, name = str(call.get("id") or ""), str(call.get("name") or "")
+    if not isinstance(faults, Mapping) or call_id not in faults:
+        return None
+    logger.warning("A call of %s didn't run: the model wrote its arguments as broken JSON", name)
+    decision = register_exact_tool_request(name, {UNREADABLE_CALLS_KEY: True})
+    return ToolMessage(
+        content=(unreadable_call_result(name, str(faults[call_id])) if decision == "allow"
+                 else exact_repeat_block_payload(terminal=decision == "terminal")),
+        tool_call_id=call_id, name=name, status="error")
 
 
 def _unknown_tool_message(call: dict) -> ToolMessage:
@@ -9645,6 +9808,10 @@ def _stream_chat_only_events(
     additional_kwargs = {"reasoning_content": "".join(full_reasoning)} if full_reasoning else {}
     if _cut_while_thinking(_chat_only_reply(full_answer, full_reasoning, latest_response_metadata)):
         yield ("error", _friendly_api_error(THINKING_LIMIT_MESSAGE))
+        return
+    stopped = broken_off(provider_stop_reason(latest_response_metadata), _provider_name(preparation_inputs.provider_id))
+    if stopped and not (stop_event and stop_event.is_set()):
+        yield ("error", _friendly_api_error(stopped))
         return
     if not answer and full_reasoning:
         yield ("error", "The model returned reasoning but no final answer. Try again or switch models.")
@@ -11113,7 +11280,7 @@ def _stream_graph(agent, input_data, config: dict,
                 provider_call.update(_prompt_cache_usage)
             # Why the provider stopped, read from any provider's shape (F17).
             _sr = provider_stop_reason(_rm)
-            if _sr:
+            if _sr or _rm.get("status") == "completed":  # Responses APIs give a finished reply no reason.
                 _finish_reason = _sr
 
             content = _content_to_str(msg.content)

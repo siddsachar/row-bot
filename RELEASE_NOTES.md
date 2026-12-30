@@ -484,6 +484,13 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   one marked **Over the internet**, Row-Bot no longer treats its models as private.
 - **Claude's sign-in finishes on Windows** - signing in to Claude through Claude Code no longer keeps showing as in
   progress after it has worked.
+- **A reply that breaks off says so** - when a provider reports an error in the middle of a reply, or its content filter
+  stops it, the chat keeps what was written and says why it ended, instead of showing half an answer as if it were
+  finished. A tool call cut in half never runs, so a file is never saved half written: the model is asked once to carry
+  on in smaller steps. One the model wrote wrongly goes back to it to write again.
+- **No tool call is skipped** - with servers that give tool calls no id, or the same one again, Row-Bot could leave out
+  the second call and stop without a word. The chat then didn't open again, and each new message in it failed. Now every
+  call runs, and such chats open and go on.
 - **What Ollama has installed can be chosen at once** - models Ollama has on this computer are in every model picker
   as soon as Row-Bot finds them, without pressing **Refresh**.
 - **Slow local servers are still found** - an Ollama or other server on this computer that takes a moment to list its

@@ -1370,10 +1370,11 @@ def test_openai_compatible_transport_recovers_reasoning_text_tool_call():
     assert tool_chunks[0].tool_call_chunks == [{
         "name": "row_bot_status",
         "args": '{"category": "tools"}',
-        "id": "text_call_0",
+        "id": tool_chunks[0].tool_call_chunks[0]["id"],
         "index": 0,
         "type": "tool_call_chunk",
     }]
+    assert tool_chunks[0].tool_call_chunks[0]["id"].startswith("text_call_")
 
 
 def test_openai_compatible_transport_filters_recovered_unknown_tool_when_schemas_supplied():
@@ -1576,9 +1577,10 @@ def test_openai_compatible_transport_recovers_visible_text_tool_call_without_lea
     assert result.tool_calls == [{
         "name": "calculate",
         "args": {"expression": "19 * 23"},
-        "id": "text_call_0",
+        "id": result.tool_calls[0]["id"],
         "type": "tool_call",
     }]
+    assert result.tool_calls[0]["id"].startswith("text_call_")
 
 
 def test_openai_compatible_transport_dedupes_streamed_visible_text_tool_calls():
