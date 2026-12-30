@@ -3471,6 +3471,63 @@ it('uses NiceGUI friendly research-tool labels and owner order', () => {
   expect(screen.queryByText('web_search')).not.toBeInTheDocument();
 });
 
+describe('SearchApi search, which needs a key', () => {
+  const tool = (tool_id: string, enabled: boolean, name?: string) => ({
+    tool_id,
+    label: tool_id,
+    available: true,
+    enabled,
+    configured_fields: [],
+    credentials: name
+      ? [
+          {
+            label: `${tool_id} key`,
+            name,
+            configured: tool_id === 'web_search',
+            source: 'none',
+            fingerprint: '',
+          },
+        ]
+      : [],
+  });
+  const row = (enabled: boolean, youcom: boolean, tavily: boolean) => {
+    mutation.page = 'tools';
+    render(
+      <ToolConfigurationSnapshot
+        snapshot={{
+          ...snapshot.tools,
+          items: [
+            tool('searchapi_search', enabled, 'SEARCHAPI_API_KEY'),
+            tool('youcom_search', youcom),
+            tool('web_search', tavily, 'TAVILY_API_KEY'),
+          ],
+        }}
+        mutation={mutation}
+      />,
+    );
+    return screen
+      .getByLabelText('Enable SearchApi search')
+      .closest<HTMLElement>('.settings-row')!;
+  };
+
+  it('asks for the key', () => {
+    const item = row(false, true, true);
+    expect(item).toHaveTextContent('Needs a key');
+    expect(item).not.toHaveTextContent('Row-Bot asks it first');
+    fireEvent.click(within(item).getByRole('button', { name: 'Add key' }));
+    expect(
+      within(item).getByRole('button', { name: 'Add searchapi_search key' }),
+    ).toBeVisible();
+  });
+
+  it.each([
+    [true, true, 'Tavily web search is on too'],
+    [true, false, 'You.com search is on too'],
+  ])('names the service asked before it', (youcom, tavily, said) => {
+    expect(row(true, youcom, tavily)).toHaveTextContent(said);
+  });
+});
+
 describe('You.com search, whose key is optional', () => {
   const row = (
     key: Partial<{ configured: boolean; refused: boolean }> = {},
@@ -3875,6 +3932,22 @@ it.each<SettingsLeafId>([
                 label: 'You.com API key',
                 name: 'YDC_API_KEY',
                 optional: true,
+                configured: false,
+                source: '',
+                fingerprint: '',
+              },
+            ],
+          },
+          {
+            tool_id: 'searchapi_search',
+            label: 'SearchApi Search',
+            available: true,
+            enabled: false,
+            configured_fields: [],
+            credentials: [
+              {
+                label: 'SearchApi API key',
+                name: 'SEARCHAPI_API_KEY',
                 configured: false,
                 source: '',
                 fingerprint: '',

@@ -1548,7 +1548,8 @@ _TOOL_ROWS = {
     "mcp": ("apps", "Apps", ""),
     "memory": ("knowledge", "Memory & documents", ""),
     **{name: ("tools", "Tools", "search-tools")
-       for name in ("web_search", "youcom_search", "duckduckgo", "wolfram_alpha", "arxiv", "wikipedia", "youtube")},
+       for name in ("web_search", "youcom_search", "searchapi_search", "duckduckgo", "wolfram_alpha", "arxiv",
+                    "wikipedia", "youtube")},
 }
 
 
@@ -1560,6 +1561,7 @@ _OFF_MEANS = {
 # What turning a tool on sends elsewhere, on its card: said before the person agrees.
 _ON_MEANS = {
     "youcom_search": " Web searches then go to You.com: with your You.com key if you saved one, else to its free service.",
+    "searchapi_search": " Web searches then go to SearchApi, with your SearchApi key.",
 }
 # What the model tells the person comes from here, not from its own guess.
 MEMORY_TURNED_OFF = (

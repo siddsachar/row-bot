@@ -6911,6 +6911,7 @@ export function ToolConfigurationSnapshot({
     wikipedia: BookOpen,
     wolfram_alpha: Sigma,
     youcom_search: Search,
+    searchapi_search: Search,
     youtube: Play,
   };
   const toolPresentation: Record<
@@ -6964,6 +6965,12 @@ export function ToolConfigurationSnapshot({
       order: 6,
       description: 'Search videos and retrieve available transcripts.',
     },
+    searchapi_search: {
+      label: 'SearchApi search',
+      order: 7,
+      description: 'Search Google with your own SearchApi key.',
+      setupUrl: 'https://www.searchapi.io/',
+    },
   };
   const [keysOpen, setKeysOpen] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -6993,6 +7000,10 @@ export function ToolConfigurationSnapshot({
       tool.enabled &&
       tool.credentials.every((credential) => credential.configured),
   );
+  const youcomOn = snapshot.items.some(
+    (tool) =>
+      tool.tool_id === 'youcom_search' && tool.available && tool.enabled,
+  );
   const toolList = (expanded = false) => (
     <>
       {tools.map((tool) => {
@@ -7006,8 +7017,15 @@ export function ToolConfigurationSnapshot({
         const refusedKey = tool.credentials.some(
           (credential) => credential.refused,
         );
-        const waits =
-          tool.tool_id === 'youcom_search' && tool.enabled && tavilyFirst;
+        const askedFirst =
+          !tool.enabled ||
+          !['youcom_search', 'searchapi_search'].includes(tool.tool_id)
+            ? undefined
+            : tavilyFirst
+              ? 'Tavily web search'
+              : tool.tool_id === 'searchapi_search' && youcomOn
+                ? 'You.com search'
+                : undefined;
         const keysShown = expanded || keysOpen.has(tool.tool_id);
         const showKeys = (open: boolean) =>
           setKeysOpen((current) => {
@@ -7030,7 +7048,7 @@ export function ToolConfigurationSnapshot({
             icon={<ToolIcon size={16} aria-hidden />}
             tone="neutral"
             label={tool.displayLabel}
-            help={`${tool.description}${waits ? ' Tavily web search is on too, and Row-Bot asks it first.' : ''}${tool.configured_fields.length ? ` · ${tool.configured_fields.length} configured fields` : ''}`}
+            help={`${tool.description}${askedFirst ? ` ${askedFirst} is on too, and Row-Bot asks it first.` : ''}${tool.configured_fields.length ? ` · ${tool.configured_fields.length} configured fields` : ''}`}
             status={
               !tool.available ? (
                 <StatusLine tone="warning">Unavailable</StatusLine>
@@ -7102,7 +7120,8 @@ export function ToolConfigurationSnapshot({
                   {tool.credentials.map((credential) =>
                     tool.tool_id === 'web_search' ||
                     tool.tool_id === 'wolfram_alpha' ||
-                    tool.tool_id === 'youcom_search' ? (
+                    tool.tool_id === 'youcom_search' ||
+                    tool.tool_id === 'searchapi_search' ? (
                       <SecretSetting
                         key={credential.name}
                         mutation={mutation}

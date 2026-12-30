@@ -52,6 +52,7 @@ _SEARCH_TOOL_PRESENTATION = {
     "web_search": "Tavily web search",
     "duckduckgo": "DuckDuckGo",
     "youcom_search": "You.com search",
+    "searchapi_search": "SearchApi search",
     "wolfram_alpha": "Wolfram Alpha",
     "arxiv": "arXiv",
     "wikipedia": "Wikipedia",
@@ -61,6 +62,7 @@ _TOOL_CREDENTIALS = {
     "web_search": (("Tavily API Key", "TAVILY_API_KEY"),),
     "wolfram_alpha": (("Wolfram Alpha App ID", "WOLFRAM_ALPHA_APPID"),),
     "youcom_search": (("You.com API key", "YDC_API_KEY"),),
+    "searchapi_search": (("SearchApi API key", "SEARCHAPI_API_KEY"),),
 }
 _OPTIONAL_KEYS = {"YDC_API_KEY"}  # The tool works without it.
 _WHISPER_OPTIONS = {

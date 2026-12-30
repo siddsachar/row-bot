@@ -36,6 +36,7 @@ _OTHER_KEY_NAMES = frozenset({"GITHUB_TOKEN", "GH_TOKEN", "NGROK_AUTHTOKEN"})
 API_KEY_DEFINITIONS = {
     "Tavily": "TAVILY_API_KEY",
     "You.com": "YDC_API_KEY",
+    "SearchApi": "SEARCHAPI_API_KEY",
 }
 
 # Telegram Bot credentials – stored the same way but managed
