@@ -5049,7 +5049,9 @@ def _prepare_agent_request(
         inputs = _collect_agent_preparation_inputs(state, config)
         prepared = _prepare_with_compaction(inputs)
     # The turn context travels in the user turn it follows (see turn_context.merge_into_preceding).
-    llm_messages = turn_context.merge_into_preceding(prepared.messages)
+    from row_bot.tools.discovery import without_repeated_searches
+
+    llm_messages = without_repeated_searches(turn_context.merge_into_preceding(prepared.messages))
     llm_messages = _with_conversation_cache_request(
         llm_messages,
         model_ref=str(getattr(inputs, "model_ref", "") or ""),

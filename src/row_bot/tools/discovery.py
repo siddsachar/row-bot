@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, OrderedDict
 import contextvars
 import copy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import hashlib
 import inspect
 import json
 import logging
 import math
 import re
+import threading
 from typing import Any, Callable, Mapping, Sequence
 
 from langchain_core.runnables import RunnableConfig
@@ -305,6 +306,18 @@ def _json_result(value: Mapping[str, Any]) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
 
 
+@dataclass
+class _TurnSearches:
+    """One turn's searches: the tools they found, how many found a new one, the apps whose tools they listed."""
+
+    found: set[str] = field(default_factory=set)
+    new: int = 0
+    families: set[str] = field(default_factory=set)
+
+
+_TURNS_KEPT = 64
+
+
 def _names_old_name(query: str, old: str) -> bool:
     """Whether *query* names the tool *old*: each of its words, a long one even inside another ("youtube
     transcripts" names youtube_transcript), a short one as a word of its own."""
@@ -314,15 +327,72 @@ def _names_old_name(query: str, old: str) -> bool:
     return all(part in joined if len(part) >= 4 else part in words for part in old.lower().split("_") if part)
 
 
-def _call_next(found: Sequence[ExternalToolRecord], *, again: bool) -> str:
-    """How to call what a search found: Row-Bot's own tools run by name, an app's through tool_invoke."""
-    first = found[0]
-    how = (f"{first.name}(...) by its name" if first.source == "core"
+def _call_next(first: ExternalToolRecord, *, bound: bool, again: bool) -> str:
+    """How to call what a search found, the way that is in the model's tool list: a tool it has by its name, any
+    other through tool_invoke. Told to call one by a name that isn't in its list, a qwen3.8:27b run searched 26
+    times instead."""
+    how = (f"{first.name}(...) by its name" if bound
            else f'tool_invoke(name="{first.name}", arguments={{...}})')
     if again:
-        return (f"You ran this search already and it finds the same tools: don't search again. Call the one "
-                f"that fits now, as in {how}, with the arguments its input_schema above takes.")
+        return (f"Your searches found these tools already: don't search again. Call the one that fits now, as in "
+                f"{how}, with the arguments its input_schema takes.")
     return f"Call the one that fits now, as in {how}, with the arguments its input_schema takes."
+
+
+def found_names(content: Any) -> set[str]:
+    """Tool names a ``tool_search`` result found (its JSON, fenced or not)."""
+
+    text = content if isinstance(content, str) else json.dumps(content, default=str)
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end <= start:
+        return set()
+    try:
+        value = json.loads(text[start:end + 1])
+    except ValueError:
+        return set(re.findall(r'"name":\s*"([^"]+)"', text))
+    results = value.get("results") if isinstance(value, Mapping) else None
+    return {str(item.get("name") or "") for item in results or () if isinstance(item, Mapping)} - {""}
+
+
+def without_repeated_searches(messages: Sequence[Any]) -> list[Any]:
+    """*messages* (a request) with each row of searches that found nothing new cut to its latest one.
+
+    A model copies a row of its own searches, whatever the last one answers: replaying that qwen3.8:27b chat, after
+    four searches it searched again in 29 of 30 tries (26 of 30 told not to, 21 of 30 with tool_search taken off its
+    list), and with only the first and the latest one sent it ran the tool. The saved chat keeps them all."""
+
+    def searches_only(message: Any) -> bool:
+        calls = getattr(message, "tool_calls", None) or []
+        return bool(calls) and all(str(call.get("name") or "") == "tool_search" for call in calls)
+
+    if sum(map(searches_only, messages)) < 3:
+        return list(messages)
+    found: set[str] = set()
+    row: list[int] = []  # The latest repeated search in a row and its results, by place.
+    dropped: set[int] = set()
+    place = 0
+    while place < len(messages):
+        message = messages[place]
+        if not searches_only(message):
+            if message.type == "human":  # Each turn's searches count for themselves (_TurnSearches).
+                found = set()
+            row = []
+            place += 1
+            continue
+        end = place + 1
+        while end < len(messages) and messages[end].type == "tool":
+            end += 1
+        results = [messages[at].content for at in range(place + 1, end)]
+        names = set().union(*map(found_names, results))
+        refused = bool(results) and all('"repeated_action_blocked"' in str(result) for result in results)
+        if refused or names and names <= found:
+            dropped.update(row)
+            row = list(range(place, end))
+        else:
+            row = []
+        found |= names
+        place = end
+    return [message for at, message in enumerate(messages) if at not in dropped]
 
 
 def _json_schema_validation_fields(
@@ -473,6 +543,7 @@ def build_tool_discovery_tools(
     """
 
     frozen_records = tuple(records)
+    bound_names = {record.name for record in invokable}
     by_name = {record.name: record for record in invokable}
     by_name.update({record.name: record for record in frozen_records})
     documents = tuple(record.search_document() for record in frozen_records)
@@ -482,9 +553,20 @@ def build_tool_discovery_tools(
     builtin_catalog = render_builtin_catalog(builtin_records)
     manifest = render_capability_manifest(external_records, context_tokens=context_tokens)
 
-    # This turn's searches, by query: a model that searches again for what it found is told to call it (a
-    # qwen3.8:27b run searched "row_bot_docs" 118 times, saying each time it would call it).
-    searched: dict[str, Any] = {"turn": None, "queries": set(), "families": set()}
+    # What each turn's searches found and how many found something new: a model that searches again for what it
+    # found, in the same words or others, is told to call it (a qwen3.8:27b run searched "row_bot_docs" 118 times,
+    # saying each time it would call it). By turn: chats with the same tools share this bridge.
+    turns: OrderedDict[str, _TurnSearches] = OrderedDict()
+    turns_lock = threading.Lock()
+
+    def _this_turn() -> _TurnSearches:
+        turn = current_execution_budget_id()
+        with turns_lock:
+            searches = turns.setdefault(turn, _TurnSearches())
+            turns.move_to_end(turn)
+            while len(turns) > _TURNS_KEPT:
+                turns.popitem(last=False)
+        return searches
 
     def _search(query: str, limit: int = 3) -> str:
         query_text = str(query or "").strip()
@@ -493,11 +575,6 @@ def build_tool_discovery_tools(
                 "ok": False,
                 "error": {"code": "invalid_query", "message": "query must not be empty"},
             })
-        # The same guard as every other tool: a fourth identical search is refused, a fifth ends the turn.
-        decision = register_exact_tool_request("tool_search", {"query": query, "limit": limit}) if in_a_turn \
-            else "allow"
-        if decision != "allow":
-            return exact_repeat_block_payload(terminal=decision == "terminal")
         searchable = documents
         if in_turn is not None:
             searchable = tuple(document for document in documents if in_turn(records_by_id[document.canonical_id]))
@@ -509,23 +586,29 @@ def build_tool_discovery_tools(
             :max(int(limit or 3), len(became))]
         again = False
         if in_a_turn:  # An offline search (in_a_turn False) keeps no state.
-            turn = current_execution_budget_id()
-            if searched["turn"] != turn:
-                searched.update(turn=turn, queries=set(), families=set())
-            key = " ".join(query_text.lower().split())
-            again = key in searched["queries"]
-            searched["queries"].add(key)
+            searches, names = _this_turn(), {record.name for record in found}
+            with turns_lock:
+                again = bool(names) and names <= searches.found
+                searches.new += bool(names - searches.found)
+                searches.found |= names
+                step = {"finds": searches.new} if names else {"query": query, "limit": limit}
+            # The same guard as every other tool, where searches that find nothing new are the same step whatever
+            # their words: the fourth in a row is refused, the fifth ends the turn.
+            decision = register_exact_tool_request("tool_search", step)
+            if decision != "allow":
+                return exact_repeat_block_payload(terminal=decision == "terminal")
         reply: dict[str, Any] = {"ok": True, "query": query_text, "results": [
-            {"name": record.name, "source": record.source} if again else {
+            # Found again, the first comes with its schema once more: the earlier result may be shortened by now.
+            {"name": record.name, "source": record.source} if again and place else {
                 "name": record.name,
                 "source": record.source,
                 "description": record.description,
                 "input_schema": record.input_schema,
             }
-            for record in found
+            for place, record in enumerate(found)
         ]}
         if found:
-            reply["next"] = _call_next(found, again=again)
+            reply["next"] = _call_next(found[0], bound=found[0].name in bound_names, again=again)
         if families is not None:
             reply.update(_what_apps_have("" if not found else query_text))
         return _json_result(reply)
@@ -540,7 +623,7 @@ def build_tool_discovery_tools(
             return {}
         if not apps:
             return {}
-        told = searched["families"]
+        told = _this_turn().families if in_a_turn else set()
         new = [app for app in apps if app["app"] not in told]
         # What an app wasn't allowed to do yet isn't what it can't do: its card, or its page, allows more. The turn
         # context says which apps and what (APPS THAT CAN'T DO EVERYTHING YET), so this only says where to go.
