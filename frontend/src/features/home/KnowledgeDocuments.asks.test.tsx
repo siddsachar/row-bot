@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
 import { RuntimeContext } from '../../runtime';
@@ -162,6 +168,47 @@ it('Retry names who gets the document, and nothing starts before the yes', async
     expect(controller.executeDocumentProcessing).toHaveBeenCalledOnce(),
   );
 });
+
+it('Retry pressed before the queue was read runs once it is', async () => {
+  const { controller, show } = library(true);
+  const read = controller.documentQueue.getMockImplementation()!;
+  let answer = () => {};
+  controller.documentQueue.mockImplementationOnce(async (query) => {
+    await new Promise<void>((resolve) => (answer = resolve));
+    return read(query);
+  });
+  show(<KnowledgeDocuments scope="" projectNames={{}} />);
+  const retry = await screen.findByRole('button', { name: 'Retry notes.md' });
+  fireEvent.click(retry);
+  await waitFor(() => expect(retry).toBeDisabled());
+  expect(controller.executeDocumentControl).not.toHaveBeenCalled();
+  answer();
+  expect(
+    await screen.findByText(/Reading them sends their content to Far box\./),
+  ).toBeVisible();
+  expect(controller.executeDocumentControl).toHaveBeenCalledOnce();
+});
+
+it.each(['Documents', 'Review'])(
+  'Retry that can’t run says so on its row, and can be pressed again (%s)',
+  async (where) => {
+    const { controller, show } = library(true);
+    controller.reviewDocumentControl.mockRejectedValueOnce(new Error('lost'));
+    const Shown =
+      where === 'Review' ? KnowledgeDocumentsReview : KnowledgeDocuments;
+    show(<Shown scope="" projectNames={{}} />);
+    const retry = await screen.findByRole('button', { name: 'Retry notes.md' });
+    const row = within(retry.closest('li')!);
+    fireEvent.click(retry);
+    expect(await row.findByRole('alert')).not.toBeEmptyDOMElement();
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Retry notes.md' }),
+    );
+    await waitFor(() =>
+      expect(controller.executeDocumentControl).toHaveBeenCalledOnce(),
+    );
+  },
+);
 
 it('Retry goes on by itself when there is nothing left to ask', async () => {
   const { controller, show } = library(false);

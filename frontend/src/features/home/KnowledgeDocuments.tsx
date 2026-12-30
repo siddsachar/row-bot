@@ -40,6 +40,7 @@ import { DocumentUploadPanel } from '../knowledge/DocumentUploadPanel';
 import DocumentsCatalog, {
   documentState,
   listOnlyDocument,
+  type DocumentRetry,
 } from '../knowledge/DocumentsCatalog';
 import DocumentPage, { citedPlace } from './DocumentPage';
 import {
@@ -82,26 +83,45 @@ type QueueOwner = NonNullable<
   >
 >;
 
+/** Where a Retry pressed on each document stands: under way, or why it didn't happen. */
+type Retries = Readonly<Record<string, DocumentRetry>>;
+
 /**
- * Read a document again from its row: its upload's files are opened in the
- * queue above (where its progress then shows), and its job's reviewed retry
- * runs. A failure says why in the queue. Its upload comes back when it waits
- * for the person: a model that isn't on this computer gets nothing before.
+ * Read a document again from its row. Its upload comes back when it waits for
+ * the person: a model that isn't on this computer gets nothing before. While
+ * it is under way, and when it can't happen, the row says so.
  */
-async function retryDocument(queue: QueueOwner, item: Summary) {
-  try {
-    // Pressed in Review, Documents may not have read the queue yet.
-    if (!queue.session.getSnapshot().batches) await queue.session.load();
-    if (item.batch_id) await queue.session.openBatch(item.batch_id);
-    await queue.session.start('document.job.retry', item.id);
-  } catch {
-    /* The queue shows the recoverable error. */
-  }
-  return queue.session
-    .getSnapshot()
-    .batches?.items.find(
-      (batch) => batch.id === item.batch_id && waitsForYou(batch),
+function useRetryDocument() {
+  const [retries, setRetries] = useState<Retries>({});
+  const say = (id: string, retry?: DocumentRetry) =>
+    setRetries(({ [id]: _, ...others }) =>
+      retry ? { ...others, [id]: retry } : others,
     );
+  const retry = async ({ session }: QueueOwner, item: Summary) => {
+    say(item.id, { busy: true });
+    const { receipt: before } = session.getSnapshot();
+    let problem: string;
+    try {
+      await session.retry(item.id, item.batch_id);
+      problem = "It wasn't tried again.";
+    } catch (error) {
+      problem = `It wasn't tried again. ${clientError(error).message}`;
+    }
+    const { pending, revoked, batches, receipt } = session.getSnapshot();
+    // Done, also when only reading the queue again afterwards failed.
+    const done = receipt !== before && receipt?.status === 'completed';
+    if (revoked || done) problem = '';
+    else if (pending)
+      problem =
+        "Row-Bot couldn't confirm your last change to the uploads. Press Check again in Documents, then Retry.";
+    say(item.id, problem ? { problem } : undefined);
+    return problem
+      ? undefined
+      : batches?.items.find(
+          (batch) => batch.id === item.batch_id && waitsForYou(batch),
+        );
+  };
+  return { retries, say, retry };
 }
 
 /** Where the vault's copy of a document from before 4.6.0 goes: Row-Bot can't tell if it was edited, so it never deletes it. */
@@ -312,6 +332,7 @@ export default function KnowledgeDocuments({
       confirmLabel: 'Remove',
       onConfirm: () => void removals?.remove(id, label),
     });
+  const { retries, retry: retryDocument } = useRetryDocument();
   const retry = (item: Summary) => {
     if (!queue) return;
     void retryDocument(queue, item).then((waiting) => {
@@ -463,6 +484,7 @@ export default function KnowledgeDocuments({
               : undefined
           }
           onRetry={queue ? retry : undefined}
+          retry={retries[openDocument]}
         />
       </div>
     );
@@ -533,6 +555,7 @@ export default function KnowledgeDocuments({
             onLoaded={loaded}
             onRemove={(id, label, { listOnly }) => remove(id, label, listOnly)}
             onRetry={queue ? retry : undefined}
+            retries={retries}
             pageOf={pageOf}
             searchModel={
               <AppLink className="settings-link" to={SEARCH_MODEL_HREF}>
@@ -580,6 +603,7 @@ export function KnowledgeDocumentsReview({
   const navigate = useNavigate();
   const queue = documentQueueOwner?.get();
   const processing = documentProcessingOwner?.get();
+  const { retries, say, retry: retryDocument } = useRetryDocument();
   const retry = async (owner: QueueOwner, item: Summary) => {
     const waiting = await retryDocument(owner, item);
     setReads((value) => value + 1);
@@ -587,7 +611,11 @@ export function KnowledgeDocumentsReview({
     try {
       selectBatch(processing, waiting);
     } catch {
-      return; // Another start isn't confirmed yet; Documents says so.
+      say(item.id, {
+        problem:
+          'Another upload is being started. Finish that in Documents, then start this one there.',
+      });
+      return;
     }
     // Its question is in Documents.
     if (await goOnOrAsk(processing))
@@ -624,12 +652,17 @@ export function KnowledgeDocumentsReview({
             <span>
               <strong>{item.name}</strong>
               <small>{documentState(item)}</small>
+              {retries[item.id]?.problem && (
+                <small role="alert">{retries[item.id]?.problem}</small>
+              )}
             </span>
             {queue && (
               <Button
                 variant="ghost"
                 className="settings-link"
                 aria-label={`Retry ${item.name}`}
+                disabled={retries[item.id]?.busy}
+                aria-busy={retries[item.id]?.busy || undefined}
                 onClick={() => void retry(queue, item)}
               >
                 Retry

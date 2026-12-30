@@ -95,3 +95,60 @@ test('Retry on a document names the model on another computer, and Home says it 
     await fixture(page, 'document-asks/off');
   }
 });
+
+test('Retry pressed before the uploads were read runs once they are, and one that can’t run says so on its row', async ({
+  page,
+}, info) => {
+  info.annotations.push({
+    type: 'expected-console-error',
+    description: JSON.stringify({
+      signature: 'Failed to load resource: net::ERR_CONNECTION_REFUSED',
+      count: 3,
+      upTo: true,
+      owner: 'document-asks',
+      fixture: 'page.route refuses the first review of a Retry',
+    }),
+  });
+  const name = `Early notes ${info.project.name} ${info.repeatEachIndex}.${info.retry}.md`;
+  await fixture(page, `document-asks/on?name=${encodeURIComponent(name)}`);
+  try {
+    let answer = () => {};
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    await page.route('**/api/v1/documents/queue?*', async (route) => {
+      await held;
+      await route.continue();
+    });
+    let reviews = 0;
+    await page.route('**/api/v1/documents/queue/review', async (route) => {
+      reviews += 1;
+      if (reviews === 1) await route.abort('connectionrefused');
+      else await route.continue();
+    });
+    await page.goto('/app-v2/?tab=knowledge&view=documents');
+    const row = page.getByRole('listitem').filter({ hasText: name });
+    const retry = row.getByRole('button', { name: `Retry ${name}` });
+    await retry.click();
+    await expect(retry).toBeDisabled();
+    expect(reviews).toBe(0);
+    answer();
+    await expect(row.getByRole('alert')).toContainText(
+      "It wasn't tried again.",
+    );
+    expect(reviews).toBe(1);
+    await row.scrollIntoViewIfNeeded();
+    for (const appearance of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: appearance });
+      await assertNoOverflow(page);
+      await screenshot(page, info, `document-retry-refused-${appearance}`);
+      await accessibility(page, info, `document-retry-refused-${appearance}`);
+    }
+    await retry.click();
+    await expect(
+      page.getByRole('region', { name: 'Document processing' }),
+    ).toContainText('Reading them sends their content to Far box.');
+    expect(reviews).toBe(2);
+    expect(await calls(page)).toEqual({ chats: 0, starts: 0 });
+  } finally {
+    await fixture(page, 'document-asks/off');
+  }
+});

@@ -6897,10 +6897,11 @@ _asks_fixture: dict = {}
 @app.post("/__p4_fixture/document-asks/{state}")
 def p4_document_asks(state: str, name: str = "Shed notes.md", x_fixture_token: str = Header(default="")) -> dict:
     """``on``: a document an earlier Row-Bot couldn't read, and a model on another computer, "Far box", that reads
-    documents now; search stays on this computer. ``off`` puts the models back and leaves nothing waiting."""
+    documents now; search stays on this computer. ``off`` puts back everything ``on`` replaced, the captured fakes of
+    `p4_document_processing` too, and leaves nothing waiting."""
     predecessor._authorize(x_fixture_token)
-    from row_bot import document_jobs, embedding_config, embedding_providers
-    from row_bot.providers import config, custom
+    from row_bot import document_jobs, documents, embedding_config, embedding_providers, wiki_vault
+    from row_bot.providers import auth_store, config, custom, runtime
     chosen = predecessor.DATA / 'document_processing.json'
     if state == 'off':
         if _asks_fixture:
@@ -6910,11 +6911,20 @@ def p4_document_asks(state: str, name: str = "Shed notes.md", x_fixture_token: s
                 jobs.cancel_batch(batch)
             for path, data in _asks_fixture['files'].items():
                 path.unlink(missing_ok=True) if data is None else path.write_bytes(data)
-            embedding_config.get_embedding_config, embedding_providers.get_embedding_config, \
-                embedding_providers._cached_snapshot = _asks_fixture['search']
+            for module, attribute, value in _asks_fixture['replaced']:
+                setattr(module, attribute, value)
             _asks_fixture.clear()
         return {}
     files = {path: path.read_bytes() if path.is_file() else None for path in (Path(config.CONFIG_PATH), chosen)}
+    replaced = [(module, attribute, getattr(module, attribute)) for module, attributes in (
+        (embedding_config, ('get_embedding_config',)),
+        (embedding_providers, ('get_embedding_config', '_cached_snapshot', 'captured_embedding_provider')),
+        (runtime, ('get_provider_secret', 'captured_chat_model', 'create_chat_model')),
+        (auth_store, ('get_provider_secret',)),
+        (documents, ('DOCUMENT_INDEX_DIR',)),
+        (wiki_vault, ('is_enabled',)),
+        (document_jobs, ('_notify_batch_complete', '_wake_supervisor', 'ensure_document_supervisor')),
+    ) for attribute in attributes]
     p4_document_processing(x_fixture_token)
     batch = p4_document_queue(x_fixture_token)['batch_id']
     jobs = document_jobs.DocumentJobService(predecessor.DATA)
@@ -6928,8 +6938,7 @@ def p4_document_asks(state: str, name: str = "Shed notes.md", x_fixture_token: s
                      (name, source.name, str(source), hashlib.sha256(data).hexdigest(), len(data), job.id))
         conn.execute("UPDATE document_batches SET status='completed_with_errors' WHERE id=?", (batch,))
         conn.commit()
-    _asks_fixture.update(job=job.id, files=files, search=(
-        embedding_config.get_embedding_config, embedding_providers.get_embedding_config, embedding_providers._cached_snapshot))
+    _asks_fixture.update(job=job.id, files=files, replaced=replaced)
     here = {**embedding_config.DEFAULT_CONFIG, 'provider': 'local'}
     embedding_config.get_embedding_config = embedding_providers.get_embedding_config = lambda: dict(here)
     embedding_providers._cached_snapshot = lambda _model: predecessor.DATA
