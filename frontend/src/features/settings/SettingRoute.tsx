@@ -166,10 +166,14 @@ export default function SettingRoute() {
   const importIO = useMemo(() => memoryImportIO(controller), [controller]);
   // Data's Import memories (audit #9): the same dialog as Knowledge's.
   const [importingMemories, setImportingMemories] = useState(false);
+  // A page stays as it is while the line is down.
+  const known = lastKnown(state);
+  const session = known?.client_session_id ?? '';
+  const lineDown = known !== null && !state.handshake;
   // What it still has to check, on its row: read again once the dialog closes.
   const [memoriesWaiting, setMemoriesWaiting] = useState('');
   useEffect(() => {
-    if (leaf?.id !== 'data' || importingMemories) return;
+    if (leaf?.id !== 'data' || importingMemories || lineDown) return;
     const abort = new AbortController();
     importIO.sources(abort.signal).then(
       (sources) => {
@@ -179,11 +183,7 @@ export default function SettingRoute() {
       () => undefined,
     );
     return () => abort.abort();
-  }, [leaf?.id, importingMemories, importIO]);
-  // A page stays as it is while the line is down.
-  const known = lastKnown(state);
-  const session = known?.client_session_id ?? '';
-  const lineDown = known !== null && !state.handshake;
+  }, [leaf?.id, importingMemories, importIO, lineDown]);
   const settingsDrafts = useSettingsDrafts(state);
   const [selectedSubscription, setSelectedSubscription] = useState<{
     provider: string;
