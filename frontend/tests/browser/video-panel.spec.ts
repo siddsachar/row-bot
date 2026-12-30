@@ -244,6 +244,9 @@ test('each scene takes a shot and the video its music, chosen on the storyboard 
   await centred(shot);
   await views(page, info, 'v15-shot', shot);
   await views(page, info, 'v12-music', music);
+  // Without any sound: its music is kept, not heard.
+  await music.getByRole('switch', { name: 'No sound' }).click();
+  await expect(music.getByLabel('Music for this video')).toBeDisabled();
   await page.setViewportSize(PHONE);
   const phoneShot = panel.getByLabel('Scene 1 shot');
   await phoneShot.selectOption({ label: 'Close' });

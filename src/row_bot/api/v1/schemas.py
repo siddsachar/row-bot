@@ -7555,6 +7555,8 @@ class VideoProjectView(WireModel):
     narration: str = Field(default="", max_length=200)
     captions: bool
     voice_lines: bool
+    # Made with no sound at all; its lines, music and effects stay with it.
+    silent: bool = False
     # draft (a storyboard: not made yet), voicing, rendering, made, failed or stopped.
     status: Literal["draft", "voicing", "rendering", "made", "failed", "stopped"]
     problem: str = Field(max_length=400)
@@ -7604,6 +7606,7 @@ class VideoProjectChange(WireModel):
     music_from: str | None = Field(default=None, max_length=200)
     music_volume: float | None = Field(default=None, ge=0, le=1)
     captions: bool | None = None
+    silent: bool | None = None
     brand: bool | None = None
     voice: str | None = Field(default=None, max_length=64)
     # A voice for a character who speaks (kept with a saved character in Library › Media).

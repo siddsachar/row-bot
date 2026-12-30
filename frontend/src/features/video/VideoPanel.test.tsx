@@ -1329,6 +1329,33 @@ it('puts the person’s own music under the video: a track of the chat, or one a
   );
 });
 
+it('No sound is chosen beside the music, which is kept and not heard, and a storyboard says so', async () => {
+  const { controller } = setup(view({ music: 'our song.mp3' }));
+  const music = await screen.findByRole('combobox', {
+    name: 'Music for this video',
+  });
+  const quiet = screen.getByRole('switch', { name: 'No sound' });
+  expect(quiet).not.toBeChecked();
+  await userEvent.click(quiet);
+  expect(music).toBeDisabled();
+  expect(music).toHaveValue('our song.mp3');
+  expect(
+    screen.getByRole('combobox', { name: 'Voice for this video' }),
+  ).toBeDisabled();
+  await userEvent.click(screen.getByRole('button', { name: 'Save and make' }));
+  const sent = vi.mocked(controller.changeVideoProject).mock.lastCall?.[1];
+  expect(sent).toMatchObject({ silent: true });
+  expect(sent).not.toHaveProperty('music');
+});
+
+it('a storyboard asked for without sound says No sound instead of its music', async () => {
+  setup({ ...storyboard(), music: 'fit', silent: true });
+  const bar = await screen.findByRole('region', { name: 'Storyboard' });
+  expect(bar).toHaveTextContent('No sound');
+  expect(bar).not.toHaveTextContent('Made to fit');
+  expect(screen.getByRole('switch', { name: 'No sound' })).toBeChecked();
+});
+
 it('offers the person’s tracks from their other chats once each, and sends the one picked to be copied in (V15)', async () => {
   const { controller } = setup();
   const music = await screen.findByRole('combobox', {

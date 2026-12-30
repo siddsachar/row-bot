@@ -11047,6 +11047,7 @@ export type VideoProjectChange = {
   "music_volume"?: number | null;
   "note"?: string;
   "scenes": Array<VideoSceneWrite>;
+  "silent"?: boolean | null;
   "title"?: string;
   "transitions"?: "cut" | "crossfade" | null;
   "voice"?: string | null;
@@ -11097,6 +11098,7 @@ export type VideoProjectView = {
   "recipe"?: "" | "film" | "youtube" | "vlog" | "montage" | "explainer" | "demo" | "short";
   "review_sheet"?: string;
   "scenes": Array<VideoScene>;
+  "silent"?: boolean;
   "status": "draft" | "voicing" | "rendering" | "made" | "failed" | "stopped";
   "title": string;
   "transitions"?: "cut" | "crossfade";
@@ -32079,6 +32081,7 @@ const wireSchemas: Record<string, any> = {
 "music_volume": {"anyOf":[{"maximum":1,"minimum":0,"type":"number"},{"type":"null"}],"default":null,"title":"Music Volume"},
 "note": {"default":"","maxLength":200,"title":"Note","type":"string"},
 "scenes": {"items":{"$ref":"#/$defs/VideoSceneWrite"},"maxItems":200,"minItems":1,"title":"Scenes","type":"array"},
+"silent": {"anyOf":[{"type":"boolean"},{"type":"null"}],"default":null,"title":"Silent"},
 "title": {"default":"","maxLength":80,"title":"Title","type":"string"},
 "transitions": {"anyOf":[{"enum":["crossfade","cut"],"type":"string"},{"type":"null"}],"default":null,"title":"Transitions"},
 "voice": {"anyOf":[{"maxLength":64,"type":"string"},{"type":"null"}],"default":null,"title":"Voice"},
@@ -32162,6 +32165,7 @@ const wireSchemas: Record<string, any> = {
 "recipe": {"default":"","enum":["","demo","explainer","film","montage","short","vlog","youtube"],"title":"Recipe","type":"string"},
 "review_sheet": {"default":"","maxLength":200,"title":"Review Sheet","type":"string"},
 "scenes": {"items":{"$ref":"#/$defs/VideoScene"},"maxItems":200,"title":"Scenes","type":"array"},
+"silent": {"default":false,"title":"Silent","type":"boolean"},
 "status": {"enum":["draft","failed","made","rendering","stopped","voicing"],"title":"Status","type":"string"},
 "title": {"maxLength":80,"minLength":1,"title":"Title","type":"string"},
 "transitions": {"default":"cut","enum":["crossfade","cut"],"title":"Transitions","type":"string"},

@@ -501,6 +501,9 @@ button.video-scene-frame {
   min-width: 0;
   max-width: 24rem;
 }
+.video-look .video-captions {
+  margin-left: var(--space-2);
+}
 .video-cast {
   display: flex;
   flex-wrap: wrap;
