@@ -818,6 +818,7 @@ VIEW_READS = (
     "/knowledge/entities/{entity_id}",
     "/knowledge/entities/{entity_id}/provenance",
     "/knowledge/entities/{entity_id}/earlier",
+    "/knowledge/entities/{entity_id}/unasked",
     "/knowledge/entities/editor",
     "/knowledge/at-a-glance",
     "/knowledge/relations",
