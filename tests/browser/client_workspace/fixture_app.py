@@ -2262,8 +2262,11 @@ def _finals_steps(thread: str):
     return steps, "Here's Sam's birthday montage, with the confetti clip at the start."
 
 
-def _l35_python_stream(config: dict):
+def _l35_python_stream(config: dict, *, uv: bool):
+    """The card as it is where Row-Bot has its own *uv* already, or where it fetches that first: never what this
+    server's runtimes hold (settings.spec points them at a folder of its own)."""
     from row_bot import python_runtime
+    from row_bot.mcp_client import requirements
     from row_bot.threads import append_checkpoint_messages
 
     call = predecessor._record("submit", config, "l35-python")
@@ -2273,8 +2276,13 @@ def _l35_python_stream(config: dict):
     append_checkpoint_messages(call["conversation_id"], [AIMessage(id=fixture_id(identity + ":tool-call"),
         content="", tool_calls=[{"id": tool_id, "name": "run_command", "args": args}])])
     yield "tool_call", {"tool_call_id": tool_id, "name": "run_command", "args": args}
-    yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"),
-                         **python_runtime.consent_request("run_command")}]
+    found = requirements.managed_command_path
+    requirements.managed_command_path = lambda _runtime, command: f"fixture-{command}" if uv else None
+    try:
+        card = python_runtime.consent_request("run_command")
+    finally:
+        requirements.managed_command_path = found
+    yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"), **card}]
 
 
 def _s4_stream(text: str, config: dict):
@@ -4702,9 +4710,9 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         # A turn of several steps that make videos and a picture (5.3.3): each in the order it happened.
         yield from _turn_steps_stream(text, config)
         return
-    if text.strip() == "l35 python fixture":
+    if text.strip() in {"l35 python fixture", "l35 python with uv fixture"}:
         # A command needing Python on a computer without one (L3-5): the card asking once to install it.
-        yield from _l35_python_stream(config)
+        yield from _l35_python_stream(config, uv="with uv" in text)
         return
     if text.startswith("s4 ") and text.rstrip().endswith("fixture"):
         # Video editing and many images at once (F3, F5): the real tools, jobs and cards, with a

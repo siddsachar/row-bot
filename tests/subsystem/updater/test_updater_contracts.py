@@ -83,7 +83,7 @@ def test_an_updates_download_card_says_download_and_its_restart_card_keeps_appro
     from row_bot.tools import updater_tool
 
     cards: list[dict] = []
-    release = SimpleNamespace(version="9.9.9", html_url="https://example.invalid/release")
+    release = SimpleNamespace(version="9.9.9", html_url="https://example.invalid/release", asset_size=0)
     ready = {"version": ""}
     monkeypatch.setattr(updater_tool, "external_mode", lambda: False, raising=False)
     monkeypatch.setattr(updater, "is_dev_install", lambda: False)

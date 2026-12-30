@@ -27,6 +27,7 @@ import os
 import platform
 import posixpath
 import re
+import shutil
 import threading
 import time
 from collections.abc import Iterable, Iterator, Mapping
@@ -127,16 +128,25 @@ _BLOCKED_PATTERNS: list[re.Pattern] = [
     ]
 ]
 
-# ffmpeg or ffprobe run as a command: first on a line, or after a pipe or a chaining operator.
-_FFMPEG_COMMAND = re.compile(r"(?:^|[|;&]\s*|\n\s*)(?:ffmpeg|ffprobe)(?:\.exe)?(?=\s|$)", re.IGNORECASE)
+# ffmpeg run as a command: first on a line, or after a pipe or a chaining operator.
+_FFMPEG_COMMAND = re.compile(r"(?:^|[|;&]\s*|\n\s*)ffmpeg(?:\.exe)?(?=\s|$)", re.IGNORECASE)
+# ffprobe the same way: Row-Bot's ffmpeg comes without it, so no download would bring it.
+_FFPROBE_COMMAND = re.compile(r"(?:^|[|;&]\s*|\n\s*)ffprobe(?:\.exe)?(?=\s|$)", re.IGNORECASE)
 # Python or pip run as a command, the same way (L3-5).
 _PYTHON_COMMAND = re.compile(r"(?:^|[|;&]\s*|\n\s*)(?:python3?|pip3?|py)(?:\.exe)?(?=\s|$)", re.IGNORECASE)
+# After the program: only its version is asked for, which looks whether it is there and needs no download (U107).
+_VERSION_ONLY = re.compile(r"\s+(?:--version|-VV?|-version)\s*(?=$|[|;&\n]|\d?>)")
+
+
+def _runs(program: re.Pattern[str], command: str) -> bool:
+    """Whether *command* uses *program* for more than asking its version."""
+    return any(not _VERSION_ONLY.match(command, found.end()) for found in program.finditer(command))
 
 
 def _python_missing(command: str, tool: str) -> str:
     """Why *command* can't run when it uses Python, the computer has none and the person didn't let Row-Bot
     install one for their projects (asked once, L3-5); "" when it can (there already, or installed now)."""
-    if not _PYTHON_COMMAND.search(command):
+    if not _runs(_PYTHON_COMMAND, command):
         return ""
     from row_bot import python_runtime
     from row_bot.developer.runtime import command_environment
@@ -145,6 +155,27 @@ def _python_missing(command: str, tool: str) -> str:
     installed, line = python_runtime.ensure(tool, env.get(next((name for name in env if name.upper() == "PATH"),
                                                                "PATH"), ""))
     return line if installed is None else ""
+
+
+def _missing_note(command: str) -> str:
+    """A line for the model under a command that asked for a program this computer doesn't have, so it neither gives up
+    nor looks for another way (U107): Row-Bot's own ffmpeg has no ffprobe, and Python is offered when it is used."""
+    from row_bot import ffmpeg_runtime, python_runtime
+    from row_bot.developer.runtime import command_environment
+
+    env = command_environment()
+    path = next((value for name, value in env.items() if name.upper() == "PATH"), "")
+    notes = []
+    if _FFPROBE_COMMAND.search(command) and shutil.which("ffprobe", path=path) is None:
+        notes.append("There is no ffprobe here, and none is needed: video, edit_video and watch_video read a file's "
+                     "length and size themselves, and ffmpeg -i FILE prints them.")
+    if _PYTHON_COMMAND.search(command) and python_runtime.on_path(path) is None and python_runtime.installed() is None:
+        notes.append("Python isn't on this computer yet. If the work needs it, run the command that uses it: Row-Bot "
+                     "then asks the person to install it. Otherwise go on without it.")
+    if not _runs(_FFMPEG_COMMAND, command) and _FFMPEG_COMMAND.search(command) and ffmpeg_runtime.find() is None:
+        notes.append("ffmpeg isn't on this computer yet. Row-Bot asks the person to download it when a command or a "
+                     "video tool uses it.")
+    return "\n".join(notes)
 
 
 def _parts_words(line: str, shell: str) -> list[list[Word] | None]:
@@ -1388,7 +1419,7 @@ class ShellTool(BaseTool):
                                  "Run the command again to have the script reviewed as it is now.")
         # A command using ffmpeg on a computer without one gets Row-Bot's own, asked once (5.3.1 A1): once
         # downloaded it's on every command's PATH.
-        if _FFMPEG_COMMAND.search(command):
+        if _runs(_FFMPEG_COMMAND, command):
             from row_bot import ffmpeg_runtime
 
             if ffmpeg_runtime.find() is None:
@@ -1439,9 +1470,8 @@ class ShellTool(BaseTool):
             parts.append(bounded(output, tool_name="run_command", max_chars=COMMAND_OUTPUT_CHARS))
         parts.append(f"\n[Exit code: {exit_code} | Duration: {duration}s | cwd: {cwd}]")
         # A command-line run told to commit where Git has no name: how to, as nobody is there to give one.
-        note = commit_name.after_command(command, output, exit_code, cwd)
-        if note:
-            parts.append(note)
+        parts += [note for note in (_missing_note(command),
+                                    commit_name.after_command(command, output, exit_code, cwd)) if note]
 
         return with_approval(approval, "\n".join(parts))
 

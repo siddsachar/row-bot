@@ -393,9 +393,9 @@ def _history(thread_id: str, action: str, **values: Any) -> None:
 
 def _own_browser_consent() -> tuple[str, str]:
     """(refusal, approval line): with no Chrome or Edge, Row-Bot's own browser downloads the first time it's needed,
-    after the person agrees (by the approval level), as ffmpeg does."""
+    after the person agrees (under Auto too), as ffmpeg does."""
     from row_bot.browser.runtime import DISK_WORDS, DOWNLOAD_HOST, browser_download, install_managed_browser_runtime
-    from row_bot.tools.approval_gate import approval_check
+    from row_bot.tools.approval_gate import OWN_DOWNLOAD_RISK, approval_check
 
     size = browser_download().words
     refusal, line = approval_check(
@@ -408,7 +408,7 @@ def _own_browser_consent() -> tuple[str, str]:
                          "Row-Bot's data folder. This happens once."),
          "risk_class": "medium",
          "args": {"download": f"Chromium ({size})", "from": DOWNLOAD_HOST}},
-        risks=(f"downloads a browser ({size}) and keeps it in Row-Bot's data folder ({DISK_WORDS})",),
+        risks=(OWN_DOWNLOAD_RISK, f"downloads a browser ({size}) and keeps it in Row-Bot's data folder ({DISK_WORDS})",),
         blocked_message=(f"{BLOCKED_PREFIX}using websites needs a browser, and downloading Row-Bot's own needs approval, "
                          "but this chat is on Block. Install Chrome or Edge, or Row-Bot's browser in Settings › "
                          "System › Browser and computer use."),
