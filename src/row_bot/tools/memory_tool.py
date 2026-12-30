@@ -448,6 +448,9 @@ def _save_memory(category: str, subject: str, content: str, tags: str = "") -> s
             outcome = memory_reconcile.apply([("add", memory, None, memory.subject)], actor="manual")[0]
         result = memory_db.get_memory(outcome.entity_id) or {}
         previous = outcome.previous or {}
+        if outcome.action != "skip":
+            _said_before(outcome.entity_id, previous.get("description") or "" if outcome.action == "update" else "",
+                         result.get("content") or outcome.text)
         heading = {
             "add": "Memory saved successfully.",
             "update": "Memory updated (merged with an existing one).",
@@ -659,6 +662,19 @@ def _update_memory(
     )
 
 
+def _said_before(memory_id: str, said: str, now: str) -> str:
+    """What the memory said before this reply first wrote it. An incognito chat keeps nothing."""
+    from row_bot import unasked_changes
+    from row_bot.agent import current_turn_messages
+    from row_bot.approval_review import is_persons_own
+
+    chat_id = _saved_in_chat()
+    asked = next((message for message in reversed(current_turn_messages()) if is_persons_own(message)), None)
+    if not chat_id or asked is None:
+        return said
+    return unasked_changes.before_reply(memory_id, (chat_id, asked.id or str(asked.content)), said, now)
+
+
 def _note_unasked(memory_id: str, said: str) -> None:
     """What this update changed or left out though the person said nothing of it, for the chat's own line about it
     (U92). The model isn't told, and an incognito chat keeps nothing."""
@@ -667,6 +683,7 @@ def _note_unasked(memory_id: str, said: str) -> None:
 
     asked, chat_id, saved = _persons_own_words(), _saved_in_chat(), kg.get_entity(memory_id)
     if asked.strip() and chat_id and saved is not None:
+        said = _said_before(memory_id, said, saved["description"])
         unasked_changes.note({"description": said}, saved, asked, conversation_id=chat_id,
                              call_id=current_tool_call_id())
 

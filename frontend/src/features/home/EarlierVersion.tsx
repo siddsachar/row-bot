@@ -6,6 +6,7 @@ import type {
 } from '../../api/types';
 import { clientError } from '../../api/errors';
 import { Button } from '../../ui/primitives';
+import { useSaid } from '../knowledge/said';
 import './earlier-version.css';
 
 /** What a copy Row-Bot kept says of a memory and the memory doesn't (U50). */
@@ -57,10 +58,10 @@ export default function EarlierVersion({
   const [open, setOpen] = useState(false);
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const [busy, setBusy] = useState(false);
-  const [said, setSaid] = useState<{
+  const { said, setSaid, ours } = useSaid<{
     text: string;
     undo?: 'undo' | 'show';
-  } | null>(null);
+  }>(revision);
   // The pressed button may be gone or disabled: focus goes to what was said.
   const saidRef = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
@@ -94,6 +95,7 @@ export default function EarlierVersion({
     setBusy(true);
     try {
       const result = await service.change(id, body);
+      ours();
       const done = result.status === expected;
       setSaid(done ? { text: said, undo } : { text: result.message });
       if (done) {

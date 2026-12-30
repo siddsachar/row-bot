@@ -432,7 +432,11 @@ export function MigrationControls({
   }
 
   return (
-    <div className="migration-controls" aria-label="Import controls">
+    <div
+      className="migration-controls"
+      aria-label="Import controls"
+      data-setting-anchor="import-everything"
+    >
       {/* Card rows; a folder path gets the row's whole width, as three side
           by side cut their placeholders off. */}
       <SettingsItem

@@ -960,6 +960,58 @@ it('makes a design lost before it reached Row-Bot once it is asked again, under 
   expect(screen.queryByRole('alert')).toBeNull();
 });
 
+it('brings what went wrong into view, and says in plain words that a setup is open (U132)', async () => {
+  const seen = vi.fn<(element: Element) => void>();
+  const before = Object.getOwnPropertyDescriptor(
+    Element.prototype,
+    'scrollIntoView',
+  );
+  Element.prototype.scrollIntoView = function () {
+    seen(this);
+  };
+  onTestFinished(() => {
+    if (before)
+      Object.defineProperty(Element.prototype, 'scrollIntoView', before);
+    else Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+  });
+  mock.status = 'ready';
+  mock.controller.intent.mockRejectedValueOnce(new TypeError('Failed'));
+  let answer!: (cause: unknown) => void;
+  mock.controller.receipt.mockReturnValue(
+    new Promise((_, reject) => (answer = reject)),
+  );
+  await act(async () => view(null, { kind: 'artifact', mode: 'create' }));
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'Create Deck' })),
+  );
+  expect(
+    await screen.findByText("Row-Bot hasn't confirmed this setup yet."),
+  ).toBeVisible();
+
+  // Asked by itself, a second after the line is back.
+  await vi.waitFor(
+    () => expect(mock.controller.receipt).toHaveBeenCalled(),
+    3_000,
+  );
+  await act(async () => answer({ code: 'not_found' }));
+
+  const alert = screen.getByRole('alert');
+  expect(alert).toHaveTextContent('nothing was made');
+  expect(seen).toHaveBeenCalledWith(alert);
+});
+
+it('says only "Design ready" once a design whose answer was lost turns out made (U132)', async () => {
+  mock.status = 'ready';
+  mock.controller.intent.mockRejectedValueOnce(new TypeError('Failed'));
+  mock.controller.receipt.mockImplementation(async (id: string) => result(id));
+  await act(async () => view(null, { kind: 'artifact', mode: 'create' }));
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'Create Deck' })),
+  );
+  expect(await screen.findByText(/^(Design ready|Ready)$/)).toBeVisible();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
 it('lets a design be made when its press was lost and the page never saw the line go (U37)', async () => {
   mock.status = 'ready';
   mock.controller.intent.mockRejectedValueOnce(new TypeError('Failed'));

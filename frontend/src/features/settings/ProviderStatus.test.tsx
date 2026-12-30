@@ -494,6 +494,36 @@ it('leaves the runtimes on this computer to Models’ Local section, so Ollama s
   expect(screen.queryByText('On this computer')).toBeNull();
 });
 
+it('without a subscription or key says just that: your servers and this computer’s models are listed around it (U137)', async () => {
+  render(
+    <ProviderStatus
+      load={async () => ({
+        schema_version: 1,
+        providers: [
+          unconnected('openai', 'OpenAI API'),
+          {
+            ...card,
+            provider_id: 'ollama',
+            display_name: 'Ollama Local',
+            group: 'local',
+            billing: 'local',
+            source: 'local_daemon',
+          },
+        ],
+      })}
+      refresh={vi.fn()}
+      refreshState={vi.fn()}
+      localAbove
+    />,
+  );
+  expect(
+    await screen.findByText(
+      'No subscription or API key yet. Add a provider to choose its models.',
+    ),
+  ).toBeVisible();
+  expect(screen.queryByText(/Nothing is connected/)).toBeNull();
+});
+
 it('keeps a runtime that isn’t running in Add a provider when Local lists the rest', async () => {
   render(
     <ProviderStatus

@@ -3304,6 +3304,55 @@ it('a known host’s Updates page shows the version and who updates it, and noth
   ).toBeNull();
 });
 
+it('the way in from first run opens the import from Hermes, and a row says what still waits to be checked (U137)', async () => {
+  const state = { conversations: [], selectedConversationId: null };
+  const known: Record<string, unknown> = {
+    getSnapshot: () => state,
+    subscribe: () => () => {},
+    settingsSnapshot: async () => ({
+      ...snapshot,
+      preferences: {
+        ...snapshot.preferences,
+        migration: { available: true, sources: ['Hermes Agent', 'OpenClaw'] },
+      },
+    }),
+    memoryImportSources: async () => ({
+      waiting: [
+        { batch_id: 'a', sources: ['Hermes Agent'], found: 2 },
+        { batch_id: 'b', sources: ['OpenClaw'], found: 1 },
+      ],
+    }),
+  };
+  const controller = new Proxy(known, {
+    get: (target, key: string) =>
+      key in target ? target[key] : () => new Promise(() => {}),
+  }) as unknown as ClientController;
+  render(
+    <RuntimeContext.Provider
+      value={{
+        controller,
+        platform: {
+          discover: () => new Promise(() => {}),
+        } as unknown as ClientPlatform,
+      }}
+    >
+      <OverlayProvider>
+        <MemoryRouter initialEntries={['/settings/data#import-everything']}>
+          <Routes>
+            <Route path="settings/:setting/*" element={<SettingRoute />} />
+          </Routes>
+        </MemoryRouter>
+      </OverlayProvider>
+    </RuntimeContext.Provider>,
+  );
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Scan folders' })).toBeVisible(),
+  );
+  expect(
+    screen.getByRole('button', { name: /^Memories from ChatGPT/ }),
+  ).toHaveTextContent('3 memories waiting for you');
+});
+
 it('System starts with the Hosted by card only when a known host runs Row-Bot (U5)', async () => {
   const state = { conversations: [], selectedConversationId: null };
   const show = (value: SettingsSnapshot) => {

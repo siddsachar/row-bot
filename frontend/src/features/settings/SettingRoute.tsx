@@ -50,7 +50,7 @@ import ProviderStatus from './ProviderStatus';
 import ToolCatalog from './ToolCatalog';
 import CustomToolsSettings from './CustomToolsSettings';
 import MemorySettings from './MemorySettings';
-import { memoryImportIO } from '../knowledge/memory-import-io';
+import { memoriesToCheck, memoryImportIO } from '../knowledge/memory-import-io';
 import MemoryImportDialog from '../knowledge/MemoryImportDialog';
 import { KNOWLEDGE_DOCUMENTS_HREF } from '../knowledge/document-words';
 import ProviderConfiguration, { useNoServers } from './ProviderConfiguration';
@@ -166,6 +166,20 @@ export default function SettingRoute() {
   const importIO = useMemo(() => memoryImportIO(controller), [controller]);
   // Data's Import memories (audit #9): the same dialog as Knowledge's.
   const [importingMemories, setImportingMemories] = useState(false);
+  // What it still has to check, on its row: read again once the dialog closes.
+  const [memoriesWaiting, setMemoriesWaiting] = useState('');
+  useEffect(() => {
+    if (leaf?.id !== 'data' || importingMemories) return;
+    const abort = new AbortController();
+    importIO.sources(abort.signal).then(
+      (sources) => {
+        if (!abort.signal.aborted)
+          setMemoriesWaiting(memoriesToCheck(sources.waiting));
+      },
+      () => undefined,
+    );
+    return () => abort.abort();
+  }, [leaf?.id, importingMemories, importIO]);
   // A page stays as it is while the line is down.
   const known = lastKnown(state);
   const session = known?.client_session_id ?? '';
@@ -594,6 +608,7 @@ export default function SettingRoute() {
                   ? () => setImportingMemories(true)
                   : undefined
               }
+              memoriesWaiting={memoriesWaiting}
             />
             {leaf.id === 'data' && (
               <MemoryImportDialog

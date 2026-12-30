@@ -12,7 +12,7 @@ from bs4 import BeautifulSoup
 
 from row_bot.designer import export, publish, session, tool
 from row_bot.designer.prompt import build_designer_guide
-from row_bot.designer.state import DESIGNER_MODES, DesignerPage, DesignerProject
+from row_bot.designer.state import DESIGNER_MODES, BrandConfig, DesignerPage, DesignerProject
 
 pytestmark = pytest.mark.subsystem
 SCREEN_TOOLS = {"designer_add_screen", "designer_link_screens", "designer_set_interaction",
@@ -155,6 +155,27 @@ def test_an_exported_design_with_links_is_the_screens_with_designers_own_script(
     assert "<iframe" not in html and "stolen()" not in html
     assert f"script-src {runtime_script_csp_source()}" in html_text.unescape(html)
     assert "Screens</summary>" not in html, "every screen is reached by a link"
+
+
+PRECONNECT = '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'
+
+
+@pytest.mark.parametrize("asked, stays", [
+    ("family=Inter:wght@400;700&amp;display=swap", False),
+    ("family=Inter&amp;family=Fixture+Unknown", True),  # One of them is nowhere in the file.
+])
+def test_an_exported_page_asks_google_only_for_a_font_it_doesnt_have(asked, stays):
+    design = _link(_design(), home="plans", plans="contact")
+    design.brand = BrandConfig(heading_font="Inter", body_font="Inter")
+    for page in design.pages:
+        page.html = page.html.replace("<head>", f'<head>{PRECONNECT}<link href="https://fonts.googleapis.com/css2?{asked}" '
+                                                'rel="stylesheet"><link rel="stylesheet" href="https://example.com/a.css">')
+    html = export.build_html_export(design).decode()
+
+    asks = {link["href"] for link in BeautifulSoup(html, "html.parser").find_all("link", href=True)}
+    assert "data:font/woff2" in html and "https://example.com/a.css" in asks
+    assert any("fonts.g" in href for href in asks) is stays
+    assert (f"https://fonts.googleapis.com/css2?{html_text.unescape(asked)}" in asks) is stays
 
 
 def test_screens_no_link_leads_to_are_in_a_menu():

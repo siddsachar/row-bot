@@ -3144,6 +3144,7 @@ it.each([
   [false, 'ready', false, 'Not signed in'],
   [true, 'ready', false, 'Signed in'],
   [true, 'ready', true, 'Not checked yet'],
+  [true, 'needs_setup', true, 'Not checked yet'],
   [true, 'needs_sign_in', false, 'Sign-in expired'],
 ] as const)(
   'an account’s page uses its settings’ words: installed %s, %s, unchecked %s reads %s',

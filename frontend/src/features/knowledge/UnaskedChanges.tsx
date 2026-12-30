@@ -6,6 +6,7 @@ import type {
   KnowledgeUnaskedRequest,
   KnowledgeUnaskedResult,
 } from '../../api/types';
+import { useSaid } from './said';
 
 /** What a chat's update of a memory changed though the person said nothing of it (U92). */
 export type UnaskedChangesService = {
@@ -40,9 +41,7 @@ export function useUnaskedChanges(
   const [read, setRead] = useState<KnowledgeUnaskedChanges | null>(null);
   const [asked, setAsked] = useState(0);
   const [busy, setBusy] = useState(false);
-  const [said, setSaid] = useState<{ text: string; undo?: string } | null>(
-    null,
-  );
+  const { said, setSaid, ours } = useSaid(revision);
   useEffect(() => {
     if (revision === undefined || !service) return;
     const controller = new AbortController();
@@ -66,6 +65,7 @@ export function useUnaskedChanges(
         (change) => change.change_id === changeId,
       );
       const result = await service.change(id, { action, change_id: changeId });
+      ours();
       setSaid({
         text:
           result.status === 'put_back' && pressed

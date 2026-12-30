@@ -812,7 +812,8 @@ export default function ProviderStatus({
           <>
             {!tiles.length && (
               <p className="settings-provider-empty">
-                Nothing is connected yet. Add a provider to choose its models.
+                No subscription or API key yet. Add a provider to choose its
+                models.
               </p>
             )}
             {(Object.keys(groups) as Array<keyof typeof groups>).map(
