@@ -247,6 +247,9 @@ test('each scene takes a shot and the video its music, chosen on the storyboard 
   // Without any sound: its music is kept, not heard.
   await music.getByRole('switch', { name: 'No sound' }).click();
   await expect(music.getByLabel('Music for this video')).toBeDisabled();
+  await expect(
+    music.getByText('Lines and music are kept, not heard.'),
+  ).toBeVisible();
   await page.setViewportSize(PHONE);
   const phoneShot = panel.getByLabel('Scene 1 shot');
   await phoneShot.selectOption({ label: 'Close' });
