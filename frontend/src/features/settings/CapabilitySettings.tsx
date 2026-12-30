@@ -36,6 +36,8 @@ import {
   StatusLine,
 } from './anatomy';
 import { mcpRevision, reviewFresh } from './mcp-revision';
+import { plainHttpElsewhere } from './plain-http';
+import { PlainHttpWarning } from './PlainHttpWarning';
 
 export type McpConfigurationPage = {
   schema_version: 1;
@@ -1316,6 +1318,9 @@ export default function CapabilitySettings({
                       : 'Values stay hidden; use them for keys and tokens.'
                   }
                 />
+                {draft.transport !== 'stdio' &&
+                  draft.headers.some((row) => row.value) &&
+                  plainHttpElsewhere(draft.launch) && <PlainHttpWarning />}
                 <details className="settings-mcp-preview">
                   <summary>More settings</summary>
                   <Field label="Additional settings (JSON)">

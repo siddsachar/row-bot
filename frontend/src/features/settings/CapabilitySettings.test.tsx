@@ -263,6 +263,27 @@ it('says when a removed server’s key or connection stayed, and finishes it wit
   expect(props.execute.mock.calls[1]).toEqual(props.execute.mock.calls[0]);
 });
 
+it('warns when a header’s key would go to a plain http:// address elsewhere (U147)', async () => {
+  const props = options();
+  render(<CapabilitySettings {...props} />);
+  const dialog = await openAdd();
+  const warning = () =>
+    within(dialog).queryByText(/your key travels unencrypted/);
+  fireEvent.click(within(dialog).getByRole('radio', { name: 'HTTP' }));
+  const address = within(dialog).getByLabelText('Address');
+  fireEvent.change(address, { target: { value: 'http://192.0.2.10/mcp' } });
+  expect(warning()).toBeNull(); // No key yet.
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Add header' }));
+  fireEvent.change(within(dialog).getByLabelText('Headers value 1'), {
+    target: { value: 'synthetic' },
+  });
+  expect(warning()).toBeVisible();
+  for (const own of ['http://127.0.0.1:9000/mcp', 'https://192.0.2.10/mcp']) {
+    fireEvent.change(address, { target: { value: own } });
+    expect(warning()).toBeNull();
+  }
+});
+
 it('opens the same Remove confirmation when the server details ask for it', async () => {
   const props = options();
   render(<CapabilitySettings {...props} />);

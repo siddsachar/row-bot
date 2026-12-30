@@ -39,6 +39,8 @@ import { isPublicAddress } from './endpoint-address';
 import { localServer } from './local-servers';
 import { useInDocker } from '../local-runtime/useInDocker';
 import { isTraceEngine } from './trace-engine';
+import { plainHttpElsewhere } from './plain-http';
+import { PlainHttpWarning } from './PlainHttpWarning';
 
 type Operation =
   | 'provider.endpoint.create'
@@ -1381,6 +1383,9 @@ export default function ProviderConfiguration(
                 <p className="settings-help">
                   Row-Bot asks for the key after you save.
                 </p>
+              )}
+              {fields.auth_required && plainHttpElsewhere(fields.base_url) && (
+                <PlainHttpWarning />
               )}
               <details open={showVision || undefined}>
                 <summary>Advanced</summary>

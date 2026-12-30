@@ -454,8 +454,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Only the vendor's own server gets its badge** - an app's name and Official badge follow its address: a connection
   to another server, or one whose address you changed, keeps its tools, access and sign-in, but shows as unlisted.
 - **App connections use your proxy** - behind an office proxy, app sign-ins and remote app connections go through the
-  system or environment proxy. When you give a key to an app over plain http:// beyond your own network, the form
-  warns that it travels unencrypted.
+  system or environment proxy. When you give a key to an app, a custom connection or a custom endpoint over plain
+  http:// beyond your own network, the form warns that it travels unencrypted.
 - **No false "needs attention" for apps** - Home no longer marks an app whose last change later worked, or every app
   after one app's sign-in. On Apps, **Search online catalogs** is now **Refresh catalogs**.
 - **Old app sign-ins leave your keychain** - signing in to an app again replaces its earlier sign-in. The earlier one
