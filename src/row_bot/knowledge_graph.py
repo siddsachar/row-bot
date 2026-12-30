@@ -2882,9 +2882,10 @@ def update_entity(
     if row:
         entity = dict(row)
         if description is not None and said is not None:
-            from row_bot import earlier_texts
+            from row_bot import earlier_texts, unasked_changes
 
             earlier_texts.changed(entity_id, said[0] or "", entity["description"] or "")
+            unasked_changes.changed(entity)
         _upsert_fts_entity(entity)
         if not _skip_reindex:
             _upsert_index(entity_id)
@@ -2934,10 +2935,11 @@ def update_entity_properties_pair(first: tuple[dict, dict], second: tuple[dict, 
 
 def _memories_deleted(entities: Iterable[Any] = (), *, everything: bool = False) -> None:
     """What every delete tells others, with the rows as they were. Never raises into the deletion."""
-    from row_bot import earlier_texts
+    from row_bot import earlier_texts, unasked_changes
 
     rows = [entity for entity in entities if entity]
     earlier_texts.deleted(rows)
+    unasked_changes.deleted(rows, everything=everything)
     _learning_memories_deleted(rows, everything=everything)
 
 
@@ -3326,7 +3328,7 @@ def forget_reviewed_source(kind: str, source_id: str, *, selection_revision: str
     changes (``knowledge_changed``). Before the delete commits, a kept copy of every forgotten row, its links and
     recall stamps is written to the data folder, so :func:`bring_back_forgotten` can put them back exactly.
     """
-    from row_bot import knowledge_views
+    from row_bot import knowledge_views, unasked_changes
 
     if not _FORGET_ID.fullmatch(hold_id):
         raise ValueError("invalid_knowledge_maintenance")
@@ -3368,6 +3370,7 @@ def forget_reviewed_source(kind: str, source_id: str, *, selection_revision: str
         _graph_ready = False
     captured = list(selection.entities)
     _memories_deleted(captured)
+    unasked_changes.source_gone(source_id)
     cleanup = _cleanup_deleted(captured)
     try:
         from row_bot import memory_evolution
@@ -3535,6 +3538,8 @@ def delete_entities_by_source(source: str, *, retry_entities: list[dict] | None 
     Returns the number of entities deleted. A durable removal owner may supply
     previously captured entities to retry projection/wiki cleanup after commit.
     """
+    from row_bot import unasked_changes
+
     conn = _get_conn()
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -3548,6 +3553,7 @@ def delete_entities_by_source(source: str, *, retry_entities: list[dict] | None 
             (source,),
         ).fetchall()
         if not rows and retry_entities is None:
+            unasked_changes.source_gone(source, source.partition(":")[2])
             return 0
 
         from row_bot import wiki_vault
@@ -3577,6 +3583,7 @@ def delete_entities_by_source(source: str, *, retry_entities: list[dict] | None 
     finally:
         conn.close()
     _memories_deleted(rows)
+    unasked_changes.source_gone(source, source.partition(":")[2])
 
 
     if validate is None:

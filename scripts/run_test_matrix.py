@@ -252,6 +252,8 @@ BROWSER_NIGHTLY_SPECS = (
     "voice-cloud-speech", "evidence-safety", "copy-diagnostics", "text-files",
     # Presses whose request or answer the line lost, on the computer and a phone (sets its own sizes).
     "lost-line",
+    # What a chat's update of a memory changed unasked: put back in the chat and in Knowledge, also on a phone.
+    "unasked-changes",
 )
 # Apps in chat connect fake apps and run fake turns: a backend of their own, so no other spec sees them.
 BROWSER_APPS_SPECS = ("apps-in-chat", "app-views")

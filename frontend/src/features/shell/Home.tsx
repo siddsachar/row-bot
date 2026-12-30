@@ -30,6 +30,10 @@ import { useLiveUpdate } from '../../live';
 import { Button, Skeleton, Tabs } from '../../ui/primitives';
 import { useOverlay } from '../../ui/overlays';
 import type { EarlierVersionService } from '../home/EarlierVersion';
+import {
+  unaskedChangesIO,
+  type UnaskedChangesService,
+} from '../knowledge/UnaskedChanges';
 import type {
   KnowledgeDreamState,
   KnowledgeMemoryQuery,
@@ -262,6 +266,19 @@ export default function Home({
     }),
     [controller],
   );
+  // What a chat's update changed unasked (U92), put back here.
+  const unaskedMemory = useMemo<UnaskedChangesService>(() => {
+    const io = unaskedChangesIO(controller);
+    return {
+      ...io,
+      change: async (id, body) => {
+        const result = await io.change(id, body);
+        if (result.status === 'put_back' || result.status === 'undone')
+          setKnowledgeReload((value) => value + 1);
+        return result;
+      },
+    };
+  }, [controller]);
   // Review memory: the whole memory, or one import's (from its done step).
   const [reviewing, setReviewing] = useState<{ importBatch?: string } | null>(
     null,
@@ -978,6 +995,7 @@ export default function Home({
                   loadChangeLog={controller.knowledgeChangeLog}
                   loadProvenance={controller.knowledgeEntityProvenance}
                   earlier={earlierMemory}
+                  unasked={unaskedMemory}
                   onOpenConversation={openConversation}
                   dream={dreamState}
                   dreamLastRun={monitor?.dream.last_run ?? null}

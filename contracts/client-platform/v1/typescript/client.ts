@@ -2950,6 +2950,11 @@ export type KnowledgeTypeCount = {
   "count": number;
   "kind": string;
 };
+export type KnowledgeUnaskedChange = {
+  "change_id": string;
+  "now": string;
+  "said": string;
+};
 export type KnowledgeVaultLeaves = {
   "away": Array<string>;
   "away_count": number;
@@ -6671,7 +6676,7 @@ export type TraceSpecialization = {
   "evicted_skill_id"?: string;
   "hold_id"?: string;
   "job_id"?: string;
-  "kind": "skill_load" | "delegated_agent" | "media" | "resource_created" | "resource_bound" | "setup_needed" | "connect_apps" | "background_process" | "recording" | "video_edit" | "delivery" | "sandbox_job" | "sandbox_unprepared" | "question_answered" | "page" | "request_corrected" | "linked_conversation" | "video_project" | "setting_change" | "pinned_surface" | "row_bot_sandbox" | "sandbox_reply" | "computer_use_setup" | "memory_saved" | "file_deleted";
+  "kind": "skill_load" | "delegated_agent" | "media" | "resource_created" | "resource_bound" | "setup_needed" | "connect_apps" | "background_process" | "recording" | "video_edit" | "delivery" | "sandbox_job" | "sandbox_unprepared" | "question_answered" | "page" | "request_corrected" | "linked_conversation" | "video_project" | "setting_change" | "pinned_surface" | "row_bot_sandbox" | "sandbox_reply" | "computer_use_setup" | "memory_saved" | "memory_updated" | "file_deleted";
   "link_id"?: string;
   "media"?: Array<TraceMediaReference>;
   "media_kind"?: string;
@@ -9308,6 +9313,21 @@ export type KnowledgeReview = {
 export type KnowledgeReviewRequest = {
   "action": "knowledge.create" | "knowledge.edit" | "knowledge.archive" | "knowledge.restore" | "knowledge.resolve" | "knowledge.make_general";
   "payload": KnowledgeDraftInput;
+};
+export type KnowledgeUnaskedChanges = {
+  "call_id": string;
+  "changes": Array<KnowledgeUnaskedChange>;
+  "conversation_id": string;
+  "entity_id": string;
+  "schema_version": 1;
+};
+export type KnowledgeUnaskedRequest = {
+  "action": "put_back" | "undo";
+  "change_id": string;
+};
+export type KnowledgeUnaskedResult = {
+  "message": string;
+  "status": "put_back" | "undone" | "gone" | "changed";
 };
 export type LazyContent = {
   "checkpoint_revision": string;
@@ -16671,6 +16691,17 @@ const wireDefs: Record<string, any> = {
 "title": "KnowledgeTypeCount",
 "type": "object",
 },
+"KnowledgeUnaskedChange": {
+"additionalProperties": false,
+"properties": {
+"change_id": {"pattern":"^[a-f0-9]{32}$","title":"Change Id","type":"string"},
+"now": {"maxLength":2000,"title":"Now","type":"string"},
+"said": {"maxLength":2000,"title":"Said","type":"string"},
+},
+"required": ["change_id","now","said"],
+"title": "KnowledgeUnaskedChange",
+"type": "object",
+},
 "KnowledgeVaultLeaves": {
 "additionalProperties": false,
 "description": "What of the wiki vault stays when the reviewed memories go, by name: a person's own notes (in ``folder``),\narticles with edits no sync took, those with a copy whose text can't be told apart, and vault folders that\naren't connected (``away``). ``synced`` names memories with a section a sync may have taken from the vault: it\ngoes with them.",
@@ -23278,7 +23309,7 @@ const wireDefs: Record<string, any> = {
 "evicted_skill_id": {"default":"","maxLength":180,"title":"Evicted Skill Id","type":"string"},
 "hold_id": {"default":"","maxLength":16,"pattern":"^(del-[0-9a-f]{12})?$","title":"Hold Id","type":"string"},
 "job_id": {"default":"","maxLength":64,"pattern":"^(prep-[0-9a-f]{8})?$","title":"Job Id","type":"string"},
-"kind": {"enum":["background_process","computer_use_setup","connect_apps","delegated_agent","delivery","file_deleted","linked_conversation","media","memory_saved","page","pinned_surface","question_answered","recording","request_corrected","resource_bound","resource_created","row_bot_sandbox","sandbox_job","sandbox_reply","sandbox_unprepared","setting_change","setup_needed","skill_load","video_edit","video_project"],"title":"Kind","type":"string"},
+"kind": {"enum":["background_process","computer_use_setup","connect_apps","delegated_agent","delivery","file_deleted","linked_conversation","media","memory_saved","memory_updated","page","pinned_surface","question_answered","recording","request_corrected","resource_bound","resource_created","row_bot_sandbox","sandbox_job","sandbox_reply","sandbox_unprepared","setting_change","setup_needed","skill_load","video_edit","video_project"],"title":"Kind","type":"string"},
 "link_id": {"default":"","maxLength":32,"pattern":"^([0-9a-f]{32})?$","title":"Link Id","type":"string"},
 "media": {"items":{"$ref":"#/$defs/TraceMediaReference"},"maxItems":8,"title":"Media","type":"array"},
 "media_kind": {"default":"","maxLength":64,"title":"Media Kind","type":"string"},
@@ -28278,6 +28309,40 @@ const wireSchemas: Record<string, any> = {
 "title": "KnowledgeReviewRequest",
 "type": "object",
 },
+"KnowledgeUnaskedChanges": {
+"additionalProperties": false,
+"description": "What a chat's last update of a memory changed though the person said nothing of it; no changes: nothing.",
+"properties": {
+"call_id": {"maxLength":256,"title":"Call Id","type":"string"},
+"changes": {"items":{"$ref":"#/$defs/KnowledgeUnaskedChange"},"maxItems":20,"title":"Changes","type":"array"},
+"conversation_id": {"maxLength":256,"title":"Conversation Id","type":"string"},
+"entity_id": {"pattern":"^[A-Za-z0-9:_-]{0,128}$","title":"Entity Id","type":"string"},
+"schema_version": {"const":1,"title":"Schema Version","type":"integer"},
+},
+"required": ["call_id","changes","conversation_id","entity_id","schema_version"],
+"title": "KnowledgeUnaskedChanges",
+"type": "object",
+},
+"KnowledgeUnaskedRequest": {
+"additionalProperties": false,
+"properties": {
+"action": {"enum":["put_back","undo"],"title":"Action","type":"string"},
+"change_id": {"pattern":"^[a-f0-9]{32}$","title":"Change Id","type":"string"},
+},
+"required": ["action","change_id"],
+"title": "KnowledgeUnaskedRequest",
+"type": "object",
+},
+"KnowledgeUnaskedResult": {
+"additionalProperties": false,
+"properties": {
+"message": {"maxLength":512,"title":"Message","type":"string"},
+"status": {"enum":["changed","gone","put_back","undone"],"title":"Status","type":"string"},
+},
+"required": ["message","status"],
+"title": "KnowledgeUnaskedResult",
+"type": "object",
+},
 "LazyContent": {
 "additionalProperties": false,
 "properties": {
@@ -32796,7 +32861,7 @@ async function pace(proof: SessionProof | undefined, path: string, method: strin
   if (!proof) return;
   // What the person is looking at never waits behind background reads. The server counts exactly these as
   // views too (VIEW_READS and VIEW_POSTS in the generator).
-  const view = method === 'GET' && /^(?:\/conversations\/[^\/?]+|\/conversations\/[^\/?]+\/open|\/conversations\/[^\/?]+\/workspace|\/conversations\/[^\/?]+\/delegated|\/conversations\/[^\/?]+\/answer\-state|\/conversations\/[^\/?]+\/links|\/conversations\/[^\/?]+\/documents|\/conversations\/[^\/?]+\/used\-memories|\/conversations\/[^\/?]+\/text\/[^\/?]+|\/conversations\/[^\/?]+\/products\/[^\/?]+|\/conversations\/[^\/?]+\/goals|\/conversations\/[^\/?]+\/goals\/items\/[^\/?]+|\/conversations\/[^\/?]+\/goals\/commands\/[^\/?]+|\/conversations\/[^\/?]+\/actions|\/conversations\/[^\/?]+\/actions\/commands\/[^\/?]+|\/conversations\/[^\/?]+\/browser|\/conversations\/[^\/?]+\/browser\/demo|\/conversations\/[^\/?]+\/browser\/local\-addresses|\/browser\/sites|\/approvals\/[^\/?]+|\/deliveries\/[^\/?]+|\/deleted\-files\/[^\/?]+|\/guides\/page|\/pages\/[^\/?]+|\/waits|\/outputs|\/video\-edits|\/video\-edits\/[^\/?]+|\/video\-projects\/[^\/?]+|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/preview|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/editing|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/palette|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/lifecycle|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/design\-controls|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/design\-review|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/presentation|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/publication|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/exports\/[^\/?]+|\/sharing\/channels|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/directory|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/file|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/diff|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/change\-sets\/[^\/?]+|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/processes|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/processes\/recovery|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/processes\/[^\/?]+\/output|\/workspace\-folders|\/boards|\/monitor\/scheduled\-posts|\/proactive\/moments\/[^\/?]+|\/buddy|\/buddy\/packs|\/buddy\/packs\/[^\/?]+|\/conversations\/[^\/?]+\/buddy|\/conversations\/[^\/?]+\/buddy\/packs|\/conversations\/[^\/?]+\/buddy\/packs\/[^\/?]+|\/tasks\/[^\/?]+\/run\-review|\/tasks\/[^\/?]+\/runs|\/tasks\/[^\/?]+\/editing|\/tasks\/[^\/?]+\/settings|\/tasks\/[^\/?]+\/webhook\-configuration|\/knowledge\/entities\/[^\/?]+|\/knowledge\/entities\/[^\/?]+\/provenance|\/knowledge\/entities\/[^\/?]+\/earlier|\/knowledge\/entities\/editor|\/knowledge\/at\-a\-glance|\/knowledge\/relations|\/knowledge\/review\/overview|\/knowledge\/import\/sources|\/knowledge\/documents\/[^\/?]+|\/knowledge\/documents\/[^\/?]+\/passage|\/knowledge\/forget\-copies|\/knowledge\/maintenance\/commands\/[^\/?]+\/copy|\/integrations\/detail|\/integrations\/icons|\/settings\/snapshot|\/settings\/models\/local\-model|\/settings\/profiles|\/settings\/profiles\/items\/[^\/?]+|\/settings\/profiles\/items\/[^\/?]+\/instructions|\/settings\/profiles\/[^\/?]+\/receipts\/[^\/?]+|\/storage\/areas\/[^\/?]+\/free\-up|\/row\-bot\-sandboxes|\/row\-bot\-sandboxes\/[^\/?]+\/items|\/sandbox\-standing)(?:\?|$)/.test(path)
+  const view = method === 'GET' && /^(?:\/conversations\/[^\/?]+|\/conversations\/[^\/?]+\/open|\/conversations\/[^\/?]+\/workspace|\/conversations\/[^\/?]+\/delegated|\/conversations\/[^\/?]+\/answer\-state|\/conversations\/[^\/?]+\/links|\/conversations\/[^\/?]+\/documents|\/conversations\/[^\/?]+\/used\-memories|\/conversations\/[^\/?]+\/text\/[^\/?]+|\/conversations\/[^\/?]+\/products\/[^\/?]+|\/conversations\/[^\/?]+\/goals|\/conversations\/[^\/?]+\/goals\/items\/[^\/?]+|\/conversations\/[^\/?]+\/goals\/commands\/[^\/?]+|\/conversations\/[^\/?]+\/actions|\/conversations\/[^\/?]+\/actions\/commands\/[^\/?]+|\/conversations\/[^\/?]+\/browser|\/conversations\/[^\/?]+\/browser\/demo|\/conversations\/[^\/?]+\/browser\/local\-addresses|\/browser\/sites|\/approvals\/[^\/?]+|\/deliveries\/[^\/?]+|\/deleted\-files\/[^\/?]+|\/guides\/page|\/pages\/[^\/?]+|\/waits|\/outputs|\/video\-edits|\/video\-edits\/[^\/?]+|\/video\-projects\/[^\/?]+|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/preview|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/editing|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/palette|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/lifecycle|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/design\-controls|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/design\-review|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/presentation|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/publication|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/exports\/[^\/?]+|\/sharing\/channels|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/directory|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/file|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/diff|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/change\-sets\/[^\/?]+|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/processes|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/processes\/recovery|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/processes\/[^\/?]+\/output|\/workspace\-folders|\/boards|\/monitor\/scheduled\-posts|\/proactive\/moments\/[^\/?]+|\/buddy|\/buddy\/packs|\/buddy\/packs\/[^\/?]+|\/conversations\/[^\/?]+\/buddy|\/conversations\/[^\/?]+\/buddy\/packs|\/conversations\/[^\/?]+\/buddy\/packs\/[^\/?]+|\/tasks\/[^\/?]+\/run\-review|\/tasks\/[^\/?]+\/runs|\/tasks\/[^\/?]+\/editing|\/tasks\/[^\/?]+\/settings|\/tasks\/[^\/?]+\/webhook\-configuration|\/knowledge\/entities\/[^\/?]+|\/knowledge\/entities\/[^\/?]+\/provenance|\/knowledge\/entities\/[^\/?]+\/earlier|\/knowledge\/entities\/[^\/?]+\/unasked|\/knowledge\/entities\/editor|\/knowledge\/at\-a\-glance|\/knowledge\/relations|\/knowledge\/review\/overview|\/knowledge\/import\/sources|\/knowledge\/documents\/[^\/?]+|\/knowledge\/documents\/[^\/?]+\/passage|\/knowledge\/forget\-copies|\/knowledge\/maintenance\/commands\/[^\/?]+\/copy|\/integrations\/detail|\/integrations\/icons|\/settings\/snapshot|\/settings\/models\/local\-model|\/settings\/profiles|\/settings\/profiles\/items\/[^\/?]+|\/settings\/profiles\/items\/[^\/?]+\/instructions|\/settings\/profiles\/[^\/?]+\/receipts\/[^\/?]+|\/storage\/areas\/[^\/?]+\/free\-up|\/row\-bot\-sandboxes|\/row\-bot\-sandboxes\/[^\/?]+\/items|\/sandbox\-standing)(?:\?|$)/.test(path)
     || method === 'POST' && /^(?:\/conversations\/[^\/?]+\/surface\-data|\/conversations\/[^\/?]+\/composer\/query|\/conversations\/[^\/?]+\/composer\/command|\/conversations\/[^\/?]+\/attachments\/fit|\/conversations\/[^\/?]+\/files\/delete\-plan|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/document\-import\-preview|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/review\-draft|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/preset\-review|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/sharing\-review|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/processes\/review|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/imports\/review|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/imports\/commands\/[^\/?]+\/review|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/undo\/review|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/undo\/commands\/[^\/?]+\/review)(?:\?|$)/.test(path);
   const read = method === 'GET' || method === 'POST' && /^(?:\/approval\-rules\/dry\-run|\/storage\/downloads\/plan|\/tasks\/[^\/?]+\/settings\-review)(?:\?|$)/.test(path);
   // Following a computer-use session (about once a second) is observation.
@@ -33425,6 +33490,10 @@ export const getEarlierMemoryText = (base: string, proof: SessionProof, entity: 
   jsonRequest(base, `/knowledge/entities/${id(entity)}/earlier`, 'KnowledgeEarlierText', proof, 'GET', undefined, undefined, signal);
 export const changeEarlierMemoryText = (base: string, proof: SessionProof, entity: string, body: KnowledgeEarlierRequest, signal?: AbortSignal): Promise<KnowledgeEarlierResult> =>
   jsonRequest(base, `/knowledge/entities/${id(entity)}/earlier`, 'KnowledgeEarlierResult', proof, 'POST', validateWire<KnowledgeEarlierRequest>('KnowledgeEarlierRequest', body), undefined, signal);
+export const getUnaskedMemoryChanges = (base: string, proof: SessionProof, entity: string, signal?: AbortSignal): Promise<KnowledgeUnaskedChanges> =>
+  jsonRequest(base, `/knowledge/entities/${id(entity)}/unasked`, 'KnowledgeUnaskedChanges', proof, 'GET', undefined, undefined, signal);
+export const putBackMemoryChange = (base: string, proof: SessionProof, entity: string, body: KnowledgeUnaskedRequest, signal?: AbortSignal): Promise<KnowledgeUnaskedResult> =>
+  jsonRequest(base, `/knowledge/entities/${id(entity)}/unasked`, 'KnowledgeUnaskedResult', proof, 'POST', validateWire<KnowledgeUnaskedRequest>('KnowledgeUnaskedRequest', body), undefined, signal);
 export const getKnowledgeRecalls = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<KnowledgeRecallPage> =>
   jsonRequest(base, '/knowledge/recalls', 'KnowledgeRecallPage', proof, 'GET', undefined, undefined, signal);
 export const getKnowledgeChangeLog = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<KnowledgeMemoryChangePage> =>

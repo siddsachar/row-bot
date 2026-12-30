@@ -643,6 +643,8 @@ def _update_memory(
     old_status = memory_evo.normalize_status(memory_evo.get_properties(existing).get("status"))
     memory_evo.append_journal("changed_in_chat", entity_id=memory_id, actor="chat", reason="memory_tool_update",
                               source=result.get("source", "live"), old_status=old_status, new_status=props["status"])
+    if not unread:
+        _note_unasked(memory_id, existing["content"])
     if unread:
         return (f"Memory updated successfully.\n{_STAYS_HELD}This was added to what it said, which isn't shown here "
                 f"until then.\nID: {result['id']}")
@@ -655,6 +657,18 @@ def _update_memory(
         f"Type: {result.get('category', result.get('entity_type', ''))}\n"
         f"New content: {result['content']}"
     )
+
+
+def _note_unasked(memory_id: str, said: str) -> None:
+    """What this update changed or left out though the person said nothing of it, for the chat's own line about it
+    (U92). The model isn't told, and an incognito chat keeps nothing."""
+    from row_bot import unasked_changes
+    from row_bot.agent_budget import current_tool_call_id
+
+    asked, chat_id, saved = _persons_own_words(), _saved_in_chat(), kg.get_entity(memory_id)
+    if asked.strip() and chat_id and saved is not None:
+        unasked_changes.note({"description": said}, saved, asked, conversation_id=chat_id,
+                             call_id=current_tool_call_id())
 
 
 def _settle_delete(arguments: dict) -> dict:

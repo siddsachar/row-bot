@@ -310,6 +310,27 @@ export class HttpTransport implements ClientTransport {
       signal,
     );
   }
+  unaskedMemoryChanges(entity: string, signal?: AbortSignal) {
+    return wire.getUnaskedMemoryChanges(
+      this.base,
+      this.session(),
+      entity,
+      signal,
+    );
+  }
+  putBackMemoryChange(
+    entity: string,
+    body: wire.KnowledgeUnaskedRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.putBackMemoryChange(
+      this.base,
+      this.session(),
+      entity,
+      body,
+      signal,
+    );
+  }
   knowledgeRecalls(signal?: AbortSignal) {
     return wire.getKnowledgeRecalls(this.base, this.session(), signal);
   }

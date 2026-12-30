@@ -47,7 +47,7 @@ MODELS = {name: getattr(schemas, name) for name in (
     "DelegatedRun", "DelegatedActivityView",
     "ContextUsageView", "ConversationOpenView", "ProviderStatusSnapshot", "ProviderLiveSnapshot", "ProviderCatalogRefresh", "ProviderRuntimeProbe", "ClaudeCodeInstallRequest", "ClaudeCodeInstallState", "ClaudeSignInOpenRequest", "ClaudeSignInView", "ClaudeSignInOutput", "CachedModelPage", "ModelsSettingsState", "ModelSurfaceMutation", "ModelContextMutation", "LocalModelContextChoice", "LocalModelContextSettings", "LocalModelThinkingSettings", "LocalModelReplyLimitSettings", "LocalModelSamplingValues", "LocalModelSamplingCard", "LocalModelSamplingSettings", "LocalModelSettingsView", "LocalModelSettingsMutation", "LocalModelReloadRequest", "ModelVisibilityMutation", "ModelVisibilityState", "ModelCheckRequest", "ModelCheckState", "AgentRuntimeSettingsState", "ModelCatalogSummary", "ModelCameraList", "TaskSummaryPage", "TaskDeliverySnapshot", "ToolCatalogPage",
     "SettingsSnapshot", "SettingsMutationRequest", "SettingsMutationReview", "SettingsMutationCommand", "SettingsMutationReceipt", "TrackerEntryPage", "GitHubAccessSnapshot", "GitHubAccessCommand", "GitHubAccessReceipt", "AccountAuthSnapshot", "AccountAuthCommand", "AccountAuthReceipt",
-    "EntitySummaryPage", "KnowledgeEntityDetail", "KnowledgeMemoryProvenance", "KnowledgeEarlierText", "KnowledgeEarlierRequest", "KnowledgeEarlierResult", "KnowledgeRecallPage", "KnowledgeMemoryChangePage", "DocumentSummaryPage", "DocumentDetail", "DocumentPassage", "TaskEditableFields", "TaskEditorSnapshot", "TaskSaveResult",
+    "EntitySummaryPage", "KnowledgeEntityDetail", "KnowledgeMemoryProvenance", "KnowledgeEarlierText", "KnowledgeEarlierRequest", "KnowledgeEarlierResult", "KnowledgeUnaskedChanges", "KnowledgeUnaskedRequest", "KnowledgeUnaskedResult", "KnowledgeRecallPage", "KnowledgeMemoryChangePage", "DocumentSummaryPage", "DocumentDetail", "DocumentPassage", "TaskEditableFields", "TaskEditorSnapshot", "TaskSaveResult",
     "TaskSettingsFields", "TaskSettingsSnapshot", "ProviderSettingsSnapshot",
     "ProviderCredentialState", "ProviderSettingsReviewRequest", "ProviderSettingsReview", "ProviderSettingsReceipt",
     "ProviderEndpointFields", "ProviderEndpointSnapshot", "ProviderConfigurationPage",
@@ -623,6 +623,8 @@ OPERATIONS = (
     ("get", "/knowledge/entities/{entity_id}/provenance", None, "KnowledgeMemoryProvenance"),
     ("get", "/knowledge/entities/{entity_id}/earlier", None, "KnowledgeEarlierText"),
     ("post", "/knowledge/entities/{entity_id}/earlier", "KnowledgeEarlierRequest", "KnowledgeEarlierResult"),
+    ("get", "/knowledge/entities/{entity_id}/unasked", None, "KnowledgeUnaskedChanges"),
+    ("post", "/knowledge/entities/{entity_id}/unasked", "KnowledgeUnaskedRequest", "KnowledgeUnaskedResult"),
     ("get", "/knowledge/recalls", None, "KnowledgeRecallPage"),
     ("get", "/knowledge/change-log", None, "KnowledgeMemoryChangePage"),
     ("get", "/knowledge/documents", None, "DocumentSummaryPage"),
@@ -817,6 +819,7 @@ VIEW_READS = (
     "/knowledge/entities/{entity_id}",
     "/knowledge/entities/{entity_id}/provenance",
     "/knowledge/entities/{entity_id}/earlier",
+    "/knowledge/entities/{entity_id}/unasked",
     "/knowledge/entities/editor",
     "/knowledge/at-a-glance",
     "/knowledge/relations",
@@ -1713,6 +1716,10 @@ export const getEarlierMemoryText = (base: string, proof: SessionProof, entity: 
   jsonRequest(base, `/knowledge/entities/${id(entity)}/earlier`, 'KnowledgeEarlierText', proof, 'GET', undefined, undefined, signal);
 export const changeEarlierMemoryText = (base: string, proof: SessionProof, entity: string, body: KnowledgeEarlierRequest, signal?: AbortSignal): Promise<KnowledgeEarlierResult> =>
   jsonRequest(base, `/knowledge/entities/${id(entity)}/earlier`, 'KnowledgeEarlierResult', proof, 'POST', validateWire<KnowledgeEarlierRequest>('KnowledgeEarlierRequest', body), undefined, signal);
+export const getUnaskedMemoryChanges = (base: string, proof: SessionProof, entity: string, signal?: AbortSignal): Promise<KnowledgeUnaskedChanges> =>
+  jsonRequest(base, `/knowledge/entities/${id(entity)}/unasked`, 'KnowledgeUnaskedChanges', proof, 'GET', undefined, undefined, signal);
+export const putBackMemoryChange = (base: string, proof: SessionProof, entity: string, body: KnowledgeUnaskedRequest, signal?: AbortSignal): Promise<KnowledgeUnaskedResult> =>
+  jsonRequest(base, `/knowledge/entities/${id(entity)}/unasked`, 'KnowledgeUnaskedResult', proof, 'POST', validateWire<KnowledgeUnaskedRequest>('KnowledgeUnaskedRequest', body), undefined, signal);
 export const getKnowledgeRecalls = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<KnowledgeRecallPage> =>
   jsonRequest(base, '/knowledge/recalls', 'KnowledgeRecallPage', proof, 'GET', undefined, undefined, signal);
 export const getKnowledgeChangeLog = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<KnowledgeMemoryChangePage> =>

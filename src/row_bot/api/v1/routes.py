@@ -8676,6 +8676,25 @@ def create_router(
         )
         return await respond(request, dto.KnowledgeEarlierResult, result)
 
+    @router.get("/knowledge/entities/{entity_id}/unasked")
+    async def unasked_memory_changes(entity_id: str, request: Request) -> JSONResponse:
+        """What a chat's last update of a memory changed though the person said nothing of it (U92)."""
+        await session(request, lane="view")
+        from row_bot.unasked_changes import read_view
+
+        return await respond(request, dto.KnowledgeUnaskedChanges, await call(read_view, entity_id))
+
+    @router.post("/knowledge/entities/{entity_id}/unasked")
+    async def put_back_memory_change(entity_id: str, request: Request) -> JSONResponse:
+        """Put one of them back, or undo that. The person's own press."""
+        current = await session(request, lane="mutation")
+        body = await _body(request, dto.KnowledgeUnaskedRequest, 1024)
+        from row_bot.unasked_changes import act
+
+        result = await call(act, entity_id, body.action, body.change_id,
+                            validate=dispatch_validation(request, current))
+        return await respond(request, dto.KnowledgeUnaskedResult, result)
+
     @router.get("/knowledge/recalls")
     async def knowledge_recalls(request: Request) -> JSONResponse:
         await session(request)

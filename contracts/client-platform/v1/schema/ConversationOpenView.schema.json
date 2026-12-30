@@ -3009,6 +3009,7 @@
             "sandbox_reply",
             "computer_use_setup",
             "memory_saved",
+            "memory_updated",
             "file_deleted"
           ],
           "title": "Kind",
