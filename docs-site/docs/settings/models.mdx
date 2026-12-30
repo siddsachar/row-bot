@@ -92,9 +92,9 @@ Row-Bot asks Ollama to keep the model ready for 30 minutes after its last answer
 
 **Connected** has a tile for each provider you have connected, grouped by where it runs and how you pay: on this computer, subscriptions and API keys. A tile says how it is paid for and how many models it has, or what needs doing, such as **Reconnect**.
 
-- Choose a tile to open its sheet: its state, its one way to connect (an API key, a sign-in, or Claude Code's steps), its models with a star each, and a button to refresh its model list.
+- Choose a tile to open its sheet: its state, its one way to connect (an API key, a sign-in, or Claude Code's steps), its models with a star each, and a button to refresh its model list. With a saved key, **Remove key** asks once, then deletes every copy Row-Bot kept of it.
 - **Add a provider** lists the rest by how you pay: **Subscription**, **API key** and **Your server** (an OpenAI-compatible server). Choosing one opens its sheet to connect it.
-- **Custom endpoints** below lists your own servers, with their address, probe and key.
+- **Custom endpoints** below lists your own servers, with their address, probe and key. Removing one deletes its saved key. If its key would go to an http:// address outside your own network, the form warns that it travels unencrypted.
 
 A link to `/settings/models?provider=<id>` opens that provider's sheet.
 

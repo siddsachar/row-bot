@@ -33,6 +33,7 @@ import {
   SettingsSummary,
   SummaryChip,
 } from './anatomy';
+import { KEY_NOT_REMOVED, RemoveKeyQuestion } from './RemoveKeyQuestion';
 import { ConnectSheet, CopyValue, type ConnectStep } from './ConnectSheet';
 import {
   CHANNEL_GUIDES,
@@ -467,6 +468,10 @@ export default function ChannelSettings({
 }: ChannelSettingsProps) {
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
   // Slack's app follows a thread without a mention only when the person ticks it (S1).
+  const [removing, setRemoving] = useState<{
+    channel: ChannelStatus;
+    field: ChannelFieldStatus;
+  } | null>(null);
   const [slackThreads, setSlackThreads] = useState(false);
   // Outward or unlinking actions ask first: a test message to the person's
   // own account, and WhatsApp's Reset session.
@@ -678,6 +683,11 @@ export default function ChannelSettings({
       await requestReview(current, 'start');
   };
 
+  const clearField = (channel: ChannelStatus, field: ChannelFieldStatus) => {
+    session.setDraft(`${channel.channel_id}:${field.key}`, '');
+    void requestReview(channel, 'configure', field);
+  };
+
   const submit = async (attempt: Attempt | null): Promise<boolean> => {
     const current = session.getSnapshot();
     if (
@@ -702,6 +712,7 @@ export default function ChannelSettings({
       if (receipt.status === 'completed') {
         // A secret the service refused isn't saved: it stays in its field to fix (S1).
         const refused = receipt.code === 'channel_secret_rejected';
+        const kept = receipt.code === 'channel_secret_not_removed';
         const fieldKey = attempt.command.payload.field_key;
         const draftKey = `${attempt.command.payload.channel_id}:${fieldKey}`;
         const drafts = { ...session.getSnapshot().drafts };
@@ -716,6 +727,7 @@ export default function ChannelSettings({
         // A start the service refused says why under Connect (S2).
         const startKey = `${attempt.command.payload.channel_id}:start`;
         delete notes[startKey];
+        if (kept) notes[startKey] = { text: KEY_NOT_REMOVED, tone: 'danger' };
         if (receipt.code === 'channel_start_failed' && receipt.detail)
           notes[startKey] = { text: receipt.detail, tone: 'danger' };
         if (fieldKey && receipt.code === 'channel_secret_unchecked')
@@ -729,19 +741,20 @@ export default function ChannelSettings({
           drafts,
           notes,
           pairingCode: receipt.pairing_code ?? '',
-          message: refused
-            ? ''
-            : receipt.code === 'channel_start_failed'
-              ? receipt.detail
-                ? ''
-                : 'The adapter reported that it did not start. Review its configuration.'
-              : receipt.code === 'channel_secret_unchecked'
-                ? ''
-                : attempt.command.payload.operation === 'test'
-                  ? 'Test message sent. Check the channel on your phone.'
-                  : 'Channel action completed.',
+          message:
+            refused || kept
+              ? ''
+              : receipt.code === 'channel_start_failed'
+                ? receipt.detail
+                  ? ''
+                  : 'The adapter reported that it did not start. Review its configuration.'
+                : receipt.code === 'channel_secret_unchecked'
+                  ? ''
+                  : attempt.command.payload.operation === 'test'
+                    ? 'Test message sent. Check the channel on your phone.'
+                    : 'Channel action completed.',
         });
-        return !refused && receipt.code !== 'channel_start_failed';
+        return !refused && !kept && receipt.code !== 'channel_start_failed';
       } else if (receipt.status === 'rejected') {
         session.update({
           pending: null,
@@ -1057,11 +1070,12 @@ export default function ChannelSettings({
             field.source !== 'environment',
         )
         .map((field, index) => ({
-          label: `Clear ${field.label}`,
+          label: `${field.storage === 'env' ? 'Remove' : 'Clear'} ${field.label}`,
           separatorBefore: running && index === 0,
           onSelect: () => {
-            session.setDraft(`${channel.channel_id}:${field.key}`, '');
-            void requestReview(channel, 'configure', field);
+            // A key goes for good: it asks first. Another value is only typed again.
+            if (field.storage === 'env') setRemoving({ channel, field });
+            else clearField(channel, field);
           },
         })),
     ];
@@ -1513,6 +1527,19 @@ export default function ChannelSettings({
         </p>
       )}
       {state.message && <p role="status">{state.message}</p>}
+      <RemoveKeyQuestion
+        open={removing !== null}
+        name={`${removing?.channel.display_name}’s ${removing?.field.label}`}
+        effect={
+          removing?.channel.running
+            ? `${removing.channel.display_name} stops too.`
+            : undefined
+        }
+        onClose={() => setRemoving(null)}
+        onRemove={() =>
+          removing && clearField(removing.channel, removing.field)
+        }
+      />
     </section>
   );
 }

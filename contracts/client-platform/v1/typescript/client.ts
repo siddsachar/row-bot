@@ -10502,6 +10502,7 @@ export type RowBotSandboxPage = {
   "available": boolean;
   "items": Array<RowBotSandboxView>;
   "sign_ins": Array<RowBotSignInView>;
+  "stayed"?: string;
 };
 export type RuntimeInstallationReceipt = {
   "code"?: string | null;
@@ -30882,6 +30883,7 @@ const wireSchemas: Record<string, any> = {
 "available": {"title":"Available","type":"boolean"},
 "items": {"items":{"$ref":"#/$defs/RowBotSandboxView"},"maxItems":500,"title":"Items","type":"array"},
 "sign_ins": {"items":{"$ref":"#/$defs/RowBotSignInView"},"maxItems":64,"title":"Sign Ins","type":"array"},
+"stayed": {"default":"","maxLength":512,"title":"Stayed","type":"string"},
 },
 "required": ["available","items","sign_ins"],
 "title": "RowBotSandboxPage",

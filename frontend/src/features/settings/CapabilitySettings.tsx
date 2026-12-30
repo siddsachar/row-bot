@@ -36,6 +36,8 @@ import {
   StatusLine,
 } from './anatomy';
 import { mcpRevision, reviewFresh } from './mcp-revision';
+import { plainHttpElsewhere } from './plain-http';
+import { PlainHttpWarning } from './PlainHttpWarning';
 
 export type McpConfigurationPage = {
   schema_version: 1;
@@ -68,6 +70,8 @@ export type McpConfigurationIntent = {
   server_id?: string;
   fields?: Record<string, unknown>;
   import_json?: string;
+  /** With `delete`: its saved keys and sign-ins go too. */
+  delete_credentials?: boolean;
 };
 export type McpConfigurationReview = {
   configuration_revision: string;
@@ -818,7 +822,7 @@ export default function CapabilitySettings({
           busy: '',
           page: page ? { ...page, revision: null } : null,
           message:
-            'Server settings were deleted, but connection cleanup is incomplete. Retry the original command.',
+            'The server is off the list, but not everything is gone: its connection didn’t stop, or your computer’s keychain wouldn’t delete its key. Unlock the keychain if it’s locked, then press Finish removing.',
         });
       } else if (result.status === 'rejected')
         session.update({
@@ -864,7 +868,9 @@ export default function CapabilitySettings({
             disabled={Boolean(busy) || !state.active}
             onClick={() => void save(pending)}
           >
-            Check original save
+            {pending.command.payload.intent.operation === 'delete'
+              ? 'Finish removing'
+              : 'Check original save'}
           </Button>
         )}
       </div>
@@ -1312,6 +1318,9 @@ export default function CapabilitySettings({
                       : 'Values stay hidden; use them for keys and tokens.'
                   }
                 />
+                {draft.transport !== 'stdio' &&
+                  draft.headers.some((row) => row.value) &&
+                  plainHttpElsewhere(draft.launch) && <PlainHttpWarning />}
                 <details className="settings-mcp-preview">
                   <summary>More settings</summary>
                   <Field label="Additional settings (JSON)">
@@ -1358,6 +1367,7 @@ export default function CapabilitySettings({
         onOpenChange={(open) => {
           if (!open) session.update({ removing: null });
         }}
+        className="alert-dialog"
         title={`Remove ${state.removing?.name ?? 'server'}?`}
         description="This deletes its saved settings and keys and stops its connection."
       >
@@ -1373,7 +1383,11 @@ export default function CapabilitySettings({
               if (!target) return;
               session.update({ removing: null });
               void requestReview(
-                { operation: 'delete', server_id: target.server_id },
+                {
+                  operation: 'delete',
+                  server_id: target.server_id,
+                  delete_credentials: true,
+                },
                 'list',
               );
             }}

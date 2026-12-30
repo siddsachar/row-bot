@@ -1098,6 +1098,7 @@ _STATUS.update(
         "command_metadata_unavailable": 503,
         "provider_settings_unavailable": 503,
         "provider_credential_unconfirmed": 409,
+        "provider_key_not_removed": 409,
         "provider_recovery_unavailable": 409,
         "invalid_api_key": 422,
         "provider_unavailable": 404,
@@ -7155,8 +7156,10 @@ def create_router(
         await session(request, lane="mutation")
         from row_bot import sandboxes
 
-        await _sandbox_call(sandboxes.delete, _row_bot_sandbox_id(sandbox_id))
-        return await respond(request, dto.RowBotSandboxPage, await call(_sandbox_page))
+        box = _row_bot_sandbox_id(sandbox_id)
+        left, keys = await _sandbox_call(sandboxes.delete, box)
+        return await respond(request, dto.RowBotSandboxPage,
+                             {**await call(_sandbox_page), "stayed": sandboxes.stayed(box, left, keys)})
 
     @router.get("/appearance")
     async def appearance_route(request: Request) -> JSONResponse:

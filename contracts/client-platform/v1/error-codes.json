@@ -571,6 +571,7 @@
     "provider_configuration_unavailable": 503,
     "provider_credential_unconfirmed": 409,
     "provider_endpoint_identity_conflict": 409,
+    "provider_key_not_removed": 409,
     "provider_recovery_unavailable": 409,
     "provider_settings_unavailable": 503,
     "provider_unavailable": 404,

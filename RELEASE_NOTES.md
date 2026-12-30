@@ -464,8 +464,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **Only the vendor's own server gets its badge** - an app's name and Official badge follow its address: a connection
   to another server, or one whose address you changed, keeps its tools, access and sign-in, but shows as unlisted.
 - **App connections use your proxy** - behind an office proxy, app sign-ins and remote app connections go through the
-  system or environment proxy. When you give a key to an app over plain http:// beyond your own network, the form
-  warns that it travels unencrypted.
+  system or environment proxy. When you give a key to an app, a custom connection or a custom endpoint over plain
+  http:// beyond your own network, the form warns that it travels unencrypted.
 - **No false "needs attention" for apps** - Home no longer marks an app whose last change later worked, or every app
   after one app's sign-in. On Apps, **Search online catalogs** is now **Refresh catalogs**.
 - **Old app sign-ins leave your keychain** - signing in to an app again replaces its earlier sign-in. The earlier one
@@ -813,6 +813,17 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   of deleted chats can stay in it. Backups and other copies you made still hold deleted chats.
 - **Google's data stays out of Learning** - once Google results come into a chat, nothing more from that chat goes to
   Learning, and what Learning kept from such chats before 5.6 is deleted.
+- **Remove really removes a key** - in Settings, **Remove** beside a saved key, token or password asks once, then deletes
+  it from your keychain and stops using it at once. Before, some keys stayed in use until you pressed **Save** too, and
+  a provider's cleared key was still kept in the keychain. If your keychain refuses, Row-Bot says so and shows the key
+  as still saved. Removing a running channel's token stops the channel. After **Save**, the form closes and the key you
+  typed leaves the page.
+- **Removing a server removes its key** - removing a custom endpoint, or a server of your own under **Apps**, now deletes
+  its saved key as its question says. The key used to stay in your keychain. If your keychain refuses, Row-Bot says so
+  and you can remove it again. Keys left by endpoints you removed earlier are deleted at the next start.
+- **A deleted sandbox leaves nothing unsaid** - if another program is using one of its files, Row-Bot tries again for a
+  moment, then says what stayed and where, and deletes it at its next start. It says so too when your keychain wouldn't
+  delete the sandbox's keys.
 
 ### Before You Upgrade
 

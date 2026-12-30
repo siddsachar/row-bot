@@ -169,11 +169,98 @@ def test_receipt_failure_proves_publication_without_second_save(store, monkeypat
     assert config.CONFIG_PATH.read_bytes() == before
 
 
-def test_delete_removes_the_endpoint_and_retains_credentials(store, monkeypatch):
+PROVIDER = "custom_openai_synthetic"
+
+
+def _keyed(*values):
     execute(command())
-    monkeypatch.setattr(auth_store, "delete_provider_secret", lambda *_: pytest.fail("Retain secret bytes"))
-    execute(command("provider.endpoint.delete", {"endpoint_id": "synthetic"}))
+    for value in values or ("synthetic-older-key", "synthetic-saved-key"):
+        auth_store.replace_provider_api_key(PROVIDER, value)
+    assert auth_store.get_provider_secret(PROVIDER)
+
+
+def _delete():
+    return command("provider.endpoint.delete", {"endpoint_id": "synthetic"})
+
+
+def _entries(store):
+    return [account for _service, account in store.values if PROVIDER in account]
+
+
+def test_removing_an_endpoint_deletes_every_copy_of_its_key_and_nothing_else(store):
+    """U146: its question says that its saved key goes, but the key stayed in the keychain and in the settings."""
+    _keyed()
+    auth_store._set_session_provider_secret(PROVIDER, "api_key", "synthetic-session-key")
+    others = {name: value for name, value in store.values.items() if PROVIDER not in name[1]}
+    assert _entries(store) and others
+    execute(_delete())
     assert custom.get_custom_endpoint("synthetic") is None
+    assert PROVIDER not in config.load_provider_config(strict=True)["providers"]
+    assert store.values == others and auth_store.get_provider_secret(PROVIDER) == ""
+    execute(command())  # The same name again: nothing of the old key is there to use or to restore.
+    assert auth_store.get_provider_secret(PROVIDER) == ""
+    from row_bot.application.provider_custom_credentials import read_custom_provider_credentials
+    assert not read_custom_provider_credentials(PROVIDER).recovery_available
+
+
+def test_a_keychain_that_refuses_keeps_the_endpoint_and_its_key_so_remove_can_be_pressed_again(store, monkeypatch):
+    _keyed()
+    before = config.CONFIG_PATH.read_bytes(), dict(store.values)
+    with monkeypatch.context() as locked:
+        locked.setattr(store, "delete_password", lambda *_: (_ for _ in ()).throw(OSError("synthetic locked keychain")))
+        with pytest.raises(controls.ProviderConfigError, match="provider_key_not_removed"):
+            execute(_delete())
+    assert (config.CONFIG_PATH.read_bytes(), store.values) == before
+    assert auth_store.get_provider_secret(PROVIDER) == "synthetic-saved-key"
+    execute(_delete())
+    assert custom.get_custom_endpoint("synthetic") is None and not _entries(store)
+
+
+def test_an_endpoint_whose_removal_cant_be_written_down_keeps_its_key(store, monkeypatch):
+    _keyed()
+    before = dict(store.values)
+    monkeypatch.setattr(custom, "save_provider_config", lambda *_a, **_k: (_ for _ in ()).throw(OSError("synthetic full disk")))
+    with pytest.raises(OSError):
+        execute(_delete())
+    assert store.values == before and auth_store.get_provider_secret(PROVIDER) == "synthetic-saved-key"
+
+
+def _forgotten_before_5_6():
+    """The endpoint is off the list, and its key was kept, as 5.5.2 left it."""
+    cfg = config.load_provider_config(strict=True)
+    cfg["custom_endpoints"] = []
+    config.save_provider_config(cfg)
+
+
+def test_the_key_of_an_endpoint_removed_before_goes_at_the_next_start(store):
+    _keyed()
+    _forgotten_before_5_6()
+    others = {name: value for name, value in store.values.items() if PROVIDER not in name[1]}
+    assert _entries(store)
+    assert auth_store.clear_left_endpoint_keys() == 1
+    assert store.values == others and PROVIDER not in config.load_provider_config(strict=True)["providers"]
+    assert auth_store.clear_left_endpoint_keys() == 0
+
+
+def test_an_endpoint_added_again_keeps_its_own_key_and_loses_the_removed_ones(store):
+    _keyed()
+    assert auth_store.clear_left_endpoint_keys() == 0  # Still there: its key is in use.
+    assert auth_store.get_provider_secret(PROVIDER) == "synthetic-saved-key"
+    _forgotten_before_5_6()
+    execute(command())
+    assert _entries(store) and auth_store.clear_left_endpoint_keys() == 1 and not _entries(store)
+    auth_store.replace_provider_api_key(PROVIDER, "synthetic-new-key")
+    assert auth_store.clear_left_endpoint_keys() == 0
+    assert auth_store.get_provider_secret(PROVIDER) == "synthetic-new-key"
+
+
+def test_a_keychain_that_would_ask_is_left_for_the_next_start(store, monkeypatch):
+    _keyed()
+    _forgotten_before_5_6()
+    before = config.CONFIG_PATH.read_bytes(), dict(store.values)
+    monkeypatch.setattr(auth_store.secret_store, "opens_without_asking", lambda: False)
+    assert auth_store.clear_left_endpoint_keys() == 0
+    assert (config.CONFIG_PATH.read_bytes(), store.values) == before
 
 
 def test_page_search_covers_library_and_revision_rejects_stale_cursor(store):

@@ -985,7 +985,18 @@ async def execute_channel_command(
                 field_key = getattr(field, "key", "")
                 checked: dict[str, str | None] | None = None
                 if normalized is None:
-                    owners[3].delete_channel_secret(channel_id, env_key)
+                    from row_bot.secret_store import SecretStoreError
+
+                    try:
+                        owners[3].remove_channel_secret(channel_id, env_key)
+                    except SecretStoreError:
+                        code = "channel_secret_not_removed"  # Nothing changed: it's still saved.
+                    else:
+                        if _safe_call(channel.is_running, False) is True:
+                            # Its connection still holds the removed secret: it ends with it.
+                            await channel.stop()
+                            if owners[1] is not None:
+                                owners[1].set(channel_id, "auto_start", False)
                 else:
                     code, detail, choices = await _check_secret(channel, field_key, normalized)
                     if code != "channel_secret_rejected":
@@ -1003,7 +1014,7 @@ async def execute_channel_command(
                 # What the service said a secret reaches is kept with it, and forgotten with it.
                 if (
                     owners[1] is not None
-                    and code != "channel_secret_rejected"
+                    and code not in {"channel_secret_rejected", "channel_secret_not_removed"}
                     and (checked or _safe_call(lambda: owners[1].get(channel_id, _checked_key(field_key)), None))
                 ):
                     owners[1].set(channel_id, _checked_key(field_key), checked)
