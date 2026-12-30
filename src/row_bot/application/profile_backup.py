@@ -64,7 +64,7 @@ LEFT_OUT = (
 # Learning (preview, O39): named only when the profile has personal-model files.
 LEFT_OUT_PERSONAL_MODEL = "Personal model files (they download or train again)"
 # Their files and search index stay with the computer (``profile_restore.LOCAL_ENTRIES``); named only when there are some.
-LEFT_OUT_DOCUMENTS = "Documents you added to Knowledge"
+LEFT_OUT_DOCUMENTS = "Documents you added to Knowledge (keep your original files)"
 
 
 class BackupError(Exception):
@@ -301,7 +301,7 @@ def create_backup(data_dir: Path, destination: Path, *, now: datetime | None = N
                 "format": FORMAT,
                 "format_version": FORMAT_VERSION,
                 "app_version": _app_version(),
-                "created_at": moment.isoformat(timespec="seconds"),
+                "created_at": moment.astimezone().isoformat(timespec="seconds"),  # Read on a computer in any zone.
                 "files": files,
                 "bytes": total,
                 "left_out": [*LEFT_OUT, *((LEFT_OUT_DOCUMENTS,) if documents else ()),

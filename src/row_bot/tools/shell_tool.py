@@ -45,6 +45,7 @@ from row_bot.approval_rules import COMMAND_RISK
 from row_bot.brand import APP_DATA_DIR_ENV, DEFAULT_DATA_DIR_NAME
 from row_bot.headless import commit_name
 from row_bot.data_paths import (
+    folder_is_here,
     get_row_bot_data_dir,
     own_workspaces,
     private_data_dirs,
@@ -1184,7 +1185,7 @@ class ShellTool(BaseTool):
         except Exception:
             logger.debug("Could not resolve Developer workspace for shell cwd", exc_info=True)
             return None
-        if workspace and workspace.path and os.path.isdir(workspace.path):
+        if workspace and workspace.path and folder_is_here(workspace.path):
             return workspace.path
         return None
 

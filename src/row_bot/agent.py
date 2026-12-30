@@ -1545,19 +1545,24 @@ def _bound_code_folder() -> str:
 
 def _code_folder() -> str:
     """The code folder bound to this conversation, where its shell starts, or ''."""
+    from row_bot.data_paths import folder_is_here
+
     folder = _bound_code_folder()
-    return folder if folder and os.path.isdir(folder) else ""
+    return folder if folder and folder_is_here(folder) else ""
 
 
 def _workspace_line() -> str:
     """Where the file tools and the shell start, ``~/…`` under the home folder so the account name isn't sent."""
-    from row_bot.data_paths import display_path, workspace_in_use
+    from row_bot.data_paths import display_path, folder_is_here, workspace_in_use
 
     used = workspace_in_use()
     workspace = display_path(used.folder)
     # After a restore from another computer, or with its disk not connected: files the chat speaks of may be there.
     missing = (f" The workspace folder saved in Settings, {used.missing[:300]}, isn't on this computer now, so files "
                "kept there can't be read; if the person asks for one, say so." if used.missing else "")
+    if used.missing and folder_is_here(used.missing):
+        missing = (f" The workspace folder saved in Settings, {used.missing[:300]}, is inside Row-Bot's own program "
+                   "folder, which an update replaces, so it isn't used; files the person has there need copying out.")
     code_folder = _code_folder()
     if code_folder:
         return (f"Code folder: {display_path(code_folder)} (the shell and Developer tools start here). "

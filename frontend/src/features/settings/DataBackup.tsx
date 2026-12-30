@@ -21,7 +21,7 @@ import { saveBrowserDownload } from '../../platform/download';
 import { useRuntime } from '../../runtime';
 import { Button } from '../../ui/primitives';
 import { SettingsItem } from './anatomy';
-import { humanizeToken } from '../../ui/format';
+import { absoluteTime, humanizeToken, parseTimestamp } from '../../ui/format';
 import { When } from '../../ui/When';
 
 type Action = DataBackupCommand['action'];
@@ -73,6 +73,18 @@ const UPLOAD_FAILED: Record<string, string> = {
 function problem(cause: unknown, words: Record<string, string> = {}) {
   const error = clientError(cause);
   return words[error.code] ?? error.message;
+}
+
+/**
+ * When a backup was made. One from before 5.6 doesn't say in which time zone: a
+ * time that would lie ahead here is shown as it was written, never "in 8 hours".
+ */
+function MadeAt({ value, fallback }: { value: string; fallback: string }) {
+  const zoned = /(Z|[+-]\d{2}:\d{2})$/.test(value);
+  const made = parseTimestamp(value);
+  if (!zoned && made && made.getTime() > Date.now() + 60_000)
+    return <>{absoluteTime(new Date(value))}</>;
+  return <When value={value} fallback={fallback} />;
 }
 
 function signInLine(item: DataBackupSignIn) {
@@ -391,7 +403,7 @@ export function DataBackup({
             <>
               <strong>
                 Restored the backup from{' '}
-                <When value={result.source_created_at} fallback="earlier" />.
+                <MadeAt value={result.source_created_at} fallback="earlier" />.
               </strong>
               {result.kept_aside && (
                 <p>
@@ -412,9 +424,10 @@ export function DataBackup({
               )}
               {result.documents_left_out && (
                 <p>
-                  Backups don’t hold the documents you added to Knowledge. On
-                  the computer this backup was made on, they’re still there; on
-                  another one, add them again.
+                  Backups hold the memories learned from your documents, but not
+                  the documents in Knowledge. On the computer this backup was
+                  made on, they’re still there. On another one, add your
+                  original files again, also to your projects.
                 </p>
               )}
               {result.sign_in_again.length > 0 && (
@@ -489,7 +502,7 @@ export function DataBackup({
         label="Back up now"
         help={`Saves conversations, memories, workflows, designs and settings ${
           remote ? `on ${server}` : `to the ${state.folder} folder`
-        }. Passwords, keys, sign-ins, the documents you added to Knowledge, caches and logs are left out.`}
+        }. Passwords, keys, sign-ins, caches, logs and the documents you added to Knowledge are left out, so keep your original files.`}
         bind={false}
         status={
           <>
@@ -614,8 +627,8 @@ export function DataBackup({
           <strong>Restore “{review.source_name}”?</strong>
           <p>
             Made{' '}
-            <When value={review.created_at} fallback="at an unknown time" /> by
-            Row-Bot {review.app_version} · {review.files} files ·{' '}
+            <MadeAt value={review.created_at} fallback="at an unknown time" />{' '}
+            by Row-Bot {review.app_version} · {review.files} files ·{' '}
             {size(review.bytes)}
           </p>
           <p>

@@ -476,7 +476,7 @@ def test_a_restore_names_the_workspace_folder_that_is_not_here_and_the_documents
     with client:
         proof, headers = _native_proof(client)
         archive = _backed_up(client, headers, backups)
-        assert "Documents you added to Knowledge" in _settled(client, headers)["job"]["left_out"]
+        assert profile_backup.LEFT_OUT_DOCUMENTS in _settled(client, headers)["job"]["left_out"]
         review = _command(client, headers, "inspect_restore",
                           file_grant=_pick(client, proof, archive)).json()["review"]
         _command(client, headers, "restore", review_id=review["review_id"])

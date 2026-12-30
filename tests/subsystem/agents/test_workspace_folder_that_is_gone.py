@@ -7,7 +7,9 @@ tools, built anew for each run as ``get_agent_graph`` builds them.
 
 from __future__ import annotations
 
+import json
 import os
+import platform
 import shutil
 import string
 from pathlib import Path
@@ -41,8 +43,26 @@ def here(tmp_path, monkeypatch):
     monkeypatch.setattr(workspace_notice, "_post", lambda title, message: shown.append((title, message)))
     monkeypatch.setattr(workspace_notice, "_said_missing", "")
     monkeypatch.setattr(workspace_notice, "_said_tools", {})
+    monkeypatch.setattr(workspace_notice, "app_root", lambda: started_in)
+    # "/data" is on the current drive on Windows: here that drive is a scratch folder.
+    led_to = workspace_notice._led_to
+    monkeypatch.setattr(workspace_notice, "_led_to", lambda place, saved: tmp_path / "drive" / saved.lstrip("/")
+                        if saved.startswith("/") else led_to(place, saved))
+    # No folder may be made outside the tests' temporary ones: stopped before it is, wherever the saved path would lead.
+    mkdir, allowed = os.mkdir, [Path(folder).resolve() for folder in (tmp_path.parent, data_paths.get_row_bot_data_dir())]
+    strays: list[str] = []
+
+    def guarded(path, *args, **kwargs):
+        place = Path(os.path.abspath(os.fsdecode(path))).resolve()
+        if "dir_fd" not in kwargs and not any(folder == place or folder in place.parents for folder in allowed):
+            strays.append(str(place))
+            raise PermissionError(f"outside the test's folder: {place}")
+        return mkdir(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "mkdir", guarded)
     yield SimpleNamespace(default=default, started_in=started_in, saved=saved, shown=shown, root=tmp_path)
     data_paths.let_go_of_workspace()
+    assert not strays, "a folder was made outside the test's own"
 
 
 def _no_such_drive() -> str:
@@ -264,3 +284,83 @@ def test_a_code_folder_that_is_not_here_is_named_and_not_called_the_workspace(he
 
     assert "Code folder: /Users/previousowner/site. It isn't on this computer now" in line
     assert "File tools and the shell start here" not in line
+
+
+def test_a_relative_folder_never_counts_even_when_it_exists_where_row_bot_was_started(here, monkeypatch):
+    here.saved["workspace_root"] = "Work"
+    (here.started_in / "Work").mkdir()
+    turns, _model = _turns(monkeypatch, _write("notes.txt"), says("Saved."))
+
+    turns.send("Save my notes.")
+
+    assert (here.default / "notes.txt").is_file() and not list((here.started_in / "Work").iterdir())
+
+
+def test_a_folder_inside_row_bots_own_program_folder_never_counts(here, monkeypatch):
+    """An update replaces what is there: its files are named, and nothing is moved."""
+    from row_bot.application import settings_commands
+
+    program = here.root / "Row-Bot.app"
+    work = program / "Contents" / "Resources" / "app" / "Work"
+    work.mkdir(parents=True)
+    (work / "old.txt").write_text("old", encoding="utf-8")
+    monkeypatch.setattr(data_paths, "program_folders", lambda: (program.resolve(),))
+    monkeypatch.setattr(workspace_notice, "program_folders", lambda: (program.resolve(),))
+    here.saved["workspace_root"] = str(work)
+    turns, _model = _turns(monkeypatch, _write("notes.txt"), says("Saved."))
+
+    turns.send("Save my notes.")
+
+    assert (here.default / "notes.txt").is_file() and [item.name for item in work.iterdir()] == ["old.txt"]
+    missing, elsewhere = client_monitor._workspace_problems()
+    assert "its own program folder" in missing["detail"] and str(work) in elsewhere["detail"]
+    assert "an update can remove them" in elsewhere["detail"]
+    assert "its own program folder" in here.shown[0][1]
+    here.saved["workspace_root"] = ""
+    here.default.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(settings_commands, "read_settings_snapshot", lambda **_kwargs: {"revision": "r"})
+    monkeypatch.setattr(settings_commands, "same_revision", lambda *_args, **_kwargs: True)
+    with pytest.raises(settings_commands.SettingsCommandError, match="workspace_in_program_folder"):
+        settings_commands.review_settings_update("a" * 64, "system", "workspace.folder_grant", "g" * 43,
+                                                 validate=lambda: None, resolve_folder_grant=lambda _grant: str(work))
+
+
+def test_files_an_earlier_row_bot_kept_under_another_systems_path_are_named(here):
+    """5.5 made that folder: on the current drive on Windows, inside the folder it was started in on a Mac or Linux,
+    where it is named also after another folder was chosen."""
+    windows = os.name == "nt"
+    saved = here.saved["workspace_root"] = "/data/workspace" if windows else r"D:\Work\Row-Bot"
+    left = here.root / "drive" / "data" / "workspace" if windows else here.started_in / saved
+    left.mkdir(parents=True)
+    assert workspace_notice.files_elsewhere() is None, "an empty folder isn't worth a word"
+    (left / "kept.txt").write_text("kept", encoding="utf-8")
+
+    found = workspace_notice.files_elsewhere()
+
+    assert found and str(left) in found["detail"] and "Documents › Row-Bot" in found["detail"]
+    here.saved["workspace_root"] = ""
+    assert bool(workspace_notice.files_elsewhere()) is not windows
+
+
+def test_the_installed_row_bot_knows_its_own_program_folder(tmp_path, monkeypatch):
+    system = platform.system()
+    program = tmp_path / "Row-Bot"
+    version = program / ("releases" if system == "Linux" else "versions") / "5.6.0"
+    (version / "app").mkdir(parents=True)
+    (version / "python").mkdir()
+    monkeypatch.setenv("ROW_BOT_APP_ROOT", str(version / "app"))
+    monkeypatch.delenv("ROW_BOT_CONTAINERIZED", raising=False)
+    data_paths.program_folders.cache_clear()
+    try:
+        assert data_paths.in_program_folder(version / "app" / "Work") and data_paths.in_program_folder(program)
+        assert not data_paths.in_program_folder(tmp_path / "Row-Bot files")
+    finally:
+        data_paths.program_folders.cache_clear()
+
+
+def test_a_models_folder_saved_on_another_system_is_not_used(tmp_path, monkeypatch):
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
+    foreign = "/Volumes/Models" if os.name == "nt" else r"D:\Models"
+    (tmp_path / data_paths.DOWNLOADS_LOCATION_FILE).write_text(json.dumps({"path": foreign}), encoding="utf-8")
+
+    assert data_paths.chosen_downloads_dir() is None

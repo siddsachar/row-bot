@@ -1256,6 +1256,10 @@ const CATALOG: Record<string, Entry> = {
     'This uses its own setup or account steps.',
     'review',
   ],
+  workspace_in_program_folder: [
+    'That folder is inside Row-Bot’s own program folder, which updates replace. Choose another one.',
+    'review',
+  ],
   settings_changed: [
     'Settings changed after you opened them. Load them again, then make your change.',
     'retry',

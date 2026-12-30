@@ -97,7 +97,8 @@ def chosen_downloads_dir() -> Path | None:
         chosen = json.loads(record.read_text(encoding="utf-8")).get("path")
     except (OSError, ValueError, AttributeError):
         return None
-    return Path(chosen) if isinstance(chosen, str) and chosen else None
+    # Another system's path isn't absolute here: it would name a folder inside the current one or on its drive.
+    return Path(chosen) if isinstance(chosen, str) and chosen and Path(chosen).is_absolute() else None
 
 
 def downloads_dir() -> Path:
@@ -141,8 +142,9 @@ def workspace_now(saved: str | None = None, *, for_a_page: bool = False) -> Work
     """The folder chosen in Settings (``filesystem.workspace_root``) while it is there, else Row-Bot's default one.
 
     A chosen folder that isn't there (another computer's, after a restore; on a disk that isn't connected; deleted or
-    renamed) is never made anew and stays saved: once it is back, it counts again. *saved* is the choice when the
-    caller read the settings itself. A page doesn't wait on a drive that doesn't answer (*for_a_page*).
+    renamed) is never made anew and stays saved: once it is back, it counts again. One inside Row-Bot's own program
+    folder never counts: an update replaces what is there. *saved* is the choice when the caller read the settings
+    itself. A page doesn't wait on a drive that doesn't answer (*for_a_page*).
     """
     from row_bot.tools import registry
 
@@ -154,20 +156,55 @@ def workspace_now(saved: str | None = None, *, for_a_page: bool = False) -> Work
         return Workspace(default)
     try:
         chosen = Path(configured).expanduser()
-        # Another system's path isn't absolute here: "C:\Users\…" would be a folder inside the current one on Linux.
-        if chosen.is_absolute() and (_answers(chosen) if for_a_page else chosen.is_dir()):
-            return Workspace(chosen)
-        if chosen == default:  # Saved by a Row-Bot before 5.6 at its first use, and not made yet.
+        if chosen == default:  # Saved by a Row-Bot before 5.6 at its first use; made when it isn't there.
             return Workspace(default)
+        if (_answers(chosen) if for_a_page else folder_is_here(chosen)) and not in_program_folder(chosen):
+            return Workspace(chosen)
     except (OSError, ValueError, RuntimeError):  # A name this system can't have, or another person's "~name".
         pass
     return Workspace(default, missing=configured)
 
 
+def folder_is_here(saved: str | os.PathLike[str]) -> bool:
+    """Whether a folder saved in a setting is on this computer. Another system's path never is: "C:\\Users\\…" would be
+    a folder inside the current one on a Mac or Linux, and "/Users/…" one on the current drive on Windows."""
+    try:
+        return Path(saved).is_absolute() and Path(saved).is_dir()
+    except (OSError, ValueError):
+        return False
+
+
 def _answers(folder: Path) -> bool:
     from row_bot.conversation_resources import _leads_to
 
-    return _leads_to(str(folder)) is not None
+    return folder.is_absolute() and _leads_to(str(folder)) is not None
+
+
+@lru_cache(maxsize=1)
+def program_folders() -> tuple[Path, ...]:
+    """The folders of the installed Row-Bot itself, which an update replaces: every version, and the Mac's app.
+    None when Row-Bot runs from a source checkout."""
+    from row_bot.install_layout import InstallKind, detect
+    from row_bot.runtime_paths import app_root
+
+    layout = detect()
+    folders = [layout.root] if layout.root is not None else []
+    if layout.kind is InstallKind.CONTAINER:
+        folders.append(app_root())
+    if layout.kind is InstallKind.MACOS:
+        from row_bot.computer_use.mac_grants import app_bundle
+
+        folders.append(app_bundle())
+    return tuple(folder.resolve() for folder in folders if folder is not None)
+
+
+def in_program_folder(folder: Path) -> bool:
+    """Whether *folder* is Row-Bot's own program folder or in it."""
+    try:
+        resolved = folder.resolve()
+    except (OSError, ValueError):
+        return False
+    return any(lies_in(resolved, program) for program in program_folders())
 
 
 def workspace_in_use() -> Workspace:

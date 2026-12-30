@@ -243,7 +243,9 @@ it('names the workspace folder that isn’t here and the documents a backup does
   expect(
     within(box).getByRole('link', { name: 'choose another' }),
   ).toHaveAttribute('href', '/settings/system#workspace-folder');
-  expect(box).toHaveTextContent('the documents you added to Knowledge');
+  expect(box).toHaveTextContent(
+    'On another one, add your original files again, also to your projects.',
+  );
 });
 
 it('refused archives and other devices explain themselves', async () => {
@@ -695,7 +697,7 @@ it.each([
     expect(backUp).toHaveClass('secondary');
     expect(
       screen.getByText(
-        `Saves conversations, memories, workflows, designs and settings on ${server}. Passwords, keys, sign-ins, the documents you added to Knowledge, caches and logs are left out.`,
+        `Saves conversations, memories, workflows, designs and settings on ${server}. Passwords, keys, sign-ins, caches, logs and the documents you added to Knowledge are left out, so keep your original files.`,
       ),
     ).toBeVisible();
     // Only a known host says what it does about backups, in its own words.
@@ -753,7 +755,7 @@ it('the desktop names no host and says where its backup went, as before (F3)', a
   render(<DataBackup owner={fake} host={railway} />);
   expect(
     await screen.findByText(
-      'Saves conversations, memories, workflows, designs and settings to the Row-Bot › Backups folder. Passwords, keys, sign-ins, the documents you added to Knowledge, caches and logs are left out.',
+      'Saves conversations, memories, workflows, designs and settings to the Row-Bot › Backups folder. Passwords, keys, sign-ins, caches, logs and the documents you added to Knowledge are left out, so keep your original files.',
     ),
   ).toBeVisible();
   expect(screen.queryByText(/can also keep its own backups/)).toBeNull();
@@ -811,4 +813,35 @@ it('says what each host does about backups, in its own words, with no link (F3)'
       'PikaPods can also keep its own backups of your server.',
     ),
   ).toBeVisible();
+});
+
+it('never says a backup from another time zone was made in the future', async () => {
+  const ahead = new Date(Date.now() + 8 * 3_600_000);
+  const pad = (part: number) => String(part).padStart(2, '0');
+  // As 5.5 wrote it: a wall clock without its zone.
+  const written = `${ahead.getFullYear()}-${pad(ahead.getMonth() + 1)}-${pad(ahead.getDate())}T${pad(ahead.getHours())}:${pad(ahead.getMinutes())}:00`;
+  const result = {
+    status: 'applied' as const,
+    applied_at: '2026-09-29T08:00:00',
+    source_created_at: written,
+    kept_aside: null,
+    sign_in_again: [],
+    documents_left_out: false,
+    workspace_missing: null,
+  };
+  const { unmount } = render(
+    <DataBackup owner={owner({ ...idle, restore_result: result })} />,
+    { wrapper: MemoryRouter },
+  );
+  const old = await screen.findByText(/Restored the backup from/);
+  expect(old).toHaveTextContent(String(ahead.getFullYear()));
+  expect(old).not.toHaveTextContent(/from in /);
+  unmount();
+  const now = { ...result, source_created_at: new Date().toISOString() };
+  render(<DataBackup owner={owner({ ...idle, restore_result: now })} />, {
+    wrapper: MemoryRouter,
+  });
+  expect(await screen.findByText(/Restored the backup from/)).toHaveTextContent(
+    'Restored the backup from just now.',
+  );
 });

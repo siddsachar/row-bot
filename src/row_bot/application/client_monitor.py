@@ -593,13 +593,11 @@ def _health_problems() -> list[dict[str, str]]:
 def _workspace_problems() -> list[dict[str, Any]]:
     """The workspace folder chosen in Settings isn't there: Row-Bot works in its own until it is, or the person
     chooses (U119)."""
-    from row_bot.application.workspace_notice import missing
+    from row_bot.application.workspace_notice import files_elsewhere, missing
 
-    found = missing()
-    if found is None:
-        return []
-    return [_problem("workspace:missing", found["title"], found["detail"], "data",
-                     _open(found["href"], "Workspace folder"))]
+    return [_problem(f"workspace:{name}", found["title"], found["detail"], "data",
+                     _open(found["href"], "Workspace folder"))
+            for name, found in (("missing", missing()), ("elsewhere", files_elsewhere())) if found is not None]
 
 
 def _memory_problems() -> list[dict[str, Any]]:

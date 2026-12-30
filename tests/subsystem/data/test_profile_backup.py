@@ -579,7 +579,9 @@ def test_this_computers_own_download_folders_stay_with_it(tmp_path):
         (data / name).write_text(text, encoding="utf-8")
     made = backup.create_backup(data, tmp_path / "out")
     assert not set(here) & set(zipfile.ZipFile(made["path"]).namelist())
-    assert "Documents you added to Knowledge" not in made["left_out"]  # It has none.
+    assert not any("Knowledge" in item for item in made["left_out"])  # It has no documents.
+    # When it was made is read on a computer in any time zone (U130).
+    assert datetime.fromisoformat(made["created_at"]).tzinfo is not None
 
     with zipfile.ZipFile(made["path"], "a") as older:  # A Row-Bot before 5.6 kept them in its backups.
         for name in here:

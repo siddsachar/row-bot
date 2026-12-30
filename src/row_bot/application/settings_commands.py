@@ -24,7 +24,7 @@ from typing import Any
 from uuid import UUID
 
 from row_bot import file_replace, google_mcp, learning
-from row_bot.data_paths import get_row_bot_data_dir
+from row_bot.data_paths import get_row_bot_data_dir, in_program_folder
 from row_bot.voice import cloud_speech
 from row_bot.runtime import admissions
 
@@ -501,7 +501,8 @@ def review_settings_update(
     if (page, field) == ("system", "workspace.folder_grant"):
         if resolve_folder_grant is None:
             raise SettingsCommandError("settings_action_unavailable")
-        resolve_folder_grant(intent["value"])
+        if in_program_folder(Path(resolve_folder_grant(intent["value"]))):
+            raise SettingsCommandError("workspace_in_program_folder")
     if page == "preferences" and field in {
         "dream_cycle.window_start",
         "dream_cycle.window_end",

@@ -24,7 +24,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Generic, TypeVar
 
-from row_bot.data_paths import workspace_folder
+from row_bot.data_paths import folder_is_here, workspace_folder
 from row_bot.data_paths import get_row_bot_data_dir
 
 log = logging.getLogger("row_bot.channels.media")
@@ -239,7 +239,7 @@ def copy_to_workspace(saved_path: pathlib.Path, workspace_filename: str | None =
         if workspace is None:
             raise ResourceError("resource_unavailable")
         root = workspace.path
-        if not os.path.isdir(root):  # Another computer's, or its disk isn't connected: never made anew.
+        if not folder_is_here(root):  # Another computer's, or its disk isn't connected: never made anew.
             log.warning("The chat's code folder isn't there; the received file stays in the inbox")
             return None
     else:
