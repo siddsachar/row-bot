@@ -1334,6 +1334,7 @@ def _leave_declined_turn_out(config: dict | None) -> None:
     """Claude took this turn's reply back: the saved chat says so in the reply's place, and no later request carries
     the turn (``turn_context.without_declined``)."""
     from row_bot import threads
+    from row_bot.providers.tool_protocol import VALIDATION_RETRY_MARKER
 
     configurable = (config or {}).get("configurable") or {}
     thread_id = str(configurable.get("thread_id") or "")
@@ -1349,7 +1350,8 @@ def _leave_declined_turn_out(config: dict | None) -> None:
                      for message in messages[start:] for call in getattr(message, "tool_calls", None) or ()}
             ran: dict[str, int] = {}
             for message in messages[start:]:
-                if isinstance(message, ToolMessage):
+                # A call sent back as invalid never ran.
+                if isinstance(message, ToolMessage) and VALIDATION_RETRY_MARKER not in str(message.content):
                     name = names.get(str(message.tool_call_id)) or str(message.name or "tool")
                     ran[name] = ran.get(name, 0) + 1
             threads.append_checkpoint_messages(thread_id, [AIMessage(content="", id=str(uuid.uuid4()), additional_kwargs={

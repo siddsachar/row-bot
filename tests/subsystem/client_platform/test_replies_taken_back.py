@@ -9,7 +9,7 @@ import threading
 from types import SimpleNamespace
 
 import pytest
-from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
 
 from tests.contracts.client_platform.test_headless_lifecycle import platform  # noqa: F401
 from tests.helpers.turn_workers import join_turn_workers
@@ -101,6 +101,22 @@ def test_steps_that_ran_stay_and_the_model_is_told_once_what_ran(platform, real_
     notes = [str(message.content) for message in request if "Row-Bot note" in str(message.content)]
     assert len(notes) == 1 and "These tools had already run for it: write_file." in notes[0]
     assert "Is it there?" in str(request[-1].content)
+
+
+def test_a_call_sent_back_as_invalid_is_not_told_as_one_that_ran(platform):  # noqa: F811
+    from row_bot import agent, threads, turn_context
+    from row_bot.providers.tool_protocol import VALIDATION_RETRY_MARKER
+
+    call = {"name": "write_file", "args": {}, "id": "bad", "type": "tool_call"}
+    threads.append_checkpoint_messages(CONVERSATION, [
+        HumanMessage(ASKED, id="asked"), AIMessage(content="", tool_calls=[call]),
+        ToolMessage(f"<!--{VALIDATION_RETRY_MARKER}-->", tool_call_id="bad", name="write_file")])
+
+    agent._leave_declined_turn_out({"configurable": {"thread_id": CONVERSATION, "platform_submission_id": "asked"}})
+
+    saved = threads.get_latest_checkpoint_messages(CONVERSATION)
+    assert turn_context.is_declined(saved[-1])
+    assert not any(message.content for message in turn_context.without_declined(saved))
 
 
 def test_try_again_asks_another_model_the_same_question(platform, real_requests):  # noqa: F811
