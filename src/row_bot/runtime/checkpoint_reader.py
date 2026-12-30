@@ -704,10 +704,14 @@ class BlobReader:
         return False
 
     def cut_short(self, position: int) -> bool:
-        """Whether a reply's provider metadata says the output token limit ended it (F17)."""
-        from row_bot.providers.stop_reason import stop_reason, stopped_at_output_limit
+        """Whether a reply's provider metadata says the output token limit ended it (F17). Not when it cut off a tool
+        call: the words before one are whole, and the turn went on or said why it ended."""
+        from row_bot.providers.stop_reason import CUT_CALL_KEY, stop_reason, stopped_at_output_limit
 
-        keys = self.fields(position, {"stop_reason", "done_reason", "finish_reason", "status", "incomplete_details"})
+        keys = self.fields(position, {"stop_reason", "done_reason", "finish_reason", "status", "incomplete_details",
+                                      CUT_CALL_KEY})
+        if CUT_CALL_KEY in keys:
+            return False
         metadata: dict[str, Any] = {key: self.text(keys[key], 64)
                                     for key in keys.keys() - {"incomplete_details"}}
         if "incomplete_details" in keys:

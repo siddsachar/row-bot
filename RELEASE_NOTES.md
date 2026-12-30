@@ -471,7 +471,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   **Get a key** link. Thanks to @al-global-tech for MartLLM.
 - **A reply that breaks off says so** - when a provider reports an error in the middle of a reply, or its content filter
   stops it, the chat keeps what was written and says why it ended, instead of showing half an answer as if it were
-  finished. With OpenAI-compatible providers and your own servers, a tool call cut in half never runs.
+  finished. A tool call cut in half never runs, so a file is never saved half written: the model is asked once to carry
+  on in smaller steps.
 - **Grok stays signed in** - Grok no longer shows as signed out once its hour-long access passes, or after a usage
   limit.
 - **Claude's sign-in finishes on Windows** - signing in to Claude through Claude Code no longer keeps showing as in

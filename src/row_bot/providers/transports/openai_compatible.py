@@ -22,7 +22,8 @@ from row_bot.providers import sampling_presets
 from row_bot.providers.capabilities import PROMPT_CACHE_ROUTE_REQUESTY, prompt_cache_route
 from row_bot.providers.model_visibility import is_personal_model_endpoint
 from row_bot.providers.reasoning import built_in_model_thinks, takes_per_chat_thinking
-from row_bot.providers.stop_reason import CUT_CALL_KEY, THINKING_LIMIT_NOTE_KIND, stopped_at_output_limit
+from row_bot.providers.stop_reason import (CUT_CALL_KEY, THINKING_LIMIT_NOTE_KIND, broken_off, cut_in_a_call,
+                                           is_cut_call, stopped_at_output_limit)
 from row_bot.providers.tool_schema import gemini_openai_tool, is_gemini_model
 from row_bot.providers.transports import local_silence
 from row_bot.providers.transports import prompt_cache_breakpoints as cache_breakpoints
@@ -174,7 +175,7 @@ class ChatOpenAICompatible(BaseChatModel):
             content = "" if content_text_calls else cleaned_content
         raw_calls = [call for call in message_payload.get("tool_calls") or [] if isinstance(call, dict)]
         whole_calls = [call for call in raw_calls if not (
-            isinstance(call.get("function"), dict) and _is_cut(call["function"].get("arguments"), stop_reason))]
+            isinstance(call.get("function"), dict) and is_cut_call(call["function"].get("arguments"), stop_reason))]
         if len(whole_calls) < len(raw_calls):
             self._leave_out_cut_call(stop_reason)
             metadata[CUT_CALL_KEY] = True
@@ -358,7 +359,7 @@ class ChatOpenAICompatible(BaseChatModel):
         written_calls = tool_assembler.finalize()
         if atlas_anthropic_route:
             written_calls.extend(anthropic_tool_assembler.finalize())
-        finalized_tool_calls = [call for call in written_calls if not _is_cut(call["args"], stop_reason)]
+        finalized_tool_calls = [call for call in written_calls if not is_cut_call(call["args"], stop_reason)]
         cut_call = len(finalized_tool_calls) < len(written_calls)
         if cut_call:
             self._leave_out_cut_call(stop_reason)
@@ -456,8 +457,7 @@ class ChatOpenAICompatible(BaseChatModel):
         logger.warning("custom_openai: a tool call was cut off, so it doesn't run provider=%s model=%s stop=%s",
                        self.endpoint.get("provider_id") or "custom", self.model_name, stop_reason or "-")
         if not stopped_at_output_limit(stop_reason.strip().lower()):
-            raise RuntimeError(f"{_endpoint_name(self.endpoint)} cut the reply off in the middle of a tool call, so "
-                               "nothing ran. Try again.")
+            raise RuntimeError(cut_in_a_call(_endpoint_name(self.endpoint)))
 
     def _stream_via_non_stream(
         self,
@@ -1834,12 +1834,9 @@ def _error_detail(error: Any) -> str:
 
 def _raise_if_broken_off(stop_reason: str, endpoint: dict[str, Any]) -> None:
     """A stop reason that says the reply isn't whole fails the turn; the text already shown stays."""
-    reason = stop_reason.strip().lower()
-    if reason == "error":
-        raise RuntimeError(f"{_endpoint_name(endpoint)} stopped this reply with an error and gave no reason. Try again.")
-    if reason.startswith("content_filter"):
-        raise RuntimeError(f"{_endpoint_name(endpoint)} stopped this reply: its content filter cut it off. Ask another "
-                           "way, or try another model.")
+    said = broken_off(stop_reason, _endpoint_name(endpoint))
+    if said:
+        raise RuntimeError(said)
 
 
 def _carries_reply(payload: dict[str, Any]) -> bool:
@@ -1851,30 +1848,6 @@ def _carries_reply(payload: dict[str, Any]) -> bool:
     delta = choice.get("delta") if isinstance(choice.get("delta"), dict) else {}
     return bool(choice.get("finish_reason") or choice.get("text") or choice.get("reasoning_content")
                 or any(value for key, value in delta.items() if key != "role"))
-
-
-def _is_cut(arguments: Any, stop_reason: str) -> bool:
-    """Whether a tool call's arguments stop in the middle: inside a text, or with a bracket still open in a reply
-    that didn't finish by its own word. (Some models leave out the last bracket of a call they did finish.)"""
-    if not isinstance(arguments, str) or not arguments.strip():
-        return False
-    try:
-        json.loads(arguments, strict=False)
-        return False
-    except json.JSONDecodeError:
-        pass
-    in_text = escaped = False
-    depth = 0
-    for char in arguments:
-        if in_text:
-            in_text = escaped or char != '"'
-            escaped = char == "\\" and not escaped
-        elif char == '"':
-            in_text = True
-        else:
-            depth += (char in "{[") - (char in "}]")
-    reason = stop_reason.strip().lower()
-    return in_text or (depth > 0 and (not reason or stopped_at_output_limit(reason)))
 
 
 def _upstream_reason(error: dict[str, Any]) -> str:

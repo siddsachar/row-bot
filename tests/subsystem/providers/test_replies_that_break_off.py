@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
 import pytest
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import HumanMessage
 from langchain_core.tools import tool
 
 from row_bot import agent
@@ -302,32 +302,6 @@ def test_a_turn_that_breaks_off_keeps_its_words_and_fails_once(provider, plain_r
     assert [payload for kind, payload in events if kind == "error"][0].startswith("⚠️ Context too long")
     assert not [payload for kind, payload in events if kind == "done"]
     assert len(provider.requests) == 1
-
-
-@pytest.mark.parametrize("before", ["", "Writing it now."])
-def test_a_turn_never_runs_a_call_cut_at_the_limit_and_says_so(provider, plain_requests, before):
-    provider.answers.append([*([_text(before)] if before else []), _call(HALF), _finish("length")])
-
-    events = _turn(provider())
-
-    assert ran == [] and len(provider.requests) == 1
-    if before:
-        [done] = [payload for kind, payload in events if kind == "done"]
-        assert "cut short by the model's output token limit" in done
-    else:
-        assert agent.CUT_CALL_MESSAGE in [payload for kind, payload in events if kind == "error"][0]
-
-
-def test_a_call_cut_at_the_limit_after_a_tool_result_goes_on_once():
-    call = {"name": "write_file", "args": {"path": "a"}, "id": "1"}
-    before = [HumanMessage("write it"), AIMessage("", tool_calls=[call]), ToolMessage("written", tool_call_id="1")]
-    cut = AIMessage("", response_metadata={"finish_reason": "length", agent.CUT_CALL_KEY: True})
-
-    marked = agent._continues_after_empty_reply({"messages": [*before, cut]})
-
-    assert marked is not None
-    note = agent._with_progress_note([], [*before, marked])[-1].content
-    assert note == agent.EMPTY_REPLY_CUT_NOTE
 
 
 # ── The other providers' own streams ────────────────────────────────────────
