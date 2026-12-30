@@ -110,6 +110,9 @@ def test_the_jobs_share_the_added_specs(monkeypatch) -> None:
         return added, [f"browser-smoke: added {spec} because the change removed 'x'" for spec in added]
 
     monkeypatch.setattr(affected, "select", select)
+    # Weights of its own: with the real ones, a long added spec may rightly be alone and two short ones together.
+    monkeypatch.setattr(matrix, "browser_spec_weights",
+                        lambda: dict.fromkeys(matrix.BROWSER_SMOKE_SPECS, 10.0) | dict.fromkeys(added, 200.0))
     monkeypatch.setenv("ROW_BOT_SMOKE_DIFF_BASE", "HEAD^1")
     runs = []
     for shard in ("1/3", "2/3", "3/3"):

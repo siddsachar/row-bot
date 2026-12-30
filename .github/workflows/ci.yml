@@ -173,14 +173,14 @@ jobs:
   browser-smoke:
     name: Browser smoke (${{ matrix.shard }})
     runs-on: ubuntu-24.04
-    # The whole set takes about 66 minutes on one runner; three shards share it by how long each spec takes
-    # (tests/browser_spec_weights.json), 22 each and 27 on a slow runner, after about 2 of setup. The steps below
+    # The whole set takes about 65 minutes on one runner; four shards share it by how long each spec takes
+    # (tests/browser_spec_weights.json), 17 each and 22 on a slow runner, after about 2 of setup. The steps below
     # have limits of their own inside this one.
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        shard: ["1/3", "2/3", "3/3"]
+        shard: ["1/4", "2/4", "3/4", "4/4"]
     steps:
       - uses: actions/checkout@v7
         with:
