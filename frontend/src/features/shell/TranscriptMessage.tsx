@@ -261,9 +261,9 @@ export function MessageMedia({ media }: { media: GeneratedMedia[] }) {
   );
 }
 
-// The runtime appends a marker such as "⏹️ *[Stopped]*" to interrupted text.
+// The runtime appends a marker such as "⏹️ *[Stopped]*" or "⏹️ *[Cut off]*" to a reply that ended early.
 const STOPPED =
-  /\s*(?:⏹️?\s*)?\*\[(Stopped|Browser task stopped|Computer task stopped|Browser automation paused for takeover)\]\*\s*$/;
+  /\s*(?:⏹️?\s*)?\*\[(Stopped|Cut off|Browser task stopped|Computer task stopped|Browser automation paused for takeover)\]\*\s*$/;
 
 /** Split a trailing stop marker off the last text block. */
 export function stoppedMarker(blocks: TranscriptRow['blocks']): {
