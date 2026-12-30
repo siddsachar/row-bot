@@ -2757,6 +2757,51 @@ it('after a reload the interrupted reply still says why it stopped', async () =>
   );
 });
 
+it('a reply that broke off keeps its words in the chat, with the notice under them (U125)', async () => {
+  interruptedConversation();
+  const reason = 'Somewhere stopped this reply with an error.';
+  mock.state.projection = {
+    rows: [
+      {
+        id: 'user:submission:asked',
+        message_id: 'asked',
+        role: 'user',
+        blocks: [{ type: 'text', text: 'Why are there tides?' }],
+      },
+      {
+        id: 'assistant:checkpoint:cut',
+        message_id: 'cut',
+        role: 'assistant',
+        blocks: [
+          {
+            type: 'text',
+            text: 'Tides rise because the moon pulls\n\n⏹️ *[Cut off]*',
+          },
+        ],
+      },
+    ],
+    generation: {
+      generation_id: 'interrupted-run',
+      quiesced: true,
+      can_stop: false,
+      status: 'interrupted',
+      failure_reason: reason,
+    },
+  } as unknown as Snapshot;
+  await act(async () => conversation());
+  const log = screen.getByRole('log', { name: 'Conversation' });
+  const words = within(log).getByText('Tides rise because the moon pulls');
+  expect(words).toBeVisible();
+  expect(within(log).getByText('Cut off')).toBeVisible();
+  expect(log).not.toHaveTextContent('[Cut off]');
+  const notice = within(log).getByText('The response was interrupted');
+  expect(
+    words.compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(log).toHaveTextContent(reason);
+  expect(within(log).getByRole('button', { name: 'Resume' })).toBeVisible();
+});
+
 it('after a reload a signed-out model asks for the sign-in again, never Resume', async () => {
   interruptedConversation();
   mock.state.projection = {

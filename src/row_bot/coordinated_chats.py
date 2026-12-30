@@ -158,7 +158,8 @@ def _messages(conversation_id: str, *, own: bool = False) -> list[tuple[str, str
         if kind not in {"human", "ai"} or is_hidden_message(message):
             continue
         extra = getattr(message, "additional_kwargs", None) or {}
-        text = extra.get("platform_public_content") or message.content
+        # A reply its provider's filter stopped has words for the screen only: no model reads them, here or there.
+        text = message.content if kind == "ai" else extra.get("platform_public_content") or message.content
         if not isinstance(text, str) or not text.strip():
             continue
         sender = ((extra.get("row_bot_ui") or {}).get("linked_from") or {}).get("title")

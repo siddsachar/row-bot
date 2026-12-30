@@ -627,6 +627,10 @@ class BlobReader:
                         sentence = self.fields(ui["backup_model"], {"text"})
                         if "text" in sentence and self.node(sentence["text"]).kind == "str":
                             note, content_position = "backup_model", sentence["text"]
+            elif name == "AIMessage" and "platform_public_content" in metadata:
+                # A reply its provider's filter stopped: the chat keeps the words, no model is sent them again.
+                if self.node(metadata["platform_public_content"]).kind == "str":
+                    content_position = metadata["platform_public_content"]
             elif name == "AIMessage" and "row_bot_ui" in metadata:
                 # A delegated agent's approval notice in its parent (B162):
                 # the row names the approval, so React answers it in place.
