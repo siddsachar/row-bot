@@ -132,6 +132,8 @@ def fallback_next_action(code: str) -> str:
                 "then under Memory index choose Rebuild.")
     if code == "local_model_timeout":
         return "It may still be loading: try again in a minute. If this keeps showing, restart Row-Bot."
+    if code == "local_model_busy":
+        return "It may be reading documents. It works again by itself."
     if code == "local_runtime_import_failed":
         return ""  # Its reason says what to do: the files are fine.
     if code == "local_model_missing":
@@ -158,6 +160,14 @@ def _fallback_cause(code: str, detail: str) -> tuple[str, str]:
         except Exception:
             logger.debug("Could not check the local search model", exc_info=True)
     return code, detail
+
+
+_recalling: set[str] = set()
+
+
+def is_recalling(generation_id: str) -> bool:
+    """Whether this reply is looking through the memories now: what it waits for isn't its model."""
+    return generation_id in _recalling
 
 
 def recall_fallback_words(diagnostics: dict[str, Any]) -> str:
@@ -548,16 +558,20 @@ def build_auto_recall(
         # A project's chat recalls its own memories and general memory, never another project's (P5).
         project_id = project_memory.chat_project(thread_id)
         scopes = project_memory.Scopes()
-        candidates = kg.retrieve_memory_candidates(
-            query,
-            top_k=AUTO_RECALL_OPEN_TOP_K if open_request else 10,
-            threshold=0.28,
-            hops=1,
-            max_results=24,
-            include_keyword=True,
-            diagnostics=retrieval_diagnostics,
-            accept=scopes.accept(project_id),
-        )
+        _recalling.add(generation_id)
+        try:
+            candidates = kg.retrieve_memory_candidates(
+                query,
+                top_k=AUTO_RECALL_OPEN_TOP_K if open_request else 10,
+                threshold=0.28,
+                hops=1,
+                max_results=24,
+                include_keyword=True,
+                diagnostics=retrieval_diagnostics,
+                accept=scopes.accept(project_id),
+            )
+        finally:
+            _recalling.discard(generation_id)
         # One held for review is turned down below, with its reason; no link names it either.
         held = {candidate.get("subject", "") for candidate in candidates if on_hold(candidate)}
         for candidate in candidates if held else ():

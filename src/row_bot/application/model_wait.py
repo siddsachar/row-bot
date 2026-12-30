@@ -1,4 +1,5 @@
-"""Before a local model's first word: is it loading into memory, or reading the message? (P1-6c)
+"""Before a reply's first word: is Row-Bot looking through the memories, is the local model loading into memory, or
+reading the message? (P1-6c, U128)
 
 A local model's first answer can take a minute: it loads, then reads the whole prompt. The chat says which,
 when the model's server tells:
@@ -9,6 +10,9 @@ when the model's server tells:
   already, and the wait is reading.
 - A server's model that Row-Bot has not checked yet: its turn waits for that check first, then for the reading.
 - Any other server tells nothing, and the chat keeps "Waiting for the model…".
+
+Before that Row-Bot looks through the memories, for any model. That is quick, unless the search model is busy or
+loading: then the chat says so ("memories"), and that it is over ("model") when no server tells what comes next.
 """
 
 from __future__ import annotations
@@ -67,25 +71,31 @@ def _probe(model_ref: str) -> Callable[[], str] | None:
 
 
 def watch(model_ref: str, publish: Callable[[str], None], done: threading.Event, *,
-          poll: float | None = None) -> None:
+          generation_id: str = "", poll: float | None = None) -> None:
     """Publish the wait's phase every :data:`POLL_SECONDS` while it lasts, from a thread of its own, until ``done`` is
-    set (at the model's first output, or when the turn ends). Publishes nothing for a model whose server tells
-    nothing."""
+    set (at the model's first output, or when the turn ends). For a model whose server tells nothing it publishes
+    only a long look through the memories."""
 
     every = POLL_SECONDS if poll is None else poll
 
     def run() -> None:
+        from row_bot.memory_policy import is_recalling
+
         try:
             probe = _probe(model_ref)
         except Exception:  # noqa: BLE001
             _LOG.debug("The local model's wait can't be read", exc_info=True)
-            return
+            probe = None
         last = ""
-        while probe is not None and not done.is_set():
-            try:
-                last = probe() or last  # a moment that shows neither keeps what was said
-            except Exception:  # noqa: BLE001
-                _LOG.debug("Reading the local model's wait failed", exc_info=True)
+        while not done.is_set():
+            if generation_id and is_recalling(generation_id):
+                last = "memories"
+            else:
+                last = "model" if last == "memories" else last
+                try:
+                    last = (probe() if probe is not None else "") or last  # a moment that shows neither keeps it
+                except Exception:  # noqa: BLE001
+                    _LOG.debug("Reading the local model's wait failed", exc_info=True)
             if last and not done.is_set():
                 publish(last)
             if done.wait(every):

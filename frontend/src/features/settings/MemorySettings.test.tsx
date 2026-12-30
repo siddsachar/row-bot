@@ -111,7 +111,7 @@ it.each(['computer', 'phone'])(
     );
     await act(async () => undefined);
     expect(screen.getByText('599 memories')).toBeVisible();
-    expect(screen.getByText('3 documents')).toBeVisible();
+    expect(screen.getByText('3 documents in search')).toBeVisible();
     // The whole row opens Home › Knowledge, with what it holds as its description.
     const known = screen.getByRole('link', {
       name: 'Your memories and documents',

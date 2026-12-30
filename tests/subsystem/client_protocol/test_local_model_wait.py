@@ -6,7 +6,7 @@ import threading
 import pytest
 from langchain_core.messages import AIMessage
 
-from row_bot import models
+from row_bot import memory_policy, models
 from row_bot.application import model_wait
 from tests.contracts.client_platform.test_headless_lifecycle import platform, submit  # noqa: F401
 from tests.helpers.client_platform_fakes import CheckpointCommit, ScriptedAgentStream, StreamBarrier, fixture_id
@@ -70,6 +70,29 @@ def test_a_model_whose_server_tells_nothing_keeps_the_plain_waiting_line(monkeyp
     assert _seen("model:ollama:qwen3.8:27b", 0.2) == []
     for elsewhere in ("model:openai:gpt-6", "model:custom_openai_lmstudio:qwen3.8-27b", "fixture/model"):
         assert _seen(elsewhere, 0.2) == []
+
+
+@pytest.mark.parametrize(("model_ref", "in_memory", "then"), [
+    ("model:ollama:qwen3.8:27b", ["qwen3.8:27b"], "reading"), ("model:openai:gpt-6", [], "model")])
+def test_a_long_look_through_the_memories_is_said_for_any_model_and_then_it_is_over(
+        monkeypatch, model_ref, in_memory, then):
+    monkeypatch.setattr(models, "_ollama_http_json",
+                        lambda path, payload=None, *, timeout=4.0: {"models": [{"name": name} for name in in_memory]})
+    recalling = {"reply-1"}
+    monkeypatch.setattr(memory_policy, "is_recalling", recalling.__contains__)
+    phases: list[str] = []
+    done = threading.Event()
+
+    def publish(phase: str) -> None:
+        phases.append(phase)
+        if len(phases) == 2:
+            recalling.clear()
+        if phase != "memories":
+            done.set()
+
+    model_wait.watch(model_ref, publish, done, generation_id="reply-1", poll=0.01)
+    assert done.wait(10)
+    assert phases == ["memories", "memories", then]
 
 
 def test_a_turn_says_the_wait_before_the_first_word_and_never_after_it(platform, monkeypatch):  # noqa: F811
