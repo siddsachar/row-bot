@@ -103,24 +103,33 @@ class Recording(FakeMessagesListChatModel):
         return super()._generate(messages, stop, run_manager, **kwargs)
 
 
+# The quit comes while the request is prepared, or (what a person meets) once the model has it.
+@pytest.mark.parametrize("asked", [False, True], ids=["preparing", "answering"])
 @pytest.mark.parametrize("words", ["", "Tides rise twice a day because"])
-def test_resume_after_a_quit_goes_on_from_the_words_it_had(platform, monkeypatch, words):  # noqa: F811
+def test_resume_after_a_quit_goes_on_from_the_words_it_had(platform, monkeypatch, words, asked):  # noqa: F811
     from row_bot import agent, threads
 
     monkeypatch.setattr(agent, "_collect_agent_preparation_inputs",
                         lambda state, config=None: SimpleNamespace(execution_budget=None, messages=state["messages"]))
     monkeypatch.setattr(agent, "_prepare_with_compaction", lambda inputs: SimpleNamespace(messages=inputs.messages))
-    model = Recording(responses=[AIMessage(content="the moon pulls the sea.", id="rest")], requests=[])
     barrier = StreamBarrier(release_on_cancel=True)
     quitting = True
 
     def hook(state, config=None):
         prepared = {"llm_input_messages": agent._pre_model_trim(state, config)["llm_input_messages"]}
-        if quitting:
-            raise InterruptedError("the model was still answering")
+        if quitting and not asked:
+            raise InterruptedError("the request was being prepared")
         return prepared
 
-    graph = create_react_agent(model=model, tools=[], checkpointer=threads.checkpointer, pre_model_hook=hook)
+    class Quitting(Recording):
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            if quitting:
+                raise InterruptedError("the model was still answering")
+            return super()._generate(messages, stop, run_manager, **kwargs)
+
+    model = Quitting(responses=[AIMessage(content="the moon pulls the sea.", id="rest")], requests=[])
+    graph = create_react_agent(model=agent._AgentModelCall(model, []), tools=[], state_schema=agent.RowBotAgentState,
+                               checkpointer=threads.checkpointer, pre_model_hook=hook)
 
     def stream(text, enabled_tools, config, *, stop_event=None):
         submission = config["configurable"]["platform_submission_id"]
@@ -156,6 +165,7 @@ def test_resume_after_a_quit_goes_on_from_the_words_it_had(platform, monkeypatch
     [request] = model.requests
     # A request never ends on the model's own words: several providers refuse that.
     assert request[-1].type == "human"
+    assert (request[-1].content == agent.CUT_REPLY_NOTE) is bool(words)
     assert any(words in str(message.content) for message in request if message.type == "ai") is bool(words)
     shown = platform.snapshot(CONVERSATION)
     assert shown["generation"] is None or shown["generation"]["status"] == "completed"

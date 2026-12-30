@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from types import SimpleNamespace
 
 import pytest
@@ -54,6 +55,13 @@ def test_agents_tool_registers_expected_subtools(tmp_path, monkeypatch, reload_f
 
 def test_delegate_work_uses_runner_and_returns_public_run(tmp_path, monkeypatch, reload_for_data_dir):
     agent_tool, _agent_runs = _fresh_agent_tool_modules(tmp_path, monkeypatch, reload_for_data_dir)
+    from row_bot.developer import storage
+    from row_bot.tools import approval_gate
+
+    monkeypatch.setattr(approval_gate, "_interrupt", lambda _card: True)
+    folder = tmp_path / "repo"
+    subprocess.run(["git", "init", "-q", str(folder)], check=True, capture_output=True)
+    folder_id = storage.add_or_update_local_workspace(str(folder)).id
     calls = {}
 
     def fake_spawn(objective, **kwargs):
@@ -81,7 +89,7 @@ def test_delegate_work_uses_runner_and_returns_public_run(tmp_path, monkeypatch,
         profile="quality_reviewer",
         context="Changed files: app.py",
         parent_thread_id="parent-thread",
-        code_folder="dev_parent",
+        code_folder=folder_id,
         workspace_mode="worktree",
         wait=False,
     ))
@@ -98,10 +106,10 @@ def test_delegate_work_uses_runner_and_returns_public_run(tmp_path, monkeypatch,
     from row_bot.models import get_current_model
 
     assert calls["kwargs"]["model_override"] == get_current_model()
-    assert calls["kwargs"]["developer_workspace_id"] == "dev_parent"  # a code folder id passes as it is
+    assert calls["kwargs"]["developer_workspace_id"] == folder_id
     assert calls["kwargs"]["workspace_mode"] == "worktree"
     assert payload["run"]["workspace"]["mode"] == "worktree"
-    assert payload["run"]["workspace"]["id"] == "dev_parent"
+    assert payload["run"]["workspace"]["id"] == folder_id
     assert "agent_wait(orchestration_id=" in payload["next_action"]
     assert "continue useful independent work" in payload["next_action"].lower()
 
@@ -244,6 +252,9 @@ def test_optional_background_child_is_still_a_durable_member(
 
 def test_delegate_work_registers_workspace_path_and_forwards_id(tmp_path, monkeypatch, reload_for_data_dir):
     agent_tool, _agent_runs = _fresh_agent_tool_modules(tmp_path, monkeypatch, reload_for_data_dir)
+    from row_bot.tools import approval_gate
+
+    monkeypatch.setattr(approval_gate, "_interrupt", lambda _card: True)
     workspace_folder = tmp_path / "independent-child"
     workspace_folder.mkdir()
     calls = {}
@@ -558,6 +569,42 @@ def test_delegate_work_wait_timeout_message_is_explicit(tmp_path, monkeypatch, r
     ))
 
     assert payload["message"] == "Child Agent is still running after the wait timeout."
+
+
+@pytest.mark.parametrize(("profile", "holder", "waits"), [
+    ("worker", "this turn", False), ("worker", "this turn, not in the folder yet", False), ("review", "this turn", True), ("worker", "another chat", True), ("worker", "", True)])
+def test_a_turn_never_waits_for_a_helper_that_needs_its_own_folder(
+        tmp_path, monkeypatch, reload_for_data_dir, profile, holder, waits):
+    """A turn that uses the folder is its writer until it ends, and may take it while it waits. Its helper starts then, and the result comes back to the chat."""
+    from threading import Event
+
+    from row_bot import threads
+    from row_bot.application.conversation_writer import hold_folder, writer_run
+    from row_bot.developer import storage
+
+    agent_tool, agent_runs = _fresh_agent_tool_modules(tmp_path, monkeypatch, reload_for_data_dir)
+    folder = tmp_path / "garden"
+    folder.mkdir()
+    workspace = storage.add_or_update_local_workspace(str(folder))
+    chat, other = (threads.create_thread(name, developer_workspace_id=workspace.id) for name in ("Garden", "Other"))
+    monkeypatch.setattr(agent_tool, "_runtime_context", lambda: {"thread_id": chat, "generation_id": "turn-1"})
+    started = []
+    monkeypatch.setattr(agent_tool.agent_runner, "spawn_agent_run", lambda objective, **given: started.append(given) or {
+        "id": "helper", "status": "completed" if given["wait"] else "queued"})
+
+    def delegate():
+        return json.loads(agent_tool._delegate_work(objective="Write a summary.", profile=profile, wait=True))
+
+    if holder:
+        with writer_run(other if holder == "another chat" else chat, workspace.id, "turn-1", Event()) as turn:
+            assert "not in the folder" in holder or hold_folder(turn)
+            answer = delegate()
+    else:
+        answer = delegate()
+
+    assert answer["ok"] and started[0]["wait"] is waits
+    assert bool(started[0]["orchestration_id"]) is not waits  # In a group, its end brings the result to the chat.
+    assert answer["message"].startswith("Child Agent completed." if waits else "Child Agent started.")
 
 
 def test_agent_status_profiles_and_profile_save(tmp_path, monkeypatch, reload_for_data_dir):

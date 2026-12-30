@@ -139,6 +139,8 @@ const NO_TARGET = 'none';
 
 // The start-up handshake just read the list; later opens re-read it.
 let choicesReadAt = Date.now();
+// It doesn't ask Ollama what is installed: the first open does.
+let installedReadAt = -Infinity;
 /** Re-read the model list when the picker opens, at most every 30 s. */
 function refreshChoicesSoon(controller: {
   refreshChoices?: () => Promise<void>;
@@ -147,6 +149,18 @@ function refreshChoicesSoon(controller: {
   if (!controller.refreshChoices || now - choicesReadAt < 30_000) return;
   choicesReadAt = now;
   void controller.refreshChoices().catch(() => undefined);
+}
+/**
+ * Have Row-Bot look at what Ollama has on this computer when the picker opens,
+ * at most every 30 s. Models it didn't list yet come on the models live topic.
+ */
+function findInstalledSoon(controller: {
+  localRuntime?: () => Promise<unknown>;
+}) {
+  const now = Date.now();
+  if (!controller.localRuntime || now - installedReadAt < 30_000) return;
+  installedReadAt = now;
+  void controller.localRuntime().catch(() => undefined);
 }
 
 /** A phone sheet row: a glyph in a tile, its name with one line under it. */
@@ -1318,7 +1332,10 @@ export default function ComposerControls({
         onOpenChange={(next) => {
           // The list can change after start-up (a provider connected, a new
           // default); re-read it at most every 30 s when the picker opens.
-          if (next) refreshChoicesSoon(controller);
+          if (next) {
+            refreshChoicesSoon(controller);
+            findInstalledSoon(controller);
+          }
           setPickerOpen(next);
         }}
         onChoose={(item) => {

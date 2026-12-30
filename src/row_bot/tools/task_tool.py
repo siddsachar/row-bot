@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sys
 import uuid
 from datetime import datetime
@@ -23,6 +24,9 @@ from row_bot import workflow_levels
 from row_bot.approval_policy import approval_label, legacy_safety_mode_to_approval_mode
 
 logger = logging.getLogger(__name__)
+
+# The person speaks of UTC itself, in any of its names.
+_SAYS_UTC = re.compile(r"\b(?:UTC|GMT|Zulu|Greenwich|Universal Time)\b|\bEtc/", re.IGNORECASE)
 
 _FULL_AUTONOMY_REFUSAL = (
     "Hands-off can only be turned on by the person, in the workflow's settings in Row-Bot. "
@@ -86,17 +90,17 @@ class _TaskCreateInput(NullMeansUnset):
     notify_only: bool = False
     delivery_channel: str = Field(default="", description="Also send results: 'telegram', 'email'…")
     delivery_target: str = Field(default="", description="Chat id or email; ask, never guess.")
-    model: str = Field(default="", description="Provider-qualified; empty: the Brain model.")
+    model: str = Field(default="", description="Provider-qualified; empty: Brain model.")
     agent_profile: str = ""
     approval_mode: ApprovalModeChoice | None = Field(
         default=None,
-        description="block (reads only), approve (asks) or auto (reviewed). Default: this chat's level.",
+        description="block (reads only), approve (asks) or auto (reviewed). Default: the chat's.",
     )
-    timezone: str = Field(default="", description="IANA zone.")
+    timezone: str = Field(default="", description="Only if the person names one (IANA).")
 
 
 class _TaskListInput(BaseModel):
-    include_history: bool = Field(default=False, description="Also show each task's recent runs.")
+    include_history: bool = Field(default=False, description="Also each task's recent runs.")
     task_id: str | None = Field(default=None, description="One task in full: messages, notes, conversation.")
 
 
@@ -116,13 +120,13 @@ class _TaskUpdateInput(NullMeansUnset):
     description: str | None = None
     schedule: str | None = Field(default=None, description="'' runs it only by hand.")
     run_at: str = Field(default="", description="Replaces the schedule.")
-    prompts: list[str] | None = Field(default=None, description="Replaces all its messages.")
+    prompts: list[str] | None = Field(default=None, description="Replaces all messages.")
     notify_label: str = Field(default="", description="A reminder's text.")
     approval_mode: ApprovalModeChoice | None = Field(default=None)
     enabled: bool | None = Field(default=None, description="false pauses it.")
     model: str | None = Field(default=None, description="'' uses the Brain model.")
     agent_profile: str | None = Field(default=None, description="'' uses Default.")
-    notes: str | None = Field(default=None, description="For its next run, replacing the old; '' clears.")
+    notes: str | None = Field(default=None, description="Replaces those for its next run; '' clears.")
     timezone: str | None = None
 
 
@@ -132,6 +136,22 @@ def _device_zone() -> str:
     """The zone of the device the person sent this turn from; "" when none said (a channel, a workflow)."""
     agent = sys.modules.get("row_bot.agent")  # a turn runs in it; nothing else has a device
     return agent.current_device_zone() if agent is not None else ""
+
+
+def _unasked_utc(timezone: str | None) -> bool:
+    """A bare UTC the person never spoke of: the model's reading of "UTC+00:00", an hour off a Londoner's summer."""
+    from row_bot import approval_review, questions, schedule_zones
+
+    if not schedule_zones.is_bare_utc(timezone):
+        return False
+    agent = sys.modules.get("row_bot.agent")
+    said: list[str] = []
+    for message in reversed(agent.current_turn_messages() if agent is not None else ()):
+        if approval_review.is_persons_own(message):
+            said += approval_review.person_messages([message])
+            break
+        said.append(questions.answered_words(message))
+    return not any(_SAYS_UTC.search(text) for text in said)
 
 
 def _local_run_at(value: str) -> str:
@@ -217,7 +237,7 @@ def _task_create(
             "agent_profile_id": tasks_db._canonicalize_agent_profile_reference(
                 agent_profile or tasks_db.DEFAULT_WORKFLOW_AGENT_PROFILE_ID),
             # A schedule keeps the person's own time: their device's zone unless they named one (M10).
-            "timezone": timezone or (_device_zone() if schedule else "") or None,
+            "timezone": ("" if _unasked_utc(timezone) else timezone) or (_device_zone() if schedule else "") or None,
         }
     except ValueError as exc:
         return f"Error creating task: {exc}"
@@ -251,7 +271,7 @@ def _task_create(
         if task.get("schedule"):
             parts.append(f"  Schedule: {task['schedule']} ({task.get('timezone') or 'this computer’s time'})")
         if task.get("at"):
-            parts.append(f"  Fires at: {task['at']}")
+            parts.append(f"  Fires at: {task['at']} ({task.get('timezone') or 'this computer’s time'})")
         if not task.get("schedule") and not task.get("at"):
             parts.append("  Runs: only when started. It hasn't run yet; task_run_now starts it if the person wants it run now.")
         if task.get("notify_only"):
@@ -445,6 +465,9 @@ def _task_update(
 
         if timezone and not schedule_zones.is_zone(timezone):
             return f"Error updating task: timezone must be an IANA zone such as Europe/London, not {timezone!r}."
+        if _unasked_utc(timezone):  # Its own zone stays; without one, the person's.
+            own = "" if run_at or schedule_zones.is_bare_utc(task.get("timezone")) else task.get("timezone")
+            timezone = own or ("" if run_at else _device_zone()) or schedule_zones.local_zone_name()
         updates["timezone"] = timezone
     try:  # What would be refused anyway is refused before anyone is asked about it.
         tasks_db.check_schedule(updates.get("schedule"), task_id)
@@ -539,6 +562,11 @@ def _report_back(task: dict, thread_id: str) -> bool:
     return True
 
 
+def _still_running(task: dict) -> str:
+    return (f"Nothing new was started: '{task['icon']} {task['name']}' is still running from before. Say so; "
+            "task_list(include_history=true) shows how that run ends.")
+
+
 def _task_run_now(task_id: str) -> str:
     """Trigger immediate execution of an existing task."""
     from row_bot.tools import registry as tool_registry
@@ -546,10 +574,14 @@ def _task_run_now(task_id: str) -> str:
     task = tasks_db.get_task(task_id)
     if not task:
         return f"Task '{task_id}' not found. Use task_list to see available tasks."
+    if tasks_db.still_running(task_id):
+        return _still_running(task)
 
     refused, yes = workflow_levels.ask("task_run_now", task, "start")
     if refused is not None:
         return refused
+    if tasks_db.still_running(task_id):  # The card can wait for hours.
+        return _still_running(task)
     with workflow_levels.approved(yes):
         thread_id = tasks_db._prepare_task_thread(task)
         enabled = [t.name for t in tool_registry.get_enabled_tools()]
@@ -557,8 +589,8 @@ def _task_run_now(task_id: str) -> str:
 
     started = f"Task '{task['icon']} {task['name']}' started in its own conversation.\n"
     if not task.get("notify_only") and _report_back(task, thread_id):
-        return started + ("This chat hears back by itself when the run ends: end this turn now, without "
-                          "checking on it or setting a wait.")
+        return started + ("This chat hears back by itself when the run ends: do what is left of the request, if "
+                          "anything, then end this turn, without checking on it or setting a wait.")
     return started + "task_list(include_history=true) shows how it ended and what it posted or sent."
 
 

@@ -125,7 +125,15 @@ const mock = vi.hoisted(() => ({
       written_at: '',
       sentences: [] as { sentence_id: string; text: string }[],
     })),
+    unaskedMemoryChanges: vi.fn(async (id: string) => ({
+      schema_version: 1,
+      entity_id: id,
+      conversation_id: '',
+      call_id: '',
+      changes: [] as { change_id: string; said: string; now: string }[],
+    })),
     changeKnowledgeEarlierText: vi.fn(),
+    putBackMemoryChange: vi.fn(),
     savedEntities: vi.fn(),
     savedDocuments: vi.fn(),
     documentDetail: vi.fn(),
@@ -962,6 +970,45 @@ it('deletes ticked memories in one reviewed bulk deletion at their current revis
   );
 });
 
+it('puts back what an update changed unasked, then re-reads the map', async () => {
+  const change = { change_id: 'c'.repeat(32), said: 'Lives in Leeds', now: '' };
+  mock.controller.knowledgeGraph.mockResolvedValue(graphOf(['a']));
+  mock.controller.knowledgeEntityDetail.mockResolvedValue({
+    id: 'a',
+    revision: 'a'.repeat(64),
+    subject: 'Memory a',
+    status: 'active',
+  });
+  mock.controller.unaskedMemoryChanges.mockResolvedValueOnce({
+    schema_version: 1,
+    entity_id: 'a',
+    conversation_id: 'chat-a',
+    call_id: 'call-a',
+    changes: [change],
+  });
+  mock.controller.putBackMemoryChange.mockResolvedValue({
+    status: 'put_back',
+    message: 'Put back.',
+  });
+  show('/?tab=knowledge');
+  fireEvent.click(await screen.findByRole('button', { name: 'Memory a' }));
+  const inspector = await screen.findByRole('dialog', { name: 'Memory a' });
+  fireEvent.click(
+    await within(inspector).findByRole('button', {
+      name: 'Keep it too: Lives in Leeds',
+    }),
+  );
+  await waitFor(() =>
+    expect(mock.controller.putBackMemoryChange).toHaveBeenCalledWith('a', {
+      action: 'put_back',
+      change_id: change.change_id,
+    }),
+  );
+  await waitFor(() =>
+    expect(mock.controller.knowledgeGraph).toHaveBeenCalledTimes(2),
+  );
+});
+
 it('adds back what an earlier version of a memory said, then re-reads the map', async () => {
   const sentence = { sentence_id: 'e'.repeat(32), text: 'Plays the cello.' };
   mock.controller.knowledgeGraph.mockResolvedValue(graphOf(['a']));
@@ -1386,6 +1433,8 @@ it('shows the Learning tab at once on a reload while the Learning read is slow, 
   show();
   await waitFor(() => expect(reads).toHaveLength(3));
   expect(tabs()).not.toContain('Learning');
+  // The store is shared: a read left open would hold up the next test's.
+  act(() => reads[2](learningSnapshot({ state: 'off' })));
 });
 
 it('a phone opens ?tab=knowledge as the memory list, read as before', async () => {
@@ -1406,6 +1455,35 @@ it('a phone opens ?tab=knowledge as the memory list, read as before', async () =
       expect.any(AbortSignal),
       '',
     ),
+  );
+});
+
+it('a phone’s bar names Learning and leads back to Home (U105)', async () => {
+  onPhone();
+  const controller = mock.controller as Record<string, unknown>;
+  Object.assign(controller, {
+    subscribe: () => () => {},
+    getSnapshot: () => mock.state,
+    learning: vi.fn(async () => learningSnapshot({ state: 'on' })),
+  });
+  onTestFinished(() => {
+    for (const key of ['subscribe', 'getSnapshot', 'learning'])
+      delete controller[key];
+    localStorage.clear();
+  });
+  mock.state.handshake = {
+    instance_id: 'server-a',
+    client_session_id: 'session-d',
+  };
+  await loadHomeTab('learning');
+  show('/?tab=learning');
+  const bar = (await screen.findByRole('link', { name: 'Home' })).closest(
+    'header',
+  )!;
+  expect(within(bar).getByRole('heading', { name: 'Learning' })).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Home' })).toHaveAttribute(
+    'href',
+    '/',
   );
 });
 

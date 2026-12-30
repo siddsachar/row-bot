@@ -465,7 +465,7 @@ The knowledge graph can be exported as a structured **Obsidian-compatible markdo
 - **Live export** — entities are exported on save, deleted on entity removal, and rebuilt on batch operations
 - **Search** — full-text search across all `.md` files with title, snippet, and entity ID results
 - **Conversation export** — any thread can be exported as a vault-compatible markdown file
-- **Agent tools** — `wiki_read`, `wiki_rebuild`, `wiki_stats`, and `wiki_export_conversation` let the agent interact with the vault directly
+- **Agent tools** — `wiki_read` and `wiki_export_conversation` let the agent read an article and export a conversation; the vault's numbers are in `row_bot_status` (`memory`), and a full rebuild is the person's, in Settings › Memory & documents › ⋯ › Rebuild vault files
 - **Settings UI** — enable/disable toggle, vault path configuration, stats display, rebuild, and open-folder actions in the Knowledge tab
 
 ---
@@ -1093,7 +1093,7 @@ Row-Bot now has a formal self-inspection and self-management surface: a tool for
 - **`row_bot_update_setting`** — approved mutations for Brain and Vision model switching, assistant name, personality, context caps, dream-cycle controls, skill toggles, skill pins, tool toggles, image-generation model, video-generation model, manual dream-cycle trigger, and self-improvement toggle
 - **Agent and media diagnostics** — status output includes Agent Profile/child-run summaries and provider-aware media rows so xAI Grok OAuth, direct xAI, Google, and OpenAI media availability can be diagnosed without opening Settings
 - **Interrupt-gated writes** — all state-changing operations route through explicit user confirmation before they are applied
-- **Controlled proposal tools** — when self-improvement is enabled, `row_bot_create_skill`, `row_bot_patch_skill`, `row_bot_send_feedback`, `row_bot_apply_proposal`, `row_bot_reject_proposal`, `row_bot_verify_proposal`, and `row_bot_review_skill_library` operate through the controlled self-evolution store instead of directly mutating state
+- **Controlled proposal tools** — when self-improvement is enabled, `row_bot_create_skill`, `row_bot_patch_skill`, `row_bot_send_feedback`, `row_bot_proposal` (apply, reject or verify), and `row_bot_review_skill_library` operate through the controlled self-evolution store instead of directly mutating state
 - **Skill patch safety** — bundled skills are patched via user-space overrides, not in-place mutation; old versions are backed up under `~/.row-bot/skill_versions/`
 
 ### Identity & Preferences

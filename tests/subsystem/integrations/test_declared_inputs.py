@@ -10,7 +10,7 @@ import pytest
 from row_bot import secret_store
 from row_bot.application import client_integrations as api
 from row_bot.integrations import facts, index, inputs, plans
-from row_bot.mcp_client import auth, config, marketplace
+from row_bot.mcp_client import auth, config, marketplace, packages
 from row_bot.runtime import admissions
 from tests.helpers import install_plans
 from tests.subsystem.mcp.test_capability_catalog_controls import owner  # noqa: F401
@@ -502,7 +502,7 @@ def test_a_whole_host_is_never_left_open(choices):
 
 def test_redis_is_started_with_the_host_and_port_the_person_chose_and_its_password_out_of_sight(monkeypatch):
     """Redis's program ignores its host and port variables: only its command line decides where it connects."""
-    from row_bot.mcp_client import packages, runtime
+    from row_bot.mcp_client import runtime
     install = next(e.install for e in marketplace.CURATED_STARTER_CATALOG if e.id == "redis-mcp")
     chosen = {**install, "input_values": {"host": "redis.example.test", "port": "6390"}}
     filled = inputs.resolve(chosen, {"password": "fixture-password"})
@@ -567,6 +567,10 @@ def test_connecting_shows_settings_it_could_do_without_before_it_uses_their_defa
 def test_continuing_a_setup_that_stopped_before_its_settings_still_shows_them(owner, monkeypatch):
     """Redis's setup stopped at what it would install. Continue setup called its settings done, then used this
     computer's own address, which nobody had been shown."""
+    # What it would install, without asking PyPI: uv would, in a process of its own that no test guard sees.
+    package = {"name": "redis-mcp-server", "version": "1.0.0", "integrity": "sha256:x"}
+    lock = {**package, "kind": "pypi", "digest": "sha256:lock", "items": [{**package, "path": ""}]}
+    monkeypatch.setattr(packages, "resolve", lambda cfg, check=None: lock)
     secret_store._set_backend_for_tests(MemoryKeyring())
     try:
         facts.invalidate()
@@ -593,6 +597,91 @@ def test_continuing_a_setup_that_stopped_before_its_settings_still_shows_them(ow
         assert carried_on() == ("fix", "done")
     finally:
         secret_store._set_backend_for_tests(None)
+
+
+DATABASE = "postgres://reader:made-up%40pass@db.example.test:5432/shop"
+
+
+@pytest.fixture
+def before_the_check(owner, monkeypatch):
+    """A keychain in memory, nothing installed, and what the connection check was started with."""
+    checked = []
+
+    def check(ctx, record, step):
+        checked.append(auth.transport_options(*plans._saved(None, record["server_id"]))[0]["env"])
+        return "sign_in"  # Anywhere it stops: the check itself is not what these tests are about.
+    monkeypatch.setitem(plans._HANDLERS, ("mcp", "runtime"), lambda ctx, record, step: "done")
+    monkeypatch.setitem(plans._HANDLERS, ("mcp", "test"), check)
+    secret_store._set_backend_for_tests(MemoryKeyring())
+    facts.invalidate()
+    yield checked
+    secret_store._set_backend_for_tests(None)
+
+
+def test_dbhub_asks_for_its_database_address_before_it_is_checked_and_keeps_it_like_a_key(before_the_check):
+    """U70: DBHub installed, then failed its check: nothing had asked which database it opens."""
+    item = "mcp:curated:bytebase-dbhub"
+    _, plan = api.read_item(owner_id="owner", item_id=item)
+    step = next(s for s in plan["steps"] if s["type"] == "inputs")
+    assert (step["title"], step["state"]) == ("Add your settings", "pending")
+    assert [(i["label"], i["secret"], i["required"]) for i in step["inputs"]] == [("Database address", True, True)]
+    assert "postgres://user:password@localhost:5432/shop" in step["inputs"][0]["description"]
+    plan_id = str(uuid4())
+    waiting = api.start_plan(context(), plan_id=plan_id, item_id=item, digest=plan["digest"])
+    assert waiting["pause"] == "inputs" and before_the_check == []
+    app = next(row for row in facts.inventory()[0] if row["id"] == waiting["installed_id"])
+    assert (app["readiness"], app["next_action"]["kind"]) == ("needs_setup", "continue_setup")  # Not "Key needed".
+    empty = plans.resume(context(inputs={"dsn": " "}), plan_id)
+    assert empty["pause"] == "inputs" and before_the_check == []
+    given = plans.resume(context(inputs={"dsn": DATABASE}), plan_id)
+    assert before_the_check == [{"DSN": DATABASE}]  # It starts with it, in its own variable.
+    detail, _ = api.read_item(owner_id="owner", item_id=waiting["installed_id"])
+    saved = config.CONFIG_PATH.read_text(encoding="utf-8")
+    assert '"{dsn}"' in saved
+    for shown in (saved, json.dumps([given, detail, admissions.receipt("owner", plan_id)])):
+        assert "made-up" not in shown and "db.example.test" not in shown
+
+
+def test_google_analytics_asks_for_its_project_and_credentials_file(before_the_check):
+    """Its server reads the file gcloud saved, and a started app isn't told where Windows keeps that."""
+    item = "mcp:curated:google-analytics-mcp"
+    _, plan = api.read_item(owner_id="owner", item_id=item)
+    plan_id = str(uuid4())
+    waiting = api.start_plan(context(), plan_id=plan_id, item_id=item, digest=plan["digest"])
+    asked = next(s for s in waiting["steps"] if s["type"] == "inputs")["inputs"]
+    assert waiting["pause"] == "inputs" and [(i["label"], i["secret"], i["required"]) for i in asked] == [
+        ("Project ID", False, True), ("Credentials file", False, True)]
+    values = {"google_cloud_project": "made-up-project", "credentials_file": "/data/application_default_credentials.json"}
+    plans.resume(context(inputs=values), plan_id)
+    assert before_the_check == [{"GOOGLE_CLOUD_PROJECT": "made-up-project",
+                                 "GOOGLE_APPLICATION_CREDENTIALS": "/data/application_default_credentials.json"}]
+
+
+@pytest.mark.parametrize(("own", "says"), [({}, "DBHub needs its database address"), ({"DSN": "sqlite:///made-up.db"}, "It didn't start"),
+                                           (None, "It didn't start")])
+def test_an_app_added_before_it_asked_for_its_address_says_what_is_missing(before_the_check, own, says):
+    """One added by an earlier version has nowhere to type it: its failed check says so, not only that it failed. One
+    the person gave the address themselves (its own variable, its own command line) keeps the plain words."""
+    entry = next(e for e in marketplace.CURATED_STARTER_CATALOG if e.id == "bytebase-dbhub")
+    cfg = marketplace.entry_to_server_config(entry)
+    cfg.update(inputs=[], env=own or {}, **({"args": [*cfg["args"], "--demo"]} if own is None else {}))
+    document = json.loads(config.CONFIG_PATH.read_text(encoding="utf-8"))
+    document["servers"]["Earlier"] = cfg
+    config.CONFIG_PATH.write_text(json.dumps(document), encoding="utf-8")
+    from row_bot.application.capability_configuration_controls import _server_id
+    from row_bot.mcp_client import runtime
+    server_id = _server_id("Earlier")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(runtime, "stderr_tails", lambda: {"Earlier": ["Database connection configuration is required"]})
+        failed = plans._connection_failed({"target": None, "server_id": server_id, "name": "DBHub", "steps": []})
+    assert failed.message.startswith(says) and failed.log
+
+
+@pytest.mark.parametrize("wrote", [DATABASE, "password made-up@pass was refused", "tried made-up%40pass", "reader:made-up%40pass@db"])
+def test_a_password_inside_a_database_address_is_masked_wherever_it_is_written(wrote):
+    from row_bot.mcp_client.logging import redact
+    masked = redact("DBHub: " + wrote, (DATABASE,))
+    assert masked.startswith("DBHub: ") and "made-up" not in masked
 
 
 ELEVENLABS_RECORD = {"server": {"name": "io.elevenlabs/mcp", "title": "ElevenLabs", "version": "1.0.0",

@@ -189,7 +189,8 @@ def _mcp_steps(row: dict, cfg: dict, intent: str) -> tuple[list[dict], dict, dic
                                                                             or intent == "fix" and _unseen(cfg, setup)):
             done = False  # A key it can do without is still offered once, while connecting.
         steps.append(_step("inputs", "done" if done else "pending",
-                           "Add your key" if all(f["secret"] for f in fields) else "Add your settings", inputs=fields,
+                           "Add your key" if all(f["secret"] and not inputs.an_address(f) for f in fields)
+                           else "Add your settings", inputs=fields,
                            plain_http=plain_http(cfg, fields)))
     steps += _local_app_step(app or apps.catalog()[0].get((row["app"] or {}).get("id", "")))
     method = "oauth_client" if (cfg.get("source") or {}).get("oauth_client") == "required" else "oauth_dcr"
@@ -635,6 +636,9 @@ def start(ctx: Context, row: dict, reference: dict, *, digest: str, intent: str 
                 field_["default"] = "true" if preset == "read_only" else "false"
     if record["server_id"] and plan["intent"] not in _DONE:
         record["_recipe"] = _recipe(record)
+    for other in (open_plan(ctx, row["id"]), open_plan_of(ctx, row)) if plan["intent"] == "remove" else ():
+        if other is not None and gives_way(other, "remove"):
+            cancel(ctx, other["plan_id"])  # Agreed to only now: closing the Remove sheet leaves the setup waiting.
     command = {"command_id": plan_id, "type": "integrations.plan", "item_id": row["id"], "intent": plan["intent"], "digest": digest}
     try:
         prior = admissions.claim_command(ctx.owner_id, plan_id, command, _target(ctx, row["id"]), exclusive_target=True,
@@ -760,13 +764,18 @@ def _read(ctx: Context, plan_id: str) -> dict:
         elif seen == "expired":
             step["state"] = "failed"
             record.update(state="expired", pause=None, message=_MESSAGES["sign_in_expired"])
+        elif seen == "completed":
+            step["state"] = "done"
+            record.update(state="completed", pause=None, current_step=None,
+                          message=record.get("_done_message") or _DONE.get(record["intent"], "Ready to use."))
+            _supersede(ctx, record)
         elif seen == "uncertain" and record["state"] != "uncertain":
             record.update(state="uncertain", pause=None, message=_MESSAGES["change_unconfirmed"])
-        if seen in {"failed", "expired"} or json.dumps(record, sort_keys=True) != before:
+        if seen in {"failed", "expired", "completed"} or json.dumps(record, sort_keys=True) != before:
             latest = _load(ctx.owner_id, plan_id)[0]
             if latest.get("_save_id") != save_id:  # The plan moved on meanwhile: report that, never overwrite it.
                 return view(latest)
-            _save(record, terminal=seen in {"failed", "expired"})
+            _save(record, terminal=seen in {"failed", "expired", "completed"})
     return view(record)
 
 
@@ -800,6 +809,12 @@ def open_plan_of(ctx: Context, row: dict) -> dict | None:
             if found["state"] not in {"completed", "failed", "cancelled", "expired"}:
                 return found
     return None
+
+
+def gives_way(plan: dict, intent: str) -> bool:
+    """Whether an app's unfinished plan stands back for this one: Remove takes the place of a setup that waits for the
+    person, or whose end can't be told. One still running is stopped first."""
+    return intent == "remove" and plan["intent"] != "remove" and plan["state"] in {"paused", "uncertain"}
 
 
 def being_set_up() -> set[str]:
@@ -1110,7 +1125,21 @@ def _observe_runtime(ctx: Context, record: dict, step: dict) -> str:
     return "resume" if receipt["status"] in {"completed", "rejected"} or receipt.get("installation", {}).get("quiesced") else ""
 
 
-_OBSERVERS = {"sign_in": _observe_sign_in, "allow_changes": _observe_sign_in, "runtime": _observe_runtime}
+def _observe_enable(ctx: Context, record: dict, step: dict) -> str:
+    """Turned on and connected while nobody watched: when that was the last step, the setup is over, with nothing
+    left to continue (U71)."""
+    from row_bot.runtime import admissions
+    seen = _observe_commands(ctx, record, step)
+    sent = record["_commands"].get("enable:connect")
+    if (seen != "resume" or not sent or step["id"] != "enable"
+            or any(s["state"] not in {"done", "skipped"} for s in record["steps"] if s is not step)):
+        return seen
+    ended = admissions.receipt(ctx.mcp_owner_id, sent["command_id"]) or {}
+    return "completed" if (ended.get("mcp_runtime") or {}).get("state") == "connected" else seen
+
+
+_OBSERVERS = {"sign_in": _observe_sign_in, "allow_changes": _observe_sign_in, "runtime": _observe_runtime,
+              "enable": _observe_enable}
 
 
 # --- Owner commands ----------------------------------------------------------
@@ -1694,14 +1723,32 @@ def _connection_failed(record: dict) -> PlanError:
     status = runtime.get_passive_server_statuses((name,)).get(name, {}) if runtime is not None and name else {}
     problem = facts.START_PROBLEMS.get(status.get("start_problem") or "")
     if problem:
-        return PlanError("mcp_connection_failed", problem + (" What it wrote last is below." if log else ""), log)
+        return PlanError("mcp_connection_failed", problem + (" What it wrote says more." if log else ""), log)
     if status.get("sign_in_failed"):
         if any(s["type"] == "sign_in" for s in record["steps"]):
             return PlanError("mcp_connection_failed", f"{record['name']} didn't accept the sign-in. Close this, then sign "
                              "in again.")
         return PlanError("mcp_connection_failed", f"{record['name']} didn't accept the key. Check it and what it may "
                          "reach, then close this and add it again.")
-    return PlanError("mcp_connection_failed", "It didn't start. What it wrote last is below." if log else "", log)
+    if unasked := _never_asked(record):
+        return PlanError("mcp_connection_failed", f"{record['name']} needs its {unasked}, which its setup didn't ask for "
+                         "when you added it. Remove it, then connect it again.", log)
+    return PlanError("mcp_connection_failed", "It didn't start. What it wrote says why." if log else "", log)
+
+
+def _never_asked(record: dict) -> str:
+    """What the directory's recipe asks for now that this connection was added without: DBHub's database address,
+    before its recipe declared it. "" for one that has it, or that the person starts their own way."""
+    from row_bot.mcp_client.marketplace import CURATED_STARTER_CATALOG
+    cfg = _saved(record["target"], record["server_id"])[1]
+    source = cfg.get("source") or {}
+    install = next((entry.install for entry in CURATED_STARTER_CATALOG
+                    if source.get("marketplace") == "curated" and entry.id == source.get("id")), None) or {}
+    if cfg.get("inputs") or (cfg.get("command"), cfg.get("args")) != (install.get("command"), install.get("args")):
+        return ""
+    lacking = [item["label"] for item in install.get("inputs") or []
+               if item["required"] and item["target"] == "env" and not (cfg.get("env") or {}).get(item["name"])]
+    return " and ".join(label[:1].lower() + label[1:] for label in lacking)
 
 
 def _chats_on() -> bool:
@@ -1932,6 +1979,10 @@ def _delete(ctx: Context, record: dict, server_id: str, name: str, *, cleanup: b
     if record.get("_package_folder"):
         from row_bot.mcp_client import config, packages
         packages.forget(record["_package_folder"], config.read_saved_configuration(None).document.get("servers", {}).values())
+    from row_bot import storage_areas
+    from row_bot.mcp_client import package_leftovers
+    package_leftovers.clear_caches()  # With the last app of its kind, what npm or uv kept goes too.
+    storage_areas.forget_sizes()
     return "done"
 
 

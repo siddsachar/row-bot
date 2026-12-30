@@ -52,7 +52,11 @@ import { PageCard } from '../pages/PageCard';
 import { PinnedSurfaceCard } from './surfaces/HomeBoard';
 import { VideoProjectCard } from '../video/VideoProjectCard';
 import { LinkedConversationCard } from './LinkedConversationCard';
-import { MemorySavedCard, type MemorySaveAction } from './MemorySavedCard';
+import {
+  MemoryChangedCard,
+  MemorySavedCard,
+  type MemorySaveAction,
+} from './MemorySavedCard';
 import { MediaPreview } from './MediaPreview';
 import type { GeneratedMedia } from './TranscriptMessage';
 
@@ -138,6 +142,8 @@ export type TranscriptCard =
       subject: string;
       action: MemorySaveAction;
     }
+  /** A memory an update step rewrote: only what it changed unasked, if anything (U92). */
+  | { kind: 'memory_change'; callId: string; memoryId: string; subject: string }
   /** Row-Bot's question, answered (or skipped), collapsed to what was chosen (N4). */
   | {
       kind: 'answer';
@@ -164,6 +170,13 @@ export function cardOf(
       memoryId: value.memory_id,
       subject: value.display_name ?? '',
       action: value.memory_action,
+    } satisfies TranscriptCard;
+  if (value.kind === 'memory_updated' && value.memory_id)
+    return {
+      kind: 'memory_change',
+      callId,
+      memoryId: value.memory_id,
+      subject: value.display_name ?? '',
     } satisfies TranscriptCard;
   if (value.kind === 'setting_change' && value.setting_change)
     return {
@@ -286,6 +299,7 @@ export function cardOf(
 export function cardKey(card: TranscriptCard) {
   if (card.kind === 'setting') return `setting:${card.callId}`;
   if (card.kind === 'memory') return `memory:${card.callId}`;
+  if (card.kind === 'memory_change') return `memory_change:${card.callId}`;
   if (card.kind === 'deleted_file') return `deleted_file:${card.holdId}`;
   if (card.kind === 'computer_use') return `computer_use:${card.callId}`;
   return card.kind === 'resource'
@@ -1067,6 +1081,13 @@ function CardView({
       subject={card.subject}
       action={card.action}
       messageId={card.messageId}
+      conversation={conversation}
+    />
+  ) : card.kind === 'memory_change' ? (
+    <MemoryChangedCard
+      memoryId={card.memoryId}
+      subject={card.subject}
+      callId={card.callId}
       conversation={conversation}
     />
   ) : card.kind === 'page' ? (

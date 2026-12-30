@@ -641,6 +641,27 @@ const CATALOG: Record<string, Entry> = {
     "Row-Bot can't find the earlier step. Check the current state before trying again.",
     'review',
   ],
+  // A message that stayed unsent, and why (U113). The client's own codes: Row-Bot sends the ones in NOT_SENT.
+  message_behind_chat: [
+    "Your message wasn't sent, because this chat was being changed somewhere else at the same moment. It's still here: send it again.",
+    'none',
+  ],
+  message_behind_resource: [
+    "Your message wasn't sent, because its design or code folder was being changed at the same moment. It's still here: send it again.",
+    'none',
+  ],
+  message_chat_changed: [
+    "Your message wasn't sent, because this chat's approval level or incognito was just changed somewhere else. It's still here: check them, then send it again.",
+    'none',
+  ],
+  message_resource_gone: [
+    "Your message wasn't sent, because its design or code folder is no longer in this chat. It's still here: send it again to go on without it.",
+    'none',
+  ],
+  resource_target_changed: [
+    "Your message wasn't sent, because its code folder now points somewhere else or has other settings than when you wrote it. It's still here: check the folder, then send it again.",
+    'none',
+  ],
   revision_conflict: [
     'This changed somewhere else. Load it again, then make your change.',
     'retry',
@@ -3379,6 +3400,10 @@ const CATALOG: Record<string, Entry> = {
     'Needs more chats like this to test again.',
     'none',
   ],
+  learning_change_source_gone: [
+    'What this was learned from is gone: its chats were deleted or left out of Learning, or Learning’s data was deleted. It stays off.',
+    'none',
+  ],
   learning_skill_changed_in_use: [
     'The skill changed after this change went in, so Undo would remove those later changes too. Change the skill in Skills instead.',
     'none',
@@ -3762,6 +3787,20 @@ export function rejectedBeforeRunning(error: ClientError): boolean {
     !MAY_HAVE_RUN.has(error.code) &&
     !/_(uncertain|unconfirmed)$/.test(error.code)
   );
+}
+
+const NOT_SENT: Record<string, string> = {
+  revision_conflict: 'message_behind_chat',
+  resource_revision_conflict: 'message_behind_resource',
+  resource_binding_revoked: 'message_resource_gone',
+  resource_unavailable: 'message_resource_gone',
+};
+/** A refused message's error in a message's words: that it wasn't sent, and why. Any other error as it is. */
+export function notSent(value: unknown): ClientError {
+  const error = clientError(value);
+  return NOT_SENT[error.code]
+    ? clientError({ code: NOT_SENT[error.code] })
+    : error;
 }
 
 /** Never display a server title, arbitrary exception message, path or response body. */

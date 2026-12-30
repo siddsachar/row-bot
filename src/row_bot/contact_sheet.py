@@ -60,8 +60,11 @@ def grid(count: int) -> tuple[int, int]:
     return columns, rows
 
 
-def make_sheet(pictures: list[tuple[bytes, str]], *, width: int = SHEET_WIDTH) -> tuple[bytes, list[Tile]]:
-    """Tile pictures (bytes, caption) into one JPEG: the sheet and where each tile is."""
+def make_sheet(pictures: list[tuple[bytes, str]], *, width: int = SHEET_WIDTH,
+               line: bool = False) -> tuple[bytes, list[Tile]]:
+    """Tile pictures (bytes, caption) into one JPEG: the sheet and where each tile is. *line*: in one line, no longer
+    than *width*, so no picture seems to go back at the start of a row: wide pictures under each other, tall ones side
+    by side."""
     from PIL import Image, ImageDraw
 
     from row_bot.video_editing import font
@@ -71,10 +74,15 @@ def make_sheet(pictures: list[tuple[bytes, str]], *, width: int = SHEET_WIDTH) -
     if len(pictures) > MAX_TILES:
         raise SheetError(f"A contact sheet holds at most {MAX_TILES} pictures.")
     images = [open_picture(data, max_side=1024) for data, _label in pictures]
-    columns, rows = grid(len(images))
-    tile_width = max(64, (width - GAP * (columns + 1)) // columns)
     first = images[0]
     aspect = first.width / max(1, first.height)
+    down = line and aspect >= 1
+    columns, rows = grid(len(images)) if not line else (1, len(images)) if down else (len(images), 1)
+    tile_width = max(64, (width - GAP * (columns + 1)) // columns)
+    if down:  # Its height is what the pictures share: each with its caption (0.075 of its width) under it.
+        tall = (width - GAP * (rows + 1)) // rows
+        tile_width = max(64, min(tile_width, round((tall - 18) * min(aspect, 4.0)),
+                                 round(tall / (1 / min(aspect, 4.0) + 0.075))))
     tile_height = max(36, round(tile_width / max(0.25, min(aspect, 4.0))))
     label_height = max(18, min(40, round(tile_width * 0.075)))
     sheet_height = rows * (tile_height + label_height) + GAP * (rows + 1)

@@ -358,3 +358,66 @@ def test_start_up_never_waits_for_it_and_its_errors_never_show(data, monkeypatch
     later = package_leftovers.start()
     assert not later.finished.is_set()
     later.cancel()
+
+
+@pytest.fixture
+def caches(data):
+    """What npm and uv kept of what they fetched, and a folder of the person's own beside them."""
+    for name in (".npm-cache", ".uv-cache", "notes"):
+        folder(data, name, days=0)
+    return data
+
+
+UVX = {"transport": "stdio", "command": "uvx", "args": ["fixture-mcp@1.0.0"], "environment_mode": "minimal", "enabled": False}
+
+
+@pytest.mark.parametrize(("servers", "stay"), [
+    ({}, []), ({"Notes": NPM}, [".npm-cache"]), ({"Notes": app(PACKAGE)}, [".npm-cache"]), ({"Notes": UVX}, [".uv-cache"]),
+    ({"Notes": NPM, "Git": UVX}, [".npm-cache", ".uv-cache"]),
+    ({"Hosted": {"transport": "streamable_http", "url": "https://example.test/mcp"}}, [])])
+def test_a_package_cache_goes_once_no_app_of_its_kind_is_left(caches, servers, stay):
+    """U72: 200 MB stayed for good after the last app was removed."""
+    save(servers)
+    package_leftovers.clear_caches()
+    assert left(caches) == sorted([*stay, "notes"])
+
+
+def test_a_package_cache_stays_while_an_app_is_being_set_up(caches, monkeypatch):
+    Tools(monkeypatch, caches)
+    self_contained(monkeypatch)
+    lock, install = packages.resolve(NPM), packages._install_npm
+
+    def during(*args):
+        package_leftovers.clear_caches()
+        assert ".npm-cache" in left(caches)
+        return install(*args)
+    monkeypatch.setattr(packages, "_install_npm", during)
+    made = packages.inspect("owner", NPM, lock)["preview_id"]
+    package_leftovers.clear_caches()
+    assert left(caches) == sorted([made, "notes"])
+
+
+@pytest.mark.parametrize("trouble", [unreadable_settings, unreadable_plugins, recovering_settings])
+def test_a_package_cache_stays_while_the_settings_cannot_be_read(caches, monkeypatch, trouble):
+    trouble(caches, monkeypatch)
+    package_leftovers.clear_caches()
+    assert left(caches) == [".npm-cache", ".uv-cache", "notes"]
+
+
+def test_a_package_cache_that_leads_elsewhere_is_never_followed(data, tmp_path_factory):
+    outside = tmp_path_factory.mktemp("outside")
+    (outside / "photo.txt").write_text("the person's own")
+    link(data / "mcp_packages" / ".npm-cache", outside)
+    package_leftovers.clear_caches()
+    assert left(data) == [".npm-cache"] and (outside / "photo.txt").exists()
+    (data / "mcp_packages" / ".npm-cache").rmdir() if sys.platform == "win32" else (data / "mcp_packages" / ".npm-cache").unlink()
+    (data / "mcp_packages").rmdir()
+    (outside / ".npm-cache").mkdir()
+    link(data / "mcp_packages", outside)  # Row-Bot's own folder for packages leads out of its data folder.
+    package_leftovers.clear_caches()
+    assert (outside / ".npm-cache").is_dir()
+
+
+def test_the_start_up_clean_up_takes_a_cache_left_by_an_earlier_version(caches):
+    package_leftovers.start(delay=0).join(30)
+    assert left(caches) == ["notes"]

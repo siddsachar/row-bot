@@ -31,6 +31,13 @@ const COPIES_KEY = 'forget-copies';
 // A forget, a bring back or a deleted copy: what each chat's menu shows is read again.
 const copiesChanged = new Set<() => void>();
 const announceCopies = () => copiesChanged.forEach((read) => read());
+/** Tells when memories were forgotten or brought back here; returns how to stop. */
+export function watchForgotten(read: () => void): () => void {
+  copiesChanged.add(read);
+  return () => {
+    copiesChanged.delete(read);
+  };
+}
 
 type Kept = {
   status: 'loading' | 'ready' | 'failed';
@@ -165,7 +172,8 @@ export function useForgetBySource(): (
       if (count === 0 && linkCount === 0) {
         const unrecorded = review.unrecorded_count ?? 0;
         overlay.notify(
-          `Row-Bot hasn’t learned anything ${learned}.` +
+          // Also true right after a forget, when it did learn something (U102).
+          `Row-Bot has nothing to forget ${learned}.` +
             (source.kind === 'chat' && unrecorded > 0
               ? unrecorded === 1
                 ? ' 1 memory saved by Row-Bot before 5.6 doesn’t record its chat.'
@@ -410,7 +418,8 @@ export function useBringBackForgotten(): (
 /**
  * A chat menu's items: "Forget what Row-Bot learned from this chat", and,
  * while a copy of an earlier forget is kept, "Bring back what Row-Bot forgot".
- * None in an incognito chat, which Row-Bot never learns from.
+ * None in an incognito chat, which Row-Bot never learns from. With no
+ * *conversationId* (the chat list's rows) nothing is read for the second.
  */
 export function useForgetChatMenu(
   conversationId: string | null,

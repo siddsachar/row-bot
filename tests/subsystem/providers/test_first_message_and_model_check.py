@@ -31,6 +31,7 @@ class _Server:
         self.go.set()
         self.asked = threading.Event()
         self.chats: list[str] = []
+        self.streamed: list[bool] = []
         self.refuses = False
         fake = self
 
@@ -54,6 +55,7 @@ class _Server:
             def _read_json(self):  # noqa: ANN202
                 payload = super()._read_json()
                 fake.chats.append(str(payload.get("model")))
+                fake.streamed.append(bool(payload.get("stream")))
                 return payload
 
         self.http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -64,6 +66,15 @@ class _Server:
         self.go.set()
         self.http.shutdown()
         self.http.server_close()
+
+
+def _let_checks_end() -> None:
+    """A check goes on by itself after its turn was stopped. The next test's server and models have the same
+    names, so its first message would join that check, and hear that it ended."""
+    for thread in threading.enumerate():
+        if thread.name == "row-bot-first-use-check":
+            thread.join(20)
+    assert custom._running_checks == [], "A model check still runs after its test"  # noqa: SLF001
 
 
 @pytest.fixture
@@ -80,8 +91,12 @@ def server(tmp_path, monkeypatch):
                                  "execution_location": "local", "auth_required": False}, manage_secret=False)
     custom.refresh_custom_endpoint_models("found")
     yield fake
-    fake.close()
-    workspace_setup.forget_model_readiness()
+    fake.go.set()
+    try:
+        _let_checks_end()
+    finally:
+        fake.close()
+        workspace_setup.forget_model_readiness()
 
 
 FIRST, SECOND = "model:custom_openai_found:first", "model:custom_openai_found:second"
@@ -207,6 +222,80 @@ def test_a_turn_on_an_unchecked_model_goes_on_to_the_model_once_checked(server, 
     with pytest.raises(Reached):
         list(agent.stream_agent_without_backup("What can you do for me?", [], config))
     assert seen == ["ready"]
+
+
+def _listed() -> dict[str, tuple[str, bool]]:
+    from row_bot.providers.client_status import list_cached_models
+
+    return {row.model_id: (row.check, row.runtime_ready)
+            for row in list_cached_models(provider_id="custom_openai_found", surface="chat", readiness=True).items}
+
+
+def _wait_for_check(model: str) -> None:
+    running = custom._running_check("custom_openai_found", model)
+    assert running is None or running.done.wait(20)
+
+
+def test_each_model_of_a_server_has_its_own_check_and_only_that_one_is_asked(server):
+    custom.probe_custom_endpoint("found", "first")
+    assert _listed() == {"first": ("", True), "second": ("waiting", False)}
+
+    server.chats.clear()
+    server.go.clear()
+    assert custom.start_check(SECOND) is True
+    assert _listed()["second"] == ("running", False)
+    server.go.set()
+    _wait_for_check("second")
+
+    assert _listed() == {"first": ("", True), "second": ("", True)}
+    assert set(server.chats) == {"second"}
+
+
+def test_a_model_that_failed_its_check_can_be_checked_again(server):
+    server.refuses = True
+    assert custom.start_check(SECOND) is True
+    _wait_for_check("second")
+    assert _listed()["second"] == ("failed", False)
+
+    server.refuses = False
+    assert custom.start_check(SECOND) is True
+    _wait_for_check("second")
+    assert _listed()["second"] == ("", True)
+
+
+def test_only_a_model_that_an_added_server_lists_can_be_checked(server):
+    assert custom.start_check("model:openai:gpt-5") is False
+    assert custom.start_check("model:custom_openai_found:not-listed") is False
+    assert custom.start_check("model:custom_openai_gone:first") is False
+    assert server.chats == []
+
+
+def test_making_a_model_the_main_one_checks_it_and_no_other(server):
+    custom.check_once_chosen(SECOND)
+    _wait_for_check("second")
+    assert set(server.chats) == {"second"}
+
+    asked = len(server.chats)
+    custom.check_once_chosen(SECOND)  # checked already
+    custom.check_once_chosen("model:openai:gpt-5")
+    _wait_for_check("second")
+    assert len(server.chats) == asked
+
+
+def test_a_client_made_before_the_check_streams_once_the_check_has_passed(server):
+    """The first run asks the model one thing before its check ends; the first chat then uses that same client."""
+    from row_bot import models
+
+    tool = {"type": "function", "function": {"name": "look", "description": "Look.", "parameters": {"type": "object", "properties": {}}}}
+    models.clear_llm_cache()
+    client = models.get_llm_for(FIRST)
+    assert custom.probe_custom_endpoint("found", "first")["streaming_tool_calling"] is True
+    server.streamed.clear()
+
+    assert models.get_llm_for(FIRST) is client
+    assert list(client.bind_tools([tool]).stream("Hello"))
+    assert server.streamed == [True]
+    models.clear_llm_cache()
 
 
 def test_a_model_that_fails_its_check_says_why_in_plain_words(server, monkeypatch):

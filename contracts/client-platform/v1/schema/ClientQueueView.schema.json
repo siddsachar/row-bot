@@ -107,6 +107,17 @@
           "title": "State",
           "type": "string"
         },
+        "stopped": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QueueStopped"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "submission_id": {
           "maxLength": 128,
           "minLength": 1,
@@ -131,6 +142,95 @@
         "removable"
       ],
       "title": "ClientQueueItem",
+      "type": "object"
+    },
+    "QueueChange": {
+      "additionalProperties": false,
+      "properties": {
+        "before": {
+          "maxLength": 512,
+          "title": "Before",
+          "type": "string"
+        },
+        "folder": {
+          "maxLength": 256,
+          "title": "Folder",
+          "type": "string"
+        },
+        "now": {
+          "maxLength": 512,
+          "title": "Now",
+          "type": "string"
+        },
+        "part": {
+          "enum": [
+            "folder",
+            "leads_to",
+            "repository",
+            "runs",
+            "network",
+            "image",
+            "environment",
+            "trusted",
+            "level"
+          ],
+          "title": "Part",
+          "type": "string"
+        }
+      },
+      "required": [
+        "folder",
+        "part",
+        "before",
+        "now"
+      ],
+      "title": "QueueChange",
+      "type": "object"
+    },
+    "QueueStopped": {
+      "additionalProperties": false,
+      "description": "Why a waiting message can't go as it was written: what it may write to changed (U113).",
+      "properties": {
+        "changes": {
+          "items": {
+            "$ref": "#/$defs/QueueChange"
+          },
+          "maxItems": 64,
+          "title": "Changes",
+          "type": "array"
+        },
+        "kind": {
+          "enum": [
+            "workspace",
+            "artifact"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "reason": {
+          "enum": [
+            "another",
+            "deleted",
+            "missing",
+            "unknown",
+            "untrusted",
+            "changed"
+          ],
+          "title": "Reason",
+          "type": "string"
+        },
+        "shown": {
+          "default": "",
+          "maxLength": 64,
+          "title": "Shown",
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason",
+        "kind"
+      ],
+      "title": "QueueStopped",
       "type": "object"
     }
   },

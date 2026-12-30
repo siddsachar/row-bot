@@ -12,6 +12,17 @@
           "title": "Categories",
           "type": "array"
         },
+        "check": {
+          "default": "",
+          "enum": [
+            "",
+            "waiting",
+            "running",
+            "failed"
+          ],
+          "title": "Check",
+          "type": "string"
+        },
         "configured": {
           "title": "Configured",
           "type": "boolean"

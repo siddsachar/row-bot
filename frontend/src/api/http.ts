@@ -310,6 +310,27 @@ export class HttpTransport implements ClientTransport {
       signal,
     );
   }
+  unaskedMemoryChanges(entity: string, signal?: AbortSignal) {
+    return wire.getUnaskedMemoryChanges(
+      this.base,
+      this.session(),
+      entity,
+      signal,
+    );
+  }
+  putBackMemoryChange(
+    entity: string,
+    body: wire.KnowledgeUnaskedRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.putBackMemoryChange(
+      this.base,
+      this.session(),
+      entity,
+      body,
+      signal,
+    );
+  }
   knowledgeRecalls(signal?: AbortSignal) {
     return wire.getKnowledgeRecalls(this.base, this.session(), signal);
   }
@@ -967,6 +988,9 @@ export class HttpTransport implements ClientTransport {
   }
   storage(signal?: AbortSignal) {
     return wire.getStorage(this.base, this.session(), signal);
+  }
+  dismissRestoredDamage() {
+    return wire.dismissRestoredDamage(this.base, this.session());
   }
   planStorageFreeUp(area: string, signal?: AbortSignal) {
     return wire.planStorageFreeUp(this.base, this.session(), area, signal);
@@ -3975,6 +3999,9 @@ export class HttpTransport implements ClientTransport {
     signal?: AbortSignal,
   ) {
     return wire.updateModelVisibility(this.base, this.session(), body, signal);
+  }
+  checkModel(body: wire.ModelCheckRequest, signal?: AbortSignal) {
+    return wire.checkModel(this.base, this.session(), body, signal);
   }
   agentRuntimeSettings(signal?: AbortSignal) {
     return wire.getAgentRuntimeSettings(this.base, this.session(), signal);

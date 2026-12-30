@@ -101,7 +101,7 @@ def test_graph_stats_mermaid_vis_json_delete_all_and_consolidation(tmp_path, mon
     monkeypatch.setattr(kg, "rebuild_index", lambda: None)
     monkeypatch.setattr(kg, "_upsert_index", lambda _entity_id: None)
     monkeypatch.setattr(kg, "_remove_from_index", lambda _entity_id: None)
-    monkeypatch.setattr("row_bot.wiki_vault.clear_wiki_folder", lambda: None)
+    monkeypatch.setattr("row_bot.wiki_vault.clear_wiki_folder", lambda _deleted: None)
 
     alice_short = kg.save_entity("person", "Alice Merge", "Alice.", aliases="A1", tags="short", properties={"old": True})
     alice_long = kg.save_entity(

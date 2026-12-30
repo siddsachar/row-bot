@@ -24,11 +24,12 @@ import { usePhone } from '../../ui/on-your-computer';
 import { useNotify, useOptionalOverlay } from '../../ui/overlays';
 import { Button } from '../../ui/primitives';
 import { plural } from './home-format';
+import { DocumentProcessingPanel } from '../knowledge/DocumentProcessingPanel';
 import {
-  DocumentProcessingPanel,
-  SETTINGS_PROCESSING_SCOPE,
-  type DocumentProcessingOwner,
-} from '../knowledge/DocumentProcessingPanel';
+  selectBatch,
+  useAddAndRead,
+  type ReadableBatch,
+} from '../knowledge/add-and-read';
 import { DocumentQueuePanel } from '../knowledge/DocumentQueuePanel';
 import UnfinishedRemovals, {
   type DocumentRemoved,
@@ -40,7 +41,6 @@ import DocumentsCatalog, {
 } from '../knowledge/DocumentsCatalog';
 import DocumentPage, { citedPlace } from './DocumentPage';
 import {
-  batchTitle,
   KNOWLEDGE_DOCUMENTS_HREF,
   SEARCH_MODEL_HREF,
 } from '../knowledge/document-words';
@@ -160,42 +160,6 @@ function DocumentsIntro({ memoryOff }: { memoryOff: boolean }) {
   );
 }
 
-/**
- * "Add and read" (C1): the press is the person's go-ahead, so once the check
- * of the upload it named says everything stays on this computer, reading
- * starts without a second press. A cloud model, or any other upload, still
- * waits for Start reading. Set `.current` to the upload's id to arm it once.
- */
-export function useStartWhenLocal(
-  processing: DocumentProcessingOwner | undefined,
-) {
-  const armed = useRef('');
-  useEffect(() => {
-    if (!processing) return;
-    const check = () => {
-      const snapshot = processing.getSnapshot();
-      const review = snapshot.review;
-      if (
-        !armed.current ||
-        !review ||
-        review.batch_id !== armed.current ||
-        snapshot.busy ||
-        snapshot.original
-      )
-        return;
-      armed.current = '';
-      if (
-        !review.memory_off && // It won't be read, so the person is told first.
-        review.chat.execution_location === 'local' &&
-        review.embedding.execution_location === 'local'
-      )
-        void processing.confirm().catch(() => undefined);
-    };
-    return processing.subscribe(check);
-  }, [processing]);
-  return armed;
-}
-
 export default function KnowledgeDocuments({
   scope,
   projectNames,
@@ -302,7 +266,13 @@ export default function KnowledgeDocuments({
         ?.items.map((item) => `${item.id}:${item.status}`)
         .join();
     let last = states();
-    return queue.session.subscribe(() => {
+    // A short text may be read before its start is confirmed: the queue then has nothing more to say.
+    const stop = processing?.subscribe(() => {
+      const batches = read();
+      if (batches && processing.getSnapshot().receipt)
+        processing.settle(batches);
+    });
+    const leave = queue.session.subscribe(() => {
       const batches = read();
       const next = states();
       if (!batches || next === last) return;
@@ -310,13 +280,15 @@ export default function KnowledgeDocuments({
       if (last !== undefined) queueMoved();
       last = next;
     });
+    return () => {
+      stop?.();
+      leave();
+    };
   }, [queue, processing]);
   const loadQueue = () => {
     if (queue && !queue.hasRetained())
       void queue.session.load().catch(() => undefined);
   };
-
-  const startWhenLocal = useStartWhenLocal(processing);
 
   const remove = (id: string, label: string, listOnly: boolean) =>
     overlay?.open({
@@ -388,16 +360,9 @@ export default function KnowledgeDocuments({
     });
   };
   // The library processes on its own, never through whichever chat was open last.
-  const processBatch = (
-    batch: Parameters<typeof batchTitle>[0] & { revision: string },
-  ) => {
+  const processBatch = (batch: ReadableBatch) => {
     try {
-      processing?.select(
-        SETTINGS_PROCESSING_SCOPE,
-        batch.id,
-        batch.revision,
-        batchTitle(batch),
-      );
+      if (processing) selectBatch(processing, batch);
       setProcessingSelectionError('');
     } catch {
       setProcessingSelectionError(
@@ -405,50 +370,7 @@ export default function KnowledgeDocuments({
       );
     }
   };
-  // "Add and read" (F26): once the queue lists the new batch, open its
-  // processing review. The queue is already being read again for the upload,
-  // so wait for that read rather than starting a second one.
-  const processWhenListed = (batchId: string) => {
-    if (!queue) return;
-    // What the button said when it was pressed. "Add and make searchable" is no
-    // go-ahead to read, also when memory came on elsewhere since: it only asks.
-    const mayRead = !settings.memoryOff;
-    const listed = () =>
-      queue.session
-        .getSnapshot()
-        .batches?.items.find((item) => item.id === batchId);
-    let done = false;
-    let again: number | undefined;
-    let stop = () => {};
-    const finish = () => {
-      done = true;
-      window.clearTimeout(again);
-      stop();
-    };
-    const open = () => {
-      if (done) return true;
-      const batch = listed();
-      if (!batch) return false;
-      // A batch still staging gets a new revision when it settles, so its
-      // review would be refused as "the documents list changed" (B421). The
-      // queue doesn't poll a staging batch, so read it again until it settles.
-      if (batch.status === 'staging') {
-        again ??= window.setTimeout(() => {
-          again = undefined;
-          if (!done) void queue.session.load().catch(() => undefined);
-        }, 1_000);
-        return false;
-      }
-      finish();
-      if (mayRead) startWhenLocal.current = batch.id;
-      processBatch(batch);
-      return true;
-    };
-    if (open()) return;
-    stop = queue.session.subscribe(() => void open());
-    void queue.session.load().catch(() => undefined);
-    window.setTimeout(finish, 30_000);
-  };
+  const addAndRead = useAddAndRead(queue, processing, processBatch);
   // The list in scope; the intro follows the whole library, unfiltered.
   const load = useCallback(
     (
@@ -532,7 +454,13 @@ export default function KnowledgeDocuments({
           onStaged={loadQueue}
           // One list, one action (F26): the model that reads them sits beside "Add and read".
           modelControl={modelControl}
-          onAddAndProcess={processing && queue ? processWhenListed : undefined}
+          onAddAndProcess={
+            // What the button said when it was pressed: "Add and make searchable" is no
+            // go-ahead to read, also when memory came on elsewhere since.
+            processing && queue
+              ? (id) => addAndRead(id, !settings.memoryOff)
+              : undefined
+          }
           onView={showList}
           compact={phone && !empty}
           memoryOff={settings.memoryOff}

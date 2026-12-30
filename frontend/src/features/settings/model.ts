@@ -914,6 +914,12 @@ export const settingsRows: SettingsRow[] = [
     keywords: 'free up space size backups logs caches chats videos sandboxes',
   },
   {
+    leaf: 'storage',
+    anchor: 'restored-data',
+    label: 'Restored data',
+    keywords: 'damaged restore backup check repair broken database',
+  },
+  {
     leaf: 'data',
     anchor: 'sandboxes',
     label: 'Sandboxes',

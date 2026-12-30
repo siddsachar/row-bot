@@ -125,6 +125,8 @@ class Request:
     check: bool = False
     # It was asked for with no voice, music or effects: having no sound is right, not something to fix.
     silent: bool = False
+    # Made with no sound at all, not even its footage's own (a video project's No sound).
+    mute: bool = False
     # A video project's scenes: what the check knows of each one's footage (``video_check.Footage``), in order.
     footage: list[Any] = field(default_factory=list)
     # Make a looping GIF of the one source video instead (a video project's export).
@@ -671,7 +673,7 @@ def measure_file(ffmpeg: Any, path: Path, folder: Path, *, narrated: bool = Fals
         )
     except subprocess.TimeoutExpired:
         raise EditError("Checking took too long: check a shorter part (trim it first).") from None
-    return info, read_measures(done.stderr or "", info, narrated=narrated)
+    return info, read_measures(done.stderr or "", info, narrated=narrated, steps=done.stdout or "")
 
 
 def check_file(ffmpeg: Any, path: Path, folder: Path, *, conversation_id: str, name: str,
@@ -724,12 +726,14 @@ def _check_video(edit: VideoEdit, ffmpeg: Any, folder: Path, plan: Any, request:
         sheet = _review_sheet(edit, ffmpeg, folder, plan.marks, _lineage(edit, request, "working"))
         if sheet:
             _check(edit)
-            found += video_check.look(sheet, [scene.line or scene.card for scene in step.scenes]
-                                      if step is not None and step.op == "scenes" else [])
+            found += video_check.credited(render, video_check.look(
+                sheet, [scene.line or scene.card for scene in step.scenes]
+                if step is not None and step.op == "scenes" else []))
         _check(edit)
         found += video_check.motion(ffmpeg, Path("output.mp4"), render, measures, info.duration, folder=folder)
     checks = video_check.checks(info, measures, found, narrated=plan.narrated, review=plan.review,
-                                target=request.loudness if plan.mix is not None else None, silent=request.silent)
+                                target=request.loudness if plan.mix is not None else None,
+                                silent=request.silent if request.check else None)
     _set(edit, checks=checks.lines, checks_passed=checks.passed, detail="")
 
 
@@ -961,7 +965,8 @@ def _run(edit: VideoEdit, request: Request) -> None:
                 _set(edit, detail="", scene_makes=made)
             plan = build_plan(inputs, steps, "output.mp4", sounds=sounds,
                               graph_option=graph_option_for(ffmpeg.version),
-                              encoder=ffmpeg_runtime.h264_encoder(ffmpeg), loudness=request.loudness, covers=covers)
+                              encoder=ffmpeg_runtime.h264_encoder(ffmpeg), loudness=request.loudness, covers=covers,
+                              mute=request.mute)
             (folder / "graph.txt").write_text(plan.graph, encoding="utf-8", newline="\n")
             if plan.overlay_sheet:
                 (folder / OVERLAYS).write_bytes(plan.overlay_sheet)

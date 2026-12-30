@@ -691,13 +691,13 @@ it('saves a local one-shot date with no recurring schedule', async () => {
   fireEvent.click(screen.getByRole('radio', { name: 'Once' }));
   expect(screen.queryByLabelText('How often')).not.toBeInTheDocument();
   fireEvent.change(screen.getByLabelText('Date and time'), {
-    target: { value: '2027-01-01T10:00' },
+    target: { value: '2099-01-01T10:00' },
   });
   await act(async () =>
     fireEvent.click(screen.getByRole('button', { name: 'Save workflow' })),
   );
   expect(callbacks.create).toHaveBeenCalledWith(
-    expect.objectContaining({ at: '2027-01-01T10:00', schedule: null }),
+    expect.objectContaining({ at: '2099-01-01T10:00', schedule: null }),
   );
 });
 
@@ -718,7 +718,7 @@ it('replaces a saved one-shot date with a recurring schedule, and clears both fo
     taskId: 'task-a',
     load: vi.fn().mockResolvedValue(
       snapshot({
-        fields: { ...fields, enabled: true, at: '2027-01-01T10:00' },
+        fields: { ...fields, enabled: true, at: '2099-01-01T10:00' },
       }),
     ),
   });
@@ -726,7 +726,7 @@ it('replaces a saved one-shot date with a recurring schedule, and clears both fo
   await screen.findByDisplayValue('Saved workflow');
   expect(screen.getByRole('radio', { name: 'Once' })).toBeChecked();
   expect(screen.getByLabelText('Date and time')).toHaveValue(
-    '2027-01-01T10:00',
+    '2099-01-01T10:00',
   );
   fireEvent.click(screen.getByRole('radio', { name: 'Repeats' }));
   fireEvent.change(screen.getByLabelText('How often'), {
@@ -1098,14 +1098,14 @@ it('turns a workflow on when it is given a time to run (U20)', async () => {
   expect(screen.getByLabelText('Enabled')).not.toBeChecked();
   fireEvent.click(screen.getByRole('radio', { name: 'Once' }));
   fireEvent.change(screen.getByLabelText('Date and time'), {
-    target: { value: '2027-01-01T10:00' },
+    target: { value: '2099-01-01T10:00' },
   });
   expect(screen.getByLabelText('Enabled')).toBeChecked();
   await act(async () =>
     fireEvent.click(screen.getByRole('button', { name: 'Save workflow' })),
   );
   expect(callbacks.create).toHaveBeenCalledWith(
-    expect.objectContaining({ at: '2027-01-01T10:00', enabled: true }),
+    expect.objectContaining({ at: '2099-01-01T10:00', enabled: true }),
   );
 });
 

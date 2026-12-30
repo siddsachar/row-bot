@@ -713,6 +713,10 @@
 .learning-change-row .entity-row-meta .status-indicator {
   flex: none;
 }
+/* Why a lesson isn't used is a sentence: whole, on a phone too. */
+.learning-lesson-row .entity-row-meta > span:not(.status-indicator) {
+  white-space: normal;
+}
 
 /* How Row-Bot learns (L4a): the Overview's summary, the sheet's history and what it can never change. */
 .learning-method-summary {
@@ -959,5 +963,19 @@
 @media (prefers-reduced-motion: reduce) {
   .learning-model-checks > li[data-state='running'] .learning-model-check-icon {
     animation: none;
+  }
+}
+
+/* A phone's bar has the way back and the name; the page starts with its state, and ⋯ stays beside it (U105). */
+@media (max-width: 767px) {
+  .learning-home > .home-page-header {
+    flex-wrap: nowrap;
+  }
+  .learning-home > .home-page-header > :is(h2, .home-page-header-spacer) {
+    display: none;
+  }
+  .learning-home > .home-page-header > .home-caption {
+    flex: 1 1 0;
+    min-width: 0;
   }
 }

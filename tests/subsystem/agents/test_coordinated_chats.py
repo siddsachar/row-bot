@@ -18,7 +18,7 @@ from langchain_core.tools import tool
 import pytest
 
 from tests.contracts.client_platform.test_headless_lifecycle import command, platform  # noqa: F401
-from tests.helpers.learning_turns import AgentTurns, ScriptedModel, asks, call, says
+from tests.helpers.learning_turns import AgentTurns, ChatModels, asks, call, says
 from tests.subsystem.agents.test_linked_conversations import settle
 
 pytestmark = pytest.mark.subsystem
@@ -35,28 +35,6 @@ def _until(done: Any, failure: str) -> None:
             return
         time.sleep(0.025)
     raise AssertionError(failure)
-
-
-class ChatModels(ScriptedModel):
-    """Each chat's own replies in order, by its id or name; an exception is raised, a function makes the reply.
-    Requests are kept by chat."""
-
-    replies: dict[str, list[Any]] = {}
-    asked: dict[str, list[list[Any]]] = {}
-
-    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
-        from langchain_core.outputs import ChatGeneration, ChatResult
-
-        from row_bot import linked_conversations
-        from row_bot.runtime.executions import current_execution
-
-        chat = current_execution().conversation_id
-        name = chat if chat in self.replies else linked_conversations._name(chat)
-        self.asked.setdefault(name, []).append(list(messages))
-        reply = self.replies[name].pop(0)
-        if isinstance(reply, Exception):
-            raise reply
-        return ChatResult(generations=[ChatGeneration(message=reply() if callable(reply) else reply)])
 
 
 @pytest.fixture
@@ -572,6 +550,43 @@ def test_a_working_chat_is_read_with_the_step_it_is_on_and_its_last_messages(cha
     assert chats.linked.read(OTHER, 1).endswith("\n\nRow-Bot: Drawn.") and ": done since" in chats.linked.read(OTHER, 1)
 
 
+def test_a_chat_that_waits_for_its_code_folder_says_so(chats):
+    from row_bot.agent_runs import acquire_agent_write_lock, create_agent_run, release_agent_write_lock
+    from row_bot.application.conversation_writer import hold_folder, waiting_for_folder, writer_run
+
+    linked = chats.linked
+    chats.as_tool_of(HERE)
+    chats.model.replies = {"Menu": [asks(call("work", "w1")), says("Done.")]}
+    menu = linked.start("Menu", "Write the menu.")["conversation_id"]
+    assert chats.working.wait(WAIT)
+
+    def row():
+        return chats.platform.get_conversation(menu)
+
+    create_agent_run(run_id="holder", status="running", thread_id="other-chat", prompt="Other work")
+    assert acquire_agent_write_lock("developer:site", "holder")
+    stop = threading.Event()
+
+    def turn():
+        with writer_run(menu, "site", "menu-turn", stop) as run_id:
+            hold_folder(run_id)
+
+    held = threading.Thread(target=turn)
+    held.start()
+    try:
+        _until(lambda: menu in waiting_for_folder(), "it never waited for the folder")
+        [shown] = linked.links(HERE)
+        assert shown["state"] == "working" and shown["folder_wait"] and row()["folder_wait"]
+        assert "waiting for its code folder" in linked.read(menu)
+    finally:
+        release_agent_write_lock(run_id="holder")
+        held.join(WAIT)
+    assert not held.is_alive() and not row()["folder_wait"]
+    assert not linked.links(HERE)[0]["folder_wait"]
+    chats.go_on.set()
+    settle(chats.platform, menu)
+
+
 def test_nothing_of_an_incognito_chat_is_read_and_it_takes_no_message(chats):
     from row_bot import threads
 
@@ -701,8 +716,12 @@ def test_a_started_chat_works_in_the_same_code_folder_or_in_its_own_copy(chats, 
     from row_bot.developer import storage
     from row_bot.developer.storage import add_or_update_local_workspace, get_workspace
     from row_bot.thread_cleanup import delete_thread
+    from row_bot.tools import approval_gate
     from row_bot.tools.linked_conversations_tool import _start
 
+    level, cards, answer = "block", [], [False]
+    monkeypatch.setattr(approval_gate, "current_approval_mode", lambda: level)
+    monkeypatch.setattr(approval_gate, "_interrupt", lambda card: cards.append(card) or answer[0])
     monkeypatch.setattr(storage, "DEVELOPER_DIR", tmp_path / "developer")
     monkeypatch.setattr(storage, "WORKSPACES_PATH", tmp_path / "developer" / "workspaces.json")
     folder = tmp_path_factory.mktemp("s") / "site"  # Short: Git limits a worktree's path on Windows.
@@ -716,22 +735,39 @@ def test_a_started_chat_works_in_the_same_code_folder_or_in_its_own_copy(chats, 
     chats.model.replies = {"Menu": [says("Done.")], "Footer": [says("Done.")]}
     chats.as_tool_of(HERE)
 
+    # A copy makes a folder and a branch: refused on Block, and one card on Ask before anything starts.
+    refused = _start("Header", "Write the header.", report=False, own_copy=True)
+    assert refused.startswith("BLOCKED: ") and "is on Block" in refused and not cards
+    level = "approve"
+    chats.linked._STARTS["turn"] = chats.linked.MAX_STARTS_PER_TURN
+    assert "A turn starts at most" in _start("Header", "Write the header.", report=False, own_copy=True) and not cards
+    chats.linked._STARTS.clear()
+    assert "nothing was started" in _start("Header", "Write the header.", report=False, own_copy=True)
+    [card] = cards
+    assert card["question"] == "Start “Header” in its own copy of site?"
+    assert str(folder.parent / ".row-bot-worktrees") in card["description"]
+    assert not (folder.parent / ".row-bot-worktrees").exists() and not chats.linked.links(HERE)
+    answer[0] = True
+
     with monkeypatch.context() as without_git:
         without_git.setenv("PATH", str(tmp_path))
         refused = _start("Header", "Write the header.", report=False, own_copy=True)
     assert "Git isn't installed on this computer." in refused
 
+    cards.clear()
     same = chats.linked.start("Menu", "Write the menu.", report=False)["conversation_id"]
-    answer = json.loads(_start("Footer", "Write the footer.", report=False, own_copy=True))
-    own = answer["conversation_id"]
+    assert not cards, "a chat in the same folder makes nothing there"
+    started = json.loads(_start("Footer", "Write the footer.", report=False, own_copy=True))
+    own = started["conversation_id"]
     settle(chats.platform, same, own)
+    assert len(cards) == 1
 
     [shared], [copied] = list_bindings(same).bindings, list_bindings(own).bindings
     assert shared.resource_id == workspace.id
     copy = get_workspace(copied.resource_id)
     assert copy.path != workspace.path and (Path(copy.path) / "index.html").is_file()
     branch = git(copy.path, "branch", "--show-current")
-    assert branch and answer["own_copy"] == {"folder": copy.path, "branch": branch}
+    assert branch and started["own_copy"] == {"folder": copy.path, "branch": branch}
 
     # Deleting the chat never takes work with it: its folder stays while something in it isn't committed.
     deleted = delete_thread(own)

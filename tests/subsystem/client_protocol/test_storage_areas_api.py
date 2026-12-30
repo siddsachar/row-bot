@@ -66,6 +66,9 @@ def test_each_area_has_its_size_summed_in_the_background_and_nothing_counted_twi
     _file(data / "local_models" / "qwen.gguf", 4096)
     _file(data / "runtimes" / "learning" / "engine.bin", 200)
     _file(data / "learning.db", 20)
+    _file(data / "mcp_packages" / "0123456789ab" / "main.js", 60)
+    _file(data / "mcp_packages" / ".npm-cache" / "_cacache" / "index", 40)
+    _file(data / "installed_plugins" / "kit" / "plugin.json", 5)
     _file(data / "crashes" / "crash.txt", 10)
     _link(data / "media" / "elsewhere", _file(tmp_path / "big" / "movie.mp4", 9999).parent)
     client, _service, _active = client_app()
@@ -80,8 +83,20 @@ def test_each_area_has_its_size_summed_in_the_background_and_nothing_counted_twi
                         if path.name.startswith(("threads.db", "memory.db")) and ".pre-" not in path.name)
 
     # The chats and memory the app keeps count as chats; the backup and the copy before a change, as backups.
-    assert sizes == {"chats": 150 + databases, "models": 4096, "learning": 220, "sandboxes": 0, "videos": 0, "backups": 37,
+    assert sizes == {"chats": 150 + databases, "models": 4096, "apps": 105, "learning": 220, "sandboxes": 0, "videos": 0, "backups": 37,
                      "logs": 10, "documents": 0, "duplicates": 0}
+
+
+def test_opening_the_page_again_soon_after_sums_what_was_added(folders):
+    """U102: 6 MB more showed only after a restart."""
+    data = folders[0]
+    storage_areas._sum_all()
+    before = {item["area_id"]: item["size_bytes"] for item in storage_areas.view()["areas"]}["logs"]
+    _file(data / "logs" / "more.log", 600)
+
+    assert storage_areas.view(now=time.time() + 60)["summing"] is True
+    after = {item["area_id"]: item["size_bytes"] for item in storage_areas.view()["areas"]}["logs"]
+    assert after == before + 600
 
 
 def test_free_up_shows_what_goes_then_deletes_only_that(folders):

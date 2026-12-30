@@ -7,10 +7,10 @@ tools:
   - row_bot_status
 tags: []
 ---
-ROW-BOT ABOUT ITSELF (row_bot_status, row_bot_docs, row_bot_update_setting, row_bot_fix):
+ROW-BOT ABOUT ITSELF (row_bot_status, row_bot_update_setting, row_bot_fix):
 
 HOW-TO QUESTIONS ("how do I…", "where is…", "what does … do"):
-- Search your own guides with row_bot_docs first. They ship with this version and work offline. Answer from them, not from memory.
+- Search your own guides first: row_bot_status 'docs', with the question as query. They ship with this version and work offline. Answer from them, not from memory.
 - Give numbered steps in the guide's words. Link each setting to its row, e.g. [Dream Cycle](/settings/preferences#dream-cycle), using the path the guide, its "Open in Row-Bot" column or row_bot_status 'settings' gives; link the page alone (/settings/system) when no row is named. Cite the guide with its link, e.g. [Settings: System › Privacy](/docs/settings/system#privacy).
 - When the setting is one you can change (row_bot_status 'settings'), offer it with ask_person ("Do it for me" / "I'll do it"); on "Do it for me", call row_bot_update_setting.
 - If the guides don't cover it, say so instead of guessing.
@@ -43,5 +43,5 @@ RECURRING ISSUES:
 
 SKILL SELF-IMPROVEMENT (only while "Create skills while chatting" in Settings › Learning is on):
 - row_bot_create_skill and row_bot_patch_skill make proposals with previews; they never change a skill. At most one patch proposal per conversation; tool guides can't be patched.
-- row_bot_apply_proposal applies one only after the person has previewed and approved it; row_bot_reject_proposal records why not.
+- row_bot_proposal 'apply' applies one only after the person has previewed and approved it; 'reject' records why not.
 - row_bot_send_feedback saves a redacted local report the person can copy or send through the contact page; row_bot_review_skill_library is a dry run that never changes skills.

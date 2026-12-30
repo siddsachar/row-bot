@@ -13,7 +13,7 @@ from langgraph.types import interrupt
 from pydantic import BaseModel, Field
 
 from row_bot import text_files
-from row_bot.data_paths import private_data_dirs
+from row_bot.data_paths import is_private_data_path, private_data_in
 from row_bot.developer import change_cards, change_ledger
 from row_bot.developer import edits as developer_edits
 from row_bot.developer.git import (
@@ -75,6 +75,10 @@ def _active_workspace(*, write: bool = False):
     root = pathlib.Path(workspace.path).expanduser().resolve()
     if not root.is_dir():
         raise ValueError(f"Developer workspace folder does not exist: {root}")
+    if is_private_data_path(root):
+        from row_bot.tools.filesystem_tool import private_path_refusal
+
+        raise ValueError(private_path_refusal())
     return workspace, root
 
 
@@ -89,17 +93,15 @@ def _inside(root: pathlib.Path, rel_path: str) -> pathlib.Path:
         target.relative_to(root)
     except ValueError as exc:
         raise ValueError(f"Path escapes workspace: {rel_path}") from exc
-    if any(target.is_relative_to(folder) for folder in _private_folders(root)):
+    if _is_private(root, target):
         from row_bot.tools.filesystem_tool import private_path_refusal
 
         raise ValueError(private_path_refusal())
     return target
 
 
-def _private_folders(root: pathlib.Path) -> list[pathlib.Path]:
-    """Row-Bot's private folders beneath a code folder, such as one opened on the whole home folder."""
-    folders = [folder.expanduser().resolve() for folder in private_data_dirs()]
-    return [folder for folder in folders if root in folder.parents]
+def _is_private(root: pathlib.Path, target: pathlib.Path) -> bool:
+    return bool(private_data_in(root)) and is_private_data_path(target)
 
 
 def _workspace_rel(root: pathlib.Path, path: pathlib.Path) -> str:
@@ -162,7 +164,7 @@ def _ask(payload: dict, *more_risks: str) -> object:
     )
 
 
-def _ask_for(make) -> bool:
+def _ask_for(make, *more_risks: str) -> bool:
     """Ask for exactly what *make*'s card shows; what changed before the yes is asked again.
 
     A change that can't be worked out is never asked about: nothing happens, and the error says why. Only under
@@ -170,12 +172,21 @@ def _ask_for(make) -> bool:
     from row_bot.tools.approval_gate import card_was_shown
 
     try:
-        return change_cards.ask_for(make, _ask)
+        return change_cards.ask_for(make, lambda payload: _ask(payload, *more_risks))
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         if _active_approval_mode() != "full" or card_was_shown():
             raise
         return bool(_ask({"tool": "developer", "label": "Developer action", "args": {}, "whole": False,
-                          "description": f"What it changes couldn't be worked out first: {error}"}))
+                          "description": f"What it changes couldn't be worked out first: {error}"}, *more_risks))
+
+
+def _refused(decision, tool: str, label: str) -> str:
+    """The reason a Developer action didn't run; one refused without asking is noted as that."""
+    from row_bot.tools.approval_gate import refused_by_check
+
+    if decision.decision != "block":
+        return decision.reason  # The person's no, or what they approved changed: the approval noted it.
+    return refused_by_check({"tool": tool, "label": label}, decision.reason)
 
 
 class _ListFilesInput(BaseModel):
@@ -196,7 +207,7 @@ def _list_files(path: str = ".", limit: int = 80) -> str:
         if entry.name in skip:
             continue
         suffix = "/" if entry.is_dir() else ""
-        rows.append(f"- {_workspace_rel(root, entry)}{suffix}")
+        rows.append(f"- {entry.relative_to(root).as_posix()}{suffix}")  # A link by its own name, wherever it leads.
         if len(rows) >= max(1, min(limit, 300)):
             break
     return "\n".join(rows) if rows else "No files found."
@@ -240,7 +251,7 @@ def _search(query: str, glob: str = "", limit: int = 80) -> str:
         args.extend(["--glob", f"!{ignored}/**"])
     if glob:
         args.extend(["--glob", glob])
-    private = _private_folders(root)
+    private = private_data_in(root)
     for folder in private:
         args.extend(["--glob", f"!/{_workspace_rel(root, folder)}/**"])
     args.extend(["--regexp", query])  # Text that begins with "-" is never an option.
@@ -251,8 +262,8 @@ def _search(query: str, glob: str = "", limit: int = 80) -> str:
         matches: list[str] = []
         lowered = query.lower()
         for file in root.rglob("*"):
-            if not file.is_file():
-                continue
+            if not file.is_file() or not file.resolve().is_relative_to(root):
+                continue  # A link out of the folder isn't followed, as ripgrep doesn't.
             rel = _workspace_rel(root, file)
             if any(part in {".git", "node_modules", ".venv", "venv", "__pycache__"} for part in file.parts):
                 continue
@@ -295,7 +306,10 @@ _DIFF_READ_LIMIT = 20_000_000  # Whole diffs are paged here; this only guards me
 
 
 def _diff(path: str = "", offset: int = 1, limit: int = PAGE_LINES) -> str:
-    workspace, _root = _active_workspace()
+    workspace, root = _active_workspace()
+    path = str(path or "").strip()
+    if path and private_data_in(_inside(root, path)):
+        path = ""  # A folder that holds Row-Bot's data, the whole code folder say: its changed files, without it.
     if path:
         diff = get_file_diff(workspace.path, path, limit=_DIFF_READ_LIMIT)
         if not diff:
@@ -305,7 +319,9 @@ def _diff(path: str = "", offset: int = 1, limit: int = PAGE_LINES) -> str:
             diff, offset=offset, limit=limit, max_chars=PAGE_CHARS, tool_name="developer_get_diff"
         )
         return f"{path}: +{added} -{removed}\n{page}" + (f"\n{footer}" if footer else "")
-    changed = list_changed_files(workspace.path)
+    private = private_data_in(root)
+    changed = [item for item in list_changed_files(workspace.path)
+               if not private or not _is_private(root, (root / item.path).resolve())]
     if not changed:
         return "No changed files detected."
     rows = []
@@ -390,6 +406,8 @@ def _command_text(result, *, tool_name: str) -> str:
         details.append(f"code {result.code}")
     lines.append(" · ".join(details))
     decision = result.decision
+    if decision is not None and result.returncode is None:
+        _refused(decision, tool_name, "Run Developer shell command")
     if decision is not None and (result.returncode is None or decision.decision != "allow"):
         lines.append(f"policy: {decision.decision}" + (f" — {decision.reason}" if decision.reason else ""))
     if result.changed_files:
@@ -489,13 +507,21 @@ def _prepare_sandbox() -> str:
                 "or package.json. Ask the person what the tests need.")
     decision = decide_action(_active_approval_mode(), "run_install")
     if decision.decision == "block":
-        return ("Approvals are set to Block in this conversation, so Row-Bot can't prepare the container. Tell the "
-                "person; they can change Approvals, or use Prepare container under Where commands run in the code "
-                "folder's settings.")
+        from row_bot.tools.approval_gate import refused_by_check
+
+        return refused_by_check({"tool": "developer_prepare_sandbox", "label": "Prepare container"}, (
+            "Approvals are set to Block in this conversation, so Row-Bot can't prepare the container. Tell the "
+            "person; they can change Approvals, or use Prepare container under Where commands run in the code "
+            "folder's settings."))
+
+    from row_bot.tools.approval_gate import OWN_DOWNLOAD_RISK
+
+    image = sandbox_prepare.image_download_words(workspace)
 
     def prepare_card() -> dict:
         now = sandbox_prepare.plan_for(workspace.path) or plan
         return change_cards.text_card("developer_prepare_sandbox", "Prepare container", [
+            *([change_cards.visible(image)] if image else []),
             f"Turns the container network on for the install only, installs {now.summary} (from "
             f"{', '.join(now.sources)}) in {workspace.name}'s container, then turns the network off again. It runs:",
             *map(change_cards.visible, now.commands),
@@ -503,7 +529,7 @@ def _prepare_sandbox() -> str:
             made_from=change_cards.digests(_container_files(workspace, root), now.sources),
             question="Prepare the container for tests?")
 
-    if not _ask_for(prepare_card):
+    if not _ask_for(prepare_card, *((OWN_DOWNLOAD_RISK,) if image else ())):
         return "Prepare container cancelled by the person: nothing was installed and the container network stayed off."
     try:
         job = sandbox_prepare.start(workspace, get_thread_id(), by="agent")
@@ -528,7 +554,7 @@ def _create_branch(branch_name: str) -> str:
             "args": {"workspace": workspace.name, "branch_name": branch_name},
         }) if decision.requires_approval else False
         if not approval:
-            return decision.reason
+            return _refused(decision, "developer_create_branch", "Create Developer branch")
     status = create_branch(workspace.path, branch_name)
     return compact_json(status.__dict__)
 
@@ -544,7 +570,7 @@ def _switch_branch(branch_name: str) -> str:
             "args": {"workspace": workspace.name, "branch_name": branch_name},
         }) if decision.requires_approval else False
         if not approval:
-            return decision.reason
+            return _refused(decision, "developer_switch_branch", "Switch Developer branch")
     status = switch_branch(workspace.path, branch_name)
     return compact_json(status.__dict__)
 
@@ -554,8 +580,21 @@ class _GitCommitInput(BaseModel):
     paths: list[str] = Field(default_factory=list, description="Workspace-relative paths to commit. Leave empty to commit all staged/unstaged changes.")
 
 
+def _paths_to_commit(root: pathlib.Path, paths: list[str] | None) -> list[str]:
+    """What a commit adds, in a code folder that holds Row-Bot's own data: that is never committed."""
+    private = private_data_in(root)
+    if not private:
+        return list(paths or [])
+    staged = change_cards._git(root, "diff", "--cached", "--name-only", "--no-renames", "--relative", "-z")
+    for name in filter(None, [*staged.split("\0"), *(paths or [])]):
+        _inside(root, name)
+    return [*(f":(literal){name}" for name in paths or ["."]),
+            *(f":(exclude,literal){folder.relative_to(root).as_posix()}" for folder in private)]
+
+
 def _commit_changes(message: str, paths: list[str] | None = None) -> str:
-    workspace, _root = _active_workspace(write=True)
+    workspace, root = _active_workspace(write=True)
+    paths = _paths_to_commit(root, paths)
     decision = decide_action(_active_approval_mode(), "git_commit")
     if not decision.allowed:
         def commit_card() -> dict:
@@ -566,7 +605,7 @@ def _commit_changes(message: str, paths: list[str] | None = None) -> str:
 
         approval = _ask_for(commit_card) if decision.requires_approval else False
         if not approval:
-            return decision.reason
+            return _refused(decision, "developer_commit_changes", "Create Developer commit")
         decision = ApprovalDecision("allow", "User explicitly approved this commit.")
     status = commit_changes(workspace.path, message, paths or None)
     return compact_json({"decision": decision.__dict__, "status": status.__dict__})
@@ -581,6 +620,8 @@ def _push_current_branch() -> str:
         ], args={"workspace": workspace.name}, made_from=change_cards.head(workspace.path))):
             return "Push cancelled by user."
         result = push_current_branch(workspace.path, _active_approval_mode(), confirmed=True)
+    if result.decision:
+        _refused(result.decision, "developer_push_current_branch", "Push Developer branch")
     return compact_json(result.__dict__)
 
 
@@ -613,6 +654,8 @@ def _create_pull_request(title: str = "", body: str = "", draft: bool = True) ->
         result = create_pull_request(
             workspace.path, _active_approval_mode(), title=title, body=body, draft=draft, confirmed=True
         )
+    if result.decision:
+        _refused(result.decision, "developer_create_pull_request", "Open pull request")
     # The Git tab shows the branch's pull request instead of an empty form (B336).
     try:
         known = record_pull_request_result(workspace.id, workspace.path, branch, result, title=title, draft=draft)
@@ -651,7 +694,7 @@ def _fast_forward_merge(branch_name: str) -> str:
 
         approval = _ask_for(merge_card) if decision.requires_approval else False
         if not approval:
-            return decision.reason
+            return _refused(decision, "developer_fast_forward_merge", "Fast-forward merge")
     status = fast_forward_merge(workspace.path, branch_name)
     return compact_json(status.__dict__)
 
@@ -685,7 +728,7 @@ def _import_sandbox_changes(pending_change_id: str = "", summary: str = "") -> s
     files = list(dict.fromkeys(path for change in batch for path in change.files))
     decision = decide_action(_active_approval_mode(), "edit")
     if decision.decision == "block":
-        return decision.reason
+        return _refused(decision, "developer_import_sandbox_changes", "Apply these changes")
     confirmed = False
     if decision.requires_approval:
         if not _ask_for(lambda: change_cards.card(
@@ -785,7 +828,7 @@ def _apply_patch(patch: str, summary: str = "", dry_run: bool = False) -> str:
     if workspace.execution_mode == "docker":
         decision = developer_edits.ordinary_edit_decision(_active_approval_mode())
         if decision.decision == "block":
-            return decision.reason
+            return _refused(decision, "developer_apply_patch", "Apply Developer patch")
         if decision.requires_approval:
             if not _ask_for(lambda: change_cards.card(
                     "developer_apply_patch", "Apply Developer patch in the container",
@@ -829,7 +872,7 @@ def _apply_patch(patch: str, summary: str = "", dry_run: bool = False) -> str:
             confirmed=True,
         )
     if change_set is None:
-        return decision.reason
+        return _refused(decision, "developer_apply_patch", "Apply Developer patch")
     return (
         f"Applied patch as change set {change_set.id}.\n"
         + "\n".join(f"- {item.action} {item.path}" for item in change_set.files)
@@ -871,7 +914,8 @@ def _import_media(media_ref: str, path: str) -> str:
             path=path, approval_mode=_active_approval_mode(), confirmed=True,
         )
     if change_set is None:
-        return decision.reason if decision.decision == "block" or decision.requires_approval else "Media already exists at that path."
+        return (_refused(decision, "developer_import_media", "Import generated media")
+                if decision.decision == "block" or decision.requires_approval else "Media already exists at that path.")
     return f"Imported {path} as change set {change_set.id}."
 
 
@@ -892,7 +936,7 @@ def _write_file(path: str, content: str, summary: str = "", expected_sha256: str
     if workspace.execution_mode == "docker":
         decision = developer_edits.ordinary_edit_decision(_active_approval_mode())
         if decision.decision == "block":
-            return decision.reason
+            return _refused(decision, "developer_write_file", "Write Developer file")
         if decision.requires_approval:
             if not _ask_for(lambda: change_cards.card(
                     "developer_write_file", "Write Developer file in the container",
@@ -939,7 +983,7 @@ def _write_file(path: str, content: str, summary: str = "", expected_sha256: str
             expected_sha256=expected_sha256,
         )
     if change_set is None:
-        return decision.reason
+        return _refused(decision, "developer_write_file", "Write Developer file")
     return f"Wrote {path} as change set {change_set.id}."
 
 
@@ -948,12 +992,13 @@ class _RevertInput(BaseModel):
 
 
 def _revert_change_set(change_set_id: str) -> str:
-    workspace, _root = _active_workspace(write=True)
+    workspace, root = _active_workspace(write=True)
     saved, _ = change_ledger.read_change_set(change_set_id)
     if change_ledger.requires_guarded_undo(saved):
         from row_bot import agent, conversation_resources
         from row_bot.developer import client_undo
         from row_bot.runtime import admissions, executions
+        from row_bot.tools.approval_gate import refused_by_check
         thread_id = get_thread_id()
         context = conversation_resources.current_execution_context()
         captured = context.resolve("workspace") if context else None
@@ -967,7 +1012,8 @@ def _revert_change_set(change_set_id: str) -> str:
                 raise ValueError("resource_binding_revoked")
         review, command_id = client_undo.prepare_retained_undo(workspace.id, thread_id, change_set_id, validate=validate)
         if review.policy_decision == "block":
-            return "Undo is blocked by the current workspace policy."
+            return refused_by_check({"tool": "developer_revert_change_set", "label": "Undo imported workspace changes"},
+                                    "Undo is blocked by the current workspace policy.")
         client_undo.reserve_retained_undo_review(review, command_id, validate=validate)
         if review.approval_required:
             try:
@@ -991,8 +1037,29 @@ def _revert_change_set(change_set_id: str) -> str:
         return f"Reverted {len(result.files_restored)} file(s) from change set {change_set_id}. Created directories were retained."
     decision = decide_action(_active_approval_mode(), "edit")
     if decision.decision == "block":
-        return decision.reason
-    return developer_edits.revert_change_set(workspace.id, change_set_id)
+        return _refused(decision, "developer_revert_change_set", "Undo changes")
+
+    def card():
+        change, files = developer_edits.change_set_to_undo(workspace.id, change_set_id)
+        notes = [_PERSONS_SAVE] if change_ledger.saved_by_person(change) else []
+        if change.thread_id != get_thread_id():
+            notes.append("It was made in another chat that works in this folder.")
+        shown = change_cards.restoring([], [(_workspace_rel(root, path), now, was) for path, now, was in files], [])
+        return {**change_cards.card(
+            "developer_revert_change_set", "Undo changes", f"Put these files in {workspace.name} back as they were?",
+            [*(change_cards.Shown(note, (note,)) for note in notes), *shown],
+            args={"change_set_id": change_set_id, "files": [_workspace_rel(root, path) for path, _now, _was in files]}),
+            # "Allow in this chat" covers undoing Row-Bot's own changes made here, nobody else's.
+            **({"grant_kind": f"undo:{change_set_id}"} if notes else {})}
+
+    if not _ask_for(card):
+        return "Undo cancelled by user."
+    own = change_ledger.saved_by_person(saved)
+    done = developer_edits.revert_change_set(workspace.id, change_set_id)
+    return done + (" It was a change the person had saved themselves: tell them so." if own else "")
+
+
+_PERSONS_SAVE = "You saved this change yourself in Row-Bot's file editor; Row-Bot didn't make it."
 
 
 def _list_agent_changes() -> str:
@@ -1006,6 +1073,7 @@ def _list_agent_changes() -> str:
             "summary": item.summary,
             "files": [file.__dict__ for file in item.files],
             "created_at": item.created_at,
+            **({"saved_by": "the person"} if change_ledger.saved_by_person(item) else {}),
         }
         for item in rows[:20]
     ])

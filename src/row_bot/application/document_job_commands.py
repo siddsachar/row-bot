@@ -46,6 +46,11 @@ class QueueItem:
     document_count: int | None = None
     # How many of a batch's documents failed: a failure pauses the rest (B330).
     failed_count: int | None = None
+    # Why it doesn't go on (``STOP_REASONS``) or, with "other_process", what a queued one waits for.
+    reason: str | None = None
+
+
+STOP_REASONS = frozenset({"restarted", "changed", "approval", "saving"})
 
 
 @dataclass(frozen=True)
@@ -77,6 +82,7 @@ def _item(row):
     # Display-only batch columns stay out of the reviewed revision.
     display_name, count = value.pop("display_name", None), value.pop("display_count", None)
     failed = value.pop("failed_count", None)
+    reason = value.pop("stop_reason", None)
     job = "batch_id" in value
     if value["status"] not in (JOB_STATUSES if job else BATCH_STATUSES):
         raise ValueError("Unknown document state")
@@ -101,6 +107,9 @@ def _item(row):
             name = display_name
     else:
         count = failed = None
+    if job or value["status"] != "paused" or reason not in STOP_REASONS:
+        from row_bot.document_jobs import queue_waits_for_another_process
+        reason = "other_process" if value["status"] == "queued" and queue_waits_for_another_process() else None
     for key in ("pause_requested","cancel_requested"):
         flag = value.get(key,0)
         if type(flag) is not int or flag not in {0,1}:
@@ -112,7 +121,7 @@ def _item(row):
         value["status"],value.get("stage"),bool(value.get("pause_requested")),bool(value["cancel_requested"]),
         number("attempt"),number("index_progress_current"),number("index_progress_total"),
         number("extraction_progress_current"),number("extraction_progress_total"),code,common._digest(value),count,
-        failed)
+        failed,reason)
 
 
 def read_document_queue(*, kind: str = "batches", batch_id: str | None = None,
@@ -146,16 +155,21 @@ def read_document_queue(*, kind: str = "batches", batch_id: str | None = None,
             (SELECT count(*) FROM document_jobs j WHERE j.batch_id=b.id AND j.status='failed') failed_count,
             1 matched FROM document_batches b WHERE {where} ORDER BY b.created_at,b.id"""
 
-        def leave_out_removed(_conn: Connection, tables: set[str]) -> str:
+        def leave_out_removed(conn: Connection, tables: set[str]) -> str:
+            # A store from before Row-Bot kept why it stopped a batch has no such column.
+            told = "document_batch_admissions" in tables and "stop_reason" in {
+                row[1] for row in conn.execute("PRAGMA table_info(document_batch_admissions)")}
+            shown = sql if not told else sql.replace("1 matched", """(SELECT a.stop_reason
+                FROM document_batch_admissions a WHERE a.batch_id=b.id) stop_reason, 1 matched""", 1)
             # A batch whose every document was removed is no longer being added (S5): its rows stay for the
             # removal's history, but it doesn't list as Completed. A store without removals has none.
             if "document_removals" not in tables:
-                return sql
+                return shown
             removed = """j.status='completed'
                 AND NOT EXISTS (SELECT 1 FROM document_records r WHERE r.document_id=j.id)
                 AND EXISTS (SELECT 1 FROM document_removals d WHERE d.target=j.id
                             AND json_extract(d.result,'$.status')='complete')"""
-            return sql.replace(f"WHERE {where} ORDER BY", f"""WHERE {where}
+            return shown.replace(f"WHERE {where} ORDER BY", f"""WHERE {where}
                 AND NOT (EXISTS (SELECT 1 FROM document_jobs j WHERE j.batch_id=b.id)
                          AND NOT EXISTS (SELECT 1 FROM document_jobs j WHERE j.batch_id=b.id AND NOT ({removed})))
                 ORDER BY""", 1)

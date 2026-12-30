@@ -16,6 +16,7 @@ from PIL import Image
 import pytest
 import row_bot.launcher as launcher
 import row_bot.startup_diagnostics as startup_diagnostics
+from row_bot import older_running
 
 
 pytestmark = pytest.mark.platform
@@ -1315,6 +1316,103 @@ def test_the_tray_started_with_no_open_opens_no_window_or_browser(tmp_path, monk
         assert opened == [] and state["mode"] == "server", "the tray alone, ready to open from its menu"
     else:
         assert "window" in opened, "without --no-open the window still opens"
+
+
+REFUSED = "Row-Bot didn't start: a restore from a backup isn't finished."
+
+
+class _Refusing:
+    """A server that ends at once and says why, as app.py does when it can't open the data folder."""
+
+    def __init__(self, folder: Path, last: str = REFUSED) -> None:
+        self._log_file, self._last, self._proc, self.returncode = folder / "row_bot_app.log", last, None, None
+        self._launch_environment, self.port, self.starts, self.is_alive = {}, 0, 0, False
+
+    def start(self, port=None, host=None) -> None:
+        self.starts, self.returncode = self.starts + 1, 1
+        self._log_file.write_text(f"INFO: starting\n{self._last}\n", encoding="utf-8")
+
+    def stop(self) -> None:
+        pass
+
+
+@pytest.fixture
+def refused_start(tmp_path, monkeypatch):
+    shown: list[str] = []
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(older_running, "tell", lambda text: shown.append(f"window: {text}"))
+    monkeypatch.setattr(launcher, "_create_tray_backend", lambda _entries: SimpleNamespace())
+    monkeypatch.setattr(launcher, "_maybe_start_ollama", lambda **_kwargs: None)
+    monkeypatch.setattr(launcher, "_select_app_port", lambda preferred, *_args: 8092)
+    monkeypatch.setattr(launcher, "_claim_early_splash", lambda: None)
+    monkeypatch.setattr(launcher, "_verify_install_when_ready", lambda *_args: None)
+    monkeypatch.setattr(launcher, "_is_row_bot_server", lambda *_args, **_kwargs: False)
+    monkeypatch.setattr(launcher, "_get_icon", lambda _state: None)
+    monkeypatch.setattr(launcher.webbrowser, "open", lambda _url: shown.append("browser"))
+    return shown
+
+
+def test_the_tray_shows_why_the_server_didnt_start_and_quits(refused_start, tmp_path, monkeypatch):
+    """Not a loading window, a browser on a dead address and three more tries (U108)."""
+    tray = launcher.RowBotTray(no_ollama=True, no_splash=True)
+    tray._server = server = _Refusing(tmp_path)
+    quit_asked = threading.Event()
+    monkeypatch.setattr(tray, "_ensure_launcher_control", lambda: None)
+    monkeypatch.setattr(tray, "_on_quit", quit_asked.set)
+
+    tray._run_startup_sequence()
+
+    assert quit_asked.wait(10)
+    assert refused_start == [f"window: {REFUSED}"] and server.starts == 1
+
+
+@pytest.mark.parametrize("mode", ["--no-tray", "--server"])
+def test_direct_mode_says_why_the_server_didnt_start(refused_start, tmp_path, monkeypatch, mode):
+    server = _Refusing(tmp_path)
+    monkeypatch.setattr(launcher, "_RowBotProcess", lambda *_args, **_kwargs: server)
+    args = launcher._build_arg_parser().parse_args([mode, "--no-splash", "--no-ollama"])
+
+    with pytest.raises(SystemExit) as ended:
+        launcher._run_direct(args)
+
+    assert server.starts == 1
+    if mode == "--server":
+        assert ended.value.code == REFUSED and refused_start == [], "the last line of `row-bot serve`, and an error"
+    else:
+        assert refused_start == [f"window: {REFUSED}"]
+
+
+def test_a_server_that_crashed_is_not_taken_for_one_that_refused(tmp_path):
+    server = _Refusing(tmp_path, last="ValueError: something else")
+    server.start()
+    assert launcher._refusal(server) == ""
+    server = _Refusing(tmp_path)
+    server.start()
+    server.is_alive = True
+    assert launcher._refusal(server) == ""
+
+
+def test_a_crash_right_after_a_refused_start_is_not_read_as_the_old_refusal(tmp_path, monkeypatch):
+    """Each start of the server has a log of its own, so what the last one said is no longer in it."""
+    said = iter([REFUSED, "ValueError: something else"])
+
+    class Ended:
+        pid = 4321
+
+        def __init__(self, _cmd, *, stdout, **_kwargs):
+            stdout.write(f"{next(said)}\n")
+
+        def poll(self):
+            return 1
+
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(launcher.subprocess, "Popen", Ended)
+    monkeypatch.setattr(launcher, "_end_with_this_launcher", lambda _process: True)
+    server = launcher._RowBotProcess(8092)
+    server.start()
+    assert launcher._refusal(server) == REFUSED
+    server.start()
+    assert launcher._refusal(server) == ""
 
 
 def test_crash_restarts_are_counted_over_ten_minutes():

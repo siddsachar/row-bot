@@ -68,6 +68,15 @@ def secretish(name: str) -> bool:
     return name.lower() in {"authorization", "proxy-authorization", "cookie"} or bool(_SECRETISH.search(key_of(name)))
 
 
+_ADDRESS = re.compile(r"(dsn|ur[il]|address|connection_?string)s?$", re.IGNORECASE)
+
+
+def an_address(item: dict) -> bool:
+    """A secret that is an address, kept like a key because it can hold a password (``DSN``, ``DATABASE_URL``):
+    it is asked for as a setting, never called a key."""
+    return bool(item.get("secret")) and any(_ADDRESS.search(key_of(item.get(part) or "")) for part in ("name", "label"))
+
+
 _ACRONYMS = {"api": "API", "url": "URL", "id": "ID", "oauth": "OAuth", "mcp": "MCP", "ssh": "SSH", "http": "HTTP",
              "https": "HTTPS", "json": "JSON", "sql": "SQL", "jwt": "JWT", "aws": "AWS", "gcp": "GCP", "ip": "IP"}
 

@@ -94,9 +94,7 @@ for (const appearance of ['light', 'dark'] as const) {
     await adding
       .getByRole('textbox', { name: 'Description' })
       .fill('Bring the spare runner bean seeds.');
-    await adding
-      .getByRole('button', { name: 'Save knowledge', exact: true })
-      .click();
+    await adding.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(
       rows(page).filter({ hasText: 'Seed swap on Saturday' }),
     ).toBeVisible({ timeout: 15_000 });

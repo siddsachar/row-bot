@@ -235,6 +235,12 @@ def requires_guarded_undo(change: ChangeSet) -> bool:
     return False
 
 
+def saved_by_person(change: ChangeSet) -> bool:
+    """Whether the person saved it themselves in the app's file editor: only their saves and reviewed imports are kept
+    by a command's id, and an import has its own undo."""
+    return len(change.id) == 32 and not requires_guarded_undo(change)
+
+
 @_ledger_mutation
 def delete_thread_change_sets(thread_id: str) -> int:
     """Remove obsolete per-thread Developer ledger records, not file changes."""

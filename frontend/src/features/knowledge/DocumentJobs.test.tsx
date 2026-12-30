@@ -463,6 +463,97 @@ it('says a failed document paused the rest of its batch, and what Process does (
   ).toBeVisible();
 });
 
+it('names the button a paused upload has, and no rest when it is one document (U102)', async () => {
+  const { session, transport } = fixture();
+  const paused = {
+    ...batch,
+    status: 'paused',
+    pause_requested: true,
+    failed_count: 1,
+  } as const;
+  vi.mocked(transport.batches).mockResolvedValue(
+    page([
+      { ...paused, id: 'from-a-chat', name: 'Lease.pdf', document_count: 4 },
+      { ...paused, id: 'one-file', name: 'Boiler.pdf', document_count: 1 },
+      { ...paused, id: 'stopped', failed_count: 0, reason: 'restarted' },
+    ]),
+  );
+  await session.load();
+  render(<DocumentJobs session={session} onProcess={vi.fn()} />);
+  expect(screen.getAllByRole('button', { name: 'Resume' })).toHaveLength(3);
+  expect(
+    screen.getByText('Paused · 1 failed · Resume reads the rest'),
+  ).toBeVisible();
+  expect(screen.getByText('Paused · 1 failed')).toBeVisible();
+  expect(
+    screen.getByText('Stopped when Row-Bot closed. Resume continues it.'),
+  ).toBeVisible();
+});
+
+it.each([
+  ['restarted', 'Stopped when Row-Bot closed. Start reading continues it.'],
+  [
+    'changed',
+    'Stopped · the model or a setting changed since you started it. Start reading continues it.',
+  ],
+  [
+    'approval',
+    'Stopped · Row-Bot needs your go-ahead again. Start reading continues it.',
+  ],
+  [
+    'saving',
+    'Read, but search over what it learned isn’t ready. Start reading continues it.',
+  ],
+] as const)('says why an upload stopped: %s', async (reason, words) => {
+  const { session, transport } = fixture();
+  vi.mocked(transport.batches).mockResolvedValue(
+    page([
+      {
+        ...batch,
+        id: 'client_1',
+        name: 'Boiler manual.pdf',
+        status: 'paused',
+        pause_requested: true,
+        reason,
+      },
+    ]),
+  );
+  await session.load();
+  render(<DocumentJobs session={session} onProcess={vi.fn()} />);
+  expect(screen.getByText(words)).toBeVisible();
+  expect(
+    screen.getByRole('button', { name: 'Start reading Boiler manual.pdf' }),
+  ).toBeEnabled();
+});
+
+it('says what a queued upload waits for', async () => {
+  const { session, transport } = fixture();
+  const queued = { ...batch, status: 'queued', pause_requested: false };
+  vi.mocked(transport.batches).mockResolvedValue(
+    page([
+      { ...queued, id: 'client_1', name: 'One.pdf', status: 'running' },
+      { ...queued, id: 'client_2', name: 'Two.pdf' },
+      {
+        ...queued,
+        id: 'client_3',
+        name: 'Three.pdf',
+        reason: 'other_process',
+      },
+    ]),
+  );
+  await session.load();
+  render(<DocumentJobs session={session} onProcess={vi.fn()} />);
+  expect(screen.getByText('Processing')).toBeVisible();
+  expect(
+    screen.getByText('Queued · after the one being read now'),
+  ).toBeVisible();
+  expect(
+    screen.getByText(
+      'Queued · waits for another Row-Bot that is still closing',
+    ),
+  ).toBeVisible();
+});
+
 it('offers to make a waiting document searchable, not to read it, while memory is off', async () => {
   const { session, transport } = fixture();
   const waiting = { ...batch, status: 'paused', pause_requested: true };
@@ -475,12 +566,18 @@ it('offers to make a waiting document searchable, not to read it, while memory i
         name: 'Annual report.pdf',
         failed_count: 1,
       },
+      { ...waiting, id: 'client_3', name: 'Lease.pdf', reason: 'restarted' },
     ]),
   );
   await session.load();
   const process = vi.fn();
   render(<DocumentJobs session={session} onProcess={process} memoryOff />);
   expect(screen.queryByText(/Start reading/)).toBeNull();
+  expect(
+    screen.getByText(
+      'Stopped when Row-Bot closed. Make searchable continues it.',
+    ),
+  ).toBeVisible();
   expect(
     screen.getByText('Paused · 1 failed · Make searchable takes the rest'),
   ).toBeVisible();

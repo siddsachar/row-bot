@@ -28,6 +28,9 @@ export type DocumentQueueItem = {
   document_count?: number | null;
   /** A batch's failed documents; one failure pauses the rest (B330). */
   failed_count?: number | null;
+  /** Why Row-Bot stopped a batch, or what a queued one waits for. */
+  reason?:
+    'restarted' | 'changed' | 'approval' | 'saving' | 'other_process' | null;
 };
 /** How often the queue reads itself again while documents are being added. */
 export const QUEUE_POLL_MS = 3000;
@@ -40,13 +43,42 @@ const BATCH_STATUS: Record<string, string> = {
   completed_with_errors: 'Completed with errors',
   cancelled: 'Cancelled',
 };
-function batchStatus(item: DocumentQueueItem, memoryOff: boolean) {
+const STOPPED: Record<string, string> = {
+  restarted: 'Stopped when Row-Bot closed',
+  changed: 'Stopped · the model or a setting changed since you started it',
+  approval: 'Stopped · Row-Bot needs your go-ahead again',
+  saving: 'Read, but search over what it learned isn’t ready',
+};
+function batchStatus(
+  item: DocumentQueueItem,
+  memoryOff: boolean,
+  behind = false,
+) {
   const status = BATCH_STATUS[item.status] ?? item.status;
   if (item.cancel_requested && !terminal.has(item.status))
     return `${status} · cancelling`;
   // A failed document pauses the rest of its batch for the person to decide (B330).
-  if (item.status === 'paused' && item.failed_count)
-    return `${status} · ${item.failed_count} failed · ${memoryOff ? 'Make searchable takes' : 'Start reading reads'} the rest`;
+  // The words name the button beside them, and one document has no rest (U102).
+  const next = !item.id.startsWith('client_')
+    ? 'Resume'
+    : memoryOff
+      ? 'Make searchable'
+      : 'Start reading';
+  if (item.status === 'paused' && item.failed_count) {
+    const failed = `${status} · ${item.failed_count} failed`;
+    if (item.failed_count >= (item.document_count ?? Infinity)) return failed;
+    // With memory off no button reads anything, Resume included.
+    if (!memoryOff) return `${failed} · ${next} reads the rest`;
+    return next === 'Resume'
+      ? `${failed} · Resume makes the rest searchable`
+      : `${failed} · ${next} takes the rest`;
+  }
+  if (item.status === 'paused' && item.reason && STOPPED[item.reason])
+    return `${STOPPED[item.reason]}. ${next} continues it.`;
+  if (item.status === 'queued' && item.reason === 'other_process')
+    return `${status} · waits for another Row-Bot that is still closing`;
+  if (item.status === 'queued' && behind)
+    return `${status} · after the one being read now`;
   // A reviewed upload waits, paused, until the person starts reading it (5.6 P4):
   // the same words as its documents and the project card.
   if (item.status === 'paused' && item.id.startsWith('client_'))
@@ -547,6 +579,8 @@ export function DocumentJobs({
   // what is still being added, and a finished one can still be cleared (C1).
   const working = items.filter((item) => !terminal.has(item.status));
   const finished = items.filter((item) => terminal.has(item.status));
+  // Documents are read one upload at a time.
+  const reading = working.some((item) => item.status === 'running');
   const row = (item: DocumentQueueItem) => (
     <div key={item.id} className="settings-divided document-batch-row">
       <span className="settings-row-icon" data-tone="5" aria-hidden>
@@ -560,7 +594,7 @@ export function DocumentJobs({
             data-pulse={item.status === 'running' ? 'true' : undefined}
             aria-hidden
           />
-          <span>{batchStatus(item, memoryOff)}</span>
+          <span>{batchStatus(item, memoryOff, reading)}</span>
         </small>
       </div>
       <div className="document-batch-actions">

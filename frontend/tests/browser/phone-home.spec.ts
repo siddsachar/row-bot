@@ -9,6 +9,7 @@ import {
 } from './evidence';
 import {
   asPairedPhone,
+  clearPhoneFixture,
   onPhone,
   PHONES,
   smallControls,
@@ -79,9 +80,7 @@ async function syntheticMicrophone(page: Page) {
   });
 }
 
-test.afterEach(async ({ page }) => {
-  await release(page);
-});
+test.afterEach(async ({ page }) => clearPhoneFixture(page));
 
 for (const phone of PHONES)
   test.describe(phone.name, () => {

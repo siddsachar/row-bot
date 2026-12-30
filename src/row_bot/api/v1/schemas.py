@@ -853,6 +853,34 @@ class KnowledgeEarlierResult(WireModel):
     message: str = Field(max_length=512)
 
 
+class KnowledgeUnaskedChange(WireModel):
+    change_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    said: str = Field(max_length=2000)
+    now: str = Field(max_length=2000)  # Empty: left out, with nothing in its place.
+
+
+class KnowledgeUnaskedChanges(WireModel):
+    """What a chat's last update of a memory changed though the person said nothing of it; no changes: nothing."""
+
+    schema_version: Literal[1]
+    entity_id: str = Field(pattern=r"^[A-Za-z0-9:_-]{0,128}$")
+    # The chat and the step that did it.
+    conversation_id: str = Field(max_length=256)
+    call_id: str = Field(max_length=256)
+    changes: list[KnowledgeUnaskedChange] = Field(max_length=20)
+
+
+class KnowledgeUnaskedRequest(WireModel):
+    action: Literal["put_back", "undo"]
+    change_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+
+
+class KnowledgeUnaskedResult(WireModel):
+    # changed: the memory says something else by now, or the time for Undo is over; nothing was written.
+    status: Literal["put_back", "undone", "gone", "changed"]
+    message: str = Field(max_length=512)
+
+
 class KnowledgeRecallPage(WireModel):
     schema_version: Literal[1]
     availability: Literal["available", "missing", "unavailable", "corrupt"]
@@ -4114,6 +4142,8 @@ class DocumentQueueItem(WireModel):
     document_count: int | None = Field(default=None, ge=0, le=2**53 - 1)
     # A batch's failed documents; one failure pauses the rest (B330).
     failed_count: int | None = Field(default=None, ge=0, le=2**53 - 1)
+    # Why Row-Bot stopped a batch, or what a queued one waits for.
+    reason: Literal["restarted", "changed", "approval", "saving", "other_process"] | None = None
 
 
 class DocumentQueuePage(WireModel):
@@ -5252,7 +5282,7 @@ class DownloadsMovePlan(WireModel):
     started: bool
 
 
-StorageAreaId = Literal["chats", "models", "learning", "sandboxes", "videos", "backups", "logs", "documents",
+StorageAreaId = Literal["chats", "models", "apps", "learning", "sandboxes", "videos", "backups", "logs", "documents",
                         "duplicates"]
 
 
@@ -5261,9 +5291,17 @@ class StorageAreaView(WireModel):
     area_id: StorageAreaId
     label: str = Field(max_length=80)
     explanation: str = Field(max_length=300)
-    action: Literal["free_up", "move", "open", "learning", "sandboxes"]
+    action: Literal["free_up", "move", "open", "apps", "learning", "sandboxes"]
     size_bytes: int | None = Field(default=None, ge=0)
     folder: str = Field(max_length=4096)
+
+
+class StorageRestoredDamage(WireModel):
+    """Data an earlier Row-Bot's restore damaged (U108), until it is sound again or the person dismisses it."""
+    holds: list[Annotated[str, StringConstraints(max_length=40)]] = Field(min_length=1, max_length=20)
+    source_name: str = Field(max_length=200)  # The restored backup's file; "" when that isn't known any more.
+    restored_at: str = Field(max_length=40)
+    in_the_backup: bool  # A restore that keeps databases whole brought it back: the backup itself has it.
 
 
 class StorageView(WireModel):
@@ -5274,6 +5312,7 @@ class StorageView(WireModel):
     drive: str = Field(max_length=300)
     # Open folder opens the file manager on this computer's screen.
     open_available: bool
+    restored_damage: StorageRestoredDamage | None = None
 
 
 StorageCopyKind = Literal["finished", "removed", "interrupted", "recovery"]
@@ -6516,6 +6555,8 @@ class LearningChangeView(WireModel):
     used_at: str | None = Field(default=None, max_length=64)
     # Not used: tested and not better, turned down ("Don't suggest this again") or undone.
     not_used: Literal["not_better", "turned_down", "undone"] | None = None
+    # Undone, with a test it passed and what it was drafted from still there: Turn on again puts it back.
+    can_turn_on: bool = False
     # Ready, and the person said Not now: it isn't asked about in Needs you.
     snoozed: bool = False
     # Its test was too small to tell: how many new chats like it were kept back since (0: Test now waits for more).
@@ -6792,6 +6833,9 @@ class LearningLessonView(WireModel):
     used: int = Field(default=0, ge=0)
     # The change it is (or its test), for Turn off, Undo and Experiment details.
     change_id: str = Field(default="", max_length=128)
+    # Taken back by the person after it passed its test: Turn on again puts it back (yes), or it stays off because
+    # what it was drafted from is gone (source_gone).
+    turn_on: Literal["yes", "source_gone"] | None = None
     updated_at: str = Field(max_length=64)
 
 
@@ -6822,7 +6866,7 @@ class LearningCommand(WireModel):
         "export_version", "delete_version", "save_advanced", "reset_advanced", "retrain_without", "dismiss",
         "review_version", "use_smaller_model", "change_starting_model",
         "test_change", "use_change", "undo_change", "not_now_change", "dont_suggest_change", "edit_change",
-        "test_lesson", "delete_lesson", "undo_method", "answer_question", "dismiss_question", "close_intro",
+        "turn_on_change", "test_lesson", "delete_lesson", "undo_method", "answer_question", "dismiss_question", "close_intro",
         "hf_sign_in", "hf_cancel_sign_in", "hf_sign_out", "hf_choose_model", "hf_choose_flavor", "hf_set_cap",
         "hf_start", "hf_cancel", "check_model", "stop_model_check", "forget_model",
         "hf_check_now",
@@ -7511,6 +7555,8 @@ class VideoProjectView(WireModel):
     narration: str = Field(default="", max_length=200)
     captions: bool
     voice_lines: bool
+    # Made with no sound at all; its lines, music and effects stay with it.
+    silent: bool = False
     # draft (a storyboard: not made yet), voicing, rendering, made, failed or stopped.
     status: Literal["draft", "voicing", "rendering", "made", "failed", "stopped"]
     problem: str = Field(max_length=400)
@@ -7560,6 +7606,7 @@ class VideoProjectChange(WireModel):
     music_from: str | None = Field(default=None, max_length=200)
     music_volume: float | None = Field(default=None, ge=0, le=1)
     captions: bool | None = None
+    silent: bool | None = None
     brand: bool | None = None
     voice: str | None = Field(default=None, max_length=64)
     # A voice for a character who speaks (kept with a saved character in Library › Media).
@@ -7782,7 +7829,8 @@ class ProactiveMomentView(WireModel):
     evidence_count: int = Field(ge=0, le=20)
     # For you's group, decided on the server from what the moment is about (never from when it was shown).
     group: Literal["now", "later_today", "ready"] = "ready"
-    # When the thing it's about happens (a meeting's start), "" when it has no time of its own.
+    # When the thing it's about happens (a meeting's start, a date's day at noon, a promise's time), "" when it
+    # has no time of its own.
     starts_at: ProactiveTime = ""
 
 
@@ -8779,6 +8827,20 @@ class CachedModelRow(WireModel):
     favourite_rank: int | None = Field(default=None, ge=1, le=256)
     # It runs on this computer and has its own settings sheet (U1).
     local_settings: bool = False
+    # A model of a server the person added, not ready yet: its own check hasn't run, runs now, or failed (U68).
+    check: Literal["", "waiting", "running", "failed"] = ""
+
+
+class ModelCheckRequest(WireModel):
+    """Check one model of a server the person added."""
+
+    model_ref: str = Field(min_length=1, max_length=647)
+
+
+class ModelCheckState(WireModel):
+    schema_version: Literal[1] = 1
+    model_ref: str = Field(min_length=1, max_length=647)
+    check: Literal["running"] = "running"
 
 
 class CachedModelPage(WireModel):
@@ -9042,6 +9104,11 @@ class SteerPayload(WireModel):
 class QueueItemCommand(WireModel):
     submission_id: UUID
     expected_queue_revision: Revision
+
+
+class QueueDispatchPayload(QueueItemCommand):
+    # What the person saw the message may write to now, when that changed since they wrote it (``QueueStopped.shown``).
+    shown: str = Field(default="", max_length=64)
 
 
 class QueueEditPayload(QueueItemCommand):
@@ -10576,7 +10643,7 @@ COMMAND_PAYLOADS = {
     "media.save": MediaSavePayload,
     "conversation.queue.edit": QueueEditPayload,
     "conversation.queue.remove": QueueItemCommand,
-    "conversation.queue.dispatch": QueueItemCommand,
+    "conversation.queue.dispatch": QueueDispatchPayload,
     "artifact.edit": ArtifactEditPayload,
     "artifact.export": ArtifactExportPayload,
     "artifact.share": ArtifactSharePayload,
@@ -10839,6 +10906,9 @@ class ApprovalQuestion(WireModel):
     options: list[ApprovalQuestionOption] = Field(min_length=2, max_length=4)
 
 
+TraceRefusal = Literal["block", "policy", "denied", "changed", "nobody"]
+
+
 class ToolActivity(WireModel):
     state: Literal["tool_call", "tool_done"]
     tool_name: str = Field(default="", max_length=128)
@@ -10866,6 +10936,9 @@ class ToolActivity(WireModel):
     specialization: TraceSpecialization | None = None
     # The app the tool belongs to, shown with its logo; absent for Row-Bot's own tools.
     app: TraceAppRef | None = None
+    # Who refused it, so nothing was done: the chat's Block, a policy, the person, a change after their yes, or a run
+    # with nobody to ask. Absent for a call that ran.
+    refused: TraceRefusal | None = None
 
 
 class GenerationActivity(WireModel):
@@ -11066,6 +11139,23 @@ class ParentSteeringView(WireModel):
     has_more: bool = False
 
 
+class QueueChange(WireModel):
+    folder: str = Field(max_length=256)
+    part: Literal["folder", "leads_to", "repository", "runs", "network", "image", "environment", "trusted", "level"]
+    # A folder's place comes shortened, never as its whole path.
+    before: str = Field(max_length=512)
+    now: str = Field(max_length=512)
+
+
+class QueueStopped(WireModel):
+    """Why a waiting message can't go as it was written: what it may write to changed (U113)."""
+
+    reason: Literal["another", "deleted", "missing", "unknown", "untrusted", "changed"]
+    kind: Literal["workspace", "artifact"]
+    changes: list[QueueChange] = Field(default_factory=list, max_length=64)
+    shown: str = Field(default="", max_length=64)
+
+
 class ClientQueueItem(WireModel):
     id: OpaqueId
     submission_id: OpaqueId
@@ -11076,6 +11166,7 @@ class ClientQueueItem(WireModel):
     editable: bool
     removable: bool
     attachments: list[AttachmentView] = Field(default_factory=list, max_length=32)
+    stopped: QueueStopped | None = None
 
 
 class ClientQueueView(WireModel):
@@ -11469,6 +11560,12 @@ class ConversationView(WireModel):
         default_factory=list, max_length=200
     )
     keep_going: ConversationKeepGoing | None = None
+    # How its last turn ended, when it was stopped or didn't finish.
+    last_turn: Literal["stopped", "failed"] | None = None
+    # Its turn waits for its code folder, where another chat or a helper works now.
+    folder_wait: bool = False
+    # A chat without a message yet holds one that isn't sent.
+    unsent: bool = False
 
 
 class ConversationPage(WireModel):
@@ -11884,8 +11981,11 @@ class TraceAppRef(WireModel):
     # A Connect card's app offered to allow changes: the work changes something in an app that only looks
     # things up. Any other ready app's card continues the request.
     allow_changes: bool = False
-    # A Connect card's app: who publishes it, and the service it is named after when that one has no app of its own.
+    # A Connect card's app: who publishes it; whether that is just someone (a community server) and the company it is
+    # named after that didn't make it; and that company again when it has no app of its own.
     publisher: str = Field(default="", max_length=160)
+    community: bool = False
+    not_made_by: str = Field(default="", max_length=128)
     no_app_from: str = Field(default="", max_length=128)
 
 
@@ -11968,6 +12068,8 @@ class TraceSpecialization(WireModel):
         "computer_use_setup",
         # A memory a save_memory step saved (G1): the Remembered chip, with Edit and (for a new one) Undo.
         "memory_saved",
+        # A memory an update_memory step rewrote (U92): a line only for what the person said nothing of.
+        "memory_updated",
         # Something a media_delete step deleted from a chat's Files: its card offers Undo while it still works.
         "file_deleted",
     ]
@@ -12047,6 +12149,9 @@ class TranscriptTraceItem(WireModel):
     specialization: TraceSpecialization | None = None
     # The app the tool belongs to, shown with its logo; absent for Row-Bot's own tools.
     app: TraceAppRef | None = None
+    # Who refused it, so nothing was done: the chat's Block, a policy, the person, a change after their yes, or a run
+    # with nobody to ask. Absent for a call that ran.
+    refused: TraceRefusal | None = None
 
 
 class TranscriptTraceGroup(WireModel):
@@ -12107,6 +12212,8 @@ class ConversationLinkView(WireModel):
     waits_on: str = Field(default="", max_length=240)
     # Told to stop, and its turn hasn't ended yet.
     stopping: bool = False
+    # It waits for its code folder, where another chat or a helper works now.
+    folder_wait: bool = False
     last: str = Field(default="", max_length=240)
     # Messages it hasn't read since before Row-Bot closed.
     waiting: int = Field(default=0, ge=0)
@@ -12699,6 +12806,8 @@ class ResourceView(WireModel):
     title: str = Field(max_length=256)
     resource_revision: str = Field(max_length=128)
     available: bool
+    # Changes when where or how a code folder's work writes does, never with its content or name (U113).
+    write_scope: str = Field(default="", max_length=64)
 
 
 class ActionReadiness(WireModel):
@@ -13795,6 +13904,8 @@ class PlanReview(WireModel):
     summary: str = Field(max_length=256)
     lines: list[Annotated[str, StringConstraints(max_length=256)]] = Field(max_length=8)
     items: list[PlanReviewItem] = Field(max_length=200)
+    # How many there are, when ITEMS leaves some out.
+    total: int | None = Field(default=None, ge=0)
     digest: str = Field(max_length=80)
 
 

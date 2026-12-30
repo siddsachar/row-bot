@@ -1125,11 +1125,11 @@ button.conversation-waiting-chip:hover {
   line-height: calc(20 * var(--text-px));
 }
 .activity-step[data-trace-status='failed'] .activity-step-verb,
-.activity-step[data-trace-status='blocked'] .activity-step-verb,
 .activity-step[data-trace-status='uncertain'] .activity-step-verb {
   color: var(--status-danger-text);
 }
 /* Denied or stopped: it never ran or finished, and it is no failure (B234). */
+.activity-step[data-trace-status='blocked'] .activity-step-verb,
 .activity-step[data-trace-status='cancelled'] .activity-step-verb {
   color: var(--text-secondary);
 }
@@ -2162,6 +2162,10 @@ button.conversation-waiting-chip:hover {
   display: grid;
   gap: 8px;
   margin-top: 12px;
+}
+/* An updated memory with nothing to say of it draws no card. */
+.transcript-cards:empty {
+  display: none;
 }
 /* What a reply made on the way (finals first): one quiet row under its steps,
    "12 working files", opened on demand. */
@@ -5618,6 +5622,28 @@ a.chat-document-name:hover {
   color: var(--text-muted);
   font-size: var(--text-12);
   white-space: nowrap;
+}
+/* Why it didn't go stands under its words and buttons, over the whole width. */
+.waiting-message-why {
+  flex: 1 1 100%;
+  order: 1;
+  padding-bottom: 4px;
+  color: var(--text-secondary);
+  font-size: var(--text-12);
+  overflow-wrap: anywhere;
+}
+.waiting-message-why p,
+.waiting-message-why ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.waiting-message-why strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.waiting-message-list:has(.waiting-message-why) {
+  max-height: 240px;
 }
 .waiting-message-actions {
   display: inline-flex;

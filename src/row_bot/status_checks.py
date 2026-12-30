@@ -513,6 +513,20 @@ def check_threads_db() -> CheckResult:
         return CheckResult("Threads DB", "error", str(exc), settings_tab="System")
 
 
+def check_restored_data() -> list[CheckResult]:
+    """Databases a restore by an earlier Row-Bot damaged (U108); no row while there is nothing to say."""
+    from row_bot import restored_data
+
+    try:
+        damage = restored_data.check()
+    except Exception:
+        logger.warning("The databases of the last restore couldn't be checked", exc_info=True)
+        damage = restored_data.found()
+    if damage is None:
+        return []
+    return [CheckResult("Restored data", "error", restored_data.words(damage), settings_tab="Storage")]
+
+
 def check_memory_index() -> CheckResult:
     """Whether memories can be searched by meaning, as Knowledge and Settings › Models say it: the cause first."""
     from row_bot.application.search_health import read_search_health
@@ -578,9 +592,12 @@ def check_tts() -> CheckResult:
 def check_wiki_vault() -> CheckResult:
     """Check Wiki Vault status — enabled, article count, and sync state."""
     try:
-        from row_bot.wiki_vault import is_enabled, get_vault_stats, check_vault_sync
+        from row_bot.wiki_vault import check_vault_sync, folder_is_away, get_vault_stats, is_enabled
         if not is_enabled():
             return CheckResult("Wiki Vault", "inactive", "Disabled", settings_tab="Memory & documents")
+        if folder_is_away():
+            return CheckResult("Wiki Vault", "warn", "Row-Bot can't find its folder",
+                               settings_tab="Memory & documents")
         stats = get_vault_stats()
         articles = stats.get("articles", 0)
         # Check for out-of-sync vault files
@@ -914,6 +931,7 @@ ALL_CHECKS = [
     check_client_build,
     check_disk_space,
     check_threads_db,
+    check_restored_data,
     check_memory_index,
     check_document_store,
     check_search_tools,
@@ -945,6 +963,7 @@ _RESULT_ORDER = {
     "Client build": 14.5,
     "Disk": 15,
     "Threads DB": 16,
+    "Restored data": 16.5,
     "Memory Index": 17,
     "Documents": 18,
     "Search": 19,
@@ -978,9 +997,9 @@ NETWORK_CHECKS = (
     check_network,
 )
 LOCAL_CHECKS = tuple(fn for fn in ALL_CHECKS if fn not in NETWORK_CHECKS)
-# Local checks slow enough (the vault is read file by file) to wait for a
+# Local checks slow enough (files or databases read whole) to wait for a
 # quiet moment when they run in the background.
-SLOW_CHECKS = (check_wiki_vault,)
+SLOW_CHECKS = (check_wiki_vault, check_restored_data)
 
 
 def _check_id(fn: Callable[[], CheckResult | list[CheckResult]], result: CheckResult) -> str:

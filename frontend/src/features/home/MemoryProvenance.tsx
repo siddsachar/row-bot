@@ -5,6 +5,7 @@ import type {
   KnowledgeMemoryProvenance,
   KnowledgeMemoryUse,
 } from '../../api/types';
+import { AppLink } from '../../ui/app-link';
 import { sourceWords } from './KnowledgeList';
 import { When } from './home-format';
 import './memory-provenance.css';
@@ -53,14 +54,19 @@ function OpenChat({
   )
     return <>“{name}”</>;
   return (
-    <button
-      type="button"
+    // A link, not a button: a long name breaks across lines like the words around it.
+    <AppLink
       className="knowledge-caption-action"
+      to={`/conversations/${encodeURIComponent(conversation.id)}`}
       aria-label={`Open the chat “${name}”`}
-      onClick={() => onOpenConversation(conversation.id)}
+      onClick={(event) => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+        event.preventDefault();
+        onOpenConversation(conversation.id);
+      }}
     >
       “{name}”
-    </button>
+    </AppLink>
   );
 }
 

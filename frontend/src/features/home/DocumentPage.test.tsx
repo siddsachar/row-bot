@@ -128,7 +128,21 @@ function show(
           : read,
     ),
   };
-  const editor = { open: vi.fn() };
+  const heard = new Set<() => void>();
+  let opened = false;
+  const window = (open: boolean) => {
+    opened = open;
+    heard.forEach((listener) => listener());
+  };
+  const editor = {
+    open: vi.fn(() => window(true)),
+    close: () => window(false),
+    selected: () => opened,
+    subscribe: (listener: () => void) => {
+      heard.add(listener);
+      return () => heard.delete(listener);
+    },
+  };
   const newChat = vi.fn();
   const onBack = vi.fn();
   const drawn = (now: typeof props) => (
@@ -179,13 +193,25 @@ it('shows what the document is, who read it, its summary, sections and facts', a
   fireEvent.click(screen.getByRole('button', { name: 'Open Grey heron' }));
   expect(editor.open).toHaveBeenCalledWith('heron');
   fireEvent.click(screen.getByRole('button', { name: 'Edit summary' }));
-  expect(editor.open).toHaveBeenCalledWith('hub');
+  expect(editor.open).toHaveBeenCalledWith('hub', 'Field guide.pdf');
   fireEvent.click(screen.getByRole('button', { name: 'Ask about this' }));
   expect(newChat).toHaveBeenCalledWith('', {
     documents: ['guide'],
   });
   fireEvent.click(screen.getByRole('button', { name: 'Documents' }));
   expect(onBack).toHaveBeenCalledOnce();
+});
+
+it('shows the summary as it was saved once its window closes', async () => {
+  let saved = 'A guide to birds.';
+  const { editor } = show(detail(), {}, () => detail({ summary: saved }));
+  expect(await screen.findByText('A guide to birds.')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Edit summary' }));
+  saved = 'A guide to the birds of the marsh.';
+  act(() => editor.close());
+  expect(
+    await screen.findByText('A guide to the birds of the marsh.'),
+  ).toBeVisible();
 });
 
 it('a document only made searchable is promised no summary', async () => {

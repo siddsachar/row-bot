@@ -206,7 +206,7 @@ it('keeps unavailable resources visible without querying their owners', async ()
   expect(runtime.inspector).not.toHaveBeenCalled();
 });
 
-it('keeps setup quiet and exposes a cancellable checkout wait', () => {
+it('keeps setup quiet, and says it waits for the code folder, with Stop', () => {
   const onAddResource = vi.fn();
   const onCancelWait = vi.fn();
   render(
@@ -238,7 +238,8 @@ it('keeps setup quiet and exposes a cancellable checkout wait', () => {
     screen.queryByText('No coding workspace or design is bound yet.'),
   ).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Add resource' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Cancel wait' }));
+  expect(screen.getByText(/^Waiting for the code folder/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
   expect(onAddResource).toHaveBeenCalledOnce();
   expect(onCancelWait).toHaveBeenCalledOnce();
 });

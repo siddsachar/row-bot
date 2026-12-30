@@ -41,6 +41,8 @@ Row-Bot doesn't test the endpoint first. It takes the endpoint at its word that 
 
 Pass the model's real window with `--context-window`. Without it, your own endpoint runs in a 32k window with a smaller tool set: only the core tools are loaded (files, shell, web, memory and tasks), and others, such as waiting for a long job, are only reachable through tool search.
 
+**Pictures.** Row-Bot can't tell whether your own endpoint's model takes images, so by default the agent never shows it any. If the model does, add `--sees-images`. The agent can then look at image files, pages in Row-Bot's browser and frames of a video. Row-Bot takes your word for it and sends no test request. Those pictures go only to your endpoint, even when a `--data-dir` folder has a Vision model or a backup model of its own.
+
 **A provider Row-Bot knows.** `--model` is `provider:model`, for example:
 
 - `ollama:qwen3:8b` (Ollama at `OLLAMA_HOST`);
@@ -66,14 +68,19 @@ Shell command checks, the sandbox and MCP safety work as in the app. Some action
 
 The trajectory and `summary.json` list each refused action.
 
+### Commits where Git has no name
+
+A fresh container often has no Git name and email, and Git then refuses to commit. In the app you can say which name to use. In a headless run nobody can, so when your task asks for a commit and you passed `--approval hands-off`, it makes that commit as `Row-Bot <row-bot@run.invalid>`, an address that can't belong to anyone. It doesn't change Git's settings, and a name Git already has is always used. The answer says so, and `summary.json` and the trajectory record it as `commit_identity`. To commit in your own name, set `user.name` and `user.email` in Git before the run.
+
 ### The text a run adds
 
-The model reads Row-Bot's normal prompts. A headless run adds one rule to its tool-use rules, for tasks from published AI benchmarks and evaluation sets only: it never looks the task's answer up. It doesn't open the benchmark's registry, hub or repository, fetch or reach the project's upstream (its source, fix or remote), search the machine for hidden tests or answers, dig git's unreachable objects for a fix, or search the web for the task's own identifiers. Installing declared dependencies, reading the repository's own files and git log, docs and library sources, and running the tests in its workspace are unaffected. The rule is about published benchmarks, not coursework or exams, and the app's chats, workflows and channels never get it. It changes four more lines, the ones that would otherwise send it to a person:
+The model reads Row-Bot's normal prompts. A headless run adds one rule to its tool-use rules, for tasks from published AI benchmarks and evaluation sets only: it never looks the task's answer up. It doesn't open the benchmark's registry, hub or repository, fetch or reach the project's upstream (its source, fix or remote), search the machine for hidden tests or answers, dig git's unreachable objects for a fix, or search the web for the task's own identifiers. Installing declared dependencies, reading the repository's own files and git log, docs and library sources, and running the tests in its workspace are unaffected. The rule is about published benchmarks, not coursework or exams, and the app's chats, workflows and channels never get it. It changes five more lines, the ones that would otherwise send it to a person:
 
 - the result of a refused action;
 - the answer to a question;
 - the wrap-up at the `--max-rounds` ceiling;
-- Row-Bot's own follow-up when a reply stopped on its next step.
+- Row-Bot's own follow-up when a reply stopped on its next step;
+- the result of a commit the task asks for, when Git has no name for it.
 
 `summary.json` and the trajectory's `agent.extra` record these lines as `harness_text`, with their SHA-256. A published result can then say exactly which harness text it ran with.
 
@@ -85,6 +92,7 @@ The model reads Row-Bot's normal prompts. A headless run adds one rule to its to
 | `--workspace DIR` | The folder the agent works in. File tools and the shell start here. The default is the current folder. |
 | `--model REF` | The model, as above. |
 | `--base-url URL`, `--api-style STYLE`, `--api-key-env NAME` | Your own endpoint, and the variable that holds its key. |
+| `--sees-images` | The model at `--base-url` takes images. Without it, the agent shows it none. |
 | `--context-window TOKENS` | The context window to work within. Older messages are trimmed or summarised to fit. |
 | `--max-output-tokens TOKENS` | The longest reply the model may write. |
 | `--reasoning-effort LEVEL` | The model's reasoning effort, where it has one (`low`, `medium`, `high`, ...). |
@@ -94,7 +102,7 @@ The model reads Row-Bot's normal prompts. A headless run adds one rule to its to
 | `--output-dir DIR` | Where the output files go. |
 | `--data-dir DIR` | A data folder to keep, instead of a throwaway one. |
 
-Every flag except `--task`, `--task-file`, `--workspace`, `--approval` and `--data-dir` can also come from an environment variable, `ROW_BOT_RUN_<FLAG>`. For example, `ROW_BOT_RUN_MODEL`, `ROW_BOT_RUN_BASE_URL`, `ROW_BOT_RUN_API_STYLE`, `ROW_BOT_RUN_API_KEY_ENV` or `ROW_BOT_RUN_CONTEXT_WINDOW`.
+Every flag except `--task`, `--task-file`, `--workspace`, `--approval` and `--data-dir` can also come from an environment variable, `ROW_BOT_RUN_<FLAG>`. For example, `ROW_BOT_RUN_MODEL`, `ROW_BOT_RUN_BASE_URL`, `ROW_BOT_RUN_API_STYLE`, `ROW_BOT_RUN_API_KEY_ENV` or `ROW_BOT_RUN_CONTEXT_WINDOW`. For `--sees-images`, set `ROW_BOT_RUN_SEES_IMAGES` to `yes` or `no`.
 
 With `--data-dir`, the run saves its endpoint, context window and workspace in that folder's settings.
 
@@ -106,10 +114,12 @@ With `--output-dir`, the folder gets:
 
 - **`trajectory.json`**: the conversation as an [ATIF](https://harborframework.com/docs/trajectory-format) trajectory, Harbor's Agent Trajectory Interchange Format. It has the task, each model reply with its reasoning and tool calls, each tool result tied to its call, and per-reply token counts. `final_metrics` totals every model call in the run, background ones included: prompt, completion and cached tokens, and the cost where the provider reports one.
 - **`answer.md`**: the final answer.
-- **`summary.json`**: the status, exit code and reason, the model and settings, refused actions, the token and cost totals by purpose, the harness text, and timings.
+- **`summary.json`**: the status, exit code and reason, the model and settings, refused actions, the stand-in name on a commit, if any, the token and cost totals by purpose, the harness text, and timings.
 - **`row-bot.log`**: the run's log.
 
-If the run is stopped from outside with SIGTERM, as a benchmark harness does at its time limit, it still writes these files with what it did so far, and exits with code `4`.
+If the run is stopped from outside with SIGTERM, as a benchmark harness does at its time limit, or with Ctrl+C (or Ctrl+Break on Windows), it still writes these files with what it did so far, and exits with code `4`. It ends the request or command it is waiting for and gives it 5 seconds to stop; a second signal skips that wait. No signal interrupts the writing itself, which may take 60 seconds at most.
+
+The trajectory, the answer and the summary are each written whole or not at all, `summary.json` last.
 
 ## Exit Codes
 
@@ -119,7 +129,7 @@ If the run is stopped from outside with SIGTERM, as a benchmark harness does at 
 | `1` | Row-Bot failed. See `row-bot.log`. |
 | `2` | The command line is wrong: a flag, the task file, or the key's variable. Nothing was run. |
 | `3` | Finished, but at least one action that needed approval was refused, so the answer may be incomplete. |
-| `4` | A budget ran out: `--timeout`, the `--max-rounds` ceiling, or a SIGTERM from outside. This code is also used when the turn stopped because it kept repeating the same action. |
+| `4` | A budget ran out: `--timeout`, the `--max-rounds` ceiling, or a stop from outside (SIGTERM, Ctrl+C). This code is also used when the turn stopped because it kept repeating the same action. |
 | `5` | The model endpoint failed: it was unreachable, refused the key, hit a rate limit, or the model can't run there. |
 
 ## Installing A Pinned Version On Plain Linux

@@ -11,6 +11,7 @@ import type { DocumentSummaryPage } from '../../api/types';
 import { Button, IconButton, Select, type Tone } from '../../ui/primitives';
 import { AppLink } from '../../ui/app-link';
 import { absoluteTime, relativeTime } from '../../ui/format';
+import { plural } from '../home/home-format';
 import { documentFailure } from './document-words';
 import { SavedCatalog, type SavedLoader } from '../settings/KnowledgeCatalog';
 
@@ -60,6 +61,16 @@ export function waitsForSearchModel(item: DocumentSummary) {
     item.record_state !== 'removed' &&
     SEARCH_MODEL_CODES.has(item.error_code ?? '')
   );
+}
+
+/** How many documents there are; what is only history in the list is told apart (U87). */
+function countWords(items: readonly DocumentSummary[]) {
+  const gone = items.filter(
+    (item) =>
+      item.record_state === 'removed' || item.status === 'skipped_duplicate',
+  ).length;
+  const there = plural(items.length - gone, 'document');
+  return gone ? `${there} · ${gone} removed or skipped` : there;
 }
 
 /** A row's state in a few words (section 3.3): Queued, Reading 12 of 41, Read in full… */
@@ -232,6 +243,7 @@ export default function DocumentsCatalog({
       load={observed}
       changes={changes}
       headless
+      count={countWords}
       description="Saved document and ingestion records."
       filter={(selected, change) => (
         <Select

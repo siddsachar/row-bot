@@ -44,6 +44,8 @@ from datetime import datetime, timedelta, timezone
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot import memory_backups, memory_switch, memory_traces, project_memory
 from row_bot.log_redaction import memory_logger, where_failed
+from row_bot.memory_statements import keeps_all, replaces
+from row_bot.prompts import from_an_example
 
 logger = memory_logger(__name__)
 
@@ -477,7 +479,8 @@ def _is_user(entity: dict) -> bool:
 def _active(entity: dict) -> bool:
     from row_bot.memory_evolution import get_properties, normalize_status
 
-    return normalize_status(get_properties(entity).get("status")) not in {"archived", "superseded"}
+    # One that waits for the person's review is theirs to decide on: no model reads it, and nothing changes it.
+    return normalize_status(get_properties(entity).get("status")) not in {"archived", "superseded", "needs_review"}
 
 
 def _is_lesson(entity: dict) -> bool:
@@ -643,6 +646,10 @@ def _supersede(older: dict, newer: dict, similarity: float) -> dict | None:
         return None  # Their document has joined or left a project since they were paired.
     if _changed_since(older) or _changed_since(newer):
         return None
+    if not replaces(older.get("description") or "", newer.get("description") or ""):
+        # The older one also says something the newer one doesn't: replacing it would hide that (U90).
+        _record_rejection("merge", _pair_key(older["id"], newer["id"]), _pair_evidence(older, newer))
+        return None
     old, new = memory_evolution.mark_superseded(
         older["id"], newer["id"], reason="A newer memory changes this one (Dream Cycle)", actor="dream_cycle")
     if not old or not new:
@@ -732,6 +739,10 @@ def _merge_entities(entity_a: dict, entity_b: dict) -> dict | None:
                 return None
         except Exception as exc:
             logger.warning("Dream merge LLM call failed: %s", exc)
+            return None
+        if not all(keeps_all(entity.get("description") or "", merged_desc) for entity in (survivor, duplicate)):
+            # The duplicate is deleted, so a text that lost part of either is not written: the two stay (U90).
+            _record_rejection("merge", _pair_key(survivor["id"], duplicate["id"]), _pair_evidence(survivor, duplicate))
             return None
 
     if not memory_switch.memory_on():
@@ -1079,14 +1090,15 @@ def _enrich_prompt(entity: dict, excerpts: list[str], scopes: project_memory.Sco
     """The enrichment prompt: the entity, its known relations and the conversation excerpts. A relation to a memory
     that not every chat recalling this one may recall is left out: the description could name it."""
     import row_bot.knowledge_graph as kg
+    from row_bot.memory_evolution import on_hold
     from row_bot.prompts import DREAM_ENRICH_PROMPT
 
     # Build relationship context so the LLM knows entity boundaries
     rel_lines = []
     scopes = scopes or project_memory.Scopes()
     try:
-        rels = [r for r in kg.get_relations(entity["id"])
-                if scopes.seen_wherever(entity, kg.get_entity(r["peer_id"]) or {})]
+        links = [(r, kg.get_entity(r["peer_id"]) or {}) for r in kg.get_relations(entity["id"])]
+        rels = [r for r, peer in links if scopes.seen_wherever(entity, peer) and not on_hold(peer)]
         for r in rels[:10]:
             arrow = "→" if r["direction"] == "outgoing" else "←"
             rel_lines.append(f"  {arrow} {r['relation_type']} → {r['peer_subject']}")
@@ -1138,9 +1150,10 @@ def _enrich_entity(
         logger.warning("Dream enrich LLM call failed: %s", exc)
         return None
 
-    # Safety: new description must be at least as long as the old one
+    # Safety: the new description says all the old one does, and nothing of the prompt's own examples
     old_desc = entity.get("description", "") or ""
-    if len(enriched) < len(old_desc):
+    if (len(enriched) < len(old_desc) or not keeps_all(old_desc, enriched)
+            or from_an_example(enriched, " ".join([entity.get("subject") or "", old_desc, *excerpts]))):
         turned_down()
         return None
 

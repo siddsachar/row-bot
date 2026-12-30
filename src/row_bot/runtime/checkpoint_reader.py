@@ -555,7 +555,7 @@ class BlobReader:
         from_editor: dict[str, str] | None = None
         held: list[dict[str, str]] = []
         kept_out: list[dict[str, str]] = []
-        approval_id = ""
+        approval_id = refused = ""
         chart_position, chart_label = None, ""
         if name == "ToolMessage" and "artifact" in fields:
             chart_position, chart_label = self.chart_artifact(fields["artifact"])
@@ -567,6 +567,7 @@ class BlobReader:
                     "platform_attachments",
                     "platform_media",
                     "platform_media_error",
+                    "platform_refused",
                     "platform_note",
                     "row_bot_ui",
                     "row_bot_turn_context",
@@ -647,6 +648,8 @@ class BlobReader:
                     candidate = self.text(metadata["platform_media_error"], 80)
                     if candidate in {"payload_too_large", "media_unavailable"}:
                         media_error = candidate
+                if "platform_refused" in metadata:
+                    refused = self.text(metadata["platform_refused"], 32)
         cut_short = name == "AIMessage" and "response_metadata" in fields and self.cut_short(fields["response_metadata"])
         # Only the personal model's answer says so: never a step that calls a tool (a stuck run's).
         answered_by = ("personal_model" if name == "AIMessage" and not note and not tool_ids and not tool_ids_lazy
@@ -656,7 +659,7 @@ class BlobReader:
                 "tool_call_ids": tool_ids, "tool_calls": tool_calls,
                 "tool_calls_position": None if note else fields.get("tool_calls"), "tool_ids_lazy": tool_ids_lazy,
                 "tool_call_id": self.text(fields["tool_call_id"]) if "tool_call_id" in fields else "",
-                "attachments": attachments, "media": media, "media_error": media_error, "note": note,
+                "attachments": attachments, "media": media, "media_error": media_error, "refused": refused, "note": note,
                 "mid_turn": mid_turn,
                 "linked_from": linked_from, "from_editor": from_editor, "held": held, "kept_out": kept_out,
                 "approval_id": approval_id, "chart_position": chart_position, "chart_label": chart_label,
@@ -877,6 +880,8 @@ class BlobReader:
             row["media"] = record["media"]
         if record.get("media_error"):
             row["media_error"] = record["media_error"]
+        if record.get("refused"):
+            row["refused"] = record["refused"]
         if record.get("note"):
             row["note"] = record["note"]
         if record.get("mid_turn"):

@@ -152,6 +152,10 @@ export function createWikiSettingsSession(
       }
       return undefined;
     },
+    inBrowser: async () => {
+      const found = await platform().discover();
+      return found.status === 'ok' && found.value.kind === 'browser';
+    },
     openFolder: (signal) => controller.openWikiFolder(signal),
     deleteNotes: (id) => controller.deleteWikiKeptNote(id),
   });
@@ -203,6 +207,8 @@ export interface WikiSettingsIO {
     signal: AbortSignal,
   ): Promise<{ status: 'opened' | 'unavailable' | 'not_found' | 'denied' }>;
   deleteNotes?(id: string): Promise<unknown>;
+  /** Row-Bot is open in a browser, which can't choose a folder. */
+  inBrowser?(): Promise<boolean>;
 }
 interface State {
   status: WikiStatus | null;
@@ -229,6 +235,7 @@ interface State {
   /** When Check vault sync last read the vault, so a check always shows. */
   checkedAt: string;
   copies: WikiCopies | null;
+  inBrowser: boolean;
 }
 const initial = (): State => ({
   status: null,
@@ -248,6 +255,7 @@ const initial = (): State => ({
   openStatus: '',
   checkedAt: '',
   copies: null,
+  inBrowser: false,
 });
 const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
@@ -277,6 +285,14 @@ export class WikiSettingsSession {
       if (copies && !signal.aborted) this.set({ copies });
     } catch {
       // Told the next time the page is opened.
+    }
+  };
+  /** So the page says where a folder is chosen before the person tries (U83). */
+  lookWhere = async () => {
+    try {
+      this.set({ inBrowser: (await this.io.inBrowser?.()) ?? false });
+    } catch {
+      // Pressing Change… says it.
     }
   };
   /** Delete one file of kept notes; what went wrong, or an empty text. */
@@ -566,7 +582,7 @@ const leftReasons: Record<LeftReason, string> = {
   details:
     'one of Row-Bot’s own properties was changed, and it can’t save that. Undo it, or add a property of your own.',
   unreadable:
-    'Row-Bot couldn’t read it. Check that the properties at the top and the title line are still there.',
+    'Row-Bot couldn’t read it. Check the title line and the properties at the top: a lost quote or colon is enough.',
   both_changed:
     'the memory changed in Row-Bot too. Use Resolve versions to choose one.',
   changed_meanwhile: 'it changed while Row-Bot was reading it. Sync it again.',
@@ -589,6 +605,7 @@ const labels: Record<WikiAction, string> = {
 function savedFolderLine(
   status: WikiStatus,
   snapshot: WikiSettingsSnapshot,
+  inBrowser: boolean,
 ): { words: string; tone: 'success' | 'warning' | 'neutral' } {
   if (snapshot.availability === 'unavailable')
     return { words: 'Wiki status is unavailable.', tone: 'neutral' };
@@ -596,13 +613,14 @@ function savedFolderLine(
     return { words: 'Off. Row-Bot writes nothing here.', tone: 'neutral' };
   if (status.availability === 'available')
     return {
-      words: waitingEdits(status),
+      words: waitingEdits(status, inBrowser),
       tone: status.conflicts ? 'warning' : 'success',
     };
   if (snapshot.path_state === 'missing')
     return {
       words:
-        'Row-Bot can’t find this folder. If it’s on a drive, connect it. If it moved, choose it with Change….',
+        'Row-Bot can’t find this folder, so it writes nothing there. If it’s on a drive, connect it. If it moved, choose it ' +
+        (inBrowser ? 'in the Row-Bot desktop app.' : 'with Change….'),
       tone: 'warning',
     };
   if (status.availability === 'scope_required')
@@ -616,7 +634,7 @@ function savedFolderLine(
   };
 }
 /** What waits for the person; how many articles there are is in the row above. */
-function waitingEdits({ edited, conflicts }: WikiStatus) {
+function waitingEdits({ edited, conflicts }: WikiStatus, inBrowser: boolean) {
   const edits = edited ?? 0;
   const reviews = conflicts ?? 0;
   if (!edits && !reviews) return 'No edits waiting.';
@@ -624,10 +642,10 @@ function waitingEdits({ edited, conflicts }: WikiStatus) {
     edits && plural(edits, 'edit'),
     reviews && plural(reviews, 'needs review', 'need review'),
   ].filter(Boolean);
-  return `${waiting.join(', ')}. To go through ${edits + reviews === 1 ? 'it' : 'them'}, choose this folder again with Change….`;
+  return `${waiting.join(', ')}. To go through ${edits + reviews === 1 ? 'it' : 'them'}, ${inBrowser ? 'use the Row-Bot desktop app' : 'choose this folder again with Change…'}.`;
 }
 const savedCounts = (status: WikiStatus) =>
-  `${status.articles} saved articles; ${status.edited} edits; ${status.conflicts} need review.`;
+  `${plural(status.articles ?? 0, 'saved article')}; ${plural(status.edited ?? 0, 'edit')}; ${plural(status.conflicts ?? 0, 'needs review', 'need review')}.`;
 
 function Versions({ article }: { article: WikiArticleReview }) {
   return (
@@ -671,6 +689,7 @@ export default function WikiSettings({
   useEffect(() => {
     if (!session.getSnapshot().status && !session.getSnapshot().busy)
       void session.load();
+    void session.lookWhere();
   }, [session]);
   // Read again after a sync: it may have put notes back.
   useEffect(() => {
@@ -691,7 +710,7 @@ export default function WikiSettings({
     state.status &&
     state.status.scope_id === null &&
     snapshot?.vault_path
-      ? savedFolderLine(state.status, snapshot)
+      ? savedFolderLine(state.status, snapshot, state.inBrowser)
       : null;
   const syncWords = state.busy
     ? 'Working…'
@@ -744,7 +763,9 @@ export default function WikiSettings({
         <p role="status">
           {phone
             ? 'To change this, use Row-Bot on your computer: it asks you to choose the folder first.'
-            : 'To change this, choose the folder with Change… first. That way Row-Bot writes only where you say.'}
+            : state.inBrowser
+              ? 'To change this, use the Row-Bot desktop app: it asks you to choose the folder first.'
+              : 'To change this, choose the folder with Change… first. That way Row-Bot writes only where you say.'}
         </p>
       )}
       {state.error && <p role="alert">{state.error}</p>}
@@ -918,6 +939,16 @@ export default function WikiSettings({
     // Settings › Memory & documents: one card, a switch, then the folder with Change…,
     // Open and a menu for Check sync and Rebuild (audit, Memory).
     const folder = state.authorizedFolder || snapshot?.vault_path || '';
+    // Why Rebuild can't be chosen now, in its own row (U83).
+    const cantRebuild = !state.enabled
+      ? 'Turn on Keep a Markdown copy first.'
+      : snapshot?.path_state === 'missing' && !state.authorizedFolder
+        ? 'Row-Bot can’t find the vault folder.'
+        : state.inBrowser || phone
+          ? 'Rebuild in the Row-Bot desktop app, on the computer it runs on.'
+          : state.status?.availability !== 'available'
+            ? 'Choose the vault folder with Change… first.'
+            : null;
     const vaultMenu = (
       <Menu
         label="More vault actions"
@@ -945,12 +976,10 @@ export default function WikiSettings({
           },
           {
             label: 'Rebuild vault files',
-            description: 'Writes Row-Bot’s files again; keeps your edits.',
+            description:
+              cantRebuild ?? 'Writes Row-Bot’s files again; keeps your edits.',
             onSelect: () => void session.start('wiki.rebuild'),
-            disabled:
-              locked ||
-              state.status?.availability !== 'available' ||
-              !state.enabled,
+            disabled: locked || cantRebuild !== null,
           },
         ]}
       >
@@ -974,7 +1003,7 @@ export default function WikiSettings({
           {snapshot && state.status && (
             <SettingsItem
               label="Keep a Markdown copy"
-              help={`${snapshot.articles.toLocaleString()} articles · ${snapshot.conversations.toLocaleString()} conversations`}
+              help={`${plural(snapshot.articles, 'article')} · ${plural(snapshot.conversations, 'conversation')}`}
               layout="inline"
               bind={false}
               control={
@@ -1007,7 +1036,9 @@ export default function WikiSettings({
               help={
                 state.authorizedFolder
                   ? 'Chosen just now. Use it as the wiki vault when ready.'
-                  : 'Where Row-Bot writes the articles.'
+                  : state.inBrowser
+                    ? 'Where Row-Bot writes the articles. You choose it in the Row-Bot desktop app.'
+                    : 'Where Row-Bot writes the articles.'
               }
               status={syncLine}
               layout="inline"
@@ -1020,7 +1051,7 @@ export default function WikiSettings({
                       {folder ? folderName(folder) : 'No folder chosen'}
                     </span>
                   </span>
-                  {session.canChooseVault() && (
+                  {session.canChooseVault() && !state.inBrowser && (
                     <Button
                       disabled={locked}
                       onClick={() => void session.chooseVault()}
@@ -1156,7 +1187,7 @@ function WikiTidyNotice({ tidy }: { tidy: WikiTidySummary }) {
       <Disclosure
         summary={
           <>
-            Tidied {tidy.tidied.toLocaleString()} articles ·{' '}
+            Tidied {plural(tidy.tidied, 'article')} ·{' '}
             <span className="settings-wiki-tidy-toggle">Show moved files</span>
           </>
         }

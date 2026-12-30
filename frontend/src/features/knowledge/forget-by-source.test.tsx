@@ -12,6 +12,7 @@ import type {
 import { RuntimeContext } from '../../runtime';
 import { OverlayProvider } from '../../ui/overlays';
 import { Menu } from '../../ui/primitives';
+import { MemorySavedCard } from '../shell/MemorySavedCard';
 import { useForgetChatMenu } from './forget-by-source';
 
 // A chat that has been on show for a while; `forget-copies-settle.test.tsx` has the wait.
@@ -241,7 +242,7 @@ it('a chat Row-Bot learned nothing from says so and asks nothing', async () => {
     }),
   );
   expect(
-    await screen.findByText('Row-Bot hasn’t learned anything from this chat.'),
+    await screen.findByText('Row-Bot has nothing to forget from this chat.'),
   ).toBeVisible();
   expect(screen.queryByRole('alertdialog')).toBeNull();
   expect(io.executeKnowledgeMaintenance).not.toHaveBeenCalled();
@@ -570,4 +571,63 @@ it('asks nothing when what stays in the vault can’t be read', async () => {
   expect(await within(dialog).findByRole('alert')).toBeVisible();
   expect(screen.queryByRole('alertdialog')).toBeNull();
   expect(io.deleteKnowledgeForgetCopy).not.toHaveBeenCalled();
+});
+
+it('a memory’s card in the open chat says Forgotten, and Remembered again after Undo, without a reload (U79)', async () => {
+  const io = controllerFor(review());
+  let exists = true;
+  const forget = io.executeKnowledgeMaintenance.getMockImplementation()!;
+  io.executeKnowledgeMaintenance.mockImplementation(async (command) => {
+    exists = false;
+    return forget(command);
+  });
+  const bringBack = io.undoKnowledgeForget.getMockImplementation()!;
+  io.undoKnowledgeForget.mockImplementation(async (command) => {
+    exists = true;
+    return bringBack(command);
+  });
+  const controller = Object.assign(io.controller, {
+    knowledgeEntityDetail: vi.fn(async () => ({
+      availability: exists ? 'available' : 'missing',
+      id: 'lock',
+      subject: 'Bicycle lock',
+      revision: REVISION,
+    })),
+  });
+  render(
+    <RuntimeContext.Provider
+      value={
+        { controller } as unknown as React.ContextType<typeof RuntimeContext>
+      }
+    >
+      <OverlayProvider>
+        <Chat />
+        <MemorySavedCard
+          memoryId="lock"
+          subject="Bicycle lock"
+          action="added"
+          messageId="message-a"
+          conversation="chat-a"
+        />
+      </OverlayProvider>
+    </RuntimeContext.Provider>,
+  );
+  const user = userEvent.setup();
+  await screen.findByRole('group', { name: 'Remembered: Bicycle lock' });
+  await user.click(screen.getByRole('button', { name: 'Chat menu' }));
+  await user.click(
+    await screen.findByRole('menuitem', {
+      name: 'Forget what Row-Bot learned from this chat…',
+    }),
+  );
+  await user.click(
+    await screen.findByRole('button', { name: 'Forget 7 memories' }),
+  );
+  await screen.findByRole('group', { name: 'Forgotten: Bicycle lock' });
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' })),
+  );
+  expect(
+    await screen.findByRole('group', { name: 'Remembered: Bicycle lock' }),
+  ).toBeVisible();
 });

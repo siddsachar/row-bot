@@ -31,6 +31,7 @@ function fixture() {
     retryCommand: vi.fn(),
     receipt: vi.fn(),
     refreshWorkspace: vi.fn().mockResolvedValue(undefined),
+    holdSends: vi.fn(),
   };
   const edit = artifactEdits(
     controller as unknown as ClientController,
@@ -66,6 +67,31 @@ it('captures the bound resource and revision without selecting another conversat
     expect.any(String),
   );
   expect(controller.refreshWorkspace).toHaveBeenCalledOnce();
+});
+
+it('holds a message until the edit is saved and its new version is read (U113)', async () => {
+  const { controller, edit } = fixture();
+  let saved!: (receipt: object) => void;
+  let read!: () => void;
+  controller.command.mockReturnValue(new Promise((done) => (saved = done)));
+  controller.refreshWorkspace.mockReturnValue(
+    new Promise<void>((done) => (read = done)),
+  );
+  const editing = edit(payload, 'resource-version');
+  expect(controller.holdSends).toHaveBeenCalledWith(
+    'chat',
+    expect.any(Promise),
+  );
+  let over = false;
+  void controller.holdSends.mock.calls[0][1].then(() => (over = true));
+  saved({ status: 'completed' });
+  await vi.waitFor(() =>
+    expect(controller.refreshWorkspace).toHaveBeenCalled(),
+  );
+  expect(over).toBe(false);
+  read();
+  await editing;
+  expect(over).toBe(true);
 });
 
 it.each(['down', 'reconnecting', 'opening'])(

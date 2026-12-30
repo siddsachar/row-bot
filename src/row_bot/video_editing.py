@@ -2212,10 +2212,11 @@ def build_plan(
     sounds: dict[str, str] | None = None,
     loudness: float | None = None,
     covers: dict[str, InputVideo] | None = None,
+    mute: bool = False,
 ) -> Plan:
     """One ffmpeg run that makes the whole edit's picture: arguments, filter graph and overlay pictures; and, for a
     video given sound, its mix (``Plan.mix``, at *loudness* LUFS, -14 by default), the run then writing
-    ``PICTURE``. *covers*: the b-roll its steps and scenes name (C4), by name.
+    ``PICTURE``. *covers*: the b-roll its steps and scenes name (C4), by name. *mute*: made with no sound at all.
 
     The overlay sheet, the graph file and the output are relative to the working folder ffmpeg runs in.
     """
@@ -2252,7 +2253,12 @@ def build_plan(
         audio = builder.label("a")  # The footage's own speech cleaned (C4), then brought to one loudness in the mix.
         builder.add(f"{builder.audio}{VOICE_CLEANUP}{audio}")
         builder.audio = audio
-    builder.mix(steps, sounds, LOUDNESS if loudness is None else loudness)
+    if mute:  # Its footage's own sound goes nowhere, and nothing is laid: the file has no sound at all.
+        if builder.audio:
+            builder.add(f"{builder.audio}anullsink")
+        builder.audio, builder.has_audio = None, False
+    else:
+        builder.mix(steps, sounds, LOUDNESS if loudness is None else loudness)
     mixed = builder.mixed
     if mixed is not None:
         output = PICTURE

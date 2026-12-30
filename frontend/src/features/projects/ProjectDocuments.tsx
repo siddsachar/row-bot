@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { FileText, Pin, X } from 'lucide-react';
 import type {
@@ -7,10 +16,18 @@ import type {
   ProjectView,
 } from '../../api/types';
 import { clientError } from '../../api/errors';
-import { useRuntime } from '../../runtime';
+import { lastKnown } from '../../api/behind-page';
+import { useClientState, useRuntime } from '../../runtime';
 import { useOverlay } from '../../ui/overlays';
 import { Button, IconButton, ListSkeleton } from '../../ui/primitives';
 import { KnowledgePicker } from './KnowledgePicker';
+import { selectBatch, useAddAndRead } from '../knowledge/add-and-read';
+import { useDocumentSettings } from '../knowledge/document-settings';
+import {
+  DocumentProcessingPanel,
+  type DocumentProcessingOwner,
+} from '../knowledge/DocumentProcessingPanel';
+import { DocumentModelSetting } from '../settings/SettingsSnapshotPanels';
 import {
   DocumentUploadPanel,
   type DocumentUploadOwner,
@@ -27,7 +44,12 @@ const STOP_HINT = 'Stop always including: search it like the others instead.';
  * Knowledge or uploaded (through Knowledge's own upload and its review).
  */
 export function ProjectDocuments({ project }: { project: ProjectView }) {
-  const { controller, documentUploadOwner } = useRuntime();
+  const {
+    controller,
+    documentUploadOwner,
+    documentQueueOwner,
+    documentProcessingOwner,
+  } = useRuntime();
   const overlay = useOverlay();
   const navigate = useNavigate();
   const headingId = useId();
@@ -53,6 +75,40 @@ export function ProjectDocuments({ project }: { project: ProjectView }) {
   // (projects-store). Not on the live update itself, which also comes when this
   // project is deleted, before its page is gone.
   useEffect(() => read(), [read, project]);
+  // Reading that was just started, and one that ends, show here by themselves.
+  const processing = documentProcessingOwner?.get();
+  const readAgain = useEffectEvent(read);
+  useEffect(() => {
+    if (!processing) return;
+    let started = processing.getSnapshot().receipt?.command_id;
+    return processing.subscribe(() => {
+      const { receipt } = processing.getSnapshot();
+      if (receipt?.status !== 'completed' || receipt.command_id === started)
+        return;
+      started = receipt.command_id;
+      readAgain();
+    });
+  }, [processing]);
+  const reading = list?.items.some((item) => item.state === 'reading');
+  useEffect(() => {
+    if (!reading) return;
+    const timer = setInterval(read, 5000);
+    return () => clearInterval(timer);
+  }, [reading, read]);
+  // Held here, not in the upload's dialog: closing that doesn't call it off.
+  const addAndRead = useAddAndRead(
+    documentQueueOwner?.get(),
+    processing,
+    (batch) => {
+      if (!processing) return;
+      try {
+        selectBatch(processing, batch);
+      } catch {
+        return; // Another one is just being started: this one waits, as its row says.
+      }
+      void processing.review().catch(() => undefined);
+    },
+  );
   /** A change: the list it returns is shown; a refusal is said in the card. */
   const change = async (operation: () => Promise<ProjectDocumentList>) => {
     const mine = ++ticket.current;
@@ -97,7 +153,8 @@ export function ProjectDocuments({ project }: { project: ProjectView }) {
       content: (
         <ProjectUpload
           owner={owner}
-          memoryOff={list?.memory_off}
+          processing={documentQueueOwner?.get() && processing}
+          onAddAndRead={addAndRead}
           onUploaded={async (ids) => {
             try {
               const next = await controller.addProjectDocuments(
@@ -273,16 +330,30 @@ function ProjectUpload({
   owner,
   onUploaded,
   onView,
-  memoryOff,
+  processing,
+  onAddAndRead,
 }: {
   owner: DocumentUploadOwner;
-  memoryOff?: boolean;
+  processing?: DocumentProcessingOwner;
+  onAddAndRead: (batchId: string, mayRead: boolean) => void;
   /** Adds the uploaded documents to the project; what went wrong, or ''. */
   onUploaded: (ids: string[]) => Promise<string>;
   onView: () => void;
 }) {
   const { session } = owner;
   const [problem, setProblem] = useState('');
+  const settings = useDocumentSettings();
+  const models =
+    lastKnown(useClientState('handshake', 'lastHandshake'))?.models ?? [];
+  const modelControl = settings.documents && settings.mutation && (
+    <DocumentModelSetting
+      snapshot={settings.documents}
+      mutation={settings.mutation}
+      models={models}
+    />
+  );
+  // The upload this dialog asked to be read: another one's review isn't shown here.
+  const [asked, setAsked] = useState('');
   const uploaded = useRef(onUploaded);
   useEffect(() => {
     uploaded.current = onUploaded;
@@ -319,13 +390,58 @@ function ProjectUpload({
       <DocumentUploadPanel
         owner={owner}
         onView={onView}
-        memoryOff={memoryOff}
+        memoryOff={settings.memoryOff}
+        modelControl={modelControl}
+        onAddAndProcess={
+          processing &&
+          ((id) => {
+            setAsked(id);
+            onAddAndRead(id, !settings.memoryOff);
+          })
+        }
       />
+      {processing && asked && (
+        <Reading
+          owner={processing}
+          batchId={asked}
+          model={settings.documents?.processing_model ?? ''}
+          modelControl={models.some((model) => model.available) && modelControl}
+        />
+      )}
       {problem && (
         <p className="project-error" role="alert">
           {problem}
         </p>
       )}
     </>
+  );
+}
+
+/** How the upload is read, or the one question before a cloud model gets it. */
+function Reading({
+  owner,
+  batchId,
+  model,
+  modelControl,
+}: {
+  owner: DocumentProcessingOwner;
+  batchId: string;
+  model: string;
+  modelControl: ReactNode;
+}) {
+  const state = useSyncExternalStore(owner.subscribe, owner.getSnapshot);
+  if (state.selection?.batchId !== batchId) return null;
+  if (state.receipt?.status === 'completed')
+    return (
+      <p role="status" className="project-hint">
+        Row-Bot is working on it. You can close this.
+      </p>
+    );
+  return (
+    <DocumentProcessingPanel
+      owner={owner}
+      model={model}
+      modelControl={modelControl}
+    />
   );
 }

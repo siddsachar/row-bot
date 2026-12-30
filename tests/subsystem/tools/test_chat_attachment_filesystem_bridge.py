@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import re
+import struct
 import sys
 from types import SimpleNamespace
 
@@ -230,24 +231,40 @@ def test_workspace_read_file_reads_xlsx_when_dependency_available(tmp_path, monk
     assert "b" in result
 
 
-def test_workspace_read_file_reads_xls_when_dependency_available(tmp_path, monkeypatch):
-    pytest.importorskip("xlrd")
-    pytest.importorskip("xlwt")
-    import pandas as pd
+def _old_excel_file(*rows) -> bytes:
+    """An .xls file as Excel 2.1 wrote it, the one kind simple enough to write by hand: a record for each cell."""
+    def record(kind: int, data: bytes) -> bytes:
+        return struct.pack("<HH", kind, len(data)) + data
 
+    cells = b""
+    for row, values in enumerate(rows):
+        for column, value in enumerate(values):
+            at = struct.pack("<HH3x", row, column)
+            if isinstance(value, str):
+                cells += record(4, at + bytes([len(value)]) + value.encode("cp1252"))
+            else:
+                cells += record(3, at + struct.pack("<d", value))
+    return record(9, struct.pack("<HH", 7, 16)) + record(66, struct.pack("<H", 1252)) + cells + record(10, b"")
+
+
+def test_an_old_excel_file_is_read_and_charted(tmp_path, monkeypatch):
     workspace = _set_workspace(tmp_path, monkeypatch)
     from row_bot.tools.filesystem_tool import _make_pdf_aware_read_tool
     received = workspace / "Received Files"
     received.mkdir(parents=True)
     path = received / "legacy.xls"
-    with pd.ExcelWriter(path, engine="xlwt") as writer:
-        pd.DataFrame({"a": [1], "b": [2]}).to_excel(writer, index=False)
+    path.write_bytes(_old_excel_file(["Café", "Cups", "Price"], ["Nørrebro", 12, 3.5], ["Østerbro", 7, 4]))
 
     result = _make_pdf_aware_read_tool(str(workspace)).invoke({"file_path": "Received Files/legacy.xls"})
 
-    assert "legacy.xls" in result
-    assert "a" in result
-    assert "b" in result
+    assert "2 rows × 3 columns" in result
+    assert {"Café,Cups,Price", "Nørrebro,12,3.5", "Østerbro,7,4"} <= set(result.splitlines())
+
+    from row_bot.tools.chart_tool import _create_chart
+
+    chart = _create_chart("bar", "Received Files/legacy.xls", x_column="Café", y_column="Cups")
+
+    assert "Chart created" in chart and "(2 data points)" in chart, chart
 
 
 def test_transcript_reload_strips_hidden_attachment_context():

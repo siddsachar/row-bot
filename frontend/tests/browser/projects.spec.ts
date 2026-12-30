@@ -235,6 +235,15 @@ test('a project is made from the sidebar, holds its chats and instructions, and 
   await runThem.click();
   await expect(composer(page)).toBeVisible();
   await expect(crumb).toBeVisible();
+  // The new chat says what it is for.
+  await expect(
+    page.getByRole('heading', { name: 'What should get done in Writing?' }),
+  ).toBeVisible();
+  await page.mouse.move(640, 890);
+  await views(page, info, 'project-coordinator-new');
+  await resize(page, PHONE);
+  await views(page, info, 'project-coordinator-new-phone');
+  await resize(page, DESKTOP);
   await crumb.click();
   await expect(page).toHaveURL(projectUrl);
   await expect(chats.getByRole('link').first()).toContainText(
@@ -259,7 +268,9 @@ test('a project is made from the sidebar, holds its chats and instructions, and 
       const response = await route.fetch();
       const body = await response.json();
       for (const item of body.items ?? []) {
-        if (item.title === 'Essay outline') item.activity_state = 'active';
+        // It works, and only waits for the code folder now.
+        if (item.title === 'Essay outline')
+          Object.assign(item, { activity_state: 'active', folder_wait: true });
         if (item.title === 'Tides essay notes')
           item.activity_state = 'attention';
       }
@@ -279,6 +290,9 @@ test('a project is made from the sidebar, holds its chats and instructions, and 
     chats.getByRole('button', { name: 'Continue now', exact: true }),
   ).toBeVisible();
   await expect(
+    chats.getByRole('link', { name: /^Essay outline.*Waiting for the folder/ }),
+  ).toBeVisible();
+  await expect(
     chats.getByRole('button', { name: 'Stop Essay outline', exact: true }),
   ).toBeVisible();
   await expect(
@@ -296,10 +310,65 @@ test('a project is made from the sidebar, holds its chats and instructions, and 
   await views(page, info, 'project-board-live-phone');
   await resize(page, DESKTOP);
   await page.unrouteAll({ behavior: 'wait' });
+
+  // One that was stopped and one that didn't finish say so, beside their time.
+  await page.route(
+    (url) =>
+      url.pathname.endsWith('/conversations') &&
+      Boolean(url.searchParams.get('project')),
+    async (route) => {
+      const response = await route.fetch();
+      const body = await response.json();
+      for (const item of body.items ?? []) {
+        if (item.title === 'Essay outline') item.last_turn = 'stopped';
+        if (item.title === 'Tides essay notes') item.last_turn = 'failed';
+      }
+      await route.fulfill({ response, json: body });
+    },
+  );
+  await page.reload();
+  await expect(
+    chats.getByRole('link', { name: /^Essay outline.*Stopped/ }),
+  ).toBeVisible();
+  await expect(
+    chats.getByRole('link', { name: /^Tides essay notes.*Didn't finish/ }),
+  ).toBeVisible();
+  await page.mouse.move(640, 890);
+  await views(page, info, 'project-board-ended');
+  await resize(page, PHONE);
+  await views(page, info, 'project-board-ended-phone');
+  await resize(page, DESKTOP);
+  await page.unrouteAll({ behavior: 'wait' });
   await page.reload();
   await expect(chats.getByRole('link').first()).toContainText(
     'Writing coordinatorRuns the other chats',
   );
+
+  // Upload reads what it adds in one press; nothing is sent here.
+  await page.getByRole('button', { name: 'Upload', exact: true }).click();
+  const upload = page.getByRole('dialog', { name: 'Upload documents' });
+  await upload.getByLabel('Choose documents').setInputFiles({
+    name: 'Tide tables.md',
+    mimeType: 'text/markdown',
+    buffer: Buffer.from('High water at four.'),
+  });
+  await expect(
+    upload.getByRole('button', { name: 'Add and read', exact: true }),
+  ).toBeVisible();
+  await views(page, info, 'project-upload');
+  await resize(page, PHONE);
+  await views(page, info, 'project-upload-phone');
+  await resize(page, DESKTOP);
+  await upload.getByRole('button', { name: /^Don't add/ }).click();
+  await page.keyboard.press('Escape');
+  await expect(upload).toHaveCount(0);
+
+  // Its Search opens the Library's box, ready to type in.
+  await chats.getByRole('button', { name: /^Search Writing/ }).click();
+  await expect(
+    page.getByRole('searchbox', { name: 'Search Writing' }),
+  ).toBeFocused();
+  await page.goto(projectUrl);
 
   // Delete: the chats move out and stay, unless asked; Undo brings it back.
   await page
@@ -412,6 +481,15 @@ test('a project’s starting settings are set in its card, and a chat starts in 
     page.getByRole('button', { name: /^Approvals: Ask/ }),
   ).toBeVisible();
 
+  const saved = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname.endsWith('/draft') &&
+      response.request().method() !== 'GET' &&
+      response.ok(),
+  );
+  await composer(page).fill('When do the beans go in?');
+  await saved;
+
   // New chat ▾ asks which project.
   await nav
     .getByRole('button', { name: 'New chat options', exact: true })
@@ -438,6 +516,7 @@ test('a project’s starting settings are set in its card, and a chat starts in 
   ).toBeVisible();
   await expect(composer(page)).toBeVisible();
 
+  // The chat with something written in it is on Garden's page, also after a reload.
   await page.goto(projectUrl);
   await expect(
     page.getByRole('region', { name: 'Chats' }).getByRole('listitem'),

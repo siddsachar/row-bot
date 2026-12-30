@@ -8,7 +8,7 @@ import {
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Check, ChevronRight, MoreHorizontal } from 'lucide-react';
 import type { ProactiveMomentView } from '../../api/types';
-import { relativeTime } from '../../ui/format';
+import { parseTimestamp, relativeTime } from '../../ui/format';
 import { SafeInlineMarkdown } from '../shell/chat-parity-markdown';
 import {
   IconButton,
@@ -28,15 +28,24 @@ import {
   dayTitle,
   daysAhead,
   groupMoments,
-  momentTime,
   preparedWords,
 } from './words';
 import './proactive.css';
 
-/** "in 8 minutes" (to the meeting, or when it's due), or how long it has waited. */
+/**
+ * "in 8 minutes" to the meeting, "in 3 days" to the birthday, or how long the
+ * moment has waited. Never when the moment itself was due: that is Row-Bot's
+ * own timing, and Not now moves it (U98).
+ */
 function timeWords(moment: ProactiveMomentView, now: Date): string {
-  const due = momentTime(moment);
-  if (due && due.getTime() > now.getTime()) return relativeTime(due, now);
+  const starts = parseTimestamp(moment.starts_at);
+  if (starts && moment.kind === 'date')
+    return new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' }).format(
+      daysAhead(starts, now),
+      'day',
+    );
+  if (starts && starts.getTime() > now.getTime())
+    return relativeTime(starts, now);
   const at = moment.shown_at || moment.created_at;
   return at ? relativeTime(at, now) : '';
 }
@@ -411,7 +420,7 @@ export default function ForYou({
               <MoreHorizontal size={15} aria-hidden />
             </Menu>
           </div>
-          {lines.length > 0 && (
+          {lines.length > 0 ? (
             <ul className="proactive-brief-lines">
               {lines.map((line, index) => (
                 <li key={index}>
@@ -419,6 +428,8 @@ export default function ForYou({
                 </li>
               ))}
             </ul>
+          ) : (
+            <p className="proactive-brief-lines">Nothing needs you today.</p>
           )}
         </div>
       )}
