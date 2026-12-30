@@ -202,6 +202,8 @@ class ChatOllamaCloud(BaseChatModel):
                         payload = json.loads(str(line))
                     except json.JSONDecodeError:
                         continue
+                    if isinstance(payload, dict) and payload.get("error"):  # Sent as a line once the answer began.
+                        raise RuntimeError(f"Ollama Cloud broke the reply off. Details: {str(payload['error'])[:300]}")
                     if isinstance(payload, dict):
                         yield payload
         except Exception:

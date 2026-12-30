@@ -23,6 +23,8 @@ def test_a_reply_cut_off_at_the_output_limit_is_marked_in_the_transcript(service
         "finished": ({"stop_reason": "end_turn"}, False),
         "filtered": ({"status": "incomplete", "incomplete_details": None}, False),
         "no-metadata": ({}, False),
+        # The words before a tool call that was cut off are whole, and the turn went on.
+        "cut-call": ({"stop_reason": "max_tokens", "row_bot_cut_call": True}, False),
     }
     conversation = threads.create_thread("Long answers", seed_default_skills=False)
     messages = []
