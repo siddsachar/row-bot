@@ -52,7 +52,7 @@ import threading
 import networkx as nx
 import numpy as np
 
-from row_bot import kept_copies, memory_traces, sqlite_cleanup
+from row_bot import kept_copies, memory_origins, memory_traces, sqlite_cleanup
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.log_redaction import memory_logger
 
@@ -2619,6 +2619,9 @@ def is_the_person(entity: dict) -> bool:
 # is no single source's, so it never goes with one (versions before 5.6 kept naming the first).
 SHARED_RECORD = ("(updated_at<>created_at AND (lower(trim(subject))='user'"
                   " OR ','||replace(lower(aliases),' ','')||',' LIKE '%,user,%'))")
+#: The facts that go with a document (``document:<id>``, given twice), forgotten or removed: only it taught them.
+DOCUMENT_ALONE = (f"(source=? AND {memory_origins.ALONE} AND NOT {memory_origins.DOCUMENT_ENTRY}"
+                  f" AND NOT {SHARED_RECORD})")
 
 
 def joined_text(said: str, more: str) -> str:
@@ -2642,6 +2645,16 @@ def _joined_source(held: str, new: str) -> str:
     if is_google_source(held) and is_google_source(new):
         return merged_source(held, new)
     return "live" if goes_with_its_source(new) else new
+
+
+def merged_memory_source(kept: dict, folded: dict) -> str | None:
+    """The source of a memory another is folded into, None when it stays as it is. One known only from Google stops
+    being so once anything else is in it: disconnecting Google never takes that."""
+    from row_bot.google_content import is_google_source
+
+    held = str(kept.get("source") or "")
+    source = _joined_source(held, str(folded.get("source") or "")) if is_google_source(held) else held
+    return None if source == held else source
 
 
 def save_entity(
@@ -2694,7 +2707,7 @@ def save_entity(
 
     entity_id = entity_id or uuid.uuid4().hex[:12]
     now = datetime.now().isoformat()
-    props_json = json.dumps(properties or {})
+    props_json = json.dumps(memory_origins.first(source.strip(), properties))
 
     conn = _get_conn()
     _subject = _sanitize_text(subject.strip())
@@ -2740,9 +2753,12 @@ def save_entity(
                 if new_desc and new_desc.lower() not in old_desc.lower():
                     merged = joined_text(old_desc, new_desc)
                 entity_id = current["id"]
-                conn.execute("UPDATE entities SET description=?,entity_type='person',source=?,updated_at=? WHERE id=?",
+                told = memory_origins.after(dict(current), None, text_changed=merged != old_desc,
+                                            origin=memory_origins.of_new(source.strip(), properties))
+                conn.execute("UPDATE entities SET description=?,entity_type='person',source=?,updated_at=?,"
+                             "properties=? WHERE id=?",
                              (_sanitize_text(merged.strip()), _joined_source(current["source"] or "", source.strip()),
-                              now, entity_id))
+                              now, current["properties"] if told is None else json.dumps(told), entity_id))
                 row = conn.execute("SELECT * FROM entities WHERE id=?", (entity_id,)).fetchone()
         if row is None:
             conn.execute(
@@ -2808,12 +2824,15 @@ def update_entity(
     expected_updated_at: str | None = None,
     expected_entity: dict | None = None,
     validate: Callable[[], None] | None = None,
+    origin: str | Iterable[str] | None = None,
 ) -> dict | None:
     """Update an existing entity's fields.
 
     Only ``description`` is required (None keeps the text as it is at the write).  Pass other kwargs to update
     those fields as well. Returns None if missing or an optional revision/snapshot
     changed. The full snapshot also protects properties updated without a timestamp.
+    ``origin`` is whose words the change brings (``memory_origins``): a new text that doesn't say counts as nobody's
+    the memory could be forgotten with.
     The person's own record keeps "User" among its names whatever it is renamed to, so there is never a second one.
     """
     now = datetime.now().isoformat()
@@ -2844,29 +2863,38 @@ def update_entity(
     if tags is not None:
         fields.append("tags = ?")
         params.append(_sanitize_text(tags.strip()))
-    if properties is not None:
-        fields.append("properties = ?")
-        params.append(json.dumps(properties))
     if source is not None:
         fields.append("source = ?")
         params.append(source.strip())
 
-    params.append(entity_id)
-    revision_clause = ""
-    if expected_updated_at is not None:
-        revision_clause = " AND updated_at = ?"
-        params.append(expected_updated_at)
+    revision_clause = " AND updated_at = ?" if expected_updated_at is not None else ""
     conn = _get_conn()
     try:
-        if expected_entity is not None or validate is not None:
-            conn.execute("BEGIN IMMEDIATE")
+        # Read and written as one: what the memory was learned from is worked out from the row it changes.
+        conn.execute("BEGIN IMMEDIATE")
         if validate is not None:
             validate()
         if expected_entity is not None:
             current = conn.execute("SELECT * FROM entities WHERE id = ?", (entity_id,)).fetchone()
             if current is None or dict(current) != expected_entity:
                 return None
-        said = conn.execute("SELECT description FROM entities WHERE id = ?", (entity_id,)).fetchone()
+        before = conn.execute("SELECT * FROM entities WHERE id = ?", (entity_id,)).fetchone()
+        if before is None:
+            return None
+        said = before["description"] or ""
+        told = memory_origins.after(
+            dict(before), properties, origin=origin,
+            text_changed=description is not None and _sanitize_text(description.strip()) != said)
+        if subject is not None:
+            called = memory_origins.renamed(dict(before), _sanitize_text(subject.strip()),
+                                            properties if told is None else told, origin)
+            told = told if called is None else called
+        if told is not None or properties is not None:
+            fields.append("properties = ?")
+            params.append(json.dumps(properties if told is None else told))
+        params.append(entity_id)
+        if expected_updated_at is not None:
+            params.append(expected_updated_at)
         cur = conn.execute(
             f"UPDATE entities SET {', '.join(fields)} WHERE id = ?{revision_clause}",
             params,
@@ -2884,10 +2912,10 @@ def update_entity(
 
     if row:
         entity = dict(row)
-        if description is not None and said is not None:
+        if description is not None:
             from row_bot import earlier_texts, unasked_changes
 
-            earlier_texts.changed(entity_id, said[0] or "", entity["description"] or "")
+            earlier_texts.changed(entity_id, said, entity["description"] or "")
             unasked_changes.changed(entity)
         _upsert_fts_entity(entity)
         if not _skip_reindex:
@@ -2918,7 +2946,7 @@ def update_entity_properties_pair(first: tuple[dict, dict], second: tuple[dict, 
             if validate is not None:
                 validate()
             conn.execute("UPDATE entities SET properties=?,updated_at=? WHERE id=?",
-                         (json.dumps(props), now, expected["id"]))
+                         (json.dumps(memory_origins.same_text(expected, props)), now, expected["id"]))
         rows = tuple(dict(conn.execute("SELECT * FROM entities WHERE id=?", (expected["id"],)).fetchone())
                      for expected, _props in pairs)
         if validate is not None:
@@ -3323,6 +3351,45 @@ def _held_path(hold_id: str) -> pathlib.Path | None:
     return None
 
 
+def _release_replaced(conn: sqlite3.Connection, gone: Collection[str]) -> list[dict[str, Any]]:
+    """The memories that only the *gone* ones replaced are in use again, or point to what replaced those: nothing
+    stays hidden behind a memory that isn't there. In the caller's transaction; what each was, for an Undo."""
+    from row_bot import memory_evolution
+
+    released = []
+    for row, successor in memory_evolution.left_replaced(conn, gone):
+        properties = memory_evolution.get_properties(row)
+        kept = memory_origins.same_text(row, memory_evolution.released_properties(row, successor))
+        was = {key: properties.get(key) for key in ("status", "superseded_by", "evolution_reason")}
+        now = datetime.now().isoformat()
+        conn.execute("UPDATE entities SET properties=?,updated_at=? WHERE id=?",
+                     (json.dumps(kept), now, row["id"]))
+        released.append({"id": row["id"], "was": was, "updated_at": now})
+    return released
+
+
+def _released(released: list[dict[str, Any]], *, source: str) -> None:
+    """After the commit: search, the vault and the history learn that these are in use again. What was to go is gone
+    already, so none of it fails that."""
+    from row_bot import memory_evolution
+
+    for item in released:
+        entity = get_entity(item["id"])
+        if entity is None:
+            continue
+        try:
+            _upsert_fts_entity(entity)
+            if not _skip_reindex:
+                _upsert_index(entity["id"])
+            _wiki_export_entity(entity)
+            memory_evolution.append_journal(
+                "set_status", entity_id=entity["id"], actor="system", source=source, old_status="superseded",
+                reason="The memory that replaced it was removed",
+                new_status=memory_evolution.get_properties(entity).get("status"))
+        except Exception as error:
+            logger.warning("A memory in use again couldn't be listed for search (%s)", type(error).__name__)
+
+
 def forget_reviewed_source(kind: str, source_id: str, *, selection_revision: str, hold_id: str,
                            validate: Callable[[], None]) -> dict[str, Any]:
     """Forget what Row-Bot learned from one chat or one document, exactly as reviewed (5.6 F2).
@@ -3351,9 +3418,10 @@ def forget_reviewed_source(kind: str, source_id: str, *, selection_revision: str
         recall = {str(row[0]): str(row[1]) for row in conn.execute(
             f"SELECT entity_id, recalled_at FROM knowledge_recall_stamps WHERE entity_id IN ({marks})", ids)
         } if ids and _has_table(conn, "knowledge_recall_stamps") else {}
+        released = _release_replaced(conn, ids)
         now = kept_copies.now()
         kept_copies.write(path, {
-            "schema_version": 1, "hold_id": hold_id, "kind": kind, "source_id": source_id,
+            "schema_version": 1, "hold_id": hold_id, "kind": kind, "source_id": source_id, "released": released,
             "forgotten_at": now, "undo_until": now + kept_copies.KEEP_SECONDS, "status": "held",
             "entity_count": len(selection.entities), "link_count": len(selection.links),
             "entities": list(selection.entities), "relations": [*attached, *selection.links], "recall": recall,
@@ -3375,6 +3443,7 @@ def forget_reviewed_source(kind: str, source_id: str, *, selection_revision: str
     _memories_deleted(captured)
     unasked_changes.source_gone(source_id)
     cleanup = _cleanup_deleted(captured)
+    _released(released, source=f"{kind}:{source_id}")
     try:
         from row_bot import memory_evolution
 
@@ -3427,6 +3496,7 @@ def bring_back_forgotten(hold_id: str, *, validate: Callable[[], None] | None = 
     # A forgotten memory that is in the store came back before: what it says now stays.
     restore_entities(entities, held.get("relations") or [], recall=held.get("recall") or {}, keep_existing=True,
                      validate=validate)
+    _replace_again(held.get("released") or [])
     # Brought back, the memories are in the store again: the copy keeps only a note, so a second Undo is once.
     try:
         kept_copies.write(path, {
@@ -3444,6 +3514,24 @@ def bring_back_forgotten(hold_id: str, *, validate: Callable[[], None] | None = 
     except Exception:
         logger.debug("The undo couldn't be journaled", exc_info=True)
     return {"status": "restored", "restored_count": len(entities)}
+
+
+def _replace_again(released: list[dict[str, Any]]) -> None:
+    """An Undo: the memories the forget put in use again are replaced as before, unless something changed them since."""
+    from row_bot import memory_evolution
+
+    for item in released:
+        entity = get_entity(str(item.get("id") or ""))
+        was = item.get("was")
+        if entity is None or entity["updated_at"] != item.get("updated_at") or not isinstance(was, dict):
+            continue
+        properties = memory_evolution.get_properties(entity)
+        for key, value in was.items():
+            if value is None:
+                properties.pop(key, None)
+            else:
+                properties[key] = value
+        update_entity(entity["id"], None, properties=properties, expected_updated_at=entity["updated_at"])
 
 
 def forgotten_copies(kind: str, source_id: str) -> list[dict[str, Any]]:
@@ -3537,7 +3625,9 @@ def delete_entities_by_source(source: str, *, retry_entities: list[dict] | None 
                               validate: Callable[[], None] | None = None) -> int:
     """Delete all entities (and their relations via FK CASCADE) matching *source*.
 
-    Re-syncs the NetworkX graph and rebuilds the vector index once at the end.
+    Of a document's memories only those go that forgetting it takes (``DOCUMENT_ALONE``), and its own entry; the
+    others stay, and are the document's no longer. Re-syncs the NetworkX graph and rebuilds the vector index once at
+    the end.
     Returns the number of entities deleted. A durable removal owner may supply
     previously captured entities to retry projection/wiki cleanup after commit.
     """
@@ -3548,14 +3638,15 @@ def delete_entities_by_source(source: str, *, retry_entities: list[dict] | None 
         conn.execute("BEGIN IMMEDIATE")
         if validate is not None:
             validate()
-        # The person's own record, once more than this document is in it, stays. (One whose source is Google's is
-        # all Google's: _joined_source.)
-        stays = f" AND NOT {SHARED_RECORD}" if source.startswith("document:") else ""
-        rows = conn.execute(
-            f"SELECT * FROM entities WHERE source = ?{stays}",
-            (source,),
-        ).fetchall()
-        if not rows and retry_entities is None:
+        kept: list[sqlite3.Row] = []
+        if source.startswith("document:"):
+            goes = f"({DOCUMENT_ALONE} OR source=? AND {memory_origins.DOCUMENT_ENTRY})"
+            rows = conn.execute(f"SELECT * FROM entities WHERE {goes}", (source,) * 3).fetchall()
+            kept = conn.execute(f"SELECT * FROM entities WHERE (source=? OR {memory_origins.AMONG})"
+                                f" AND NOT COALESCE({goes},0)", (source,) * 5).fetchall()
+        else:  # Google's: all of it goes, as disconnecting says.
+            rows = conn.execute("SELECT * FROM entities WHERE source = ?", (source,)).fetchall()
+        if not rows and not kept and retry_entities is None:
             unasked_changes.source_gone(source, source.partition(":")[2])
             return 0
 
@@ -3568,6 +3659,10 @@ def delete_entities_by_source(source: str, *, retry_entities: list[dict] | None 
                     raise ValueError("Derived knowledge changed after removal capture; preserve for review")
 
         current_ids = [row["id"] for row in rows]
+        for row in kept:
+            label, properties = memory_origins.without(dict(row), source)
+            conn.execute("UPDATE entities SET source=?,properties=? WHERE id=?",
+                         (label, json.dumps(properties), row["id"]))
         cleanup_entities = {}
         for entity in retry_entities or []:
             current = conn.execute("SELECT source FROM entities WHERE id=?", (str(entity["id"]),)).fetchone()
@@ -3575,9 +3670,8 @@ def delete_entities_by_source(source: str, *, retry_entities: list[dict] | None 
                 cleanup_entities[str(entity["id"])] = entity
         cleanup_entities.update({str(row["id"]): dict(dict(row), wiki_revision=wiki_vault._source_revision(dict(row)))
                                  for row in rows})
-        conn.execute(
-            f"DELETE FROM entities WHERE source = ?{stays}", (source,),
-        )
+        conn.executemany("DELETE FROM entities WHERE id=?", [(key,) for key in current_ids])
+        released = _release_replaced(conn, current_ids)
         # Also delete relations that reference this source (orphaned by other docs)
         conn.execute("DELETE FROM relations WHERE source = ?", (source,))
         if validate is not None:
@@ -3587,7 +3681,9 @@ def delete_entities_by_source(source: str, *, retry_entities: list[dict] | None 
         conn.close()
     _memories_deleted(rows)
     unasked_changes.source_gone(source, source.partition(":")[2])
-
+    _released(released, source=source)
+    for entity in filter(None, (get_entity(row["id"]) for row in kept)):
+        _wiki_export_entity(entity)
 
     if validate is None:
         _remove_from_index("")
@@ -4939,7 +5035,8 @@ def consolidate_duplicates(threshold: float = 0.90) -> int:
                 # Merge properties
                 keep_props = json.loads(keep.get("properties", "{}")) if isinstance(keep.get("properties"), str) else keep.get("properties", {})
                 drop_props = json.loads(drop.get("properties", "{}")) if isinstance(drop.get("properties"), str) else drop.get("properties", {})
-                merged_props = {**drop_props, **keep_props}  # keep's values win
+                # keep's values win, and where drop was learned isn't where keep was.
+                merged_props = {**memory_origins.without_labels(drop_props), **keep_props}
 
                 kept = update_entity(
                     keep["id"],
@@ -4948,6 +5045,8 @@ def consolidate_duplicates(threshold: float = 0.90) -> int:
                     aliases=merged_aliases,
                     properties=merged_props,
                     expected_updated_at=keep["updated_at"],
+                    origin=memory_origins.of(drop),
+                    source=merged_memory_source(keep, drop),
                 )
                 still = get_entity(drop["id"])
                 if kept is not None:

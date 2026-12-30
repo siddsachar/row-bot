@@ -40,6 +40,7 @@ function open(
     },
   };
   const controller = {
+    knowledgeEntityDetail: vi.fn(async () => ({ subject: 'Mira' })),
     getSnapshot: () => state,
     subscribe: () => () => {},
     // The model choice waits for saved settings; the library works without them.
@@ -217,10 +218,95 @@ it('says how long a removed file stays, the same for its copy in a wiki vault', 
     await screen.findByRole('button', { name: 'Remove report.pdf' }),
   );
   expect(
-    screen.getByRole('alertdialog', { name: 'Remove report.pdf?' }),
+    await screen.findByRole('alertdialog', {
+      name: 'Remove report.pdf?',
+    }),
   ).toHaveTextContent(
-    'Row-Bot keeps a copy for 30 days, then deletes it. Settings › Storage can delete it sooner.',
+    'Row-Bot keeps a copy of the file for 30 days, then deletes it. Settings › Storage can delete it sooner.',
   );
+});
+
+it.each([
+  [1, '1 memory stays: something else may be in it too.'],
+  [3, '3 memories stay: something else may be in them too.'],
+])(
+  'says how many memories of a removed document stay (%i), and shows them',
+  async (kept, words) => {
+    const { transport, controller } = open();
+    const execute = transport.execute.getMockImplementation()!;
+    transport.execute.mockImplementation(async (command) => {
+      const receipt = await execute(command);
+      return {
+        ...receipt,
+        removal: {
+          ...receipt.removal,
+          derived_entities_kept: kept,
+          kept_memory_ids: ['mira'],
+        },
+      };
+    });
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Remove report.pdf' }),
+    );
+    // What goes couldn't be read here, so the question says it without names.
+    const ask = await screen.findByRole('alertdialog', {
+      name: 'Remove report.pdf?',
+    });
+    expect(ask).toHaveTextContent(
+      'the memories learned only from it are deleted. Those can’t be brought back. Memories that hold something else too stay.',
+    );
+    fireEvent.click(within(ask).getByRole('button', { name: 'Remove' }));
+    expect(
+      await screen.findByText(
+        `Removed report.pdf and 2 memories from it. ${words}`,
+      ),
+    ).toBeVisible();
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Show the memories that stay' }),
+    );
+    const stayed = within(await screen.findByRole('dialog'));
+    expect(await stayed.findByRole('link', { name: 'Mira' })).toHaveAttribute(
+      'href',
+      expect.stringContaining('memory=mira'),
+    );
+    expect(controller.knowledgeEntityDetail).toHaveBeenCalledWith('mira');
+  },
+);
+
+it('names what a removal deletes for good and what stays, before it', async () => {
+  const { controller, transport } = open();
+  Object.assign(controller, {
+    reviewKnowledgeMaintenance: vi.fn(async () => ({
+      entity_count: 1,
+      subjects: ['Notice period'],
+      kept_elsewhere_count: 1,
+      kept: [
+        {
+          entity_id: 'mira',
+          subject: 'Mira Berg',
+          called_before: 'Mira',
+          put_back: false,
+        },
+      ],
+      source: { kind: 'document', id: 'doc-1' },
+    })),
+  });
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Remove report.pdf' }),
+  );
+  const ask = await screen.findByRole('alertdialog', {
+    name: 'Remove report.pdf?',
+  });
+  expect(ask).toHaveTextContent(
+    '1 memory learned only from it is deleted. That memory can’t be brought back.',
+  );
+  expect(
+    within(ask).getByRole('list', { name: 'Memories to delete' }),
+  ).toHaveTextContent('Notice period');
+  expect(
+    within(ask).getByRole('list', { name: 'Memories that stay' }),
+  ).toHaveTextContent('Mira Berg (called “Mira” before)');
+  expect(transport.review).not.toHaveBeenCalled();
 });
 
 const OLD_ID = `legacy:${'a'.repeat(64)}`;
@@ -247,7 +333,9 @@ it.each([
     await screen.findByRole('button', { name: 'Remove report.pdf' });
     await act(async () => {});
     fireEvent.click(screen.getByRole('button', { name: 'Remove report.pdf' }));
-    const ask = screen.getByRole('alertdialog', { name: 'Remove report.pdf?' });
+    const ask = await screen.findByRole('alertdialog', {
+      name: 'Remove report.pdf?',
+    });
     expect(ask).toHaveTextContent(
       "Row-Bot moves it to the vault's raw/.row-bot-retired folder, where it stays until you delete it.",
     );

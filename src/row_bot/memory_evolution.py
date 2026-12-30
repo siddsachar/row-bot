@@ -352,6 +352,42 @@ def superseded_properties(old: dict, new: dict) -> tuple[dict, dict]:
     return old_props, new_props
 
 
+def left_replaced(conn: Any, gone: Any) -> list[tuple[dict, str]]:
+    """The memories that would stay hidden once the *gone* ones are deleted, because one of those replaced them:
+    each with the memory that replaces it then (what replaced the deleted one), or ``""`` when none does."""
+    gone = set(gone)
+    if not gone:
+        return []
+    rows = [dict(row) for row in conn.execute("SELECT * FROM entities WHERE properties LIKE '%superseded_by%' ORDER BY id")]
+    replaced_by = {row["id"]: str(get_properties(row).get("superseded_by") or "") for row in rows}
+    found = []
+    for row in rows:
+        if row["id"] in gone or replaced_by[row["id"]] not in gone or get_properties(row).get("status") != "superseded":
+            continue
+        successor, seen = replaced_by[row["id"]], set()
+        while successor in gone and successor not in seen:
+            seen.add(successor)
+            successor = replaced_by.get(successor, "")
+        if successor in gone or successor == row["id"] or not conn.execute(
+                "SELECT 1 FROM entities WHERE id=?", (successor,)).fetchone():
+            successor = ""
+        found.append((row, successor))
+    return found
+
+
+def released_properties(entity: dict, successor: str) -> dict:
+    """A replaced memory's properties once what replaced it is gone (:func:`left_replaced`)."""
+    props = get_properties(entity)
+    if successor:
+        props["superseded_by"] = successor
+    else:
+        props["status"] = "active"
+        for key in ("superseded_by", "evolution_reason"):
+            props.pop(key, None)
+    props["last_evolved_at"] = now_iso()
+    return props
+
+
 def mark_superseded(
     old_id: str,
     new_id: str,
