@@ -87,10 +87,11 @@ def run_until_stopped(work: Callable[[], None], signals: Signals, stop: Callable
     return _ended(threads, until=lambda: len(signals.heard) > 1 or time.monotonic() >= deadline)
 
 
-def run_within(seconds: float, work: Callable[[], None], name: str) -> bool:
-    """Run *work* on its own thread; whether it ended within *seconds*. No signal ends the wait."""
+def run_within(seconds: float, work: Callable[[], None], name: str, signals: Signals | None = None) -> bool:
+    """Run *work* on its own thread; whether it ended within *seconds*. A signal ends the wait only if *signals* hears it."""
     deadline = time.monotonic() + seconds
-    return _ended([_start(work, name)], until=lambda: time.monotonic() >= deadline)
+    return _ended([_start(work, name)], until=lambda: time.monotonic() >= deadline or (
+        signals is not None and bool(signals.heard)))
 
 
 def leave_now(code: int) -> NoReturn:
