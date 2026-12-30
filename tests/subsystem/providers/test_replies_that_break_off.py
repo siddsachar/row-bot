@@ -193,6 +193,17 @@ def test_a_stop_reason_that_means_broken_off_fails_the_reply(provider, reason, s
         provider().invoke([HumanMessage("hi")])
 
 
+@pytest.mark.parametrize(("model", "taken_back"), [("anthropic/claude-fixture", True), ("openai/gpt-fixture", False)])
+def test_a_router_that_calls_claudes_refusal_a_content_filter_takes_it_back_too(provider, model, taken_back):
+    from row_bot.providers import backup
+
+    provider.answers.append([ROLE, _text("Half a"), _finish("content_filter")])
+    failure = _run(provider(model_name=model))[1]
+
+    assert (failure.code == "reply_withdrawn") is taken_back
+    assert backup.reason(failure) is None, "a refusal isn't an outage: no other model takes over by itself"
+
+
 @pytest.mark.parametrize("ending", [[], ["data: [DONE]"], [_finish("stop")]],
                          ids=["nothing", "done-only", "finish-only"])
 def test_a_server_that_doesnt_say_how_it_finished_still_finishes(provider, ending):

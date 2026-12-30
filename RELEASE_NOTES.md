@@ -505,6 +505,11 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   your screen and are not sent to a model again. A tool call cut in half never runs, so a file is never saved half
   written: the model is asked once to carry on in smaller steps. One the model wrote wrongly goes back to it to write
   again.
+- **When Claude takes a reply back** - Claude can stop a reply under its usage rules partway through. As Anthropic asks,
+  its words then leave the chat and are saved nowhere, and a notice says why, with **Edit question**, **Switch model**
+  and **Try again**. Your question stays in the chat, but your next messages go to the model without it, and the notice
+  says so: the chat goes on normally instead of being refused again and again. If tools had already run for it, you
+  still see those steps, and the model is told which ones ran.
 - **No tool call is skipped** - with servers that give tool calls no id, or the same one again, Row-Bot could leave out
   the second call and stop without a word. The chat then didn't open again, and each new message in it failed. Now every
   call runs, and such chats open and go on.
