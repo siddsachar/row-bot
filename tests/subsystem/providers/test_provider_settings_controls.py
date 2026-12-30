@@ -98,18 +98,54 @@ def test_failed_replacement_preserves_original_bytes_and_effective_value(store, 
         apply(value)
 
 
-def test_verified_replacement_clear_and_explicit_previous_recovery(store):
+def test_verified_replacement_and_explicit_previous_recovery(store):
     first = apply(command())
     assert first["credential"]["configured"]
     assert auth_store.get_provider_secret("openai") == "new-synthetic-secret"
     assert any(value == "old-synthetic-secret" for value in store.values.values())
-    apply(command("clear"))
-    assert auth_store.get_provider_secret("openai") == ""
-    assert controls.credential_snapshot("openai")["recovery_available"]
     apply(command("restore"))
-    assert auth_store.get_provider_secret("openai") == "new-synthetic-secret"
+    assert auth_store.get_provider_secret("openai") == "old-synthetic-secret"
     public = Path(config.CONFIG_PATH).read_text()
     assert "new-synthetic-secret" not in public and "old-synthetic-secret" not in public
+
+
+def test_a_removed_key_leaves_no_copy_anywhere(store):
+    """The current key, the one before it, and what an older version kept under the shared name."""
+    api_keys.set_key("OPENAI_API_KEY", "shared-synthetic-secret")
+    apply(command())
+    apply(command(value="second-synthetic-secret"))
+    assert len(set(store.values.values())) > 1
+
+    removed = apply(command("clear"))["credential"]
+
+    assert store.values == {}
+    assert not removed["configured"] and not removed["recovery_available"]
+    assert auth_store.get_provider_secret("openai") == "" and api_keys.get_key("OPENAI_API_KEY") == ""
+    assert "credential_previous" not in config.load_provider_config()["providers"]["openai"]
+
+
+@pytest.mark.parametrize("refused_after", [0, 1, 2, 3])
+def test_a_refused_removal_changes_nothing_and_can_be_tried_again(store, monkeypatch, refused_after):
+    apply(command(value="long-synthetic-secret-" + "x" * 3000))
+    before, saved = dict(store.values), Path(config.CONFIG_PATH).read_bytes()
+    real, calls = store.delete_password, 0
+
+    def refuse(service, account):
+        nonlocal calls
+        if (service, account) in store.values:
+            calls += 1
+            if calls > refused_after:
+                raise OSError("synthetic keychain is locked")
+        real(service, account)
+
+    monkeypatch.setattr(store, "delete_password", refuse)
+    with pytest.raises(controls.CredentialControlError, match="provider_key_not_removed"):
+        apply(command("clear"))
+    assert store.values == before and Path(config.CONFIG_PATH).read_bytes() == saved
+    assert auth_store.get_provider_secret("openai").startswith("long-synthetic-secret-")
+    monkeypatch.setattr(store, "delete_password", real)
+    assert not apply(command("clear"))["credential"]["configured"]
+    assert store.values == {}
 
 
 def test_restore_original_legacy_after_first_replacement(store):

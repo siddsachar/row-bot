@@ -45,6 +45,7 @@ from row_bot.approval_rules import COMMAND_RISK
 from row_bot.brand import APP_DATA_DIR_ENV, DEFAULT_DATA_DIR_NAME
 from row_bot.headless import commit_name
 from row_bot.data_paths import (
+    folder_is_here,
     get_row_bot_data_dir,
     own_workspaces,
     private_data_dirs,
@@ -56,7 +57,7 @@ from row_bot.process_cancellation import run_cancellable_subprocess
 from row_bot.secret_store import SERVER_SECRETS_DIR_ENV
 from row_bot.tools.base import BaseTool
 from row_bot.tools import registry
-from row_bot.tools import approval_gate
+from row_bot.tools import approval_gate, command_effects
 from row_bot.tools.command_paths import CommandPaths, Reach, command_words
 from row_bot.tools.reading_commands import CMD, Word, only_reads, pipeline, shells_here
 from row_bot.tools.workspace_delete import (UNREAD_DELETE_REFUSAL, UNREAD_DELETE_RISK, delete_check, refuse_delete,
@@ -913,8 +914,16 @@ class ShellSession:
 
     def __init__(self, working_dir: str | None = None):
         self.cwd: str = working_dir or os.path.expanduser("~")
+        self._started_in = self.cwd
         self.own_folder: str = ""  # The code folder this conversation works in.
         self._lock = threading.Lock()
+
+    def start_in(self, folder: str) -> None:
+        """Move to *folder* when it isn't the one the session started in any more (another workspace since, or a disk
+        that came or went), or when the folder ``cd`` left it in has gone: commands run where the chat is told."""
+        with self._lock:
+            if folder != self._started_in or not os.path.isdir(self.cwd):
+                self.cwd = self._started_in = folder
 
     def run_command(
         self,
@@ -1033,7 +1042,10 @@ class ShellSessionManager:
         with self._lock:
             if thread_id not in self._sessions:
                 self._sessions[thread_id] = ShellSession(working_dir)
-            return self._sessions[thread_id]
+            session = self._sessions[thread_id]
+        if working_dir:
+            session.start_in(working_dir)
+        return session
 
     def kill_session(self, thread_id: str) -> None:
         with self._lock:
@@ -1173,7 +1185,7 @@ class ShellTool(BaseTool):
         except Exception:
             logger.debug("Could not resolve Developer workspace for shell cwd", exc_info=True)
             return None
-        if workspace and workspace.path and os.path.isdir(workspace.path):
+        if workspace and workspace.path and folder_is_here(workspace.path):
             return workspace.path
         return None
 
@@ -1398,6 +1410,9 @@ class ShellTool(BaseTool):
                 "folder_path": str(session.cwd),
                 # The scripts it runs, which the Auto reviewer reads whole (J4; never shown on the card).
                 "review_files": review_files,
+                # What "Allow in this chat" may cover (never shown as it is).
+                "command_covers": command_effects.allowance(
+                    command, session.cwd, self._workspace_root_for(runtime_config)),
             },
             risks=risks,
             private_description=(
@@ -1536,6 +1551,8 @@ class ShellTool(BaseTool):
         if unread_refusal:
             return unread_refusal
         payload = start_process_approval(command, str(where), variables, label, approval_reason)
+        payload["command_covers"] = command_effects.allowance(
+            command, where, self._workspace_root_for(runtime_config), variables=variables)
         if unread_delete:
             payload["description"] = str(payload.get("description") or "") + UNREAD_DELETE_LINE
         if lookalike:

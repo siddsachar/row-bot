@@ -515,6 +515,7 @@ class ClaudeTurnReader:
     # The model as Row-Bot asked for it ("claude-opus-5-5[1m]"); ``model`` becomes the one Claude Code ran.
     asked: str = ""
     stop_reason: str = ""
+    stop_details: Any = None  # Why Claude refused, when it says.
     usage: dict[str, int] = field(default_factory=dict)
     finished: bool = False
     _started: bool = False
@@ -543,6 +544,9 @@ class ClaudeTurnReader:
 
     def feed(self, event: dict[str, Any]) -> Iterator[ChatGenerationChunk]:
         kind = event.get("type")
+        if self.stop_reason == "refusal" and kind in {"assistant", "result"}:
+            self.finished = True  # Claude said it stopped the reply; Claude Code only repeats it, as an error.
+            return
         if kind == "stream_event" and not event.get("parent_tool_use_id"):
             yield from self._stream_event(event.get("event") if isinstance(event.get("event"), dict) else {})
         elif kind == "assistant":
@@ -616,6 +620,7 @@ class ClaudeTurnReader:
             delta = event.get("delta") if isinstance(event.get("delta"), dict) else {}
             if delta.get("stop_reason"):
                 self.stop_reason = str(delta["stop_reason"])
+                self.stop_details = delta.get("stop_details")
             self._add_usage(event.get("usage"), replace=True)
         elif kind == "message_stop":
             self.finished = True
@@ -637,6 +642,8 @@ class ClaudeTurnReader:
         metadata: dict[str, Any] = {"model_provider": "anthropic"}
         if self.stop_reason:
             metadata["stop_reason"] = self.stop_reason
+        if isinstance(self.stop_details, dict):
+            metadata["stop_details"] = self.stop_details
         if self.model:
             metadata["model_name"] = self.model
         usage = None

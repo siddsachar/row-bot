@@ -16,7 +16,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import Any, Optional
 
-from row_bot.data_paths import default_workspace_root
+from row_bot.data_paths import workspace_folder
 from row_bot.designer.preview import INTERACTIVE_MODES, render_page_html
 from row_bot.designer.state import DesignerProject
 
@@ -172,8 +172,6 @@ def _export_context(browser, **options):
         context.set_default_navigation_timeout(10000)
         context.route('**/*', lambda route: route.abort())
     return context
-
-_WORKSPACE = default_workspace_root()
 
 
 def _launch_playwright_browser(playwright):
@@ -468,9 +466,8 @@ _RENDERED_DOM_EXPORT_SCRIPT = r"""
 
 
 def get_export_workspace() -> pathlib.Path:
-    """Return the default export workspace and ensure it exists."""
-    _WORKSPACE.mkdir(parents=True, exist_ok=True)
-    return _WORKSPACE
+    """Return the person's workspace folder, where a design's export goes."""
+    return workspace_folder()
 
 
 _NAME_PUNCTUATION = str.maketrans({"—": "-", "–": "-", "‒": "-", "―": "-", "‘": "'", "’": "'",

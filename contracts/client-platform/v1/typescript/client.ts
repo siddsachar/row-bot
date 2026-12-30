@@ -1569,10 +1569,12 @@ export type DataRestorePending = {
 };
 export type DataRestoreResult = {
   "applied_at"?: string | null;
+  "documents_left_out"?: boolean;
   "kept_aside"?: string | null;
   "sign_in_again": Array<DataBackupSignIn>;
   "source_created_at": string;
   "status": "applied" | "failed";
+  "workspace_missing"?: DataRestoreWorkspace | null;
 };
 export type DataRestoreReview = {
   "app_version": string;
@@ -1584,6 +1586,10 @@ export type DataRestoreReview = {
   "sign_in_again": Array<DataBackupSignIn>;
   "source_name": string;
   "turns_memory_on"?: boolean;
+};
+export type DataRestoreWorkspace = {
+  "folder": string;
+  "in_use": string;
 };
 export type DeckSetupPayload = {
   "aspect_ratio"?: string;
@@ -2068,9 +2074,11 @@ export type DocumentReader = {
   "provider_id": string;
 };
 export type DocumentRemovalOutcome = {
+  "derived_entities_kept"?: number;
   "derived_entities_removed": number;
   "document_id": string | null;
   "failure_codes": Array<string>;
+  "kept_memory_ids"?: Array<string>;
   "removal_id": string;
   "removed": boolean;
   "retained_copy_count": number;
@@ -2113,7 +2121,7 @@ export type DocumentRemoveCommand = {
 };
 export type DocumentRuntimeStatus = {
   "detail": string;
-  "state": "current" | "stale" | "partial" | "inactive" | "idle" | "loading" | "ready" | "cached" | "missing" | "pending" | "failed" | "not_checked" | "unavailable";
+  "state": "current" | "stale" | "partial" | "inactive" | "idle" | "loading" | "ready" | "cached" | "missing" | "pending" | "updating" | "failed" | "not_checked" | "unavailable";
 };
 export type DocumentSection = {
   "index": number;
@@ -2281,7 +2289,7 @@ export type GenerationActivityEvent = {
   "type": "generation.activity";
 };
 export type GenerationError = {
-  "code": "generation_failed" | "sign_in_required" | "provider_unavailable";
+  "code": "generation_failed" | "sign_in_required" | "provider_unavailable" | "reply_withdrawn";
   "message"?: string;
   "provider"?: string;
 };
@@ -2315,6 +2323,7 @@ export type GenerationState = {
   "revision": string;
   "segment_id"?: string | null;
   "status": "running" | "stopping" | "stopped" | "waiting_approval" | "completed" | "interrupted";
+  "withdrawn"?: boolean;
 };
 export type GenerationStateEvent = {
   "conversation_id": string;
@@ -2750,6 +2759,12 @@ export type KnowledgeForgetCopy = {
   "forgotten_count": number;
   "keep_until": string | null;
   "link_count": number;
+};
+export type KnowledgeForgetKept = {
+  "called_before"?: string;
+  "entity_id": string;
+  "put_back": boolean;
+  "subject": string;
 };
 export type KnowledgeForgetSource = {
   "id": string;
@@ -5872,6 +5887,7 @@ export type SettingsTunnelSnapshot = {
 export type SettingsWorkspaceSnapshot = {
   "configured": boolean;
   "exists": boolean;
+  "in_use": string;
   "label": string;
 };
 export type SetupContinuePayload = {
@@ -7719,6 +7735,7 @@ export type ApprovalView = {
   "approve_verb"?: "" | "Download" | "Install";
   "changed"?: boolean;
   "changes"?: Array<string>;
+  "covers"?: string;
   "cut"?: boolean;
   "expires_at"?: string | null;
   "file_changes"?: boolean;
@@ -9225,8 +9242,12 @@ export type KnowledgeMaintenanceReview = {
   "action_digest": string;
   "catalog_revision": string;
   "entity_count": number;
+  "kept"?: Array<KnowledgeForgetKept>;
   "kept_elsewhere_count"?: number;
   "link_count"?: number;
+  "put_back_elsewhere"?: Array<KnowledgeForgetKept>;
+  "returning"?: Array<string>;
+  "returning_count"?: number;
   "review_id": string;
   "schema_version": 1;
   "side_effects": Array<"entities" | "relations" | "lexical_index" | "vector_index" | "managed_wiki_files">;
@@ -10496,6 +10517,7 @@ export type RowBotSandboxPage = {
   "available": boolean;
   "items": Array<RowBotSandboxView>;
   "sign_ins": Array<RowBotSignInView>;
+  "stayed"?: string;
 };
 export type RuntimeInstallationReceipt = {
   "code"?: string | null;
@@ -14202,10 +14224,12 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "applied_at": {"anyOf":[{"maxLength":40,"type":"string"},{"type":"null"}],"default":null,"title":"Applied At"},
+"documents_left_out": {"default":false,"title":"Documents Left Out","type":"boolean"},
 "kept_aside": {"anyOf":[{"maxLength":120,"type":"string"},{"type":"null"}],"default":null,"title":"Kept Aside"},
 "sign_in_again": {"items":{"$ref":"#/$defs/DataBackupSignIn"},"maxItems":100,"title":"Sign In Again","type":"array"},
 "source_created_at": {"maxLength":40,"title":"Source Created At","type":"string"},
 "status": {"enum":["applied","failed"],"title":"Status","type":"string"},
+"workspace_missing": {"anyOf":[{"$ref":"#/$defs/DataRestoreWorkspace"},{"type":"null"}],"default":null},
 },
 "required": ["sign_in_again","source_created_at","status"],
 "title": "DataRestoreResult",
@@ -14226,6 +14250,17 @@ const wireDefs: Record<string, any> = {
 },
 "required": ["app_version","bytes","created_at","files","left_out","review_id","sign_in_again","source_name"],
 "title": "DataRestoreReview",
+"type": "object",
+},
+"DataRestoreWorkspace": {
+"additionalProperties": false,
+"description": "The restored settings' workspace folder isn't on this computer (U119).",
+"properties": {
+"folder": {"maxLength":200,"title":"Folder","type":"string"},
+"in_use": {"maxLength":255,"title":"In Use","type":"string"},
+},
+"required": ["folder","in_use"],
+"title": "DataRestoreWorkspace",
 "type": "object",
 },
 "DeckSetupPayload": {
@@ -15128,9 +15163,11 @@ const wireDefs: Record<string, any> = {
 "DocumentRemovalOutcome": {
 "additionalProperties": false,
 "properties": {
+"derived_entities_kept": {"default":0,"maximum":9007199254740991,"minimum":0,"title":"Derived Entities Kept","type":"integer"},
 "derived_entities_removed": {"maximum":9007199254740991,"minimum":0,"title":"Derived Entities Removed","type":"integer"},
 "document_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^(?:[A-Za-z0-9_-]+|legacy:[0-9a-f]{64})$","type":"string"},{"type":"null"}],"title":"Document Id"},
 "failure_codes": {"items":{"maxLength":64,"type":"string"},"maxItems":12,"title":"Failure Codes","type":"array"},
+"kept_memory_ids": {"items":{"pattern":"^[A-Za-z0-9_-]{1,128}$","type":"string"},"maxItems":20,"title":"Kept Memory Ids","type":"array"},
 "removal_id": {"pattern":"^[0-9a-f]{32}$","title":"Removal Id","type":"string"},
 "removed": {"title":"Removed","type":"boolean"},
 "retained_copy_count": {"maximum":9007199254740991,"minimum":0,"title":"Retained Copy Count","type":"integer"},
@@ -15215,7 +15252,7 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "detail": {"maxLength":512,"title":"Detail","type":"string"},
-"state": {"enum":["cached","current","failed","idle","inactive","loading","missing","not_checked","partial","pending","ready","stale","unavailable"],"title":"State","type":"string"},
+"state": {"enum":["cached","current","failed","idle","inactive","loading","missing","not_checked","partial","pending","ready","stale","unavailable","updating"],"title":"State","type":"string"},
 },
 "required": ["detail","state"],
 "title": "DocumentRuntimeStatus",
@@ -15535,7 +15572,7 @@ const wireDefs: Record<string, any> = {
 "GenerationError": {
 "additionalProperties": false,
 "properties": {
-"code": {"enum":["generation_failed","provider_unavailable","sign_in_required"],"title":"Code","type":"string"},
+"code": {"enum":["generation_failed","provider_unavailable","reply_withdrawn","sign_in_required"],"title":"Code","type":"string"},
 "message": {"default":"","maxLength":400,"title":"Message","type":"string"},
 "provider": {"default":"","maxLength":64,"title":"Provider","type":"string"},
 },
@@ -15581,6 +15618,7 @@ const wireDefs: Record<string, any> = {
 "revision": {"pattern":"^(0|[1-9][0-9]{0,19})$","title":"Revision","type":"string"},
 "segment_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},{"type":"null"}],"default":null,"title":"Segment Id"},
 "status": {"enum":["completed","interrupted","running","stopped","stopping","waiting_approval"],"title":"Status","type":"string"},
+"withdrawn": {"default":false,"title":"Withdrawn","type":"boolean"},
 },
 "required": ["approval_id","can_stop","cancel_requested","cleanup_complete","conversation_id","execution_id","external_outcome","generation_id","pass_id","quiesced","revision","status"],
 "title": "GenerationState",
@@ -16337,6 +16375,19 @@ const wireDefs: Record<string, any> = {
 },
 "required": ["command_id","forgotten_at","forgotten_count","keep_until","link_count"],
 "title": "KnowledgeForgetCopy",
+"type": "object",
+},
+"KnowledgeForgetKept": {
+"additionalProperties": false,
+"description": "A memory a forget by source leaves. ``put_back``: what a chat's update changed in it can still be put back,\nuntil this forget. ``called_before``: its name until a chat gave it another.",
+"properties": {
+"called_before": {"default":"","maxLength":256,"title":"Called Before","type":"string"},
+"entity_id": {"pattern":"^[A-Za-z0-9_-]{1,128}$","title":"Entity Id","type":"string"},
+"put_back": {"title":"Put Back","type":"boolean"},
+"subject": {"maxLength":256,"title":"Subject","type":"string"},
+},
+"required": ["entity_id","put_back","subject"],
+"title": "KnowledgeForgetKept",
 "type": "object",
 },
 "KnowledgeForgetSource": {
@@ -21916,9 +21967,10 @@ const wireDefs: Record<string, any> = {
 "properties": {
 "configured": {"title":"Configured","type":"boolean"},
 "exists": {"title":"Exists","type":"boolean"},
+"in_use": {"maxLength":255,"title":"In Use","type":"string"},
 "label": {"maxLength":255,"title":"Label","type":"string"},
 },
-"required": ["configured","exists","label"],
+"required": ["configured","exists","in_use","label"],
 "title": "SettingsWorkspaceSnapshot",
 "type": "object",
 },
@@ -25239,6 +25291,7 @@ const wireSchemas: Record<string, any> = {
 "approve_verb": {"default":"","enum":["","Download","Install"],"title":"Approve Verb","type":"string"},
 "changed": {"default":false,"title":"Changed","type":"boolean"},
 "changes": {"items":{"maxLength":1100000,"type":"string"},"maxItems":5000,"title":"Changes","type":"array"},
+"covers": {"default":"","maxLength":400,"title":"Covers","type":"string"},
 "cut": {"default":false,"title":"Cut","type":"boolean"},
 "expires_at": {"anyOf":[{"maxLength":80,"type":"string"},{"type":"null"}],"default":null,"title":"Expires At"},
 "file_changes": {"default":false,"title":"File Changes","type":"boolean"},
@@ -28171,8 +28224,12 @@ const wireSchemas: Record<string, any> = {
 "action_digest": {"pattern":"^[0-9a-f]{64}$","title":"Action Digest","type":"string"},
 "catalog_revision": {"pattern":"^[0-9a-f]{64}$","title":"Catalog Revision","type":"string"},
 "entity_count": {"maximum":9007199254740991,"minimum":0,"title":"Entity Count","type":"integer"},
+"kept": {"items":{"$ref":"#/$defs/KnowledgeForgetKept"},"maxItems":20,"title":"Kept","type":"array"},
 "kept_elsewhere_count": {"default":0,"maximum":9007199254740991,"minimum":0,"title":"Kept Elsewhere Count","type":"integer"},
 "link_count": {"default":0,"maximum":9007199254740991,"minimum":0,"title":"Link Count","type":"integer"},
+"put_back_elsewhere": {"items":{"$ref":"#/$defs/KnowledgeForgetKept"},"maxItems":20,"title":"Put Back Elsewhere","type":"array"},
+"returning": {"items":{"maxLength":256,"type":"string"},"maxItems":5,"title":"Returning","type":"array"},
+"returning_count": {"default":0,"maximum":9007199254740991,"minimum":0,"title":"Returning Count","type":"integer"},
 "review_id": {"maxLength":256,"minLength":1,"title":"Review Id","type":"string"},
 "schema_version": {"const":1,"title":"Schema Version","type":"integer"},
 "side_effects": {"items":{"enum":["entities","lexical_index","managed_wiki_files","relations","vector_index"],"type":"string"},"maxItems":5,"title":"Side Effects","type":"array"},
@@ -30863,6 +30920,7 @@ const wireSchemas: Record<string, any> = {
 "available": {"title":"Available","type":"boolean"},
 "items": {"items":{"$ref":"#/$defs/RowBotSandboxView"},"maxItems":500,"title":"Items","type":"array"},
 "sign_ins": {"items":{"$ref":"#/$defs/RowBotSignInView"},"maxItems":64,"title":"Sign Ins","type":"array"},
+"stayed": {"default":"","maxLength":512,"title":"Stayed","type":"string"},
 },
 "required": ["available","items","sign_ins"],
 "title": "RowBotSandboxPage",
@@ -34376,7 +34434,7 @@ export const reviewProviderSettings = (base: string, proof: SessionProof, provid
 export const getProviderSettingsReceipt = (base: string, proof: SessionProof, provider: string, command: string, signal?: AbortSignal): Promise<ProviderSettingsReceipt> =>
   jsonRequest(base, `/settings/providers/${id(provider)}/receipts/${id(command)}`, 'ProviderSettingsReceipt', proof, 'GET', undefined, undefined, signal);
 export const getApproval = (base: string, proof: SessionProof, approval: string, signal?: AbortSignal, whole = false): Promise<ApprovalView> =>
-  jsonRequest(base, `/approvals/${id(approval)}?include_summary=true${whole ? '&whole=true' : ''}`, 'ApprovalView', proof, 'GET', undefined, undefined, signal);
+  jsonRequest(base, `/approvals/${id(approval)}?include_summary=true&covers=true${whole ? '&whole=true' : ''}`, 'ApprovalView', proof, 'GET', undefined, undefined, signal);
 export const getResource = (base: string, proof: SessionProof, reference: string, signal?: AbortSignal): Promise<ResourceView> =>
   jsonRequest(base, `/resources/${id(reference)}`, 'ResourceView', proof, 'GET', undefined, undefined, signal);
 export const subscribe = (base: string, proof: SessionProof, conversation: string, signal?: AbortSignal): Promise<SubscriptionView> =>

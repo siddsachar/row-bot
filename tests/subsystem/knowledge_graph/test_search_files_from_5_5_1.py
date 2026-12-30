@@ -198,8 +198,7 @@ def test_a_save_that_overtakes_a_searchs_rebuild_is_no_failure(memories, monkeyp
             return embed(texts)
 
         patched.setattr(embedding, "embed_documents", overtaken)
-        with pytest.raises(kg.MemorySemanticUnavailable, match="still adding"):
-            kg.semantic_search("tea")
+        assert waiting["id"] not in [row["id"] for row in kg.semantic_search("tea")]  # The others are searched.
     assert memory_index_status(kg._VECTOR_DIR.parent / "memory.db")["state"] == "pending"
     assert "Waiting" in _ids(kg)
 

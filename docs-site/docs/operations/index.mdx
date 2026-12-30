@@ -21,7 +21,7 @@ Remote access remains off by default in ordinary desktop launches. Server operat
 
 ## Back Up
 
-**Settings › Data › Back up and restore** makes a copy of your Row-Bot on this computer, without passwords or sign-ins. Choose **Back up now**; the command palette finds it as "back up". You can also ask Row-Bot in a chat ("back up now"): it asks as the chat's approval level says, makes the same backup in the same folder (never anywhere else), and its **Undo** deletes only the file it made. Files a reply was still uploading are left out, and a file that can't be read is named in the result ("Left out a file that couldn't be read: …") instead of stopping the backup.
+**Settings › Data › Back up and restore** makes a copy of your Row-Bot on this computer, without passwords, sign-ins or the documents you added to Knowledge. Choose **Back up now**; the command palette finds it as "back up". You can also ask Row-Bot in a chat ("back up now"): it asks as the chat's approval level says, makes the same backup in the same folder (never anywhere else), and its **Undo** deletes only the file it made. Files a reply was still uploading are left out, and a file that can't be read is named in the result ("Left out a file that couldn't be read: …") instead of stopping the backup.
 
 The backup is saved in the workspace's Backups folder. In the desktop app on the computer Row-Bot runs on, **Show in folder** opens it there. On any other device, such as a phone, another computer's browser, or a server or Docker install, **Download** saves the last backup on that device.
 
@@ -36,6 +36,8 @@ To copy everything by hand instead:
 ## Restore
 
 **Restore from backup** on the same page restores a backup made there. In the desktop app you pick the file; on any other device you choose it in the browser, and it's sent to Row-Bot first (**Stop** cancels the transfer). Row-Bot checks the file, refuses one that isn't a Row-Bot backup, comes from a newer Row-Bot, or is damaged, and lists what to set up again afterwards, such as passwords and sign-ins. If memory is off now and was on in the backup, it says that memory will be on again. Nothing changes until you choose **Restore on restart**: the restore applies the next time Row-Bot starts, with your current profile, up to its last change, kept aside in a `before-restore-<time>` folder in Row-Bot's data folder. If the computer stops in the middle, the next start finishes it; if a file can't be moved because another program has it open, your current profile goes back as it was and the page says the restore failed. That folder can still hold memories you have deleted or forgotten since. Row-Bot keeps the newest three; you can delete one yourself once you don't need the chats and files in it. A sent file you don't restore is deleted.
+
+What a backup leaves out stays as it is on the computer you restore on. Restored on the same computer, the documents you added to Knowledge are still there. On another one, the memories learned from them are there, but not the documents: add your original files again, also to your projects. If the workspace folder you chose isn't on this computer, the result names it, and Row-Bot works in its own folder (**Documents › Row-Bot**) until it's there or you choose another in **Settings › System**. Code folders aren't in a backup either: a conversation whose code folder isn't on this computer says so, and you choose the folder again.
 
 To restore a hand-made copy, restore related databases and files as one set while Row-Bot is closed. Point a test launch at the restored directory first, then check conversations, providers, workflows, Knowledge, documents, designs, code folders, plugins, MCP, and channels. Reconnect secrets that were stored in an OS keychain and were not included in the backup.
 
@@ -81,7 +83,7 @@ Ask Row-Bot in a chat and it can make, start and open one too, without an approv
 - **Save as starting point** keeps a sandbox as it is now: its chats, settings and files, ready for another try. **Reset** goes back there, or, without one, to empty; its reset question also offers **Start afresh**, which forgets the starting point. Both keep its sign-ins. Saving again replaces the starting point. Saving a running sandbox restarts it, so while one of its chats is still working Row-Bot asks first. Row-Bot can save and reset one from a chat too.
 
 - **More › Copy diagnostics** copies its state, the end of its logs and its settings, without any key or token, for a bug report; the notice says what was copied.
-- **Stop** ends it, and **Delete** removes it, with every key it saved in this computer's keychain. Every sandbox stops when Row-Bot quits. A sandbox nobody starts for 30 days is deleted after a week's notice in Activity; see [Storage](/docs/settings/storage#what-row-bot-cleans-up-by-itself).
+- **Stop** ends it, and **Delete** removes it, with every key it saved in this computer's keychain. If another program is using one of its files, a notice says which stayed and where, and Row-Bot deletes it at its next start; it does the same for a key your keychain wouldn't delete. Every sandbox stops when Row-Bot quits. A sandbox nobody starts for 30 days is deleted after a week's notice in Activity; see [Storage](/docs/settings/storage#what-row-bot-cleans-up-by-itself).
 
 ## Update, Repair, And Uninstall
 

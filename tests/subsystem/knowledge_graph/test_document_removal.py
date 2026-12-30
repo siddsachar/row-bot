@@ -95,8 +95,94 @@ def test_removing_the_document_the_persons_record_began_with_keeps_what_others_a
     result = docs.remove_document_details(doc["job"].id)
 
     assert result["status"] == "complete" and result["derived_entities_removed"] == 1, result["failures"]
+    assert result["kept_memory_ids"] == [user]
     assert "penicillin" in kg.get_entity(user)["description"]
     assert kg.get_entity(doc["entity"]["id"]) is None
+
+
+@pytest.mark.parametrize("everything", [False, True])
+def test_removing_a_document_says_which_of_its_memories_stay_and_they_are_nobodys_after(stack, everything):
+    """Removing is for good, so what the person or a chat added isn't deleted with the document (U122)."""
+    doc = document(stack)
+    docs, kg, wiki = (stack[key] for key in ("docs", "kg", "wiki"))
+    own = kg.save_entity("fact", "Notice period", "Three months.", source=f"document:{doc['job'].id}")["id"]
+    article = wiki.export_entity(kg.update_entity(own, "Three months. We agreed on two by phone."))
+    entry = kg.save_entity("media", "notes.txt", "Notes on a contract.", source=f"document:{doc['job'].id}",
+                           properties={"source_context": {"kind": "document"}})["id"]
+    kg.update_entity(entry, "Notes on our contract.")  # A summary corrected by hand goes with its document.
+
+    result = docs.clear_documents_details() if everything else docs.remove_document_details(doc["job"].id)
+
+    assert result["status"] == "complete", result["failures"]
+    assert result["derived_entities_removed"] == 1 and result["kept_memory_ids"] == [own]
+    kept = kg.get_entity(own)
+    assert kept["description"] == "Three months. We agreed on two by phone." and kept["source"] == "live"
+    assert "two by phone" in article.read_text(encoding="utf-8")
+    assert kg.get_entity(entry) is None
+    # Nothing of the document is left to remove.
+    again = docs.clear_documents_details()
+    assert again["derived_entities_removed"] == 0 and again["kept_memory_ids"] == []
+    assert kg.get_entity(own) is not None
+
+
+@pytest.mark.parametrize("after_the_delete", [False, True])
+def test_a_removal_cut_short_ends_the_same_when_it_is_tried_again(stack, monkeypatch, after_the_delete):
+    """Cut short right before or right after its memories were deleted, while what stays was no longer the document's."""
+    doc = document(stack)
+    docs, kg = stack["docs"], stack["kg"]
+    source = f"document:{doc['job'].id}"
+    own = kg.save_entity("fact", "Notice period", "Three months.", source=source)["id"]
+    kg.update_entity(own, "Three months. We agreed on two by phone.")
+    real = kg.delete_entities_by_source
+
+    def cut_short(*args, **kwargs):
+        if after_the_delete:
+            real(*args, **kwargs)
+        raise OSError("the computer went to sleep")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(kg, "delete_entities_by_source", cut_short)
+        assert docs.remove_document_details(doc["job"].id)["status"] == "partial"
+    # The person goes on with it meanwhile: it stays all the same.
+    kg.update_entity(own, "Three months. We agreed on two by phone, in May.")
+
+    result = docs.remove_document_details(doc["job"].id)
+
+    assert result["status"] == "complete", result["failures"]
+    assert result["derived_entities_removed"] == 1 and result["kept_memory_ids"] == [own]
+    assert kg.get_entity(doc["entity"]["id"]) is None
+    assert kg.get_entity(own)["source"] == "live"
+
+
+@pytest.mark.parametrize("everything", [False, True])
+@pytest.mark.parametrize("first", [0, 1])
+def test_a_memory_two_documents_taught_goes_with_the_last_of_them(stack, everything, first):
+    docs, kg = stack["docs"], stack["kg"]
+    both = [document(stack, name)["job"].id for name in ("cv.txt", "letter.txt")]
+    shared = kg.save_entity("person", "Mira", "Mira is a nurse.", source=f"document:{both[0]}")["id"]
+    kg.update_entity(shared, "Mira is a nurse. She plays the violin.", origin=f"document:{both[1]}")
+    if everything:
+        result = docs.clear_documents_details()
+        assert result["derived_entities_removed"] == 3 and result["kept_memory_ids"] == []
+    else:
+        result = docs.remove_document_details(both[first])
+        assert result["kept_memory_ids"] == [shared]
+        assert kg.get_entity(shared)["source"] == f"document:{both[1 - first]}"  # Never of one that is gone.
+        result = docs.remove_document_details(both[1 - first])
+        assert result["derived_entities_removed"] == 2 and result["kept_memory_ids"] == []
+    assert kg.get_entity(shared) is None
+
+
+def test_what_stayed_isnt_taken_by_the_same_document_added_and_removed_again(stack):
+    docs, kg = stack["docs"], stack["kg"]
+    first = document(stack)["job"].id
+    own = kg.save_entity("fact", "Notice period", "Three months.", source=f"document:{first}")["id"]
+    kg.update_entity(own, "Three months. We agreed on two by phone.")
+    docs.remove_document_details(first)
+    again = document(stack)["job"].id
+    result = docs.remove_document_details(again)
+    assert result["derived_entities_removed"] == 1 and result["kept_memory_ids"] == []
+    assert kg.get_entity(own) is not None
 
 
 def test_removal_deletes_what_chats_keep_of_the_document(stack, tmp_path, reload_for_data_dir):

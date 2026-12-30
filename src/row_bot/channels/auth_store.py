@@ -106,6 +106,23 @@ def delete_channel_secret(channel_name: str, env_key: str) -> None:
         pass
 
 
+def remove_channel_secret(channel_name: str, env_key: str) -> None:
+    """Remove a channel's secret because the person asked, with the copy an older version kept in the shared key
+    store: it would be read in its place. A store that refuses raises, and the secret stays saved."""
+    from row_bot.channels.passive_catalog import core_channel_secret_names
+
+    name = _credential_name(env_key)
+    if not name:
+        return
+    if secret_store.read_server_secret(name, allowed_names=_server_secret_names()):
+        raise secret_store.SecretStoreError("externally managed channel secret is read-only")
+    # Only a built-in channel's own names: another channel's may be a key that a provider or a tool uses too.
+    if name in core_channel_secret_names() and api_keys.key_status(name).get("source") in {
+            "keyring", "session", "legacy_plaintext"}:
+        api_keys.remove_key(name)
+    secret_store.remove_secret(name, namespace=_namespace(channel_name))
+
+
 def migrate_legacy_channel_secrets(channels: list[Any]) -> dict[str, int]:
     """Copy legacy keyring channel credentials into channel namespaces.
 

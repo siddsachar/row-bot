@@ -3,6 +3,13 @@
     "DocumentRemovalOutcome": {
       "additionalProperties": false,
       "properties": {
+        "derived_entities_kept": {
+          "default": 0,
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "title": "Derived Entities Kept",
+          "type": "integer"
+        },
         "derived_entities_removed": {
           "maximum": 9007199254740991,
           "minimum": 0,
@@ -30,6 +37,15 @@
           },
           "maxItems": 12,
           "title": "Failure Codes",
+          "type": "array"
+        },
+        "kept_memory_ids": {
+          "items": {
+            "pattern": "^[A-Za-z0-9_-]{1,128}$",
+            "type": "string"
+          },
+          "maxItems": 20,
+          "title": "Kept Memory Ids",
           "type": "array"
         },
         "removal_id": {

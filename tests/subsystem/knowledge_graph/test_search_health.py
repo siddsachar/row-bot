@@ -54,6 +54,8 @@ def health(**changed):
      "catching_up", "12 new memories are waiting to be added to search.", None),
     ({"memory_index": {"state": "pending", "detail": DEFERRED_INDEX}, "waiting": 1},
      "catching_up", "1 new memory is waiting to be added to search.", None),
+    ({"memory_index": {"state": "updating", "detail": "New memories are being added to it."}, "waiting": 3},
+     "catching_up", "Adding new memories to search…", None),
     ({"memory_index": FAILED}, "index_failed", "Memory search couldn't be built: the disk is full.", "rebuild"),
     ({"memory_index": {"state": "failed", "detail": "Building it failed. Rebuild to try again."}},
      "index_failed", "Memory search couldn't be built.", "rebuild"),

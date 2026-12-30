@@ -1193,6 +1193,8 @@ class SettingsWorkspaceSnapshot(WireModel):
     label: str = Field(max_length=255)
     configured: bool
     exists: bool
+    # The folder Row-Bot works in now, by its name ("Documents › Row-Bot" for its own; never a full path).
+    in_use: str = Field(max_length=255)
 
 
 class ToolSettingsResetWorkspace(WireModel):
@@ -1484,6 +1486,7 @@ class DocumentRuntimeStatus(WireModel):
         "cached",
         "missing",
         "pending",
+        "updating",
         "failed",
         "not_checked",
         "unavailable",
@@ -2379,6 +2382,11 @@ class DocumentRemovalOutcome(WireModel):
     status: Literal["complete", "pending", "partial"]
     removed: bool
     derived_entities_removed: int = Field(ge=0, le=9007199254740991)
+    # Its memories that something else is in too, or may be, which stay; the first of them by id.
+    derived_entities_kept: int = Field(default=0, ge=0, le=9007199254740991)
+    kept_memory_ids: list[Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,128}$")]] = Field(
+        default_factory=list, max_length=20
+    )
     retained_copy_count: int = Field(ge=0, le=9007199254740991)
     retained_kinds: list[
         Literal[
@@ -3791,6 +3799,15 @@ class KnowledgeVaultLeaves(WireModel):
     synced_count: int = Field(ge=0, le=9007199254740991)
 
 
+class KnowledgeForgetKept(WireModel):
+    """A memory a forget by source leaves. ``put_back``: what a chat's update changed in it can still be put back,
+    until this forget. ``called_before``: its name until a chat gave it another."""
+    entity_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,128}$")
+    subject: str = Field(max_length=256)
+    called_before: str = Field(default="", max_length=256)
+    put_back: bool
+
+
 class KnowledgeMaintenanceReview(WireModel):
     schema_version: Literal[1]
     action: KnowledgeMaintenanceAction
@@ -3801,6 +3818,12 @@ class KnowledgeMaintenanceReview(WireModel):
     source: KnowledgeForgetSource | None = None
     link_count: int = Field(default=0, ge=0, le=9007199254740991)
     kept_elsewhere_count: int = Field(default=0, ge=0, le=9007199254740991)
+    kept: list[KnowledgeForgetKept] = Field(default_factory=list, max_length=20)
+    # Other memories whose Put it back goes with this forget, since nothing tells whose words those are.
+    put_back_elsewhere: list[KnowledgeForgetKept] = Field(default_factory=list, max_length=20)
+    # Memories in use again, because only a forgotten one had replaced them.
+    returning_count: int = Field(default=0, ge=0, le=9007199254740991)
+    returning: list[Annotated[str, StringConstraints(max_length=256)]] = Field(default_factory=list, max_length=5)
     unrecorded_count: int = Field(default=0, ge=0, le=9007199254740991)
     subjects: list[Annotated[str, StringConstraints(max_length=256)]] = Field(default_factory=list, max_length=5)
     vault: KnowledgeVaultLeaves | None = None
@@ -5236,12 +5259,22 @@ class DataRestorePending(WireModel):
     sign_in_again: list[DataBackupSignIn] = Field(max_length=100)
 
 
+class DataRestoreWorkspace(WireModel):
+    """The restored settings' workspace folder isn't on this computer (U119)."""
+    folder: str = Field(max_length=200)
+    # The one Row-Bot works in instead, by its name ("Documents › Row-Bot").
+    in_use: str = Field(max_length=255)
+
+
 class DataRestoreResult(WireModel):
     status: Literal["applied", "failed"]
     applied_at: str | None = Field(default=None, max_length=40)
     source_created_at: str = Field(max_length=40)
     kept_aside: str | None = Field(default=None, max_length=120)
     sign_in_again: list[DataBackupSignIn] = Field(max_length=100)
+    # The backed-up Row-Bot had documents in Knowledge, which no backup holds (U120).
+    documents_left_out: bool = False
+    workspace_missing: DataRestoreWorkspace | None = None
 
 
 class DataBackupState(WireModel):
@@ -7188,7 +7221,8 @@ class AttentionProblem(WireModel):
     id: str = Field(min_length=1, max_length=64)
     title: str = Field(max_length=160)
     detail: str = Field(max_length=512)
-    # "health": a Monitor check whose last result is an error (B252); "data": a sandbox without a model (W12);
+    # "health": a Monitor check whose last result is an error (B252); "data": a sandbox without a model (W12), or
+    # the workspace folder saved in Settings isn't on this computer (U119);
     # "memory": Row-Bot restarted because the server ran out of memory (U8).
     place: Literal["channels", "plugins", "mcp", "access", "models", "workflows", "health", "data", "memory"]
     fix: ProblemFix | None = None
@@ -7733,6 +7767,8 @@ class RowBotSandboxPage(WireModel):
     sign_ins: list[RowBotSignInView] = Field(max_length=64)
     # False inside a sandbox: a sandbox starts no sandboxes of its own.
     available: bool
+    # After a delete: what stayed of it, and where: files another program holds, keys the keychain wouldn't delete.
+    stayed: str = Field(default="", max_length=512)
 
 
 class WatchWorkflowDraft(WireModel):
@@ -10829,6 +10865,8 @@ class GenerationState(WireModel):
     can_stop: bool
     # An interrupted turn's reason, when it is known (the provider's words, secrets taken out).
     failure_reason: str = Field(default="", max_length=400)
+    # Claude took the reply back under its usage rules: nothing to resume.
+    withdrawn: bool = False
 
 
 class TranscriptDelta(WireModel):
@@ -11088,7 +11126,8 @@ class ApprovalRequired(WireModel):
 
 
 class GenerationError(WireModel):
-    code: Literal["generation_failed", "sign_in_required", "provider_unavailable"]
+    # reply_withdrawn: Claude stopped the reply and took it back; nothing of it is shown again.
+    code: Literal["generation_failed", "sign_in_required", "provider_unavailable", "reply_withdrawn"]
     # sign_in_required: whose sign-in to renew ("ChatGPT").
     provider: str = Field(default="", max_length=64)
     # provider_unavailable: the provider's own words on why and what to do ("Claude is limiting requests…");
@@ -12787,6 +12826,8 @@ class ApprovalView(WireModel):
     app: TraceAppRef | None = None
     # Whether "Allow in this chat" is offered for this action (F21, 5.3.1 B2).
     repeatable: bool = False
+    # What it covers, in words, for a command; only for a page that asks for it (covers=true).
+    covers: str = Field(default="", max_length=400)
     # Whether "Always allow…" is offered: one action a standing rule may cover (D1); the server makes the rule.
     rule_eligible: bool = False
     # Under Auto: why the reviewer asked the person rather than approving ("The reviewer asked you: …").

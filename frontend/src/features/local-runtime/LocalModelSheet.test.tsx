@@ -5,6 +5,7 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { ClientController } from '../../api/controller';
 import type { LocalModelSettingsView } from '../../api/types';
@@ -314,6 +315,35 @@ it('shows the model card’s sampling and lets the person set their own', async 
     await screen.findByText('Temperature is between 0 and 2.'),
   ).toBeTruthy();
   expect(mock.controller.saveLocalModelSettings).toHaveBeenCalledTimes(2);
+});
+
+it("on a phone, one tap on the sheet's × saves the value being typed, then closes", async () => {
+  const user = userEvent.setup();
+  const custom = builtIn();
+  custom.sampling = { ...custom.sampling, value: 'custom', custom: THINKING };
+  mock.controller.saveLocalModelSettings.mockResolvedValue(custom);
+  open(custom);
+  await screen.findByRole('button', { name: /^Context:/ });
+  await user.click(screen.getByText('More'));
+  const temperature = await screen.findByLabelText('Temperature');
+  await user.clear(temperature);
+  await user.type(temperature, '0.4');
+  document.documentElement.toggleAttribute('data-virtual-keyboard', true);
+
+  await user.pointer({
+    keys: '[TouchA]',
+    target: screen.getByRole('button', { name: 'Close dialog' }),
+  });
+  document.documentElement.removeAttribute('data-virtual-keyboard');
+
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(mock.controller.saveLocalModelSettings.mock.calls).toEqual([
+    [
+      expect.objectContaining({
+        sampling_values: { ...THINKING, temperature: 0.4 },
+      }),
+    ],
+  ]);
 });
 
 it('a model without card values gets the engine’s own until the person enters one', async () => {

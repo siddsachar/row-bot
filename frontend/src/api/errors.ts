@@ -1004,6 +1004,10 @@ const CATALOG: Record<string, Entry> = {
     'review',
     SEND_NOW,
   ],
+  reply_withdrawn: [
+    'Claude took that reply back, so there is nothing to resume. Edit your question, or choose another model.',
+    'review',
+  ],
   queue_requires_resume: [
     'Nothing is waiting to be sent. Resume the conversation to continue.',
     'review',
@@ -1103,6 +1107,11 @@ const CATALOG: Record<string, Entry> = {
     "Row-Bot couldn't confirm the key was saved. Check the provider before trying again.",
     'review',
     PROVIDERS,
+  ],
+  provider_key_not_removed: [
+    "The key couldn't be removed. It's still saved and in use. Unlock your computer's keychain, then try again.",
+    'retry',
+    RETRY,
   ],
   provider_endpoint_identity_conflict: [
     'An endpoint with that name already exists. Choose another name.',
@@ -1258,6 +1267,10 @@ const CATALOG: Record<string, Entry> = {
   ],
   settings_action_unavailable: [
     'This uses its own setup or account steps.',
+    'review',
+  ],
+  workspace_in_program_folder: [
+    'That folder is inside Row-Bot’s own program folder, which updates replace. Choose another one.',
     'review',
   ],
   settings_changed: [

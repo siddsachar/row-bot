@@ -1,8 +1,10 @@
-import { useEffect, useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import { Trash2 } from 'lucide-react';
 import { MAY_BE_SAVED } from '../../api/behind-page';
 import { cutShort } from '../../api/errors';
 import { Button, Field, Input, Select, Toggle } from '../../ui/primitives';
 import { humanizeToken } from '../../ui/format';
+import { KEY_NOT_REMOVED, RemoveKeyQuestion } from './RemoveKeyQuestion';
 import { ConnectSheet, type ConnectStep } from './ConnectSheet';
 
 export type PluginCapability = { available: boolean; code: string | null };
@@ -245,6 +247,7 @@ export default function PluginSettings({
 }: PluginSettingsProps) {
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const locked = !state.active || Boolean(state.busy || state.pending);
+  const [removing, setRemoving] = useState<PluginField | null>(null);
 
   useEffect(() => {
     const current = session.getSnapshot();
@@ -319,7 +322,8 @@ export default function PluginSettings({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [integrationId, state.page]);
 
-  const requestReview = async (action: PluginAction) => {
+  /** Saves what was typed, or removes one saved key alone, at once. */
+  const requestReview = async (action: PluginAction, removeKey?: string) => {
     const current = session.getSnapshot();
     const detail = current.selected;
     const capability = detail?.capabilities[action.replace('plugin.', '')];
@@ -336,12 +340,14 @@ export default function PluginSettings({
       revision: detail.revision,
       ...(action === 'plugin.configure'
         ? {
-            settings: current.settings,
-            secrets: Object.fromEntries(
-              Object.entries(current.secrets).filter(
-                ([, value]) => value !== undefined,
-              ),
-            ),
+            settings: removeKey ? initialSettings(detail) : current.settings,
+            secrets: removeKey
+              ? { [removeKey]: null }
+              : Object.fromEntries(
+                  Object.entries(current.secrets).filter(
+                    ([, value]) => value !== undefined,
+                  ),
+                ),
           }
         : {}),
     };
@@ -441,7 +447,9 @@ export default function PluginSettings({
           pending: null,
           reviewed: null,
           message:
-            'The plugin change was rejected. Refresh and review it again.',
+            receipt.code === 'plugin_secret_not_removed'
+              ? KEY_NOT_REMOVED
+              : 'The plugin change was rejected. Refresh and review it again.',
         });
       } else {
         session.update({
@@ -602,8 +610,8 @@ export default function PluginSettings({
                   label={field.label}
                   hint={
                     field.configured
-                      ? 'Configured; the saved value is never displayed.'
-                      : 'Not configured.'
+                      ? 'Saved. Row-Bot never shows it in full again.'
+                      : 'Not saved yet.'
                   }
                 >
                   <Input
@@ -617,12 +625,21 @@ export default function PluginSettings({
                   />
                 </Field>
                 {field.configured && (
-                  <Button onClick={() => editSecret(field.name, null)}>
-                    Clear {field.label}
+                  <Button onClick={() => setRemoving(field)}>
+                    <Trash2 size={15} aria-hidden />
+                    Remove {field.label}
                   </Button>
                 )}
               </div>
             ))}
+            <RemoveKeyQuestion
+              open={removing !== null}
+              name={`${state.selected.name}’s ${removing?.label ?? 'key'}`}
+              onClose={() => setRemoving(null)}
+              onRemove={() =>
+                void requestReview('plugin.configure', removing?.name)
+              }
+            />
             <Button onClick={() => void requestReview('plugin.configure')}>
               Save configuration
             </Button>

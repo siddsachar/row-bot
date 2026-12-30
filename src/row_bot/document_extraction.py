@@ -755,6 +755,7 @@ def _commit_knowledge_rows(
             article,
             source=source_label,
             properties=properties,
+            origin=source_label,
             **strict,
         )
         hub = kg.get_entity(hub["id"])

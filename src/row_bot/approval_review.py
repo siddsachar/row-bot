@@ -563,11 +563,12 @@ def current_request(runtime: Mapping[str, Any] | None = None) -> ReviewRequest:
     try:
         from row_bot.agent import current_turn_messages
         from row_bot.threads import get_latest_checkpoint_messages
+        from row_bot.turn_context import without_declined
 
         # The running turn's own messages hold what the person just sent; its checkpoint may not yet.
         # A helper's are the agent's words, so its review reads the person's conversation instead.
         live = current_turn_messages() if thread_id == own_thread else ()
-        conversation = live or get_latest_checkpoint_messages(thread_id)
+        conversation = without_declined(live or get_latest_checkpoint_messages(thread_id))
         messages = person_messages(conversation)
         editor = editor_of(conversation)
     except Exception:

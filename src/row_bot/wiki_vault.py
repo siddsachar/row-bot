@@ -42,8 +42,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
 
-from row_bot import file_replace, wiki_notes
-from row_bot.data_paths import get_row_bot_data_dir, under_present_name
+from row_bot import file_replace, memory_origins, wiki_notes
+from row_bot.data_paths import folder_is_here, get_row_bot_data_dir, under_present_name
 from row_bot.log_redaction import memory_logger
 
 logger = memory_logger(__name__)
@@ -196,7 +196,7 @@ def folder_is_away() -> bool:
     folder, never written to, is a first set-up, and the first write makes it."""
     cfg = _load_config()
     folder = pathlib.Path(cfg["vault_path"])
-    if not cfg.get("enabled") or folder.is_dir():
+    if not cfg.get("enabled") or folder_is_here(folder):
         return False
     return os.path.normcase(cfg["vault_path"]) != os.path.normcase(str(_DEFAULT_CONFIG["vault_path"])) \
         or str(folder) in _vaults_seen()
@@ -792,8 +792,8 @@ def _render_frontmatter(entity: dict, own_details: str = "") -> str:
     theirs = {name for name, _block in wiki_notes.detail_blocks(own_details)}
     if props:
         for k, v in props.items():
-            if k in theirs:
-                continue  # Two properties of one name would break the article in other apps.
+            if k in theirs or k in memory_origins.NOTES:
+                continue  # Two properties of one name would break the article; the list of chats is Row-Bot's own.
             lines.append(f"{k}: {json.dumps(v)}")
     # The recall stamp is read at export time; a recall itself never re-exports.
     import row_bot.knowledge_graph as kg

@@ -553,7 +553,8 @@ def test_a_state_lock_held_by_a_process_that_was_killed_holds_nothing(tmp_path, 
         child.kill()
         child.wait(15)
         child.stdout.close()
+    # With the app's own wait: Windows lets go of a dead process's lock soon after its end, not always at once.
     with caplog.at_level("WARNING", logger="row_bot.install_layout"):
-        with install_layout.state_lock(layout.root, "verify", wait=0):
+        with install_layout.state_lock(layout.root, "verify"):
             pass
     assert "unlocked" not in caplog.text

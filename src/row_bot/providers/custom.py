@@ -606,7 +606,10 @@ def _probe_stream(url: str, *, headers: dict, json_body: dict, timeout: float,
 
 def delete_custom_endpoint_configuration(endpoint_id: str, *, expected_revision: str,
                                          validate: Callable[[], None], record_commit: Callable[[dict], None]) -> None:
-    """Reviewed config-only removal; retain credentials and global selections."""
+    """Remove an endpoint with its saved key, every copy of it; global selections stay. All or nothing: a keychain that
+    refuses raises ``auth_store.KeyNotRemoved``, and the endpoint and its key are still there to remove again."""
+    from row_bot.providers.auth_store import remove_every_api_key
+
     with provider_config_transaction():
         validate()
         cfg = load_provider_config(strict=True)
@@ -616,9 +619,16 @@ def delete_custom_endpoint_configuration(endpoint_id: str, *, expected_revision:
         if not any(isinstance(item, dict) and item.get("id") == endpoint_id for item in endpoints):
             raise ProviderConfigError("not_found")
         cfg["custom_endpoints"] = [item for item in endpoints if not isinstance(item, dict) or item.get("id") != endpoint_id]
+        provider_id = custom_provider_id(endpoint_id)
+        entry = cfg.get("providers", {}).pop(provider_id, None)
         validate()
         record_commit(cfg)
-        save_provider_config(cfg, expected_revision=expected_revision)
+        put_back = remove_every_api_key(provider_id, entry if isinstance(entry, dict) else {})
+        try:
+            save_provider_config(cfg, expected_revision=expected_revision)
+        except Exception:
+            put_back()
+            raise
     _models_changed()
 
 

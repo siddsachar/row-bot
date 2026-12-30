@@ -21,7 +21,7 @@ from typing import Any
 
 from langchain_core.documents import Document
 
-from row_bot import file_replace, removed_copies
+from row_bot import file_replace, memory_origins, removed_copies
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.document_jobs import (
     DocumentCancelled,
@@ -519,8 +519,16 @@ _removal_lock = threading.RLock()
 
 def _removal_result(removal_id: str, document_id: str) -> dict:
     return {"removal_id": removal_id, "document_id": document_id,
-            "status": "pending", "removed": False, "derived_entities_removed": 0,
+            "status": "pending", "removed": False, "derived_entities_removed": 0, "kept_memory_ids": [],
             "stages": {}, "retained_copies": [], "failures": []}
+
+
+def _still_saved(memory_ids: Iterable[str]) -> list[str]:
+    from row_bot import knowledge_graph as kg
+
+    ids = list(dict.fromkeys(map(str, memory_ids)))
+    saved = kg.still_saved(ids)
+    return [key for key in ids if key in saved]
 
 
 def _retained(result: dict, kind: str, path: pathlib.Path) -> None:
@@ -658,9 +666,18 @@ def _legacy_index_revision(path: pathlib.Path) -> dict | None:
     return {"device": identity.st_dev, "inode": identity.st_ino, "files": files}
 
 
+def _captured(entity: dict) -> dict:
+    """What a removal remembers of a memory it is about to delete."""
+    from row_bot import wiki_vault
+
+    return {**{key: entity.get(key, "") for key in ("id", "entity_type", "subject", "description")},
+            "own_entry": memory_origins.is_document_entry(entity),
+            "wiki_revision": wiki_vault._source_revision(entity)}
+
+
 def _removal_snapshot(document_id: str, service: DocumentJobService, *, bulk: bool) -> dict:
     from dataclasses import asdict
-    from row_bot import knowledge_graph as kg, wiki_vault
+    from row_bot import knowledge_graph as kg
     from row_bot.document_index import read_corpus_manifest
 
     records = {str(record["document_id"]): record for record in service.list_document_records()}
@@ -682,16 +699,18 @@ def _removal_snapshot(document_id: str, service: DocumentJobService, *, bulk: bo
     index_entry = next((entry for entry in entries if str(entry.get("document_id")) == document_id), None)
     legacy = record is None and not indexed
     source = f"document:{document_id}"
-    entities = [dict({key: entity.get(key, "") for key in ("id", "entity_type", "subject", "description")},
-                     wiki_revision=wiki_vault._source_revision(entity))
-                for entity in kg.iter_entities_snapshot() if entity.get("source") == source]
+    entities, owned = [], False
+    for entity in kg.iter_entities_snapshot():
+        owned = owned or entity.get("source") == source
+        if memory_origins.holds(entity, source):
+            entities.append(_captured(entity))
     names = _strict_names(PROCESSED_FILES_PATH)
     # A vault file with the name of a document that has a record is the person's own: that document's has another.
     by_name = legacy and document_id in names and document_id not in service.recorded_names()
     return {"record": record, "legacy": legacy, "source": source, "entities": entities,
             "index_entry": index_entry, "retire_raw": True, "keep_edited_raw": bulk,
             "by_name": by_name, "vault_name": _vault_name(document_id, names) if by_name else None,
-            "known": bool(registered or indexed or active or document_id in names or entities)}
+            "known": bool(registered or indexed or active or document_id in names or owned)}
 
 
 def _vault_name(name: str, names: Iterable[str]) -> str | None:
@@ -854,7 +873,6 @@ def _remove_document_details(document_id: str, *, removal_id: str | None, bulk: 
             if not snapshot.get("entities_captured"):
                 # Extraction can finish a write before acknowledging cancellation.
                 # Freeze that complete work set durably before SQL/projection cleanup.
-                from row_bot import wiki_vault
                 stage = "derived_snapshot"
                 if snapshot.get("index_entry") is None:
                     # A worker may publish its first generation after its last
@@ -868,11 +886,8 @@ def _remove_document_details(document_id: str, *, removal_id: str | None, bulk: 
                             snapshot["record"] = current.get("record")
                 entities = {str(entity["id"]): entity for entity in snapshot["entities"]}
                 for entity in kg.iter_entities_snapshot():
-                    if entity.get("source") == snapshot["source"]:
-                        entities[str(entity["id"])] = dict(
-                            {key: entity.get(key, "") for key in ("id", "entity_type", "subject", "description")},
-                            wiki_revision=wiki_vault._source_revision(entity),
-                        )
+                    if memory_origins.holds(entity, snapshot["source"]):
+                        entities[str(entity["id"])] = _captured(entity)
                 snapshot["entities"] = list(entities.values())
                 snapshot["entities_captured"] = True
                 snapshot["known"] = bool(snapshot["known"] or entities)
@@ -941,8 +956,12 @@ def _remove_document_details(document_id: str, *, removal_id: str | None, bulk: 
                     _retire_raw_copy(service, snapshot, result, **checks)
                 elif stage == "derived_knowledge":
                     kg.delete_entities_by_source(snapshot["source"], retry_entities=snapshot["entities"], **checks)
-                    result["derived_entities_removed"] = sum(
-                        kg.get_entity(str(entity["id"])) is None for entity in snapshot["entities"])
+                    # Something else is in these too, or may be, so they stay.
+                    result["kept_memory_ids"] = _still_saved(entity["id"] for entity in snapshot["entities"])
+                    # The document's own entry stands for the document: it is no memory taken from it.
+                    result["derived_entities_removed"] = len(
+                        {str(entity["id"]) for entity in snapshot["entities"] if not entity.get("own_entry")}
+                        - set(result["kept_memory_ids"]))
                     # User-edited/unowned markdown remains intentionally recoverable.
                     from row_bot import wiki_vault
                     wiki = wiki_vault.get_vault_path() / "wiki"
@@ -1060,7 +1079,7 @@ def clear_documents_details(*, removal_id: str | None = None,
                 except KeyError:
                     pass
             result["failures"] = []
-            result["derived_entities_removed"] = 0
+            result["derived_entities_removed"], result["kept_memory_ids"] = 0, []
             pending = False
             for identifier in intent["snapshot"]["documents"]:
                 child_id = uuid.uuid5(uuid.UUID(result["removal_id"]), identifier).hex
@@ -1070,6 +1089,7 @@ def clear_documents_details(*, removal_id: str | None = None,
                                                    validate_snapshot=validate_snapshot)
                 result["stages"][identifier] = child["status"]
                 result["derived_entities_removed"] += child["derived_entities_removed"]
+                result["kept_memory_ids"] = _still_saved((*result["kept_memory_ids"], *child.get("kept_memory_ids", ())))
                 for retained in child["retained_copies"]:
                     if retained not in result["retained_copies"]:
                         result["retained_copies"].append(retained)

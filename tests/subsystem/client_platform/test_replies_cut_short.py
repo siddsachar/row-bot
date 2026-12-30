@@ -17,6 +17,7 @@ from langchain_core.tools import tool
 from langgraph.prebuilt import create_react_agent
 from langgraph.types import Command
 
+from row_bot.agent_budget import new_execution_budget
 from tests.contracts.client_platform.test_headless_lifecycle import command, platform  # noqa: F401
 from tests.helpers.client_platform_fakes import fixture_id
 from tests.helpers.turn_workers import wait_until
@@ -87,7 +88,8 @@ def chat(platform, monkeypatch):  # noqa: F811
         yield from agent._stream_graph(graph(model), content, config, stop_event=stop_event)
 
     def stream(text, enabled_tools, config, *, stop_event=None):
-        asked = {"messages": [HumanMessage(content=text, id=config["configurable"]["platform_submission_id"])]}
+        turn_id = config["configurable"]["platform_submission_id"]
+        asked = {"messages": [HumanMessage(content=text, id=turn_id)], "execution_budget": new_execution_budget(turn_id)}
         yield from events(models["main"], asked, config, stop_event)
 
     def resume(enabled_tools, config, approved, *, interrupt_ids=None, stop_event=None):
@@ -110,6 +112,7 @@ def chat(platform, monkeypatch):  # noqa: F811
         models=models, events=events, graph=graph,
         start=lambda label, text: start("conversation.submit", label, text=text, attachment_refs=[]),
         send=lambda label, text: turn("conversation.submit", label, text=text, attachment_refs=[]),
+        again=lambda label, text: turn("conversation.submit", label, text=text, attachment_refs=[], retry=True),
         resume=lambda label: turn("conversation.resume", label),
         shown=lambda: [(row["role"], _text(row)) for row in platform.snapshot(CONVERSATION)["rows"]],
         saved=lambda: threads.get_latest_checkpoint_messages(CONVERSATION))
@@ -226,7 +229,8 @@ def test_the_main_models_words_stay_above_the_backups(platform, chat, monkeypatc
     other = _model(["The sea follows", ConnectionError("reset")] if backup_fails else ["The moon's pull."])
 
     def stream(text, enabled_tools, config, *, stop_event=None):
-        asked = {"messages": [HumanMessage(content=text, id=config["configurable"]["platform_submission_id"])]}
+        turn_id = config["configurable"]["platform_submission_id"]
+        asked = {"messages": [HumanMessage(content=text, id=turn_id)], "execution_budget": new_execution_budget(turn_id)}
 
         def handed_over(handed):
             [told] = handed["configurable"]["thread_event_messages"]

@@ -353,7 +353,7 @@ def test_a_gateway_that_sends_why_claude_stopped_but_no_last_event_still_finishe
 
 @pytest.mark.parametrize(("route", "stream", "reason"), [
     *(("gemini", _gemini, reason) for reason in ("SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII")),
-    ("claude", _claude, "refusal"), ("openai-chat", _chat, "content_filter"),
+    ("openai-chat", _chat, "content_filter"),
 ])
 @pytest.mark.parametrize("calls", [(), (WHOLE,)], ids=["words", "a-call"])
 def test_a_reply_the_providers_filter_stopped_says_so(provider, turn, route, stream, reason, calls):
@@ -362,6 +362,23 @@ def test_a_reply_the_providers_filter_stopped_says_so(provider, turn, route, str
     assert turn.file.read_text(encoding="utf-8") == "As it was"
     assert "".join(events["token"]) == "Half a" and not events["done"] and len(provider.requests) == 1
     assert "stopped this reply: its content filter cut it off" in _said(events)
+    assert events["provider_refusal"][0]["code"] == "reply_filtered", "its words stay in the chat"
+
+
+@pytest.mark.parametrize("why", [None, "Asks for something unsafe.", "Asks for it. " * 60])
+@pytest.mark.parametrize("calls", [(), (WHOLE,)], ids=["words", "a-call"])
+def test_a_reply_claude_refused_is_taken_back(provider, turn, calls, why):
+    answer = _claude("Half a", calls, "refusal").replace(b'"stop_reason": "refusal"', b'"stop_reason": "refusal", '
+        b'"stop_details": ' + json.dumps({"type": "refusal", "category": None, "explanation": why}).encode())
+
+    events = turn.run("claude", answer)
+
+    assert turn.file.read_text(encoding="utf-8") == "As it was", "a whole call in it doesn't run either"
+    assert events["provider_refusal"][0]["code"] == "reply_withdrawn" and not events["done"]
+    said = _said(events)
+    assert said.startswith("Claude stopped this reply under its usage rules and took it back.")
+    assert said.endswith("Your next messages here go to the model without this question.")
+    assert (f"Its reason: {(why or '')[:25]}" in said) == bool(why) and "None" not in said
 
 
 @pytest.mark.parametrize("reason", ["OTHER", "MALFORMED_FUNCTION_CALL"])

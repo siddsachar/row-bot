@@ -42,7 +42,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 
 from row_bot.data_paths import get_row_bot_data_dir
-from row_bot import memory_backups, memory_switch, memory_traces, project_memory
+from row_bot import memory_backups, memory_origins, memory_switch, memory_traces, project_memory
 from row_bot.log_redaction import memory_logger, where_failed
 from row_bot.memory_statements import keeps_all, replaces
 from row_bot.prompts import from_an_example
@@ -785,6 +785,8 @@ def merge_into(survivor: dict, duplicate: dict, merged_desc: str) -> dict | None
                 merged_desc,
                 aliases=merged_aliases if merged_aliases else None,
                 expected_updated_at=survivor["updated_at"],
+                origin=memory_origins.of(duplicate),
+                source=kg.merged_memory_source(survivor, duplicate),
             ) is None:
                 return None  # Edited or deleted since it was compared.
         except Exception as exc:
@@ -864,6 +866,8 @@ class _Conversations:
     def __init__(self) -> None:
         # Entity id -> up to 3 excerpts (one per conversation) of the sentences naming it.
         self.mentions: dict[str, list[str]] = {}
+        # Entity id -> the conversations those excerpts are from.
+        self.mentioned_in: dict[str, list[str]] = {}
         # (id, id) -> [conversations with a passage naming both, the longest such passages (up to 3)].
         self.pairs: dict[tuple[str, str], list] = {}
 
@@ -894,7 +898,7 @@ def _sentence_spans(text: str) -> list[tuple[int, int]]:
 
 def _read_conversation(text: str, patterns: dict[str, tuple[re.Pattern, list[str]]],
                        mention_ids: set[str], found: _Conversations,
-                       may_link: Callable[[str, str], bool]) -> None:
+                       may_link: Callable[[str, str], bool], conversation_id: str = "") -> None:
     lower = text.lower()
     present = [(pattern, ids) for name, (pattern, ids) in patterns.items() if name in lower]
     if not present:
@@ -930,6 +934,7 @@ def _read_conversation(text: str, patterns: dict[str, tuple[re.Pattern, list[str
             if total >= _MENTION_CHARS:
                 break
         excerpts.append(" ".join(kept))
+        found.mentioned_in.setdefault(entity_id, []).append(conversation_id)
 
     # Inference: a passage naming both, in one sentence or two adjacent ones (the first such).
     passages: dict[tuple[str, str], tuple[int, str, int, str]] = {}
@@ -1005,7 +1010,7 @@ def _read_conversations(entities: list[dict], mention_ids: set[str] | frozenset[
                 fillable[project_id] = {entity_id for entity_id in mention_ids
                                         if scopes.may_fill(by_id[entity_id], project_id)}
             _read_conversation(_format_conversation(messages), patterns, fillable[project_id], found,
-                               lambda a, b, project_id=project_id: scopes.may_link(by_id[a], by_id[b], project_id))
+                               lambda a, b, project_id=project_id: scopes.may_link(by_id[a], by_id[b], project_id), tid)
         except Exception:
             logger.debug("Dream could not read conversation %s", tid, exc_info=True)
     return found
@@ -1121,8 +1126,9 @@ def _enrich_entity(
     entity: dict,
     excerpts: list[str],
     other_names: set[str] | None = None,
+    said_in: list[str] | None = None,
 ) -> dict | None:
-    """Enrich an entity's description using conversation context.
+    """Enrich an entity's description using conversation context (*said_in*: the conversations it is from).
 
     A reply that fails a check below is remembered as turned down for this
     prompt, so the same entity and evidence are not sent again.  A lesson
@@ -1210,7 +1216,8 @@ def _enrich_entity(
     if not memory_switch.memory_on():
         return None  # Switched off while the model answered.
     try:
-        if kg.update_entity(entity["id"], enriched, expected_updated_at=entity["updated_at"]) is None:
+        if kg.update_entity(entity["id"], enriched, expected_updated_at=entity["updated_at"],
+                            origin=[memory_origins.chat(chat) for chat in said_in or [""]]) is None:
             return None  # Edited or deleted while the model wrote: another night reads what it says then.
     except Exception as exc:
         logger.warning("Dream enrich update failed: %s", exc)
@@ -2057,7 +2064,8 @@ def _run_dream_cycle(on_status=None) -> dict:
             asked += 1
 
             try:
-                result = _enrich_entity(entity, excerpts, other_names)
+                result = _enrich_entity(entity, excerpts, other_names,
+                                        said_in=conversations.mentioned_in.get(entity["id"]))
                 if result:
                     summary["enrichments"].append(result)
                     _status(

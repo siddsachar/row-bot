@@ -275,7 +275,13 @@ def execute_provider_configuration(*, owner_id: str, key: str, command: dict,
             old = next((item for item in cfg["custom_endpoints"] if isinstance(item, dict) and item.get("id") == endpoint["id"]), {})
             custom.save_custom_endpoint({**old, **endpoint}, expected_revision=revision, validate=authority, record_commit=committed, manage_secret=False)
         elif operation == "provider.endpoint.delete":
-            custom.delete_custom_endpoint_configuration(fields["endpoint_id"], expected_revision=revision, validate=authority, record_commit=committed)
+            from row_bot.providers.auth_store import KeyNotRemoved
+
+            try:
+                custom.delete_custom_endpoint_configuration(fields["endpoint_id"], expected_revision=revision, validate=authority, record_commit=committed)
+            except KeyNotRemoved:  # Nothing changed: the endpoint and its key are still there.
+                admissions.reject_command(owner_id, key, "provider_key_not_removed")
+                raise ProviderConfigError("provider_key_not_removed") from None
         else:
             # Network operations are deliberately outside the writer below.
             raise ProviderConfigError("provider_probe_requires_separate_admission")
