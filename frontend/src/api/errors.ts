@@ -1000,6 +1000,10 @@ const CATALOG: Record<string, Entry> = {
     'review',
     SEND_NOW,
   ],
+  reply_withdrawn: [
+    'Claude took that reply back, so there is nothing to resume. Edit your question, or choose another model.',
+    'review',
+  ],
   queue_requires_resume: [
     'Nothing is waiting to be sent. Resume the conversation to continue.',
     'review',

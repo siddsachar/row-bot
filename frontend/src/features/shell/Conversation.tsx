@@ -3487,6 +3487,8 @@ export default function Conversation({
     signIn: string;
     // Why the turn failed: the provider's own words (a plan's limit, no credits); "" if unknown.
     reason: string;
+    // Claude took the reply back under its usage rules.
+    withdrawn: boolean;
   } | null>(null);
   const captureFailure = useEffectEvent((event: string) => {
     const payload =
@@ -3502,6 +3504,7 @@ export default function Conversation({
           : '',
       reason:
         payload?.code === 'sign_in_required' ? '' : (payload?.message ?? ''),
+      withdrawn: payload?.code === 'reply_withdrawn',
     });
   });
   useEffect(() => {
@@ -3528,13 +3531,23 @@ export default function Conversation({
   const failureReason = thisFailure?.reason || keptReason;
   // A workflow's run that tries again by itself says so under its line: nothing here for the person to resume.
   const runRetries = rows.some((row) => row.run_retry);
+  // Claude took the reply back: nothing to resume, and the same question gets the same answer from it.
+  const withdrawn =
+    !isRunning && Boolean(thisFailure?.withdrawn || generation?.withdrawn);
   const interrupted =
     !isRunning &&
     generation?.status === 'interrupted' &&
     !signInNeeded &&
+    !withdrawn &&
     !runRetries;
   const failed =
-    !interrupted && !signInNeeded && !runRetries && Boolean(thisFailure);
+    !interrupted &&
+    !signInNeeded &&
+    !withdrawn &&
+    !runRetries &&
+    Boolean(thisFailure);
+  // The notice's "Edit question" opens that message's own editor.
+  const [editAsked, setEditAsked] = useState('');
   // OpenRouter's free models stop for the day: the next steps, not an error (turn_failure).
   const freeDayUsed =
     (interrupted || failed) && failureReason.startsWith(FREE_DAY_USED);
@@ -4094,6 +4107,7 @@ export default function Conversation({
     (messageId: string, text: string) => forkAction.current(messageId, text),
     [],
   );
+  const editShown = useCallback(() => setEditAsked(''), []);
   const forkFromHere = useCallback(
     (messageId: string) => forkAction.current(messageId),
     [],
@@ -4197,6 +4211,8 @@ export default function Conversation({
             onRetry={
               canRetry && index === lastAssistant ? retryLast : undefined
             }
+            editAsked={Boolean(editAsked) && item.row.message_id === editAsked}
+            onEditShown={editShown}
             onEditResend={turnInFlight ? undefined : editAndResend}
             onFork={turnInFlight ? undefined : forkFromHere}
           />
@@ -4209,6 +4225,8 @@ export default function Conversation({
     computerLine,
     earlierEnd,
     editAndResend,
+    editAsked,
+    editShown,
     forkFromHere,
     heldTurn,
     id,
@@ -4677,7 +4695,9 @@ export default function Conversation({
           ? 'Claude signed you out.'
           : signInNeeded
             ? `Sign in to ${signInNeeded} again.`
-            : `The response was interrupted.${failureReason ? ` ${failureReason}` : ''}`,
+            : withdrawn
+              ? failureReason
+              : `The response was interrupted.${failureReason ? ` ${failureReason}` : ''}`,
       }[generation.status] ?? '')
     : '';
   return (
@@ -5168,6 +5188,40 @@ export default function Conversation({
                   </div>
                 </div>
               )}
+              {withdrawn && !runRetries && (
+                <div className="turn-notice" data-tone="warning">
+                  <TriangleAlert className="turn-notice-icon" aria-hidden />
+                  <div className="turn-notice-text">
+                    <strong>The reply was taken back</strong>
+                    <span>{failureReason}</span>
+                  </div>
+                  <div className="turn-notice-actions">
+                    {lastOwn >= 0 && !state.history && (
+                      <Button
+                        onClick={() =>
+                          setEditAsked(items[lastOwn].row.message_id ?? '')
+                        }
+                      >
+                        Edit question
+                      </Button>
+                    )}
+                    {controls && (
+                      <Button onClick={() => setModelPickerOpen(true)}>
+                        Switch model
+                      </Button>
+                    )}
+                    {canSendAgain && (
+                      <Button
+                        variant="ghost"
+                        disabled={sendBlocked || !sendActionReady}
+                        onClick={retryLast}
+                      >
+                        Try again
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              )}
               {(interrupted || failed) && !freeDayUsed && (
                 <div
                   className="turn-notice"
@@ -5229,6 +5283,7 @@ export default function Conversation({
                 lastAssistant >= 0 &&
                 !turnInFlight &&
                 !interrupted &&
+                !withdrawn &&
                 !failed && <PhoneCard conversationId={id} />}
               {state.history?.next_cursor && (
                 <div className="transcript-sentinel">

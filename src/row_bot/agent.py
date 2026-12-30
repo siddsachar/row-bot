@@ -39,7 +39,8 @@ from row_bot import prompt_prefix_diff
 # nothing else of it while it is off.
 from row_bot import learning
 from row_bot.providers.stop_reason import (CUT_CALL_KEY, MALFORMED_CALL_STOP_REASONS, THINKING_LIMIT_MESSAGE,
-                                           THINKING_LIMIT_NOTE_KIND, ThinkingLimitError, broken_off, cut_in_a_call,
+                                           THINKING_LIMIT_NOTE_KIND, WITHDRAWN, ReplyBrokenOff, ThinkingLimitError,
+                                           broken_off, cut_in_a_call,
                                            is_cut_call, is_thinking_limit, stop_reason as provider_stop_reason,
                                            stopped_at_output_limit)
 from row_bot.providers.tool_protocol import KIMI_CALL_ID, accepted_call_id, new_call_id
@@ -1310,6 +1311,8 @@ def _provider_refusal(exc: BaseException) -> list[tuple] | None:
             return None
         if isinstance(current, ProviderSignInRequired):
             refusal = {"code": "sign_in_required", "provider": current.label}
+        elif isinstance(current, ReplyBrokenOff) and current.code:
+            refusal = {"code": current.code, "message": str(current)[:400]}
         elif isinstance(current, (ClaudePlanUnavailable, FreeModelBusy)):
             refusal = {"code": "provider_unavailable", "message": str(current)[:400]}
         else:
@@ -1317,6 +1320,43 @@ def _provider_refusal(exc: BaseException) -> list[tuple] | None:
             continue
         return [("provider_refusal", refusal), ("error", str(current))]
     return None
+
+
+def _refused(refusal: list[tuple] | None) -> bool:
+    """Whether ``_provider_refusal``'s events say that Claude took the reply back."""
+    return bool(refusal) and refusal[0][1].get("code") == WITHDRAWN
+
+
+DECLINED_MARKER = "⏹️ *[Taken back]*"
+
+
+def _leave_declined_turn_out(config: dict | None) -> None:
+    """Claude took this turn's reply back: the saved chat says so in the reply's place, and no later request carries
+    the turn (``turn_context.without_declined``)."""
+    from row_bot import threads
+
+    configurable = (config or {}).get("configurable") or {}
+    thread_id = str(configurable.get("thread_id") or "")
+    if not thread_id:
+        return
+    try:
+        with threads.checkpoint_mutation(thread_id):
+            messages = threads.get_latest_checkpoint_messages(thread_id)
+            start = turn_context.turn_start(messages, len(messages), str(configurable.get("platform_submission_id") or ""))
+            if start == len(messages):
+                return
+            names = {str(call.get("id") or ""): next(iter(_tools_called([{"tool_calls": [call]}])), "")
+                     for message in messages[start:] for call in getattr(message, "tool_calls", None) or ()}
+            ran: dict[str, int] = {}
+            for message in messages[start:]:
+                if isinstance(message, ToolMessage):
+                    name = names.get(str(message.tool_call_id)) or str(message.name or "tool")
+                    ran[name] = ran.get(name, 0) + 1
+            threads.append_checkpoint_messages(thread_id, [AIMessage(content="", id=str(uuid.uuid4()), additional_kwargs={
+                turn_context.DECLINED_KEY: {"from": str(messages[start].id or ""), "ran": ran},
+                "platform_public_content": DECLINED_MARKER})])
+    except Exception:
+        logger.warning("A turn Claude declined could not be marked in %s", thread_id, exc_info=True)
 
 
 def _readiness_refusal(provider_id: str) -> list[tuple] | None:
@@ -2648,6 +2688,7 @@ def _turn_context_values(messages: list, turn_id: str, *, shown_skill_ids: froze
 
 def _build_turn_context_message(messages: list, turn_id: str, *, sequence: int = 0):
     """This turn's context, diffed against the turn contexts still in view."""
+    messages = turn_context.without_declined(messages)
     marker, boundary = _agent_summary_marker(messages)
     start = turn_context.visible_start(messages, boundary)
     shown_skills = turn_context.shown_skill_ids_in_tool_results(messages, start)
@@ -3187,7 +3228,8 @@ def _collect_agent_complete_input(state: dict, *, policy: Any = None, pressure: 
     # This turn's context (built once per turn; _pre_model_trim also persists it), then the
     # turn-context tag neutralized everywhere Row-Bot did not write it.
     history, _created = _with_turn_context(list(state["messages"]), budget)
-    visible = _neutralize_foreign_turn_context_tags(turn_context.without_deleted(history))
+    visible = _neutralize_foreign_turn_context_tags(
+        turn_context.without_deleted(turn_context.without_declined(history)))
     messages = [SystemMessage(content=_root_system_prompt(small_profile)), *visible]
 
     trimmed = _repair_trimmed_tool_messages(messages)
@@ -3609,7 +3651,7 @@ def _chat_projected_prefix_count(messages: tuple[BaseMessage, ...], boundary: in
     try:
         from row_bot.message_projection import langchain_messages_to_ui_messages
 
-        projected = langchain_messages_to_ui_messages(list(messages[:boundary]))
+        projected = langchain_messages_to_ui_messages(turn_context.without_declined(messages)[:boundary])
         return sum(
             1
             for message in projected
@@ -3641,7 +3683,9 @@ def _summary_splice_start(
     if inputs.mode == "chat_only":
         count = _chat_projected_prefix_count(inputs.raw_messages, boundary)
         return count if count <= len(history) else None
-    first_kept = inputs.raw_messages[boundary] if boundary < len(inputs.raw_messages) else None
+    # A turn Claude declined isn't in the request: the kept part starts after it.
+    first_kept = next((message for message in turn_context.without_declined(inputs.raw_messages)[boundary:]
+                       if not _is_empty_assistant_without_action(message)), None)
     kept_id = str(getattr(first_kept, "id", "") or "")
     if kept_id:
         positions = [
@@ -4093,8 +4137,10 @@ def _summarize_aged_range(
     rolling = str((previous_state or {}).get("summary") or "").strip()
     chunk_parts: list[str] = []
     chunk_tokens = 0
+    sent = tuple(turn_context.without_declined(inputs.raw_messages))
     for start, end in groups:
-        group_messages = inputs.raw_messages[start:end]
+        group_messages = tuple(message for message in sent[start:end]
+                               if not _is_empty_assistant_without_action(message))
         if inputs.mode == "chat_only":
             group_messages = _chat_only_projected_messages(group_messages)
         else:  # A summary outlives what it was made from.
@@ -4130,6 +4176,8 @@ def _summarize_aged_range(
             transcript="\n\n=== GROUP ===\n".join(chunk_parts),
             output_tokens=output_tokens,
         )
+    if not rolling:  # Only turns Claude declined: nothing of them may be told again.
+        raise ContextCompactionError("No new complete conversation range is available to compact.")
     return rolling
 
 
@@ -5188,7 +5236,12 @@ def _wrote_no_call(message: Any) -> bool:
             and provider_stop_reason(getattr(message, "response_metadata", None)) in MALFORMED_CALL_STOP_REASONS)
 
 
-def _without_broken_calls(message: Any, streamed: _StreamedCalls, name: str) -> Any:
+def _broken_off(message: Any, name: str, model: str) -> ReplyBrokenOff | None:
+    metadata = getattr(message, "response_metadata", None) or {}
+    return broken_off(provider_stop_reason(metadata), name, model=model, details=metadata.get("stop_details"))
+
+
+def _without_broken_calls(message: Any, streamed: _StreamedCalls, name: str, model: str = "") -> Any:
     """The model's reply with only tool calls that may run: none when its limit cut one off. A reply its provider broke
     off (its filter, an error, a stream that ended inside a call) raises what the person is told. ``_post_model_hook``
     decides about an empty one whose call couldn't be written: right after a tool result, the turn goes on."""
@@ -5197,9 +5250,9 @@ def _without_broken_calls(message: Any, streamed: _StreamedCalls, name: str) -> 
     reason = provider_stop_reason(getattr(message, "response_metadata", None))
     calls = message.tool_calls or message.invalid_tool_calls
     if not stopped_at_output_limit(reason):
-        said = broken_off(reason, name)
-        if said and not _wrote_no_call(message):
-            raise RuntimeError(said)
+        stopped = _broken_off(message, name, model)
+        if stopped is not None and not _wrote_no_call(message):
+            raise stopped
         # Responses APIs say that a reply finished in its status.
         finished = reason or str((message.response_metadata or {}).get("status") or "")
         if message.tool_calls and streamed.cut(finished):
@@ -5389,8 +5442,7 @@ def _post_model_hook(state: dict, config: RunnableConfig | None = None) -> Any:
     if line is None:
         last = (state.get("messages") or [None])[-1]
         if _wrote_no_call(last):
-            raise RuntimeError(broken_off(provider_stop_reason(last.response_metadata), _provider_name(
-                getattr(_last_preparation_inputs(config), "provider_id", None))))
+            raise _broken_off(last, _provider_name(getattr(_last_preparation_inputs(config), "provider_id", None)), "")
         return update
     from langgraph.types import Command
 
@@ -5729,11 +5781,16 @@ class _AgentModelCall:
             kept = _with_inline_thinking_moved(response, provider_id)
             broke_off = None
             try:
-                kept = _without_broken_calls(kept, streamed, _provider_name(provider_id))
+                kept = _without_broken_calls(kept, streamed, _provider_name(provider_id),
+                                             str(getattr(inputs, "model_ref", "") or ""))
             except RuntimeError as exc:
                 broke_off = exc
             kept = _with_ids_of_their_own(kept, _saved_call_ids(config) | _call_ids(messages))
-            if turn is not None:
+            if turn is not None and getattr(broke_off, "code", "") == WITHDRAWN:
+                # What Claude took back is kept nowhere.
+                _learning_model_call(turn, sent, inputs=inputs, error=broke_off, latency_ms=latency_ms,
+                                     ledger_call_id=ledger_id, retry_of=refused)
+            elif turn is not None:
                 _learning_model_call(turn, sent, response=response, kept=kept, inputs=inputs,
                                      latency_ms=latency_ms, ledger_call_id=ledger_id, retry_of=refused)
             if broke_off is not None:
@@ -8415,6 +8472,8 @@ def _invoke_agent_graph(user_input: str, enabled_tool_names: list[str], config: 
                         exc_info=True,
                     )
                 _notify_api_error(_err_msg)
+                if _refused(_provider_refusal(exc)):
+                    _leave_declined_turn_out(config)
                 _learning_end_turn("failed", stop_event)
                 if runtime_surface == "workflow":
                     # The step failed: its run must not read as done with the error as its answer (B417).
@@ -8456,6 +8515,10 @@ def _invoke_agent_graph(user_input: str, enabled_tool_names: list[str], config: 
         )
     except (ExecutionBudgetExhausted, AgentNoProgress) as exc:
         return _handle_agent_terminal(agent, config, exc)
+    except Exception as exc:
+        if _refused(_provider_refusal(exc)):
+            _leave_declined_turn_out(config)
+        raise
     state = agent.get_state(config)
     interrupt_result = _graph_interrupt_result(state)
     if interrupt_result is not None:
@@ -9259,7 +9322,7 @@ def _collect_chat_only_preparation_inputs(
     raw_messages = get_latest_checkpoint_messages(thread_id)
     if submission_id:
         raw_messages = [message for message in raw_messages if str(getattr(message, "id", "")) != submission_id]
-    ui_messages = langchain_messages_to_ui_messages(raw_messages)
+    ui_messages = langchain_messages_to_ui_messages(turn_context.without_declined(raw_messages))
     messages = [SystemMessage(content=get_chat_only_system_prompt())]
     profile_context = _agent_profile_system_context(thread_id)
     if profile_context:
@@ -9739,6 +9802,12 @@ def _stream_chat_only_events(
             yield from words_still_held()
             learn(exc)
             backup_model.note_failure(exc)
+            stopped = _provider_refusal(exc) if isinstance(exc, ReplyBrokenOff) else None
+            if stopped:
+                if _refused(stopped):
+                    _leave_declined_turn_out(config)
+                yield from stopped
+                return
             yield ("error", _friendly_api_error(str(exc), model_label))
             return
         if (not thought_to_limit and not (stop_event and stop_event.is_set())
@@ -9755,7 +9824,10 @@ def _stream_chat_only_events(
                 generation_registry.check_dispatch(execution)
             continue
         break
-    learn()
+    stopped = None if stop_event and stop_event.is_set() else _broken_off(
+        AIMessage(content="", response_metadata=dict(latest_response_metadata)),
+        _provider_name(preparation_inputs.provider_id), preparation_inputs.model_ref)
+    learn(stopped if stopped is not None and stopped.code == WITHDRAWN else None)
 
     try:
         from row_bot import context_calibration
@@ -9819,9 +9891,11 @@ def _stream_chat_only_events(
     if _cut_while_thinking(_chat_only_reply(full_answer, full_reasoning, latest_response_metadata)):
         yield ("error", _friendly_api_error(THINKING_LIMIT_MESSAGE))
         return
-    stopped = broken_off(provider_stop_reason(latest_response_metadata), _provider_name(preparation_inputs.provider_id))
-    if stopped and not (stop_event and stop_event.is_set()):
-        yield ("error", _friendly_api_error(stopped))
+    if stopped is not None:
+        refusal = _provider_refusal(stopped)
+        if _refused(refusal):
+            _leave_declined_turn_out(config)
+        yield from refusal or [("error", _friendly_api_error(str(stopped)))]
         return
     if not answer and full_reasoning:
         yield ("error", "The model returned reasoning but no final answer. Try again or switch models.")
@@ -10492,6 +10566,8 @@ def _resume_invoke_agent_graph(enabled_tool_names: list[str], config: dict, appr
             _agent_runtime_diagnostics(config, _model_ov),
             exc_info=True,
         )
+        if _refused(_provider_refusal(exc)):
+            _leave_declined_turn_out(config)
         raise AgentResumeError(_err_msg) from exc
 
     # Check for another interrupt (agent may call a second dangerous tool)
@@ -11096,6 +11172,8 @@ def _stream_graph(agent, input_data, config: dict,
         refusal = _provider_refusal(exc)
         if refusal:
             logger.warning("The provider can't answer: %s", exc_str)
+            if _refused(refusal):
+                _leave_declined_turn_out(config)
             yield from refusal
             return
         # Auto-repair orphaned tool calls and retry once. A provider overflow reaching here already
@@ -11367,6 +11445,8 @@ def _stream_graph(agent, input_data, config: dict,
         if refusal:
             logger.warning("The provider can't answer: %s", exc_str)
             _notify_api_error(refusal[-1][1])
+            if _refused(refusal):
+                _leave_declined_turn_out(config)
             yield from refusal
             return
         # Auto-repair orphaned tool calls and retry once. Never replay overflow (its retry was in the call).

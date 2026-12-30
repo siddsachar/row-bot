@@ -149,6 +149,7 @@ _STATUS = {
 _STATUS.update(
     {
         "approval_required": 409,
+        "reply_withdrawn": 409,
         "conversation_deleting": 409,
         "restore_expired": 409,
         "reasoning_model_mismatch": 422,

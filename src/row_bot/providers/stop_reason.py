@@ -63,23 +63,45 @@ _ERROR_STOP_REASONS = frozenset({"error", "other", "language"})
 MALFORMED_CALL_STOP_REASONS = frozenset({"malformed_function_call", "unexpected_tool_call"})
 
 
-_FILTERED = "its content filter cut it off"
+# What a turn's end is called when the provider's own rules ended it (the ``provider_refusal`` event's code).
+WITHDRAWN = "reply_withdrawn"  # Claude's: the words go, and the turn goes to no model again.
+FILTERED = "reply_filtered"  # Any other provider's filter: the words shown stay, and go to no model again.
 
 
-def was_filtered(text: str) -> bool:
-    """Whether a failed turn's words say that the provider's own filter stopped the reply (``broken_off``)."""
-    return _FILTERED in str(text or "")
+class ReplyBrokenOff(RuntimeError):
+    """A provider ended its reply before it was whole. Its words are the person's; ``code`` says whose rules did it
+    (``WITHDRAWN``, ``FILTERED``), or is "" for an error."""
+
+    def __init__(self, said: str, code: str = "") -> None:
+        super().__init__(said)
+        self.code = code
 
 
-def broken_off(reason: str, name: str) -> str:
-    """What the person is told of a reply that stopped for *reason* before it was whole, or "" when it was whole (or
-    reached its limit, which has its own words)."""
+def _withdrawn(details: Any) -> ReplyBrokenOff:
+    said = "Claude stopped this reply under its usage rules and took it back. "
+    why = details.get("explanation") if isinstance(details, Mapping) else None
+    if isinstance(why, str) and why.strip():
+        why = " ".join(why.split())
+        why = why if len(why) <= 200 else why[:199].rstrip() + "…"
+        said += f"Its reason: {why}{'' if why[-1] in '.!?…' else '.'} "
+    return ReplyBrokenOff(said + "You can put it differently, or choose another model.", WITHDRAWN)
+
+
+def broken_off(reason: str, name: str, *, model: str = "", details: Any = None) -> ReplyBrokenOff | None:
+    """Why a reply that stopped for *reason* before it was whole failed, in the person's words; None when it was whole
+    (or reached its limit, which has its own words). *details*: Claude's ``stop_details``.
+
+    Anthropic asks that a refused reply is taken off the screen and its turn out of the history, or later requests keep
+    being refused ("Streaming refusals"). A router can call the same refusal a content filter, so *model* tells."""
     reason = str(reason or "").strip().lower()
     if reason in _FILTER_STOP_REASONS or reason.startswith("content_filter"):
-        return f"{name} stopped this reply: {_FILTERED}. Ask another way, or try another model."
+        if reason == "refusal" or "claude" in str(model or "").lower():
+            return _withdrawn(details)
+        return ReplyBrokenOff(f"{name} stopped this reply: its content filter cut it off. Ask another way, or try "
+                              "another model.", FILTERED)
     if reason in _ERROR_STOP_REASONS or reason in MALFORMED_CALL_STOP_REASONS:
-        return f"{name} stopped this reply with an error and gave no reason. Try again."
-    return ""
+        return ReplyBrokenOff(f"{name} stopped this reply with an error and gave no reason. Try again.")
+    return None
 
 
 class ReplyCutOff(ConnectionError):

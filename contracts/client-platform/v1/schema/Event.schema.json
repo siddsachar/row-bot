@@ -1260,7 +1260,8 @@
           "enum": [
             "generation_failed",
             "sign_in_required",
-            "provider_unavailable"
+            "provider_unavailable",
+            "reply_withdrawn"
           ],
           "title": "Code",
           "type": "string"
@@ -1493,6 +1494,11 @@
           ],
           "title": "Status",
           "type": "string"
+        },
+        "withdrawn": {
+          "default": false,
+          "title": "Withdrawn",
+          "type": "boolean"
         }
       },
       "required": [

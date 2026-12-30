@@ -10824,6 +10824,8 @@ class GenerationState(WireModel):
     can_stop: bool
     # An interrupted turn's reason, when it is known (the provider's words, secrets taken out).
     failure_reason: str = Field(default="", max_length=400)
+    # Claude took the reply back under its usage rules: nothing to resume.
+    withdrawn: bool = False
 
 
 class TranscriptDelta(WireModel):
@@ -11082,7 +11084,8 @@ class ApprovalRequired(WireModel):
 
 
 class GenerationError(WireModel):
-    code: Literal["generation_failed", "sign_in_required", "provider_unavailable"]
+    # reply_withdrawn: Claude stopped the reply and took it back; nothing of it is shown again.
+    code: Literal["generation_failed", "sign_in_required", "provider_unavailable", "reply_withdrawn"]
     # sign_in_required: whose sign-in to renew ("ChatGPT").
     provider: str = Field(default="", max_length=64)
     # provider_unavailable: the provider's own words on why and what to do ("Claude is limiting requests…");

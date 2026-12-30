@@ -2757,6 +2757,50 @@ it('after a reload the interrupted reply still says why it stopped', async () =>
   );
 });
 
+it('a reply Claude took back offers the question again, never Resume', async () => {
+  interruptedConversation();
+  const reason =
+    'Claude stopped this reply under its usage rules and took it back. You can put it differently, or choose another model.';
+  mock.state.projection = {
+    rows: [
+      {
+        id: 'user:submission:asked',
+        message_id: 'asked',
+        role: 'user',
+        blocks: [{ type: 'text', text: 'Why are there tides?' }],
+      },
+      {
+        id: 'assistant:checkpoint:back',
+        message_id: 'back',
+        role: 'assistant',
+        blocks: [{ type: 'text', text: '⏹️ *[Taken back]*' }],
+      },
+    ],
+    generation: {
+      generation_id: 'interrupted-run',
+      quiesced: true,
+      can_stop: false,
+      status: 'interrupted',
+      failure_reason: reason,
+      withdrawn: true,
+    },
+  } as unknown as Snapshot;
+  await act(async () => conversation());
+  const log = screen.getByRole('log', { name: 'Conversation' });
+  expect(within(log).getByText('Taken back')).toBeVisible();
+  expect(log).toHaveTextContent(reason);
+  expect(log).not.toHaveTextContent('The response was interrupted');
+  expect(within(log).queryByRole('button', { name: 'Resume' })).toBeNull();
+  expect(
+    within(log).getByRole('button', { name: 'Switch model' }),
+  ).toBeVisible();
+  expect(within(log).getByRole('button', { name: 'Try again' })).toBeVisible();
+  fireEvent.click(within(log).getByRole('button', { name: 'Edit question' }));
+  expect(
+    await within(log).findByDisplayValue('Why are there tides?'),
+  ).toBeVisible();
+});
+
 it('a reply that broke off keeps its words in the chat, with the notice under them (U125)', async () => {
   interruptedConversation();
   const reason = 'Somewhere stopped this reply with an error.';
