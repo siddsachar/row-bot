@@ -82,9 +82,10 @@ def _withdrawn(details: Any) -> ReplyBrokenOff:
     why = details.get("explanation") if isinstance(details, Mapping) else None
     if isinstance(why, str) and why.strip():
         why = " ".join(why.split())
-        why = why if len(why) <= 200 else why[:199].rstrip() + "…"
+        why = why if len(why) <= 160 else why[:159].rstrip() + "…"
         said += f"Its reason: {why}{'' if why[-1] in '.!?…' else '.'} "
-    return ReplyBrokenOff(said + "You can put it differently, or choose another model.", WITHDRAWN)
+    return ReplyBrokenOff(said + "You can put it differently, or choose another model. "
+                          "Your next messages here go to the model without this question.", WITHDRAWN)
 
 
 def broken_off(reason: str, name: str, *, model: str = "", details: Any = None) -> ReplyBrokenOff | None:

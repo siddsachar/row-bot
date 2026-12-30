@@ -365,7 +365,7 @@ def test_a_reply_the_providers_filter_stopped_says_so(provider, turn, route, str
     assert events["provider_refusal"][0]["code"] == "reply_filtered", "its words stay in the chat"
 
 
-@pytest.mark.parametrize("why", [None, "Asks for something unsafe."])
+@pytest.mark.parametrize("why", [None, "Asks for something unsafe.", "Asks for it. " * 60])
 @pytest.mark.parametrize("calls", [(), (WHOLE,)], ids=["words", "a-call"])
 def test_a_reply_claude_refused_is_taken_back(provider, turn, calls, why):
     answer = _claude("Half a", calls, "refusal").replace(b'"stop_reason": "refusal"', b'"stop_reason": "refusal", '
@@ -377,7 +377,8 @@ def test_a_reply_claude_refused_is_taken_back(provider, turn, calls, why):
     assert events["provider_refusal"][0]["code"] == "reply_withdrawn" and not events["done"]
     said = _said(events)
     assert said.startswith("Claude stopped this reply under its usage rules and took it back.")
-    assert (f"Its reason: {why}" in said) == bool(why) and "None" not in said
+    assert said.endswith("Your next messages here go to the model without this question.")
+    assert (f"Its reason: {(why or '')[:25]}" in said) == bool(why) and "None" not in said
 
 
 @pytest.mark.parametrize("reason", ["OTHER", "MALFORMED_FUNCTION_CALL"])

@@ -2760,7 +2760,7 @@ it('after a reload the interrupted reply still says why it stopped', async () =>
 it('a reply Claude took back offers the question again, never Resume', async () => {
   interruptedConversation();
   const reason =
-    'Claude stopped this reply under its usage rules and took it back. You can put it differently, or choose another model.';
+    'Claude stopped this reply under its usage rules and took it back. You can put it differently, or choose another model. Your next messages here go to the model without this question.';
   mock.state.projection = {
     rows: [
       {
