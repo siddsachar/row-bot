@@ -119,6 +119,17 @@ def test_a_command_needing_python_asks_once_then_runs_with_the_one_installed(she
         "cpython-3.13.9-test"], "uv's link is gone: it would count Python twice and dangle after a move"
 
 
+@pytest.mark.parametrize("uv", [None, "uv"])
+def test_the_card_names_uv_only_where_it_has_to_be_fetched_too(shell, monkeypatch, uv):
+    from row_bot import python_runtime
+
+    monkeypatch.setattr("row_bot.mcp_client.requirements.managed_command_path", lambda _runtime, _command: uv)
+    said = python_runtime.consent_request("run_command")["description"]
+
+    first = "" if uv else " and uv, the tool that installs it (about 17 MB),"
+    assert f"downloads Python 3.13 ({python_runtime.size_words()}){first} from GitHub, checks it," in said
+
+
 def test_looking_whether_python_is_there_never_offers_to_install_it(shell, monkeypatch, tmp_path):
     """U107: "python --version" among a video's first checks asked for a 22 MB download the video never needed."""
     cards, calls, ran = _cards(shell, monkeypatch, "allow"), [], []
