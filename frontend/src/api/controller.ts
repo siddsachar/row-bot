@@ -122,6 +122,8 @@ const NOTICE_READ_MS = 30000;
  * one read a second, and never more than a second late.
  */
 export const LIST_SIGNAL_WINDOW_MS = 1000;
+/** A read of the sidebar's list that the line lost goes again after this, until one arrives. */
+export const LIST_AGAIN_MS = 4000;
 /** One check, or one provider connected, tells of itself more than once: read once. */
 export const MODELS_SIGNAL_WINDOW_MS = 300;
 /**
@@ -1250,11 +1252,33 @@ export class ClientController {
           this.failed(error);
         else
           this.update({
-            conversationListError: safe,
+            conversationListError: this.lostListRead(
+              safe,
+              reset && this.state.conversations.length > 0,
+            ),
             loadingConversations: false,
           });
       }
     }
+  }
+  private listAgain: ReturnType<typeof setTimeout> | null = null;
+  /**
+   * A list read that didn't arrive, and what the sidebar says of it. One the
+   * line lost goes again by itself, so "Disconnected" never stays there once
+   * the line is back; while the chats are still listed (`listed`) a refresh
+   * that was lost says nothing, as the person asked for none (U59).
+   */
+  private lostListRead(
+    error: import('./types').ClientError,
+    listed: boolean,
+  ): import('./types').ClientError | null {
+    if (error.code !== 'network_unavailable') return error;
+    if (!this.listAgain && !this.disposed)
+      this.listAgain = setTimeout(() => {
+        this.listAgain = null;
+        void this.refreshConversationList();
+      }, LIST_AGAIN_MS);
+    return listed ? null : error;
   }
   private listSignal: ReturnType<typeof setTimeout> | null = null;
   /** A `conversations` signal: read the list at the end of its window. */
@@ -1332,8 +1356,10 @@ export class ClientController {
           // instead of keeping a chat that is gone (G37).
           if (open && openWasListed && !listed.has(open))
             void this.confirmOpenConversation(open);
-        } catch {
-          // The next change, or the sidebar's own read, tries again.
+        } catch (error) {
+          // Lost on the way, it goes again by itself; anything else waits for
+          // the next change, or the sidebar's own read.
+          this.lostListRead(clientError(error), true);
         }
         if (this.state.typedConversations)
           await this.loadMoreTypedConversations(true).catch(() => undefined);
@@ -1591,7 +1617,14 @@ export class ClientController {
       const safe = clientError(error);
       if (safe.recovery === 'authenticate' || safe.recovery === 'update')
         this.failed(error);
-      else patch({ error: safe, loading: false });
+      else
+        patch({
+          error: this.lostListRead(
+            safe,
+            reset && this.state.typedConversations!.rows.length > 0,
+          ),
+          loading: false,
+        });
     }
   }
 
@@ -7963,6 +7996,8 @@ export class ClientController {
     this.noticeTimer = null;
     if (this.listSignal) clearTimeout(this.listSignal);
     this.listSignal = null;
+    if (this.listAgain) clearTimeout(this.listAgain);
+    this.listAgain = null;
     if (this.modelsSignal) clearTimeout(this.modelsSignal);
     this.modelsSignal = null;
     if (this.firstScreenTimer) clearTimeout(this.firstScreenTimer);

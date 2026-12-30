@@ -559,6 +559,25 @@ it('says that Stop found no line only until Row-Bot can be reached again (U59)',
   expect(screen.queryByRole('alert')).toBeNull();
 });
 
+it.each([
+  ['the line lost says nothing', networkFailure(), 0],
+  ['Row-Bot refused says why', { code: 'operation_pending' }, 1],
+])(
+  'a read of the message box’s state that %s',
+  async (_name, failure, alerts) => {
+    withCommands();
+    mock.composer.mockRejectedValue(failure);
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    await act(async () => conversation());
+
+    await act(async () => vi.advanceTimersByTimeAsync(300));
+
+    expect(mock.composer).toHaveBeenCalled();
+    expect(screen.queryAllByRole('alert')).toHaveLength(alerts);
+  },
+);
+
 it('shows a helper’s approval in the chat that started it, with the helper’s name (B348)', async () => {
   activeConversation();
   const waiting = {

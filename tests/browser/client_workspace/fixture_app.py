@@ -6033,6 +6033,31 @@ def phone_e2_graph(state: str, x_fixture_token: str = Header(default="")) -> dic
 _C1_PROMPTS = frozenset({"c1 commit fixture", "c1 long approval fixture", "c1 working fixture"})
 # A "c1 working fixture" turn keeps working until its conversation is released here (or stopped).
 _C1_WORKING: dict[str, threading.Event] = {}
+# The conversations with a C1 card that may still wait for an answer.
+_C1_PENDING: set[str] = set()
+
+
+def _deny_waiting(threads: list[str]) -> None:
+    """A card a failed journey left waiting is answered no, as the person would: a card left waiting shows in
+    every later spec's sidebar, Home and Buddy."""
+    from contextlib import closing
+
+    from row_bot.application.client_platform import client_platform_service
+    from row_bot.tasks import _get_conn
+
+    for thread in threads:
+        with closing(_get_conn()) as connection:
+            waiting = [str(row[0]) for row in connection.execute(
+                "SELECT id FROM approval_requests WHERE source_thread_id = ? AND status = 'pending'", (thread,))]
+        for approval_id in waiting:
+            try:
+                answered = client_platform_service._resolve_approval(approval_id, {"decision": "reject"})
+            except Exception:
+                logging.getLogger(__name__).warning("A card left waiting couldn't be answered", exc_info=True)
+                continue
+            handle = client_platform_service.registry.get(answered.get("execution_id", ""))
+            if handle is not None:
+                handle.producer_done.wait(10)
 
 
 def _c1_stream(text: str, config: dict, stop_event=None):
@@ -6045,6 +6070,8 @@ def _c1_stream(text: str, config: dict, stop_event=None):
     identity = f"c1:{call['generation_id']}"
     try:
         yield "thinking", None
+        if text != "c1 working fixture":
+            _C1_PENDING.add(thread)
         if text == "c1 commit fixture":
             tool_id = fixture_id(identity + ":tool")
             args = {"message": "Tidy the release notes"}
@@ -6088,6 +6115,15 @@ def phone_c1_release(x_fixture_token: str = Header(default="")) -> dict:
     for event in released:
         event.set()
     return {"released": len(released)}
+
+
+@app.post("/__phone_c1_fixture/clear")
+def phone_c1_clear(x_fixture_token: str = Header(default="")) -> dict:
+    """After a test: its C1 turns finish, and no C1 card is left waiting for the next one."""
+    released = phone_c1_release(x_fixture_token)
+    _deny_waiting(list(_C1_PENDING))
+    _C1_PENDING.clear()
+    return released
 
 
 # Workflows on the phone (C2): five workflows, one running, one failed, one off, with runs and their answers.
@@ -12477,24 +12513,7 @@ def d1_rules(state: str, x_fixture_token: str = Header(default="")) -> dict:
 
     if state not in {"seed", "clear"}:
         raise HTTPException(status_code=404, detail="Unknown rules state")
-    # A card a failed journey left waiting is answered no, as the person would: a card left waiting shows in
-    # every later spec's sidebar and Buddy.
-    from row_bot.application.client_platform import client_platform_service
-    from row_bot.tasks import _get_conn
-
-    for thread in list(_D1_PENDING):
-        with closing(_get_conn()) as connection:
-            waiting = [str(row[0]) for row in connection.execute(
-                "SELECT id FROM approval_requests WHERE source_thread_id = ? AND status = 'pending'", (thread,))]
-        for approval_id in waiting:
-            try:
-                answered = client_platform_service._resolve_approval(approval_id, {"decision": "reject"})
-            except Exception:
-                logging.getLogger(__name__).warning("A D1 card couldn't be answered", exc_info=True)
-                continue
-            handle = client_platform_service.registry.get(answered.get("execution_id", ""))
-            if handle is not None:
-                handle.producer_done.wait(10)
+    _deny_waiting(list(_D1_PENDING))
     for rule in approval_rules.list_rules():
         approval_rules.delete(rule.rule_id)
     if threads._thread_exists(_D1_CHAT):
