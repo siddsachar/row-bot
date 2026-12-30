@@ -1,4 +1,11 @@
-import { useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from 'react';
 import { Search } from 'lucide-react';
 import { humanizeToken } from '../../ui/format';
 import type { KnowledgeGraphNode, MemorySummary } from './KnowledgeHome';
@@ -57,6 +64,7 @@ export default function KnowledgeSearch({
   const [active, setActive] = useState(0);
   // Leaving the search closes its suggestions a moment later (a click on one lands first); coming back cancels it.
   const closing = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(closing.current), []);
   const reopen = () => {
     window.clearTimeout(closing.current);
     setOpen(true);

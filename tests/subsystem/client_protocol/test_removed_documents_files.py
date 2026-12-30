@@ -45,8 +45,17 @@ def shelf(library, monkeypatch):
 def _with_the_words(owner, name: str) -> list[Path]:
     """Every file under ``document_ingestion`` that holds the document's bytes."""
     words = f"synthetic contents of {name}".encode()
+
+    def holds_them(path: Path) -> bool:
+        try:
+            return words in path.read_bytes()
+        except FileNotFoundError:
+            if not path.name.endswith(("-wal", "-shm", "-journal")):
+                raise
+            return False  # SQLite took its side file away with the last connection.
+
     return sorted(path for path in owner.root.rglob("*")
-                  if path.is_file() and path.name != "supervisor.lock" and words in path.read_bytes())
+                  if path.is_file() and path.name != "supervisor.lock" and holds_them(path))
 
 
 def _homes(owner, name: str) -> set[Path]:
