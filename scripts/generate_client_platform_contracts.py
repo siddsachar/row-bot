@@ -95,7 +95,7 @@ MODELS = {name: getattr(schemas, name) for name in (
     "KnowledgeMaintenanceRequest", "KnowledgeMaintenanceReview", "KnowledgeMaintenanceCommand", "KnowledgeMaintenanceReceipt", "KnowledgeForgetUndoReceipt", "KnowledgeForgetCopies", "KnowledgeForgetCopyReview", "KnowledgeForgetCopyDeleted",
     "KnowledgeRelationPage", "KnowledgeRelationReviewRequest", "KnowledgeRelationReview", "KnowledgeRelationReceipt",
     "SubscriptionAccountsSnapshot", "SubscriptionFlowSnapshot", "SubscriptionActionReview",
-    "SubscriptionActionRequest", "SubscriptionActionResult", "SubscriptionActionReceipt", "SubscriptionQuiescence", "OpenRouterSignIn",
+    "SubscriptionActionRequest", "SubscriptionActionResult", "SubscriptionActionReceipt", "SubscriptionQuiescence", "OpenRouterSignIn", "TraceEngineSignIn",
     "SubscriptionOptionsSnapshot", "SubscriptionOptionsReview",
     "SubscriptionOptionsRequest", "SubscriptionOptionsResult", "SubscriptionOptionsReceipt",
     "SubscriptionProbeResult", "SubscriptionProbeSnapshot", "SubscriptionProbeRequest", "SubscriptionProbeReview", "SubscriptionProbeState",
@@ -573,6 +573,9 @@ OPERATIONS = (
     ("get", "/settings/providers/openrouter/sign-in/{flow_id}", None, "OpenRouterSignIn"),
     ("post", "/settings/providers/openrouter/sign-in/{flow_id}/cancel", "EmptyPayload", "OpenRouterSignIn"),
     ("get", "/settings/providers/openrouter/sign-in/callback", None, "bytes"),
+    ("post", "/settings/providers/trace-engine/sign-in", "EmptyPayload", "TraceEngineSignIn"),
+    ("get", "/settings/providers/trace-engine/sign-in/{flow_id}", None, "TraceEngineSignIn"),
+    ("post", "/settings/providers/trace-engine/sign-in/{flow_id}/cancel", "EmptyPayload", "TraceEngineSignIn"),
     ("post", "/settings/providers/subscriptions/starts/{command_id}/cancel", "EmptyPayload", "SubscriptionFlowSnapshot"),
     ("get", "/settings/providers/subscriptions/{provider_id}/receipts/{command_id}", None, "SubscriptionActionReceipt"),
     ("post", "/settings/providers/default-model/review", "DefaultModelReviewRequest", "DefaultModelReview"),
@@ -2540,6 +2543,12 @@ export const getOpenRouterSignIn = (base: string, proof: SessionProof, flow: str
   jsonRequest(base, `/settings/providers/openrouter/sign-in/${id(flow)}`, 'OpenRouterSignIn', proof, 'GET', undefined, undefined, signal);
 export const cancelOpenRouterSignIn = (base: string, proof: SessionProof, flow: string, signal?: AbortSignal): Promise<OpenRouterSignIn> =>
   jsonRequest(base, `/settings/providers/openrouter/sign-in/${id(flow)}/cancel`, 'OpenRouterSignIn', proof, 'POST', {}, undefined, signal);
+export const startTraceEngineSignIn = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<TraceEngineSignIn> =>
+  jsonRequest(base, '/settings/providers/trace-engine/sign-in', 'TraceEngineSignIn', proof, 'POST', {}, undefined, signal);
+export const getTraceEngineSignIn = (base: string, proof: SessionProof, flow: string, signal?: AbortSignal): Promise<TraceEngineSignIn> =>
+  jsonRequest(base, `/settings/providers/trace-engine/sign-in/${id(flow)}`, 'TraceEngineSignIn', proof, 'GET', undefined, undefined, signal);
+export const cancelTraceEngineSignIn = (base: string, proof: SessionProof, flow: string, signal?: AbortSignal): Promise<TraceEngineSignIn> =>
+  jsonRequest(base, `/settings/providers/trace-engine/sign-in/${id(flow)}/cancel`, 'TraceEngineSignIn', proof, 'POST', {}, undefined, signal);
 export const revokeSubscriptionFlows = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<SubscriptionQuiescence> =>
   jsonRequest(base, '/settings/providers/subscriptions/flows', 'SubscriptionQuiescence', proof, 'DELETE', undefined, undefined, signal, true);
 export const getDefaultModel = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<DefaultModelSnapshot> =>
