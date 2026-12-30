@@ -2331,7 +2331,7 @@ export type GenerationStateEvent = {
   "type": "generation.state";
 };
 export type GenerationWait = {
-  "phase": "checking" | "loading" | "reading";
+  "phase": "memories" | "checking" | "loading" | "reading" | "model";
 };
 export type GenerationWaitEvent = {
   "conversation_id": string;
@@ -15606,9 +15606,9 @@ const wireDefs: Record<string, any> = {
 },
 "GenerationWait": {
 "additionalProperties": false,
-"description": "Before a local model's first word: it is being checked, loading into memory, or reading the message (P1-6c).",
+"description": "Before a reply's first word: Row-Bot looks through the memories, or a local model is being checked, loading into\nmemory, or reading the message (P1-6c, U128). ``model``: the look is over, and its server tells nothing more.",
 "properties": {
-"phase": {"enum":["checking","loading","reading"],"title":"Phase","type":"string"},
+"phase": {"enum":["checking","loading","memories","model","reading"],"title":"Phase","type":"string"},
 },
 "required": ["phase"],
 "title": "GenerationWait",

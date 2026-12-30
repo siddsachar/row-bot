@@ -165,6 +165,21 @@ def test_a_phones_home_reads_the_counts_and_the_search_at_once(api, monkeypatch)
     assert again["search"] is None and again["memories"] == body["memories"]
 
 
+def test_a_phones_home_counts_the_documents_knowledge_counts(monkeypatch):
+    """What is only history in the list isn't a document (U129)."""
+    from types import SimpleNamespace
+
+    from row_bot import knowledge_views
+    from row_bot.application import knowledge_glance
+
+    totals = {None: 5, "removed": 1, "skipped_duplicate": 1}
+    monkeypatch.setattr(knowledge_views, "list_saved_documents", lambda *, limit, status:
+                        SimpleNamespace(availability="available", total=totals[status]))
+    assert knowledge_glance.read_at_a_glance()["documents"] == 3
+    totals["removed"] = None
+    assert knowledge_glance.read_at_a_glance()["documents"] is None
+
+
 def test_the_client_reads_it(api, monkeypatch):  # noqa: F811
     monkeypatch.setattr(settings_snapshot, "_local_embedding_status",
                         lambda _config: {"state": "missing", "detail": "Not available in the local cache."})

@@ -63,12 +63,20 @@ _ERROR_STOP_REASONS = frozenset({"error", "other", "language"})
 MALFORMED_CALL_STOP_REASONS = frozenset({"malformed_function_call", "unexpected_tool_call"})
 
 
+_FILTERED = "its content filter cut it off"
+
+
+def was_filtered(text: str) -> bool:
+    """Whether a failed turn's words say that the provider's own filter stopped the reply (``broken_off``)."""
+    return _FILTERED in str(text or "")
+
+
 def broken_off(reason: str, name: str) -> str:
     """What the person is told of a reply that stopped for *reason* before it was whole, or "" when it was whole (or
     reached its limit, which has its own words)."""
     reason = str(reason or "").strip().lower()
     if reason in _FILTER_STOP_REASONS or reason.startswith("content_filter"):
-        return f"{name} stopped this reply: its content filter cut it off. Ask another way, or try another model."
+        return f"{name} stopped this reply: {_FILTERED}. Ask another way, or try another model."
     if reason in _ERROR_STOP_REASONS or reason in MALFORMED_CALL_STOP_REASONS:
         return f"{name} stopped this reply with an error and gave no reason. Try again."
     return ""
