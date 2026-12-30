@@ -4069,6 +4069,25 @@
           "default": null,
           "title": "Pass Id"
         },
+        "refused": {
+          "anyOf": [
+            {
+              "enum": [
+                "block",
+                "policy",
+                "denied",
+                "changed",
+                "nobody"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Refused"
+        },
         "runtime_tool": {
           "default": "",
           "maxLength": 64,
@@ -4303,6 +4322,11 @@
           "title": "Allow Changes",
           "type": "boolean"
         },
+        "community": {
+          "default": false,
+          "title": "Community",
+          "type": "boolean"
+        },
         "icon": {
           "maxLength": 128,
           "title": "Icon",
@@ -4323,6 +4347,12 @@
           "default": "",
           "maxLength": 128,
           "title": "No App From",
+          "type": "string"
+        },
+        "not_made_by": {
+          "default": "",
+          "maxLength": 128,
+          "title": "Not Made By",
           "type": "string"
         },
         "publisher": {
@@ -5623,6 +5653,25 @@
           "minLength": 1,
           "title": "Item Id",
           "type": "string"
+        },
+        "refused": {
+          "anyOf": [
+            {
+              "enum": [
+                "block",
+                "policy",
+                "denied",
+                "changed",
+                "nobody"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Refused"
         },
         "result_message_id": {
           "default": "",

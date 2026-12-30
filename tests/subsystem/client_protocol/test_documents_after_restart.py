@@ -2,7 +2,12 @@
 # ruff: noqa: F811 -- shared isolated application/job fixtures.
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
+import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -237,3 +242,132 @@ def test_a_document_still_being_finished_asks_for_process_again(library, restart
     with pytest.raises(jobs.DocumentJobError, match="reviewed policy"):
         again.processing_admission(batch)
     assert again.get_job(job.id).status == "searchable"
+
+
+@pytest.fixture
+def earlier_run(library, tmp_path):
+    """Row-Bot in a process of its own, reading a document; ``stop`` ends that process with no goodbye."""
+    _, owner = library
+    script = tmp_path / "earlier_run.py"
+    script.write_text(
+        "import sys\n"
+        "from pathlib import Path\n"
+        "from row_bot import document_jobs as jobs\n"
+        "service = jobs.DocumentJobService(Path(sys.argv[1]))\n"
+        "service._processing_admission_in_connection = lambda *_: {}  # It has the approval it was given.\n"
+        "worker = jobs.DocumentSupervisor(service)\n"
+        "assert worker._process_lock.acquire()\n"
+        "print(service.claim_next(worker.owner).status, flush=True)\n"
+        "sys.stdin.read()\n", encoding="utf-8")
+    running = []
+
+    def start():
+        source = str(Path(jobs.__file__).parents[1])
+        process = subprocess.Popen(
+            [sys.executable, str(script), str(owner.data_dir)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+            env={**os.environ, "ROW_BOT_DATA_DIR": str(owner.data_dir), "PYTHONPATH": source})
+        running.append(process)
+        assert process.stdout.readline().strip() == "indexing"
+
+        def stop():
+            process.kill()
+            process.wait(30)
+        return stop
+
+    yield start
+    for process in running:
+        process.kill()
+        process.communicate()
+
+
+def in_the_queue(client, batch):
+    _, headers = bootstrap(client)
+    items = client.get("/api/v1/documents/queue", headers=headers).json()["items"]
+    (item,) = [item for item in items if item["id"] == batch]
+    return item["status"], item["reason"]
+
+
+def test_reading_that_a_restart_stopped_says_so_at_once_and_new_documents_wait_for_nothing(
+        library, earlier_run, restart, monkeypatch):
+    """The process that read has ended: its lease, good for another minute and a half, holds nothing up."""
+    from row_bot import notifications
+
+    told = []
+    monkeypatch.setattr(notifications, "notify", lambda _title, message, **_: told.append(message))
+    client, owner = library
+    batch = add(client, owner, ["atlas.txt"], through=lambda _: None)
+    assert in_the_queue(client, batch) == ("queued", None)
+    stop = earlier_run()
+    assert in_the_queue(client, batch) == ("running", None)
+    stop()
+
+    again = restart()
+
+    assert in_the_queue(client, batch) == ("paused", "restarted")
+    assert [message for message in told if "stopped when Row-Bot closed" in message]
+    (job,) = again.list_jobs(batch)
+    assert job.status == "queued" and Path(job.staged_path).is_file()
+    # The page's button: the same document goes on, and is claimed at once.
+    jobs._supervisor.stop()
+    jobs._supervisor._thread.join(10)
+    monkeypatch.setattr(jobs, "ensure_document_supervisor", lambda *_: None)
+    monkeypatch.setattr(jobs, "_supervisor", SimpleNamespace(service=again, wake=lambda: None))
+    _, headers = bootstrap(client)
+    _, command = reviewed(client, headers, SETTINGS_PROCESSING_SCOPE, batch)
+    assert send(client, headers, SETTINGS_PROCESSING_SCOPE, command).json()["processing"] == "admitted"
+    assert in_the_queue(client, batch) == ("queued", None)
+    assert again.claim_next("this-run").id == job.id
+
+
+def test_a_start_waits_while_the_earlier_process_still_reads(library, earlier_run, monkeypatch):
+    """Two processes never read one document: this one waits until the other has ended, and the page says so."""
+    client, owner = library
+    batch = add(client, owner, ["atlas.txt"], through=lambda _: None)
+    stop = earlier_run()
+    monkeypatch.setattr(jobs, "_PROCESS_RETRY_SECONDS", 0.05)
+    monkeypatch.setattr(jobs, "ensure_document_supervisor", _START_SUPERVISOR)
+    monkeypatch.setattr(jobs, "_supervisor", None)
+    monkeypatch.setattr(jobs, "_queue_opener", None)
+    read, reading = [], threading.Event()
+    monkeypatch.setattr(jobs.DocumentSupervisor, "_process_job", lambda _self, job: (read.append(job.original_name),
+                                                                                    reading.set()))
+    later = add(client, owner, ["later.txt"], through=lambda _: None)
+    try:
+        assert jobs.open_document_queue()
+        assert not jobs._supervisor.running
+        assert owner.claim_next("this-run") is None
+        assert in_the_queue(client, batch) == ("running", None)
+        assert in_the_queue(client, later) == ("queued", "other_process")
+        assert read == []
+        stop()
+        assert reading.wait(30) and read == ["atlas.txt"], "its approval was given to this run, so it goes on"
+    finally:
+        stop()
+        jobs._queue_opener.join(30)
+        jobs._supervisor.stop()
+        jobs._supervisor._thread.join(10)
+
+
+def test_a_batch_whose_search_is_not_ready_says_that(library, monkeypatch):
+    client, owner = library
+
+    def finishing(owner):
+        while (job := owner.claim_next("synthetic-worker")) is not None:
+            (owner.mark_searchable if job.status == "indexing" else owner.mark_completed)(job.id)
+        monkeypatch.setattr(jobs, "_finalize_shared_knowledge_indexes",
+                            lambda **_: (_ for _ in ()).throw(RuntimeError("Synthetic search fault")))
+        jobs.DocumentSupervisor(owner)._finalize_ready_batches()
+
+    batch = add(client, owner, ["atlas.txt"], through=finishing)
+    assert in_the_queue(client, batch) == ("paused", "saving")
+
+
+def test_a_setting_changed_since_the_approval_is_named(library, restart):
+    """In the same run, an approval no longer good for what it was given for stops the reading and says so."""
+    from row_bot.providers.saved_model_settings import update_saved_model_settings
+
+    client, owner = library
+    batch = add(client, owner, ["atlas.txt"], through=lambda _: None)
+    update_saved_model_settings(lambda current: {**current, "model": "model:openai:gpt-4o"})
+    assert owner.claim_next("synthetic-worker") is None
+    assert in_the_queue(client, batch) == ("paused", "changed")

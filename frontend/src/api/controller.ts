@@ -4281,6 +4281,9 @@ export class ClientController {
   /** Settings › Storage (S1): each area with its size, Free up and Open folder. */
   storage = (signal?: AbortSignal) =>
     this.query(() => this.transport.storage?.(signal));
+  /** What an earlier restore damaged is read (U108): gone until another restore. */
+  dismissRestoredDamage = () =>
+    this.query(() => this.transport.dismissRestoredDamage?.());
   planStorageFreeUp = (area: string, signal?: AbortSignal) =>
     this.query(() => this.transport.planStorageFreeUp?.(area, signal));
   freeUpStorage = (area: string) =>
@@ -6942,6 +6945,13 @@ export class ClientController {
       if (!this.transport.reloadLocalModelInLmStudio)
         throw clientError({ code: 'capability_unavailable' });
       return this.transport.reloadLocalModelInLmStudio(body, signal);
+    });
+  /** Check one model of a server you added. It runs on; the models topic says when it ended. */
+  checkModel = (modelRef: string) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.checkModel)
+        throw clientError({ code: 'capability_unavailable' });
+      return this.transport.checkModel({ model_ref: modelRef }, signal);
     });
   /**
    * Star or unstar a model. The composer's list changes at once and settles on

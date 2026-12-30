@@ -457,7 +457,7 @@ def test_a_remove_all_of_many_documents_is_listed_in_part_and_counted_and_delete
     assert len(plan["removed"]) == 3 and plan["removed_count"] == 5 and plan["removed_bytes"] == 5 * 40
     storage_areas.delete_removed(None)
     assert not any(source.exists() for source in sources)
-    assert sorted(reads) == sorted(source.parent.name for source in sources), "each looks up its own removal only"
+    assert sorted(filter(None, reads)) == sorted(source.parent.name for source in sources), "each looks up its own removal only"
 
 
 def _damaged(service, name: str = "jobs.corrupt-20260301T101010.db") -> Path:

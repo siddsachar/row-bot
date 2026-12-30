@@ -30,6 +30,7 @@ import type {
   DownloadsMovePlan,
   StorageAreaView,
   StorageFreeUp,
+  StorageRestoredDamage,
   StorageView,
 } from '../../api/types';
 import { useRuntime } from '../../runtime';
@@ -950,6 +951,83 @@ function RemovedCopies({
   );
 }
 
+/** The day something happened, as the person's locale writes it; "" when unknown. */
+function dayWords(value: string): string {
+  const day = new Date(value);
+  return Number.isNaN(day.getTime())
+    ? ''
+    : day.toLocaleDateString(undefined, {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+      });
+}
+
+/** What to restore to repair the data, by what is known of the damage. */
+function repairWords(damage: StorageRestoredDamage): string {
+  if (damage.in_the_backup)
+    return 'To repair it, restore an older backup in Settings › Data.';
+  return damage.source_name
+    ? 'To repair it, restore that same backup again in Settings › Data.'
+    : 'To repair it, restore a backup made before that restore in Settings › Data.';
+}
+
+/** When and how it was damaged, and what else to know about it. */
+function damageWords(damage: StorageRestoredDamage): string {
+  const what = new Intl.ListFormat('en-GB').format(damage.holds);
+  const day = dayWords(damage.restored_at);
+  const from = damage.source_name || 'a backup';
+  const restored = `restored ${from}${day ? ` on ${day}` : ''}`;
+  if (damage.in_the_backup)
+    return `Damaged: your ${what}. The backup had the same damage when you ${restored}.`;
+  return `Damaged: your ${what}, when an earlier Row-Bot ${restored}. Chats and workflows made after the backup may be in it as well. Backups made after that restore can have the same damage.`;
+}
+
+/**
+ * Settings › Storage: data an earlier Row-Bot's restore damaged (U108), what
+ * to do first. Row-Bot never repairs it by itself.
+ */
+function RestoredDamage({
+  damage,
+  onDismiss,
+}: {
+  damage: StorageRestoredDamage;
+  onDismiss: () => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <SettingsGroup
+      label="Restored data"
+      anchor="restored-data"
+      className="restored-damage"
+    >
+      <div className="restored-damage-words">
+        <strong>Some restored data is damaged.</strong>
+        <p>
+          {repairWords(damage)} What you did since that restore isn’t in it, so
+          first copy anything you need. Your profile as it is now is kept aside.
+        </p>
+        <p className="muted">{damageWords(damage)}</p>
+        <div className="action-cluster">
+          <AppLink to="/settings/data" className="button primary">
+            Open Settings › Data
+          </AppLink>
+          <Button
+            variant="ghost"
+            disabled={busy}
+            onClick={() => {
+              setBusy(true);
+              void onDismiss().finally(() => setBusy(false));
+            }}
+          >
+            Dismiss
+          </Button>
+        </div>
+      </div>
+    </SettingsGroup>
+  );
+}
+
 /**
  * Settings › Storage (S1): each area Row-Bot keeps, with its size, a line on
  * what it is and one action. Sizes are worked out in the background; the
@@ -1000,6 +1078,16 @@ export function StorageAreas() {
     }
   }
 
+  async function dismissDamage() {
+    setError('');
+    try {
+      const next = await controller.dismissRestoredDamage();
+      if (next && alive.current) setView(next);
+    } catch (cause) {
+      if (alive.current) setError(clientError(cause).message);
+    }
+  }
+
   function action(area: StorageAreaView): ReactNode {
     switch (area.action) {
       case 'free_up':
@@ -1039,75 +1127,94 @@ export function StorageAreas() {
   }
 
   return (
-    <SettingsGroup
-      title="What Row-Bot keeps"
-      note={
-        view
-          ? `${diskWords(view.free_bytes)} free on ${driveWords(view.drive)}. Row-Bot deletes its own old leftovers every day; your chats, files and models are never deleted on their own.`
-          : 'Row-Bot deletes its own old leftovers every day; your chats, files and models are never deleted on their own.'
-      }
-      anchor="storage-areas"
-      surface={false}
-      className="storage-areas"
-    >
-      {!view && !error && <Skeleton label="Checking what Row-Bot keeps" />}
-      {view && (
-        <ul
-          className="storage-area-list settings-group-surface"
-          aria-label="What Row-Bot keeps"
-        >
-          {view.areas
-            .filter((area) => listed(area) || freeing === area.area_id)
-            .map((area) => (
-              <li key={area.area_id}>
-                <SettingsItem
-                  label={area.label}
-                  help={area.explanation}
-                  icon={AREA_ICONS[area.area_id]}
-                  layout="inline"
-                  bind={false}
-                  control={
-                    <span className="storage-area-control">
-                      {area.size_bytes == null ? (
-                        <span
-                          className="skeleton storage-area-size-pending"
-                          aria-label="Working out the size"
-                          role="status"
+    <>
+      {view?.restored_damage && (
+        <RestoredDamage
+          damage={view.restored_damage}
+          onDismiss={dismissDamage}
+        />
+      )}
+      <SettingsGroup
+        title="What Row-Bot keeps"
+        note={
+          view
+            ? `${diskWords(view.free_bytes)} free on ${driveWords(view.drive)}. Row-Bot deletes its own old leftovers every day; your chats, files and models are never deleted on their own.`
+            : 'Row-Bot deletes its own old leftovers every day; your chats, files and models are never deleted on their own.'
+        }
+        anchor="storage-areas"
+        surface={false}
+        className="storage-areas"
+      >
+        {!view && !error && <Skeleton label="Checking what Row-Bot keeps" />}
+        {view && (
+          <ul
+            className="storage-area-list settings-group-surface"
+            aria-label="What Row-Bot keeps"
+          >
+            {view.areas
+              .filter((area) => listed(area) || freeing === area.area_id)
+              .map((area) => (
+                <li key={area.area_id}>
+                  <SettingsItem
+                    label={area.label}
+                    help={area.explanation}
+                    icon={AREA_ICONS[area.area_id]}
+                    layout="inline"
+                    bind={false}
+                    control={
+                      <span className="storage-area-control">
+                        {area.size_bytes == null ? (
+                          <span
+                            className="skeleton storage-area-size-pending"
+                            aria-label="Working out the size"
+                            role="status"
+                          />
+                        ) : (
+                          <span className="storage-area-size">
+                            {areaSize(area.size_bytes)}
+                          </span>
+                        )}
+                        {action(area)}
+                      </span>
+                    }
+                  >
+                    {freeing === area.area_id &&
+                      area.area_id === 'documents' && (
+                        <DocumentCopies
+                          area={area}
+                          onClose={() => setFreeing('')}
+                          onChanged={() => void refresh()}
                         />
-                      ) : (
-                        <span className="storage-area-size">
-                          {areaSize(area.size_bytes)}
-                        </span>
                       )}
-                      {action(area)}
-                    </span>
-                  }
-                >
-                  {freeing === area.area_id && area.area_id === 'documents' && (
-                    <DocumentCopies
-                      area={area}
-                      onClose={() => setFreeing('')}
-                      onChanged={() => void refresh()}
-                    />
-                  )}
-                  {freeing === area.area_id && area.area_id !== 'documents' && (
-                    <FreeUp
-                      area={area}
-                      onClose={() => setFreeing('')}
-                      onFreed={() => void refresh()}
-                    />
-                  )}
-                </SettingsItem>
-              </li>
-            ))}
-        </ul>
+                    {freeing === area.area_id &&
+                      area.area_id !== 'documents' && (
+                        <FreeUp
+                          area={area}
+                          onClose={() => setFreeing('')}
+                          onFreed={() => void refresh()}
+                        />
+                      )}
+                  </SettingsItem>
+                </li>
+              ))}
+          </ul>
+        )}
+        {error && (
+          <p role="alert" className="settings-error">
+            {error}
+          </p>
+        )}
+      </SettingsGroup>
+      {view && !view.restored_damage && (
+        // Search and Monitor's check open this row, so it is here without damage too.
+        <SettingsGroup label="Restored data" anchor="restored-data">
+          <SettingsItem
+            label="Restored data"
+            help="After you restore a backup, Row-Bot checks your data. If some of it is damaged, this page says so, with what to do first."
+          />
+        </SettingsGroup>
       )}
-      {error && (
-        <p role="alert" className="settings-error">
-          {error}
-        </p>
-      )}
-    </SettingsGroup>
+    </>
   );
 }
 

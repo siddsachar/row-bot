@@ -106,8 +106,11 @@ def test_a_restart_finishes_the_deletes_it_held(platform, timers):
 def test_a_delete_without_undo_removes_the_conversation_at_once(platform, timers):
     receipt = _run(platform, "conversation.delete", "delete")
     assert receipt["status"] == "DeleteCompleted"
-    assert not timers
     assert "conversation-a" not in _listed(platform)
+    from row_bot.thread_cleanup import restore_held_thread
+
+    assert not restore_held_thread("conversation-a")
+    assert timers == [31.0], "what its saves left in the file is overwritten once more"
 
 
 def test_a_conversation_removed_while_the_list_is_read_is_left_out_not_the_whole_list(platform, monkeypatch):

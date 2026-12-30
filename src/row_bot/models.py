@@ -177,6 +177,8 @@ _OPENAI_SKIP_SUBSTRINGS = ("dall-e", "whisper", "tts", "embedding", "davinci",
 # ── Dynamic cloud model cache ───────────────────────────────────────────────
 _cloud_model_cache: dict[str, dict] = {}   # model_id → {label, ctx, provider}
 _cloud_cache_lock = threading.Lock()
+# Set while a refresh of every provider runs: it has asked models.dev itself, once.
+_models_dev_asked: contextvars.ContextVar[bool] = contextvars.ContextVar("models_dev_asked", default=False)
 _opencode_registry_refresh_state: contextvars.ContextVar[dict[str, object] | None] = contextvars.ContextVar(
     "opencode_registry_refresh_state",
     default=None,
@@ -3657,7 +3659,8 @@ def refresh_cloud_provider_models(provider_id: str) -> ProviderCatalogRefreshRes
     provider = str(provider_id or "").strip()
     before_stamp = _provider_catalog_cache_stamp(provider)
     # What models.dev says fills gaps in lists that only name their models (at most hourly).
-    capability_catalog.refresh()
+    if not _models_dev_asked.get():
+        capability_catalog.refresh()
     refused: list[int] = []
     refusals = _key_refused.set(refused)
     try:
@@ -3734,6 +3737,8 @@ def refresh_cloud_models_detailed() -> dict[str, ProviderCatalogRefreshResult]:
     cache, keep the user's saved choice instead of rewriting it to a local
     fallback.
     """
+    from row_bot.providers import capability_catalog
+
     global _current_model, _llm_instance
     # Remember the current model so a refresh gap cannot rewrite its default.
     _prev_model = _current_model
@@ -3741,6 +3746,9 @@ def refresh_cloud_models_detailed() -> dict[str, ProviderCatalogRefreshResult]:
 
     # Fetch context catalog first so OpenAI models get accurate sizes
     fetch_context_catalog()
+    # Once for all providers, also when it fails: without a connection, asking for each took over a minute.
+    capability_catalog.refresh()
+    asked_token = _models_dev_asked.set(True)
     registry_token = _opencode_registry_refresh_state.set({})
     try:
         results = {
@@ -3749,6 +3757,7 @@ def refresh_cloud_models_detailed() -> dict[str, ProviderCatalogRefreshResult]:
         }
     finally:
         _opencode_registry_refresh_state.reset(registry_token)
+        _models_dev_asked.reset(asked_token)
     _save_cloud_cache()
 
     # Do not rewrite the user's default just because a provider refresh missed

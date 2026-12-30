@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import datetime
 import json
 import os
+import time
 from uuid import uuid4
 
 import pytest
@@ -334,7 +335,8 @@ class RunningApp:
 
 @pytest.fixture
 def clock(monkeypatch):
-    moment = [1_800_000_000.0]
+    # Ahead of the real time, which the files these tests make carry, whatever day it is.
+    moment = [float((int(time.time()) // 86_400 + 17) * 86_400 + 8 * 3_600)]
     monkeypatch.setattr(kept_copies, "now", lambda: moment[0])
     return moment
 

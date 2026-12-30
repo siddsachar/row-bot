@@ -121,6 +121,9 @@ def execute_default_model(*, owner_id: str, key: str, command: dict, validate: C
         result = {"command_id": command["command_id"], "status": "completed", "selection": asdict(read_default_model(validate=validate))}
         admissions.complete_command(owner_id, key, result)
         validate()
+        from row_bot.providers.custom import check_once_chosen
+
+        check_once_chosen(reference)
         return result
 
 

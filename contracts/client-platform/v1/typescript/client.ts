@@ -798,6 +798,7 @@ export type BuddyUpdatePayload = {
 };
 export type CachedModelRow = {
   "categories": Array<string>;
+  "check"?: "" | "waiting" | "running" | "failed";
   "configured": boolean;
   "context_window"?: number | null;
   "display_name": string;
@@ -1261,6 +1262,7 @@ export type ConversationLinkStartCommand = {
 };
 export type ConversationLinkView = {
   "conversation_id": string | null;
+  "folder_wait"?: boolean;
   "last"?: string;
   "link_id": string;
   "mode": "fresh" | "fork";
@@ -1410,11 +1412,13 @@ export type ConversationView = {
   "activity_phase"?: string;
   "activity_state"?: "active" | "attention" | "terminal" | null;
   "category"?: "chat" | "designer" | "code" | "workflow";
+  "folder_wait"?: boolean;
   "forked_from"?: ForkOrigin | null;
   "generation_state"?: Array<GenerationState>;
   "id": string;
   "incognito"?: boolean;
   "keep_going"?: ConversationKeepGoing | null;
+  "last_turn"?: "stopped" | "failed" | null;
   "parent_conversation_id"?: string | null;
   "pinned": boolean;
   "project_id"?: string | null;
@@ -1422,6 +1426,7 @@ export type ConversationView = {
   "revision": string;
   "started_from"?: string | null;
   "title": string;
+  "unsent"?: boolean;
   "updated_at"?: string;
 };
 export type ConversationWorkspace = {
@@ -2049,6 +2054,7 @@ export type DocumentQueueItem = {
   "index_total": number | null;
   "name": string;
   "pause_requested": boolean;
+  "reason"?: "restarted" | "changed" | "approval" | "saving" | "other_process" | null;
   "revision": string;
   "stage": string | null;
   "status": string;
@@ -6164,6 +6170,12 @@ export type StorageRemovedCopy = {
   "size_bytes": number;
   "words": string;
 };
+export type StorageRestoredDamage = {
+  "holds": Array<string>;
+  "in_the_backup": boolean;
+  "restored_at": string;
+  "source_name": string;
+};
 export type SubmitPayload = {
   "attachment_refs"?: Array<string>;
   "buy_press"?: boolean;
@@ -6535,6 +6547,7 @@ export type ToolActivity = {
   "item_id"?: string;
   "message_id"?: string;
   "pass_id"?: string | null;
+  "refused"?: "block" | "policy" | "denied" | "changed" | "nobody" | null;
   "runtime_tool"?: string;
   "safe_input"?: string;
   "safe_summary"?: string;
@@ -6604,10 +6617,12 @@ export type TraceAgentReference = {
 };
 export type TraceAppRef = {
   "allow_changes"?: boolean;
+  "community"?: boolean;
   "icon": string;
   "item_id": string;
   "name": string;
   "no_app_from"?: string;
+  "not_made_by"?: string;
   "publisher"?: string;
   "tool"?: string;
   "view"?: boolean;
@@ -6801,6 +6816,7 @@ export type TranscriptTraceItem = {
   "group_name": string;
   "group_order": number;
   "item_id": string;
+  "refused"?: "block" | "policy" | "denied" | "changed" | "nobody" | null;
   "result_message_id"?: string;
   "safe_input"?: string;
   "safe_summary": string;
@@ -9721,6 +9737,14 @@ export type ModelCatalogSummary = {
   "schema_version"?: 1;
   "surface": "chat" | "vision" | "image" | "video" | "voice";
 };
+export type ModelCheckRequest = {
+  "model_ref": string;
+};
+export type ModelCheckState = {
+  "check"?: "running";
+  "model_ref": string;
+  "schema_version"?: 1;
+};
 export type ModelContextMutation = {
   "cap"?: number | null;
 };
@@ -10691,6 +10715,7 @@ export type StorageView = {
   "drive": string;
   "free_bytes": number;
   "open_available": boolean;
+  "restored_damage"?: StorageRestoredDamage | null;
   "summing": boolean;
 };
 export type StreamReset = {
@@ -12767,6 +12792,7 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "categories": {"items":{"maxLength":80,"type":"string"},"maxItems":32,"title":"Categories","type":"array"},
+"check": {"default":"","enum":["","failed","running","waiting"],"title":"Check","type":"string"},
 "configured": {"title":"Configured","type":"boolean"},
 "context_window": {"anyOf":[{"minimum":1,"type":"integer"},{"type":"null"}],"default":null,"title":"Context Window"},
 "display_name": {"maxLength":256,"title":"Display Name","type":"string"},
@@ -13589,6 +13615,7 @@ const wireDefs: Record<string, any> = {
 "description": "A conversation another one started, proposed or messaged, as its card and the Chats list show it.",
 "properties": {
 "conversation_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},{"type":"null"}],"title":"Conversation Id"},
+"folder_wait": {"default":false,"title":"Folder Wait","type":"boolean"},
 "last": {"default":"","maxLength":240,"title":"Last","type":"string"},
 "link_id": {"pattern":"^[0-9a-f]{32}$","title":"Link Id","type":"string"},
 "mode": {"enum":["fork","fresh"],"title":"Mode","type":"string"},
@@ -13860,11 +13887,13 @@ const wireDefs: Record<string, any> = {
 "activity_phase": {"default":"","maxLength":64,"title":"Activity Phase","type":"string"},
 "activity_state": {"anyOf":[{"enum":["active","attention","terminal"],"type":"string"},{"type":"null"}],"default":null,"title":"Activity State"},
 "category": {"default":"chat","enum":["chat","code","designer","workflow"],"title":"Category","type":"string"},
+"folder_wait": {"default":false,"title":"Folder Wait","type":"boolean"},
 "forked_from": {"anyOf":[{"$ref":"#/$defs/ForkOrigin"},{"type":"null"}],"default":null},
 "generation_state": {"items":{"$ref":"#/$defs/GenerationState"},"maxItems":32,"title":"Generation State","type":"array"},
 "id": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Id","type":"string"},
 "incognito": {"default":false,"title":"Incognito","type":"boolean"},
 "keep_going": {"anyOf":[{"$ref":"#/$defs/ConversationKeepGoing"},{"type":"null"}],"default":null},
+"last_turn": {"anyOf":[{"enum":["failed","stopped"],"type":"string"},{"type":"null"}],"default":null,"title":"Last Turn"},
 "parent_conversation_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},{"type":"null"}],"default":null,"title":"Parent Conversation Id"},
 "pinned": {"title":"Pinned","type":"boolean"},
 "project_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},{"type":"null"}],"default":null,"title":"Project Id"},
@@ -13872,6 +13901,7 @@ const wireDefs: Record<string, any> = {
 "revision": {"pattern":"^(0|[1-9][0-9]{0,19})$","title":"Revision","type":"string"},
 "started_from": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},{"type":"null"}],"default":null,"title":"Started From"},
 "title": {"maxLength":256,"title":"Title","type":"string"},
+"unsent": {"default":false,"title":"Unsent","type":"boolean"},
 "updated_at": {"default":"","maxLength":80,"title":"Updated At","type":"string"},
 },
 "required": ["id","pinned","revision","title"],
@@ -15018,6 +15048,7 @@ const wireDefs: Record<string, any> = {
 "index_total": {"anyOf":[{"maximum":9007199254740991,"minimum":0,"type":"integer"},{"type":"null"}],"title":"Index Total"},
 "name": {"maxLength":256,"title":"Name","type":"string"},
 "pause_requested": {"title":"Pause Requested","type":"boolean"},
+"reason": {"anyOf":[{"enum":["approval","changed","other_process","restarted","saving"],"type":"string"},{"type":"null"}],"default":null,"title":"Reason"},
 "revision": {"pattern":"^[0-9a-f]{64}$","title":"Revision","type":"string"},
 "stage": {"anyOf":[{"maxLength":64,"type":"string"},{"type":"null"}],"title":"Stage"},
 "status": {"maxLength":64,"minLength":1,"title":"Status","type":"string"},
@@ -22349,6 +22380,19 @@ const wireDefs: Record<string, any> = {
 "title": "StorageRemovedCopy",
 "type": "object",
 },
+"StorageRestoredDamage": {
+"additionalProperties": false,
+"description": "Data an earlier Row-Bot's restore damaged (U108), until it is sound again or the person dismisses it.",
+"properties": {
+"holds": {"items":{"maxLength":40,"type":"string"},"maxItems":20,"minItems":1,"title":"Holds","type":"array"},
+"in_the_backup": {"title":"In The Backup","type":"boolean"},
+"restored_at": {"maxLength":40,"title":"Restored At","type":"string"},
+"source_name": {"maxLength":200,"title":"Source Name","type":"string"},
+},
+"required": ["holds","in_the_backup","restored_at","source_name"],
+"title": "StorageRestoredDamage",
+"type": "object",
+},
 "SubmitPayload": {
 "additionalProperties": false,
 "properties": {
@@ -23004,6 +23048,7 @@ const wireDefs: Record<string, any> = {
 "item_id": {"default":"","maxLength":256,"title":"Item Id","type":"string"},
 "message_id": {"default":"","maxLength":256,"title":"Message Id","type":"string"},
 "pass_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},{"type":"null"}],"default":null,"title":"Pass Id"},
+"refused": {"anyOf":[{"enum":["block","changed","denied","nobody","policy"],"type":"string"},{"type":"null"}],"default":null,"title":"Refused"},
 "runtime_tool": {"default":"","maxLength":64,"pattern":"^(designer_[a-z_]{1,55})?$","title":"Runtime Tool","type":"string"},
 "safe_input": {"default":"","maxLength":1024,"title":"Safe Input","type":"string"},
 "safe_summary": {"default":"","maxLength":512,"title":"Safe Summary","type":"string"},
@@ -23122,10 +23167,12 @@ const wireDefs: Record<string, any> = {
 "description": "An app a Connect card offers, or the app behind a step or approval: its catalog id, name and logo,\nre-read from local data, and for a step the tool's readable title in that app (\"Delete page\").",
 "properties": {
 "allow_changes": {"default":false,"title":"Allow Changes","type":"boolean"},
+"community": {"default":false,"title":"Community","type":"boolean"},
 "icon": {"maxLength":128,"title":"Icon","type":"string"},
 "item_id": {"maxLength":512,"minLength":1,"title":"Item Id","type":"string"},
 "name": {"maxLength":128,"title":"Name","type":"string"},
 "no_app_from": {"default":"","maxLength":128,"title":"No App From","type":"string"},
+"not_made_by": {"default":"","maxLength":128,"title":"Not Made By","type":"string"},
 "publisher": {"default":"","maxLength":160,"title":"Publisher","type":"string"},
 "tool": {"default":"","maxLength":128,"title":"Tool","type":"string"},
 "view": {"default":false,"title":"View","type":"boolean"},
@@ -23416,6 +23463,7 @@ const wireDefs: Record<string, any> = {
 "group_name": {"maxLength":180,"minLength":1,"title":"Group Name","type":"string"},
 "group_order": {"maximum":255,"minimum":0,"title":"Group Order","type":"integer"},
 "item_id": {"maxLength":256,"minLength":1,"title":"Item Id","type":"string"},
+"refused": {"anyOf":[{"enum":["block","changed","denied","nobody","policy"],"type":"string"},{"type":"null"}],"default":null,"title":"Refused"},
 "result_message_id": {"default":"","maxLength":256,"title":"Result Message Id","type":"string"},
 "safe_input": {"default":"","maxLength":1024,"title":"Safe Input","type":"string"},
 "safe_summary": {"maxLength":512,"title":"Safe Summary","type":"string"},
@@ -29092,6 +29140,27 @@ const wireSchemas: Record<string, any> = {
 "title": "ModelCatalogSummary",
 "type": "object",
 },
+"ModelCheckRequest": {
+"additionalProperties": false,
+"description": "Check one model of a server the person added.",
+"properties": {
+"model_ref": {"maxLength":647,"minLength":1,"title":"Model Ref","type":"string"},
+},
+"required": ["model_ref"],
+"title": "ModelCheckRequest",
+"type": "object",
+},
+"ModelCheckState": {
+"additionalProperties": false,
+"properties": {
+"check": {"const":"running","default":"running","title":"Check","type":"string"},
+"model_ref": {"maxLength":647,"minLength":1,"title":"Model Ref","type":"string"},
+"schema_version": {"const":1,"default":1,"title":"Schema Version","type":"integer"},
+},
+"required": ["model_ref"],
+"title": "ModelCheckState",
+"type": "object",
+},
 "ModelContextMutation": {
 "additionalProperties": false,
 "description": "The Cloud reading limit; None reads as much as each cloud model allows.",
@@ -31238,6 +31307,9 @@ const wireSchemas: Record<string, any> = {
 "title": "StorageRemovedRequest",
 "type": "object",
 },
+"StorageRestoredDamage": {
+"$ref": "#/$defs/StorageRestoredDamage",
+},
 "StorageView": {
 "additionalProperties": false,
 "description": "Settings \u203a Storage: each area with its size, and the free space on the data folder's disk.",
@@ -31246,6 +31318,7 @@ const wireSchemas: Record<string, any> = {
 "drive": {"maxLength":300,"title":"Drive","type":"string"},
 "free_bytes": {"minimum":0,"title":"Free Bytes","type":"integer"},
 "open_available": {"title":"Open Available","type":"boolean"},
+"restored_damage": {"anyOf":[{"$ref":"#/$defs/StorageRestoredDamage"},{"type":"null"}],"default":null},
 "summing": {"title":"Summing","type":"boolean"},
 },
 "required": ["areas","drive","free_bytes","open_available","summing"],
@@ -33414,6 +33487,8 @@ export const reloadLocalModelInLmStudio = (base: string, proof: SessionProof, bo
   jsonRequest(base, '/settings/models/local-model/reload', 'LocalModelSettingsView', proof, 'POST', body, undefined, signal);
 export const updateModelVisibility = (base: string, proof: SessionProof, body: ModelVisibilityMutation, signal?: AbortSignal): Promise<ModelVisibilityState> =>
   jsonRequest(base, '/settings/models/visibility', 'ModelVisibilityState', proof, 'POST', body, undefined, signal);
+export const checkModel = (base: string, proof: SessionProof, body: ModelCheckRequest, signal?: AbortSignal): Promise<ModelCheckState> =>
+  jsonRequest(base, '/settings/models/check', 'ModelCheckState', proof, 'POST', body, undefined, signal);
 export const getAgentRuntimeSettings = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<AgentRuntimeSettingsState> =>
   jsonRequest(base, '/settings/models/agents', 'AgentRuntimeSettingsState', proof, 'GET', undefined, undefined, signal);
 export const saveAgentRuntimeSettings = (base: string, proof: SessionProof, body: AgentRuntimeSettingsState, signal?: AbortSignal): Promise<AgentRuntimeSettingsState> =>
@@ -33532,6 +33607,9 @@ export const cancelDownloadsMove = (base: string, proof: SessionProof, signal?: 
   jsonRequest(base, '/storage/downloads/move/cancel', 'DownloadsLocationView', proof, 'POST', undefined, undefined, signal);
 export const getStorage = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<StorageView> =>
   jsonRequest(base, '/storage', 'StorageView', proof, 'GET', undefined, undefined, signal);
+/** The person read what an earlier restore damaged (U108): it stays away until another restore does. */
+export const dismissRestoredDamage = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<StorageView> =>
+  jsonRequest(base, '/storage/restored-damage', 'StorageView', proof, 'DELETE', undefined, undefined, signal);
 export const planStorageFreeUp = (base: string, proof: SessionProof, area: string, signal?: AbortSignal): Promise<StorageFreeUp> =>
   jsonRequest(base, `/storage/areas/${id(area)}/free-up`, 'StorageFreeUp', proof, 'GET', undefined, undefined, signal);
 export const freeUpStorage = (base: string, proof: SessionProof, area: string, signal?: AbortSignal): Promise<StorageFreeUp> =>

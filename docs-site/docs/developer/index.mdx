@@ -78,6 +78,8 @@ Nothing is read from folders above the one you chose, and `CLAUDE.md` imports (`
 
 ## Parallel Child Workspaces
 
+Conversations that share a code folder take turns in it: a turn has the folder to itself from the first time it reads or changes something there until it ends, also when it only read a file at the start, and another one that needs it says **Waiting for the code folder** with **Stop**. A turn that doesn't use its folder never waits.
+
 Writer ownership follows the resolved workspace folder. Children working in distinct folders or worktrees can edit concurrently, while writers aimed at the same folder are serialized to prevent overlapping changes. Changing only a shell working directory does not create an independent write boundary. Use a separate worktree or folder when two children genuinely need parallel write access.
 
 A worktree of its own is a folder in `.row-bot-worktrees`, beside your repository, on a new branch. Making one, or starting a child in a folder you haven't added to Row-Bot, follows the conversation's **Approvals**, with one card for both. See [What Asks In A Code Folder](/docs/chat/tools-approvals-and-terminal#what-asks-in-a-code-folder).

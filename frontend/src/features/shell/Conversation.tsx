@@ -3360,9 +3360,17 @@ export default function Conversation({
         item.event.type === 'agent.activity' &&
         item.event.payload.run_id.startsWith('chat-'),
     )?.event;
+  // A chat opened while it waits has missed the event: its row says it.
   const writerQueued =
-    lastWriterEvent?.type === 'agent.activity' &&
-    lastWriterEvent.payload.status === 'queued';
+    lastWriterEvent?.type === 'agent.activity'
+      ? lastWriterEvent.payload.status === 'queued'
+      : Boolean(
+          runningNow &&
+          (
+            state.conversations.find((row) => row.id === id) ??
+            state.conversation
+          )?.folder_wait,
+        );
   // The Outputs pane reads the chat's outputs list again when a tool made or presented a file, and when a turn
   // settles (a video's checks may have made its render final).
   const outputsRefresh = `${
@@ -4905,6 +4913,9 @@ export default function Conversation({
                   design={resources.some(
                     (item) => item.binding.kind === 'artifact',
                   )}
+                  coordinates={
+                    id && project?.coordinator_id === id ? project.name : ''
+                  }
                 />
               )}
               {id &&
@@ -4981,6 +4992,7 @@ export default function Conversation({
                           answering,
                           local: Boolean(state.workspace?.model_status?.local),
                           modelWait,
+                          folderWait: writerQueued,
                         }}
                       >
                         {browserLive && (

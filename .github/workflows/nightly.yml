@@ -4,12 +4,13 @@ run-name: >-
   || inputs.without_package) && 'Nightly, in part' || 'Nightly' }}
 
 # What pull requests don't run: the whole deterministic suite (slow tests
-# included) on Linux with coverage, on Windows and on macOS; the browser nightly
-# set at desktop and phone width; a Linux package build and install smoke. (The
-# docs reference pages are checked when the docs are published, once per
-# release: docs.yml.) Weekly: installer-verify on Windows and macOS, and the
-# browser smoke set on Firefox and WebKit. release.yml calls this workflow for a
-# commit that has no green nightly run yet.
+# included) on Linux with coverage, on Windows and on macOS; the client's unit
+# tests with the clock a week and two months ahead; the browser nightly set at
+# desktop and phone width; a Linux package build and install smoke. (The docs
+# reference pages are checked when the docs are published, once per release:
+# docs.yml.) Weekly: installer-verify on Windows and macOS, and the browser
+# smoke set on Firefox and WebKit. release.yml calls this workflow for a commit
+# that has no green nightly run yet.
 
 on:
   schedule:
@@ -119,6 +120,26 @@ jobs:
           path: .tmp/coverage/python-full.xml
           if-no-files-found: ignore
           retention-days: 30
+
+  client-ahead:
+    name: Client tests a week and two months ahead
+    # A test whose fixed date runs out turns every branch red that day. Here it fails before. In a job of its own: in
+    # the full suite's, it would keep the Python tests from running.
+    if: ${{ github.event.schedule != '23 5 * * 0' && !inputs.without_linux }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build local client assets
+        uses: ./.github/actions/build-client
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Client unit tests with the clock 60 days ahead, then 7
+        run: python scripts/run_test_matrix.py client-ahead --continue-on-failure
 
   python-windows:
     name: Full suite (${{ matrix.os }} ${{ matrix.shard }})

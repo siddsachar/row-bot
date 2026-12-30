@@ -561,6 +561,24 @@ def test_after_the_first_the_turn_context_says_only_what_changed(env):
     assert "Approval mode" not in fourth
 
 
+def test_the_date_names_the_computers_zone_beside_its_offset(env, monkeypatch):
+    """From "UTC+00:00" alone, a model set a Londoner's workflow in UTC."""
+    from row_bot import schedule_zones
+
+    monkeypatch.setattr(schedule_zones, "local_zone_name", lambda: "Europe/London")
+    state = env.new_turn(None, "Every Monday at 9, read notes.txt.", "t1")
+    assert ", Europe/London, UTC+" in _block(env.call(state, "t1"))
+
+    state["messages"] = [*state["messages"], AIMessage(content="Done.")]
+    state = env.new_turn(state, "And Tuesdays.", "t2")
+    assert "Europe/London" not in _block(env.call(state, "t2")), "said once a day, with the date"
+
+    state["messages"] = [*state["messages"], AIMessage(content="Done.")]
+    monkeypatch.setattr(schedule_zones, "local_zone_name", lambda: "UTC")  # Also what an unknown zone reads as.
+    state = env.new_turn(state, "And Fridays.", "t3")
+    assert " AM, UTC+" in _block(env.call(state, "t3")), "no place to name"
+
+
 def test_a_device_in_another_zone_is_named_so_local_time_means_its_zone(env, monkeypatch):
     """M10: asked from a London browser, "your local time" was the Mac's Los Angeles. The person's device zone is
     named when it isn't the computer's, once, and again only when it changes."""

@@ -968,6 +968,9 @@ export class HttpTransport implements ClientTransport {
   storage(signal?: AbortSignal) {
     return wire.getStorage(this.base, this.session(), signal);
   }
+  dismissRestoredDamage() {
+    return wire.dismissRestoredDamage(this.base, this.session());
+  }
   planStorageFreeUp(area: string, signal?: AbortSignal) {
     return wire.planStorageFreeUp(this.base, this.session(), area, signal);
   }
@@ -3975,6 +3978,9 @@ export class HttpTransport implements ClientTransport {
     signal?: AbortSignal,
   ) {
     return wire.updateModelVisibility(this.base, this.session(), body, signal);
+  }
+  checkModel(body: wire.ModelCheckRequest, signal?: AbortSignal) {
+    return wire.checkModel(this.base, this.session(), body, signal);
   }
   agentRuntimeSettings(signal?: AbortSignal) {
     return wire.getAgentRuntimeSettings(this.base, this.session(), signal);

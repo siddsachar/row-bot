@@ -155,6 +155,7 @@ def test_skipping_goes_on_with_the_recommendation_and_never_ends_the_turn(platfo
     result = _tool_results("ask_person")[-1]
     assert result["outcome"] == "skipped"
     assert "recommended option (Beta timing: Beta.1 now)" in result["next"]
+    assert "no answer isn't a yes" in result["next"], "its pick is never the person's go-ahead for an action"
     assert "never save it to memory as theirs" in result["next"], "its own pick is no fact about the person"
     assert "Skipped" in labels
     from row_bot import threads

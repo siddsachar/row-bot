@@ -22,6 +22,14 @@ import {
   createDocumentUploadSession,
   type DocumentUploadController,
 } from '../knowledge/DocumentUploadPanel';
+import {
+  createDocumentProcessingSession,
+  type DocumentProcessingController,
+} from '../knowledge/DocumentProcessingPanel';
+import {
+  createDocumentQueueSession,
+  type DocumentQueueController,
+} from '../knowledge/DocumentQueuePanel';
 import ProjectPage from './ProjectPage';
 
 // Projects (5.6 P4): a project's Documents card, against the fixture client.
@@ -100,9 +108,96 @@ function uploadController(
   };
 }
 
+/** Knowledge's queue and reading, faked at their controllers: a model in `place` reads the documents. */
+function readingControllers(
+  controller: ClientController,
+  transport: FixtureTransport,
+  place: 'local' | 'cloud',
+) {
+  const waiting = () =>
+    transport.knowledgeDocuments.filter((item) => item.id.startsWith('upload'));
+  const shared = {
+    getSnapshot: controller.getSnapshot,
+    subscribe: controller.subscribe,
+  };
+  let batch = '';
+  const queue = {
+    ...shared,
+    documentQueue: async () => ({
+      revision: 'queue',
+      availability: 'available',
+      total: 1,
+      next_cursor: null,
+      items: [
+        {
+          id: batch,
+          name: waiting()[0]?.name ?? '',
+          status: 'paused',
+          pause_requested: false,
+          cancel_requested: false,
+          revision: 'row',
+        },
+      ],
+    }),
+  } as unknown as DocumentQueueController;
+  const started = vi.fn();
+  const processing = {
+    ...shared,
+    reviewDocumentProcessing: async (
+      conversation_id: string,
+      batch_id: string,
+    ) => ({
+      schema_version: 1,
+      action: 'document.batch.process',
+      conversation_id,
+      batch_id,
+      revision: 'scope',
+      policy_digest: 'policy',
+      provider_work: true,
+      knowledge_projection_scope: 'saved_knowledge',
+      depth: 'read',
+      review_id: 'review',
+      chat: {
+        provider_id: place === 'local' ? 'ollama' : 'openai',
+        model_ref: 'model:reader:synthetic',
+        execution_location: place,
+      },
+      embedding: { provider: 'local', execution_location: 'local' },
+    }),
+    executeDocumentProcessing: async (
+      _: string,
+      original: { command_id: string; payload: { batch_id: string } },
+    ) => {
+      started(original.payload.batch_id);
+      waiting().forEach((item) =>
+        Object.assign(item, { status: 'extracting', stage: 'extract' }),
+      );
+      return {
+        command_id: original.command_id,
+        status: 'completed',
+        batch_id: original.payload.batch_id,
+        processing: 'admitted',
+      };
+    },
+  } as unknown as DocumentProcessingController;
+  return {
+    started,
+    uploaded: (id: string) => (batch = id),
+    documentQueueOwner: createAuthenticatedEditorOwner(controller, () =>
+      createDocumentQueueSession(queue),
+    ),
+    documentProcessingOwner: createAuthenticatedEditorOwner(controller, () =>
+      createDocumentProcessingSession(processing),
+    ),
+  };
+}
+
 async function setup(
   prepare?: (transport: FixtureTransport) => void,
-  { archived = false } = {},
+  {
+    archived = false,
+    reads,
+  }: { archived?: boolean; reads?: 'local' | 'cloud' } = {},
 ) {
   const transport = new FixtureTransport({ conversationCount: 1 });
   transport.projectsData.push(project({ archived }));
@@ -110,8 +205,17 @@ async function setup(
   const controller = new ClientController(transport, () => 1);
   clients.push(controller);
   await controller.start();
+  const reading = reads && readingControllers(controller, transport, reads);
+  const uploads = uploadController(controller, transport);
   const documentUploadOwner = createAuthenticatedEditorOwner(controller, () =>
-    createDocumentUploadSession(uploadController(controller, transport)),
+    createDocumentUploadSession({
+      ...uploads,
+      uploadDocuments: async (...args) => {
+        const receipt = await uploads.uploadDocuments(...args);
+        reading?.uploaded(receipt.batch_id ?? '');
+        return receipt;
+      },
+    }),
   );
   render(
     <MemoryRouter initialEntries={['/projects/p-writing']}>
@@ -120,6 +224,8 @@ async function setup(
           controller,
           platform: createFakePlatform(),
           documentUploadOwner,
+          documentQueueOwner: reading?.documentQueueOwner,
+          documentProcessingOwner: reading?.documentProcessingOwner,
         }}
       >
         <OverlayProvider>
@@ -131,7 +237,22 @@ async function setup(
     </MemoryRouter>,
   );
   const card = await screen.findByRole('region', { name: 'Documents' });
-  return { transport, card };
+  return { transport, card, started: reading?.started ?? vi.fn() };
+}
+
+/** Upload one file from the project's card, up to its Add buttons. */
+async function chooseFile(
+  user: ReturnType<typeof userEvent.setup>,
+  card: HTMLElement,
+) {
+  await user.click(await within(card).findByRole('button', { name: 'Upload' }));
+  const dialog = await screen.findByRole('dialog', {
+    name: 'Upload documents',
+  });
+  fireEvent.change(within(dialog).getByLabelText('Choose documents'), {
+    target: { files: [new File(['synthetic'], 'Chapter one.md')] },
+  });
+  return dialog;
 }
 
 it('an empty Documents card says what it is for and offers Add from Knowledge and Upload', async () => {
@@ -394,6 +515,51 @@ it("Upload goes through Knowledge's upload and adds what it uploaded to the proj
   expect(
     within(list).getByRole('link', { name: 'Start reading' }),
   ).toHaveAttribute('href', '/?tab=knowledge&view=documents');
+});
+
+it('Add and read uploads to the project and reads it on this computer in one press, also with the dialog closed', async () => {
+  const user = userEvent.setup();
+  const { card, started } = await setup(undefined, { reads: 'local' });
+  const dialog = await chooseFile(user, card);
+  await user.click(
+    within(dialog).getByRole('button', { name: 'Add and read' }),
+  );
+  await user.click(within(dialog).getByRole('button', { name: 'Close' }));
+
+  await vi.waitFor(() => expect(started).toHaveBeenCalledOnce());
+  // Its row says so without a reload, and has nothing left to press.
+  expect(await within(card).findByText('Being read…')).toBeVisible();
+  expect(
+    within(card).queryByRole('link', { name: 'Start reading' }),
+  ).toBeNull();
+});
+
+it('Add and read asks in the same dialog before a cloud model gets a document', async () => {
+  const user = userEvent.setup();
+  const { card, started } = await setup(undefined, { reads: 'cloud' });
+  const dialog = await chooseFile(user, card);
+  await user.click(
+    within(dialog).getByRole('button', { name: 'Add and read' }),
+  );
+
+  const start = await within(dialog).findByRole('button', {
+    name: 'Start reading',
+  });
+  expect(started).not.toHaveBeenCalled();
+  await user.click(start);
+  await vi.waitFor(() => expect(started).toHaveBeenCalledOnce());
+  expect(
+    await within(dialog).findByText(/Row-Bot is working on it/),
+  ).toBeVisible();
+});
+
+it('Add only leaves an uploaded document unread', async () => {
+  const user = userEvent.setup();
+  const { card, started } = await setup(undefined, { reads: 'local' });
+  const dialog = await chooseFile(user, card);
+  await user.click(within(dialog).getByRole('button', { name: 'Add only' }));
+  expect(await within(card).findByText(/Not read yet/)).toBeVisible();
+  expect(started).not.toHaveBeenCalled();
 });
 
 it('offers to make a waiting document searchable, not to read it, while memory is off', async () => {

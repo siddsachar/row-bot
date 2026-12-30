@@ -53,6 +53,14 @@ def _event_start(moment: dict[str, Any]) -> float | None:
     return None
 
 
+def _happens(moment: dict[str, Any]) -> float | None:
+    """When what a moment is about happens: a meeting's start, a remembered date's day, a promise's time. Never
+    when the moment itself was due (``due_at``), which Not now moves on (U98)."""
+    from row_bot.proactive import dates, follow_ups
+
+    return _event_start(moment) or dates.day_of(moment) or follow_ups.promised_at(moment)
+
+
 def moment_group(moment: dict[str, Any], now: float, not_now: frozenset[str] = frozenset()) -> str:
     """For you's group, decided here from what the moment is about, never from when it was shown (the morning
     brief marks what it carries as shown, and that mustn't move them): "now" (within the hour, happening or
@@ -103,7 +111,7 @@ def moment_view(moment: dict[str, Any], *, now: float | None = None,
         "prepared_ref": moment["prepared_ref"][:64],
         "evidence_count": len(moment["evidence"]),
         "group": moment_group(moment, now, _not_now() if not_now is None else not_now),
-        "starts_at": _when(_event_start(moment) or 0.0),
+        "starts_at": _when(_happens(moment) or 0.0),
     }
 
 

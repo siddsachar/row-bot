@@ -748,7 +748,7 @@ test('explicit saved-folder selection reuses its real identity without editing f
     gitCreated: false,
   });
   await openConversation(page, conversation);
-  await composer(page).fill('rich fixture');
+  await composer(page).fill('rich fixture in its code folder');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   let held!: Awaited<ReturnType<typeof fixtureState>>['calls'][number];
   await expect
@@ -762,7 +762,7 @@ test('explicit saved-folder selection reuses its real identity without editing f
     .toBe(true);
   try {
     await openConversation(page, fresh);
-    await composer(page).fill('Second writer fixture');
+    await composer(page).fill('Second writer fixture in its code folder');
     await page.getByRole('button', { name: 'Send', exact: true }).click();
     await revealContext(page);
     await expect
@@ -771,13 +771,15 @@ test('explicit saved-folder selection reuses its real identity without editing f
           (await conversationState(page, fresh)).workspace.writer_status,
       )
       .toBe('queued');
+    const wait = page
+      .getByRole('status')
+      .filter({ hasText: 'another chat or helper is working in it' });
+    await expect(wait).toBeVisible();
     await expect(
-      page.getByText('Checkout busy · Waiting for the other coding run'),
+      page.getByText('Waiting for the code folder: it is in use').first(),
     ).toBeVisible();
-    await page.getByRole('button', { name: 'Cancel wait' }).click();
-    await expect(
-      page.getByText('Checkout busy · Waiting for the other coding run'),
-    ).toHaveCount(0);
+    await wait.getByRole('button', { name: 'Stop', exact: true }).click();
+    await expect(wait).toHaveCount(0);
   } finally {
     await releaseProducer(page, held);
   }
