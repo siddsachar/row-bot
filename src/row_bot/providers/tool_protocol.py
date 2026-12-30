@@ -20,7 +20,7 @@ UNREADABLE_CALLS_KEY = "row_bot_unreadable_calls"
 # Row-Bot's own mark on a tool call it read out of a reply's text.
 TEXT_CALL_PREFIX = "text_call_"
 # Kimi's ids name the tool and count its calls, and its servers read the name back from them.
-_KIMI_CALL_ID = re.compile(r"(functions\..+:)\d+")
+KIMI_CALL_ID = re.compile(r"(functions\..+:)\d+")
 # Mistral's models, wherever they are served, take only ids of nine letters or digits.
 _MISTRAL_MODEL = re.compile(r"(?:mi|mini|magi|code|dev|pix|vox)stral|mixtral", re.IGNORECASE)
 
@@ -28,7 +28,7 @@ _MISTRAL_MODEL = re.compile(r"(?:mi|mini|magi|code|dev|pix|vox)stral|mixtral", r
 def new_call_id(like: str = "", taken: Collection[str] = ()) -> str:
     """A tool call id no other call has, in the shape of *like* where that shape says something. Nine letters or
     digits otherwise: every provider takes those."""
-    kimi = _KIMI_CALL_ID.fullmatch(like)
+    kimi = KIMI_CALL_ID.fullmatch(like)
     while True:
         if kimi:
             call_id = f"{kimi.group(1)}{secrets.randbelow(10 ** 9)}"

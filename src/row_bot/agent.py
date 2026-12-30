@@ -42,7 +42,7 @@ from row_bot.providers.stop_reason import (CUT_CALL_KEY, MALFORMED_CALL_STOP_REA
                                            THINKING_LIMIT_NOTE_KIND, ThinkingLimitError, broken_off, cut_in_a_call,
                                            is_cut_call, is_thinking_limit, stop_reason as provider_stop_reason,
                                            stopped_at_output_limit)
-from row_bot.providers.tool_protocol import accepted_call_id, new_call_id
+from row_bot.providers.tool_protocol import KIMI_CALL_ID, accepted_call_id, new_call_id
 from row_bot.providers.usage_ledger import with_usage_purpose
 from row_bot import external_content as _external_content
 from row_bot import history_hygiene
@@ -339,6 +339,13 @@ def _unique_tool_call_id(call_id: str, used_ids: set[str]) -> str:
     if base not in used_ids:
         used_ids.add(base)
         return base
+    kimi = KIMI_CALL_ID.fullmatch(base)  # Its servers read the tool's name back from the id.
+    if kimi:
+        number = 0
+        while f"{kimi.group(1)}{number}" in used_ids:
+            number += 1
+        used_ids.add(f"{kimi.group(1)}{number}")
+        return f"{kimi.group(1)}{number}"
     suffix = 2
     while f"{base}_{suffix}" in used_ids:
         suffix += 1

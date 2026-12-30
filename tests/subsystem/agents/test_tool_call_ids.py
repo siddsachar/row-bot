@@ -270,6 +270,14 @@ def test_a_chat_switched_to_another_provider_goes_on(provider, route):
         request.index(f"saved {index}") for index in range(5))
 
 
+def test_a_repeated_kimi_id_keeps_its_form():
+    chat = [message for index in range(3) for message in (
+        AIMessage("", tool_calls=[_call(str(index), KIMI)]), ToolMessage(str(index), tool_call_id=KIMI))]
+    sent = agent._normalize_provider_facing_messages(chat, provider_id="moonshot", model_id="kimi-k3")
+    assert [message.tool_call_id for message in sent if isinstance(message, ToolMessage)] == [
+        f"functions.save_note:{number}" for number in range(3)]
+
+
 def test_a_provider_gets_its_own_ids_back_unchanged():
     for name, model, call_id in (("moonshot", "kimi-k3", "functions.a_tool_with_quite_a_long_name_indeed:12"),
                                      # A gateway that keeps Gemini's thought signature in the id.
