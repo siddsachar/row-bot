@@ -46,6 +46,7 @@ import secrets
 import shutil
 import socket
 import sqlite3
+import stat
 import subprocess
 import sys
 import threading
@@ -140,6 +141,11 @@ def _folder(sandbox_id: str) -> Path:
     return sandboxes_root() / sandbox_id
 
 
+def _deleted_note(sandbox_id: str) -> Path:
+    """Beside its folder from when its deletion starts until nothing of it is left."""
+    return sandboxes_root() / f"{sandbox_id}.deleted"
+
+
 def _save(sandbox: Sandbox, folder: Path | None = None) -> None:
     path = (folder or _folder(sandbox.sandbox_id)) / "sandbox.json"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -196,7 +202,7 @@ def _load(path: Path) -> Sandbox | None:
 
 
 def get(sandbox_id: str) -> Sandbox | None:
-    if not SANDBOX_ID.fullmatch(str(sandbox_id or "")):
+    if not SANDBOX_ID.fullmatch(str(sandbox_id or "")) or _deleted_note(sandbox_id).exists():
         return None
     sandbox = _load(_folder(sandbox_id) / "sandbox.json")
     if sandbox is not None and sandbox.status in {"running", "starting"} and sandbox_id not in _PROCESSES:
@@ -767,9 +773,63 @@ def _keychain_entries(sandbox: Sandbox) -> set[tuple[str, str]]:
     return found
 
 
-def delete(sandbox_id: str) -> None:
+def _remove_folder(folder: Path, tries: int = 5) -> list[str]:
+    """Delete a sandbox's folder, trying again for a moment: another program (a virus scan, an editor) may hold one
+    of its files. What stayed, relative to it. From here on it is a deleted sandbox, whatever stays."""
+    note = _deleted_note(folder.name)
+    try:
+        note.touch()
+    except OSError:
+        logger.warning("A sandbox's deletion couldn't be noted", exc_info=True)
+
+    def writable(function: Any, path: str, _error: Any) -> None:
+        if sys.platform != "win32" or function not in (os.unlink, os.rmdir):
+            return
+        try:  # Windows deletes no read-only file, such as Git's own in a cloned folder.
+            os.chmod(path, stat.S_IWRITE)
+            function(path)
+        except OSError:
+            pass  # What stays is counted below.
+
+    for attempt in range(tries):
+        if attempt:
+            _pause(0.1 * 2 ** attempt)
+        shutil.rmtree(folder, onexc=writable)
+        if not folder.exists():
+            note.unlink(missing_ok=True)
+            return []
+    left = sorted(path.relative_to(folder).as_posix() for path in folder.rglob("*") if not path.is_dir())
+    logger.warning("%d file(s) of the deleted sandbox %s stayed: another program is using them. Row-Bot deletes them "
+                   "at its next start", len(left), folder.name)
+    return left or ["."]
+
+
+def finish_deletes() -> int:
+    """At start-up: what stayed of a sandbox deleted while another program held its files goes now. How many went.
+    Only one whose deletion was asked for, which its note beside it says."""
+    root = sandboxes_root()
+    finished = 0
+    for note in list(root.glob("box-*.deleted")) if root.is_dir() else []:
+        if not SANDBOX_ID.fullmatch(note.stem) or _remove_folder(_folder(note.stem), tries=1):
+            continue
+        logger.info("Deleted what had stayed of the sandbox %s", note.stem)
+        finished += 1
+    return finished
+
+
+def stayed(sandbox_id: str, left: list[str]) -> str:
+    """What the person reads when files of a deleted sandbox stayed, "" when none did."""
+    if not left:
+        return ""
+    what = "its folder" if left == ["."] else left[0] if len(left) == 1 else f"{len(left)} files"
+    return (f"The sandbox was deleted, but {what[:160]} stayed: another program is using {'it' if len(left) == 1 else 'them'}. "
+            f"Look in {_FOLDER}/{sandbox_id} in Row-Bot's data folder. Row-Bot tries again when it next starts.")
+
+
+def delete(sandbox_id: str) -> list[str]:
     """Ended (its lent sign-ins with it), its keychain entries removed (the copies of the person's keys and any it
-    saved itself), and its folder."""
+    saved itself), and its folder. The files that stayed, because another program holds them: the next start
+    deletes them (``finish_deletes``)."""
     from row_bot.secret_store import SecretStoreError, delete_secret
 
     with _LOCK:
@@ -785,13 +845,14 @@ def delete(sandbox_id: str) -> None:
                 left += 1
         if left:
             logger.warning("%d of a deleted sandbox's keychain entries could not be removed", left)
-        shutil.rmtree(_folder(sandbox_id), ignore_errors=True)
+        stay = _remove_folder(_folder(sandbox_id))
     from row_bot import sandbox_use
 
     try:
         sandbox_use.forget(sandbox_id=sandbox_id)
     except sqlite3.Error:  # Its id is never used again.
         logger.warning("A deleted sandbox's permission couldn't be removed", exc_info=True)
+    return stay
 
 
 def _last_used(sandbox: Sandbox) -> float:

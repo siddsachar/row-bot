@@ -227,7 +227,10 @@ export function SandboxRow({
               onClick={() =>
                 void run(
                   confirming === 'delete'
-                    ? () => controller.deleteRowBotSandbox(id)
+                    ? async () => {
+                        const after = await controller.deleteRowBotSandbox(id);
+                        if (after?.stayed) notify(after.stayed, 'warning');
+                      }
                     : act(
                         confirming === 'restart' ? 'save-restart' : confirming,
                       ),

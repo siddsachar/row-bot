@@ -805,6 +805,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   a provider's cleared key was still kept in the keychain. If your keychain refuses, Row-Bot says so and shows the key
   as still saved. Removing a running channel's token stops the channel. After **Save**, the form closes and the key you
   typed leaves the page.
+- **A deleted sandbox leaves nothing unsaid** - if another program is using one of its files, Row-Bot tries again for a
+  moment, then says what stayed and where, and deletes it at its next start.
 
 ### Before You Upgrade
 
