@@ -177,6 +177,43 @@ def test_key_check_asks_the_provider_and_saves_nothing(monkeypatch):
         client_first_run.check_provider_key("openai", "   ")
 
 
+ASKED_ONLINE = [name for name in client_first_run._key_validators()]
+
+
+@pytest.mark.parametrize("provider_id", ASKED_ONLINE)
+def test_a_key_nobody_could_check_isnt_called_refused(monkeypatch, provider_id):
+    """U152: offline, seven providers' checks said "didn't accept this key", though nobody was asked."""
+    import httpx
+
+    def answers(act):
+        monkeypatch.setattr(httpx, "get", act)
+        return client_first_run.check_provider_key(provider_id, "synthetic-key-0123456789")
+
+    def offline(url, **_kwargs):
+        raise httpx.ConnectError("synthetic: no route", request=httpx.Request("GET", url))
+
+    def status(code, body="{}"):
+        return lambda url, **_kwargs: httpx.Response(code, text=body, request=httpx.Request("GET", url))
+
+    unreached = answers(offline)
+    assert unreached["state"] == "unreachable"
+    assert "couldn't reach" in unreached["detail"] and "wasn't checked or saved" in unreached["detail"]
+    for code in (302, 429, 500, 503):
+        busy = answers(status(code))
+        assert (busy["state"], "couldn't check this key just now, so it wasn't saved" in busy["detail"]) == ("unreachable", True), code
+    refused = answers(status(401))
+    assert refused["state"] == "invalid" and "didn't accept this key" in refused["detail"]
+    assert answers(status(200, '{"data": []}'))["state"] == "valid"
+
+
+@pytest.mark.parametrize("provider_id", ["google", "xai"])
+def test_google_and_xai_refuse_an_unknown_key_with_400(monkeypatch, provider_id):
+    import httpx
+
+    monkeypatch.setattr(httpx, "get", lambda url, **_kwargs: httpx.Response(400, request=httpx.Request("GET", url)))
+    assert client_first_run.check_provider_key(provider_id, "synthetic-key-0123456789")["state"] == "invalid"
+
+
 def test_first_run_routes(tmp_path, monkeypatch, fake_ollama):
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(models, "_current_model", "")
