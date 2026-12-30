@@ -136,6 +136,8 @@ async function forgetsOnlyItsOwn(
   await expect(nothing).toHaveCount(0);
   await screenshot(page, info, `forget-opened-${device}-${appearance}`);
 
+  // The page first: it may still follow the chat that is made anew.
+  await leaveDocument(page, () => page.goto('about:blank'));
   await nell(page, 'taught');
   await chooseForget(page, device);
   const confirm = page.getByRole('alertdialog', {
@@ -151,8 +153,11 @@ async function forgetsOnlyItsOwn(
   await assertNoOverflow(page);
   await screenshot(page, info, `forget-${device}-${appearance}`);
   await accessibility(page, info, `forget-${device}-${appearance}`);
+  if (device === 'phone') expect(await smallControls(page)).toEqual([]);
   await confirm.getByRole('button', { name: 'Forget 1 memory' }).click();
-  await expect(page.getByText('Forgot 1 memory from this chat.')).toBeVisible();
+  await expect(
+    page.getByText('Forgot 1 memory from this chat.', { exact: true }),
+  ).toBeVisible();
   await screenshot(page, info, `forgot-${device}-${appearance}`);
 
   await leaveDocument(page, () => page.goto('/app-v2/?tab=knowledge'));
