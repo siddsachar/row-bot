@@ -51,6 +51,8 @@ class LauncherControlStatus(StrEnum):
     ACCEPTED = "accepted"
     UNAVAILABLE = "unavailable"
     REJECTED = "rejected"
+    # The launcher has read an install link and won't open it: asking again changes nothing (U150).
+    LINK_REFUSED = "link_refused"
     ERROR = "error"
 
 
@@ -83,7 +85,8 @@ class LauncherControlServer:
     too, for a signed-in tab only the launcher can make (R31). Quitting (``row-bot --quit``, or Windows closing
     Row-Bot.exe politely) has a token of its own the same way (VF8). An install link (EC-M1) a second start was
     opened with goes with the open token too, as the one body this server reads; it is checked here and again
-    by the window that shows it.
+    by the window that shows it. For one Row-Bot doesn't open, ``open_link`` is called with "", never the link:
+    the window comes forward and says so.
     """
 
     def __init__(
@@ -310,10 +313,15 @@ class LauncherControlServer:
                 try:
                     payload = json.loads(self.rfile.read(content_length).decode("utf-8"))
                     link = payload["link"] if isinstance(payload, dict) and set(payload) == {"link"} else None
-                    parse_install_link(link)
-                except (InstallLinkRefused, UnicodeDecodeError, ValueError):
-                    self._respond(400, {"ok": False, "error": "link_refused"})
+                except (UnicodeDecodeError, ValueError):
+                    link = None
+                if not isinstance(link, str):
+                    self._respond(400, {"ok": False, "error": "invalid_request"})
                     return
+                try:
+                    parse_install_link(link)
+                except InstallLinkRefused:
+                    link = ""
                 assert controller.open_link is not None
                 if controller.open_link(link):
                     self._respond(202, {"ok": True, "accepted": True})
@@ -478,7 +486,8 @@ def request_open_browser(
 def request_open_link(
     port: int, token: str, link: str, *, timeout: float = 3.0
 ) -> LauncherControlStatus:
-    """Ask the launcher that owns this data folder to open an install link (EC-M1) in its window."""
+    """Ask the launcher that owns this data folder to open an install link (EC-M1) in its window; "" for one that
+    was refused, which the window says. A launcher from before that answers ``LINK_REFUSED`` and shows nothing."""
     body = json.dumps({"link": link}, separators=(",", ":")).encode("utf-8")
     return _request_with_token("/v1/open-link", port, token, timeout, body)
 
@@ -507,6 +516,8 @@ def _request_with_token(
         with urllib.request.urlopen(request, timeout=max(0.1, min(timeout, 10.0))) as response:
             accepted = int(getattr(response, "status", 0)) == 202
     except urllib.error.HTTPError as error:
+        if error.code == 400 and path == "/v1/open-link":
+            return LauncherControlStatus.LINK_REFUSED
         return (
             LauncherControlStatus.UNAVAILABLE
             if error.code == 404

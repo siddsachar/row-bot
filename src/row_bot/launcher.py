@@ -118,6 +118,10 @@ _RESTART_QUESTION_LOCK_FILENAME = "restart_question.lock"
 # How long a second start waits for the running launcher to answer or to finish
 # quitting (an update relaunch starts the new launcher before the old one exits).
 _INSTANCE_WAIT_SECONDS = 30.0
+# How long a window that an older Row-Bot just opened gets to come up, and then to load the page that hears what it
+# is asked, before it can say that an install link was refused.
+_NEW_WINDOW_SECONDS = 20.0
+_NEW_WINDOW_PAGE_SECONDS = 5.0
 _held_instance_locks: dict[Path, "_InstanceLock"] = {}
 # Set by quit_for_relaunch() in direct mode; main() exits with this code.
 _EXIT_REQUESTED = threading.Event()
@@ -347,6 +351,9 @@ def _hand_off_to_running_instance(args: argparse.Namespace) -> int | None:
     wants_server = bool(args.server or args.no_open)
     # An install link (EC-M1) waits for a launcher that is still starting, so the link isn't lost.
     link = getattr(args, "open_link", None) if not wants_server else None
+    link_page = _install_link_page(link)
+    if link_page == REFUSED_PAGE:
+        link = ""  # The running launcher says it was refused; the link itself, maybe with a key in it, goes no further.
     if getattr(args, "compact_chats", False):
         print(IN_USE_MESSAGE)
         return 1
@@ -386,7 +393,11 @@ def _hand_off_to_running_instance(args: argparse.Namespace) -> int | None:
                 logger.info("%s is already running; showing it.", APP_DISPLAY_NAME)
                 return 0
             if answer is LauncherControlStatus.UNAVAILABLE:
-                _open_in_browser(port, _install_link_page(link))
+                _open_in_browser(port, link_page)
+                return 0
+            if answer is LauncherControlStatus.LINK_REFUSED:
+                # A Row-Bot from before U150, or one that doesn't know this link: it shows nothing itself.
+                _say_link_refused(port, control_port, open_token)
                 return 0
         if _claim_instance():
             return None
@@ -400,6 +411,33 @@ def _hand_off_to_running_instance(args: argparse.Namespace) -> int | None:
         logger.error("%s is already running on this data folder but did not answer; quit it and try again.",
                      APP_DISPLAY_NAME)
     return 1
+
+
+def _say_link_refused(port: int, control_port: int, open_token: str) -> None:
+    """Have a running Row-Bot whose launcher only refuses an install link say so (U150): its window, opened first
+    when there is none, or else the browser."""
+    logger.info("%s is already running and refused the install link; showing that.", APP_DISPLAY_NAME)
+
+    def shown() -> bool:
+        state = _read_json_file(_launcher_state_path()) or {}
+        try:
+            window = int(state.get("window_control_port") or 0)
+        except (TypeError, ValueError):
+            return False
+        return _ask_window(window, "/main/add-app?page=" + quote(REFUSED_PAGE))
+
+    if shown():
+        return
+    if request_open_window(control_port, open_token) is LauncherControlStatus.ACCEPTED:
+        deadline, answered = time.monotonic() + _NEW_WINDOW_SECONDS, False
+        while time.monotonic() < deadline:
+            time.sleep(0.5)
+            if shown() and not answered:
+                # It answers before its page listens: asked a few times more, which changes nothing once it has.
+                answered, deadline = True, time.monotonic() + _NEW_WINDOW_PAGE_SECONDS
+        if answered:
+            return
+    _open_in_browser(port, REFUSED_PAGE)
 
 
 def _replace_older_instance(pid: int) -> bool | None:

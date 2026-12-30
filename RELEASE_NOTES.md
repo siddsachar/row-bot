@@ -344,6 +344,12 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   refused with "This changed somewhere else", and Talk could refuse to start. A message now waits for your change to
   save and goes with it. One you wrote while Row-Bot was changing the design is no longer left paused either. If the
   design is gone, or the chat's approval level was changed elsewhere, the chat says your message wasn't sent and why.
+- **Change a setting and send at once** - on a slow connection, a message sent while Row-Bot was answering, right after
+  you picked another approval level, stayed in the box and the reason was gone before you could read it. A message now
+  waits for the level, model, agent, mode, thinking level, folder or incognito you just changed, then goes once, with
+  it. If the change isn't saved, the message stays in the box and the chat says why until you do something about it.
+  An approval level that wasn't saved, after a lost connection for example, is always said now, and the button shows
+  the level the chat is on.
 - **A waiting message says why it stopped** - when the code folder a waiting message was written for moved, now leads
   somewhere else or got other settings, the message says what each was and is now, and **Send now** sends it for the
   folder as it is. Before, it stayed refused until you discarded it.
@@ -405,7 +411,8 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
 - **More apps to connect** - the Apps directory lists 265 apps, up from 107, and apps that moved are listed at their
   current addresses. Apps also searches a newer MCP Registry: about 98,800 servers, up from about 40,100.
 - **Install links from an app's website** - an **Add to Row-Bot** link on a web page opens Settings › Apps with **Add
-  from link or file** filled in. Nothing is looked up or added until you continue and review the app.
+  from link or file** filled in. Nothing is looked up or added until you continue and review the app. A link that
+  isn't safe to open is refused and Row-Bot says so, whether it is open or not.
 - **Suggested apps that are the right ones** - name an app in a chat and the card offers only that app's own way to
   connect, never look-alikes from other people. If a service has no app of its own, the card says so and offers at most
   two well-kept community servers, marked "Not made by" that service, and none for money, email, files or accounts.
