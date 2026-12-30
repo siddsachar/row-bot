@@ -295,7 +295,7 @@ def api(tmp_path, monkeypatch):
         api_keys, "set_key", lambda name, value: secret_state.__setitem__(name, value)
     )
     monkeypatch.setattr(
-        api_keys, "delete_key", lambda name: secret_state.pop(name, None)
+        api_keys, "remove_key", lambda name: secret_state.pop(name, None)
     )
 
     admissions.instance_identity()

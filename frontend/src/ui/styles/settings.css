@@ -1092,6 +1092,23 @@
   gap: 16px;
   padding: 10px 0;
 }
+/* A saved one has Replace and Remove; what Remove says goes under the row. */
+.settings-secret-summary:has(> .settings-inline-action) {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  column-gap: 4px;
+}
+.settings-secret-summary > .settings-inline-action {
+  display: contents;
+}
+.settings-secret-summary > .settings-inline-action > .button {
+  min-height: 30px;
+  padding: 4px 8px;
+  font-size: var(--type-size-metadata);
+}
+.settings-secret-summary > .settings-inline-action > p {
+  grid-column: 1 / -1;
+  margin: 0;
+}
 .settings-secret-text {
   display: grid;
   gap: 1px;
@@ -6954,11 +6971,14 @@ ul.sandbox-items-said {
   align-items: center;
   gap: 3px;
 }
-/* It shows the first time the official route is used, often from ChatGPT's own sheet: above it, as the media viewer is. */
-.overlay-backdrop:has(+ .dialog.chatgpt-plan-notice) {
+/* The ChatGPT notice shows the first time the official route is used, and a key is removed from its provider's own
+   sheet: both above that sheet, as the media viewer is. */
+.overlay-backdrop:has(
+  + .dialog:is(.chatgpt-plan-notice, .remove-key-question)
+) {
   z-index: 73;
 }
-.dialog.chatgpt-plan-notice {
+.dialog:is(.chatgpt-plan-notice, .remove-key-question) {
   z-index: 74;
 }
 .chatgpt-plan-notice-actions {

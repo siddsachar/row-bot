@@ -381,6 +381,38 @@ def test_reviewed_configuration_executes_once_and_receipt_redacts(
     assert replay == result and len(calls) == 1
 
 
+def test_a_removed_plugin_key_is_gone_and_a_refusal_keeps_it(plugin_modules, monkeypatch):
+    _installed(plugin_modules, manifest=manifest_payload(
+        settings={"region": {"type": "select", "options": ["eu", "us"]}}, secrets={"token": {"type": "secret"}}))
+    state = plugin_modules["state"]
+    state.set_plugin_secret("sample-plugin", "token", "synthetic-plugin-key")
+    _fake_admissions(monkeypatch)
+
+    def remove(number):
+        detail = commands.read_plugin_detail("sample-plugin", validate=_valid)
+        request = {"plugin_id": "sample-plugin", "revision": detail["revision"], "settings": {"region": "eu"},
+                   "secrets": {"token": None}}
+        review = commands.review_plugin_command("plugin.configure", request, validate=_valid)
+        identity = str(UUID(int=number))
+        return commands.execute_plugin_command(
+            owner_id="owner", key=identity, validate=_valid, validate_review=lambda _value: None,
+            command={"command_id": identity, "type": "plugin.configure",
+                     "payload": {**request, "action_digest": review["action_digest"]}})
+
+    def refuse(*_args, **_kwargs):
+        raise state.secret_store.SecretStoreError("secure_storage_delete_failed")
+
+    with monkeypatch.context() as locked:
+        locked.setattr(state.secret_store, "delete_secret", refuse)
+        refused = remove(11)
+    assert (refused["status"], refused["code"]) == ("rejected", "plugin_secret_not_removed")
+    assert state.get_plugin_secret("sample-plugin", "token") == "synthetic-plugin-key"
+    assert state.get_plugin_config("sample-plugin", "region") != "eu"  # Nothing else was saved either.
+
+    assert remove(12)["status"] == "completed"
+    assert state.get_plugin_secret("sample-plugin", "token") is None
+
+
 def test_effect_time_revocation_is_partial_and_never_blindly_replayed(
     plugin_modules, monkeypatch
 ):

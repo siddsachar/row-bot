@@ -494,6 +494,16 @@ def delete_plugin_secret(plugin_id: str, key: str) -> None:
 
 
 @_locked_state
+def remove_plugin_secret(plugin_id: str, key: str) -> None:
+    """Remove a plugin's secret because the person asked. A keychain that refuses raises, and it stays saved."""
+    _ensure_loaded()
+    plugin_id, key = str(plugin_id), str(key)
+    if not _is_legacy_secrets_file(_secrets) and _secret_metadata_entry(plugin_id, key):
+        secret_store.remove_secret(_secret_name(plugin_id, key), namespace=_SECRETS_NAMESPACE)
+    delete_plugin_secret(plugin_id, key)
+
+
+@_locked_state
 def get_all_plugin_secrets(plugin_id: str) -> dict[str, str]:
     _ensure_loaded()
     plugin_id = str(plugin_id)

@@ -800,6 +800,11 @@ you update from 5.5.2, read **Before You Upgrade** at the end.
   of deleted chats can stay in it. Backups and other copies you made still hold deleted chats.
 - **Google's data stays out of Learning** - once Google results come into a chat, nothing more from that chat goes to
   Learning, and what Learning kept from such chats before 5.6 is deleted.
+- **Remove really removes a key** - in Settings, **Remove** beside a saved key, token or password asks once, then deletes
+  it from your keychain and stops using it at once. Before, some keys stayed in use until you pressed **Save** too, and
+  a provider's cleared key was still kept in the keychain. If your keychain refuses, Row-Bot says so and shows the key
+  as still saved. Removing a running channel's token stops the channel. After **Save**, the form closes and the key you
+  typed leaves the page.
 
 ### Before You Upgrade
 

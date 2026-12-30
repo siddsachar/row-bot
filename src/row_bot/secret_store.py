@@ -936,6 +936,14 @@ def delete_secret(name: str, *, namespace: str = "api_keys", service: str | None
     notify_change(namespace)
 
 
+def remove_secret(name: str, *, namespace: str = "api_keys", service: str | None = None) -> None:
+    """Delete a secret the person asked to remove, and look that it is gone. A store that refuses, or can't be
+    read afterwards, raises: nobody is told that a key is gone while it isn't."""
+    delete_secret(name, namespace=namespace, service=service)
+    if get_secret(name, namespace=namespace, service=service):
+        raise SecretStoreError("secure_storage_delete_failed")
+
+
 def fingerprint(value: str) -> str:
     """Return a display-safe fingerprint for a secret value."""
     text = str(value or "")

@@ -1097,6 +1097,7 @@ _STATUS.update(
         "command_metadata_unavailable": 503,
         "provider_settings_unavailable": 503,
         "provider_credential_unconfirmed": 409,
+        "provider_key_not_removed": 409,
         "provider_recovery_unavailable": 409,
         "invalid_api_key": 422,
         "provider_unavailable": 404,
