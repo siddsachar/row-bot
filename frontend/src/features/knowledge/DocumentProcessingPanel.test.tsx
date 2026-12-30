@@ -560,12 +560,12 @@ it('goes once its batch is cancelled, finished or cleared, and stays while it wa
   }
 });
 
-it('keeps a batch it started, and Check processing, when the queue lists it finished', async () => {
+it('keeps a batch it started, and Check processing, until the queue lists it finished', async () => {
   const f = fixture();
   const view = render(<DocumentProcessingPanel owner={f.owner} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Start reading' }));
   await screen.findByText(/Processing started. Documents may still/);
-  act(() => f.owner.settle(queued({ status: 'completed' })));
+  act(() => f.owner.settle(queued({ status: 'running' })));
   expect(
     screen.getByText(/Processing started. Documents may still/),
   ).toBeVisible();
@@ -575,6 +575,10 @@ it('keeps a batch it started, and Check processing, when the queue lists it fini
     'chat',
     'command-1',
   );
+  act(() => f.owner.settle(queued({ status: 'completed' })));
+  expect(
+    screen.queryByRole('region', { name: 'Document processing' }),
+  ).toBeNull();
   view.unmount();
   f.owner.dispose();
 });

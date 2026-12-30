@@ -38,6 +38,7 @@ export function SavedCatalog<P extends SavedPage>({
   initialPageSize,
   headless = false,
   changes = 0,
+  count,
 }: {
   title: string;
   noun: string;
@@ -53,6 +54,8 @@ export function SavedCatalog<P extends SavedPage>({
   headless?: boolean;
   /** Counts up when the saved items changed elsewhere: read again, keeping the rows on show meanwhile. */
   changes?: number;
+  /** How many there are, from every row; without it, all rows count alike. */
+  count?: (items: P['items']) => string;
 }) {
   const [draft, setDraft] = useState('');
   const [selected, setSelected] = useState('');
@@ -278,7 +281,11 @@ export function SavedCatalog<P extends SavedPage>({
                   : applied.query || applied.selected
                     ? plural(page.total, 'match', 'matches')
                     : // Nothing searched for: how many there are.
-                      plural(page.total, noun.replace(/s$/, ''), noun)}
+                      count &&
+                        !page.next_cursor &&
+                        page.items.length === page.total
+                      ? count(page.items)
+                      : plural(page.total, noun.replace(/s$/, ''), noun)}
             </p>
           )}
           {earlierCount > 0 && (

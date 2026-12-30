@@ -23,10 +23,12 @@ const doneWords: Record<KnowledgeAction, string> = {
 function EditorDialogBody({
   owner,
   session,
+  summaryOnly,
   onMutation,
 }: {
   owner: KnowledgeSessions;
   session: KnowledgeEditorSession;
+  summaryOnly: boolean;
   onMutation?(): void;
 }) {
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
@@ -58,21 +60,27 @@ function EditorDialogBody({
     onMutation?.();
     const { done, draft } = session.getSnapshot();
     notify(
-      receipt.reused
-        ? 'Row-Bot already had this memory.'
-        : `${draft.subject.trim()} ${doneWords[done ?? 'knowledge.edit']}.`,
+      summaryOnly
+        ? 'Summary saved.'
+        : receipt.reused
+          ? 'Row-Bot already had this memory.'
+          : `${draft.subject.trim()} ${doneWords[done ?? 'knowledge.edit']}.`,
     );
     owner.close();
-  }, [receipt, onMutation, owner, session, notify]);
+  }, [receipt, onMutation, owner, session, summaryOnly, notify]);
   return (
     <div className="stack">
-      <KnowledgeEditor session={session} heading={false} />
-      {state.saved?.entity && !relations && (
+      <KnowledgeEditor
+        session={session}
+        heading={false}
+        summaryOnly={summaryOnly}
+      />
+      {state.saved?.entity && !relations && !summaryOnly && (
         <Button onClick={() => owner.openRelations()}>
           Relations and replacement
         </Button>
       )}
-      {relations && <KnowledgeRelations session={relations} />}
+      {relations && !summaryOnly && <KnowledgeRelations session={relations} />}
     </div>
   );
 }
@@ -125,11 +133,19 @@ export default function KnowledgeEditorDialog({
         >
           <header className="dialog-header">
             <DialogHeading
-              title={creating ? 'Add memory' : 'Edit memory'}
+              title={
+                state.summaryOf
+                  ? 'Edit summary'
+                  : creating
+                    ? 'Add memory'
+                    : 'Edit memory'
+              }
               description={
-                creating
-                  ? 'Something Row-Bot should remember. If you close this without saving, what you typed is still here next time.'
-                  : 'Change what Row-Bot remembers. If you close this without saving, what you typed is still here next time.'
+                state.summaryOf
+                  ? `What Row-Bot remembers ${state.summaryOf} is about. If you close this without saving, what you typed is still here next time.`
+                  : creating
+                    ? 'Something Row-Bot should remember. If you close this without saving, what you typed is still here next time.'
+                    : 'Change what Row-Bot remembers. If you close this without saving, what you typed is still here next time.'
               }
               descriptionId="knowledge-editor-description"
             />
@@ -149,6 +165,7 @@ export default function KnowledgeEditorDialog({
               <EditorDialogBody
                 owner={owner}
                 session={selected}
+                summaryOnly={Boolean(state.summaryOf)}
                 onMutation={onMutation}
               />
             )}

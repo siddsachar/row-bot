@@ -101,7 +101,9 @@ it('shows each area with a placeholder until its size is worked out, then the si
     expect.stringMatching(/\/settings\/apps$/),
   );
   expect(within(list).queryByRole('status')).not.toBeInTheDocument();
-  expect(screen.getByText(/50\.0 GB free on C:/)).toBeInTheDocument();
+  expect(
+    screen.getByText(/50\.0 GB free on drive C\. Row-Bot/),
+  ).toBeInTheDocument();
 });
 
 it('frees up an area only after showing what goes and what stays', async () => {
@@ -153,7 +155,9 @@ it('shows the area’s new size and the free space once a Free up finishes', asy
 
   expect(await within(row).findByText('40 MB')).toBeInTheDocument();
   expect(within(row).queryByText('120 MB')).not.toBeInTheDocument();
-  expect(screen.getByText(/50\.1 GB free on C:/)).toBeInTheDocument();
+  expect(
+    screen.getByText(/50\.1 GB free on drive C\. Row-Bot/),
+  ).toBeInTheDocument();
 });
 
 it('opens a folder only where the file manager is on this computer, and links to the pages that manage an area', async () => {

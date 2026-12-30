@@ -90,7 +90,14 @@ export function createKnowledgeSessions(
   const listeners = new Set<() => void>();
   const identity = () => personBehind(controller.getSnapshot());
   const authentication = identity();
-  let state = { selected: '', error: '', active: true, revision: 0 };
+  let state = {
+    selected: '',
+    /** The document whose summary is edited: only its text shows. */
+    summaryOf: '',
+    error: '',
+    active: true,
+    revision: 0,
+  };
   const emit = (patch: Partial<typeof state>) => {
     state = { ...state, ...patch, revision: state.revision + 1 };
     listeners.forEach((listener) => listener());
@@ -160,16 +167,17 @@ export function createKnowledgeSessions(
     },
     select(key: string) {
       guard();
-      if (entries.has(key)) emit({ selected: key, error: '' });
+      if (entries.has(key)) emit({ selected: key, summaryOf: '', error: '' });
     },
-    open(entity: string | null) {
+    /** *summaryOf* names the document the entry is the summary of. */
+    open(entity: string | null, summaryOf = '') {
       guard();
       if (entity) {
         const existing = [...entries].find(
           ([, session]) => session.getTarget() === entity,
         );
         if (existing) {
-          emit({ selected: existing[0], error: '' });
+          emit({ selected: existing[0], summaryOf, error: '' });
           // Nothing typed waits in it: show the memory as it is now.
           if (!retained(existing[1])) void existing[1].load().catch(() => {});
           return;
@@ -206,12 +214,12 @@ export function createKnowledgeSessions(
         guard,
       );
       entries.set(key, session);
-      emit({ selected: key, error: '' });
+      emit({ selected: key, summaryOf, error: '' });
       void session.load().catch(() => {});
     },
     close() {
       guard();
-      emit({ selected: '' });
+      emit({ selected: '', summaryOf: '' });
     },
     hasRetained: () =>
       state.active &&

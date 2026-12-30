@@ -266,7 +266,13 @@ export default function KnowledgeDocuments({
         ?.items.map((item) => `${item.id}:${item.status}`)
         .join();
     let last = states();
-    return queue.session.subscribe(() => {
+    // A short text may be read before its start is confirmed: the queue then has nothing more to say.
+    const stop = processing?.subscribe(() => {
+      const batches = read();
+      if (batches && processing.getSnapshot().receipt)
+        processing.settle(batches);
+    });
+    const leave = queue.session.subscribe(() => {
       const batches = read();
       const next = states();
       if (!batches || next === last) return;
@@ -274,6 +280,10 @@ export default function KnowledgeDocuments({
       if (last !== undefined) queueMoved();
       last = next;
     });
+    return () => {
+      stop?.();
+      leave();
+    };
   }, [queue, processing]);
   const loadQueue = () => {
     if (queue && !queue.hasRetained())
