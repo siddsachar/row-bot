@@ -211,7 +211,8 @@ def normalize_custom_endpoint(endpoint: dict[str, Any]) -> dict[str, Any]:
     if speaks_messages:
         base_url = base_url.removesuffix("/v1")  # Anthropic's SDK adds it; a gateway may give either.
     execution_location = str(endpoint.get("execution_location") or endpoint.get("privacy") or "remote")
-    risk_label = str(endpoint.get("risk_label") or ("local_private" if execution_location == "local" else "custom_endpoint"))
+    # Always from where it runs: a server changed to "remote" never keeps an earlier "private" label.
+    risk_label = "local_private" if execution_location == "local" else "custom_endpoint"
     unknown_context_fallback = max(
         _positive_int(endpoint.get("unknown_context_fallback")),
         _positive_int(profile_defaults.get("unknown_context_fallback")),

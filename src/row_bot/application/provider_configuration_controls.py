@@ -215,8 +215,9 @@ def review_provider_configuration(operation: str, expected_revision: str, payloa
             raise ProviderConfigError("not_found")
         if old:
             normalized = custom.normalize_custom_endpoint(old)
-            if (fields.profile != normalized["profile"] or fields.execution_location != normalized["execution_location"]
-                    or fields.api_format != _api_format(normalized)):
+            # Where it runs is the person's word, which they may change; a server Row-Bot runs itself is where it is.
+            moved = bool(normalized.get("managed")) and fields.execution_location != normalized["execution_location"]
+            if fields.profile != normalized["profile"] or moved or fields.api_format != _api_format(normalized):
                 raise ProviderConfigError("provider_endpoint_identity_conflict")
     elif operation in {"provider.endpoint.delete", "provider.endpoint.probe", "provider.endpoint.refresh"}:
         if set(payload) != {"endpoint_id"} or not any(isinstance(item, dict) and item.get("id") == payload["endpoint_id"] for item in cfg["custom_endpoints"]):

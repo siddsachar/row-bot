@@ -334,6 +334,50 @@ it("offers Row-Bot's own download among the ways to run models on this computer"
   expect(screen.queryByRole('dialog', { name: 'Add a provider' })).toBeNull();
 });
 
+it('offers Trace Engine on this computer', async () => {
+  const onTraceEngine = vi.fn();
+  render(
+    <ProviderStatus
+      load={async () => ({ schema_version: 1, providers: [card] })}
+      refresh={vi.fn()}
+      refreshState={vi.fn()}
+      onAddServer={vi.fn()}
+      onTraceEngine={onTraceEngine}
+    />,
+  );
+  const gallery = await openGallery('On this computer');
+  fireEvent.click(
+    within(gallery).getByRole('button', { name: /^Trace Engine/ }),
+  );
+  expect(onTraceEngine).toHaveBeenCalledOnce();
+});
+
+it('never offers Trace Engine where Row-Bot is hosted', async () => {
+  render(
+    <ProviderStatus
+      load={async () => ({
+        schema_version: 1,
+        providers: [
+          { ...card, provider_id: 'waiting', display_name: 'Waiting key' },
+        ],
+      })}
+      refresh={vi.fn()}
+      refreshState={vi.fn()}
+      onAddServer={vi.fn()}
+      onTraceEngine={vi.fn()}
+      hideLocal
+    />,
+  );
+  const gallery = await openGallery('Your server');
+  fireEvent.change(within(gallery).getByRole('searchbox'), {
+    target: { value: 'Trace' },
+  });
+  expect(within(gallery).queryByText('Trace Engine')).toBeNull();
+  expect(
+    within(gallery).queryByText('Show matches in On this computer'),
+  ).toBeNull();
+});
+
 it('keeps providers not connected in Add a provider, by how they are paid', async () => {
   const onAddServer = vi.fn();
   render(
