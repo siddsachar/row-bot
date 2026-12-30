@@ -9,14 +9,17 @@ window and exits, and never starts a server while the lock is held.
 """
 from __future__ import annotations
 
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
 import threading
+import time
+from urllib.parse import quote
 
 import pytest
 
 from row_bot import launcher
-from row_bot.access.launcher_control import LauncherControlServer
+from row_bot.access.launcher_control import LauncherControlServer, LauncherControlStatus, request_open_link
 
 pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
 
@@ -146,6 +149,105 @@ def test_a_second_start_with_an_install_link_hands_the_link_over(data_dir) -> No
     assert done.value.code == 0
     assert links == [_LINK]
     assert started == []
+
+
+_REFUSED = [
+    ["--open-link", "row-bot://add-app?url=https%3A%2F%2Fmcp.example.com%2Fmcp%3Fapi_key%3Dsk-live-1"],
+    ["--open-link", "row-bot://add-app?url=http%3A%2F%2Fmcp.example.com"],
+    ["--open-link", _LINK + "&command=calc"],
+    ["--open-link", _LINK, "--reset-db"],
+    ["--open-link", _LINK + "a" * 9000],
+]
+
+
+def _open_refused(argv, monkeypatch, caplog) -> None:
+    monkeypatch.setattr(launcher, "_INSTANCE_WAIT_SECONDS", 60.0)  # At once: asking again would run into this.
+    began = time.monotonic()
+    with caplog.at_level("INFO"), pytest.raises(SystemExit) as done:
+        launcher.main(argv)
+    assert done.value.code == 0 and time.monotonic() - began < 30
+    assert "did not answer" not in caplog.text
+    assert "sk-live-1" not in caplog.text and "mcp.example.com" not in caplog.text
+
+
+@pytest.mark.parametrize("argv", _REFUSED)
+def test_a_refused_install_link_is_said_at_once_by_the_running_row_bot(data_dir, monkeypatch, caplog, argv) -> None:
+    """U150: it did nothing and said nothing, and the second start asked again for 30 seconds."""
+    folder, started = data_dir
+    first = _hold(folder)
+    asked: list[str] = []
+    control = LauncherControlServer(lambda: None, open_link=lambda link: asked.append(link) or True)
+    control.start()
+    _state(folder, phase="running", control=control)
+    try:
+        _open_refused(argv, monkeypatch, caplog)
+    finally:
+        control.stop()
+        first.release()
+
+    assert asked == [""]  # The link itself goes nowhere.
+    assert launcher._install_link_page("") == launcher.REFUSED_PAGE
+    assert started == []
+
+
+@pytest.mark.parametrize("window", ["open", "closed", "never"])
+def test_an_older_running_row_bot_that_only_refuses_a_link_is_made_to_say_so(
+    data_dir, monkeypatch, caplog, window
+) -> None:
+    folder, started = data_dir
+    first = _hold(folder)
+    asked: list[tuple] = []
+
+    def open_window() -> bool:
+        asked.append(("open-window",))
+        if window == "closed":
+            state = json.loads((folder / "launcher_state.json").read_text(encoding="utf-8"))
+            (folder / "launcher_state.json").write_text(
+                json.dumps({**state, "window_control_port": 18080}), encoding="utf-8")
+        return True
+
+    control = _control(open_window)
+    monkeypatch.setattr(launcher, "request_open_link", lambda *_a: LauncherControlStatus.LINK_REFUSED)
+    monkeypatch.setattr(launcher, "_ask_window",
+                        lambda port, path, **_k: bool(port) and (asked.append((port, path)) or True))
+    monkeypatch.setattr(launcher, "_NEW_WINDOW_SECONDS", 0.6)
+    monkeypatch.setattr(launcher, "_NEW_WINDOW_PAGE_SECONDS", 0.6)
+    _state(folder, phase="running", control=control)
+    if window == "open":
+        state = json.loads((folder / "launcher_state.json").read_text(encoding="utf-8"))
+        (folder / "launcher_state.json").write_text(
+            json.dumps({**state, "window_control_port": 18080}), encoding="utf-8")
+    try:
+        _open_refused(_REFUSED[0], monkeypatch, caplog)
+    finally:
+        control.stop()
+        first.release()
+
+    says = (18080, "/main/add-app?page=" + quote(launcher.REFUSED_PAGE))
+    assert asked[:1] == ([says] if window == "open" else [("open-window",)])
+    assert set(asked[1:]) == ({says} if window == "closed" else set())
+    assert started == ([f"browser:8080/{launcher.REFUSED_PAGE}"] if window == "never" else [])
+
+
+def test_a_launcher_that_answers_400_has_refused_the_link_and_is_not_silent() -> None:
+    class Older(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:  # noqa: N802
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(400)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *_args) -> None:
+            pass
+
+    older = HTTPServer(("127.0.0.1", 0), Older)
+    threading.Thread(target=older.serve_forever, daemon=True).start()
+    try:
+        assert request_open_link(older.server_port, "t" * 43, "") is LauncherControlStatus.LINK_REFUSED
+    finally:
+        older.shutdown()
+        older.server_close()
+    assert request_open_link(older.server_port, "t" * 43, "", timeout=0.5) is LauncherControlStatus.ERROR
 
 
 def test_an_install_link_waits_for_a_launcher_that_is_still_starting(data_dir) -> None:
