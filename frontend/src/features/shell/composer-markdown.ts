@@ -624,7 +624,8 @@ export function htmlToMarkdown(html: string): string | null {
     return null;
   const out: string[] = [];
   for (const node of Array.from(body.childNodes)) blockMarkdown(node, out);
-  const markdown = cleanLines(out.join('\n'))
+  // Browsers write a copy's double and edge spaces as no-break ones; the plain-text copy has plain spaces.
+  const markdown = cleanLines(out.join('\n').replace(/\u00a0/g, ' '))
     .replace(/\n{3,}/g, '\n\n')
     .trim();
   return markdown || null;
