@@ -125,7 +125,15 @@ const mock = vi.hoisted(() => ({
       written_at: '',
       sentences: [] as { sentence_id: string; text: string }[],
     })),
+    unaskedMemoryChanges: vi.fn(async (id: string) => ({
+      schema_version: 1,
+      entity_id: id,
+      conversation_id: '',
+      call_id: '',
+      changes: [] as { change_id: string; said: string; now: string }[],
+    })),
     changeKnowledgeEarlierText: vi.fn(),
+    putBackMemoryChange: vi.fn(),
     savedEntities: vi.fn(),
     savedDocuments: vi.fn(),
     documentDetail: vi.fn(),
@@ -957,6 +965,45 @@ it('deletes ticked memories in one reviewed bulk deletion at their current revis
     }),
   );
   expect(mock.overlayNotify).toHaveBeenCalledWith('2 memories deleted.');
+  await waitFor(() =>
+    expect(mock.controller.knowledgeGraph).toHaveBeenCalledTimes(2),
+  );
+});
+
+it('puts back what an update changed unasked, then re-reads the map', async () => {
+  const change = { change_id: 'c'.repeat(32), said: 'Lives in Leeds', now: '' };
+  mock.controller.knowledgeGraph.mockResolvedValue(graphOf(['a']));
+  mock.controller.knowledgeEntityDetail.mockResolvedValue({
+    id: 'a',
+    revision: 'a'.repeat(64),
+    subject: 'Memory a',
+    status: 'active',
+  });
+  mock.controller.unaskedMemoryChanges.mockResolvedValueOnce({
+    schema_version: 1,
+    entity_id: 'a',
+    conversation_id: 'chat-a',
+    call_id: 'call-a',
+    changes: [change],
+  });
+  mock.controller.putBackMemoryChange.mockResolvedValue({
+    status: 'put_back',
+    message: 'Put back.',
+  });
+  show('/?tab=knowledge');
+  fireEvent.click(await screen.findByRole('button', { name: 'Memory a' }));
+  const inspector = await screen.findByRole('dialog', { name: 'Memory a' });
+  fireEvent.click(
+    await within(inspector).findByRole('button', {
+      name: 'Keep it too: Lives in Leeds',
+    }),
+  );
+  await waitFor(() =>
+    expect(mock.controller.putBackMemoryChange).toHaveBeenCalledWith('a', {
+      action: 'put_back',
+      change_id: change.change_id,
+    }),
+  );
   await waitFor(() =>
     expect(mock.controller.knowledgeGraph).toHaveBeenCalledTimes(2),
   );
