@@ -18,7 +18,7 @@ from langchain_core.tools import tool
 import pytest
 
 from tests.contracts.client_platform.test_headless_lifecycle import command, platform  # noqa: F401
-from tests.helpers.learning_turns import AgentTurns, ScriptedModel, asks, call, says
+from tests.helpers.learning_turns import AgentTurns, ChatModels, asks, call, says
 from tests.subsystem.agents.test_linked_conversations import settle
 
 pytestmark = pytest.mark.subsystem
@@ -35,28 +35,6 @@ def _until(done: Any, failure: str) -> None:
             return
         time.sleep(0.025)
     raise AssertionError(failure)
-
-
-class ChatModels(ScriptedModel):
-    """Each chat's own replies in order, by its id or name; an exception is raised, a function makes the reply.
-    Requests are kept by chat."""
-
-    replies: dict[str, list[Any]] = {}
-    asked: dict[str, list[list[Any]]] = {}
-
-    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
-        from langchain_core.outputs import ChatGeneration, ChatResult
-
-        from row_bot import linked_conversations
-        from row_bot.runtime.executions import current_execution
-
-        chat = current_execution().conversation_id
-        name = chat if chat in self.replies else linked_conversations._name(chat)
-        self.asked.setdefault(name, []).append(list(messages))
-        reply = self.replies[name].pop(0)
-        if isinstance(reply, Exception):
-            raise reply
-        return ChatResult(generations=[ChatGeneration(message=reply() if callable(reply) else reply)])
 
 
 @pytest.fixture
