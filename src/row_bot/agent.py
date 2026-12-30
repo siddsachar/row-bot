@@ -5397,10 +5397,20 @@ def _post_model_hook(state: dict, config: RunnableConfig | None = None) -> Any:
     return Command(update={**update, "messages": [line]}, goto="pre_model_hook")
 
 
-# Row-Bot closed while it wrote this reply, and the person pressed Resume: the request ends on this note, never on the
-# reply's own words (no assistant prefill), and it is request-only like PROGRESS_NOTE.
-CUT_REPLY_NOTE = ("Row-Bot note, not from the person: Row-Bot closed while you were writing that reply, so it was cut "
-                  "short there. The person sees what you wrote. Carry on from where it stopped, without repeating it.")
+# This reply was cut short (an error, a lost connection, Row-Bot closing) and the person pressed Resume: the request
+# ends on this note, never on the reply's own words (no assistant prefill), and it is request-only like PROGRESS_NOTE.
+CUT_REPLY_NOTE = ("Row-Bot note, not from the person: that reply was cut short while you were writing it. The person "
+                  "sees what you wrote. Carry on from where it stopped, without repeating it.")
+
+
+def turn_went_on_after(reply: Any, shown: str) -> bool:
+    """Whether *shown*, the words on the screen, came after *reply*, the chat's last saved message: the turn went on
+    from it (a progress line, an empty or a cut reply) and these aren't its own words."""
+    marks = getattr(reply, "additional_kwargs", None) or {}
+    if not {turn_context.CUT_REPLY_KEY, "platform_public_content", PROGRESS_LINE_KEY, EMPTY_REPLY_KEY,
+            OPEN_ITEMS_KEY} & marks.keys():
+        return False
+    return _text_of(reply).split() != shown.split()
 
 
 def _thinking_limit_note() -> HumanMessage:
